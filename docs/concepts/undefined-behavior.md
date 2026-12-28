@@ -240,7 +240,11 @@ A resource handed over with `moves_in` is not freed
 Any other list given back could, and the block is not looked at again if that
 list is freed later. Later nodes, and blocks the resource reaches through
 memory, such as `h->first` in a box at `h`, are not covered. Neither is a use
-inside the loop, where the list still held could own the first node.
+inside the loop, where the list still held could own the first node. After a
+loop with several ways out, a block that any of them may have freed counts as
+freed
+(`mdtests/a_pointer_to_a_list_is_not_usable_after_a_loop_with_two_ways_out_frees_it.md`,
+`mdtests/a_loop_that_frees_a_list_may_have_two_ways_out.md`).
 
 This does not yet cover:
 

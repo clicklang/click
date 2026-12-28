@@ -1708,22 +1708,22 @@ impl LoopExitFacts {
     }
 }
 
-/// Records on an exit the blocks the loop's folds could own where it was
-/// entered, if a pass freed something and nothing the loop leaves could own
-/// the block: a loop that frees a list moves its fold past the first node.
-fn note_folds_given_up(
+/// The blocks the loop's folds could own where it was entered, if a pass freed
+/// something and nothing `exit` holds could own them: a loop that frees a list
+/// moves its fold past the first node.
+fn blocks_given_up_at_exit(
     head: &LoopHead,
     definitions: &[CompositeResourceDefinition],
-    exit: &mut ExecutionState,
+    exit: &ExecutionState,
     (facts, obligations): (&ExecutionFacts, &[ProofObligation]),
     assumptions: &PureFactContext,
-) {
+) -> Vec<(Address, AllocationSize)> {
     if !head.passes_free
         && exit
             .memory()
             .shares_heap_deallocations_with(head.top.memory())
     {
-        return;
+        return Vec::new();
     }
     // What the loop never touched is held at the same occurrence still, beside
     // the folds the loop was given.
@@ -1735,19 +1735,18 @@ fn note_folds_given_up(
         assumptions,
     );
     if given_up.is_empty() {
-        return;
+        return Vec::new();
     }
     // The false guard is what says that the fold the loop leaves is empty.
     let at_exit = assumptions_with_path_context(assumptions, facts, obligations);
-    let unowned = super::functions::blocks_left_unowned(
+    super::functions::blocks_left_unowned(
         given_up,
         exit.resources().facts_added_since(entered),
         entered,
         definitions,
         exit,
         &at_exit,
-    );
-    exit.note_possibly_freed(unowned);
+    )
 }
 
 /// Joins every way out of one loop into the single successor path the
@@ -1783,9 +1782,31 @@ fn join_loop_exits(
     budget: &mut ExecutionBudget,
 ) -> Option<StatementExecutionPath> {
     let mut exits = exits;
-    for (state, facts, obligations, _, context) in &mut exits {
+    // What one exit may have freed, the common successor may have.
+    let mut given_up = BTreeMap::new();
+    for (state, facts, obligations, _, _) in &mut exits {
         head.settled_marks.apply(head, state);
-        note_folds_given_up(head, definitions, state, (facts, obligations), assumptions);
+        let path = (&*facts, obligations.as_slice());
+        given_up.extend(blocks_given_up_at_exit(
+            head,
+            definitions,
+            state,
+            path,
+            assumptions,
+        ));
+    }
+    for (state, facts, _, _, context) in &mut exits {
+        if !given_up.is_empty() {
+            let exit = state.clone();
+            state.note_possibly_freed(
+                given_up
+                    .iter()
+                    .map(|(at, size)| (at.clone(), size.clone()))
+                    .collect(),
+            );
+            // The marks write nothing, so what is held covers what it did.
+            state.continue_held_since(&exit);
+        }
         *state = with_equal_pointers_freed(state.clone(), facts, context.as_ref(), assumptions);
     }
     let exit_state = exits.first()?.0.clone();
