@@ -4442,3 +4442,4 @@ generated in resource bodies. Speed not measured.
 - 22:15 (real, 12-28): MERGED #8152 (16), #8163 (448). #8168 queued.
 - 22:19 (real, 12-28): 46/95+432 merge d75db2a7ca: fact-stability 0 of 838,561 on mdtests (examples, design running). #8168 + mutex_live: no hole (lane 20). master push runs were red from the warm-cache step only (runner shut down); #8152 is the fix, first run 52397139651 in progress.
 - 22:20 (real, 12-28): 46/95+432 fact-stability COMPLETE, all clean (mdtests 838,561; examples 200,208; design 233,062).
+- 22:26 (real, 12-28): #8159 QUEUED. **46/95 028ce2bd57 ON HOLD**: lane 13 found its 'trust no claim' flag missing from the state comparison (no false program found: 448 tries refused by another check); follow-up building, regains the 4 template losses. 432/440/319 wait for its hash. Tell user: item 2 needs a recheck.
