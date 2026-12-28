@@ -4153,3 +4153,4 @@ generated in resource bodies. Speed not measured.
 - 09:30 (real, 12-28): 423 simple rule = f6d91a3dd6 on c29f19200d (227-line file); checks just started; lanes 3, 7, 17 attack.
 - 09:32 (real, 12-28): lock rule f809e943d9 gate ok; lane 21 no hole on the previous version; rerun of bounds + uncovered areas asked.
 - 09:38 (real, 12-28): 423 rule B confirmed by lane 3 (0 of 2,482 loop mdtests + 199 examples lost; 3 of 34 everyday; 0 false; C++ 1 of 6 lost; closures/enums untested). Lane 3 now builds the ALL-IN tree (419+423+380+381+425+speed+421).
+- 09:39 (real, 12-28): long-or = b3b7787958 (lane 21, on a7cd1655bc, pr-long-or.md) READY -> NEXT LIST.
