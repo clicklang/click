@@ -6287,6 +6287,17 @@ impl ResourceContext {
             else {
                 continue;
             };
+            // `memset` claims bytes, and the entry may hold elements.
+            let respelled;
+            let written =
+                if range.element_width == written.element_width && range.kind == written.kind {
+                    written
+                } else if let Some((window, _)) = written.constant_window_as(range) {
+                    respelled = window;
+                    &respelled
+                } else {
+                    continue;
+                };
             let claims_as_much = match &range.written {
                 WrittenPart::Unknown => false,
                 // One more may not push out a window held already.
@@ -6299,10 +6310,7 @@ impl ResourceContext {
                 }
                 WrittenPart::All => true,
             };
-            if claims_as_much
-                || range.element_width != written.element_width
-                || range.kind != written.kind
-            {
+            if claims_as_much {
                 continue;
             }
             // A window may lie outside the range: its users keep to the
@@ -6364,7 +6372,7 @@ impl ResourceContext {
                 continue;
             };
             // Where one side claims the whole range, both claim the other's
-            // part of it. Otherwise they share the windows both name.
+            // part of it. Otherwise they share what the windows of both cover.
             let shared = right.storage.index.exact.get(fact).and_then(|held| {
                 let mut held = held.iter().map(|entry| right.fact(*entry).memory_range());
                 let (only, None) = (held.next()??, held.next()) else {
@@ -6373,9 +6381,7 @@ impl ResourceContext {
                 match (&fact.memory_range()?.written, &only.written) {
                     (WrittenPart::All, theirs) => Some(theirs.clone()),
                     (WrittenPart::Windows(ours), WrittenPart::Windows(theirs)) => {
-                        let both = ours.iter().filter(|window| theirs.contains(window));
-                        let both: std::sync::Arc<[_]> = both.cloned().collect();
-                        (!both.is_empty()).then_some(WrittenPart::Windows(both))
+                        Some(WrittenPart::shared_windows(ours, theirs))
                     }
                     _ => None,
                 }
@@ -6492,6 +6498,18 @@ impl ResourceContext {
         };
         for held in beside {
             for window in held.claimed_windows() {
+                // `memset` claims bytes; the lent clause may hold elements.
+                let respelled = (window.base == range.base
+                    && (window.element_width != range.element_width || window.kind != range.kind))
+                    .then(|| window.constant_window_as(range))
+                    .flatten();
+                let window = match respelled {
+                    Some((window, every_byte)) => {
+                        every &= every_byte;
+                        window
+                    }
+                    None => window,
+                };
                 if range.window_misses(&window, assumptions) {
                     continue;
                 }
@@ -11536,7 +11554,8 @@ impl ResourceContext {
 
     /// This context holding, under the same names as `other`, the owned ranges
     /// of `facts` that `other` holds and this one owns under other names, such
-    /// as `p[2..3]` for `(p + 2)[0..1]`. The names given claim nothing.
+    /// as `p[2..3]` for `(p + 2)[0..1]`. A name given claims what the names it
+    /// replaces claim over its base.
     pub(in crate::kernel) fn restated_as<'a>(
         mut self,
         other: &Self,
@@ -11544,11 +11563,16 @@ impl ResourceContext {
         assumptions: &PureFactContext,
     ) -> Self {
         for fact in facts {
-            if fact.memory_own_range().is_none()
-                || other.exact_count(fact) <= self.exact_count(fact)
-            {
+            let Some(range) = fact.memory_own_range() else {
+                continue;
+            };
+            if other.exact_count(fact) <= self.exact_count(fact) {
                 continue;
             }
+            let claims: Vec<_> = self
+                .memory_ranges_beside(range)
+                .flat_map(|held| held.written_parts(assumptions))
+                .collect();
             let named = fact.clone().without_written_claim();
             let restated = self
                 .clone()
@@ -11558,7 +11582,7 @@ impl ResourceContext {
                         .ok()
                 });
             if let Some((restated, _)) = restated {
-                self = restated;
+                self = claims.iter().fold(restated, Self::with_claimed_written);
             }
         }
         self
@@ -14372,51 +14396,63 @@ fn memory_range_in_element_width(range: &MemoryRange, width: u32) -> Option<Memo
     Some(with_constant_windows_of(respelled, range))
 }
 
-/// `respelled`, the bytes of `source` over one base in another element width or
-/// index width, with each written window of `source` that has constant bounds.
-/// A window that cuts an element keeps the whole elements inside it. Visits at
-/// most [`WrittenPart::WINDOW_LIMIT`] windows.
-fn with_constant_windows_of(mut respelled: MemoryRange, source: &MemoryRange) -> MemoryRange {
-    if !matches!(respelled.written, WrittenPart::Unknown)
-        || !matches!(source.written, WrittenPart::Windows(..))
-        || respelled.base() != source.base()
-    {
-        return respelled;
-    }
-    let width = u64::from(respelled.element_width());
-    for window in source.claimed_windows() {
-        let bounds = match window.wide_bound_operands() {
-            Some((start, end)) => start
-                .written_unsigned64_constant()
-                .zip(end.written_unsigned64_constant()),
-            None => window
-                .signed_constant_start()
-                .and_then(|start| u64::try_from(start).ok())
-                .zip(
-                    window
-                        .signed_constant_end()
-                        .and_then(|end| u64::try_from(end).ok()),
-                ),
+impl MemoryRange {
+    /// This written window with constant bounds in the element width and index
+    /// type of `like`, a range over the same base, and whether that is every
+    /// byte of it: a window that cuts an element keeps the whole elements
+    /// inside it.
+    fn constant_window_as(&self, like: &MemoryRange) -> Option<(MemoryRange, bool)> {
+        let (start, end) = match self.wide_bound_operands() {
+            Some((start, end)) => (
+                start.written_unsigned64_constant()?,
+                end.written_unsigned64_constant()?,
+            ),
+            None => (
+                u64::try_from(self.signed_constant_start()?).ok()?,
+                u64::try_from(self.signed_constant_end()?).ok()?,
+            ),
         };
-        let from = u64::from(window.element_width());
-        let Some((start, end)) =
-            bounds.and_then(|(start, end)| start.checked_mul(from).zip(end.checked_mul(from)))
-        else {
-            continue;
-        };
-        let (start, end) = (start.div_ceil(width), end / width);
+        let (from, to) = (
+            u64::from(self.element_width()),
+            u64::from(like.element_width()),
+        );
+        let (start, end) = (start.checked_mul(from)?, end.checked_mul(from)?);
+        let every_byte = start.is_multiple_of(to) && end.is_multiple_of(to);
         // Small enough to be the same number in either index width.
-        let (Ok(low), Ok(high)) = (i32::try_from(start), i32::try_from(end)) else {
-            continue;
-        };
+        let low = i32::try_from(start.div_ceil(to)).ok()?;
+        let high = i32::try_from(end / to).ok()?;
         if low >= high {
-            continue;
+            return None;
         }
-        let bound = |index: i32| match respelled.kind() {
+        let bound = |index: i32| match like.kind() {
             RangeIndexKind::Int32 => (index as u32).into(),
             RangeIndexKind::UInt64 => uint64_bound(index as u64),
         };
-        respelled.written = respelled.written.with_window(&bound(low), &bound(high));
+        let window = like
+            .with_stored_bounds(like.base().clone(), bound(low), bound(high))
+            .claimed_written(true);
+        Some((window, every_byte))
+    }
+}
+
+/// `respelled`, the bytes of `source` over one base in another element width or
+/// index width, with what `source` claims of all its bytes, or each written
+/// window of it that has constant bounds.
+/// A window that cuts an element keeps the whole elements inside it. Visits at
+/// most [`WrittenPart::WINDOW_LIMIT`] windows.
+fn with_constant_windows_of(mut respelled: MemoryRange, source: &MemoryRange) -> MemoryRange {
+    if !matches!(respelled.written, WrittenPart::Unknown) || respelled.base() != source.base() {
+        return respelled;
+    }
+    if source.claims_all_written() {
+        return respelled.claimed_written(true);
+    }
+    for window in source.claimed_windows() {
+        if let Some((window, _)) = window.constant_window_as(&respelled) {
+            respelled.written = respelled
+                .written
+                .with_window(&window.start_bound, &window.end_bound);
+        }
     }
     respelled
 }

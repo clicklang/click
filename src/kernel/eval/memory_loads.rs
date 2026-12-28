@@ -2205,10 +2205,7 @@ fn evaluate_retained_memory_load_case(
         }
     };
     // Construction storage remains unwritten under other possible pointer
-    // spellings. Authority alone cannot enable the external-memory shortcut;
-    // let ordinary alias resolution find actual writes first.
-    // Only the address as spelled may close this route: an object the facts
-    // alone place under it is asked about below, as an obligation.
+    // spellings, so a permitted read there owes that its bytes are written.
     let bytes_are_written = || {
         written.has_initialized_bytes_under(&pointer, value_type.byte_width(), assumptions)
             || read_authority.reads_claimed_bytes(
@@ -2224,22 +2221,22 @@ fn evaluate_retained_memory_load_case(
                 value_type,
             )
     };
-    // A clause that claims written bytes opens the route by claiming them, and
-    // a held body's clauses read bytes its fold showed written.
-    // Whether they include these is asked below, as an obligation.
+    // A read is named at its address whatever else may lie there. The address
+    // as spelled alone says whether a stored cell may show its bytes written:
+    // no clause claims them and this function did not write them here.
+    let allow_symbolic_external_load = read_authority.held;
     let claims_written_bytes = read_authority.claims_written_bytes(memory);
-    let allow_symbolic_external_load = read_authority.held
-        && (!memory.may_read_uninitialized_object(&pointer, value_type.byte_width())
-            || purpose == LoadPurpose::Logical
-            || assumptions.should_assume_held_resource_domains()
-            || claims_written_bytes
-            || written.has_initialized_bytes_at(&pointer, value_type.byte_width()));
-    // Storage only the facts place under this address owes its writes here:
-    // the route above returns before the checks below.
-    if allow_symbolic_external_load
+    let may_be_unwritten = purpose != LoadPurpose::Logical
+        && memory.may_read_uninitialized_object(&pointer, value_type.byte_width());
+    let a_cell_may_show_writes = allow_symbolic_external_load
+        && may_be_unwritten
+        && !assumptions.should_assume_held_resource_domains()
+        && !claims_written_bytes
+        && !written.has_initialized_bytes_at(&pointer, value_type.byte_width());
+    // The route above returns before the checks below.
+    let owes_writes = allow_symbolic_external_load
         && purpose != LoadPurpose::Logical
-        && (claims_written_bytes
-            && memory.may_read_uninitialized_object(&pointer, value_type.byte_width())
+        && (may_be_unwritten
             || crate::kernel::functions::read_may_meet_unwritten_object(
                 memory,
                 &pointer,
@@ -2253,8 +2250,11 @@ fn evaluate_retained_memory_load_case(
             &pointer,
             value_type.byte_width(),
             assumptions,
-        )
-    {
+        );
+    let forces_symbolic = allow_symbolic_external_load
+        && assumptions.should_force_symbolic_external_loads()
+        && !matches!(value_type, ProgramType::Parameter(_));
+    if owes_writes && (!a_cell_may_show_writes || forces_symbolic) {
         owe_initialized_read(
             purpose,
             &mut obligations,
@@ -2322,10 +2322,7 @@ fn evaluate_retained_memory_load_case(
     // erase the address needed for later frame transport.
     // An abstract value has no frame history to transport: a stored one is
     // the value, found by the lookups below.
-    if allow_symbolic_external_load
-        && assumptions.should_force_symbolic_external_loads()
-        && !matches!(value_type, ProgramType::Parameter(_))
-    {
+    if forces_symbolic {
         return vec![symbolic_path(memory, facts, obligations, assumptions)];
     }
 
@@ -2632,7 +2629,10 @@ fn evaluate_retained_memory_load_case(
                             )
                             .is_some())
                         && !alias_cache.resolution_distinct(&pointer, stored_pointer, split)
-                        && alias_cache.resolution_equal(&pointer, stored_pointer, assumptions)
+                        && (alias_cache.resolution_equal(&pointer, stored_pointer, assumptions)
+                            || a_cell_may_show_writes
+                                && !assumptions.should_defer_non_exact_condition_reasoning()
+                                && alias_cache.equal(&pointer, stored_pointer, assumptions))
                         && !alias_cache.resolution_distinct(&pointer, stored_pointer, assumptions)
                     {
                         selected_through_alias.set(true);
@@ -2786,6 +2786,23 @@ fn evaluate_retained_memory_load_case(
         // A cell only the facts select, too narrow for this read or of
         // another type, says nothing of it: the read without those facts
         // stays at the written address, and so does this one.
+    }
+    // A stored cell shows only its own bytes written.
+    let a_cell_shows_writes = || {
+        alias_selected
+            .as_ref()
+            .is_some_and(|cell| cell.native().byte_width() >= value_type.byte_width())
+    };
+    if owes_writes && a_cell_may_show_writes && !a_cell_shows_writes() {
+        owe_initialized_read(
+            purpose,
+            &mut obligations,
+            assumptions,
+            written,
+            &read_point,
+            &pointer,
+            value_type,
+        );
     }
 
     // Unlike external argument memory, a fresh heap block has a known
