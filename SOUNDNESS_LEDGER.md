@@ -4357,3 +4357,4 @@ generated in resource bodies. Speed not measured.
 - 18:32 (real, 12-28): 430 READY TO COUNT aa5d5a8e33 (on 6b00a2fade; gate, Clippy ok; 0 corpus changes): lane 26 counts 2,000. 445 trial: refuses 6/6 false, loses best-so-far pointers: being narrowed.
 - 18:34 (real, 12-28): #7710 RECOUNT: false 364->0 of 750; correct 607->579 (70 lost, 42 gained); +2,069 source lines. Raise-lower audit 123 of 195,672 fail, master's number being measured. Open: 35 sets, merge with 11bbb1953e.
 - 18:34 (real, 12-28): MEMCPY RULE FINAL 6fc3d1b2c8 (one commit on b232aae854; docs-only change over bec6511777; audit 0 of 1,013,903). pr-byte-copies.md. READY for the next list, after 18. 446: not #8139; already refused at #8138.
+- 18:36 (real, 12-28): 421 6b00a2fade CLEARED by lane 12 (0 of 706) and lane 21; only lane 3's all-in left. Lane 12 now attacks 430 aa5d5a8e33.
