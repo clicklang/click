@@ -14360,3 +14360,257 @@ void f(int32* a{parameters}) {{
         );
     }
 }
+
+/// The work of the steps of `f`, which gives `given` lists to one call while
+/// it holds `kept` others and as many unrelated facts. The nodes are
+/// allocations if `allocated`.
+fn work_of_giving_up_lists(given: usize, kept: usize, allocated: bool) -> usize {
+    use crate::instrumentation::{VerificationEvent, collect};
+
+    let list = |separator: &str, item: &dyn Fn(usize) -> String, from: usize, to: usize| {
+        (from..to).map(item).collect::<Vec<_>>().join(separator)
+    };
+    let all = given + kept;
+    let parameter = |index: usize| format!("struct node *p{index}");
+    let c = format!(
+        "struct node {{ struct node *next; int32 v; }};\nvoid drop({});\nvoid f({}) {{ drop({}); }}\n",
+        list(", ", &parameter, 0, given),
+        list(", ", &parameter, 0, all),
+        list(", ", &|index| format!("p{index}"), 0, given),
+    );
+    let click_parameter = |index: usize| format!("struct node* p{index}");
+    let consumes = list(
+        "\n",
+        &|index| format!("    consumes x{index}: list_at(p{index});"),
+        0,
+        given,
+    );
+    let source = format!(
+        r#"verifying "t.c";
+spec enum Links {{ Nil, Cons(Links) }}
+resource list_at(p: struct node*) {{
+    field model: Links;
+    match model {{
+        Links::Nil => {{ fact p == 0; }},
+        Links::Cons(rest_model) => {{
+            {}
+            owns *p;
+            owns rest: list_at(p->next);
+            fact p != 0;
+            fact rest.model == rest_model;
+        }},
+    }}
+}}
+extern void drop({}) {{
+{consumes}
+}}
+void f({}) {{
+{consumes}
+{}
+}} by {{
+    step(drop, {{ {} }});
+}}
+"#,
+        if allocated {
+            "owns allocation(p, sizeof(struct node));"
+        } else {
+            ""
+        },
+        list(", ", &click_parameter, 0, given),
+        list(", ", &click_parameter, 0, all),
+        list(
+            "\n",
+            &|index| format!("    owns x{index}: list_at(p{index});\n    requires p{index} != 0;"),
+            given,
+            all,
+        ),
+        list(", ", &|index| format!("x{index}: x{index}"), 0, given),
+    );
+    let (verified, events) = collect(|| verify_c_sources(&source, &[("t.c", &c)]));
+    verified.unwrap_or_else(|error| panic!("{given} given, {kept} kept: {}", error.message()));
+    events
+        .iter()
+        .filter_map(|event| match event {
+            VerificationEvent::TacticFinished { tactic, work, .. }
+                if tactic.tactic_name == "step" =>
+            {
+                Some(*work)
+            }
+            _ => None,
+        })
+        .sum()
+}
+
+#[test]
+fn a_call_that_gives_up_lists_costs_what_it_is_given() {
+    // Lists that own no allocation cannot be freed, so the call records nothing.
+    let added = |given, kept| {
+        work_of_giving_up_lists(given, kept, true) - work_of_giving_up_lists(given, kept, false)
+    };
+    let given = [2, 8, 32].map(|size| added(size, 0));
+    assert!(
+        given[0] > 0 && given.windows(2).all(|pair| pair[1] <= 5 * pair[0]),
+        "the record grows faster than the lists the call takes: {given:?}"
+    );
+    let kept = [2, 8, 32].map(|size| added(1, size));
+    assert!(
+        kept.iter().all(|work| *work == kept[0]),
+        "the record reads what the call is not given: {kept:?}"
+    );
+}
+
+/// The work of the `loop` tactic over a loop that frees a block of its own on
+/// every pass and carries `carried` lists, while the function holds `kept`
+/// others. The nodes are allocations if `allocated`.
+fn work_of_a_freeing_loop_that_carries_lists(
+    carried: usize,
+    kept: usize,
+    allocated: bool,
+) -> usize {
+    use crate::instrumentation::{VerificationEvent, collect};
+
+    let list = |separator: &str, item: &dyn Fn(usize) -> String, to: usize| {
+        (0..to).map(item).collect::<Vec<_>>().join(separator)
+    };
+    let all = carried + kept;
+    let c = format!(
+        "#include <stdlib.h>\nstruct node {{ struct node *next; int v; }};\nvoid f({}) {{ int n = 0; while (n < 3) {{ int *m = malloc(4); if (m != 0) {{ free(m); }} n = n + 1; }} }}\n",
+        list(", ", &|index| format!("struct node *p{index}"), all),
+    );
+    let owns = |to| {
+        list(
+            "\n",
+            &|index| format!("    owns x{index}: list_at(p{index});"),
+            to,
+        )
+    };
+    let source = format!(
+        r#"verifying "t.c";
+spec enum Links {{ Nil, Cons(Links) }}
+resource list_at(p: struct node*) {{
+    field model: Links;
+    match model {{
+        Links::Nil => {{ fact p == 0; }},
+        Links::Cons(rest_model) => {{
+            {}
+            owns *p;
+            owns rest: list_at(p->next);
+            fact p != 0;
+            fact rest.model == rest_model;
+        }},
+    }}
+}}
+void f({}) {{
+{}
+}} by {{
+    step();
+    step();
+    loop {{
+{}
+        invariant 0 <= n and n <= 3;
+        decreases 3 - n;
+        initialize by close();
+        maintain by {{
+            step();
+            step();
+            branch {{ true => {{ finish(); }} false => {{ finish(); }} }}
+        }}
+    }}
+    step_until(function.exit);
+    close();
+}}
+"#,
+        if allocated {
+            "owns allocation(p, sizeof(struct node));"
+        } else {
+            ""
+        },
+        list(", ", &|index| format!("struct node* p{index}"), all),
+        owns(all),
+        owns(carried),
+    );
+    let (verified, events) = collect(|| verify_c_sources(&source, &[("t.c", &c)]));
+    verified.unwrap_or_else(|error| panic!("{carried} carried, {kept} kept: {}", error.message()));
+    events
+        .iter()
+        .filter_map(|event| match event {
+            VerificationEvent::TacticFinished { tactic, work, .. }
+                if tactic.tactic_name == "loop" =>
+            {
+                Some(*work)
+            }
+            _ => None,
+        })
+        .sum()
+}
+
+#[test]
+fn a_freeing_loop_records_lists_for_what_it_carries() {
+    // Lists that own no allocation cannot be freed, so the exit records nothing.
+    let added = |carried, kept| {
+        work_of_a_freeing_loop_that_carries_lists(carried, kept, true)
+            - work_of_a_freeing_loop_that_carries_lists(carried, kept, false)
+    };
+    let carried = [2, 8, 16].map(|size| added(size, 0));
+    assert!(
+        carried[0] > 0 && carried.windows(2).all(|pair| pair[1] <= 5 * pair[0]),
+        "the record grows faster than the lists the loop carries: {carried:?}"
+    );
+    let kept = [2, 8, 16].map(|size| added(1, size));
+    assert!(
+        kept.iter().all(|work| *work == kept[0]),
+        "the record reads what the loop does not carry: {kept:?}"
+    );
+}
+
+/// A fold after a loop reads each cell of a quotient as a plain argument reads
+/// it, whatever else is held.
+#[test]
+fn a_fold_reads_a_quotient_of_a_kept_cell_beside_unrelated_resources() {
+    let works = [4, 16, 32].map(|count| {
+        let c = format!(
+            "int probe(int *p{}) {{ int i = 0; while (i < 3) {{ i = i + 1; p[0] = 5; }} return 0; }}\n",
+            pointers(count, "", |i| format!(", int *u{i}"))
+        );
+        let click = format!(
+            r#"verifying "probe.c";
+abstract resource tok(k: int32);
+resource box(p: int32*) {{ owns *p; owns p[1..2]; owns tok(p[1] / 2); }}
+int32 probe(int32* p{}) {{
+    owns box(p);
+    {}
+}} by {{
+    step();
+    step();
+    unfold(box(p));
+    loop {{
+        decreases 3 - i;
+        invariant 0 <= i and i <= 3;
+        invariant p[1] == old(p[1]);
+    }}
+    fold(box(p));
+    step_until(function.exit);
+    close();
+}}"#,
+            pointers(count, "", |i| format!(", int32* u{i}")),
+            pointers(count, "\n    ", |i| format!("owns box(u{i});")),
+        );
+        use crate::instrumentation::{VerificationEvent, collect};
+        let (verified, events) = collect(|| verify_c_sources(&click, &[("probe.c", &c)]));
+        verified.unwrap_or_else(|error| panic!("{}\n{click}", error.message()));
+        let reads = events.iter().filter_map(|event| match event {
+            VerificationEvent::OperationFinished { name, work, .. }
+                if name == "resource argument: read of a cell" =>
+           {
+                Some(*work)
+            }
+            _ => None,
+        });
+        reads.max().expect("the fold reads the quotient's cell")
+    });
+    eprintln!("the read of a quotient's cell beside unrelated resources: {works:?}");
+    assert!(
+        works[0] > 0 && works[2] <= works[0] + works[0] / 8,
+        "{works:?}"
+    );
+}

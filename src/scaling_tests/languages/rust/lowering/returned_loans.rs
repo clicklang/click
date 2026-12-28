@@ -58,6 +58,7 @@ fn borrowed_payloads_flow_outward_without_confusing_boxes_and_references() {
                 ),
             ] {
                 export.enums.push(Enum {
+                    has_drop: false,
                     name,
                     generic: None,
                     arguments: vec![],

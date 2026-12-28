@@ -20,6 +20,8 @@ mod congruence;
 use class_links::ClassLinks;
 pub(super) mod constants;
 mod constructor_matches;
+mod coverage_ranges;
+pub(super) use coverage_ranges::CoverageQuery;
 mod freed_places;
 use constructor_matches::MatchCarrier;
 mod integer_identities;
@@ -419,6 +421,14 @@ fn union_into_larger<T: Clone + Ord>(
     larger
 }
 
+/// The original operands survive every merge. Only the key used to find a
+/// congruent application changes when an operand acquires another root.
+#[derive(Clone, Copy)]
+struct RegisteredApplication {
+    written: Application,
+    signature: Application,
+}
+
 #[derive(Clone, Default)]
 pub(super) struct TermClasses {
     #[cfg(test)]
@@ -457,6 +467,7 @@ pub(super) struct TermClasses {
     /// Source propositions follow address and condition classes. Only the moved class is
     /// visited on union; queries select one key and never enumerate aliases.
     pointer_facts: PersistentMap<u64, PersistentMap<PointerFactKey, PointerFactBucket>>,
+    coverage_ranges: coverage_ranges::CoverageRanges,
     // One exact constructor witness per typed model class. Only a selected
     // equality's root operands are retained, once, so nested models are not
     // copied at every subtree. Union carries this witness in constant work.
@@ -675,10 +686,9 @@ pub(super) struct TermClasses {
     // Monotonic within one checked context; forks copy it and a restriction
     // starts a new graph. Queries read one flag.
     scalar_constant_conflict: bool,
-    applications: PersistentMap<u64, Application>,
+    applications: PersistentMap<u64, RegisteredApplication>,
     uses: PersistentMap<u64, PersistentSet<u64>>,
     signatures: PersistentMap<Application, u64>,
-    application_signatures: PersistentMap<u64, Application>,
 }
 
 impl TermClasses {
@@ -1424,7 +1434,9 @@ impl TermClasses {
             if self.non_affine_classes.contains(&class) {
                 continue;
             }
-            let application = *self.applications.get(&id).expect("registered application");
+            let application = *self
+                .written_application(id)
+                .expect("registered application");
             for child in application.operands() {
                 if !self.watch_affine_operand(id, class, child, &mut pending) {
                     break;
@@ -1504,7 +1516,7 @@ impl TermClasses {
             self.affine_applications.remove(&root);
             for id in applications.iter() {
                 crate::instrumentation::record_deterministic_work(1);
-                let application = *self.applications.get(id).expect("application");
+                let application = *self.written_application(*id).expect("application");
                 if let Application::Address(block, _) = application {
                     let block = self.address_blocks.get(&block).expect("address block");
                     self.mark_non_affine_block(block.clone());
@@ -2237,8 +2249,19 @@ impl TermClasses {
         self.constant_uses.insert(root, uses.with_value(id));
     }
 
+    fn written_application(&self, id: u64) -> Option<&Application> {
+        self.applications.get(&id).map(|record| &record.written)
+    }
+
+    /// The sole first visit, including a delayed read attached to a scalar
+    /// that already has an ID. Install dependencies exactly once.
     fn register_application(&mut self, id: u64, application: Application) {
-        self.applications.insert(id, application);
+        debug_assert!(!self.applications.contains_key(&id));
+        let record = RegisteredApplication {
+            written: application,
+            signature: application.signature(self),
+        };
+        self.applications.insert(id, record);
         let class = self.root(id);
         // Conditions and footprint predicates are boolean observations,
         // never address operands. Their congruence uses remain in `uses`.
@@ -2287,7 +2310,8 @@ impl TermClasses {
         }
         self.watch_affine_applications(dependencies);
         let mut pending = PendingUnions::default();
-        self.reindex_application(id, &mut pending);
+        self.propagate_application(id, record, &mut pending);
+        self.relate_machine_application(id, true, &mut pending);
         self.close_pending(pending);
     }
 
@@ -2337,8 +2361,10 @@ impl TermClasses {
             if let (
                 Some(Application::Apply(left_tag, left)),
                 Some(Application::Apply(right_tag, right)),
-            ) = (self.applications.get(&left), self.applications.get(&right))
-                && left_tag == right_tag
+            ) = (
+                self.written_application(left),
+                self.written_application(right),
+            ) && left_tag == right_tag
                 && self.argument_tags.contains(left_tag)
             {
                 pending.push(MergeRule::ConstructorField, (*left, *right));
@@ -2350,7 +2376,7 @@ impl TermClasses {
     fn constructor_fields(&self, mut id: u64) -> Option<(u64, Vec<u64>)> {
         let mut fields = Vec::new();
         while !self.constructor_heads.contains_key(&id) {
-            let Some(Application::Apply(head, field)) = self.applications.get(&id) else {
+            let Some(Application::Apply(head, field)) = self.written_application(id) else {
                 return None;
             };
             fields.push(*field);
@@ -2365,7 +2391,7 @@ impl TermClasses {
     }
 
     fn record_condition_kind_truth(&mut self, node: u64, truth: u8) {
-        if let Some(Application::Condition(kind, _, _)) = self.applications.get(&node).copied() {
+        if let Some(Application::Condition(kind, _, _)) = self.written_application(node).copied() {
             if truth & 1 != 0 {
                 self.condition_kinds = self.condition_kinds.with_value((kind, true));
             }
@@ -2491,7 +2517,7 @@ impl TermClasses {
     /// is a false equality's condition node; one lookup per operand.
     fn cast_disequality_truth(&mut self, node: u64) {
         let Some(Application::Condition(congruence::ConditionKind::MachineEq(_), left, right)) =
-            self.applications.get(&node).copied()
+            self.written_application(node).copied()
         else {
             return;
         };
@@ -2602,19 +2628,29 @@ impl TermClasses {
         })
     }
 
-    fn reindex_application(&mut self, id: u64, pending: &mut PendingUnions) {
-        crate::instrumentation::record_deterministic_work(1);
-        let previous = self.application_signatures.get(&id).copied();
-        if let Some(old) = previous
-            && self.signatures.get(&old) == Some(&id)
-        {
-            self.signatures.remove(&old);
+    /// A merge can change the key, or just supply a new constant. Only
+    /// retire the previous key if this ID was the witness stored under it.
+    fn revisit_application(&mut self, id: u64, pending: &mut PendingUnions) {
+        let mut record = *self.applications.get(&id).expect("registered application");
+        let signature = record.written.signature(self);
+        if signature != record.signature {
+            if self.signatures.get(&record.signature) == Some(&id) {
+                self.signatures.remove(&record.signature);
+            }
+            record.signature = signature;
+            self.applications.insert(id, record);
         }
-        let signature = self
-            .applications
-            .get(&id)
-            .expect("registered application")
-            .signature(self);
+        self.propagate_application(id, record, pending);
+        self.relate_machine_application(id, false, pending);
+    }
+
+    fn propagate_application(
+        &mut self,
+        id: u64,
+        RegisteredApplication { written, signature }: RegisteredApplication,
+        pending: &mut PendingUnions,
+    ) {
+        crate::instrumentation::record_deterministic_work(1);
         // Equality inputs merge operands rather than adding a second truth
         // predicate. A disequality becomes contradictory when those operands
         // meet, including after a late congruence merge. Parent-use indexing
@@ -2644,7 +2680,6 @@ impl TermClasses {
                 self.retain_condition_truth(id, truth);
             }
         }
-        let written = *self.applications.get(&id).expect("registered application");
         if written
             .operands()
             .any(|operand| self.is_non_affine_operand(operand))
@@ -2825,8 +2860,6 @@ impl TermClasses {
         } else {
             self.signatures.insert(signature, id);
         }
-        self.application_signatures.insert(id, signature);
-        self.relate_machine_application(id, previous.is_none(), pending);
     }
 
     fn join(&mut self, rule: MergeRule, pair: (u64, u64)) -> bool {
@@ -2918,12 +2951,15 @@ impl TermClasses {
                 self.freed_addresses.remove(&moved);
                 self.freed_addresses.insert(kept, freed);
             }
-            self.freed_places.merge(moved, kept);
+            if let Some(joined) = self.freed_places.merge(moved, kept) {
+                self.coverage_ranges.merge_places(joined);
+            }
             if let Some(pointer) = self.numeric_addresses.get(&moved).cloned() {
                 self.numeric_addresses.remove(&moved);
                 self.retain_numeric_address(kept, pointer);
             }
             self.merge_pointer_facts(moved, kept);
+            self.coverage_ranges.merge_classes(moved, kept);
             self.merge_constructor_matches(moved, kept);
             if let Some(constructor) = self.algebraic_constructors.get(&moved).cloned() {
                 crate::instrumentation::record_deterministic_work(1);
@@ -3037,7 +3073,7 @@ impl TermClasses {
                     self.uint64_constants.insert(kept, value);
                     let uses = self.constant_uses.get(&kept).cloned().unwrap_or_default();
                     for id in uses.iter() {
-                        self.reindex_application(*id, &mut pending);
+                        self.revisit_application(*id, &mut pending);
                     }
                 }
                 self.uint64_constants.remove(&moved);
@@ -3051,7 +3087,7 @@ impl TermClasses {
                     self.machine128_constants.insert(kept, value);
                     let uses = self.constant_uses.get(&kept).cloned().unwrap_or_default();
                     for id in uses.iter() {
-                        self.reindex_application(*id, &mut pending);
+                        self.revisit_application(*id, &mut pending);
                     }
                 }
                 self.machine128_constants.remove(&moved);
@@ -3066,7 +3102,7 @@ impl TermClasses {
                     self.narrow_constants.insert(kept, value);
                     let uses = self.constant_uses.get(&kept).cloned().unwrap_or_default();
                     for id in uses.iter() {
-                        self.reindex_application(*id, &mut pending);
+                        self.revisit_application(*id, &mut pending);
                     }
                 }
                 _ => {}
@@ -3080,7 +3116,7 @@ impl TermClasses {
                 self.int32_constants.insert(kept, value);
                 let literal_uses = self.constant_uses.get(&kept).cloned().unwrap_or_default();
                 for id in literal_uses.iter() {
-                    self.reindex_application(*id, &mut pending);
+                    self.revisit_application(*id, &mut pending);
                 }
             }
             self.int32_constants.remove(&moved);
@@ -3098,7 +3134,7 @@ impl TermClasses {
                     // a curried narrow operation only needs this notification
                     // when it first acquires a literal.
                     if matches!(narrow, [Some(_), None]) && !moved_uses.contains(id) {
-                        self.reindex_application(*id, &mut pending);
+                        self.revisit_application(*id, &mut pending);
                     }
                     kept_literal_uses = kept_literal_uses.with_value(*id);
                 }
@@ -3112,8 +3148,8 @@ impl TermClasses {
                 let additions = self.constant_uses.get(&kept).cloned().unwrap_or_default();
                 for id in additions.iter() {
                     crate::instrumentation::record_deterministic_work(1);
-                    if matches!(self.applications.get(id), Some(Application::Add(..))) {
-                        self.reindex_application(*id, &mut pending);
+                    if matches!(self.written_application(*id), Some(Application::Add(..))) {
+                        self.revisit_application(*id, &mut pending);
                     }
                 }
             }
@@ -3121,7 +3157,7 @@ impl TermClasses {
             for id in moved_uses.iter() {
                 crate::instrumentation::record_deterministic_work(1);
                 kept_uses = kept_uses.with_value(*id);
-                self.reindex_application(*id, &mut pending);
+                self.revisit_application(*id, &mut pending);
             }
             self.uses.remove(&moved);
             if !kept_uses.is_empty() {

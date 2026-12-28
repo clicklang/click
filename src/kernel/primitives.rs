@@ -419,6 +419,7 @@ mod memory_state;
 pub(crate) use observed_population_families::ObservedPopulationFamilies;
 mod persistent_map;
 pub(crate) use memory_state::BlockMembership;
+pub(in crate::kernel) use memory_state::LoopNewBlocks;
 pub use memory_state::RecordedInteger;
 pub(in crate::kernel) use memory_state::ResourceParameterRefusal;
 pub(crate) use memory_state::StepResults;
@@ -453,7 +454,7 @@ pub use iterated::{IteratedGuard, IteratedMemory};
 pub(in crate::kernel) mod canonical_fact_set;
 mod composition_member_index;
 mod memory_equality_index;
-pub(in crate::kernel) use memory_equality_index::MemoryFrames;
+pub(in crate::kernel) use memory_equality_index::{AddressCoordinate, MemoryFrames, ReadIntervals};
 mod sequence_values;
 pub use sequence_values::{SequenceTerm, SequenceTermNode, SequenceValues, SequenceValuesIter};
 mod descriptor_values;
@@ -613,7 +614,8 @@ pub enum Producer {
     /// body first names it.
     ResourceWitness,
     /// The start of every new block no address names, by which a function
-    /// remembers that it may have one. Only number zero is used.
+    /// remembers that it may have one. Number one stands for one a loop may
+    /// have stored; no other is used.
     UnnamedNewBlock,
     /// Resource binders in the modeled runtime, in declaration order.
     RuntimeResourceBinder,
@@ -7144,6 +7146,10 @@ pub struct CompositeResourceDefinition {
     pub(super) resource_parameters: Vec<ResourceSpec>,
     pub(super) instance_schema: Option<ResourceFieldSchema>,
     pub(super) matched: Option<ResourceMatchBody>,
+    /// An exhaustive match on a program argument. Both the source and
+    /// compiled clauses keep the same order. Only the selected range is
+    /// a conjunction. The full list is for definition-wide analyses.
+    pub(super) payloads: Option<ProgramResourceArms>,
     pub(super) name: String,
     pub(super) parameters: Vec<ProgramParameter>,
     /// Existential witnesses bound inside the body (`let next: T where P`).
@@ -7164,7 +7170,8 @@ pub struct CompositeResourceDefinition {
     /// A definition-level restriction on direct transfer to another thread.
     /// Computed when definitions are installed, including contained families.
     pub(super) thread_confined: bool,
-    /// Transitive mutex-authority ingredient marker; contract protocol effects are not modeled yet.
+    /// Whether this family owns mutex authority directly or through children.
+    /// Contract compilation projects transfer dependencies only along these paths.
     pub(super) contains_mutex_authority: bool,
     /// Whether the body has a `views` clause of its own. Computed when
     /// definitions are installed.
@@ -7226,6 +7233,14 @@ pub struct CompositeResourceDefinition {
     /// body is empty and no proof step folds, unfolds, or observes one. Only
     /// a trusted contract produces or consumes an instance.
     pub(super) sealed: bool,
+}
+
+/// An enum passed as a program argument already identifies the payload.
+/// Unlike a hidden model field it needs no instance or fresh witnesses.
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub struct ProgramResourceArms {
+    parameter: usize,
+    ranges: Arc<BTreeMap<String, (usize, usize)>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
@@ -7500,6 +7515,8 @@ pub struct ExecutionEnvironment {
     /// out is taken from the one held instance its clause selects.
     pub(crate) selected_call_value_arguments:
         Option<std::sync::Arc<(String, Vec<(String, StoredProgramValue)>)>>,
+    /// Present only while the proof driver prepares one expandable call.
+    pub(crate) call_value_plan: Option<crate::kernel::search::call_values::CallValuePlan>,
     pub(super) functions: std::sync::Arc<BTreeMap<String, ProgramFunction>>,
     pub(super) function_contracts: std::sync::Arc<BTreeMap<String, FunctionContract>>,
     pub(super) reference_binding_rules:
@@ -7563,6 +7580,7 @@ impl std::fmt::Debug for ExecutionEnvironment {
                 "selected_call_value_arguments",
                 &self.selected_call_value_arguments,
             )
+            .field("call_value_plan", &self.call_value_plan)
             .field("functions", &self.functions)
             .field("function_contracts", &self.function_contracts)
             .field("reference_binding_rules", &self.reference_binding_rules)
@@ -7594,6 +7612,7 @@ impl PartialEq for ExecutionEnvironment {
             && self.selected_call_resource_arguments == other.selected_call_resource_arguments
             && self.selected_call_binders == other.selected_call_binders
             && self.selected_call_value_arguments == other.selected_call_value_arguments
+            && self.call_value_plan == other.call_value_plan
             && self.functions == other.functions
             && self.function_contracts == other.function_contracts
             && self.reference_binding_rules == other.reference_binding_rules
@@ -18038,9 +18057,9 @@ pub(super) struct AtomicConnectionFacts {
 }
 
 /// The representation and deferral choices a context reasons under, one bit
-/// each. The bits occupy the top byte of the context's content fingerprint.
+/// each. The bits occupy the top half of the context's content fingerprint.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
-pub(super) struct ReasoningPolicy(u16);
+pub(super) struct ReasoningPolicy(u32);
 
 impl ReasoningPolicy {
     pub(super) const DEFER_NON_EXACT_LOADABILITY_OBLIGATIONS: Self = Self(1 << 0);
@@ -18071,13 +18090,16 @@ impl ReasoningPolicy {
     /// Evaluate the place of any other resource clause, such as one a call or
     /// a fold supplies, which owes what [`Self::ASSUME_CLAUSE_PLACES`] assumes.
     pub(super) const OWE_CLAUSE_PLACES: Self = Self(1 << 15);
+    /// Lower a resource body's members: a computed argument reads a cell as a
+    /// plain one does, not only where its value is still cached.
+    pub(super) const READ_BODY_CELLS_FROM_STORAGE: Self = Self(1 << 16);
 
     pub(super) fn contains(self, choice: Self) -> bool {
         self.0 & choice.0 != 0
     }
 
     pub(super) fn fingerprint(self) -> u64 {
-        u64::from(self.0) << 48
+        u64::from(self.0) << 32
     }
 
     pub(super) fn toggle(&mut self, choice: Self) {

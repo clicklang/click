@@ -1308,13 +1308,17 @@ create a guard, and neither `views mutex_guard(mu)` nor a quantity is allowed.
 A wrapper containing a guard is thread-confined, including through nested
 wrappers.
 
-A helper may preserve a folded guard-bearing instance with an ordinary
-`owns h: holding(counter);` clause. The kernel frames its mutex protocol:
-initialization, acquisition, release, and destruction are all forbidden while
-checking that helper, and nested calls must satisfy the same preserving
-boundary. The caller recovers the wrapper and the unchanged acquisition.
+An ordinary `owns h: holding(counter);` clause preserves the wrapper and
+the exact acquisition. The helper may unpack and repack it. Unlocking and
+relocking would change the acquisition.
 
-A helper can unfold and refold that wrapper, or receive the guard directly:
+A synchronous helper can instead declare `produces h: holding(counter);`
+or `consumes h: holding(counter);` and preserve a `mutex_use` for that
+mutex. The wrapper can own the protected memory and describe its contents.
+Each guard must be an unconditional ingredient, including inside a named
+child. See [guard transfers](../internals/mutex-resource-contracts.md#acquiring-and-releasing-helpers).
+
+The same preservation rule applies to a direct guard input.
 
 <!-- verified-example: mdtests/mutex_guard_direct_contract.md -->
 ```click
@@ -2070,6 +2074,20 @@ normalized back into `p[0..2]`.
 The same mechanism works for symbolic one-cell subranges when current facts
 prove the subrange is covered, and for a range returned over a displaced
 pointer such as `x + i`, which rejoins its neighbours over `x`.
+
+A subrange lent only as a view rejoins too, once the borrow has ended. So
+calls in a row can each name a different element:
+
+<!-- verified-example: mdtests/calls_in_a_row_at_different_indices.md -->
+```click
+int32 views(int32 *a, int32 i, int32 j, int32 n) {
+    ...
+    owns a[0..n];
+}
+```
+
+After `get(a + i)` returns, the caller holds `owns a[0..n]` again and can call
+`put(a + j)`. A piece still under a borrow stays apart until that borrow ends.
 
 ## Element width
 

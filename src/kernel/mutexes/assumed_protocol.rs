@@ -185,10 +185,7 @@ impl AssumedMutexProtocol {
         if state.resources.mutex_guard_at(self.mutex()).is_some() {
             return Err("mutex is already guarded".into());
         }
-        let fact = ResourceFact::own(Resource::MutexGuard(super::super::MutexIdentity {
-            epoch: Some(fresh_acquisition_epoch()?),
-            mutex: self.mutex().clone(),
-        }));
+        let fact = fresh_assumed_guard(self.mutex())?;
         let (memory, payload) =
             self.acquire_payload(state, definition, output, acquired_from, budget)?;
         let resources = state
@@ -241,7 +238,7 @@ impl AssumedMutexProtocol {
             // expose their authorities when unfolded.
             if definition.matched.is_none()
                 && definition.witnesses.is_empty()
-                && definition.condition.is_none()
+                && !definition.has_conditional_body()
                 && definition.children.is_empty()
                 && definition.resource_parameters.is_empty()
                 && definition.contains().iter().any(|spec| {
@@ -721,7 +718,7 @@ pub(super) fn mint_protected_instance(
         || definition.instance_field_schema() != Some(description.schema())
         || definition.recursive
         || definition.matched.is_some()
-        || definition.condition.is_some()
+        || definition.has_conditional_body()
         || !definition.witnesses.is_empty()
         || !definition.resource_parameters().is_empty()
         || !description.resource_arguments().is_empty()

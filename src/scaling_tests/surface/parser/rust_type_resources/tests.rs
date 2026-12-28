@@ -30,6 +30,7 @@ fn type_resource_work(impls: usize, methods: usize) -> (usize, usize) {
         EnumInstance {
             value_type,
             declaration: Enum {
+                has_drop: false,
                 name: option.clone(),
                 generic: Some("Option".into()),
                 arguments: vec![payload.clone()],
@@ -213,5 +214,100 @@ fn copy_scopes_visit_each_declaration_and_its_uses_once() {
             (length..=3 * length).contains(&work),
             "n={count}, work={work}"
         );
+    }
+}
+
+/// All arms have owners. Building a Boolean match for each one would
+/// re-emit every other arm for every payload.
+#[test]
+fn owning_variants_are_elaborated_once_per_arm() {
+    use crate::kernel::{AlgebraicType, AlgebraicValueType, AlgebraicVariantType, ProgramType};
+    use std::fmt::Write;
+    let mut samples = Vec::new();
+    for count in [8, 32, 128] {
+        let ty = AlgebraicType::with_imports(
+            "Choice".into(),
+            vec![],
+            (0..count)
+                .map(|i| AlgebraicVariantType {
+                    name: format!("Arm{i}"),
+                    fields: vec![AlgebraicValueType::Program(ProgramType::UInt32)],
+                })
+                .collect::<Vec<_>>()
+                .into(),
+            [],
+        )
+        .unwrap();
+        let mut source = String::from("resource slot(o: Choice) { match o {");
+        for i in 0..count {
+            writeln!(source, "Choice::Arm{i}(value) => {{ owns item(value); }},").unwrap();
+        }
+        source.push_str("} }");
+        let mut parser = enum_resource_parser(&source, &ty);
+        let (parsed, work) = crate::instrumentation::measure_deterministic_work(|| {
+            parser.parse_resource_definition(false).unwrap()
+        });
+        let body = parsed.composite_body.as_ref().unwrap();
+        assert!(body.payloads.is_some());
+        assert_eq!(body.contains.len(), count);
+        assert!(work >= count);
+        samples.push(work);
+    }
+    for pair in samples.windows(2) {
+        assert!(pair[1] <= pair[0] * 5, "{samples:?}");
+    }
+}
+
+/// Each owned field projects the same embedded product, independent of
+/// the number and order of the other fields.
+#[test]
+fn embedded_product_resources_use_their_declared_field_indices() {
+    use crate::kernel::{AlgebraicType, AlgebraicValueType, AlgebraicVariantType, ProgramType};
+    use std::fmt::Write;
+    let mut samples = Vec::new();
+    for width in [8, 32, 128] {
+        let record = AlgebraicType::with_imports(
+            "Wrap".into(),
+            vec![],
+            vec![AlgebraicVariantType {
+                name: "Wrap".into(),
+                fields: vec![AlgebraicValueType::Program(ProgramType::UInt32); width],
+            }]
+            .into(),
+            [],
+        )
+        .unwrap();
+        let ty = AlgebraicType::with_imports(
+            "Choice".into(),
+            vec![],
+            vec![AlgebraicVariantType {
+                name: "Item".into(),
+                fields: vec![record.value_type()],
+            }]
+            .into(),
+            [record],
+        )
+        .unwrap();
+        let mut source = String::from("resource slot(o: Choice) { match o { Choice::Item(r) => {");
+        for i in (0..width).rev() {
+            writeln!(source, "owns item(r.{i});").unwrap();
+        }
+        source.push_str("}, } }");
+        let mut parser = enum_resource_parser(&source, &ty);
+        let (parsed, work) = crate::instrumentation::measure_deterministic_work(|| {
+            parser.parse_resource_definition(false).unwrap()
+        });
+        let body = parsed.composite_body.as_ref().unwrap();
+        assert_eq!(body.contains.len(), width);
+        for (i, clause) in body.contains.iter().rev().enumerate() {
+            assert!(matches!(clause, ResourceClause::Declared { arguments, .. }
+                if matches!(arguments.as_slice(),
+                    [SyntaxTerm::ProgramExpression(ProgramExpression::EnumField { index, .. })] if *index == i)));
+        }
+        assert!(work >= width);
+        samples.push(work);
+    }
+    for pair in samples.windows(2) {
+        assert!(pair[1] <= pair[0] * 5, "{samples:?}");
     }
 }
