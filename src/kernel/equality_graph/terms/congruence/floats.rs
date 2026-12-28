@@ -138,7 +138,7 @@ impl TermClasses {
         value: bool,
     ) {
         let node = self.float_predicate_node(root);
-        let kind = match self.applications.get(&node).copied() {
+        let kind = match self.written_application(node).copied() {
             Some(Application::Condition(kind, left, right)) => {
                 if value && matches!(kind, ConditionKind::FloatIdentity(_)) {
                     self.join(MergeRule::FloatIdentity, (left, right));
