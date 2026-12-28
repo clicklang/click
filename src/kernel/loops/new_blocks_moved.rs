@@ -28,6 +28,7 @@ pub(super) fn new_blocks_moved(
     let mut search = Search {
         entry,
         escaped,
+        in_parts: false,
         declared: BTreeSet::new(),
         pointer_steps: BTreeSet::new(),
     };
@@ -49,10 +50,12 @@ pub(super) fn new_blocks_moved(
                 _ => false,
             }
     });
-    NewBlocksMoved {
-        stored: moves && statement_may_store_a_pointer(body, entry, escaped),
-        assigned,
-    }
+    // An integer may be part of one, and storing its parts stores it. No
+    // pointer local is written in parts.
+    search.in_parts = true;
+    let stored = moves && statement_may_store_a_pointer(body, entry, escaped, false)
+        || statement_may_store_a_pointer(body, entry, escaped, true) && search.moves_one(body);
+    NewBlocksMoved { stored, assigned }
 }
 
 fn holds_one_at_entry(name: &BindingName, entry: &ExecutionState) -> bool {
@@ -68,6 +71,8 @@ fn holds_one_at_entry(name: &BindingName, entry: &ExecutionState) -> bool {
 struct Search<'a> {
     entry: &'a ExecutionState,
     escaped: &'a BTreeSet<BindingName>,
+    /// Whether to look for the integers that may be part of one instead.
+    in_parts: bool,
     /// Pointer locals the body declares, and its steps that give a pointer.
     declared: BTreeSet<BindingName>,
     pointer_steps: BTreeSet<u32>,
@@ -109,6 +114,13 @@ impl Search<'_> {
             ProgramStatement::InitializeScalarArray { source, .. } => {
                 self.memory_hides_one() || self.gives_one(source)
             }
+            // A part put back in its own cell moves nowhere.
+            ProgramStatement::Store { pointer, value }
+            | ProgramStatement::TypedStore { pointer, value, .. }
+                if self.in_parts =>
+            {
+                self.gives_part(value, pointer)
+            }
             ProgramStatement::Store { value, .. }
             | ProgramStatement::TypedStore { value, .. }
             | ProgramStatement::Assign {
@@ -142,11 +154,21 @@ impl Search<'_> {
         let entry = self.entry;
         let holds_one = |ty: Option<ProgramType>| {
             self.memory_hides_one()
-                && ty.is_none_or(|ty| !matches!(ty.checked_byte_width(), Some(2 | 4)))
+                && ty.is_none_or(|ty| match self.in_parts {
+                    true => !ty.is_pointer(),
+                    false => !matches!(ty.checked_byte_width(), Some(2 | 4)),
+                })
         };
         let pointee =
             |pointer| crate::kernel::eval::program_expression_pointee_type(entry, pointer);
         match expression {
+            Variable(name) if self.in_parts => {
+                // What the body itself gives a local is looked at there.
+                return match entry.locals.get(name) {
+                    Some(value) => value.pointer().is_none() && !value.is_a_constant_or_parameter(),
+                    None => entry.locals.binding(name).is_some() || name.static_id().is_some(),
+                };
+            }
             Variable(name) => {
                 return holds_one_at_entry(name, entry)
                     || self.memory_hides_one()
@@ -183,6 +205,26 @@ impl Search<'_> {
             found = found || self.gives_one(child);
         });
         found
+    }
+
+    /// [`Self::gives_one`] for the value stored at `cell`, whose own reads of
+    /// that cell do not count.
+    fn gives_part(&self, value: &ProgramExpression, cell: &ProgramExpression) -> bool {
+        use ProgramExpression::*;
+        crate::instrumentation::record_deterministic_work(1);
+        match value {
+            Load(pointer) | TypedLoad { pointer, .. } if **pointer == *cell => false,
+            Index(array, index) if matches!(cell, Add(base, by) if (base, by) == (array, index)) => {
+                false
+            }
+            BitwiseXor(left, right)
+            | BitwiseAnd(left, right)
+            | BitwiseOr(left, right)
+            | Add(left, right)
+            | Subtract(left, right) => self.gives_part(left, cell) || self.gives_part(right, cell),
+            Cast { expression, .. } => self.gives_part(expression, cell),
+            _ => self.gives_one(value),
+        }
     }
 
     /// Whether a value cast to a pointer is a constant, or a pointer as its form
