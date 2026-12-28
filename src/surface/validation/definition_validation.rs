@@ -4413,6 +4413,39 @@ mod contract_name_tests {
     }
 
     #[test]
+    fn a_resource_parameter_type_and_a_predicate_read_only_bound_names() {
+        let cell = "resource cell(q: int32*) { field v: int32; owns *q; }\n";
+        let error = |declaration: &str| {
+            parser::parse(&format!("{cell}{declaration}"))
+                .expect_err(declaration)
+                .message()
+                .to_owned()
+        };
+        let refused = error("resource r(p: int32*, t: cell(n)) { field w: int32; }");
+        assert!(
+            refused.contains("unknown name `n` in `t: cell(n)` (resource `r` parameter)"),
+            "{refused}"
+        );
+        for body in ["x > n", "(forall (n: int32) { n == n }) and n == x"] {
+            let refused = error(&format!("predicate q(x: int32) {{ {body} }}"));
+            assert!(
+                refused.contains("predicate `q` reads the C object `n` by name"),
+                "{refused}"
+            );
+        }
+        for declaration in [
+            "resource r(p: int32*, t: cell(p)) { field w: int32; owns t; fact t.v == w; }",
+            "predicate q(x: int32) { forall (n: int32) { n == x implies x == n } }",
+            "contract void clears(int32* q) { owns *q; }\n\
+             void n(int32* q) { owns *q; }\n\
+             predicate q(x: int32) { clears(&n) and x > 0 }",
+        ] {
+            parser::parse(&format!("{cell}{declaration}"))
+                .unwrap_or_else(|error| panic!("{declaration}: {}", error.message()));
+        }
+    }
+
+    #[test]
     fn true_and_false_are_bool_literals_that_compare_only_with_bool_values() {
         for (clause, accepted) in [
             ("ensures result == true;", false),
