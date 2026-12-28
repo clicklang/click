@@ -16987,7 +16987,7 @@ impl ResourceFact {
                 .is_some_and(|quantity| stored_quantity_is_zero(quantity, assumptions))
     }
 
-    pub(crate) fn has_proven_positive_quantity(&self, assumptions: &PureFactContext) -> bool {
+    pub fn has_proven_positive_quantity(&self, assumptions: &PureFactContext) -> bool {
         self.has_valid_exclusive_access()
             && self
                 .owned_quantity_stored()

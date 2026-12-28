@@ -617,7 +617,9 @@ fn name_folded_composite_resource_cells(
         let Some(composite_body) = definition.composite_body() else {
             continue;
         };
-        if composite_body.condition().is_some() {
+        if composite_body.condition().is_some()
+            || (resource.is_own() && !resource.has_proven_positive_quantity(assumptions))
+        {
             continue;
         }
         let compiled = crate::surface::verification::compiled_composite_resource_definitions(
@@ -854,6 +856,10 @@ pub(super) fn project_initial_composite_resource_cores(
             continue;
         };
         if is_owned && !include_owned {
+            continue;
+        }
+        // A resource held no times has no cells to read.
+        if is_owned && !head.has_proven_positive_quantity(&assumptions) {
             continue;
         }
         let compiled = crate::surface::verification::compiled_composite_resource_definitions(
