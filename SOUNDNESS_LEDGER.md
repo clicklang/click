@@ -4166,3 +4166,4 @@ generated in resource bodies. Speed not measured.
 - 10:01 (real, 12-28): lock rule: apart from the wrap hole, all other areas hold (subscribers, named contracts, callbacks, extern, throwing, C++/Rust contract check); time as master.
 - 10:07 (real, 12-28): row 330 now SEVERE (lane 1): wrong result with clang; lane 1 measures (a) held range counted in bytes/64-bit index, (b) null, (c) no held range owes defined(p+n); lane 27 checks ec644722d. Exploit NOT to be pushed.
 - 10:08 (real, 12-28): 46/95 = b602a7c6d3 (lane 13): suite 11,443, Clippy; the two losses fixed (memset + loop, equal pointer); 0 false in ~18,700 on the older hash; rerun by 7, 17, 20, 26; page next.
+- 10:09 (real, 12-28): store-step test 51dfe02197 (lane 12, pr-store-step-test.md) READY = item G, asked; useful before 13:00 UTC. 426 = 67570002fe, gate running.
