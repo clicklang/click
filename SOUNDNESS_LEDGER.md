@@ -4140,3 +4140,4 @@ generated in resource bodies. Speed not measured.
 - 08:47 (real, 12-28): 423 recommendation now the SIMPLE rule (218 lines; page423.md): same verdicts as the 469-line one on lane 19's sets, 3 of 40 everyday loops lost. Needs final hash, attack, scaling test, gate; then USER.
 - 08:53 (real, 12-28): tree 9c5b76cb2e (380+381 on e4eaa9afcd) gating at lane 7; 380 conflicts in scaling_tests.rs (keep both). 388 as built accepts 14 of 128 sampled false: 9 to cover in the small version.
 - 08:54 (real, 12-28): LOCK RULE f809e943d9: planners replaced by one-lookup direct rule; 61 of 61 ordinary contracts; 0 of 159 false; gate running; lane 21 attacks.
+- 08:56 (real, 12-28): 419 = c29f19200d (one commit on e4eaa9afcd, local, gate running); 423 choice 2 to be built on it.
