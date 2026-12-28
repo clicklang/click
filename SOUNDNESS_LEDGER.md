@@ -4306,3 +4306,4 @@ generated in resource bodies. Speed not measured.
 - 16:23 (real, 12-28): ITEM 3 READY: lc 554->0 false, 0 of 2,368 lost; cv 0 lost, 606 gained (of 2,066). 421 repair built (39 correct ok). Lane 21: a false C++ program refused on master, accepted by 421 (kept fold's field equation q->next == t, t freed): lane 26 traces, 421 held for it.
 - 16:24 (real, 12-28): 380 merged with master in w-380 (31d2206756), Clippy running; ready to open on yes (pr380.md).
 - 16:26 (real, 12-28): 443: no wrong value in 12 tries (new-block comparison refused by existing rule), UB only; 421 lands without option 1.
+- 16:27 (real, 12-28): 419+423 lane 7 ALL sets done, clean (2,338 identical). ORDER: 380 -> 381 -> lane 29 follow-ups -> 421+433+434 (433 alone lets >=12 known-false loop programs through). 46/95 0 of 450 false.
