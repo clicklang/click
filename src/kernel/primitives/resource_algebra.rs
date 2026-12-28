@@ -6544,13 +6544,20 @@ impl ResourceContext {
         assumptions: &PureFactContext,
     ) -> (Self, bool) {
         let lent = ResourceFact::own_memory(range.clone());
-        let owner = holder.directly_supporting_owned_entry(&lent, assumptions);
-        let owner_claims = owner
-            .and_then(|(_, owner)| owner.memory_own_range())
-            .is_some_and(|owner| !matches!(owner.written, WrittenPart::Unknown));
+        let owner = holder
+            .directly_supporting_owned_entry(&lent, assumptions)
+            .and_then(|(_, owner)| owner.memory_own_range());
+        // An owner written in full is written in every range it can lend,
+        // whatever either of them is called.
+        if owner.is_some_and(|owner| owner.claims_all_written() && owner.holes.is_empty()) {
+            let lent = range.clone().claimed_written(true);
+            return (self.with_claimed_written(&lent), true);
+        }
+        let owner_claims =
+            owner.is_some_and(|owner| !matches!(owner.written, WrittenPart::Unknown));
         let beside: Vec<_> = holder.memory_ranges_beside(range).collect();
         // An owner found under another name has no window that can be read here.
-        let mut every = match owner.and_then(|(_, owner)| owner.memory_own_range()) {
+        let mut every = match owner {
             Some(owner) => !owner_claims || beside.contains(&owner),
             None => false,
         };
