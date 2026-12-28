@@ -3613,7 +3613,19 @@ pub(crate) fn plan_stable_view_transfer_with_guard_inputs(
                     .or_default()
                     .unrestorable = true;
             }
-            canonical_transferred_ownership.push(None);
+            // The bytes come back as the pieces held them, as one owner's do.
+            let borrowed = (requirement.role == ResourceTransferRole::Borrow)
+                .then(|| {
+                    super::primitives::borrowed_with_claims_of_pieces(
+                        &requirement.fact,
+                        supports
+                            .iter()
+                            .filter_map(|support| residual.owned_fact_for_occurrence(*support)),
+                        assumptions,
+                    )
+                })
+                .flatten();
+            canonical_transferred_ownership.push(borrowed);
             transferred_ownership_sources.push(None);
             transferred_ownership.push(requirement.clone());
             remaining.publish_memory_changes_from(&residual, assumptions);
@@ -3758,10 +3770,33 @@ pub(crate) fn plan_stable_view_transfer_with_guard_inputs(
             } else {
                 required.clone()
             };
-            Some(ResourceFact::Own(
-                Resource::Memory(slice.with_carrier_of(caller)),
-                quantity.clone(),
-            ))
+            // A callee that borrows the bytes as `uninitialized(...)` leaves
+            // them as the caller held them, and any other returns them written.
+            let uninitialized = required.promises_no_value && caller.promises_no_value;
+            let slice = slice.with_carrier_of(caller);
+            // A window the caller's clause claims is restated at the base the
+            // slice is named from. Where that has no form but the window holds
+            // the whole slice, the slice claims all of its bytes.
+            let restates = slice.claimed_windows().next().is_none()
+                && caller.claimed_windows().next().is_some();
+            let slice = ResourceFact::Own(Resource::Memory(slice), quantity.clone())
+                .promising_no_value(uninitialized);
+            let restated = restates.then(|| {
+                super::primitives::borrowed_with_claims_of_pieces(
+                    &slice,
+                    std::iter::once(caller_fact),
+                    assumptions,
+                )
+                .or_else(|| {
+                    let range = slice.memory_own_range()?;
+                    let view = ResourceFact::view_memory(range.clone());
+                    let claimed = Resource::Memory(range.clone().claimed_written(true));
+                    caller_fact
+                        .claims_written(&view, assumptions)
+                        .then(|| ResourceFact::Own(claimed, quantity.clone()))
+                })
+            });
+            Some(restated.flatten().unwrap_or(slice))
         } else {
             (same_memory_span
                 || ResourceContext::new_with_equalities(assumptions)
@@ -4289,7 +4324,23 @@ pub(crate) fn plan_stable_view_transfer_with_guard_inputs(
             // selected a known member bounds instead.
             let selected = match (selected, owned.memory_own_range()) {
                 (ResourceFact::Own(Resource::Memory(range), quantity), Some(source)) => {
-                    ResourceFact::Own(Resource::Memory(range.with_carrier_of(source)), quantity)
+                    let no_value = range.promises_no_value && source.promises_no_value;
+                    let mut range = range.with_carrier_of(source);
+                    // A callee that views the bytes as `uninitialized(...)`
+                    // takes nothing from what the source says of them.
+                    range.promises_no_value = no_value;
+                    // A window the source claims does not carry to a slice
+                    // named from another pointer. Where it holds the whole
+                    // slice, the slice claims all of its bytes instead.
+                    let claims_all = range.claimed_windows().next().is_none()
+                        && owned
+                            .claims_written(&ResourceFact::view_memory(range.clone()), assumptions);
+                    let range = if claims_all {
+                        range.claimed_written(true)
+                    } else {
+                        range
+                    };
+                    ResourceFact::Own(Resource::Memory(range), quantity)
                 }
                 (selected, _) => selected,
             };
@@ -5270,13 +5321,16 @@ fn concrete_memory_union(left: &MemoryRange, right: &MemoryRange) -> Option<Memo
     if left_end < right_start || right_end < left_start {
         return None;
     }
-    Some(MemoryRange::from_bound_operands(
+    let mut union = MemoryRange::from_bound_operands(
         left.base().clone(),
         left_start.min(right_start).into(),
         left_end.max(right_end).into(),
         left.element_width(),
         crate::kernel::RangeIndexKind::Int32,
-    ))
+    );
+    // A part of it that need not be written is still one.
+    union.promises_no_value = left.promises_no_value || right.promises_no_value;
+    Some(union)
 }
 
 fn is_mutex_lifetime_owner(fact: &ResourceFact) -> bool {
