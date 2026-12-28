@@ -16,7 +16,7 @@ At a function's exit, `close()` now also finds a claimed cell inside a larger ra
 
 Some correct proofs now need the separation stated earlier with a `have`. In a set of 283 correct programs written to exercise this rule, 15 are refused until it is.
 
-Full gate, merged with master 48d9f78f1d: 11,386 tests passed. The nightly suite was not run.
+Full gate, before the latest merge with master: 11,386 tests passed. That merge conflicted only where this change and #8115 each add scaling tests; both are kept. The nightly suite was not run.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 

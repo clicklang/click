@@ -16,7 +16,7 @@ Outside a `with`, the driver marks each written tactic before checking it. Insid
 
 Tests: an expansion test with one scope, two scopes, and a `have` after an inner scope; each expansion verifies again.
 
-`scripts/check.sh` and Clippy pass on 46e527bda7, which is on master 75162a3fee. The nightly suite was not run.
+`scripts/check.sh` and Clippy pass on 46e527bda7, before the merge with current master. That merge conflicted only where this change and #8112 each add a test to `expansion_tests.rs`; both are kept. The nightly suite was not run.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
