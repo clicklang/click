@@ -4267,3 +4267,4 @@ generated in resource bodies. Speed not measured.
 - 14:18 (real, 12-28): rows 436 (OUR regression, #8141), 437. 55222b5850 gate ok 11,432+5.
 - 14:25 (real, 12-28): 330 (a)+(c) local build done, 736 lines (told user 221): tell user; still item 7 = build/finish yes, ask again before merging.
 - 14:28 (real, 12-28): 425 re-merged with master = 8819f59b80 (w-425; fmt ok, Clippy running). Check-in re-armed 15:43. GitHub nightly not started.
+- 14:29 (real, 12-28): 425 w-425 8819f59b80 Clippy result checked.
