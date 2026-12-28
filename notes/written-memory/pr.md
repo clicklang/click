@@ -20,7 +20,7 @@ with `get` holding `resource box(p: int32*) { owns *p; }`.
 - **`memset`** now consumes its destination `uninitialized` and produces it written.
 - **Calls.** A callee that gives bytes back unwritten now takes the written record from every equal
   name for them, `p + j` included (row 427).
-- **Tests.** 219 new mdtests, most of them pairs of one program that must be refused and one that
+- **Tests.** 220 new mdtests, most of them pairs of one program that must be refused and one that
   must verify.
 - **Cost.** The 171 example and integration files that verify by themselves take 0.8% more work.
 - **Still refused, though correct:** some programs that master accepts. The user has the list.

@@ -1,10 +1,10 @@
 # Working notes: resources that say which bytes are written
 
-Not for merging. The change ends at 028ce2bd57, on master 11bbb1953e. It is the second parent of
+Not for merging. The change ends at 58aa2b1fea, on master 11bbb1953e. It is the second parent of
 the tip of `claude/soundness-13-folded-initialization`; never merge that tip itself, whose history
 holds another pull request's commits. The change waits for the user to accept the rule.
 
-`decision.md` and `invariant.md` describe 028ce2bd57. The other files here are older.
+`decision.md` and `invariant.md` describe 58aa2b1fea. The other files here are older.
 
 - `decision.md`: the one page to decide from.
 - `invariant.md`: the rule for claiming written bytes, and every place that makes or keeps the

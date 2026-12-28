@@ -36,7 +36,8 @@ that master refuses. In my two random sets master can read, of the correct progr
 | Calls that take and give back pieces (645) | 72 | 627 |
 
 One program goes the other way. In lane 20's 4,000 programs, kept as correct,
-281 are gained and 4 correct ones lost. Such sets aim at this rule, so expect less in ordinary code.
+281 are gained and 4 correct ones lost. In a newer set of its, 357 of 720 correct
+programs verify, against 217 on master. Such sets aim at this rule, so expect less in ordinary code.
 
 A set by lane 20 shows the other side: it folds at random, so it often folds bytes nobody wrote.
 There, 56 of the 175 correct programs that master verifies are refused. **None of the 56 is a true
@@ -97,7 +98,7 @@ No `ensures` was removed.
 Eight more mdtests change without it. Four are still refused, with a new message. Four have proof
 steps added or removed, and one of those changes its C: it used `memset` to leave padding
 unwritten, and a call now does that. The old program is kept as a new test. All 41 mdtests together
-are +61 / -57 lines, and there are 219 new ones.
+are +61 / -57 lines, and there are 220 new ones.
 
 No C under `examples/`, `design/` or `integrations/` changes. The largest kind of edit is a vector's spare room:
 
@@ -124,7 +125,7 @@ caller shows every source byte written.
 
 | | Lines |
 |---|---|
-| Verifier source, without its test files (50 files) | +5,831 / -570 |
+| Verifier source, without its test files (50 files) | +5,899 / -602 |
 | Rust test files (13 files) | +1,085 / -28 |
 | Documentation | +32 / -6 |
 
@@ -169,13 +170,25 @@ nothing stops new code from skipping it.
 "No false proof found" has been wrong **seventeen times** on this branch. The last was on
 28 December, in code written that day for Rust and C++ values of unknown size, after the full suite
 and 6,690 false programs of mine had passed it: a loop made an object with one unwritten field count
-as written. It is fixed, and 952 new false programs aimed at it are refused. The sixteenth, a call's loss that
+as written. It is fixed, and 982 new false programs aimed at it are refused. The sixteenth, a call's loss that
 did not reach a pointer named `p + j`, is in master too, and this change closes it (row 427). Each
 time, some lane had already found nothing, so a clean attack is weak evidence. `invariant.md` states the one rule for when a clause may claim written bytes, every place
 that makes or keeps the claim, and a test on each side of each place.
 
-**Checked at 028ce2bd57**, which includes master 11bbb1953e. The full suite passes, 11,469 tests, and
-Clippy is clean. So do the 158 nightly tests I picked as closest to the change.
+**One more fault, found by reading the code.** A mark that says "no clause here proves its bytes
+written" was left out when two memory states were compared, so the mark could be lost. The fault was
+in this branch only. I found no false program that got through: 512 aimed at it were refused before
+the fix too. It is fixed in 58aa2b1fea, with a test that fails without the fix. The comparison now
+lists every field, so a new field can't be forgotten without the compiler saying so.
+
+That commit also repairs a loss lane 20 found: four correct C++ programs, with one loop inside
+another that borrows an object's field and writes another local variable, were refused. The smallest
+of them and its variants verify again. Lane 20 has not yet rerun the other three.
+
+**Checked at 58aa2b1fea**, which includes master 11bbb1953e. The full suite passes, 11,470 tests, and
+Clippy is clean. The 158 nightly tests I picked as closest to the change pass, and the fact-stability
+audit finds no failure. Lanes 20 and 21 cleared the commit before it, 028ce2bd57, and have still to
+recheck what the last one can affect. The costs above were not measured again on this version.
 
 | Who looked, at bb43eea77f unless noted | False programs | Accepted |
 |---|---|---|
@@ -187,16 +200,21 @@ Clippy is clean. So do the 158 nightly tests I picked as closest to the change.
 | Lane 23, blind | 795 | 0 (master: 51) |
 | Lane 1, on 13e667f89e, which had that hole | 15 | 0 |
 | Lane 20, on 502182d6bb with its row 432 fix | 5,261 and 740 older ones | 0 |
-| Lane 21, by hand, C and C++, on 13e667f89e, which had that hole | part of 270 programs | 0 |
+| Lane 20, random, on 028ce2bd57 | 720 | 0 |
+| Lane 20, on 028ce2bd57 with its row 432 fix | 2,810 | 0 |
+| Lane 21, generic C++ objects and loops, on 028ce2bd57 | part of 940 programs | 0 (13e667f89e: 112) |
+| Lane 21, older C and C++ sets, on 028ce2bd57 | part of about 1,140 programs | 0 through this rule. Constructor contracts still let some through; that is row 448, fixed separately |
 | Mine, on 502182d6bb | 8,155 | 0 |
-| Mine, the same sets on 13e667f89e | 6,690 | 0 |
-| Mine, generic C++ objects and loops, on 028ce2bd57 | 952 | 0 (13e667f89e: at least 156) |
+| Mine, the same sets on 58aa2b1fea and the two versions before it | 6,690 | 0 |
+| Mine, generic C++ objects and loops, on 58aa2b1fea | 982 | 0 (13e667f89e: at least 156) |
+| Mine, aimed at the lost mark, on 58aa2b1fea | 512 | 0 |
 
 **A gap I found late.** I had not run the `design/` proofs. Lane 3 did, and three failed. One was a
 mistake of mine: a Rust `for` loop over a generic `Vec` was refused. It is fixed. I have since run
 all 189 on both versions: no other differs, but 28 fail on both when run alone, so they show nothing.
 
-Random programs covered little of C++ or Rust. For Rust loops I have only small programs
+Random programs covered little of C++ or Rust. Generic objects inside one another, and arrays of them,
+are not tested, because Click refuses such programs. For Rust loops I have only small programs
 written by hand.
 
 **Still open**
