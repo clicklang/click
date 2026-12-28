@@ -4148,7 +4148,9 @@ fn advance_open_step<'a>(
         };
         executed
     } else if let ProofTactic::Have(have) = &indexed.tactic {
-        let nested = scope.driver().open_source_have(have)?;
+        // The tactics of its proof are addressed below this one.
+        let body = scope.body().at_source_tactic(indexed.source_index);
+        let nested = body.driver().open_source_have(have)?;
         let mut failed_check = None;
         let selected = solve_nested_have(nested, have, &mut failed_check)?;
         let Some(selected) = selected else {

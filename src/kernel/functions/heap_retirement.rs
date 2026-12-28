@@ -92,7 +92,6 @@ fn first_stale_resource<'a>(
             element_width,
         } => {
             projected = entry
-                .resources()
                 .observable_facts_assuming_valid(assumptions)
                 .into_iter()
                 .fold(assumptions.clone(), |facts, fact| {

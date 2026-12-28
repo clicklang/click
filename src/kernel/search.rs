@@ -57,6 +57,18 @@ pub fn implication_candidates(
     facts.implication_sources_for_search(goal, SearchPermission::new())
 }
 
+/// Assumed `contains` facts leading from `parent` to `child`, for planning to
+/// cite one link at a time.
+pub fn resource_contains_chain(
+    context: &crate::kernel::PureFactContext,
+    parent: &crate::kernel::Resource,
+    child: &crate::kernel::Resource,
+) -> Option<Vec<crate::kernel::Proposition>> {
+    #[cfg(any(test, feature = "test-support"))]
+    record_discovery("resource_contains_chain");
+    context.resource_contains_chain(SearchPermission::new(), parent, child)
+}
+
 /// Project only disjunctions connected to the requested fact. Search, rather
 /// than the simple checker, owns enumeration of a potentially growing bucket.
 pub fn connected_disjunction_candidates(
@@ -100,4 +112,9 @@ pub fn load_equality_candidates(
     } else {
         Vec::new()
     }
+}
+
+#[cfg(test)]
+mod contains_chain_scaling_tests {
+    include!("../scaling_tests/kernel/search/contains_chain.rs");
 }

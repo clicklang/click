@@ -9,10 +9,11 @@ fn selected_scope_work_is_logarithmic_and_close_restores_the_same_root() {
     for size in [8usize, 32, 128, 512] {
         let mut access = PopulationAccess::default();
         for index in 0..size {
-            access = access.open(key(index)).unwrap();
+            access = access.open(key(index), None, None).unwrap();
         }
-        let (next, work) =
-            crate::persistent::measure_persistent_work(|| access.open(key(size)).unwrap());
+        let (next, work) = crate::persistent::measure_persistent_work(|| {
+            access.open(key(size), None, None).unwrap()
+        });
         assert!(
             work > 0 && work < 20 * (size.ilog2() as usize + 1),
             "size {size}: {work}"
@@ -39,7 +40,7 @@ fn checking_open_members_ignores_unrelated_resources() {
     for unrelated in [8usize, 32, 128, 512] {
         let resources = ResourceContext::new().unchecked_with_facts((0..=unrelated).map(member));
         let mut state = ExecutionState::new().with_resource_context(resources.clone());
-        state.population_access = state.population_access.open(key(0)).unwrap();
+        state.population_access = state.population_access.open(key(0), None, None).unwrap();
         let without = |index| {
             resources
                 .clone()
@@ -76,9 +77,15 @@ fn an_open_member_leaves_the_kept_frame_without_a_scan() {
     let assumptions = PureFactContext::new();
     let samples = [16, 64, 256, 1024].map(|size| {
         let resources = ResourceContext::new().unchecked_with_facts((0..size).map(head));
-        let state = ExecutionState::new()
-            .with_resource_context(resources)
-            .open_population_body("population-00000001".into(), ResourceArguments::default())
+        let folded = ExecutionState::new().with_resource_context(resources);
+        let state = folded
+            .clone()
+            .open_population_body(
+                "population-00000001".into(),
+                ResourceArguments::default(),
+                &folded,
+                &assumptions,
+            )
             .unwrap();
         let (kept, work) = crate::instrumentation::measure_deterministic_work(|| {
             state.owners_kept_outside_open_members(state.resources(), &assumptions)
@@ -90,6 +97,160 @@ fn an_open_member_leaves_the_kept_frame_without_a_scan() {
     });
     assert!(
         samples.iter().all(|(_, work)| *work <= samples[0].1 + 16),
+        "{samples:?}"
+    );
+}
+
+/// Separating an open member's head from what stood beside it asks once per
+/// open scope, however many other owners are held, and refuses what came out
+/// of its own body.
+#[test]
+fn an_open_head_is_separate_from_its_siblings_without_a_scan() {
+    let head = |index: usize| Resource::Composite {
+        name: format!("population-{index:08}"),
+        arguments: ResourceArguments::default(),
+    };
+    let assumptions = PureFactContext::new();
+    let samples = [16usize, 64, 256, 1024].map(|size| {
+        let mut state = ExecutionState::new().with_resource_context(
+            ResourceContext::new()
+                .unchecked_with_facts((0..size).map(|index| ResourceFact::own(head(index)))),
+        );
+        // Each scope exposes one piece, which the next scope opens.
+        let mut open = head(0);
+        for level in 0..3 {
+            let Resource::Composite { name, arguments } = open.clone() else {
+                unreachable!()
+            };
+            let piece = head(size + level);
+            let exposed = state
+                .resources()
+                .clone()
+                .unchecked_with_fact(ResourceFact::own(piece.clone()));
+            state = state
+                .clone()
+                .with_resource_context(exposed)
+                .open_population_body(name, arguments, &state, &assumptions)
+                .unwrap();
+            open = piece;
+        }
+        let separate = |left: usize, right: usize| {
+            state.separates_held_members(&assumptions, |resources| {
+                resources.proves_exact_partition_separation(&head(left), &head(right))
+            })
+        };
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            assert!(separate(0, 1));
+            assert!(separate(size, 1));
+            assert!(separate(size + 2, 1));
+            for (outer, inner) in [(0, size), (0, size + 2), (size, size + 2)] {
+                assert!(!separate(outer, inner));
+                assert!(!separate(inner, outer));
+            }
+        });
+        (size, work)
+    });
+    assert!(
+        samples.iter().all(|(_, work)| *work <= samples[0].1 + 200),
+        "{samples:?}"
+    );
+}
+
+/// A step inside an open body publishes the partition without the open head.
+/// Observing and assuming it again after one change costs the change, not the
+/// owners held beside the body.
+#[test]
+fn a_step_inside_an_open_body_publishes_its_change_only() {
+    let member = |index: usize| {
+        let Key::Family(name, arguments) = key(index) else {
+            unreachable!()
+        };
+        ResourceFact::own(Resource::Composite { name, arguments })
+    };
+    let assumptions = PureFactContext::new();
+    let mut samples = Vec::new();
+    for size in [8usize, 32, 128, 512] {
+        let held = ResourceContext::new().unchecked_with_facts((0..=size).map(member));
+        let mut state = ExecutionState::new().with_resource_context(held.clone());
+        state.population_access = state.population_access.open(key(0), None, None).unwrap();
+        let publish = |state: &ExecutionState, facts: PureFactContext| {
+            state
+                .observable_facts_assuming_valid(&facts)
+                .into_iter()
+                .fold(facts.clone(), |facts, fact| facts.assume_proposition(fact))
+        };
+        let published = publish(&state, assumptions.clone());
+        assert!(!published.proves_resource_separate(member(0).resource(), member(1).resource()));
+        assert!(published.proves_resource_separate(member(1).resource(), member(2).resource()));
+        let changed = state
+            .resources()
+            .clone()
+            .unchecked_with_fact(member(size + 1));
+        let next = state.clone().with_resource_context(changed);
+        let ((_, persistent), work) = crate::instrumentation::measure_deterministic_work(|| {
+            crate::persistent::measure_persistent_work(|| publish(&next, published.clone()))
+        });
+        samples.push((work, persistent));
+    }
+    assert!(
+        samples
+            .iter()
+            .all(|(work, persistent)| *work <= 2 * samples[0].0 + 40
+                && *persistent <= 4 * samples[0].1 + 40),
+        "{samples:?}"
+    );
+}
+
+/// Opening a member withdraws what its own head published, and closing gives
+/// it back. Other owners and their projections are not visited.
+#[test]
+fn moving_a_members_read_authority_ignores_unrelated_owners() {
+    let member = |index: usize| {
+        let Key::Family(name, arguments) = key(index) else {
+            unreachable!()
+        };
+        ResourceFact::own(Resource::Composite { name, arguments })
+    };
+    let cell = |index: usize| {
+        crate::kernel::test_terms::int32_literal_range(
+            crate::kernel::Address::symbolic(crate::kernel::Variable(index as u64 + 1)),
+            0,
+            1,
+        )
+    };
+    let assumptions = PureFactContext::new();
+    let memory = crate::kernel::SymbolicMemory::new();
+    let mut samples = Vec::new();
+    for unrelated in [8usize, 32, 128, 512] {
+        let mut held = ResourceContext::new().unchecked_with_facts((0..=unrelated).map(member));
+        for index in 0..=unrelated {
+            held = held.with_projections_of_closed_member(
+                &member(index),
+                &[ResourceFact::own_memory(cell(index))],
+                &memory,
+                &assumptions,
+            );
+        }
+        let view = |index| ResourceFact::view_memory(cell(index));
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            let opened = held
+                .clone()
+                .without_projections_of_opened_member(&member(0), &assumptions);
+            assert!(!opened.contains_exact_representation(&view(0)));
+            assert!(opened.contains_exact_representation(&view(1)));
+            assert!(opened.contains_exact_representation(&member(0)));
+            let closed = opened.with_projections_of_closed_member(
+                &member(0),
+                &[ResourceFact::own_memory(cell(0))],
+                &memory,
+                &assumptions,
+            );
+            assert!(closed.contains_exact_representation(&view(0)));
+        });
+        samples.push(work);
+    }
+    assert!(
+        samples.iter().all(|work| *work <= samples[0] + 40),
         "{samples:?}"
     );
 }
@@ -112,9 +273,16 @@ fn states_are_compared_beside_their_open_members_without_a_scan() {
     let assumptions = PureFactContext::new();
     let samples = [16, 64, 256, 1024].map(|size| {
         let owners = ResourceContext::new().unchecked_with_facts((0..size).map(head));
-        let with_cell = ExecutionState::new()
-            .with_resource_context(owners.clone().unchecked_with_fact(cell.clone()))
-            .open_population_body("population-00000001".into(), ResourceArguments::default())
+        let folded = ExecutionState::new()
+            .with_resource_context(owners.clone().unchecked_with_fact(cell.clone()));
+        let with_cell = folded
+            .clone()
+            .open_population_body(
+                "population-00000001".into(),
+                ResourceArguments::default(),
+                &folded,
+                &assumptions,
+            )
             .unwrap();
         let without_cell = with_cell.clone().with_resource_context(owners);
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
