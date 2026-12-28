@@ -9,6 +9,7 @@ Each of these now needs `k` proved positive, as writes, body facts, loop heads a
 - A requirement that implies `k >= 1` only by arithmetic or cases, such as `k == m + 1`. Add `requires k >= 1`.
 - Two counts of one resource whose sum is positive, such as `owns k of R(p); owns j of R(p);` with `k + j == 1`.
 - Rust `fn f(p: &i32, k: i32)` that reads `*p` holding only `owns k of cell(p)`, k unknown. Add `views *p`.
+- `p + 1` through a viewed wrapper whose body states `1 <= *n` for the count. Observe the wrapper and its child.
 
 ```text
 Design check
@@ -20,7 +21,7 @@ Design check
 - Failure: "missing resource fact `views p[0]`"
 ```
 
-Testing: `scripts/check.sh` passed before the latest merge with master. All 3,204 mdtests, examples and docs files that mention a resource are accepted or refused as before. 8,374 generated programs: no false one accepted. The nightly suite was not run.
+Testing: `scripts/check.sh` passed before the latest merge with master. All 3,204 mdtests, examples and docs files that mention a resource are accepted or refused as before. More than 28,000 generated programs: no false one accepted. The nightly suite was not run.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
