@@ -2592,7 +2592,9 @@ later one may hand the bytes back unwritten under another pointer
 (`mdtests/memory_returned_unwritten_forgets_an_earlier_store.md`,
 `mdtests/a_later_call_may_return_taken_bytes_unwritten.md`). The bytes count as
 written again when a call hands them back in a clause or a resource that holds
-them written, or after a store. When only a later call says that a returned
+them written, or after a store. If the call returns them two layers deep in
+folded resources and one of the layers has named parts, unfold the layers before
+the program reads the bytes. When only a later call says that a returned
 pointer is a local's address, its contract can own the bytes, which hands them
 back written (`mdtests/a_call_that_places_a_local_hands_it_back_written.md`), or
 the program can read through the pointer
