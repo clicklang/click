@@ -539,6 +539,8 @@ local libc++ copy, which is not included.
 | 433 | 7 | FALSE REFUSAL, old: after an unrelated loop, a folded list with `requires v != 0` and a separately owned node are no longer known to be different blocks ("resource would remain usable after its allocation is freed: `views *v`") | the head publishes `views *v` without recording that the list owns the node | yes, e4eaa9afcd and 12 December | open, lane 12 has a ~170-line fix locally; 421 has similar code, being compared; needs user yes |
 | 434 | 12 | FALSE REFUSAL: a field-free `if p != 0 { ... }` list beside a separate node, emptiness unknown: freeing the node is refused, even without a loop | same check as 433? | yes | open, lane 12 |
 | 435 | 26 | a call frees `p` (`consumes p[0..4]; consumes allocation(p, 16);` written out), the caller's `a[0]` still holds `p`, and reading `a[0]` is accepted; closed by 381 when held through a resource | not traced | yes, and on all the fixes | open, lane 29 has the six-line version |
+| 436 | 23 | REGRESSION from #8141: a loop (or code after one) copies a new block's pointer as two int halves (union/void*), then comparing the target with an old pointer is accepted; no false value proved | `statement_may_store_a_pointer` (loops.rs) and the look-back in memory_loads.rs | yes; refused at 525f58ea37 | open, lane 23 fixes on b232aae854 |
+| 437 | 12 | a call lent `holder(b)` frees the block in `b->cell` and stores a new one; the caller's saved `p` can still be compared with null/copied; no loop | `blocks_left_unowned`: could own vs shown to own | yes | open, lane 12 measures the stricter rule |
 
 ## Large findings
 
@@ -4262,3 +4264,4 @@ generated in resource bodies. Speed not measured.
 - 14:02 (real, 12-28): 46/95 bb43eea77f: lane 17 no hole (10,400 + 754). 425 follow-ups 9a69e2aec6 on eb96e7da88 (gate, audit ok; +146/-52 src; regains 19 of 47; pr-counted-reads.md): NEXT LIST incl. observe question (recommend yes). Lane 17: memset-call budget defect + attack 431.
 - 14:04 (real, 12-28): 419+423 lane 7's 1,260: false 0 of 234 (master 123); correct 964->885 of 1,026: 96 lost (85 second local takes new block in loop, 6 chain of locals, 5 integer copies), 17 gained. MUST tell user (told 9 of 2,554). 46/95 1,500: false 66->0, correct 154->200 of 600, none lost. 388 small: false 581->0, correct 410->311 of 410 loop-index.
 - 14:04 (real, 12-28): 423 losses list updated in PR text (integer kind; views r[0..1] or invariant fixes). Lane 17: budget defect = call writing at symbolic offset checks each known cell (1.06M units at 64 bytes vs 750k); fix asks per run + bisect, lost bytes irrelevant.
+- 14:18 (real, 12-28): rows 436 (OUR regression, #8141), 437. 55222b5850 gate ok 11,432+5.
