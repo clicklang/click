@@ -914,18 +914,20 @@ pub(super) fn lower_with_types(
         function.rust_destructor = destructors.get(&f.name).cloned();
         functions.push(function);
     }
-    let mut types = super::ValueTypes::default();
-    for (name, loan) in function_index.returns {
-        // A conditional transfer of ownership needs an explicit contract
-        // packaging the selected loan and any untouched owners. A shared
-        // projection still comes from one backing on both paths.
-        if loan.origin.is_some() && (loan.alternative.is_none() || loan.snapshot.is_none()) {
-            let mut interface = loan.interface;
-            interface.second = loan.second.map(|other| Box::new(other.interface));
-            types.returned_loans.insert(name, interface);
-        }
-    }
-    types.loan_companions = function_index.companions.into_keys().collect();
+    // Move the same descriptions used by call lowering into the parser.
+    // Library methods and monomorphizations have no local opening block.
+    let mut types = super::ValueTypes {
+        returned_loans: std::sync::Arc::new(
+            function_index
+                .returns
+                .into_iter()
+                .filter(|(_, resolution)| resolution.result.members()[0].block.is_some())
+                .map(|(name, resolution)| (name, resolution.result.map(|origin| origin.loan)))
+                .collect(),
+        ),
+        loan_companions: function_index.companions.into_keys().collect(),
+        ..Default::default()
+    };
     for declaration in &export.enums {
         let value_type = ImportedTypes::get(&declaration.name)?;
         types.enums.insert(
@@ -1354,7 +1356,7 @@ struct Context<'a> {
     records: &'a BTreeMap<&'a str, &'a Record>,
     functions: &'a BTreeMap<&'a str, &'a Function>,
     loan_carriers: &'a BTreeSet<&'a str>,
-    returned_loans: &'a BTreeMap<String, returned_loans::ReturnedLoan<'a>>,
+    returned_loans: &'a BTreeMap<String, returned_loans::Resolution<'a>>,
 }
 impl<'ctx> Context<'ctx> {
     fn slice_reference(&self, name: &MirLocalId) -> Option<(ProgramType, bool)> {
