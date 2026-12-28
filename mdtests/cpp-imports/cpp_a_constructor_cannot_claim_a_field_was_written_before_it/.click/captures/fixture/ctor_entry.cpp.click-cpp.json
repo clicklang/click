@@ -1,0 +1,453 @@
+{
+  "constants": [],
+  "dependencies": [],
+  "exception_behavior": "normal_only",
+  "functions": [
+    {
+      "body": [
+        {
+          "initializer": {
+            "arguments": [
+              {
+                "kind": "value",
+                "value": {
+                  "kind": "integer_literal",
+                  "span": {
+                    "end_column": 36,
+                    "end_line": 6,
+                    "file": "ctor_entry.cpp",
+                    "start_column": 35,
+                    "start_line": 6
+                  },
+                  "value": "3",
+                  "value_type": {
+                    "bits": 32,
+                    "is_const": false,
+                    "kind": "integer",
+                    "signed": true,
+                    "source_aliases": []
+                  }
+                }
+              }
+            ],
+            "callee": {
+              "declaration_id": "c:@S@Pair@F@Pair#I#",
+              "name": "Pair_constructor",
+              "span": {
+                "end_column": 37,
+                "end_line": 6,
+                "file": "ctor_entry.cpp",
+                "start_column": 30,
+                "start_line": 6
+              }
+            },
+            "kind": "constructor",
+            "span": {
+              "end_column": 37,
+              "end_line": 6,
+              "file": "ctor_entry.cpp",
+              "start_column": 30,
+              "start_line": 6
+            }
+          },
+          "kind": "declare",
+          "local": {
+            "declaration_id": "c:ctor_entry.cpp@113@F@caller#@pair",
+            "name": "pair",
+            "span": {
+              "end_column": 37,
+              "end_line": 6,
+              "file": "ctor_entry.cpp",
+              "start_column": 25,
+              "start_line": 6
+            },
+            "value_type": {
+              "declaration_id": "c:@S@Pair",
+              "is_const": false,
+              "kind": "record",
+              "name": "Pair"
+            }
+          },
+          "span": {
+            "end_column": 38,
+            "end_line": 6,
+            "file": "ctor_entry.cpp",
+            "start_column": 25,
+            "start_line": 6
+          }
+        },
+        {
+          "cleanups": [],
+          "kind": "return",
+          "span": {
+            "end_column": 52,
+            "end_line": 6,
+            "file": "ctor_entry.cpp",
+            "start_column": 39,
+            "start_line": 6
+          },
+          "value": {
+            "field": {
+              "declaration_id": "c:@S@Pair@FI@y",
+              "name": "y",
+              "record_declaration_id": "c:@S@Pair",
+              "span": {
+                "end_column": 52,
+                "end_line": 6,
+                "file": "ctor_entry.cpp",
+                "start_column": 51,
+                "start_line": 6
+              }
+            },
+            "kind": "member_load",
+            "object": {
+              "declaration_id": "c:ctor_entry.cpp@113@F@caller#@pair",
+              "name": "pair",
+              "span": {
+                "end_column": 50,
+                "end_line": 6,
+                "file": "ctor_entry.cpp",
+                "start_column": 46,
+                "start_line": 6
+              }
+            },
+            "span": {
+              "end_column": 52,
+              "end_line": 6,
+              "file": "ctor_entry.cpp",
+              "start_column": 46,
+              "start_line": 6
+            },
+            "value_type": {
+              "bits": 32,
+              "is_const": false,
+              "kind": "integer",
+              "signed": true,
+              "source_aliases": []
+            }
+          }
+        }
+      ],
+      "declaration_id": "c:@F@caller#",
+      "declared_noexcept": true,
+      "function_kind": {
+        "kind": "free"
+      },
+      "link_symbol": "_Z6callerv",
+      "name": "caller",
+      "parameter_type_spellings": [],
+      "parameters": [],
+      "path": [
+        "caller"
+      ],
+      "return_type": {
+        "bits": 32,
+        "is_const": false,
+        "kind": "integer",
+        "signed": true,
+        "source_aliases": []
+      },
+      "span": {
+        "end_column": 55,
+        "end_line": 6,
+        "file": "ctor_entry.cpp",
+        "start_column": 1,
+        "start_line": 6
+      }
+    }
+  ],
+  "language": "c++",
+  "logical_source": "ctor_entry.cpp",
+  "preprocessor_files": [
+    {
+      "accessed_path": "$unit/ctor_entry.cpp",
+      "canonical_path": "$unit/ctor_entry.cpp"
+    }
+  ],
+  "profile": {
+    "compilation_command": [
+      "clang++",
+      "-x",
+      "c++",
+      "-std=c++20",
+      "--target=x86_64-unknown-linux-gnu",
+      "-fno-exceptions",
+      "-fno-rtti",
+      "-O2",
+      "-fno-strict-aliasing",
+      "-funsigned-char",
+      "-ffreestanding",
+      "-nostdinc",
+      "-nostdinc++",
+      "-c",
+      "ctor_entry.cpp",
+      "-o",
+      "ctor_entry.cpp.o"
+    ],
+    "compilation_directory": "$unit",
+    "compilation_file": "ctor_entry.cpp",
+    "exceptions": false,
+    "frontend": "clang",
+    "frontend_version": "clang version 19.1.7",
+    "rtti": false,
+    "standard": "c++20",
+    "target": "x86_64-unknown-linux-gnu"
+  },
+  "reachable_functions": [
+    {
+      "body": [
+        {
+          "field": {
+            "declaration_id": "c:@S@Pair@FI@x",
+            "name": "x",
+            "record_declaration_id": "c:@S@Pair",
+            "span": {
+              "end_column": 10,
+              "end_line": 2,
+              "file": "ctor_entry.cpp",
+              "start_column": 5,
+              "start_line": 2
+            }
+          },
+          "kind": "member_store",
+          "object": {
+            "declaration_id": "c:@S@Pair@F@Pair#I#@this",
+            "name": "self",
+            "span": {
+              "end_column": 18,
+              "end_line": 4,
+              "file": "ctor_entry.cpp",
+              "start_column": 14,
+              "start_line": 4
+            }
+          },
+          "span": {
+            "end_column": 41,
+            "end_line": 4,
+            "file": "ctor_entry.cpp",
+            "start_column": 37,
+            "start_line": 4
+          },
+          "value": {
+            "kind": "load",
+            "place": {
+              "declaration_id": "c:ctor_entry.cpp@54@S@Pair@F@Pair#I#@v",
+              "name": "v",
+              "span": {
+                "end_column": 40,
+                "end_line": 4,
+                "file": "ctor_entry.cpp",
+                "start_column": 39,
+                "start_line": 4
+              }
+            },
+            "span": {
+              "end_column": 40,
+              "end_line": 4,
+              "file": "ctor_entry.cpp",
+              "start_column": 39,
+              "start_line": 4
+            },
+            "value_type": {
+              "bits": 32,
+              "is_const": false,
+              "kind": "integer",
+              "signed": true,
+              "source_aliases": []
+            }
+          }
+        },
+        {
+          "field": {
+            "declaration_id": "c:@S@Pair@FI@y",
+            "name": "y",
+            "record_declaration_id": "c:@S@Pair",
+            "span": {
+              "end_column": 10,
+              "end_line": 3,
+              "file": "ctor_entry.cpp",
+              "start_column": 5,
+              "start_line": 3
+            }
+          },
+          "kind": "member_store",
+          "object": {
+            "declaration_id": "c:@S@Pair@F@Pair#I#@this",
+            "name": "self",
+            "span": {
+              "end_column": 18,
+              "end_line": 4,
+              "file": "ctor_entry.cpp",
+              "start_column": 14,
+              "start_line": 4
+            }
+          },
+          "span": {
+            "end_column": 47,
+            "end_line": 4,
+            "file": "ctor_entry.cpp",
+            "start_column": 43,
+            "start_line": 4
+          },
+          "value": {
+            "kind": "load",
+            "place": {
+              "declaration_id": "c:ctor_entry.cpp@54@S@Pair@F@Pair#I#@v",
+              "name": "v",
+              "span": {
+                "end_column": 46,
+                "end_line": 4,
+                "file": "ctor_entry.cpp",
+                "start_column": 45,
+                "start_line": 4
+              }
+            },
+            "span": {
+              "end_column": 46,
+              "end_line": 4,
+              "file": "ctor_entry.cpp",
+              "start_column": 45,
+              "start_line": 4
+            },
+            "value_type": {
+              "bits": 32,
+              "is_const": false,
+              "kind": "integer",
+              "signed": true,
+              "source_aliases": []
+            }
+          }
+        }
+      ],
+      "declaration_id": "c:@S@Pair@F@Pair#I#",
+      "declared_noexcept": true,
+      "function_kind": {
+        "kind": "constructor",
+        "record_declaration_id": "c:@S@Pair",
+        "record_name": "Pair"
+      },
+      "link_symbol": "_ZN4PairC1Ei",
+      "name": "Pair_constructor",
+      "parameter_type_spellings": [
+        "int"
+      ],
+      "parameters": [
+        {
+          "declaration_id": "c:@S@Pair@F@Pair#I#@this",
+          "name": "self",
+          "span": {
+            "end_column": 18,
+            "end_line": 4,
+            "file": "ctor_entry.cpp",
+            "start_column": 14,
+            "start_line": 4
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@Pair",
+              "is_const": false,
+              "kind": "record",
+              "name": "Pair"
+            }
+          }
+        },
+        {
+          "declaration_id": "c:ctor_entry.cpp@54@S@Pair@F@Pair#I#@v",
+          "name": "v",
+          "span": {
+            "end_column": 24,
+            "end_line": 4,
+            "file": "ctor_entry.cpp",
+            "start_column": 19,
+            "start_line": 4
+          },
+          "value_type": {
+            "bits": 32,
+            "is_const": false,
+            "kind": "integer",
+            "signed": true,
+            "source_aliases": []
+          }
+        }
+      ],
+      "path": [
+        "Pair",
+        "Pair"
+      ],
+      "return_type": {
+        "kind": "void"
+      },
+      "span": {
+        "end_column": 50,
+        "end_line": 4,
+        "file": "ctor_entry.cpp",
+        "start_column": 5,
+        "start_line": 4
+      }
+    }
+  ],
+  "records": [
+    {
+      "alignment_bytes": 4,
+      "byte_template_arguments": [],
+      "declaration_id": "c:@S@Pair",
+      "destructor": null,
+      "fields": [
+        {
+          "declaration_id": "c:@S@Pair@FI@x",
+          "name": "x",
+          "offset_bytes": 0,
+          "size_bytes": 4,
+          "span": {
+            "end_column": 10,
+            "end_line": 2,
+            "file": "ctor_entry.cpp",
+            "start_column": 5,
+            "start_line": 2
+          },
+          "value_type": {
+            "bits": 32,
+            "is_const": false,
+            "kind": "integer",
+            "signed": true,
+            "source_aliases": []
+          }
+        },
+        {
+          "declaration_id": "c:@S@Pair@FI@y",
+          "name": "y",
+          "offset_bytes": 4,
+          "size_bytes": 4,
+          "span": {
+            "end_column": 10,
+            "end_line": 3,
+            "file": "ctor_entry.cpp",
+            "start_column": 5,
+            "start_line": 3
+          },
+          "value_type": {
+            "bits": 32,
+            "is_const": false,
+            "kind": "integer",
+            "signed": true,
+            "source_aliases": []
+          }
+        }
+      ],
+      "name": "Pair",
+      "path": [
+        "Pair"
+      ],
+      "size_bytes": 8,
+      "span": {
+        "end_column": 2,
+        "end_line": 5,
+        "file": "ctor_entry.cpp",
+        "start_column": 1,
+        "start_line": 1
+      }
+    }
+  ],
+  "schema": 62
+}

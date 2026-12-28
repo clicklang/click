@@ -2932,6 +2932,52 @@ pass
         );
     }
 
+    /// A pointer equality moves the address and the provenance of `a[2]`
+    /// together, and leaves a pointer that is not written from its source.
+    #[test]
+    fn a_pointer_rewrite_of_a_resource_relation_states_a_written_goal() {
+        for (name, text, goal) in [
+            (
+                "a_rewrite_moves_an_offset_pointer_with_its_base.md",
+                include_str!("../../../mdtests/a_rewrite_moves_an_offset_pointer_with_its_base.md"),
+                Some("separate(memory(b[0]), memory(p->data[2]))"),
+            ),
+            (
+                "a_separation_does_not_outlive_a_write_in_an_open_resource.md",
+                include_str!(
+                    "../../../mdtests/a_separation_does_not_outlive_a_write_in_an_open_resource.md"
+                ),
+                None,
+            ),
+            (
+                "a_resource_does_not_contain_a_part_it_no_longer_points_at.md",
+                include_str!(
+                    "../../../mdtests/a_resource_does_not_contain_a_part_it_no_longer_points_at.md"
+                ),
+                Some("contains(top(h), buf(old(h[0])))"),
+            ),
+        ] {
+            let records = round_trip_records(name, text);
+            let relations = records
+                .iter()
+                .filter(|row| row[2] == "ResourceSeparate" || row[2] == "ResourceContains")
+                .collect::<Vec<_>>();
+            assert!(!relations.is_empty(), "{records:#?}");
+            assert!(
+                relations.iter().all(|row| row[0] == "same"),
+                "{relations:#?}"
+            );
+            if let Some(goal) = goal {
+                assert!(
+                    relations
+                        .iter()
+                        .any(|row| row[4] == "rewrite" && row[6] == goal),
+                    "{relations:#?}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn a_call_substituting_a_zero_tag_retains_its_address_sum() {
         let records = round_trip_records(
