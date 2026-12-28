@@ -3995,3 +3995,4 @@ generated in resource bodies. Speed not measured.
 - 00:44 (real, 12-28): #8114 MERGED (row 377).
 - 00:51 (real, 12-28): #8116 MERGED (D). Prepared merges (scratchpad/w-*): casts c26d37e8da, ranges 0ec225e25c, lend a3d3ecd255, 405 f9a02ee978; Clippy+fmt ok; open after #8111. Join-among-readers nightly failure: logarithmic, +17 vs +12 per doubling since #8087; lane 21 looks for avoidable lookups. Viewed buffer: ~4,800 units per cell instead of 25,000.
 - 00:55 (real, 12-28): #8121 MERGED (item 4). Equal pointer 0bfc77a3b1 ready (lane 12; index; on 6619ef600e; pr-equal-pointer.md) -> next USER list after an attack.
+- 01:06 (real, 12-28): LAST TREE 755a7883b8 (all 14 approved items) passes: gate 11,396+5, Clippy clean, 3 known scaling failures, 62-file expansion audit 0 of 9,652. Lane 16 PAUSED.
