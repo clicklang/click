@@ -4230,3 +4230,4 @@ generated in resource bodies. Speed not measured.
 - 12:37 (real, 12-28): 46/95+427 = bb43eea77f (lane 13), suite 11,446 + Clippy ok; lanes 7, 17, 20, 26 rerun; lane 7 mixed widths: 482 of 744 correct vs 99 on master, 5 lost.
 - 12:39 (real, 12-28): 380+381+421 together: false 220 -> 6, correct lost 18 of 224, +30; gate running; lists + 3,000-sets to come. 430 also covers: freed BEFORE a loop, forgotten when the pointer sits in a cell the loop owns.
 - 12:40 (real, 12-28): lock rule speed: 0.5-2 ms per guarded read optimised.
+- 12:41 (real, 12-28): repair 863f9079ae: 13 pinned linux-rbtree files, 150 proofs hold. All-in gate running.
