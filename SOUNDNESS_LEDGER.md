@@ -4183,3 +4183,4 @@ generated in resource bodies. Speed not measured.
 - 10:43 (real, 12-28): lock rule 29ee273e93 gate ok; backwards walk needs only 'and defined(n - 1 - i)'.
 - 10:43 (real, 12-28): bisect done: first bad = e2889f96ad (#8139).
 - 10:49 (real, 12-28): row 427 (lane 20) -> lane 13; 46/95 b602a7c6d3 accepts 24 more false of this kind via a folded resource (master can't express them).
+- 10:50 (real, 12-28): bisect REDONE correctly (earlier exit codes were date's).
