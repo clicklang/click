@@ -7665,4 +7665,63 @@ theorem leaf_depth(left: Tree) {
             "{introduced:#?}"
         );
     }
+
+    /// A byte pointer inside a struct member raises through the member, for a
+    /// named struct and one at a variable index; bytes past an element raise
+    /// from that element; a pointer's address raises as an integer; and the
+    /// byte a join leaves in a `_Bool` local raises as that local.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: audits six complete proofs"]
+    fn member_bytes_element_bytes_and_joined_booleans_round_trip() {
+        for (name, text, raised) in [
+            (
+                "a_byte_pointer_into_a_member_array_is_written_through_the_member.md",
+                include_str!(
+                    "../../../mdtests/a_byte_pointer_into_a_member_array_is_written_through_the_member.md"
+                ),
+                "byte_offset(((&((r + i)->x) as Pointer) as (uint8 *)), 4)",
+            ),
+            (
+                "shift_beside_a_symbolic_index.md",
+                include_str!("../../../mdtests/shift_beside_a_symbolic_index.md"),
+                " as (uint8 *)) + ",
+            ),
+            (
+                "memmove_of_adjacent_typed_objects_views_the_whole_source.md",
+                include_str!(
+                    "../../../mdtests/memmove_of_adjacent_typed_objects_views_the_whole_source.md"
+                ),
+                "((&(r->y) as Pointer) as (uint8 *))",
+            ),
+            (
+                "a_bool_local_assigned_on_every_path_keeps_its_byte.md",
+                include_str!(
+                    "../../../mdtests/a_bool_local_assigned_on_every_path_keeps_its_byte.md"
+                ),
+                "at(",
+            ),
+            (
+                "a_member_of_an_array_element_is_an_argument.md",
+                include_str!("../../../mdtests/a_member_of_an_array_element_is_an_argument.md"),
+                "byte_offset(((byte_offset(p, 12) as (struct i2 *)) + k), 4)",
+            ),
+            (
+                "two_struct_copies_may_differ_in_padding.md",
+                include_str!("../../../mdtests/two_struct_copies_may_differ_in_padding.md"),
+                "",
+            ),
+        ] {
+            let records = round_trip_records(name, text);
+            let failing = records
+                .iter()
+                .filter(|fields| fields[0] != "same")
+                .collect::<Vec<_>>();
+            assert!(failing.is_empty(), "{name}: {failing:#?}");
+            assert!(
+                records.iter().any(|fields| fields[7].contains(raised)),
+                "{name}: no raised text contains `{raised}`"
+            );
+        }
+    }
 }
