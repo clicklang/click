@@ -4266,3 +4266,4 @@ generated in resource bodies. Speed not measured.
 - 14:04 (real, 12-28): 423 losses list updated in PR text (integer kind; views r[0..1] or invariant fixes). Lane 17: budget defect = call writing at symbolic offset checks each known cell (1.06M units at 64 bytes vs 750k); fix asks per run + bisect, lost bytes irrelevant.
 - 14:18 (real, 12-28): rows 436 (OUR regression, #8141), 437. 55222b5850 gate ok 11,432+5.
 - 14:25 (real, 12-28): 330 (a)+(c) local build done, 736 lines (told user 221): tell user; still item 7 = build/finish yes, ask again before merging.
+- 14:28 (real, 12-28): 425 re-merged with master = 8819f59b80 (w-425; fmt ok, Clippy running). Check-in re-armed 15:43. GitHub nightly not started.
