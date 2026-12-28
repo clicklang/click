@@ -1,7 +1,8 @@
 # a pointer to a list stays usable while a call may return it
 
-`keep` may free some nodes and returns the others. The first node may be among
-them, so `p` and `q` may still be compared with each other.
+`keep` gives back a list, and its contract does not say whether it freed the
+first node. Click does not refuse the comparison, which is a known gap: only a
+`keep` that returns the first node makes it valid.
 
 ```c filename=t.c
 struct node { struct node *next; int v; };

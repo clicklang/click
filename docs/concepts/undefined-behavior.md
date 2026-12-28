@@ -266,6 +266,11 @@ freed
 (`mdtests/a_pointer_to_a_list_is_not_usable_after_a_loop_with_two_ways_out_frees_it.md`,
 `mdtests/a_loop_that_frees_a_list_may_have_two_ways_out.md`).
 
+A list given back need not hold the first node, so this accepts wrong programs,
+a known unsound gap. After `r = keep(p)`, where `keep` takes one list and gives
+back another, or after a loop that frees some nodes and links the others into
+`r`, a use of `p` is accepted although the first node may have been freed.
+
 This does not yet cover:
 
 - a cell read after a store into the same array, such as `a[i]` after `a[0] = r`;
