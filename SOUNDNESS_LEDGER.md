@@ -530,6 +530,7 @@ local libc++ copy, which is not included.
 | 424 | 27 | `k = id(p); t = realloc(p, 16); r = k == 0;` before `t` is tested is accepted, though the block may be gone; no wrong value known | that check never uses equalities | yes | open, lane 27 |
 | 425 | 17 | SEVERE: a resource held zero times (`owns k of R(p)`, k == 0 or unknown) lets the function read R's memory and treats it as unchanged; out-of-bounds and wrong value on master | the view inside a counted resource is published without showing the count is at least 1 | yes, complete programs kept off pushed branches | open, lane 17 fixing (shared check for 410, 419) |
 | 426 | 12 | written proof steps skipped: in the first arm of an outer `if`, when that arm's first step at the function exit is itself an `if`, the rest of the arm (e.g. `have 1 == 2`) is never checked; the contract still is, 9 false contracts refused | both `if`s share a site number, so the outer finds the inner's join | yes | fix written (one condition in driver/claims.rs), lane 12, gate to come |
+| 427 | 20 | bytes a call returns unwritten can still be read through another name: held as `x == p + j` with `j == 4`, the call names `p + 4`, then `p[i]` or `x[0]` reads; needs an extern contract that returns bytes unwritten; no wrong value | the loss is recorded under the constant name only | yes, also on 4c4b570bc9 and b602a7c6d3 | open, lane 13 (with 46/95) |
 
 ## Large findings
 
@@ -4181,3 +4182,4 @@ generated in resource bodies. Speed not measured.
 - 10:43 (real, 12-28): small 388 (3aba8d1830) on lane 7's 1,490: false 579 -> 0, correct 835 -> 831 of 851; 1ea53e3157 next with 1,200 visit-once programs.
 - 10:43 (real, 12-28): lock rule 29ee273e93 gate ok; backwards walk needs only 'and defined(n - 1 - i)'.
 - 10:43 (real, 12-28): bisect done: first bad = e2889f96ad (#8139).
+- 10:49 (real, 12-28): row 427 (lane 20) -> lane 13; 46/95 b602a7c6d3 accepts 24 more false of this kind via a folded resource (master can't express them).
