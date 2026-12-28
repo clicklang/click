@@ -29,6 +29,15 @@ This only lets the index answer where it used to say "unknown". The interval
 checks themselves are unchanged. No step scans anything new: a merge records one
 entry, and a mark follows the short chain of merges.
 
+## Known effect on an open hole
+
+Click can still accept a read of a freed pointer when it was stored at a
+variable index and another element was written before the read. That hole is open
+on master, including with `k == 0` stated. This change doesn't cause it, but
+some programs with it were refused only because the call failed for the reason
+above. Those now verify too, along with their correct versions. The fix for that
+hole is separate work.
+
 ## Tests
 
 - `mdtests/a_write_at_a_known_index_leaves_a_new_block_separate.md`: `k == 0` and `k == 1`.
