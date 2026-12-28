@@ -203,8 +203,11 @@ jobs:
         run: scripts/check.sh --ci-prepare "$RUNNER_TEMP/compiled-tests"
       # The queue tested this tree already. Build the same targets for reuse
       # by later runs and skip archives that no job on a push consumes.
+      # Limit concurrency for the same reason as the step above.
       - name: Warm the build cache
         if: github.event_name == 'push'
+        env:
+          CARGO_BUILD_JOBS: 2
         run: scripts/check.sh --ci-warm-cache
       # Every shard downloads the test binaries. Only Rust import shards
       # download the much larger Charon and compiler runtime artifact.
