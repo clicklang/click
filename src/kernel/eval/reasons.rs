@@ -13,6 +13,8 @@ thread_local! {
     static SETTLED: RefCell<BTreeMap<AddressBase, bool>> = const { RefCell::new(BTreeMap::new()) };
     /// Points visited, steps read, most steps at one point, undecided stores, steps a member kept the cell past, deepest.
     static WORK: Cell<[usize; 6]> = const { Cell::new([0; 6]) };
+    /// What a `memcpy` copied: to, from, how many bytes, and the state before.
+    static COPIES: RefCell<BTreeMap<Variable, Rc<(Address, Address, i64, ExecutionState)>>> = const { RefCell::new(BTreeMap::new()) };
     static BUSY: Cell<bool> = const { Cell::new(false) };
 }
 pub(in crate::kernel) fn on() -> bool {
@@ -29,6 +31,11 @@ fn lifted(state: &ExecutionState, pointer: &Address) -> bool {
     use crate::kernel::loops::FreedMark;
     let Some(FreedMark::OnlyIf(heads)) = state.maybe_freed.get(&pointer.base) else { return false };
     SETTLED.with(|all| heads.iter().all(|head| all.borrow().get(head) == Some(&false)))
+}
+pub(in crate::kernel) fn copied(call: Variable, to: &Address, from: &Address, bytes: i64, before: &ExecutionState) {
+    if on() && bytes >= 8 {
+        COPIES.with(|all| all.borrow_mut().insert(call, Rc::new((to.clone(), from.clone(), bytes, before.clone()))));
+    }
 }
 pub(in crate::kernel) fn busy() -> bool {
     BUSY.with(Cell::get)
@@ -263,12 +270,29 @@ impl Search<'_> {
         if !is_lost(pointer) {
             return Ok(());
         }
-        for context in contexts.iter().filter(|context| context.here) {
-            for alias in context.facts.exact_pointer_aliases(pointer).take(8) {
-                if !is_lost(alias) && *alias != Address::null() {
-                    return self.reason(alias, contexts, looped, depth + 1);
+        // The whole class: a freed member refuses, a tracked one decides.
+        let mut class = vec![pointer.clone()];
+        let mut tracked = None;
+        let mut next = 0;
+        while next < class.len() && class.len() < 64 {
+            for context in contexts.iter().filter(|context| context.here) {
+                for alias in context.facts.exact_pointer_aliases(&class[next].clone()).take(8).cloned().collect::<Vec<_>>().iter() {
+                    if *alias == Address::null() || class.contains(alias) {
+                        continue;
+                    }
+                    if expression::freed_pointer_use(self.now, &ProgramValue::pointer(alias.clone()), &contexts[0].facts).is_some() && contexts[0].here {
+                        return Err("freed");
+                    }
+                    if !is_lost(alias) && tracked.is_none() {
+                        tracked = Some(alias.clone());
+                    }
+                    class.push(alias.clone());
                 }
             }
+            next += 1;
+        }
+        if let Some(alias) = tracked {
+            return self.reason(&alias, contexts, looped, depth + 1);
         }
         if let Some((_, then)) = self.open.iter().rev().find(|(open, _)| open == pointer) {
             return if looped && !*then || looped { Ok(()) } else { Err("cycle") };
@@ -370,7 +394,15 @@ impl Search<'_> {
                         return Err("bytes");
                     }
                 }
-                MemoryDerivation::CallHavoc { mutable_ranges, kept_by_caller, .. } => {
+                MemoryDerivation::CallHavoc { mutable_ranges, kept_by_caller, variable, .. } => {
+                    if let Some(copy) = COPIES.with(|all| all.borrow().get(variable).cloned()) {
+                        let (to, from, bytes, before) = &*copy;
+                        let found = (0..=(bytes - 8).min(512)).step_by(8).find(|by| equal(&contexts, &shifted(to, *by), cell) == Some(true));
+                        if let Some(by) = found {
+                            let source = shifted(from, by);
+                            return self.held(Some(before), &before.program_point(), &source, &contexts, looped, depth);
+                        }
+                    }
                     if kept_by_caller.as_ref().is_some_and(|kept| {
                         contexts
                             .iter()
@@ -443,4 +475,7 @@ pub(in crate::kernel) fn lacks_a_reason(state: &ExecutionState, pointer: &Addres
             true
         }
     }
+}
+fn shifted(pointer: &Address, by: i64) -> Address {
+    pointer.with_offset(AddressOffset::add(pointer.offset.clone(), AddressOffset::constant(by)))
 }

@@ -4355,6 +4355,13 @@ fn execute_verified_function_applications_with_suspension(
             None
         };
         // Transfer only the typed cells covered by the snapshot equality.
+        if let Some(effect) = application.interface.representation_copy
+            && let Some(values) = argument_values.native_values()
+            && let Some((to, from, bytes)) = representation_copy_arguments(values, effect)
+            && let Some(bytes) = constant_representation_copy_count(bytes)
+        {
+            super::eval::reasons::copied(memory_identity, to, from, bytes, caller_state);
+        }
         let with_copied_cells = |memory| match application.interface.representation_copy {
             Some(effect) => transfer_representation_copy_cells(
                 entry_state.memory(),
