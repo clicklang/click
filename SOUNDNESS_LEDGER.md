@@ -4104,3 +4104,4 @@ generated in resource bodies. Speed not measured.
 - 07:11 (real, 12-28): #8137 merged (thread join).
 - 07:12 (real, 12-28): equal pointer e98ab7d3ea confirmed (0 of 706 wrong, none lost); merge c1c22b0237, Clippy running, then open.
 - 07:15 (real, 12-28): OPENED #8139 (equal-pointer), auto-merge.
+- 07:16 (real, 12-28): #8139 open (equal pointer). QUOTIENT b0de849e13 ready (all checks ok; pr-quotient-argument.md), lane 20 attacks before I open. Lane 1 writes base-indexed held_range_membership (94% of the many-boxes cost).
