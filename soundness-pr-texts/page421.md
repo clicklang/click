@@ -8,3 +8,4 @@ Hole: a resource with a named value (`field`): a call taking a block through it 
 Ways round: 5 of the 6: extra proof lines or a separation in the contract; the sixth none; the 34 none found.
 Still accepted: mostly 380/381 shapes. Conflicts with 380+381 in src/kernel/functions.rs. Pending: lane 20's attack, everyday C/loop/C++ sets. Recommend: take it.
 Cost: existing growth in number of blocks is faster than linear (629, 3,283, 25,179 units for 2, 8, 32 without a field), not changed.
+Everyday sets (377 programs): no verdict change; all 217 correct pass.
