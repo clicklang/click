@@ -10464,11 +10464,16 @@ impl ResourceContext {
     /// cached expansions are read through the support indexes and restored
     /// while their owner survives; a projection of an owner merged away is
     /// dropped with it, since the merged owner supplies the same view.
+    ///
+    /// A join at a symbolic edge also returns the partition held before it.
+    /// Its members say which bytes the call was lent and which it was not.
+    /// Constant bounds say so themselves, but a symbolic edge need not.
     pub(crate) fn rejoined_memory_around(
         mut self,
         seeds: &[ResourceFact],
         assumptions: &PureFactContext,
-    ) -> Self {
+    ) -> (Self, Option<Self>) {
+        let mut separate = None;
         for seed in seeds {
             if seed.memory_own_range().is_none() {
                 continue;
@@ -10481,7 +10486,14 @@ impl ResourceContext {
             }) else {
                 continue;
             };
-            while let Some((neighbour, merged)) = self.abutting_owned_memory(entry, assumptions) {
+            loop {
+                let constant = self.abutting_constant_memory(entry, assumptions);
+                let symbolic = constant.is_none();
+                let Some((neighbour, merged)) =
+                    constant.or_else(|| self.abutting_symbolic_memory(entry, assumptions))
+                else {
+                    break;
+                };
                 let mut supported = Vec::new();
                 let mut expansions = Vec::new();
                 if !self.collect_removed_support(entry, &mut supported, &mut expansions)
@@ -10489,6 +10501,9 @@ impl ResourceContext {
                 {
                     // Coalescing must not retire an outstanding borrow.
                     break;
+                }
+                if symbolic && separate.is_none() {
+                    separate = Some(self.clone());
                 }
                 self.remove_entry(entry);
                 if self.storage.facts.contains_key(&neighbour) {
@@ -10501,18 +10516,7 @@ impl ResourceContext {
                     .restore_cached_support_expansions(expansions);
             }
         }
-        self
-    }
-
-    /// The owned memory piece next to `entry` that joins it, and the joined
-    /// fact: a neighbour at constant bytes, else one at a symbolic edge.
-    fn abutting_owned_memory(
-        &self,
-        entry: ResourceEntryId,
-        assumptions: &PureFactContext,
-    ) -> Option<(ResourceEntryId, ResourceFact)> {
-        self.abutting_constant_memory(entry, assumptions)
-            .or_else(|| self.abutting_symbolic_memory(entry, assumptions))
+        (self, separate)
     }
 
     /// The piece that ends where `entry` starts, or starts where it ends, by

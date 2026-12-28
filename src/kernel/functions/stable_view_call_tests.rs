@@ -391,7 +391,7 @@ fn candidate_composite_call_lends_primitive_body_and_recovers_head() {
         &PureFactContext::new(),
     ));
     let callee_state = callee_state_with_resource_transfer(callee, &transfer);
-    let (resources, _, _, _, evidence) = recover_candidate_stable_view_resources(
+    let (resources, _, _, _, evidence, _) = recover_candidate_stable_view_resources(
         &caller,
         &callee_state,
         &transfer,
@@ -676,7 +676,7 @@ fn candidate_composite_view_is_backed_by_a_covering_owned_composite() {
     )
     .expect("adapter reader arguments should bind");
     let callee_state = callee_state_with_resource_transfer(callee, &transfer);
-    let (resources, _, _, _, _) = recover_candidate_stable_view_resources(
+    let (resources, _, _, _, _, _) = recover_candidate_stable_view_resources(
         &caller,
         &callee_state,
         &transfer,
@@ -815,7 +815,7 @@ fn candidate_composite_view_is_materialized_from_the_caller_frontier() {
         &PureFactContext::new(),
     ));
     let callee_state = callee_state_with_resource_transfer(callee, &transfer);
-    let (resources, _, _, _, _) = recover_candidate_stable_view_resources(
+    let (resources, _, _, _, _, _) = recover_candidate_stable_view_resources(
         &caller,
         &callee_state,
         &transfer,
@@ -1589,7 +1589,7 @@ fn candidate_nested_reader_reborrows_and_restores_outer_view_binding() {
         "nested reader gets a child borrow"
     );
     let inner_callee = callee_state_with_resource_transfer(inner_template, &inner_transfer);
-    let (resources, ledger, participant, bindings, _) = recover_candidate_stable_view_resources(
+    let (resources, ledger, participant, bindings, _, _) = recover_candidate_stable_view_resources(
         &outer_callee,
         &inner_callee,
         &inner_transfer,

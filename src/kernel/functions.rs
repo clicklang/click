@@ -906,13 +906,14 @@ pub(super) fn transfer_population_call_facts<'a>(
 /// Rejoins returned owned pieces with their immediate indexed neighbours.
 /// `recovered` names the owners stable-view recovery restored, which come back
 /// the same way. A piece still under a borrow keeps its own occurrence. The
-/// caller frame is not rebuilt.
+/// caller frame is not rebuilt. The second result is the partition held before
+/// a join at a symbolic edge (`ResourceContext::rejoined_memory_around`).
 fn rejoin_borrowed_memory(
     resources: ResourceContext,
     transfer: &FunctionResourceTransfer,
     recovered: Vec<ResourceFact>,
     assumptions: &PureFactContext,
-) -> ResourceContext {
+) -> (ResourceContext, Option<ResourceContext>) {
     let seeds = transfer
         .borrowed_inputs
         .iter()
@@ -921,7 +922,7 @@ fn rejoin_borrowed_memory(
         .chain(recovered)
         .collect::<Vec<_>>();
     if seeds.is_empty() {
-        return resources;
+        return (resources, None);
     }
     resources.rejoined_memory_around(&seeds, assumptions)
 }
@@ -933,6 +934,8 @@ fn rejoin_borrowed_memory(
 /// `return_resources` and `transfer.candidate_output_views` come from the same
 /// contract-return construction: the latter names every newly declared view.
 /// The unchanged frame and supported owner projections need no new authority.
+/// The last result is the partition the return held before its pieces rejoined,
+/// for the caller to record (`joined_partition_facts`).
 fn recover_candidate_stable_view_resources(
     caller_state: &ExecutionState,
     callee_state: &ExecutionState,
@@ -949,6 +952,7 @@ fn recover_candidate_stable_view_resources(
         Option<super::borrows::BorrowParticipantId>,
         BorrowBindings,
         Option<Arc<CheckedBorrowCallEvidence>>,
+        Option<ResourceContext>,
     ),
     RuntimeError,
 > {
@@ -968,12 +972,15 @@ fn recover_candidate_stable_view_resources(
                 ReturnedBorrowReason::InactiveSource,
             ));
         }
+        let (return_resources, separate) =
+            rejoin_borrowed_memory(return_resources, transfer, Vec::new(), assumptions);
         return Ok((
-            rejoin_borrowed_memory(return_resources, transfer, Vec::new(), assumptions),
+            return_resources,
             caller_borrows(),
             caller_state.borrow_participant(),
             caller_state.borrow_bindings(),
             None,
+            separate,
         ));
     };
     let Some(actual_ledger) = callee_state.borrow_ledger() else {
@@ -999,12 +1006,15 @@ fn recover_candidate_stable_view_resources(
         && plan.transferred_holds.is_empty()
         && transfer.produced_borrowing_pieces.is_empty()
     {
+        let (return_resources, separate) =
+            rejoin_borrowed_memory(return_resources, transfer, Vec::new(), assumptions);
         return Ok((
-            rejoin_borrowed_memory(return_resources, transfer, Vec::new(), assumptions),
+            return_resources,
             caller_borrows(),
             caller_state.borrow_participant(),
             caller_state.borrow_bindings(),
             None,
+            separate,
         ));
     }
     // Do not use the path assumptions to decide this: they intentionally
@@ -1302,13 +1312,36 @@ fn recover_candidate_stable_view_resources(
     } else {
         (Some(recovered_ledger), Some(plan.caller_participant()))
     };
+    let (recovered_resources, separate) =
+        rejoin_borrowed_memory(recovered_resources, transfer, returned_memory, assumptions);
     Ok((
-        rejoin_borrowed_memory(recovered_resources, transfer, returned_memory, assumptions),
+        recovered_resources,
         ledger,
         participant,
         recovered_bindings,
         Some(borrow_evidence),
+        separate,
     ))
+}
+
+/// The facts of the partition a call's return held before its pieces rejoined.
+/// They keep the separation of what the call was lent from what it was not,
+/// which the rejoined owner no longer states.
+fn joined_partition_facts(
+    caller_state: &ExecutionState,
+    separate: Option<ResourceContext>,
+    assumptions: &PureFactContext,
+) -> impl Iterator<Item = ExecutionPureFact> {
+    separate
+        .map(|separate| {
+            caller_state
+                .clone()
+                .with_resource_context(separate)
+                .observable_facts_assuming_valid(assumptions)
+        })
+        .into_iter()
+        .flatten()
+        .map(ExecutionPureFact::new)
 }
 
 /// An opaque representation cannot be reconstructed from its token.
@@ -5964,6 +5997,7 @@ fn execute_verified_function_applications_with_suspension(
             return_participant,
             return_view_bindings,
             borrow_evidence,
+            separate,
         ) = match recover_candidate_stable_view_resources(
             caller_state,
             &post_state,
@@ -5984,6 +6018,11 @@ fn execute_verified_function_applications_with_suspension(
                 continue;
             }
         };
+        facts.extend(joined_partition_facts(
+            caller_state,
+            separate,
+            &effective_assumptions,
+        ));
 
         let mut return_state = caller_state.clone().with_call_return(
             &post_state,
@@ -6627,7 +6666,7 @@ fn exceptional_direct_function_path(
     transfer.candidate_output_views = ensured_views;
     transfer.produced_borrowing_pieces = produced_borrowing_pieces;
     post_state.resources = return_resources.clone();
-    let (resources, ledger, participant, bindings, borrow_evidence) =
+    let (resources, ledger, participant, bindings, borrow_evidence, separate) =
         match recover_candidate_stable_view_resources(
             caller_state,
             &post_state,
@@ -6647,6 +6686,11 @@ fn exceptional_direct_function_path(
                 ));
             }
         };
+    facts.extend(joined_partition_facts(
+        caller_state,
+        separate,
+        effective_assumptions,
+    ));
     let mut throw_state =
         caller_state
             .clone()
@@ -25786,6 +25830,8 @@ fn function_outcome_from_body_with_resource_transfer(
         return_participant,
         return_view_bindings,
         borrow_evidence,
+        // The function ends here, so no later step asks what the body held.
+        _,
     ) = match recover_candidate_stable_view_resources(
         caller_state,
         &state,

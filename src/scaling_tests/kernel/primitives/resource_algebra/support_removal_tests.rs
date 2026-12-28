@@ -247,15 +247,20 @@ fn a_returned_element_rejoins_its_array_without_scanning_other_owners() {
             .unchecked_with_fact(own(base.clone(), next, length.clone()))
             .unchecked_with_fact(element.clone());
         resources.admit_memory_input(&facts);
-        let (rejoined, work) = crate::instrumentation::measure_deterministic_work(|| {
-            resources.rejoined_memory_around(std::slice::from_ref(&element), &facts)
-        });
+        let ((rejoined, separate), work) =
+            crate::instrumentation::measure_deterministic_work(|| {
+                resources.rejoined_memory_around(std::slice::from_ref(&element), &facts)
+            });
         assert_eq!(rejoined.facts().len() as u64, unrelated + same_array + 1);
         assert!(
             rejoined.contains_exact_representation(&own(base, t::int32_literal(0), length)),
             "{:?}",
             rejoined.facts()
         );
+        // The partition it joined is kept, with the element still apart.
+        let separate = separate.expect("a symbolic join returns what it joined");
+        assert_eq!(separate.facts().len() as u64, unrelated + same_array + 3);
+        assert!(separate.contains_exact_representation(&element));
         work
     };
     for samples in [
