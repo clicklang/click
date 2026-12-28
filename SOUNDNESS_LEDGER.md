@@ -4154,3 +4154,4 @@ generated in resource bodies. Speed not measured.
 - 09:32 (real, 12-28): lock rule f809e943d9 gate ok; lane 21 no hole on the previous version; rerun of bounds + uncovered areas asked.
 - 09:38 (real, 12-28): 423 rule B confirmed by lane 3 (0 of 2,482 loop mdtests + 199 examples lost; 3 of 34 everyday; 0 false; C++ 1 of 6 lost; closures/enums untested). Lane 3 now builds the ALL-IN tree (419+423+380+381+425+speed+421).
 - 09:39 (real, 12-28): long-or = b3b7787958 (lane 21, on a7cd1655bc, pr-long-or.md) READY -> NEXT LIST.
+- 09:39 (real, 12-28): 388: big version (935999515b) DROPPED; small check 75c2a966e7 (~200 lines) joins lane 29's rule (05a9c9cb23): 383 random false: master 135, rule 34, with check 0; hand 74 -> 4; loses 2 correct repository tests (a_box_a_loop_does_not_list_still_holds_older_pointers, a_later_read_is_compared_with_a_block_a_call_may_have_freed), 3 of 14 everyday array loops; threads untried; needs an index.
