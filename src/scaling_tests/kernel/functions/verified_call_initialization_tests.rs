@@ -517,12 +517,11 @@ fn borrowing_many_pieces_visits_each_once() {
         let _session = crate::kernel::VerificationSession::enter();
         let base = parameter_address(995_000);
         let literal = |value: i32| crate::kernel::test_terms::int32_literal(value as u32);
-        let range = |start: i32, end: i32| MemoryRange::new(base.clone(), &literal(start), &literal(end));
+        let range =
+            |start: i32, end: i32| MemoryRange::new(base.clone(), &literal(start), &literal(end));
         let pieces = (0..count)
             .map(|index| {
-                ResourceFact::own_memory(
-                    range(index, index + 1).claimed_written(index % 2 == 0),
-                )
+                ResourceFact::own_memory(range(index, index + 1).claimed_written(index % 2 == 0))
             })
             .collect::<Vec<_>>();
         let whole = ResourceFact::own_memory(range(0, count));
@@ -538,10 +537,17 @@ fn borrowing_many_pieces_visits_each_once() {
         let windows = borrowed.memory_range().unwrap().claimed_windows();
         let windows = windows.map(ResourceFact::own_memory).collect::<Vec<_>>();
         assert!((1..=4).contains(&windows.len()), "{windows:?}");
-        assert!(windows.iter().all(|window| pieces.iter().step_by(2).any(|piece| piece == window)));
+        assert!(
+            windows
+                .iter()
+                .all(|window| pieces.iter().step_by(2).any(|piece| piece == window))
+        );
         work / count as usize
     });
-    assert!(samples.iter().all(|&each| each <= samples[0] + 1), "{samples:?}");
+    assert!(
+        samples.iter().all(|&each| each <= samples[0] + 1),
+        "{samples:?}"
+    );
 }
 
 /// `p[0..12]` in three written pieces, the middle one held as `(p + i)[0..count]`
@@ -619,7 +625,8 @@ fn a_pass_answers_for_each_byte_it_leaves_unwritten() {
         let _session = crate::kernel::VerificationSession::enter();
         let base = parameter_address(990_000);
         let at = |index: u32| base.offset_by_bytes(index);
-        let whole = MemoryRange::new_with_element_width(base.clone(), &literal(0), &literal(count + 8), 1);
+        let whole =
+            MemoryRange::new_with_element_width(base.clone(), &literal(0), &literal(count + 8), 1);
         let head = (0..=count).fold(SymbolicMemory::new(), |memory, index| {
             memory.with_uninitialized_object(at(index), 1)
         });
@@ -641,14 +648,15 @@ fn a_pass_answers_for_each_byte_it_leaves_unwritten() {
         let (head, pass, more) = (state(head), state(pass), state(more));
         let assumptions = PureFactContext::new();
         let (answers, work) = crate::instrumentation::measure_deterministic_work(|| {
-            [&pass, &more]
-                .map(|end| new_marks_touch_only_folded_memory(&head, end, &assumptions))
+            [&pass, &more].map(|end| new_marks_touch_only_folded_memory(&head, end, &assumptions))
         });
         assert_eq!(answers, [true, false], "{count}");
         samples.push((count as usize, work));
     }
     assert!(
-        samples.iter().all(|(count, work)| *work <= count * 12 + 256),
+        samples
+            .iter()
+            .all(|(count, work)| *work <= count * 12 + 256),
         "{samples:?}"
     );
 }
@@ -1199,7 +1207,10 @@ fn assembling_a_body_with_no_fact_ignores_what_else_is_held() {
         assert!(holds);
         work
     });
-    assert!(samples.iter().all(|work| *work <= samples[0] + 8), "{samples:?}");
+    assert!(
+        samples.iter().all(|work| *work <= samples[0] + 8),
+        "{samples:?}"
+    );
 }
 
 /// Marking the static objects a call took follows the ranges it took, not the
@@ -1664,9 +1675,9 @@ fn forgetting_writes_named_by_an_index_visits_only_what_is_stated_from_its_point
             assumptions = assumptions.clone().assume_condition_field(
                 StoredConditionTerm::address_equal(
                     &name,
-                    &from.offset_by_int32_elements(
-                        crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_var(Variable(at + 500_000))),
-                    ),
+                    &from.offset_by_int32_elements(crate::kernel::test_terms::view(
+                        &crate::kernel::test_terms::int32_var(Variable(at + 500_000)),
+                    )),
                 ),
                 true,
             );
