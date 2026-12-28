@@ -4360,3 +4360,4 @@ generated in resource bodies. Speed not measured.
 - 18:36 (real, 12-28): 421 6b00a2fade CLEARED by lane 12 (0 of 706) and lane 21; only lane 3's all-in left. Lane 12 now attacks 430 aa5d5a8e33.
 - 18:36 (real, 12-28): ALL-IN 19f3afbc65 (380 381 421 419 423 425 426 speedups 428 431 rbtree on 11bbb1953e): gate 11,449+5, Clippy, 1,800 files clean. 421 READY. Next all-in b76a2b159d adds 46/95 and master 87032bc9fd (#8145), ~19:50.
 - 18:40 (real, 12-28): USER ASKED AGAIN 18:38: items 1-6, 8-14, 16-24 + item 7 rule + 15 A ('yes to all, A'). NEW: 4 = 421; 19 = nightly test; 20 = 380/381 follow-ups; 21 = memcpy rule; 22 = try; 23 = outcomes; 24 = 438.
+- 18:42 (real, 12-28): 440 gate 11,461 of 11,463, 2 timeouts (pass alone: 22 s, 29 s of 30). SCALING TEST a_fold_reads_a_quotient_of_a_kept_cell_beside_unrelated_resources (ours, #8139) near the 30 s limit; also timed out for lane 14: shrink it (lane 7 times it).
