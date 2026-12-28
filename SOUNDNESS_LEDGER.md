@@ -532,6 +532,7 @@ local libc++ copy, which is not included.
 | 426 | 12 | written proof steps skipped: in the first arm of an outer `if`, when that arm's first step at the function exit is itself an `if`, the rest of the arm (e.g. `have 1 == 2`) is never checked; the contract still is, 9 false contracts refused | both `if`s share a site number, so the outer finds the inner's join | yes | fix written (one condition in driver/claims.rs), lane 12, gate to come |
 | 427 | 20 | bytes a call returns unwritten can still be read through another name: held as `x == p + j` with `j == 4`, the call names `p + 4`, then `p[i]` or `x[0]` reads; needs an extern contract that returns bytes unwritten; no wrong value | the loss is recorded under the constant name only | yes, also on 4c4b570bc9 and b602a7c6d3 | open, lane 13 (with 46/95) |
 | 428 | 21 | REGRESSION from 9febb6bd8e: after a loop with a `break`, storage only one exit wrote counts as written at every exit; a function can hand back unwritten memory as written | `with_differing_exit_cells_written` (kernel/loops.rs) forgets cells by a real store, which marks them initialised after the join | yes, a430638ab4; UB compiled, no wrong value | open, lane 21 fixes (branch claude/soundness-21-exit-initialization) |
+| 429 | 7 | FALSE REFUSAL (not a hole): `push(p, n)` returning `list_at(result)` with `ensures result == n`: using the returned list is refused as a use of freed memory | the taken block at n is marked freed though the returned list may hold it (not confirmed) | yes, e4eaa9afcd; same with 380/381 | open, lane 29 with its follow-up; needs user yes |
 
 ## Large findings
 
@@ -4197,3 +4198,4 @@ generated in resource bodies. Speed not measured.
 - 11:12 (real, 12-28): lock rule 29ee273e93: gate, strict Clippy, scaling 2,530, audit 0 of 1,013,046 all ok; last: lane 17's sets merged with 425. #7710 full run on 397e3d0b32 started.
 - 11:15 (real, 12-28): lane 3: of 1,800 nightly-only files exactly ONE broke since 66b03537ca (the rbtree one); linux-rbtree tests next.
 - 11:17 (real, 12-28): rbtree repair 863f9079ae (lane 12, not pushed; gate till ~11:50): coverage index no longer adds weight/registers ends; proof unedited. NEEDS USER YES. Older weakness: initialized lookup by name not class -> linked to 427 (lane 13).
+- 11:28 (real, 12-28): lane 7: 46/95 b602a7c6d3 0 of 656 false (mixed widths); small 388 1ea53e3157 0 of 700 false loops so far.
