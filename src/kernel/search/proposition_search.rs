@@ -686,6 +686,21 @@ impl super::ProofSearch<PureFactContext> {
                 return Some((candidate, premises_id, evidence));
             }
         }
+        // A separation of a resource folded again follows from the one stated
+        // of what it was. Those few facts are keyed, so select them before
+        // trying every separation there is.
+        if let Proposition::ResourceSeparate { left, right } = proposition
+            && let Some(premises) = context.stated_separation_premises(left, right)
+            && (!exclude_exact_goal || !premises.contains(proposition))
+        {
+            let candidate = atomic_context_from_facts(context, &[], &premises);
+            let (evidence, premises_id) =
+                crate::kernel::SelectedFacts::for_search(&candidate, SearchPermission::new())
+                    .proves_atomic_for_derivation_with_id(proposition, extended_rules);
+            if let Some(evidence) = evidence {
+                return Some((candidate, premises_id, evidence));
+            }
+        }
         if let Proposition::ConditionIs(condition, _) = proposition
             && let Some(selected) =
                 context.widened_unsigned_sum_bound_premises(condition.producer_view())

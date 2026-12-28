@@ -3989,8 +3989,14 @@ impl PureFactContext {
         // inside a memory member it also owns: they are two members. The
         // folded one can hide a string literal, which may share its storage
         // with another.
-        if let (folded @ Resource::Composite { .. }, Resource::Memory(range))
-        | (Resource::Memory(range), folded @ Resource::Composite { .. }) = (left, right)
+        if let (
+            folded @ (Resource::Composite { .. } | Resource::Instance(_)),
+            Resource::Memory(range),
+        )
+        | (
+            Resource::Memory(range),
+            folded @ (Resource::Composite { .. } | Resource::Instance(_)),
+        ) = (left, right)
         {
             return resources
                 .exact_resource_facts(folded)
@@ -4224,6 +4230,9 @@ impl PureFactContext {
         let scan_facts: &dyn Fn(&dyn Fn(&Proposition) -> bool) -> bool = &|entails| {
             if memory_memory_query {
                 return self.nonmemory_separation_facts.iter().any(entails);
+            }
+            if self.stated_separation_premises(left, right).is_some() {
+                return true;
             }
             let keyed = if matches!(left, Resource::Memory(_)) {
                 right
