@@ -43,6 +43,7 @@ fn a_loop_exit_join_visits_only_changed_bindings_and_cells() {
             effect_checks: Vec::new(),
             forgotten: None,
             overwritten: Default::default(),
+            read: Default::default(),
             settled_marks: Default::default(),
             passes_free: false,
         };

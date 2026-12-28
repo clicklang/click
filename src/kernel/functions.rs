@@ -5561,6 +5561,14 @@ fn execute_verified_function_applications_with_suspension(
             })
             .cloned();
         memory = memory.with_returned_pointers(returned, argument.into_iter().collect());
+        if token_free(&transfer.callee_resources) {
+            memory = memory.with_blocks_made_by_a_call(blocks_held(
+                output_resources.facts(),
+                interface.composite_resource_definitions(),
+                &post_state,
+                &effective_assumptions,
+            ));
+        }
         // What a folded or abstract resource owns may be a block nothing here
         // names. A call that writes memory recorded this on its own step. One
         // that takes resources without a write set derived from them, a proof
@@ -10656,7 +10664,19 @@ fn instance_body_with_children(
     state: &ExecutionState,
     assumptions: &PureFactContext,
 ) -> Vec<ResourceFact> {
+    instance_body_and_matched_children(fact, definitions, state, assumptions).0
+}
+
+/// [`instance_body_with_children`], and beside it the named children with cases
+/// that those bodies own, at the arguments their cells give.
+fn instance_body_and_matched_children(
+    fact: &ResourceFact,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> (Vec<ResourceFact>, Vec<ResourceFact>) {
     let mut owned = Vec::new();
+    let mut matched = Vec::new();
     let mut pending = vec![(fact.clone(), BTreeSet::new())];
     while let Some((fact, mut inside)) = pending.pop() {
         crate::instrumentation::record_deterministic_work(1);
@@ -10666,8 +10686,11 @@ fn instance_body_with_children(
         let Some(definition) = resource_definition(definitions, instance.name()) else {
             continue;
         };
-        if definition.matched.is_some()
-            || !definition.witnesses.is_empty()
+        if definition.matched.is_some() {
+            matched.push(fact);
+            continue;
+        }
+        if !definition.witnesses.is_empty()
             || !inside.insert(definition.name())
             || definition.condition.is_some()
                 && instance_body_guard_case(state, instance, definition, assumptions) != Some(true)
@@ -10691,7 +10714,7 @@ fn instance_body_with_children(
         }
         owned.extend(body.iter().flat_map(|body| body.facts().iter().cloned()));
     }
-    owned
+    (owned, matched)
 }
 
 /// A named child of the unmatched body of `parent`, for reading what it owns.
@@ -12486,7 +12509,10 @@ fn allocations_stated_apart(
 mod allocation_continuity_tests;
 
 mod given_up_folds;
-pub(in crate::kernel) use given_up_folds::{blocks_left_unowned, blocks_of_given_up_folds};
+pub(in crate::kernel) use given_up_folds::{
+    blocks_held, blocks_left_unowned, blocks_not_shown_held, blocks_of_folds,
+    blocks_of_given_up_folds, with_fold_facts,
+};
 mod heap_retirement;
 pub(in crate::kernel) use heap_retirement::{
     caller_resource_left_stale_by_retirement, heap_retirement_refusal,

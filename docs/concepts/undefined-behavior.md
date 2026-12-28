@@ -244,32 +244,42 @@ holds the cell apart from the bytes written
 (`mdtests/a_freed_pointer_in_a_viewed_field_is_refused_after_a_store.md`).
 
 A list or other resource defined by a `match` or an `if` has no definite block,
-since it may be empty. When a call takes one, or a loop that frees
-something declares one, the block it could own at the resource's own parameter
-counts as freed afterwards, unless something the call or loop gives back could
-own it
+since it may be empty. When a call takes one, the block it could own at the
+resource's own parameter counts as freed afterwards, unless something the call
+gives back could own it
 (`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_frees_it.md`,
 `mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_returns_an_empty_list.md`,
-`mdtests/a_pointer_to_a_list_is_not_usable_after_a_loop_frees_it.md`,
-`mdtests/a_pointer_to_a_list_stays_usable_while_a_call_may_return_it.md`,
-`mdtests/a_pointer_to_a_list_stays_usable_while_a_list_may_hold_it.md`). An
+`mdtests/a_pointer_to_a_list_stays_usable_while_a_call_may_return_it.md`). An
 allocation the caller held beside the resource cannot own it
 (`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_returns_only_its_header.md`).
 A resource handed over with `moves_in` is not freed
 (`mdtests/a_pointer_to_a_list_stays_usable_after_it_is_moved_into_an_abstract_owner.md`).
 Any other list given back could, and the block is not looked at again if that
 list is freed later. Later nodes, and blocks the resource reaches through
-memory, such as `h->first` in a box at `h`, are not covered. Neither is a use
-inside the loop, where the list still held could own the first node. After a
-loop with several ways out, a block that any of them may have freed counts as
-freed
+memory, such as `h->first` in a box at `h`, are not covered for a call. A list
+given back need not hold the first node, so this accepts wrong programs, a known
+unsound gap: after `r = keep(p)`, where `keep` takes one list and gives back
+another, a use of `p` is accepted although the first node may have been freed.
+
+A loop is held to more. When a pass may free a block it did not make itself, every
+block that the resources the loop took could own counts as freed, unless a
+resource held afterwards is known to own it. This holds after the loop and for a
+local that the next pass may read, and it covers blocks reached through a cell
+(`mdtests/a_pointer_is_not_usable_after_a_loop_replaces_its_block.md`,
+`mdtests/a_pointer_is_not_usable_in_the_pass_after_one_that_replaced_its_block.md`,
+`mdtests/a_pointer_is_not_usable_after_a_loop_replaces_the_block_in_its_cell.md`,
+`mdtests/a_pointer_is_not_usable_after_a_loop_empties_the_box_of_its_list.md`,
+`mdtests/a_pointer_to_a_list_is_not_usable_after_a_loop_frees_it.md`). An invariant
+such as `c == p`, or `h.c == old(h.c)` for a pointer kept in a field, says that a
+block is still held. Blocks the loop did not take, or made itself, stay as they
+were
+(`mdtests/a_pointer_stays_usable_beside_a_loop_that_replaces_another_block.md`,
+`mdtests/a_pointer_stays_usable_beside_a_loop_that_drops_the_blocks_it_makes.md`,
+`mdtests/a_pointer_to_a_list_stays_usable_while_a_list_may_hold_it.md`). Later nodes
+of a list are not covered. After a loop with several ways out, a block that any of
+them may have freed counts as freed
 (`mdtests/a_pointer_to_a_list_is_not_usable_after_a_loop_with_two_ways_out_frees_it.md`,
 `mdtests/a_loop_that_frees_a_list_may_have_two_ways_out.md`).
-
-A list given back need not hold the first node, so this accepts wrong programs,
-a known unsound gap. After `r = keep(p)`, where `keep` takes one list and gives
-back another, or after a loop that frees some nodes and links the others into
-`r`, a use of `p` is accepted although the first node may have been freed.
 
 This does not yet cover:
 
