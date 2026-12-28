@@ -4326,3 +4326,4 @@ generated in resource bodies. Speed not measured.
 - 17:11 (real, 12-28): item 14 (431): lane 3's memmove loss WAS refused before #8017 too; no small fix (needs maybe-unwritten record for caller buffers). Padding struct program from lane 17 still to check. 13's memmove mdtest text changes in whichever of 431/46-95 lands second.
 - 17:15 (real, 12-28): GITHUB NIGHTLY 52337038812 on 11bbb1953e: 4 tests fail + 1 audit session. 2 + the audit = rbtree mirrored double rotation (item 2); 1 = contextual_store_step_scales (item 11); 1 NEW = documented_entry_restrictions_report_contract_errors: stale test list after the user's 5f3846842f (mdtest text changed on purpose); lane 21 repairs (one entry removed), needs the user's yes. expansion: 0 of 34,630 sites fail.
 - 17:23 (real, 12-28): 17 + 18 READY: Charon live 360/360 on both (same names).
+- 17:26 (real, 12-28): ITEM 19 READY: a949d057d5 (w-entry, pr-entry-restrictions-test).
