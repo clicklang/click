@@ -14880,6 +14880,14 @@ impl ExecutionState {
         &self.state_at().memory
     }
 
+    /// [`SymbolicMemory::heap_may_have_reused_a_block`]. A state that stands
+    /// at none has no heap.
+    pub(in crate::kernel) fn heap_may_have_reused_a_block(&self) -> bool {
+        self.at
+            .as_ref()
+            .is_some_and(|at| at.memory.heap_may_have_reused_a_block())
+    }
+
     /// The value one scalar local or parameter holds now, by name: a stored
     /// local's slot cell, or a logical parameter's binding, which no store
     /// can change. Nothing when a stored slot's cell is not known.
