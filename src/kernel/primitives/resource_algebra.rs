@@ -655,6 +655,13 @@ impl ResourceContextIndex {
                 result.owned_memory_ranges.insert(range.clone(), ());
             }
         }
+        for pointer in named_pointer_arguments(fact) {
+            result.named_by_pointer_argument = insert_resource_index_entry(
+                &result.named_by_pointer_argument,
+                pointer.clone(),
+                entry,
+            );
+        }
         if fact.is_own() {
             if fact.memory_own_range().is_none() {
                 result.owned_non_memory_entries = result.owned_non_memory_entries.with_value(entry);
@@ -1034,6 +1041,13 @@ impl ResourceContextIndex {
                     .owned_memory_range_counts
                     .with_inserted(range.clone(), count - 1);
             }
+        }
+        for pointer in named_pointer_arguments(fact) {
+            result.named_by_pointer_argument = remove_resource_index_entry(
+                &result.named_by_pointer_argument,
+                pointer,
+                entry,
+            );
         }
         if fact.is_own() {
             if fact.memory_own_range().is_none() {
@@ -3872,6 +3886,15 @@ impl ResourceContext {
                 crate::instrumentation::record_deterministic_work(1);
                 (*entry, self.fact(*entry))
             })
+    }
+
+    /// Whether some resource held or viewed names this exact pointer argument.
+    pub(in crate::kernel) fn names_pointer_argument(&self, pointer: &Address) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        let named = &self.storage.index.named_by_pointer_argument;
+        named
+            .get(pointer)
+            .is_some_and(|entries| entries.len() > 0)
     }
 
     /// Select a sole folded owner naming this exact pointer argument.
@@ -11861,6 +11884,18 @@ fn prepared_argument_resource_blocks(fact: &ResourceFact) -> impl Iterator<Item 
         .flat_map(algebraic_pointer_arguments)
         .map(|pointer| &pointer.base)
         .filter(|block| block.prepared_argument_binding().is_some())
+}
+
+/// The C pointer arguments of a named resource of any kind.
+fn named_pointer_arguments(fact: &ResourceFact) -> impl Iterator<Item = &Address> {
+    let arguments = match fact.resource() {
+        Resource::Instance(instance) => Some(&instance.arguments),
+        Resource::Composite { arguments, .. } | Resource::Token { arguments, .. } => {
+            Some(arguments)
+        }
+        _ => None,
+    };
+    arguments.into_iter().flat_map(algebraic_pointer_arguments)
 }
 
 /// The C pointer arguments of an instance, as its index keys them.

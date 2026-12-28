@@ -440,31 +440,18 @@ fn is_lost(pointer: &Address) -> bool {
     }
 }
 impl Search<'_> {
+    /// Whether a held folded resource names `pointer`, or one of a few
+    /// pointers the facts say are equal to it. One lookup for each.
     fn named(&self, pointer: &Address, contexts: &[Context]) -> bool {
-        let name = format!("{pointer:?}");
-        let here: Vec<Context> = contexts.iter().filter(|context| context.here).cloned().collect();
-        self.now.resources().facts().iter().any(|fact| {
-            let resource = match fact {
-                ResourceFact::Own(resource, _) | ResourceFact::View(resource) => resource,
-            };
-            if std::env::var_os("TRIALDBG").is_some() { eprintln!("DBGA {}", format!("{fact:?}").chars().take(300).collect::<String>()); }
-            let arguments = match resource {
-                Resource::Composite { arguments, .. } => arguments,
-                Resource::Instance(instance) => instance.arguments(),
-                Resource::Token { arguments, .. } => arguments,
-                _ => return false,
-            };
-            if std::env::var_os("TRIALDBG").is_some() {
-                eprintln!("DBGN {name}\n  IN {fact:?}");
-            }
-            format!("{fact:?}").contains(&name)
-                || (0..arguments.len())
-                    .filter_map(|index| arguments.pointer(index))
-                    .any(|argument| equal(&here, argument.address(), pointer) == Some(true))
-        })
+        let resources = self.now.resources();
+        resources.names_pointer_argument(pointer)
+            || contexts.iter().filter(|context| context.here).any(|context| {
+                context.facts.exact_pointer_aliases(pointer).take(8).any(|alias| resources.names_pointer_argument(alias))
+            })
     }
     fn reason(&mut self, pointer: &Address, contexts: &[Context], looped: bool, depth: usize) -> Result<(), &'static str> {
         self.visits += 1;
+        crate::instrumentation::record_deterministic_work(1);
         WORK.with(|work| { let mut all = work.get(); all[5] = all[5].max(depth); work.set(all); });
         if self.visits > 64 || depth > limit() {
             return Err("steps");
@@ -608,6 +595,7 @@ impl Search<'_> {
             work.set(all);
         });
         for step in steps {
+            crate::instrumentation::record_deterministic_work(1);
             match &*step {
                 MemoryDerivation::Store { pointer, value, .. } => {
                     let value = value.native().clone();
@@ -712,7 +700,7 @@ pub(in crate::kernel) fn lacks_a_reason(state: &ExecutionState, pointer: &Addres
     let now = [Context { state: None, facts: search.facts.clone(), here: true, same: Vec::new() }];
     WORK.with(|work| work.set([0; 6]));
     let start = std::time::Instant::now();
-    let result = search.reason(pointer, &now, false, 0);
+    let result = crate::instrumentation::measure_operation("", "", "freed pointer: use", || search.reason(pointer, &now, false, 0));
     let visits = search.visits;
     let work = WORK.with(Cell::get);
     eprintln!("DBGW {work:?} {} {} us {}", search.now.resources().facts().iter().count(), start.elapsed().as_micros(), result.is_ok());

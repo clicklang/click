@@ -14070,3 +14070,95 @@ fn a_call_that_takes_a_written_parameter_range_does_not_visit_its_elements() {
         "{samples:?}"
     );
 }
+
+/// Checking what the next pass of a loop may read costs what this pass wrote
+/// and read, whatever the function did before the loop and else holds.
+#[test]
+#[ignore = "nightly: 36 loop proofs"]
+fn the_next_pass_check_is_linear_in_the_pass() {
+    let pointers = |count: usize, between: &str, of: &dyn Fn(usize) -> String| {
+        (0..count).map(of).collect::<Vec<_>>().join(between)
+    };
+    // The rule is a trial behind a switch.
+    unsafe { std::env::set_var("TRIAL", "8") };
+    // Writes and reads of the pass, writes before it, other held resources.
+    let work = |[writes, reads, before, held]: [usize; 4], changing: bool, moves: bool| {
+        let index = if changing { "i + " } else { "" };
+        let reads: String = (0..reads)
+            .map(|at| format!("u = a[{index}{at}] == 0; "))
+            .collect();
+        let writes: String = (0..writes)
+            .map(|at| match moves {
+                true => format!("a[{}] = a[{}]; ", 3000 + at, 6000 + at),
+                false => format!("a[{}] = q; ", 3000 + at),
+            })
+            .collect();
+        let before: String = (0..before)
+            .map(|at| format!("a[{}] = q; ", 1000 + at))
+            .collect();
+        let c = format!(
+            "int *mk(void); void free(void *p);\n\
+             int f(int **a, int *q{}) {{ int u = 0; int i = 0; {before}\n\
+             while (i < 2) {{ {reads} int *m = mk(); a[2999] = m; free(m); a[2999] = q; {writes} i = i + 1; }}\n\
+             return 0; }}\n",
+            pointers(held, "", &|i| format!(", int *h{i}"))
+        );
+        let click = format!(
+            r#"verifying "probe.c";
+abstract resource tok(p: int32*);
+extern int32* mk() {{
+    ensures result != 0;
+    produces result[0..1];
+    produces allocation(result, 4);
+}}
+int32 f(int32** a, int32* q{}) {{
+    owns a[0..9000];
+    {}
+    ensures result == 0;
+}} by {{
+    step_until(loop(0).entry);
+    loop {{ invariant 0 <= i and i <= 2; decreases 2 - i; }}
+    step_until(function.exit);
+    close();
+}}"#,
+            pointers(held, "", &|i| format!(", int32* h{i}")),
+            pointers(held, "\n    ", &|i| format!("owns tok(h{i});")),
+        );
+        use crate::instrumentation::{VerificationEvent, collect};
+        let (verified, events) = collect(|| verify_c_sources(&click, &[("probe.c", &c)]));
+        verified.unwrap_or_else(|error| panic!("{}\n{c}{click}", error.message()));
+        let mut most = [0, 0];
+        for event in &events {
+            if let VerificationEvent::OperationFinished { name, work, .. } = event {
+                for (at, of) in ["freed pointer: next pass", "freed pointer: use"].iter().enumerate() {
+                    if name == of {
+                        most[at] = most[at].max(*work);
+                    }
+                }
+            }
+        }
+        most
+    };
+    for (changing, moves) in [(false, false), (true, false), (true, true)] {
+        let of = |sizes: [[usize; 4]; 3]| sizes.map(|size| work(size, changing, moves));
+        let writes = of([[8, 3, 0, 1], [16, 3, 0, 1], [32, 3, 0, 1]]);
+        let reads = of([[8, 4, 0, 1], [8, 8, 0, 1], [8, 16, 0, 1]]);
+        let before = of([[8, 3, 4, 1], [8, 3, 16, 1], [8, 3, 64, 1]]);
+        let held = of([[8, 3, 0, 2], [8, 3, 0, 8], [8, 3, 0, 32]]);
+        let sizes = format!(
+            "changing {changing} moves {moves}: writes {writes:?} reads {reads:?} before {before:?} held {held:?}"
+        );
+        // The check at a use still walks back over the stores before it: the
+        // second number of `before` grows with them until an index replaces
+        // the walk.
+        eprintln!("{sizes}");
+        let linear = |costs: [[usize; 2]; 3]| {
+            costs[0][0] > 0
+                && costs[1][0] <= 2 * costs[0][0] + costs[0][0] / 4
+                && costs[2][0] <= 2 * costs[1][0] + costs[1][0] / 4
+        };
+        assert!(linear(writes) && linear(reads), "{sizes}");
+        assert!(held.iter().all(|cost| *cost == held[0]), "{sizes}");
+        assert!(before.iter().all(|cost| cost[0] <= before[0][0] + before[0][0] / 10), "{sizes}");
+    }
+}
