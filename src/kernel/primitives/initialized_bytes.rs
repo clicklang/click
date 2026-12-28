@@ -128,6 +128,62 @@ fn object_entries<'a, V>(
     entries
 }
 
+/// The bytes a record's entries at symbolic offsets cover, as disjoint runs on
+/// the line of each base and index: `p + 4 * i` and `p + 4 * i + 8` share one.
+struct SymbolicRuns(std::collections::BTreeMap<Address, Vec<(i64, i64)>>);
+
+impl SymbolicRuns {
+    /// The line an address at a symbolic offset lies on, and its place there.
+    fn place(at: &Address) -> Option<(Address, i64)> {
+        let (stem, place) = offset_stem_and_constant(&at.offset);
+        Some((at.with_offset(stem?.clone()), place))
+    }
+
+    /// One pass over the entries, and a sort of each line's.
+    fn of(record: &InitializedBytes) -> Self {
+        let mut lines = std::collections::BTreeMap::<Address, Vec<(i64, i64)>>::new();
+        for (at, length) in record.entries.iter() {
+            crate::instrumentation::record_deterministic_work(1);
+            if let Some((line, start)) = Self::place(at)
+                && let Some(end) = start.checked_add(i64::from(*length))
+            {
+                lines.entry(line).or_default().push((start, end));
+            }
+        }
+        for runs in lines.values_mut() {
+            runs.sort_unstable();
+            runs.dedup_by(|(start, end), (_, last)| {
+                let joins = *start <= *last;
+                if joins {
+                    *last = (*last).max(*end);
+                }
+                joins
+            });
+        }
+        Self(lines)
+    }
+
+    /// The parts of the `length` bytes at `at` that lie in a run.
+    fn pieces_of(&self, at: &Address, length: u32) -> Vec<(Address, u32)> {
+        let Some((line, start)) = Self::place(at) else {
+            return Vec::new();
+        };
+        let runs = self.0.get(&line).map_or(&[][..], Vec::as_slice);
+        let end = start.saturating_add(i64::from(length));
+        let first = runs.partition_point(|(_, run_end)| *run_end <= start);
+        runs[first..]
+            .iter()
+            .take_while(|(run_start, _)| *run_start < end)
+            .filter_map(|(run_start, run_end)| {
+                crate::instrumentation::record_deterministic_work(1);
+                let (low, high) = (start.max(*run_start), end.min(*run_end));
+                let skipped = u32::try_from(low - start).ok()?;
+                Some((at.offset_by_bytes(skipped), u32::try_from(high - low).ok()?))
+            })
+            .collect()
+    }
+}
+
 impl InitializedBytes {
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
@@ -631,11 +687,16 @@ impl InitializedBytes {
         }
         let mut result = HashedOrdMap::new();
         let mut visited = 0usize;
+        // Whether an entry at a symbolic offset is not one of the other's.
+        let mut apart = false;
         for (pointer, length) in self.entries.iter() {
             visited += 1;
             let Some(start) = pointer.offset.as_const() else {
-                if let Some(other_length) = other.entries.get(pointer) {
-                    result.insert(pointer.clone(), (*length).min(*other_length));
+                match other.entries.get(pointer) {
+                    Some(same) if same == length => {
+                        result.insert(pointer.clone(), *length);
+                    }
+                    _ => apart = true,
                 }
                 continue;
             };
@@ -663,6 +724,24 @@ impl InitializedBytes {
             }
         }
         crate::instrumentation::record_deterministic_work(visited);
+        if apart {
+            // A read finds an entry by where it starts, so each side's keep
+            // their starts and are cut to what the other covers.
+            for (ours, theirs) in [(self, other), (other, self)] {
+                let covered = SymbolicRuns::of(theirs);
+                for (pointer, length) in ours.entries.iter() {
+                    crate::instrumentation::record_deterministic_work(1);
+                    if pointer.offset.as_const().is_some() || result.get(pointer) == Some(length) {
+                        continue;
+                    }
+                    for (piece, bytes) in covered.pieces_of(pointer, *length) {
+                        if result.get(&piece).is_none_or(|held| *held < bytes) {
+                            result.insert(piece, bytes);
+                        }
+                    }
+                }
+            }
+        }
         Self {
             entries: result,
             partial,
@@ -920,6 +999,25 @@ mod tests {
         assert!(!both.covers(&at("local:a", 0), 4));
         assert!(!both.covers(&at("local:a", 16), 4));
         assert!(!both.covers(&at("local:b", 0), 4));
+    }
+
+    #[test]
+    fn intersection_cuts_runs_under_a_parameter_to_what_both_sides_cover() {
+        for start in parameter_addresses(931_000) {
+            let place = |bytes| start.offset_by_bytes(bytes);
+            let mut left = InitializedBytes::default();
+            left.record(&place(0), 12);
+            let mut right = InitializedBytes::default();
+            right.record(&place(4), 4);
+            right.record(&place(8), 8);
+            for both in [left.intersection(&right), right.intersection(&left)] {
+                assert!(both.covers(&place(4), 8));
+                assert!(both.covers(&place(8), 4));
+                assert!(!both.covers(&place(0), 1));
+                assert!(!both.covers(&place(8), 5));
+                assert!(!both.covers(&place(12), 1));
+            }
+        }
     }
 
     #[cfg(test)]
