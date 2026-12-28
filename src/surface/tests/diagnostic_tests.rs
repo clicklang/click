@@ -837,6 +837,38 @@ fn thread_refusals_distinguish_runtime_limits_contracts_and_missing_authority() 
 }
 
 #[test]
+fn an_incomplete_mutex_relock_projection_is_a_contract_error() {
+    let c = r#"
+        #include <pthread.h>
+        void renew(pthread_mutex_t *mu) {
+            pthread_mutex_unlock(mu);
+            pthread_mutex_lock(mu);
+        }
+    "#;
+    let source = r#"
+        target "x86_64-unknown-linux-gnu";
+        runtime "modeled-pthread";
+        verifying "renew.c";
+        void renew(pthread_mutex_t *mu) {
+            owns access: mutex_use(mu);
+            consumes old: mutex_guard(mu);
+            produces fresh: mutex_guard(mu);
+            produces state: type_of(access.payload);
+        }
+    "#;
+    let error = verify_c_sources(source, &[("renew.c", c)]).unwrap_err();
+    assert_eq!(
+        error.verification_diagnostic().outcome(),
+        VerificationOutcome::ContractError,
+        "{error:?}"
+    );
+    assert!(
+        error.message().contains("both guards of a relock"),
+        "{error}"
+    );
+}
+
+#[test]
 fn an_unproved_resource_argument_condition_is_a_contract_error() {
     let (source, sources) =
         super::expansion_tests::mdtest_sources("mdtests/quotients_in_resource_arguments.md");

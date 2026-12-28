@@ -196,7 +196,6 @@ fn link(
     operation: ThreadOperation,
     interface: &FunctionContractInterface,
 ) -> Result<(), &'static str> {
-    use super::mutexes::helper_contracts::{HelperEffect, classify};
     use super::{
         ResourceFamily, ResourceTerm,
         ResourceTransferRole::{Consume, Produce},
@@ -297,15 +296,40 @@ fn link(
     let incompatible = "resource transfers are incompatible with the synchronization rule";
     match op {
         Lock | Unlock => {
-            let helper = classify(interface)?.ok_or(incompatible)?;
-            if (helper.effect == HelperEffect::Acquire) != (op == Lock)
-                || interface.resource_requires().len() + interface.resource_ensures().len() != 3
-                || state.role != helper.guard.role()
+            // Only the trusted operation has a fixed signature. Match its
+            // input and output binders independently of declaration order.
+            let (single, pair, role) = if op == Lock {
+                (
+                    interface.resource_requires(),
+                    interface.resource_ensures(),
+                    Produce,
+                )
+            } else {
+                (
+                    interface.resource_ensures(),
+                    interface.resource_requires(),
+                    Consume,
+                )
+            };
+            let ([access], [a, b]) = (single, pair) else {
+                return Err(incompatible);
+            };
+            let (preserved, guard) = if a.family() == ResourceFamily::MutexUse {
+                (a, b)
+            } else {
+                (b, a)
+            };
+            if access.family() != ResourceFamily::MutexUse
+                || access.role() != super::ResourceTransferRole::Borrow
+                || preserved.term() != access.term()
+                || preserved.authority_binding() != access.authority_binding()
+                || preserved.role() != access.role()
+                || guard.family() != ResourceFamily::MutexGuard
+                || guard.role() != role
+                || state.role != role
                 || state.optional
                 || state.source
-                    != TransferSource::Payload(
-                        helper.access.binding_identity().ok_or(incompatible)?,
-                    )
+                    != TransferSource::Payload(access.binding_identity().ok_or(incompatible)?)
             {
                 return Err(incompatible);
             }

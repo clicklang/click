@@ -1519,13 +1519,6 @@ pub(super) struct ThreadContext {
 
 impl ThreadContext {
     pub(super) fn new(mut parent: ExecutionState) -> Result<Self, RuntimeError> {
-        if parent
-            .mutex_ledger
-            .as_ref()
-            .is_some_and(super::mutexes::MutexLedger::has_locked_guard)
-        {
-            return Err(RuntimeError::UnsupportedConcurrentMutex);
-        }
         match (parent.borrow_ledger(), parent.borrow_participant()) {
             (None, None) => {
                 let ledger = BorrowLedger::new();
@@ -1562,6 +1555,16 @@ impl ThreadContext {
         environment: &ExecutionEnvironment,
         budget: &mut ExecutionBudget,
     ) -> ExecutionResult<Result<PreparedThreadCreate<'a>, super::RuntimeError>> {
+        // Creation splits new shares. Collection only reunites shares
+        // already transferred, possibly underneath a returned guard.
+        if self
+            .parent
+            .mutex_ledger
+            .as_ref()
+            .is_some_and(super::mutexes::MutexLedger::has_locked_guard)
+        {
+            return Ok(Err(RuntimeError::UnsupportedConcurrentMutex));
+        }
         if termination.is_none_or(|termination| termination.function != worker.function) {
             return Ok(Err(super::RuntimeError::FunctionContract(
                 "spawn requires termination evidence for the exact worker".into(),
@@ -1748,6 +1751,7 @@ impl ThreadContext {
                 resources,
                 self.parent.borrow_bindings(),
                 local_bindings,
+                self.parent.mutex_ledger.as_ref(),
                 if framed {
                     completion.entry_partition
                 } else {
@@ -1823,6 +1827,7 @@ impl ThreadContext {
             .with_resource_context(recovery.resources)
             .with_borrow_ledger(Some(recovery.ledger))
             .with_borrow_bindings(recovery.view_bindings);
+        super::mutexes::follow_joined_uses(&mut next.parent, &recovery.mutex_authority_updates);
         if let Some(named) = &next.parent.named_authorities {
             next.parent.named_authorities = Some(Arc::new(
                 named

@@ -711,20 +711,20 @@ impl ResourceContextIndex {
             }
             result.refresh_suspect_instance(identity);
         }
-        if let Resource::Instance(instance) = fact.resource() {
+        if let Resource::Instance(instance) = fact.resource()
+            && fact.is_own()
+        {
             result.instance_shapes = insert_resource_index_entry(
                 &result.instance_shapes,
                 (instance.name.clone(), instance.arguments.len()),
                 entry,
             );
-            if fact.is_own() {
-                for pointer in instance_pointer_arguments(instance) {
-                    result.owned_instances_by_pointer_argument = insert_resource_index_entry(
-                        &result.owned_instances_by_pointer_argument,
-                        pointer.clone(),
-                        entry,
-                    );
-                }
+            for pointer in instance_pointer_arguments(instance) {
+                result.owned_instances_by_pointer_argument = insert_resource_index_entry(
+                    &result.owned_instances_by_pointer_argument,
+                    pointer.clone(),
+                    entry,
+                );
             }
         }
         if let Resource::Iterated(iterated) = fact.resource() {
@@ -1112,20 +1112,20 @@ impl ResourceContextIndex {
             }
             result.refresh_suspect_instance(identity);
         }
-        if let Resource::Instance(instance) = fact.resource() {
+        if let Resource::Instance(instance) = fact.resource()
+            && fact.is_own()
+        {
             result.instance_shapes = remove_resource_index_entry(
                 &result.instance_shapes,
                 &(instance.name.clone(), instance.arguments.len()),
                 entry,
             );
-            if fact.is_own() {
-                for pointer in instance_pointer_arguments(instance) {
-                    result.owned_instances_by_pointer_argument = remove_resource_index_entry(
-                        &result.owned_instances_by_pointer_argument,
-                        pointer,
-                        entry,
-                    );
-                }
+            for pointer in instance_pointer_arguments(instance) {
+                result.owned_instances_by_pointer_argument = remove_resource_index_entry(
+                    &result.owned_instances_by_pointer_argument,
+                    pointer,
+                    entry,
+                );
             }
         }
         for block in prepared_argument_resource_blocks(fact) {
@@ -1982,6 +1982,31 @@ impl ResourceContext {
             .get(&identity)
             .is_some_and(|entries| entries.len() == 1);
         (!valid).then(|| ResourceContextValidityError::DuplicateOwnedResourceFact(fact.clone()))
+    }
+
+    /// Implicit call bindings require exactly one owned occurrence. Read
+    /// the cardinality of that shape's index before inspecting any fact.
+    pub(crate) fn unique_owned_instance_of_shape(
+        &self,
+        name: &str,
+        arity: usize,
+    ) -> Option<&ResourceInstance> {
+        let entries = self
+            .storage
+            .index
+            .instance_shapes
+            .get(&(name.to_string(), arity))?;
+        if entries.len() != 1 {
+            return None;
+        }
+        match self.fact(*entries.iter().next()?) {
+            ResourceFact::Own(Resource::Instance(instance), quantity)
+                if quantity.as_const() == Some(1) =>
+            {
+                Some(instance)
+            }
+            _ => None,
+        }
     }
 
     /// The owned instances of one resource family and arity.
