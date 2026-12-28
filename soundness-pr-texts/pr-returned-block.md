@@ -6,7 +6,7 @@ Click refuses to compare a new allocation with a pointer that may have been kept
 - **It was in a returned record.** `w = wrap(n); w.p == q` was accepted.
 - **Its integer was read back at an unknown index.** `u[0] = (uintptr_t)n; u[k] == (uintptr_t)q` was accepted. A 64-bit read now counts as made from the pointers whose integers the last 16 memory steps may have left there.
 
-`undefined-behavior.md` now lists the forms that are still accepted: comparing the two after conversion to floating point, comparing each with a third integer, and copying the pointer's bytes with `memcpy`. No false result is known for any of these forms, because Click still refuses to write through the older pointer.
+`undefined-behavior.md` now lists the forms that are still accepted: comparing the two after conversion to floating point, comparing each with a third integer, and copying the pointer's bytes with `memcpy`. These are unsound: Clang 18 at -O2 gives a wrong answer for a program that compares a `memcpy` copy of the address. I found none for the other two.
 
 The second commit accepts correct comparisons that were refused, for pointers and for their integers. The older pointer is now shown live by a viewed folded resource, by any of several held resources that name it, and by `owns allocation(q, 4)`, directly or inside a resource.
 
