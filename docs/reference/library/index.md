@@ -14562,7 +14562,7 @@ theorem uint8_pointer_add_int32_as_uint64(p: uint8*, i: int32) {
     ensures p + i == p + (i as uint64) by {
         let ih = induct(i);
         if i <= 0 {
-            have i == 0 by close();
+            apply(integer::int32_eq_of_le_of_not_lt(i, 0));
             rewrite(i, 0);
             close();
         } else {
@@ -14570,6 +14570,14 @@ theorem uint8_pointer_add_int32_as_uint64(p: uint8*, i: int32) {
             apply(integer::int32_sub_one_nonneg_of_pos(i));
             apply(integer::int32_sub_one_lt_of_pos(i));
             apply(ih(i - 1));
+            have 1 <= i by close();
+            apply(integer::int32_sub_defined_of_nonneg_of_le(i, 1));
+            apply(integer::int32_subtract_to_integer(i, 1));
+            have i - 1 < 2147483647 by {
+                apply(integer::int32_lt_of_lt_of_le(i - 1, i, 2147483647));
+                close();
+            }
+            apply(integer::int32_add_one_defined_of_lt_max(i - 1));
             have (i - 1) + 1 == i by close();
             have ((i - 1) as uint64) + 1u64 == (i as uint64) by close();
             apply(integer::uint8_pointer_add_associate_int32(p, i - 1, 1));
@@ -14666,7 +14674,7 @@ theorem int8_pointer_add_int32_as_uint64(p: int8*, i: int32) {
     ensures p + i == p + (i as uint64) by {
         let ih = induct(i);
         if i <= 0 {
-            have i == 0 by close();
+            apply(integer::int32_eq_of_le_of_not_lt(i, 0));
             rewrite(i, 0);
             close();
         } else {
@@ -14674,6 +14682,14 @@ theorem int8_pointer_add_int32_as_uint64(p: int8*, i: int32) {
             apply(integer::int32_sub_one_nonneg_of_pos(i));
             apply(integer::int32_sub_one_lt_of_pos(i));
             apply(ih(i - 1));
+            have 1 <= i by close();
+            apply(integer::int32_sub_defined_of_nonneg_of_le(i, 1));
+            apply(integer::int32_subtract_to_integer(i, 1));
+            have i - 1 < 2147483647 by {
+                apply(integer::int32_lt_of_lt_of_le(i - 1, i, 2147483647));
+                close();
+            }
+            apply(integer::int32_add_one_defined_of_lt_max(i - 1));
             have (i - 1) + 1 == i by close();
             have ((i - 1) as uint64) + 1u64 == (i as uint64) by close();
             apply(integer::int8_pointer_add_associate_int32(p, i - 1, 1));
@@ -14770,7 +14786,7 @@ theorem uint16_pointer_add_int32_as_uint64(p: uint16*, i: int32) {
     ensures p + i == p + (i as uint64) by {
         let ih = induct(i);
         if i <= 0 {
-            have i == 0 by close();
+            apply(integer::int32_eq_of_le_of_not_lt(i, 0));
             rewrite(i, 0);
             close();
         } else {
@@ -14778,6 +14794,14 @@ theorem uint16_pointer_add_int32_as_uint64(p: uint16*, i: int32) {
             apply(integer::int32_sub_one_nonneg_of_pos(i));
             apply(integer::int32_sub_one_lt_of_pos(i));
             apply(ih(i - 1));
+            have 1 <= i by close();
+            apply(integer::int32_sub_defined_of_nonneg_of_le(i, 1));
+            apply(integer::int32_subtract_to_integer(i, 1));
+            have i - 1 < 2147483647 by {
+                apply(integer::int32_lt_of_lt_of_le(i - 1, i, 2147483647));
+                close();
+            }
+            apply(integer::int32_add_one_defined_of_lt_max(i - 1));
             have (i - 1) + 1 == i by close();
             have ((i - 1) as uint64) + 1u64 == (i as uint64) by close();
             apply(integer::uint16_pointer_add_associate_int32(p, i - 1, 1));
@@ -14874,7 +14898,7 @@ theorem int16_pointer_add_int32_as_uint64(p: int16*, i: int32) {
     ensures p + i == p + (i as uint64) by {
         let ih = induct(i);
         if i <= 0 {
-            have i == 0 by close();
+            apply(integer::int32_eq_of_le_of_not_lt(i, 0));
             rewrite(i, 0);
             close();
         } else {
@@ -14882,6 +14906,14 @@ theorem int16_pointer_add_int32_as_uint64(p: int16*, i: int32) {
             apply(integer::int32_sub_one_nonneg_of_pos(i));
             apply(integer::int32_sub_one_lt_of_pos(i));
             apply(ih(i - 1));
+            have 1 <= i by close();
+            apply(integer::int32_sub_defined_of_nonneg_of_le(i, 1));
+            apply(integer::int32_subtract_to_integer(i, 1));
+            have i - 1 < 2147483647 by {
+                apply(integer::int32_lt_of_lt_of_le(i - 1, i, 2147483647));
+                close();
+            }
+            apply(integer::int32_add_one_defined_of_lt_max(i - 1));
             have (i - 1) + 1 == i by close();
             have ((i - 1) as uint64) + 1u64 == (i as uint64) by close();
             apply(integer::int16_pointer_add_associate_int32(p, i - 1, 1));
@@ -14978,7 +15010,7 @@ theorem uint32_pointer_add_int32_as_uint64(p: uint32*, i: int32) {
     ensures p + i == p + (i as uint64) by {
         let ih = induct(i);
         if i <= 0 {
-            have i == 0 by close();
+            apply(integer::int32_eq_of_le_of_not_lt(i, 0));
             rewrite(i, 0);
             close();
         } else {
@@ -14986,6 +15018,14 @@ theorem uint32_pointer_add_int32_as_uint64(p: uint32*, i: int32) {
             apply(integer::int32_sub_one_nonneg_of_pos(i));
             apply(integer::int32_sub_one_lt_of_pos(i));
             apply(ih(i - 1));
+            have 1 <= i by close();
+            apply(integer::int32_sub_defined_of_nonneg_of_le(i, 1));
+            apply(integer::int32_subtract_to_integer(i, 1));
+            have i - 1 < 2147483647 by {
+                apply(integer::int32_lt_of_lt_of_le(i - 1, i, 2147483647));
+                close();
+            }
+            apply(integer::int32_add_one_defined_of_lt_max(i - 1));
             have (i - 1) + 1 == i by close();
             have ((i - 1) as uint64) + 1u64 == (i as uint64) by close();
             apply(integer::uint32_pointer_add_associate_int32(p, i - 1, 1));
@@ -15082,7 +15122,7 @@ theorem int32_pointer_add_int32_as_uint64(p: int32*, i: int32) {
     ensures p + i == p + (i as uint64) by {
         let ih = induct(i);
         if i <= 0 {
-            have i == 0 by close();
+            apply(integer::int32_eq_of_le_of_not_lt(i, 0));
             rewrite(i, 0);
             close();
         } else {
@@ -15090,6 +15130,14 @@ theorem int32_pointer_add_int32_as_uint64(p: int32*, i: int32) {
             apply(integer::int32_sub_one_nonneg_of_pos(i));
             apply(integer::int32_sub_one_lt_of_pos(i));
             apply(ih(i - 1));
+            have 1 <= i by close();
+            apply(integer::int32_sub_defined_of_nonneg_of_le(i, 1));
+            apply(integer::int32_subtract_to_integer(i, 1));
+            have i - 1 < 2147483647 by {
+                apply(integer::int32_lt_of_lt_of_le(i - 1, i, 2147483647));
+                close();
+            }
+            apply(integer::int32_add_one_defined_of_lt_max(i - 1));
             have (i - 1) + 1 == i by close();
             have ((i - 1) as uint64) + 1u64 == (i as uint64) by close();
             apply(integer::int32_pointer_add_associate_int32(p, i - 1, 1));
@@ -15186,7 +15234,7 @@ theorem uint64_pointer_add_int32_as_uint64(p: uint64*, i: int32) {
     ensures p + i == p + (i as uint64) by {
         let ih = induct(i);
         if i <= 0 {
-            have i == 0 by close();
+            apply(integer::int32_eq_of_le_of_not_lt(i, 0));
             rewrite(i, 0);
             close();
         } else {
@@ -15194,6 +15242,14 @@ theorem uint64_pointer_add_int32_as_uint64(p: uint64*, i: int32) {
             apply(integer::int32_sub_one_nonneg_of_pos(i));
             apply(integer::int32_sub_one_lt_of_pos(i));
             apply(ih(i - 1));
+            have 1 <= i by close();
+            apply(integer::int32_sub_defined_of_nonneg_of_le(i, 1));
+            apply(integer::int32_subtract_to_integer(i, 1));
+            have i - 1 < 2147483647 by {
+                apply(integer::int32_lt_of_lt_of_le(i - 1, i, 2147483647));
+                close();
+            }
+            apply(integer::int32_add_one_defined_of_lt_max(i - 1));
             have (i - 1) + 1 == i by close();
             have ((i - 1) as uint64) + 1u64 == (i as uint64) by close();
             apply(integer::uint64_pointer_add_associate_int32(p, i - 1, 1));
@@ -15290,7 +15346,7 @@ theorem int64_pointer_add_int32_as_uint64(p: int64*, i: int32) {
     ensures p + i == p + (i as uint64) by {
         let ih = induct(i);
         if i <= 0 {
-            have i == 0 by close();
+            apply(integer::int32_eq_of_le_of_not_lt(i, 0));
             rewrite(i, 0);
             close();
         } else {
@@ -15298,6 +15354,14 @@ theorem int64_pointer_add_int32_as_uint64(p: int64*, i: int32) {
             apply(integer::int32_sub_one_nonneg_of_pos(i));
             apply(integer::int32_sub_one_lt_of_pos(i));
             apply(ih(i - 1));
+            have 1 <= i by close();
+            apply(integer::int32_sub_defined_of_nonneg_of_le(i, 1));
+            apply(integer::int32_subtract_to_integer(i, 1));
+            have i - 1 < 2147483647 by {
+                apply(integer::int32_lt_of_lt_of_le(i - 1, i, 2147483647));
+                close();
+            }
+            apply(integer::int32_add_one_defined_of_lt_max(i - 1));
             have (i - 1) + 1 == i by close();
             have ((i - 1) as uint64) + 1u64 == (i as uint64) by close();
             apply(integer::int64_pointer_add_associate_int32(p, i - 1, 1));
@@ -15394,7 +15458,7 @@ theorem float32_pointer_add_int32_as_uint64(p: float*, i: int32) {
     ensures p + i == p + (i as uint64) by {
         let ih = induct(i);
         if i <= 0 {
-            have i == 0 by close();
+            apply(integer::int32_eq_of_le_of_not_lt(i, 0));
             rewrite(i, 0);
             close();
         } else {
@@ -15402,6 +15466,14 @@ theorem float32_pointer_add_int32_as_uint64(p: float*, i: int32) {
             apply(integer::int32_sub_one_nonneg_of_pos(i));
             apply(integer::int32_sub_one_lt_of_pos(i));
             apply(ih(i - 1));
+            have 1 <= i by close();
+            apply(integer::int32_sub_defined_of_nonneg_of_le(i, 1));
+            apply(integer::int32_subtract_to_integer(i, 1));
+            have i - 1 < 2147483647 by {
+                apply(integer::int32_lt_of_lt_of_le(i - 1, i, 2147483647));
+                close();
+            }
+            apply(integer::int32_add_one_defined_of_lt_max(i - 1));
             have (i - 1) + 1 == i by close();
             have ((i - 1) as uint64) + 1u64 == (i as uint64) by close();
             apply(integer::float32_pointer_add_associate_int32(p, i - 1, 1));
@@ -15498,7 +15570,7 @@ theorem float64_pointer_add_int32_as_uint64(p: double*, i: int32) {
     ensures p + i == p + (i as uint64) by {
         let ih = induct(i);
         if i <= 0 {
-            have i == 0 by close();
+            apply(integer::int32_eq_of_le_of_not_lt(i, 0));
             rewrite(i, 0);
             close();
         } else {
@@ -15506,6 +15578,14 @@ theorem float64_pointer_add_int32_as_uint64(p: double*, i: int32) {
             apply(integer::int32_sub_one_nonneg_of_pos(i));
             apply(integer::int32_sub_one_lt_of_pos(i));
             apply(ih(i - 1));
+            have 1 <= i by close();
+            apply(integer::int32_sub_defined_of_nonneg_of_le(i, 1));
+            apply(integer::int32_subtract_to_integer(i, 1));
+            have i - 1 < 2147483647 by {
+                apply(integer::int32_lt_of_lt_of_le(i - 1, i, 2147483647));
+                close();
+            }
+            apply(integer::int32_add_one_defined_of_lt_max(i - 1));
             have (i - 1) + 1 == i by close();
             have ((i - 1) as uint64) + 1u64 == (i as uint64) by close();
             apply(integer::float64_pointer_add_associate_int32(p, i - 1, 1));
