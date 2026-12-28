@@ -52,3 +52,7 @@ int32 f(int32** a, int32 k) {
     }
 }
 ```
+
+```expect
+pass
+```
