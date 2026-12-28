@@ -1656,7 +1656,7 @@ fn candidate_nested_call_preserves_outer_view_for_wider_output() {
     let output = ResourceFact::view_memory(crate::kernel::test_terms::int32_literal_range(
         pointer, 0, 2,
     ));
-    let (resources, ledger, participant, bindings, _borrow_evidence) =
+    let (resources, ledger, participant, bindings, _borrow_evidence, _) =
         recover_candidate_stable_view_resources(
             &outer_callee,
             &callee_state_with_resource_transfer(inner_template, &inner_transfer),
