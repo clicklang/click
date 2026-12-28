@@ -150,7 +150,11 @@ a pointer that the path found `== p` in a condition
 (`mdtests/a_pointer_a_comparison_found_equal_to_a_freed_one_is_not_usable.md`),
 or a pointer equal to a place inside the block. The equality can be learned
 before or after the free
-(`mdtests/a_freed_pointer_returned_by_a_call_is_refused.md`). The block's end
+(`mdtests/a_freed_pointer_returned_by_a_call_is_refused.md`), and so can a
+pointer copied from an allocation's result before its null check
+(`mdtests/a_pointer_copied_before_its_null_check_is_refused_once_freed.md`,
+`mdtests/a_pointer_a_call_returned_before_its_null_check_is_refused_once_freed.md`).
+The block's end
 is a place in it
 (`mdtests/a_pointer_to_the_end_of_a_freed_block_is_not_usable.md`). When the
 verifier cannot tell whether the place is inside, it refuses the use.

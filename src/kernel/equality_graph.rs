@@ -921,8 +921,9 @@ struct EqualityGraphState {
     /// The freed allocations filed in `freed_anchors` and in the address
     /// classes, as the last memory that asked recorded them.
     filed_freed: crate::kernel::primitives::HashedOrdMap<Address, AllocationSize>,
-    /// One freed allocation base per affine class.
-    freed_anchors: crate::persistent::PersistentMap<AddressBase, Address>,
+    /// One freed allocation base per affine class, and the block of the class
+    /// that names its start.
+    freed_anchors: crate::persistent::PersistentMap<AddressBase, (AddressBase, Address)>,
     loads: crate::persistent::PersistentMap<AddressBase, LoadApplication>,
     uses: crate::persistent::PersistentMap<
         AddressBase,
@@ -1566,18 +1567,24 @@ impl EqualityGraph {
             if !freed.contains_key(base) {
                 continue;
             }
-            self.register_logical_read_values(&mut state, [base]);
-            state.register_blocks([base.base.clone()]);
-            let id = state.register_pointer_address(base);
-            state.terms.retain_freed_address(id, base);
-            let numeric = state.terms.numeric_address(base);
-            state.terms.retain_freed_address(numeric, base);
-            // Every external argument shares one block.
-            if base.base == AddressBase::ExternalArgument {
-                state.terms.file_freed_place(base);
-            } else {
-                let (root, _) = state.find(&base.base);
-                state.freed_anchors.insert(root, base.clone());
+            // A pointer copied before the allocation's null check still has
+            // the name the result had then.
+            let unchecked = base.unchecked_allocation_name();
+            for name in std::iter::once(base).chain(&unchecked) {
+                self.register_logical_read_values(&mut state, [name]);
+                state.register_blocks([name.base.clone()]);
+                let id = state.register_pointer_address(name);
+                state.terms.retain_freed_address(id, base);
+                let numeric = state.terms.numeric_address(name);
+                state.terms.retain_freed_address(numeric, base);
+                // Every external argument shares one block.
+                if name.base == AddressBase::ExternalArgument {
+                    state.terms.file_freed_place(base);
+                } else {
+                    let (root, _) = state.find(&name.base);
+                    let anchor = (name.base.clone(), base.clone());
+                    state.freed_anchors.insert(root, anchor);
+                }
             }
         }
     }
@@ -1634,8 +1641,8 @@ impl EqualityGraph {
             state.push_freed_places(&displaced, &mut spellings);
         }
         spellings.extend(coordinate.and_then(|coordinate| {
-            let base = state.freed_anchors.get(&coordinate.representative)?;
-            let (_, delta) = state.find(&base.base);
+            let (name, base) = state.freed_anchors.get(&coordinate.representative)?;
+            let (_, delta) = state.find(name);
             let offset = coordinate.offset.checked_sub(&delta)?.to_offset_term()?;
             Some(base.with_offset(offset))
         }));

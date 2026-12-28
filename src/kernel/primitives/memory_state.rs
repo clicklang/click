@@ -6851,13 +6851,21 @@ impl SymbolicMemory {
     }
 
     /// Whether `pointer` is in a block passed to a `realloc` whose outcome is
-    /// undecided. Asks the entries of `pointer`'s own block only.
+    /// undecided. Asks the entries of `pointer`'s own block only, by its names
+    /// before and after the null check.
     pub(in crate::kernel) fn is_in_reallocating_block(&self, pointer: &Address) -> bool {
         if self.heap.reallocating_blocks.is_empty() {
             return false;
         }
-        AliasCandidates::only_block(&pointer.base)
-            .any_entry(&self.heap.reallocating_blocks, |_, _| true)
+        let holds = |block: &AddressBase| {
+            AliasCandidates::only_block(block)
+                .any_entry(&self.heap.reallocating_blocks, |_, _| true)
+        };
+        // A pointer copied before its block's null check has the name the
+        // allocation's result had then.
+        holds(&pointer.base)
+            || matches!(pointer.base, AddressBase::Symbolic(variable)
+                if holds(&AddressBase::Heap(variable.0)))
     }
 
     pub(in crate::kernel) fn shares_heap_deallocations_with(&self, other: &Self) -> bool {

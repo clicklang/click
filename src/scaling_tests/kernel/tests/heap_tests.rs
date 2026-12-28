@@ -502,6 +502,8 @@ fn reallocating_block_lookup_ignores_unrelated_pending_reallocations() {
         }
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             assert!(memory.is_in_reallocating_block(&old(960_000)));
+            // The name the old block's result had before its null check.
+            assert!(memory.is_in_reallocating_block(&Address::symbolic(Variable(960_000))));
             assert!(!memory.is_in_reallocating_block(&old(969_999)));
         });
         samples.push(work);
@@ -800,7 +802,9 @@ fn typed_validity_uses_one_storage_anchor_among_many_aliases() {
 }
 
 /// Asks whether a pointer equal to a freed block is freed, beside `count`
-/// other pointers of the same class, unrelated equalities and freed blocks.
+/// other pointers of the same class, unrelated equalities and freed blocks. The
+/// block is also asked for by the name its result had before the null check, and
+/// by a pointer equal to that name.
 #[test]
 fn a_freed_pointer_query_through_an_equality_ignores_its_class_and_other_frees() {
     let heap = |id| Address::new(AddressBase::Heap(id), AddressOffset::constant(0));
@@ -826,6 +830,9 @@ fn a_freed_pointer_query_through_an_equality_ignores_its_class_and_other_frees()
                 .expect("a live block");
         }
         let query = Address::symbolic(Variable(981_000));
+        let unchecked = Address::symbolic(Variable(980_000));
+        let copied = Address::symbolic(Variable(985_000));
+        facts = facts.assume_proposition(equal(&copied, &unchecked));
         let live = heap(984_000);
         // File the other frees; the measured delta is the last one.
         assert_eq!(
@@ -839,10 +846,12 @@ fn a_freed_pointer_query_through_an_equality_ignores_its_class_and_other_frees()
             .expect("a live block");
         for samples in [&mut first, &mut repeated] {
             let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
-                assert_eq!(
-                    memory.deallocated_heap_allocation_equal_to(&query, &facts, |_| false),
-                    Some(freed.clone())
-                );
+                for pointer in [&query, &unchecked, &copied] {
+                    assert_eq!(
+                        memory.deallocated_heap_allocation_equal_to(pointer, &facts, |_| false),
+                        Some(freed.clone())
+                    );
+                }
                 assert_eq!(
                     memory.deallocated_heap_allocation_equal_to(&live, &facts, |_| false),
                     None
