@@ -4234,3 +4234,4 @@ generated in resource bodies. Speed not measured.
 - 12:41 (real, 12-28): repair 863f9079ae: 13 pinned linux-rbtree files, 150 proofs hold. All-in gate running.
 - 12:56 (real, 12-28): 419 = 50e8208f48332ee3d16a504c415b3b371c595805 (gate to rerun), 423 = b232aae854792b1ca899246302c30aab1818ef00 (same files as 92562c346d; checks stand).
 - 12:59 (real, 12-28): ALL-IN df93004fc2 (claude/soundness-03-all-in-trial-2, on a430638ab4): gate 11,444+5 + Clippy ok; 2,040 programs: 52 now refused (mostly false + 423's known loops), 6 gained. Not in: 428, 431. 1,800 nightly-only files running.
+- 13:00 (real, 12-28): 431 = 6cb8a51495628419ec39bf493c021909e8582a16 READY (pr-longer-copy.md, w-x431), loses 43 correct of a targeted 1,000 (all refused before #8017) -> USER (item 14). Audit: #8093 #8111 #8139 #8123 clean. 380 has a test that expects a wrong program to pass (row 430): lane 29.
