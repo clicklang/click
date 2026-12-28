@@ -10249,7 +10249,7 @@ impl ResourceContext {
                 return None;
             }
             let combined = match joined {
-                None => piece,
+                None => piece.clone(),
                 Some(ref prior) => {
                     // The part joined so far stays inside this walk. Only the
                     // request reaches a holder, so only it has to be proved to
@@ -10271,7 +10271,20 @@ impl ResourceContext {
             // Do not continue a chain outside the footprint the query names.
             // A directly joined prefix has no other bounds check.
             if !memory_range_covers(range, combined_range, assumptions) {
-                return None;
+                // Two owners that met inside this piece can have been joined
+                // past the request's end. The walk ends with the part of the
+                // piece the request still needs.
+                let prior = joined.as_ref()?.memory_own_range()?;
+                let last = last_piece_of_request(prior, piece_range, range, assumptions)?;
+                let whole = ResourceFact::own_memory(join_chain_prefix(prior, &last, assumptions)?);
+                // The holder gives up the part under its own name for the
+                // block, so taking it needs no further alias reasoning.
+                let given = available
+                    .memory_own_range()
+                    .and_then(|held| last_piece_as_held(held, piece_range, &last))
+                    .unwrap_or(last);
+                return resource_fact_entails(&whole, required, assumptions)
+                    .then(|| visit(next, &ResourceFact::own_memory(given)))?;
             }
             if !in_parts {
                 visit(next, available)?;
@@ -16238,6 +16251,32 @@ impl Resource {
 }
 
 impl Resource {
+    /// Whether owning this folded resource shows `pointer`, one of its
+    /// arguments, live or null.
+    pub(in crate::kernel) fn shows_pointer_live_or_null(
+        &self,
+        pointer: &Address,
+        definitions: &[CompositeResourceDefinition],
+    ) -> bool {
+        let (name, arguments) = match self {
+            Self::Composite { name, arguments } => (name.as_str(), arguments),
+            Self::Instance(instance) => (instance.name.as_str(), &instance.arguments),
+            _ => return false,
+        };
+        let Ok(index) = definitions.binary_search_by(|definition| definition.name().cmp(name))
+        else {
+            return false;
+        };
+        arguments
+            .iter()
+            .zip(&definitions[index].shown_arguments)
+            .any(|(argument, shown)| {
+                *shown
+                    && matches!(argument.as_program_value(), Some(ProgramValue::Pointer(argument))
+                        if argument.address() == pointer)
+            })
+    }
+
     /// The pointer a folded resource is about: its first pointer argument.
     pub(in crate::kernel) fn first_pointer_argument(&self) -> Option<&Address> {
         let arguments = match self {
@@ -16929,6 +16968,67 @@ fn join_chain_prefix(
             RangeIndexKind::Int32,
         )
         .with_carrier_of(prefix),
+    )
+}
+
+/// The part of `piece` from the end of `prefix` to the end of `request`, when
+/// `piece` starts where `prefix` ends and holds all of that part.
+fn last_piece_of_request(
+    prefix: &MemoryRange,
+    piece: &MemoryRange,
+    request: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> Option<MemoryRange> {
+    let plain = |range: &MemoryRange| !range.has_wide_bounds() && !range.has_holes();
+    if !plain(piece)
+        || !plain(request)
+        || piece.element_width() != request.element_width()
+        || piece.base() != request.base()
+        || !bitvector_operands_proven_equal(
+            prefix.end_operand(),
+            piece.start_operand(),
+            assumptions,
+        )
+    {
+        return None;
+    }
+    let ([start, _], [_, end]) = (piece.stored_bounds(), request.stored_bounds());
+    let last = MemoryRange::from_bound_operands(
+        piece.base().clone(),
+        start.clone(),
+        end.clone(),
+        piece.element_width(),
+        RangeIndexKind::Int32,
+    )
+    .with_carrier_of(piece);
+    memory_range_covers(piece, &last, assumptions).then_some(last)
+}
+
+/// `last`, the end part of `piece`, at the base of `held`, when `piece` is
+/// `held` with only its base respelled.
+fn last_piece_as_held(
+    held: &MemoryRange,
+    piece: &MemoryRange,
+    last: &MemoryRange,
+) -> Option<MemoryRange> {
+    if held.base() == piece.base()
+        || held.has_wide_bounds()
+        || held.has_holes()
+        || held.element_width() != piece.element_width()
+        || held.stored_bounds() != piece.stored_bounds()
+    {
+        return None;
+    }
+    let [start, end] = last.stored_bounds();
+    Some(
+        MemoryRange::from_bound_operands(
+            held.base().clone(),
+            start.clone(),
+            end.clone(),
+            held.element_width(),
+            RangeIndexKind::Int32,
+        )
+        .with_carrier_of(held),
     )
 }
 
@@ -18123,6 +18223,7 @@ mod shared_wide_bound_tests {
         use super::*;
         include!("../../scaling_tests/kernel/primitives/resource_algebra/shared_wide_bounds.rs");
         include!("../../scaling_tests/kernel/primitives/resource_algebra/joined_range_bounds.rs");
+        include!("../../scaling_tests/kernel/primitives/resource_algebra/last_piece_cut.rs");
         include!(
             "../../scaling_tests/kernel/primitives/resource_algebra/coverage_separation_tests.rs"
         );

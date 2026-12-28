@@ -51,11 +51,11 @@ fn slots::occupied<T>(v: &Vec<Option<Box<T>>>, i: usize) -> bool {
     ensures i < v.len() implies result == (match old(v[i]) { Option::None => false, Option::Some(b) => true });
 } by {
     step_until(statement(0).call(0).entry);
-    step();
-    match statement(0).call(0).result {
+    let { result: item } = step();
+    match item {
         Option::None => { step_until(function.exit); },
         Option::Some(x) => {
-            unfold(read_contents<Option<Box<T>>>(statement(0).call(0).result));
+            unfold(read_contents<Option<Box<T>>>(item));
             unfold(read_slot<Option<Box<T>>>(x));
             have *x == old(v[i]);
             match *x {

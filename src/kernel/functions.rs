@@ -3791,6 +3791,40 @@ fn is_deferred_conditional_resource_effect_outcome(outcome: &FunctionOutcome) ->
     )
 }
 
+/// Whether a call that writes memory is given a pointer to a new block that is
+/// still there afterwards, because the caller keeps the allocation or lends it.
+/// The callee may leave the pointer in what it writes.
+fn call_may_store_a_new_argument(
+    interface: &FunctionContractInterface,
+    arguments: &VerifiedCallArguments,
+    entry_state: &ExecutionState,
+    caller_frame: &ResourceContext,
+    assumptions: &PureFactContext,
+) -> bool {
+    let lends_an_allocation = || {
+        interface.resource_ensures.iter().any(|clause| {
+            clause.access() == ResourceAccessMode::Own
+                && clause.declared_name() == Some(ResourceFact::ALLOCATION_RESOURCE_NAME)
+                && interface
+                    .resource_requires()
+                    .iter()
+                    .any(|required| required.term() == clause.term())
+        })
+    };
+    arguments
+        .native_values()
+        .into_iter()
+        .flatten()
+        .any(|argument| {
+            matches!(argument, ProgramValue::Pointer(pointer)
+                if entry_state.memory().is_new_heap_object(pointer.address())
+                    && (caller_frame
+                        .owned_allocation_at(&pointer.address().object_base(), assumptions)
+                        .is_some()
+                        || lends_an_allocation()))
+        })
+}
+
 fn execute_verified_function_applications_with_suspension(
     caller_state: &ExecutionState,
     applications: &[FunctionContractApplication<'_>],
@@ -4281,13 +4315,21 @@ fn execute_verified_function_applications_with_suspension(
                 &effective_assumptions,
             )
             .with_caller_before_transfer(caller_state.resources())
-            .with_unnamed_block_if(interface.resource_ensures.iter().any(|clause| {
-                clause.may_hide_a_block(|name| {
-                    interface
-                        .composite_resource_definition(name)
-                        .is_some_and(CompositeResourceDefinition::may_hide_a_block)
-                })
-            }));
+            .with_unnamed_block_if(
+                interface.resource_ensures.iter().any(|clause| {
+                    clause.may_hide_a_block(|name| {
+                        interface
+                            .composite_resource_definition(name)
+                            .is_some_and(CompositeResourceDefinition::may_hide_a_block)
+                    })
+                }) || call_may_store_a_new_argument(
+                    interface,
+                    &argument_values,
+                    &entry_state,
+                    &caller_frame,
+                    &effective_assumptions,
+                ),
+            );
             // No fact states that unnamed memory misses what the caller
             // keeps, so what it wrote there stays known by its ownership.
             let kept = if transfer
@@ -6977,6 +7019,20 @@ fn coerce_native_arguments(
         freed_pointer_argument_conversion(caller_state, interface, &native_arguments, assumptions)
     {
         return Err(FunctionOutcome::UndefinedBehavior(undefined_behavior));
+    }
+    // A callee can compare them, and does not see where they came from.
+    for (index, left) in native_arguments.iter().enumerate() {
+        for right in &native_arguments[index + 1..] {
+            if super::eval::operators::combines_possibly_stale_integers(
+                caller_state,
+                [left, right],
+                assumptions,
+            ) {
+                return Err(FunctionOutcome::UndefinedBehavior(
+                    UndefinedBehavior::PossiblyStaleIntegers,
+                ));
+            }
+        }
     }
     if let Some(refusal) = incompatible_pointer_argument(
         caller_state,
@@ -15294,6 +15350,8 @@ fn prepare_contract_resource_transfer_unexplained(
         // pieces, mapped to the first body fact it has not established.
         let mut assembly_gaps = BTreeMap::new();
         let bindings = caller_state.borrow_bindings();
+        // Built once, by the first head this call lends.
+        let held_partition = std::cell::LazyCell::new(|| caller_state.held_partition(assumptions));
         let composite_backings = {
             let mut backings = BTreeMap::new();
             for requirement in stable_requirements.iter().filter(|r| r.fact.is_view()) {
@@ -15433,6 +15491,13 @@ fn prepare_contract_resource_transfer_unexplained(
                     return Ok(Err(RuntimeError::FunctionContract(
                         "composite borrow frontier is not a checked expansion".to_string(),
                     )));
+                };
+                // A body read from cells the head does not own can have moved
+                // onto another owner since the head was folded.
+                let backing = if definition.footprint_reads_only_owned_cells {
+                    backing.held_in(&held_partition)
+                } else {
+                    backing
                 };
                 checked_view_frontier.extend(frontier_pieces);
                 backings.insert(support, backing);

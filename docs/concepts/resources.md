@@ -419,8 +419,13 @@ given the token may therefore change any memory the caller does not keep.
 Abstract resources currently have exact-match behavior only. They do not split,
 rejoin, imply other resources, authorize C statements, or define custom algebra
 rules. Resource arguments currently support current-state C expressions such as
-parameters, constants, arithmetic, pointer expressions, and indexes. Arguments
-are checked against the types declared in the resource definition.
+parameters, constants, arithmetic, pointer expressions, and indexes.
+Function contracts can also use a specification function's result in
+an argument or combine it with `+`, `-`, `*`, `/` and `%`. In
+[`observed_resource_arguments.md`](https://github.com/clicklang/click/blob/master/mdtests/observed_resource_arguments.md)
+the argument `key(old(*p)) / 2u64` selects the original ticket after a
+write through `p`. Arguments are checked against the types declared in
+the resource definition.
 A matching `constructs` clause authorizes
 `create(open_fd(result))` at the function outcome. See
 [Creating abstract tokens](../reference/tactics/index.md#creating-abstract-tokens).

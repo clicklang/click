@@ -39,7 +39,7 @@ frees a list node by node had the same gap: at its exit nothing said what became
 3. **After a loop.** If a pass, or the way out, frees anything, the same is recorded for each resource
    the loop declares, unless something the loop leaves could own the block.
 
-It is 421 net source lines on top of row 377. At a loop's exit both this rule and row 377's
+It is 420 net source lines. At a loop's exit both this rule and row 377's
 apply: `mdtests/pointers_to_the_first_and_last_nodes_are_not_usable_after_a_loop_frees_a_list.md`.
 
 ## What is lost
@@ -95,17 +95,16 @@ in a row cost the same as before, at 16 and 64.
 
 ## Checked
 
-On d49a5a1e13, over row 377 (ce14c2b812) and master d072f3b1b0:
+On 4686915624, over master e3089d3975 (with #8122, #8123, #8124 and #8127):
 
-- `scripts/check.sh`: 11,361 tests passed, then the 5 that run apart.
+- `scripts/check.sh`: 11,403 tests passed, then the 5 that run apart.
 
-On 14454422fe, which adds the stored-block fix and row 381 on top:
+On dc4ed1a1b9, which adds the stored-block fix and row 381 on top:
 
-- `scripts/check.sh`: 11,362 tests passed, then the 5 that run apart.
-- Clippy, all targets, warnings refused: one error, `let_and_return` at `kernel/tests/resource_tests.rs:740`. It is on
-  master already (#8107) and has its own one-line fix. Nothing else.
-- `fact-stability` audit over the proofs whose tests mention `free` or `realloc`: 0 of 56,324 differ.
-- `raise-lower` audit over the same proofs: 11 of 11,772 facts fail, the same 11 as without the change.
+- `scripts/check.sh`: 11,404 tests passed, then the 5 that run apart.
+- Clippy, all targets, warnings refused: clean.
+- `fact-stability` audit over the proofs whose tests mention `free` or `realloc`: 0 of 56,556 differ.
+- `raise-lower` audit over the same proofs: 11 of 11,969 facts fail, the same 11 as on the previous base. None is in a test this changes.
 
 On earlier versions of this change, and not repeated since:
 

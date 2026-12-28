@@ -1111,6 +1111,9 @@ pub(super) enum Token {
     /// A library view label local to the returned loan. The label is
     /// distinct from the getter's parameters and authored view names.
     RustLoanSource(String),
+    /// The dereference in an inferred loan's entry observation. It reads
+    /// the parameter without replacing the authority its type grants.
+    RustLoanRead,
     /// An intact move through a compiler-identified forwarding body.
     RustLoanMove,
     /// A private composite family selected by a shared Rust binding.
@@ -1253,6 +1256,7 @@ impl Token {
             | Self::ByteString(_) => "",
             Self::SharedObjectView => "shared object view",
             Self::RustLoanSource(_) => "returned loan source",
+            Self::RustLoanRead => "*",
             Self::RustLoanMove => "produces",
             Self::RustSharedReferenceLoan(_) => "Rust shared reference loan",
             Self::CppVirtualInterface => "virtual method interface",
