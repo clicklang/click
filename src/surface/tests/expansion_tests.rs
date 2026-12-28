@@ -31663,12 +31663,21 @@ uint64 measured() { ensures result == 2u64; } by { step(); step(); close(); }"#;
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: expansion and strict replay take over 3s in parallel"]
 fn literal_call_length_expands_into_a_replayable_call_map() {
-    let c = r#"uint64 measured(void) { return locate("XabXcX" + 1); }"#;
-    let inputs = [("literal.c", c)];
-    let source = LITERAL_CALL_PROOF;
-    let expanded = expand_function_proof_source(source, &inputs, "measured")
+    // The old per-byte proposition evaluator exhausted the simple step
+    // budget on a 548-byte prefix. Start past a marker and leave a later
+    // marker to catch a checker that validates only the final byte.
+    let c = format!(
+        r#"uint64 measured(void) {{ return locate("X{}XcX" + 1); }}"#,
+        "a".repeat(548)
+    );
+    let inputs = [("literal.c", c.as_str())];
+    let source = LITERAL_CALL_PROOF.replace("result == 2u64", "result == 548u64");
+    let expanded = expand_function_proof_source(&source, &inputs, "measured")
         .unwrap_or_else(|error| panic!("{}", error.report()));
-    assert!(expanded.contains("step(locate, { n: 2u64 })"), "{expanded}");
+    assert!(
+        expanded.contains("step(locate, { n: 548u64 })"),
+        "{expanded}"
+    );
     let selected = crate::surface::claim_labels::claim(&expanded, &inputs, "step(locate,");
     let strict = |proof: &str| {
         crate::surface::without_proof_search_for_claim(&selected, || {
@@ -31676,11 +31685,11 @@ fn literal_call_length_expands_into_a_replayable_call_map() {
         })
     };
     strict(&expanded).unwrap_or_else(|error| panic!("{error}\n{expanded}"));
-    let missing = strict(&expanded.replace("step(locate, { n: 2u64 })", "step()"))
+    let missing = strict(&expanded.replace("step(locate, { n: 548u64 })", "step()"))
         .expect_err("replay cannot discover a missing literal length");
     assert!(missing.contains("step(locate, { n: value })"), "{missing}");
     // An incorrect written length must not be silently corrected by the planner.
-    let wrong = source.replace("step(); step();", "step(locate, { n: 4u64 }); step();");
+    let wrong = source.replace("step(); step();", "step(locate, { n: 550u64 }); step();");
     let error = verify_c_sources(&wrong, &inputs).expect_err("the earlier X violates the prefix");
     assert!(error.report().contains("missing pure fact"), "{error}");
 }

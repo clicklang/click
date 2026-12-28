@@ -1194,6 +1194,7 @@ resource marker(p: const uint8*, n: uint64) {{
     fact n < 18446744073709551615u64;
     {a}
     {b}
+    fact forall (k: uint64) {{ 0u64 <= k and to_integer(k) < to_integer(n + 1u64) implies defined(p[k]) }};
 }}
 extern uint64 locate(const uint8* p) {{
     let n: uint64;
@@ -1215,7 +1216,17 @@ uint64 measured() {{ ensures result == {size}u64; }} by {{ {call}; step(); close
             })
             .collect::<Vec<_>>();
         assert_eq!(calls.len(), 1, "a plan does not execute a second call");
-        calls[0]
+        let transfers = events
+            .iter()
+            .filter_map(|event| match event {
+                crate::instrumentation::VerificationEvent::OperationFinished {
+                    name, work, ..
+                } if name == "verified call resource transfer preparation" => Some(*work),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(transfers.len(), 1);
+        (calls[0], transfers[0])
     };
     for size in [1, 8, 64, 512] {
         // Compare with the identical written call to subtract costs such
@@ -1226,17 +1237,22 @@ uint64 measured() {{ ensures result == {size}u64; }} by {{ {call}; step(); close
         } else {
             (marker, first)
         };
-        let planned = work(&literal, 0, a, b, false);
-        let written = work(&literal, 0, a, b, true);
+        let (planned, _) = work(&literal, 0, a, b, false);
+        let (written, _) = work(&literal, 0, a, b, true);
         assert!(
             planned <= written + 300,
             "{size} trailing bytes: {planned} versus {written}"
         );
     }
-    for size in [1, 4, 8, 16] {
+    let mut fixed_cost = None;
+    for size in [1, 8, 64, 1024] {
         let literal = format!("{}XbX", "a".repeat(size));
-        let planned = work(&literal, size, first, marker, false);
-        let written = work(&literal, size, first, marker, true);
+        let (planned, _) = work(&literal, size, first, marker, false);
+        let (written, transfer) = work(&literal, size, first, marker, true);
+        // One unit per prefix byte. The terminator and initialized interval
+        // take constant work even beyond the old simple-step limit.
+        let fixed = *fixed_cost.get_or_insert(transfer - size);
+        assert_eq!(transfer, fixed + size, "prefix length {size}");
         assert!(
             planned <= written + 300 + size * 2,
             "{size} prefix bytes: {planned} versus {written}"

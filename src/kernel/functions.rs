@@ -13466,7 +13466,16 @@ fn composite_definition_facts_hold(
     {
         return Ok(false);
     }
+    let has_literal = arguments
+        .pointers()
+        .any(|pointer| matches!(pointer.address().base, AddressBase::StringLiteral { .. }));
     for (index, fact) in definition.facts().iter().enumerate() {
+        let concrete = has_literal
+            .then(|| super::literal_bytes::check(&state, fact))
+            .flatten();
+        if concrete == Some(true) {
+            continue;
+        }
         let paths = lower_spec_proposition_at_state_with_loop_entry(
             &state,
             fact,
@@ -13486,7 +13495,8 @@ fn composite_definition_facts_hold(
         // establish a different spelling explicitly before the call.
         if !(contract_refinement_proves(&established, &path.proposition)
             || composite_view_body_fact_is_established(&established, &path.proposition)
-            || string_literal_fact_holds(&path.proposition, &mut Vec::new()))
+            || (concrete.is_none()
+                && string_literal_fact_holds(&path.proposition, &mut Vec::new())))
         {
             let source = definition.fact_source_spelling(index).map(|spelling| {
                 Box::new(ResourceBodyFactSource {
@@ -13679,20 +13689,23 @@ fn whole_blocks_cover_pieces(
     let mut blocks = BTreeMap::new();
     for piece in written {
         crate::instrumentation::record_deterministic_work(1);
-        let Some(base) = piece.memory_range().map(|range| &range.base().base) else {
+        let Some(address) = piece.memory_range().map(MemoryRange::base) else {
             return false;
         };
-        if blocks.contains_key(base) {
+        let std::collections::btree_map::Entry::Vacant(block) = blocks.entry(&address.base) else {
             continue;
-        }
-        let Some(size) = block_size(base) else {
+        };
+        let Some(size) = block_size(&address.base) else {
             return false;
         };
-        let start = Address::new(base.clone(), AddressOffset::constant(0));
-        blocks.insert(
-            base.clone(),
-            ResourceFact::own_memory(size.local_storage_range(start)),
-        );
+        // Keep the selected range's admitted block identity. Interning a
+        // literal from its bytes here would read the entire suffix, too.
+        let start = if address.offset.as_const() == Some(0) {
+            address.clone()
+        } else {
+            address.with_offset(AddressOffset::constant(0))
+        };
+        block.insert(ResourceFact::own_memory(size.local_storage_range(start)));
     }
     let whole = ResourceContext::new_with_equalities(assumptions)
         .unchecked_with_facts(blocks.into_values());
