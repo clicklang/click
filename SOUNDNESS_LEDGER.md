@@ -4188,3 +4188,4 @@ generated in resource bodies. Speed not measured.
 - 10:54 (real, 12-28): lane 21 rediscovered row 423 independently (also C++); tests its set on c2f7e358bc.
 - 10:57 (real, 12-28): freed-pointer rule/388: next-pass check linear via TouchIndex; REAL LOSS to fix first: a[k] after 8+ stores (search gives up); design: per-block list of cells holding its pointer, marked at free (lane 23 builds once lane 29 agrees).
 - 10:58 (real, 12-28): check-in; no user answer yet. 421 corrected version (lane 26, gate running, no hash yet): 1,000 random: false 220 -> 84 accepted (136 refused), correct lost 40 of 224 (34 only accepted via the hole, 6 real).
+- 11:02 (real, 12-28): 423 c2f7e358bc: lane 21 finds ONE HOLE LEFT (loop with conditional break; exits met in abstract_loop_exit_locals not marked) -> lane 19 fixes, then rerun by 21; forms 1/2 closed, ~20 correct twins kept, none lost; docs must also list a plain integer local joined after an if. C++ sweep: 60 more, clean.
