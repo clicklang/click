@@ -196,13 +196,16 @@ fn a_contract_that_can_lock_states_the_entry_values_it_holds() {
         "owns flagged(p, i); requires i == 0 or p[0] == 5;",
         // The function's own copy of an argument.
         "requires v.x == 1; ensures v.y == old(v.y);",
-        // Bounds that follow by arithmetic.
+        // Bounds that are one stated comparison, its terms moved.
         "requires 0 <= n; owns p[0..n];
          requires forall (k: int32) { 0 <= k and k < n - 1 implies p[k] <= p[k + 1] };",
         "requires 0 <= n; owns p[0..n];
          requires forall (k: int32) { 0 <= k and k + 1 < n implies p[k] <= p[k + 1] };",
-        "requires 0 <= n; owns p[0..n]; requires 0 <= i and i < n implies p[n - 1 - i] == 5;",
-        "owns p[0..3]; requires i == 1 or i == 2 implies p[i] == 5;",
+        // Any other bound can be stated.
+        "requires 0 <= n; owns p[0..n];
+         requires 0 <= i and i < n and defined(n - 1 - i) and 0 <= n - 1 - i and n - 1 - i < n
+             implies p[n - 1 - i] == 5;",
+        "owns p[0..3]; requires (i == 1 or i == 2) and 0 <= i and i < 3 implies p[i] == 5;",
         // An address, and a value at exit.
         "requires separate(memory(p[0..1]), memory(c->value));",
         "requires &p[1] != q;",

@@ -16,6 +16,7 @@
 //! facts the read is made under, however the two are spelled.
 
 use super::*;
+use num_bigint::BigInt;
 
 /// The built-in resources that let their holder acquire shared memory.
 fn acquires_shared_memory(name: &str) -> bool {
@@ -413,7 +414,7 @@ pub(in crate::surface) fn refuse_shared_entry_reads(
     };
     let (inside, joined_held) = (lowered(&inside), lowered(&joined));
     let mut by_base: BTreeMap<&ProgramExpression, Vec<ResourceClause>> = BTreeMap::new();
-    for clause in memory.iter().copied().chain(&joined) {
+    for clause in joined.iter().chain(memory.iter().copied()) {
         if let ResourceClause::OwnMemory(segment) | ResourceClause::ViewMemory(segment) = clause {
             by_base
                 .entry(&segment.base)
@@ -426,7 +427,7 @@ pub(in crate::surface) fn refuse_shared_entry_reads(
     let guards = collector.into_guards();
     let mut under = BTreeMap::from([(0, known.clone())]);
     let mut stated_under = BTreeMap::new();
-    let bounds = StatedBounds::new(function);
+    let mut bounds_under: BTreeMap<usize, StatedBounds> = BTreeMap::new();
     for read in &reads {
         let mut near = None;
         if !read.unplaced {
@@ -489,86 +490,130 @@ pub(in crate::surface) fn refuse_shared_entry_reads(
             }) {
                 continue;
             }
-            // An index whose bounds follow by arithmetic from what the guards
-            // and the requirements about its names say.
-            let guarding = std::iter::successors(Some(read.guard), |guard| {
-                (*guard != 0).then(|| guards[*guard - 1].outer)
-            })
-            .filter(|guard| *guard != 0)
-            .collect::<Vec<_>>();
+            // An index each of whose bounds is one stated comparison, its
+            // terms moved from side to side.
+            let mut missing = Vec::new();
+            let mut guard = read.guard;
+            while !bounds_under.contains_key(&guard) {
+                missing.push(guard);
+                if guard == 0 {
+                    break;
+                }
+                guard = guards[guard - 1].outer;
+            }
+            while let Some(guard) = missing.pop() {
+                let stated = if guard == 0 {
+                    let mut stated = StatedBounds::default();
+                    for requirement in &function.requires {
+                        if let Requirement::Proposition(proposition) = requirement {
+                            each_comparison(proposition, &mut |comparison| {
+                                if let Some(fact) = lower(comparison, &under[&0]) {
+                                    stated.add(&fact);
+                                }
+                            });
+                        }
+                    }
+                    stated
+                } else {
+                    let mut stated = bounds_under[&guards[guard - 1].outer].clone();
+                    if let Some(fact) = stated_under.get(&guard) {
+                        stated.add(fact);
+                    }
+                    stated
+                };
+                bounds_under.insert(guard, stated);
+            }
+            let stated = &bounds_under[&read.guard];
+            let known = &under[&read.guard];
+            let value_type = |expression: &ProgramExpression| {
+                crate::surface::proof::evaluate_program_expression_through_kernel(
+                    expression,
+                    &PureFactContext::new(),
+                    environment,
+                    state,
+                    None,
+                )
+                .ok()
+                .and_then(|value| {
+                    crate::kernel::MachineIntegerType::from_program_type(value.program_type())
+                })
+            };
             let segments = by_base.get(&read.base).into_iter().flatten();
-            if segments.take(StatedBounds::MOST).any(|clause| {
+            if segments.take(MOST_RANGES).any(|clause| {
                 let (ResourceClause::OwnMemory(segment) | ResourceClause::ViewMemory(segment)) =
                     clause
                 else {
                     return false;
                 };
-                let bound =
-                    |left: SyntaxTerm, operator, right: SyntaxTerm| SyntaxProposition::Comparison {
-                        left,
-                        operator,
-                        right,
-                    };
+                let Some(ty) = index_type(&read.index, &value_type) else {
+                    return false;
+                };
+                // Both ends are values of the index's type, so an index whose
+                // exact value is between them did not overflow, and comparing
+                // the machine values says the same.
+                let of_type =
+                    |end: &ProgramExpression| value_type(end) == Some(ty) || is_small_literal(end);
+                if !of_type(&segment.start) || !of_type(&segment.end) {
+                    return false;
+                }
+                let compare = |left, operator, right| SyntaxProposition::Comparison {
+                    left,
+                    operator,
+                    right,
+                };
                 let native = |expression: &ProgramExpression| {
                     SyntaxTerm::ProgramExpression(expression.clone())
                 };
-                let goals = [
-                    (&segment.start, ComparisonOperator::LessEqual, &read.index),
-                    (&read.index, ComparisonOperator::LessThan, &segment.end),
-                ];
+                let exact = |expression| exact_value(expression, ty, &value_type);
+                let follows = [
+                    compare(
+                        exact(&segment.start),
+                        ComparisonOperator::LessEqual,
+                        exact(&read.index),
+                    ),
+                    compare(
+                        exact(&read.index),
+                        ComparisonOperator::LessThan,
+                        exact(&segment.end),
+                    ),
+                ]
+                .iter()
+                .all(|bound| lower(bound, known).is_some_and(|bound| stated.gives(&bound)));
+                if !follows {
+                    return false;
+                }
+                // The value is in its type's range, so only the steps inside
+                // the index are left to be defined.
+                let mut stated = stated.clone();
+                let (least, most) = crate::kernel::machine_integer::range::range(ty);
+                for (operator, end) in [
+                    (ComparisonOperator::GreaterEqual, least),
+                    (ComparisonOperator::LessEqual, most),
+                ] {
+                    let end = SyntaxTerm::IntegerContext(Box::new(SyntaxTerm::IntegerLiteral(
+                        end.to_string(),
+                    )));
+                    if let Some(fact) = lower(&compare(exact(&read.index), operator, end), known) {
+                        stated.add(&fact);
+                    }
+                }
                 let defined = SyntaxProposition::Defined {
                     expression: native(&read.index),
                 };
-                let written = goals
-                    .map(|(left, operator, right)| bound(native(left), operator, native(right)));
-                let named = guarding.iter().map(|guard| &guards[*guard - 1].proposition);
-                let named = written.iter().chain(named).collect::<Vec<_>>();
-                let mut premises = guarding
-                    .iter()
-                    .filter_map(|guard| stated_under.get(guard).cloned())
-                    .chain(
-                        bounds
-                            .about(&named)
-                            .into_iter()
-                            .filter_map(|stated| lower(stated, known)),
-                    )
-                    .collect::<Vec<_>>();
-                let mut bounded = known.clone();
-                for ((left, operator, right), written) in goals.into_iter().zip(&written) {
-                    let mut goal = lower(written, &bounded);
-                    if goal.is_none() {
-                        // An index that may overflow has no value to compare.
-                        let Some(defined) = lower(&defined, &bounded)
-                            .filter(|defined| follows_by_arithmetic(defined, &premises))
-                        else {
-                            return false;
-                        };
-                        bounded = bounded.assume_proposition(defined.clone());
-                        premises.push(defined);
-                        goal = lower(written, &bounded);
-                    }
-                    let Some(goal) = goal else {
+                let Some(defined) = lower(&defined, known).filter(|fact| stated.gives(fact)) else {
+                    return false;
+                };
+                let mut bounded = known.clone().assume_proposition(defined);
+                for (left, operator, right) in [
+                    (&segment.start, ComparisonOperator::LessEqual, &read.index),
+                    (&read.index, ComparisonOperator::LessThan, &segment.end),
+                ] {
+                    let Some(bound) =
+                        lower(&compare(native(left), operator, native(right)), &bounded)
+                    else {
                         return false;
                     };
-                    // Both sides have a value, so the native comparison says
-                    // the same as the one of their exact values.
-                    let follows = follows_by_arithmetic(&goal, &premises) || {
-                        let typed = |expression: &ProgramExpression| {
-                            signed_value(expression, &bounded, environment, state)
-                        };
-                        let exact = bound(
-                            exact_value(left, &typed),
-                            operator,
-                            exact_value(right, &typed),
-                        );
-                        lower(&exact, &bounded)
-                            .is_some_and(|exact| follows_by_arithmetic(&exact, &premises))
-                    };
-                    if !follows {
-                        return false;
-                    }
-                    bounded = bounded.assume_proposition(goal.clone());
-                    premises.push(goal);
+                    bounded = bounded.assume_proposition(bound);
                 }
                 let place = read_place(read, &bounded, environment, state);
                 entry.iter().any(|held| held_at(&place, &bounded, held))
@@ -600,38 +645,47 @@ pub(in crate::surface) fn refuse_shared_entry_reads(
     Ok(())
 }
 
-/// Whether `expression` has a value of a signed integer type, whose sums are
-/// exact wherever they are defined.
-fn signed_value(
-    expression: &ProgramExpression,
-    known: &PureFactContext,
-    environment: ContractEnvironment<'_>,
-    state: &ExecutionState,
-) -> bool {
-    crate::surface::proof::evaluate_program_expression_through_kernel(
-        expression,
-        known,
-        environment,
-        state,
-        None,
-    )
-    .ok()
-    .and_then(|value| crate::kernel::MachineIntegerType::from_program_type(value.program_type()))
-    .is_some_and(crate::kernel::MachineIntegerType::is_signed)
+/// The most ranges of one base an index is compared with.
+const MOST_RANGES: usize = 8;
+
+/// Whether `expression` is a constant every 32-bit or wider type holds.
+fn is_small_literal(expression: &ProgramExpression) -> bool {
+    constant_program_expression_i64(expression)
+        .is_some_and(|value| (0..=i64::from(i32::MAX)).contains(&value))
 }
 
-/// The mathematical value of `expression`, through each signed sum and
-/// difference at its head.
+/// The integer type of `index`, where it is computed in that type alone from
+/// the values `exact_value` leaves whole. C computes nothing in a type
+/// narrower than `int`.
+fn index_type(
+    index: &ProgramExpression,
+    value_type: &impl Fn(&ProgramExpression) -> Option<crate::kernel::MachineIntegerType>,
+) -> Option<crate::kernel::MachineIntegerType> {
+    match index {
+        // A sum that may overflow has a type, but no value to read it from.
+        ProgramExpression::Add(left, right) | ProgramExpression::Subtract(left, right) => {
+            let left = index_type(left, value_type)?;
+            // A small literal is a value of any index type.
+            (is_small_literal(right) || index_type(right, value_type)? == left).then_some(left)
+        }
+        index => value_type(index).filter(|ty| {
+            crate::kernel::machine_integer::range::range(*ty).1 >= BigInt::from(i32::MAX)
+        }),
+    }
+}
+
+/// The mathematical value of `expression`, through each sum and difference of
+/// type `ty` at its head.
 fn exact_value(
     expression: &ProgramExpression,
-    is_signed: &impl Fn(&ProgramExpression) -> bool,
+    ty: crate::kernel::MachineIntegerType,
+    value_type: &impl Fn(&ProgramExpression) -> Option<crate::kernel::MachineIntegerType>,
 ) -> SyntaxTerm {
-    let part = |expression: &ProgramExpression| Box::new(exact_value(expression, is_signed));
+    let part = |expression: &ProgramExpression| Box::new(exact_value(expression, ty, value_type));
+    let same = || index_type(expression, value_type) == Some(ty);
     match expression {
-        ProgramExpression::Add(left, right) if is_signed(expression) => {
-            SyntaxTerm::Add(part(left), part(right))
-        }
-        ProgramExpression::Subtract(left, right) if is_signed(expression) => {
+        ProgramExpression::Add(left, right) if same() => SyntaxTerm::Add(part(left), part(right)),
+        ProgramExpression::Subtract(left, right) if same() => {
             SyntaxTerm::Subtract(part(left), part(right))
         }
         expression => SyntaxTerm::Call {
@@ -641,151 +695,100 @@ fn exact_value(
     }
 }
 
-/// Whether `goal` follows from exactly `premises` by one of the arithmetic
-/// planners a proof uses, in each case the premises leave.
-fn follows_by_arithmetic(goal: &Proposition, premises: &[Proposition]) -> bool {
-    use crate::surface::checking::{ArithmeticEngine, plan_arithmetic};
-    const MOST_CASES: usize = 8;
-    let mut cases = vec![Vec::new()];
-    for premise in premises {
-        let mut alternatives = Vec::new();
-        let mut pending = vec![premise];
-        while let Some(premise) = pending.pop() {
-            match premise {
-                Proposition::Or(left, right) => pending.extend([&**right, &**left]),
-                premise => alternatives.push(premise),
+type AffineTerms = BTreeMap<crate::kernel::proof::integer_arithmetic::IntegerAffineAtom, BigInt>;
+
+/// The tightest stated comparison `terms + constant <= 0` for each `terms`.
+#[derive(Clone, Default)]
+struct StatedBounds(crate::persistent::PersistentMap<AffineTerms, BigInt>);
+
+impl StatedBounds {
+    fn add(&mut self, fact: &Proposition) {
+        use crate::kernel::proof::integer_arithmetic::{
+            IntegerAffineRelation, integer_affine_claims,
+        };
+        each_conjunct(fact, &mut |fact| {
+            for claim in integer_affine_claims(fact) {
+                if claim.relation == IntegerAffineRelation::Equal {
+                    let opposite = claim.terms.iter().map(|(atom, by)| (atom.clone(), -by));
+                    self.add_bound(opposite.collect(), -&claim.constant);
+                }
+                self.add_bound(claim.terms, claim.constant);
             }
-        }
-        if alternatives.len() * cases.len() > MOST_CASES {
-            // Too many cases to use this premise.
-            continue;
-        }
-        cases = alternatives
-            .into_iter()
-            .flat_map(|alternative| {
-                let mut facts = Vec::new();
-                conjuncts(alternative, &mut facts);
-                cases.iter().map(move |case| {
-                    let mut case = case.clone();
-                    case.extend(facts.iter().cloned());
-                    case
-                })
-            })
-            .collect();
+            true
+        });
     }
-    let mut goals = Vec::new();
-    conjuncts(goal, &mut goals);
-    cases.iter().all(|premises| {
-        goals.iter().all(|goal| {
-            premises.contains(goal)
-                || crate::kernel::proof::fact_reasoning::holds_by_lookup_or_decision(
-                    &PureFactContext::new(),
-                    goal,
-                )
-                || [
-                    ArithmeticEngine::SignedInt32,
-                    ArithmeticEngine::IntegerAffine,
-                    ArithmeticEngine::IntegerRefutation,
-                ]
-                .into_iter()
-                .any(|engine| plan_arithmetic(engine, goal, premises).is_some())
+
+    fn add_bound(&mut self, terms: AffineTerms, constant: BigInt) {
+        if self.0.get(&terms).is_none_or(|known| *known < constant) {
+            self.0.insert(terms, constant);
+        }
+    }
+
+    /// Whether each part of `goal` is one stated comparison, or one at least
+    /// as tight with the same terms, or the range of a machine value's type.
+    fn gives(&self, goal: &Proposition) -> bool {
+        use crate::kernel::proof::integer_arithmetic::{
+            IntegerAffineRelation, integer_affine_claims, integer_affine_machine_values,
+        };
+        let zero = BigInt::from(0);
+        each_conjunct(goal, &mut |goal| {
+            crate::instrumentation::record_deterministic_work(1);
+            integer_affine_claims(goal).into_iter().any(|claim| {
+                if claim.terms.is_empty() {
+                    return match claim.relation {
+                        IntegerAffineRelation::Equal => claim.constant == zero,
+                        IntegerAffineRelation::LessEqual => claim.constant <= zero,
+                    };
+                }
+                claim.relation == IntegerAffineRelation::LessEqual
+                    && (self
+                        .0
+                        .get(&claim.terms)
+                        .is_some_and(|known| *known >= claim.constant)
+                        || claim.terms.len() == 1
+                            && integer_affine_machine_values(goal).iter().any(|value| {
+                                let mut range = Self::default();
+                                for upper in [false, true] {
+                                    range.add(&crate::kernel::machine_integer::range::range_fact(
+                                        value, upper,
+                                    ));
+                                }
+                                range
+                                    .0
+                                    .get(&claim.terms)
+                                    .is_some_and(|known| *known >= claim.constant)
+                            }))
+            })
         })
-    })
+    }
 }
 
-fn conjuncts(proposition: &Proposition, parts: &mut Vec<Proposition>) {
+/// Whether `check` holds of each part of a conjunction.
+fn each_conjunct(proposition: &Proposition, check: &mut impl FnMut(&Proposition) -> bool) -> bool {
     let mut pending = vec![proposition];
     while let Some(proposition) = pending.pop() {
         match proposition {
             Proposition::And(left, right) => pending.extend([&**right, &**left]),
-            part => parts.push(part.clone()),
-        }
-    }
-}
-
-/// The comparisons a contract requires, by the names in them.
-struct StatedBounds<'c> {
-    comparisons: Vec<(&'c SyntaxProposition, BTreeSet<crate::kernel::BindingName>)>,
-    naming: BTreeMap<crate::kernel::BindingName, Vec<usize>>,
-}
-
-impl<'c> StatedBounds<'c> {
-    /// The most comparisons, and the most ranges, considered for one read.
-    const MOST: usize = 8;
-
-    fn new(function: &'c FunctionBlock) -> Self {
-        let mut comparisons = Vec::new();
-        let mut naming: BTreeMap<_, Vec<usize>> = BTreeMap::new();
-        for requirement in &function.requires {
-            let Requirement::Proposition(proposition) = requirement else {
-                continue;
-            };
-            let mut parts = vec![proposition];
-            while let Some(part) = parts.pop() {
-                match part {
-                    SyntaxProposition::And(left, right) => parts.extend([&**right, &**left]),
-                    // A disequality bounds nothing.
-                    SyntaxProposition::Comparison { operator, .. }
-                        if *operator != ComparisonOperator::NotEqual =>
-                    {
-                        let names = names_in(part);
-                        for name in &names {
-                            naming
-                                .entry(name.clone())
-                                .or_default()
-                                .push(comparisons.len());
-                        }
-                        comparisons.push((part, names));
-                    }
-                    _ => {}
+            part => {
+                if !check(part) {
+                    return false;
                 }
             }
         }
-        Self {
-            comparisons,
-            naming,
-        }
     }
-
-    /// The comparisons connected to `stated` through the names in them.
-    fn about(&self, stated: &[&SyntaxProposition]) -> Vec<&'c SyntaxProposition> {
-        let mut pending = stated
-            .iter()
-            .flat_map(|stated| names_in(stated))
-            .collect::<Vec<_>>();
-        let mut seen = pending.iter().cloned().collect::<BTreeSet<_>>();
-        let mut found = BTreeSet::new();
-        while let Some(name) = pending.pop() {
-            for &index in self.naming.get(&name).into_iter().flatten() {
-                crate::instrumentation::record_deterministic_work(1);
-                if found.len() == Self::MOST {
-                    break;
-                }
-                if found.insert(index) {
-                    let names = &self.comparisons[index].1;
-                    pending.extend(
-                        names
-                            .iter()
-                            .filter(|name| seen.insert((*name).clone()))
-                            .cloned(),
-                    );
-                }
-            }
-        }
-        found
-            .into_iter()
-            .map(|index| self.comparisons[index].0)
-            .collect()
-    }
+    true
 }
 
-fn names_in(proposition: &SyntaxProposition) -> BTreeSet<crate::kernel::BindingName> {
-    let mut names = BTreeSet::new();
-    crate::surface::lowering::collect_click_proposition_referenced_bindings(
-        proposition,
-        &mut names,
-    );
-    names
+/// The comparisons that hold wherever `proposition` does.
+fn each_comparison(proposition: &SyntaxProposition, visit: &mut impl FnMut(&SyntaxProposition)) {
+    let mut pending = vec![proposition];
+    while let Some(proposition) = pending.pop() {
+        match proposition {
+            SyntaxProposition::And(left, right) => pending.extend([&**right, &**left]),
+            SyntaxProposition::Comparison { .. } => visit(proposition),
+            _ => {}
+        }
+    }
 }
 
 /// The bytes `read` reads in `state`, where they can be computed.

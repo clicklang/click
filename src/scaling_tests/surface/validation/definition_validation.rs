@@ -137,12 +137,12 @@ fn entry_reads_of_a_contract_that_can_lock_are_checked_once_each() {
 }
 
 #[test]
-fn entry_reads_bounded_by_arithmetic_are_checked_from_few_requirements() {
+fn entry_reads_bounded_by_a_rearranged_comparison_cost_one_lookup_each() {
     let mut costs = Vec::new();
     // The first run also pays for what every later one reuses.
     for size in [8, 8, 16, 32] {
-        // Every read needs arithmetic, beside ever more comparisons of the
-        // same name.
+        // Every bound is a guard with its terms moved, beside ever more
+        // comparisons of the same name.
         let stated = (0..size)
             .map(|i| {
                 format!(
