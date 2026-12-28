@@ -4119,3 +4119,4 @@ generated in resource bodies. Speed not measured.
 - 07:49 (real, 12-28): lane 3 attacked 92461eafa9 (423): 264 programs, 0 false, 0 lost vs c390e1e729. Lane 3 now builds the simple alternative to compare.
 - 07:50 (real, 12-28): REPAIR attack by lane 23: 0 new false, 0 lost; 8 of 13 back. Conditions met; opening 9efa33afc3 after Clippy. 388 pushed 935999515b on a7cd1655bc: gate ok, BUT ~2,660 lines and losses 38/2,256, 8/785, 80/3,151, 41/155, 552/1,161 (27 with no way round), corpus 0: USER decision; ask lane 29 if the freed-pointer rule covers it.
 - 07:51 (real, 12-28): 421 fix works (lane 26, ~215 lines, on 66b03537ca, gate running): hand 39 of 50, random 143 of 220 closed, 0 newly accepted; 60 of 224 random correct lost, 54 of them already refused on master without a field; lists 0 of 241. USER decides, recommend yes. LATER: q = renew(q) in a loop refused for plain resources too.
+- 07:53 (real, 12-28): OPENED #8141 (loops-and-joins), auto-merge.
