@@ -4210,3 +4210,4 @@ generated in resource bodies. Speed not measured.
 - 11:53 (real, 12-28): COMBINED LIST SENT to user (items 1-13: 428; rbtree repair; 380+381; 421; 426; speed x3; 330 build a+c; cJSON access; 27 push; crash fix + 424; cJSON log + store-step test; label; 425). Awaiting answer.
 - 11:55 (real, 12-28): rbtree repair 863f9079ae READY (gate, Clippy, 199 examples same); worktrees w-rb, w-x428, w-step prepared; await yes.
 - 11:55 (real, 12-28): trial 9459801ea2 (lane 23): 1 correct test still lost (user's decision); 407 NOT covered; index needed only for cost. Lane 23 -> audits our merged PRs since 12-24 for side effects.
+- 11:56 (real, 12-28): lane 29 CORRECTS: 429's refusal of the returned list came in between 12-12 and 12-26 (likely #7994, confirming); underlying mistake older.
