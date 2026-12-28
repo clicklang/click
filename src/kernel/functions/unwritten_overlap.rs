@@ -28,7 +28,22 @@ pub(super) fn range_may_meet_unwritten_object(
     if objects.peek().is_none() {
         return false;
     }
-    let inner = InnerSpellings::of(base_spellings(range.base(), assumptions), assumptions);
+    let bases = base_spellings(range.base(), assumptions);
+    range_from_may_meet_unwritten_object(memory, bases, range, returned_by, None, assumptions)
+}
+
+/// The same, given the spellings of the range's pointer. `beside` is what is
+/// held apart from the owner of the range: an object owned there is not in it.
+fn range_from_may_meet_unwritten_object(
+    memory: &SymbolicMemory,
+    bases: Vec<Address>,
+    range: &MemoryRange,
+    returned_by: Option<[&ResourceContext; 2]>,
+    beside: Option<&ResourceContext>,
+    assumptions: &PureFactContext,
+) -> bool {
+    let mut objects = memory.unwritten_objects_in_block(&range.base().base);
+    let inner = InnerSpellings::of(bases, assumptions);
     let mut apart = returned_by.map(|held| apart_by_owners(held, range, assumptions));
     objects.any(|(object, size)| {
         // An equality that places the object settles it, as for a read.
@@ -46,6 +61,7 @@ pub(super) fn range_may_meet_unwritten_object(
             .unwrap_or_else(|| {
                 let meets = if same_root(&inner.bases, object).next().is_some() {
                     object_may_meet(&inner.bases, range, object, size, assumptions)
+                        && !beside.is_some_and(|held| held.owns_object(object, size, assumptions))
                 } else {
                     apart.as_mut().is_some_and(|apart| {
                         // The owners of a length that varies are often not found.
@@ -539,9 +555,11 @@ pub(in crate::kernel) fn cell_is_unwritten_through_an_alias(
     point: &crate::kernel::program_point::PathLink,
     pointer: &Address,
     value_type: ProgramType,
+    beside: Option<&ResourceContext>,
     assumptions: &PureFactContext,
 ) -> bool {
-    bytes_are_unwritten_through_an_alias(memory, pointer, value_type.byte_width(), assumptions)
+    let width = value_type.byte_width();
+    bytes_are_unwritten_through_an_alias(memory, pointer, width, beside, assumptions)
         && !assumptions.has_memory_read_defined_evidence(memory, point, pointer, value_type)
 }
 
@@ -550,10 +568,11 @@ pub(in crate::kernel) fn bytes_are_unwritten_through_an_alias(
     memory: &SymbolicMemory,
     pointer: &Address,
     width: u32,
+    beside: Option<&ResourceContext>,
     assumptions: &PureFactContext,
 ) -> bool {
     let spellings = base_spellings(pointer, assumptions);
-    // Unwritten objects of the pointer's own block are placed exactly below.
+    // Unwritten objects of the pointer's own block are placed below.
     let here = spellings.iter().skip(1).any(|alias| {
         memory.written_block_may_be_uninitialized(alias, width)
             || (alias.base != pointer.base
@@ -563,12 +582,8 @@ pub(in crate::kernel) fn bytes_are_unwritten_through_an_alias(
     here || (pointer.base == AddressBase::ExternalArgument && {
         let (first, end) = (KernelTerm::int32_literal(0), KernelTerm::int32_literal(1));
         let range = MemoryRange::new_with_element_width(pointer.clone(), &first, &end, width);
-        let inner = InnerSpellings::of(spellings, assumptions);
-        memory
-            .unwritten_objects_in_block(&pointer.base)
-            .any(|(object, size)| {
-                inner.put_unwritten(memory, &range, object, size, assumptions) == Some(true)
-            })
+        // One whose place an index leaves open may be here.
+        range_from_may_meet_unwritten_object(memory, spellings, &range, None, beside, assumptions)
     })
 }
 

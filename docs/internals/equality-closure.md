@@ -1292,7 +1292,10 @@ judgments still decide whether the selected occurrence supplies the access.
 
 Interval completeness is local to the registered affine address block class.
 The graph maintains whether non-affine offset equivalences reach that class
-through registered application dependencies. Unrelated scalar aliases do not disable concrete interval queries. This metadata is persistent, follows
+through registered application dependencies. Unrelated scalar aliases do not disable concrete interval queries. A literal
+offset is exact as written: `k == 0` joins `4 * k` to offset 0, and affects
+only the blocks with an address at `4 * k`
+(`mdtests/a_write_at_a_known_index_leaves_a_new_block_separate.md`). This metadata is persistent, follows
 late merges and block relabels, and applies to subsequently registered parents.
 Affected classes report unknown coverage; exact whole-cell evidence remains
 usable independently. Concrete loaded pointers use the interval contract after their retained
