@@ -8,7 +8,7 @@ Two scaling tests:
 
 Two mdtests, `authority_pool_control_missing_consumption` and `consumed_population_predicate_rejects_missing_consumption`: since #8121, a failure inside a `have` of a `with` body also names the tactic that holds the `have`. Both proofs are still refused for the same reason. The expected text now has the fuller location, for example `proof step tactic 11 > have body tactic 4`, and the "`deduce` could not prove the current goal" lead-in that now comes with it.
 
-Tests: `scripts/check.sh` and Clippy pass, and the four nightly tests pass by name. The rest of the nightly suite was not run on this branch.
+Tests: `scripts/check.sh` and Clippy passed and the four nightly tests passed by name, all before the latest merge with master. The rest of the nightly suite was not run on this branch.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 

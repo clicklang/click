@@ -48,7 +48,8 @@ start's value is known, as here.
 - `mdtests/an_unfolded_range_is_written_beside_unwritten_bytes_at_any_index.md`:
   two correct programs that keep verifying.
 
-`scripts/check.sh` passes (11,401 + 5) and so does Clippy with warnings denied.
+`scripts/check.sh` (11,401 + 5) and Clippy with warnings denied passed before the latest
+merge with master.
 The nightly suite wasn't run.
 
 ```text
