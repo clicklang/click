@@ -3872,8 +3872,9 @@ fn call_may_store_a_new_argument(
         .flatten()
         .any(|argument| {
             matches!(argument, ProgramValue::Pointer(pointer)
-                if entry_state.memory().is_new_heap_object(pointer.address())
-                    && (caller_frame
+                if entry_state.memory().may_be_a_named_new_block(pointer.address())
+                    && (!entry_state.memory().is_new_heap_object(pointer.address())
+                        || caller_frame
                         .owned_allocation_at(&pointer.address().object_base(), assumptions)
                         .is_some()
                         || lends_an_allocation()))
@@ -5472,7 +5473,29 @@ fn execute_verified_function_applications_with_suspension(
             })
             .map(|pointer| pointer.object_base())
             .collect();
-        memory = memory.with_returned_starts(returned);
+        // The callee may return a pointer it was given or read, itself or in a
+        // record, whatever its contract says of the result.
+        let entry_memory = entry_state.memory();
+        let given_a_new_block = !application.statement_free
+            && (entry_memory.may_have_an_unnamed_new_block()
+                || argument_values
+                    .native_values()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|argument| argument.pointer())
+                    .any(|argument| entry_memory.may_be_a_named_new_block(argument.address())));
+        let argument = result
+            .pointer()
+            .map(|pointer| pointer.address())
+            .filter(|pointer| {
+                given_a_new_block
+                    && (**pointer == Address::symbolic(result_identity)
+                        || interface
+                            .return_aggregate_layout()
+                            .is_some_and(AggregateLayout::may_hold_a_pointer))
+            })
+            .cloned();
+        memory = memory.with_returned_pointers(returned, argument.into_iter().collect());
         // What a folded or abstract resource owns may be a block nothing here
         // names. A call that writes memory recorded this on its own step. One
         // that takes resources without a write set derived from them, a proof
