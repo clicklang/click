@@ -4143,3 +4143,4 @@ generated in resource bodies. Speed not measured.
 - 08:56 (real, 12-28): 419 = c29f19200d (one commit on e4eaa9afcd, local, gate running); 423 choice 2 to be built on it.
 - 08:57 (real, 12-28): 419 current numbers: 57 -> 0 of 263 false, 17 of 737 correct lost (way round: ensures result == q). Use these, not 33/1,557.
 - 08:59 (real, 12-28): 425: 4e2581064b HELD: opening a VIEWED wrapper drops the children's counts (reads too, on master); lane 17 fixes in functions.rs + surface/proof/resources.rs (~15 lines), new hash to come.
+- 09:00 (real, 12-28): 424 = 1551071eab (lane 27, local, on 422; gate+Clippy ok; +82 net lines; 15 -> 0, 0 of 1,110 lost). Needs user's yes to push claude/soundness-27-row-424 (added to D); lane 20 attacks 422+424 together.
