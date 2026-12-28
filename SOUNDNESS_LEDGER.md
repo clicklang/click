@@ -523,6 +523,7 @@ local libc++ copy, which is not included.
 | 417 | 17 | `memcpy` of a cell that holds a freed pointer gives a copy Click lets the program use; no wrong value known | the copy doesn't carry the freed mark | yes, old | open |
 | 418 | 17 | `free(a[k])`, then five stores to another field, then `a[k] == 0` is accepted (four are refused); no wrong value known | the check walks back a fixed number of stores | yes, old | open |
 | 419 | 19 | undefined comparisons of a new block with a possibly stale pointer that #8122/#8127 still accept: as floating point; through a third integer; an integer read back at an unknown index; memcpy into an integer; stored through a call's result; a call owning nothing that may return its argument. No wrong result provable (writes through the stale pointer are refused), but GCC/Clang -O2 do differ | the checks look at pointers stored directly | yes, e66c8cca36 | open, lane 19 fixes 5 6 3 4, documents 1 2 |
+| 420 | 20 | SEVERE (complete C program returns a byte nobody wrote): folding and unfolding a resource over a range that holds an unwritten cell whose place is known only through a variable index (x == p + i, i == 1) makes the cell read as written | the unwritten-bytes check at a fold misses inexact places | yes, e3089d3975, abccd0fe0d and d072f3b1b0; refused by lane 13's a61932e2cd | open, lane 3 writes a small fix, lane 20 tests |
 
 ## Large findings
 
@@ -4019,3 +4020,4 @@ generated in resource bodies. Speed not measured.
 - 02:37 (real, 12-28): speed 60f9f0c98f CLEARED by lane 7 (0 of 68 false, 0 of 684 lost). Lane 7 now builds the next combined tree (equal pointer, literal offset, undeclared names, 388, speed).
 - 02:41 (real, 12-28): #8125 (user) attacked by lane 17: only take(c) (410) newly accepted, 0 of ~7,000 others; nothing newly refused. 46/95 hole is wider: consumed resource giving back uninitialized(...), in loops/ifs (14 of 1,098) -> lane 13 has it. 410: stale entry value in a loop invariant accepted (no false result) -> lane 14.
 - 02:43 (real, 12-28): lane 19 on #8122-#8124+#8127: 0 of 1,165 false, 218 more correct verify, 0 lost at random; row 419 added (six undefined comparisons). #8122 also newly refuses 3 correct shapes (q viewed in folded resource, in two resources, only allocation(q,4)). 416 holes, 364 fixed.
+- 02:45 (real, 12-28): row 420 added (fold launders an unwritten cell at a variable index) -> lane 3. 417 holes, 364 fixed.
