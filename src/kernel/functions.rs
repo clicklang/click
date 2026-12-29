@@ -358,6 +358,9 @@ struct FunctionResourceTransfer {
     /// Entry resources that bound a written call's effects before the entry
     /// facts decide which members of their footprints can be written.
     written_write_bounds: Option<Vec<(Resource, Option<Proposition>)>>,
+    /// The writes, by base, inside a resource that hides a pointer and that the
+    /// caller's partition already separates from every live view.
+    writes_apart_from_views: BTreeMap<Address, Vec<MemoryRange>>,
     /// The selected input that contributed an unnamed write effect, if any.
     unbounded_write_source: Option<Box<ResourceFact>>,
     resource_effect_bound: Option<Resource>,
@@ -4268,6 +4271,12 @@ fn execute_verified_function_applications_with_suspension(
                     // the views held beside it.
                     if matches!(bound, Resource::Token { .. })
                         && ledger.protects_only_views_of(caller_state.resources())
+                        || hidden_owner_is_apart_from_views(
+                            bound,
+                            &interface.composite_resource_definitions,
+                            Some(ledger),
+                            caller_state.resources(),
+                        )
                     {
                         return None;
                     }
@@ -4291,6 +4300,15 @@ fn execute_verified_function_applications_with_suspension(
                 })
                 .collect()
         });
+        let writes_owing_separation = transfer
+            .memory_effects
+            .iter()
+            .filter(|write| {
+                let apart = transfer.writes_apart_from_views.get(write.base());
+                !apart.is_some_and(|ranges| ranges.contains(write))
+            })
+            .cloned()
+            .collect::<Vec<_>>();
         let mut write_requirements = if let Some(ledger) =
             caller_borrows.filter(|ledger| ledger.has_active_memory_borrows())
             && transfer
@@ -4332,7 +4350,7 @@ fn execute_verified_function_applications_with_suspension(
         } else {
             verified_call_borrow_requirements(
                 caller_borrows,
-                &transfer.memory_effects,
+                &writes_owing_separation,
                 &effective_assumptions,
                 call_site,
                 first_write_ordinal,
@@ -5494,6 +5512,7 @@ fn execute_verified_function_applications_with_suspension(
                     &kept_resources,
                     opens_sealed,
                     &output_resources,
+                    &transfer.writes_apart_from_views,
                     interface,
                     &allocation_assumptions,
                     caller_state,
@@ -5504,6 +5523,7 @@ fn execute_verified_function_applications_with_suspension(
             mut memory,
             effects: allocation_effects,
             retired_allocations,
+            retired_apart_from_views,
             continued_tokens,
         } = match allocation_delta {
             Ok(result) => result,
@@ -6315,9 +6335,13 @@ fn execute_verified_function_applications_with_suspension(
         // The retirement ranges are the consumed allocation tokens at
         // entry. Return facts may decide continuity, but they cannot prove
         // that retiring one of those allocations was permitted.
+        let retirements_owing_separation = retired_allocations
+            .into_iter()
+            .filter(|retired| !retired_apart_from_views.contains(retired))
+            .collect::<Vec<_>>();
         obligations.extend(verified_call_borrow_requirements(
             entry_state.borrow_ledger(),
-            &retired_allocations,
+            &retirements_owing_separation,
             assumptions,
             call_site,
             first_retirement_ordinal,
@@ -6381,6 +6405,48 @@ fn verified_call_borrow_requirements(
             call_borrow_requirement(requirement, &site, first_ordinal + index, effect)
         })
         .collect()
+}
+
+/// Whether `owner` hides a pointer and `held` holds it as a member beside
+/// nothing the ledger, if there is one, protects but views. The partition then
+/// separates the two, which no proposition can say: the owner's name does not
+/// tell its bytes.
+fn hidden_owner_is_apart_from_views(
+    owner: &Resource,
+    definitions: &[CompositeResourceDefinition],
+    ledger: Option<&BorrowLedger>,
+    held: &ResourceContext,
+) -> bool {
+    resource_hides_pointer(owner, definitions)
+        && held.holds_as_member(owner)
+        && ledger.is_none_or(|ledger| ledger.protects_only_views_of(held))
+}
+
+/// The ranges `sources` projects from an owner
+/// [`hidden_owner_is_apart_from_views`] speaks of.
+fn writes_of_hidden_owners_apart_from_views(
+    sources: &[(MemoryRange, ResourceFact)],
+    definitions: &[CompositeResourceDefinition],
+    caller_state: &ExecutionState,
+) -> BTreeMap<Address, Vec<MemoryRange>> {
+    let mut apart = BTreeMap::<_, Vec<_>>::new();
+    for (range, source) in sources {
+        crate::instrumentation::record_deterministic_work(1);
+        if source.is_own()
+            && hidden_owner_is_apart_from_views(
+                source.resource(),
+                definitions,
+                caller_state.borrow_ledger(),
+                caller_state.resources(),
+            )
+        {
+            apart
+                .entry(range.base().clone())
+                .or_default()
+                .push(range.clone());
+        }
+    }
+    apart
 }
 
 /// Lower the source guard at the call's entry. A false guard makes the
@@ -8376,6 +8442,11 @@ fn prepare_verified_function_call<'a>(
     // The projection above is also retained on the transition record below;
     // no later call path reconstructs the footprint from source clauses.
     let mut transfer = transfer;
+    transfer.writes_apart_from_views = writes_of_hidden_owners_apart_from_views(
+        &projection_range_sources,
+        contract_interface.composite_resource_definitions(),
+        caller_state,
+    );
     let retain_unbounded_source = contract_interface.resource_derived_mutable_frame()
         && caller_state
             .borrow_ledger()
@@ -8418,7 +8489,15 @@ fn prepare_verified_function_call<'a>(
         .as_ref()
         .is_some_and(|plan| !plan.transferred_holds.is_empty())
         && !mutable_ranges.iter().any(MemoryRange::is_unnamed_footprint)
-    {
+        // No proposition may name a resource that hides a pointer. State the
+        // bytes it writes instead.
+        || !mutable_ranges.iter().any(MemoryRange::is_unnamed_footprint)
+            && written_write_bounds.iter().flatten().any(|(bound, _)| {
+                resource_hides_pointer(
+                    bound,
+                    contract_interface.composite_resource_definitions(),
+                )
+            }) {
         None
     } else {
         written_write_bounds
@@ -12853,6 +12932,7 @@ fn apply_verified_heap_allocation_delta(
     preserved_caller_resources: &ResourceContext,
     opens_sealed: bool,
     output_resources: &ResourceContext,
+    writes_apart_from_views: &BTreeMap<Address, Vec<MemoryRange>>,
     interface: &FunctionContractInterface,
     assumptions: &PureFactContext,
     mutex_state: &ExecutionState,
@@ -12896,6 +12976,7 @@ fn apply_verified_heap_allocation_delta(
     };
     let mut effects = Vec::new();
     let mut retired_allocations = Vec::new();
+    let mut retired_apart_from_views = BTreeSet::new();
     let mut continued_tokens = Vec::new();
     // What the callee consumed is read where it was consumed: at the call's
     // entry. The post-call memory may have rewritten a pointer field the lent
@@ -13312,6 +13393,17 @@ fn apply_verified_heap_allocation_delta(
                     .map(|name| (name, bytes.clone())),
             );
         }
+        // These writes are apart from the caller's views, and were compared with
+        // the views this call lends. They reach the whole block.
+        let apart_from_views = writes_apart_from_views.get(&base).into_iter().flatten().any(|write| {
+            crate::instrumentation::record_deterministic_work(1);
+            !write.has_holes()
+                && crate::kernel::resource_tracker::cell_source::range_structurally_covers_allocation(
+                    write,
+                    &base,
+                    bytes.byte_operand(),
+                )
+        });
         let (base, pointer) = match names.split_first() {
             None => (base, pointer.clone()),
             Some((name, others)) => {
@@ -13319,8 +13411,13 @@ fn apply_verified_heap_allocation_delta(
                     let same = name.same_block(other)?;
                     Some(ExecutionPureFact::new(Proposition::ConditionIs(same, true)))
                 }));
-                let name = &name.address;
-                (name.clone(), pointer.clone().with_address(name.clone()))
+                let block = name.address.clone();
+                // The name's own pointer, as its owner would have freed it.
+                let pointer = match &name.pointers {
+                    Some([_, whole]) => whole.clone(),
+                    None => pointer.clone().with_address(block.clone()),
+                };
+                (block, pointer)
             }
         };
         let allocation_range = bytes.byte_range(base.clone());
@@ -13335,8 +13432,11 @@ fn apply_verified_heap_allocation_delta(
         // The allocation token names the whole object. Spell its extent
         // through a byte pointer at the root, retaining the original address
         // and provenance but dropping any narrower pointer bounds.
-        retired_allocations
-            .push(allocation_range.with_pointer_carrier(&pointer.with_root_bounds()));
+        let retired = allocation_range.with_pointer_carrier(&pointer.with_root_bounds());
+        if apart_from_views {
+            retired_apart_from_views.insert(retired.clone());
+        }
+        retired_allocations.push(retired);
         if continuity_is_undecided {
             // An undecided return admits a free, but does not assert one.
             memory = memory
@@ -13414,6 +13514,7 @@ fn apply_verified_heap_allocation_delta(
         memory,
         effects: effects.into(),
         retired_allocations,
+        retired_apart_from_views,
         continued_tokens,
     })
 }
@@ -13445,6 +13546,8 @@ struct VerifiedAllocationDelta {
     memory: SymbolicMemory,
     effects: ExecutionFacts,
     retired_allocations: Vec<MemoryRange>,
+    /// Those of them wholly inside `FunctionResourceTransfer::writes_apart_from_views`.
+    retired_apart_from_views: BTreeSet<MemoryRange>,
     continued_tokens: Vec<(ResourceFact, ResourceFact)>,
 }
 
@@ -13454,6 +13557,7 @@ impl VerifiedAllocationDelta {
             memory: state.memory().clone(),
             effects: ExecutionFacts::new(),
             retired_allocations: Vec::new(),
+            retired_apart_from_views: BTreeSet::new(),
             continued_tokens: Vec::new(),
         }
     }
@@ -15100,6 +15204,7 @@ fn prepare_contract_resource_transfer_unexplained(
             memory_effects: Vec::new(),
             consumed_footprint: Vec::new(),
             written_write_bounds: None,
+            writes_apart_from_views: BTreeMap::new(),
             unbounded_write_source: None,
             resource_effect_bound: None,
             post_outputs: None,
@@ -15204,6 +15309,17 @@ fn prepare_contract_resource_transfer_unexplained(
             Ok(resources) => resources,
             Err(error) => return Ok(Err(error)),
         };
+    // The caller hands over instances it holds, and may know the pointers they
+    // hide from opening or folding them. A function's own entry is matched with
+    // its clauses where it is made.
+    if purpose != ResourceTransitionPurpose::FunctionBoundary {
+        let held = caller_state.resources();
+        required_resources = required_resources.supplied_by(held);
+        let mut taken = TakenInstances::default();
+        for checked in &mut checked_required_resources {
+            checked.fact = held.supplied_clause(checked.fact.clone(), &mut taken);
+        }
+    }
     for checked in &checked_required_resources {
         if checked.role == ResourceTransferRole::Consume
             && let Resource::Instance(instance) = checked.fact.resource()
@@ -16316,6 +16432,7 @@ fn prepare_contract_resource_transfer_unexplained(
         memory_effects: Vec::new(),
         consumed_footprint: Vec::new(),
         written_write_bounds: None,
+        writes_apart_from_views: BTreeMap::new(),
         unbounded_write_source: None,
         resource_effect_bound: None,
         post_outputs: None,

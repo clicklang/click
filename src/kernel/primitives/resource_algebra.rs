@@ -3479,6 +3479,44 @@ impl ResourceContext {
         self.storage = std::sync::Arc::new(storage);
     }
 
+    /// The instance held here that supplies `clause`, which names none itself.
+    fn supplier_of(
+        &self,
+        clause: &ResourceFact,
+        taken: &mut TakenInstances,
+    ) -> Option<HeldInstance> {
+        let supplier = if clause.is_own() {
+            self.take_held_instance(clause, taken)
+        } else {
+            // A view takes nothing: it is supplied by a held view, or by the
+            // owner it reads.
+            self.held_instance_of(clause)
+                .or_else(|| self.held_instance_of(&ResourceFact::own(clause.resource().clone())))
+        };
+        supplier?.instance_mark().identity
+    }
+
+    /// `clause` as the instance held here that supplies it, after those
+    /// `taken` by the clauses before it.
+    pub(in crate::kernel) fn supplied_clause(
+        &self,
+        clause: ResourceFact,
+        taken: &mut TakenInstances,
+    ) -> ResourceFact {
+        if !matches!(clause.resource(), Resource::Composite { .. }) {
+            return clause;
+        }
+        crate::instrumentation::record_deterministic_work(1);
+        let mark = clause.instance_mark();
+        match self.supplier_of(&clause.clone().without_held_instance(), taken) {
+            Some(identity) => clause.with_instance_mark(InstanceMark {
+                identity: Some(identity),
+                ..mark
+            }),
+            None => clause,
+        }
+    }
+
     /// This context, lowered from clauses that `held` supplies, with each
     /// composite made the instance that supplies it. Equal clauses are
     /// supplied by different instances.
@@ -3487,17 +3525,7 @@ impl ResourceContext {
         for entry in self.composite_entries() {
             crate::instrumentation::record_deterministic_work(1);
             let clause = self.fact(entry).clone().without_held_instance();
-            let supplier = if clause.is_own() {
-                held.take_held_instance(&clause, &mut taken)
-            } else {
-                // A view takes nothing: it is supplied by a held view, or by
-                // the owner it reads.
-                held.held_instance_of(&clause).or_else(|| {
-                    held.held_instance_of(&ResourceFact::own(clause.resource().clone()))
-                })
-            };
-            if let Some(supplier) = supplier.and_then(|supplier| supplier.instance_mark().identity)
-            {
+            if let Some(supplier) = held.supplier_of(&clause, &mut taken) {
                 if self.fact(entry).instance_mark().identity == Some(supplier) {
                     continue;
                 }
