@@ -299,9 +299,7 @@ struct MutexLedgerStorage {
     entries: PersistentMap<Address, MutexEntry>,
     direct_loop_carriers: PersistentMap<Address, Arc<direct_loop_guard::DirectLoopGuard>>,
     direct_loop_selection: Arc<Vec<Address>>,
-    by_block: PersistentMap<super::AddressBase, PersistentMap<Address, u32>>,
-    reserved: MutexStorageIndex,
-    by_provenance: PersistentMap<ProvenanceKind, PersistentMap<Address, u32>>,
+    reserved: Arc<MutexStorageIndex>,
     /// Initializations whose symbolic provenance may name any automatic object.
     /// Kept separately so a scope exit never scans unrelated concrete mutexes.
     ambiguous_automatic_storage: PersistentMap<Address, ()>,
@@ -317,13 +315,29 @@ struct MutexLedgerStorage {
     changed_mutex: Option<Address>,
 }
 
-/// Dyadic byte intervals select overlapping storage without visiting unrelated
-/// mutexes in the same object. Symbolic bounds remain conservative candidates.
+/// Reserved byte ranges shared by concrete initializations, contract inputs
+/// and outstanding acquisitions. A range carries no mutex identity or authority.
 #[derive(Clone, Default)]
 struct MutexStorageIndex {
+    by_block: PersistentMap<super::AddressBase, PersistentMap<Address, u32>>,
+    by_provenance: PersistentMap<ProvenanceKind, PersistentMap<Address, u32>>,
+    /// Dyadic intervals select overlaps within a block. Symbolic bounds
+    /// remain conservative candidates.
     intervals: PersistentMap<super::ResourceMemoryIntervalNode, PersistentMap<Address, u32>>,
     subtrees: PersistentMap<super::ResourceMemoryIntervalNode, PersistentMap<Address, u32>>,
     symbolic: PersistentMap<super::AddressBase, PersistentMap<Address, u32>>,
+    /// An input whose footprint could not be named at contract entry.
+    unnamed: bool,
+}
+
+impl std::fmt::Debug for MutexStorageIndex {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("MutexStorageIndex")
+            .field("blocks", &self.by_block.len())
+            .field("unnamed", &self.unnamed)
+            .finish()
+    }
 }
 
 fn storage_range(mutex: &Address, bytes: u32) -> super::MemoryRange {
@@ -331,41 +345,86 @@ fn storage_range(mutex: &Address, bytes: u32) -> super::MemoryRange {
 }
 
 impl MutexStorageIndex {
-    fn changed(&self, mutex: &Address, bytes: u32, insert: bool) -> Self {
-        fn update<K: Ord + Clone>(
+    fn from_ranges(ranges: impl IntoIterator<Item = super::MemoryRange>) -> Self {
+        let mut index = Self::default();
+        for range in ranges {
+            let Some(bytes) = range.constant_end().filter(|bytes| {
+                !range.is_unnamed_footprint()
+                    && *bytes > 0
+                    && range.constant_start() == Some(0)
+                    && range.element_width() == 1
+            }) else {
+                index.unnamed = true;
+                continue;
+            };
+            // Several input clauses or match arms can name the same mutex.
+            if index.bytes(range.base()).is_none() {
+                index.insert(range.base(), bytes);
+            }
+        }
+        index
+    }
+
+    fn is_empty(&self) -> bool {
+        !self.unnamed && self.by_block.is_empty()
+    }
+
+    fn bytes(&self, mutex: &Address) -> Option<u32> {
+        self.by_block.get(&mutex.base)?.get(mutex).copied()
+    }
+
+    fn insert(&mut self, mutex: &Address, bytes: u32) {
+        self.update(mutex, bytes, true);
+    }
+
+    fn without(&self, mutex: &Address) -> Arc<Self> {
+        let bytes = self.bytes(mutex).expect("reserved mutex storage");
+        let mut next = self.clone();
+        next.update(mutex, bytes, false);
+        Arc::new(next)
+    }
+
+    fn update(&mut self, mutex: &Address, bytes: u32, insert: bool) {
+        fn update_bucket<K: Ord + Clone>(
             map: &mut PersistentMap<K, PersistentMap<Address, u32>>,
             key: K,
             mutex: &Address,
             bytes: u32,
             insert: bool,
         ) {
-            let bucket = map.get(&key).cloned().unwrap_or_default();
-            let bucket = if insert {
-                bucket.with_inserted(mutex.clone(), bytes)
+            let mut bucket = map.get(&key).cloned().unwrap_or_default();
+            if insert {
+                bucket.insert(mutex.clone(), bytes);
             } else {
-                bucket.without_key(mutex)
-            };
-            *map = if bucket.is_empty() {
-                map.without_key(&key)
+                bucket.remove(mutex);
+            }
+            if bucket.is_empty() {
+                map.remove(&key);
             } else {
-                map.with_inserted(key, bucket)
-            };
+                map.insert(key, bucket);
+            }
         }
-        let mut next = self.clone();
+        update_bucket(&mut self.by_block, mutex.base.clone(), mutex, bytes, insert);
+        update_bucket(
+            &mut self.by_provenance,
+            ProvenanceKind::of(&mutex.base),
+            mutex,
+            bytes,
+            insert,
+        );
         if let Some(nodes) = super::primitives::memory_interval_nodes(&storage_range(mutex, bytes))
         {
             let mut ancestors = std::collections::BTreeSet::new();
             for node in nodes {
                 ancestors.extend(super::primitives::memory_interval_ancestors(&node));
-                update(&mut next.intervals, node, mutex, bytes, insert);
+                update_bucket(&mut self.intervals, node, mutex, bytes, insert);
             }
             for node in ancestors {
-                update(&mut next.subtrees, node, mutex, bytes, insert);
+                update_bucket(&mut self.subtrees, node, mutex, bytes, insert);
             }
         } else {
-            update(&mut next.symbolic, mutex.base.clone(), mutex, bytes, insert);
+            update_bucket(&mut self.symbolic, mutex.base.clone(), mutex, bytes, insert);
         }
-        next
     }
 
     fn overlapping(
@@ -402,6 +461,143 @@ impl MutexStorageIndex {
         }
         Some(candidates)
     }
+
+    fn cross_block_candidates<'a>(
+        &'a self,
+        block: &'a super::AddressBase,
+    ) -> impl Iterator<Item = (&'a Address, &'a u32)> {
+        ProvenanceKind::of(block)
+            .cross_block_candidates()
+            .iter()
+            .filter_map(|provenance| self.by_provenance.get(provenance))
+            .flat_map(|bucket| bucket.iter())
+            .filter(move |(mutex, _)| &mutex.base != block)
+    }
+
+    /// The first reserved range that cannot be separated from this access.
+    fn conflict(
+        &self,
+        range: &super::MemoryRange,
+        assumptions: &PureFactContext,
+        skip: Option<&PersistentMap<Address, ()>>,
+    ) -> Option<super::MemoryRange> {
+        if self.by_block.is_empty() || range.has_identical_bound_terms() {
+            return None;
+        }
+        let block = &range.base().base;
+        let direct = self.overlapping(range).unwrap_or_else(|| {
+            self.by_block
+                .get(block)
+                .into_iter()
+                .flat_map(|bucket| bucket.iter())
+                .map(|(pointer, bytes)| (pointer.clone(), *bytes))
+                .collect()
+        });
+        let possible_aliases = self
+            .cross_block_candidates(block)
+            .filter(|(mutex, _)| !mutex.base.proven_distinct(block));
+        for (mutex, bytes) in direct.iter().chain(possible_aliases) {
+            crate::instrumentation::record_deterministic_work(1);
+            if skip.is_some_and(|consumed| consumed.contains_key(mutex)) {
+                continue;
+            }
+            let storage = storage_range(mutex, *bytes);
+            // Evaluate ranges in byte units with checked signed arithmetic. This
+            // covers interior writes, adjacent fields, and mixed element widths.
+            let disjoint = (|| {
+                let delta = mutex.exact_element_delta_from_base(range.base(), 1, None)?;
+                if !delta.is_constant() {
+                    return None;
+                }
+                let start = i64::from(range.constant_start()? as i32)
+                    .checked_mul(i64::from(range.element_width()))?;
+                let end = i64::from(range.constant_end()? as i32)
+                    .checked_mul(i64::from(range.element_width()))?;
+                let storage_end = delta.constant.checked_add(i64::from(*bytes))?;
+                Some(
+                    start == end
+                        || (start < end && (storage_end <= start || end <= delta.constant)),
+                )
+            })() == Some(true);
+            if !disjoint
+                && !assumptions.proves_resource_separate(
+                    &Resource::Memory(range.clone()),
+                    &Resource::Memory(storage.clone()),
+                )
+            {
+                return Some(storage);
+            }
+        }
+        None
+    }
+
+    /// Visit the queried block and provenance buckets that can alias it.
+    /// A different symbolic spelling is not proof of disjoint storage.
+    /// Separation facts discharge ambiguous footprints; fresh unrelated
+    /// allocations and concrete objects are excluded by the index.
+    fn retirement_refusal(
+        &self,
+        allocation: &super::MemoryRange,
+        assumptions: &PureFactContext,
+    ) -> Option<super::RuntimeError> {
+        if self.unnamed {
+            return Some(super::RuntimeError::UnsupportedMutexStorageRetirement);
+        }
+        let block = &allocation.base().base;
+        let direct = self
+            .by_block
+            .get(block)
+            .into_iter()
+            .flat_map(|entries| entries.iter());
+        let allocation_resource = Resource::Memory(allocation.clone());
+        for (mutex, bytes) in direct.chain(self.cross_block_candidates(block)) {
+            crate::instrumentation::record_deterministic_work(1);
+            let storage = Resource::Memory(storage_range(mutex, *bytes));
+            // Heap byte lengths are unsigned. Do not compare them using
+            // signed 32-bit element arithmetic: a large allocation or a
+            // footprint crossing INT32_MAX could otherwise appear disjoint.
+            let disjoint = (|| {
+                if allocation.element_width() != 1 || allocation.constant_start() != Some(0) {
+                    return None;
+                }
+                let size = i64::from(allocation.constant_end()?);
+                let delta = mutex.exact_element_delta_from_base(allocation.base(), 1, None)?;
+                if !delta.is_constant() {
+                    return None;
+                }
+                let end = delta.constant.checked_add(i64::from(*bytes))?;
+                Some(end <= 0 || delta.constant >= size)
+            })();
+            let stated_separation =
+                assumptions.proves_exact(&super::Proposition::ResourceSeparate {
+                    left: Box::new(allocation_resource.clone()),
+                    right: Box::new(storage.clone()),
+                }) || (allocation.element_width() == 1
+                    && allocation.constant_start() == Some(0)
+                    && allocation.constant_end().is_some_and(|size| {
+                        assumptions.proves_stated_byte_separation(
+                            allocation.base(),
+                            size,
+                            mutex,
+                            *bytes,
+                        )
+                    }));
+            if disjoint != Some(true) && !stated_separation {
+                return Some(if disjoint == Some(false) {
+                    super::RuntimeError::MutexStorageInUse {
+                        mutex: mutex.clone(),
+                        allocation: allocation.base().clone(),
+                    }
+                } else {
+                    super::RuntimeError::MutexStorageSeparationRequired {
+                        allocation: Box::new(allocation.clone()),
+                        storage: Box::new(storage_range(mutex, *bytes)),
+                    }
+                });
+            }
+        }
+        None
+    }
 }
 
 /// Ordinary writes cannot spend a mutex's reserved representation bytes.
@@ -413,10 +609,6 @@ pub(super) fn storage_write_refusal(
     write: &super::MemoryRange,
     assumptions: &PureFactContext,
 ) -> Option<super::RuntimeError> {
-    // An empty write, whose bounds are one term in either index kind.
-    if write.has_identical_bound_terms() {
-        return None;
-    }
     // A contract input's mutex storage is not checked here. Its initializer
     // consumed explicit ownership of the storage, or reserved it as automatic
     // storage, which no resource can be folded over, and checked every
@@ -449,17 +641,21 @@ pub(super) fn abstract_guard_acquisition_refusal(
     assumptions: &PureFactContext,
 ) -> Option<super::RuntimeError> {
     let inputs = state.mutex_input_reservations.as_ref()?;
-    if inputs.guard_unnamed && !mutex.base.is_local_block() {
+    if inputs.guard_storage.unnamed && !mutex.base.is_local_block() {
         return Some(super::RuntimeError::FunctionContract(
             "cannot establish that the mutex is available: an input guard has an unresolved mutex address".into(),
         ));
     }
     let requested = storage_range(mutex, crate::kernel::thread_runtime::MUTEX_STORAGE_BYTES);
-    ledger_storage_write_refusal(&inputs.guard_ledger, &requested, assumptions, false).map(|_| {
-        super::RuntimeError::FunctionContract(
-            "cannot establish that the mutex is available: an input mutex_guard may hold it".into(),
-        )
-    })
+    inputs
+        .guard_storage
+        .conflict(&requested, assumptions, None)
+        .map(|_| {
+            super::RuntimeError::FunctionContract(
+                "cannot establish that the mutex is available: an input mutex_guard may hold it"
+                    .into(),
+            )
+        })
 }
 
 /// Whether `write` may reach storage `ledger` reserves. Storage whose
@@ -472,63 +668,21 @@ fn ledger_storage_write_refusal(
     assumptions: &PureFactContext,
     include_consumed: bool,
 ) -> Option<super::RuntimeError> {
-    if !ledger.has_any_mutex() || write.has_identical_bound_terms() {
-        return None;
-    }
-    let block = &write.base().base;
-    let direct = ledger
-        .storage
-        .reserved
-        .overlapping(write)
-        .unwrap_or_else(|| {
-            ledger
-                .storage
-                .by_block
-                .get(block)
-                .into_iter()
-                .flat_map(|bucket| bucket.iter())
-                .map(|(pointer, bytes)| (pointer.clone(), *bytes))
-                .collect()
-        });
-    let possible_aliases = ProvenanceKind::of(block)
-        .cross_block_candidates()
-        .iter()
-        .filter_map(|provenance| ledger.storage.by_provenance.get(provenance))
-        .flat_map(|bucket| bucket.iter())
-        .filter(|(mutex, _)| &mutex.base != block && !mutex.base.proven_distinct(block));
-    for (mutex, bytes) in direct.iter().chain(possible_aliases) {
-        crate::instrumentation::record_deterministic_work(1);
-        if !include_consumed && ledger.storage_consumed(mutex) {
-            continue;
-        }
-        let storage = storage_range(mutex, *bytes);
-        // Evaluate ranges in byte units with checked signed arithmetic. This
-        // covers interior writes, adjacent fields, and mixed element widths.
-        let disjoint = (|| {
-            let delta = mutex.exact_element_delta_from_base(write.base(), 1, None)?;
-            if !delta.is_constant() {
-                return None;
-            }
-            let start = i64::from(write.constant_start()? as i32)
-                .checked_mul(i64::from(write.element_width()))?;
-            let end = i64::from(write.constant_end()? as i32)
-                .checked_mul(i64::from(write.element_width()))?;
-            let storage_end = delta.constant.checked_add(i64::from(*bytes))?;
-            Some(start == end || (start < end && (storage_end <= start || end <= delta.constant)))
-        })() == Some(true);
-        if !disjoint
-            && !assumptions.proves_resource_separate(
-                &Resource::Memory(write.clone()),
-                &Resource::Memory(storage.clone()),
-            )
-        {
-            return Some(super::RuntimeError::MutexStorageWrite {
-                write: Box::new(write.clone()),
-                storage: Box::new(storage),
-            });
-        }
-    }
-    None
+    let storage = ledger.storage.reserved.conflict(
+        write,
+        assumptions,
+        (!include_consumed).then_some(&ledger.storage.consumed_storage),
+    )?;
+    Some(super::RuntimeError::MutexStorageWrite {
+        write: Box::new(write.clone()),
+        storage: Box::new(storage),
+    })
+}
+
+/// A cache key for one snapshot of a ledger, input set or receipt set.
+fn fresh_protocol_identity() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 /// The protocol inputs to resource body expansion. A folded head can
@@ -567,10 +721,10 @@ impl MutexProtocolIdentities {
 #[derive(Clone, Debug)]
 pub(super) struct MutexInputReservations {
     identity: u64,
-    ledger: MutexLedger,
-    unnamed: bool,
-    guard_ledger: MutexLedger,
-    guard_unnamed: bool,
+    /// All projected live, use and guard ranges constrain retirement.
+    storage: Arc<MutexStorageIndex>,
+    /// Only guards constrain acquisition. Consumed guards move to receipts.
+    guard_storage: Arc<MutexStorageIndex>,
     guards: PersistentMap<Address, ResourceFact>,
     lifetimes: PersistentMap<Address, ResourceFact>,
     exports: Arc<std::collections::BTreeMap<Address, guard_transfers::GuardOutput>>,
@@ -602,12 +756,14 @@ impl Hash for MutexInputReservations {
 
 impl MutexInputReservations {
     fn empty() -> Self {
+        Self::new(MutexStorageIndex::default(), MutexStorageIndex::default())
+    }
+
+    fn new(storage: MutexStorageIndex, guard_storage: MutexStorageIndex) -> Self {
         Self {
-            identity: MutexLedger::fresh_identity(),
-            ledger: MutexLedger::new(),
-            unnamed: false,
-            guard_ledger: MutexLedger::new(),
-            guard_unnamed: false,
+            identity: fresh_protocol_identity(),
+            storage: Arc::new(storage),
+            guard_storage: Arc::new(guard_storage),
             guards: PersistentMap::default(),
             lifetimes: PersistentMap::default(),
             exports: Default::default(),
@@ -625,58 +781,10 @@ impl MutexInputReservations {
         ranges: impl IntoIterator<Item = super::MemoryRange>,
         guards: impl IntoIterator<Item = super::MemoryRange>,
     ) -> Option<Self> {
-        let mut result = Self::empty();
-        for range in ranges {
-            if range.is_unnamed_footprint() {
-                result.unnamed = true;
-                continue;
-            }
-            let Some(bytes) = range.constant_end().filter(|bytes| {
-                *bytes > 0 && range.constant_start() == Some(0) && range.element_width() == 1
-            }) else {
-                result.unnamed = true;
-                continue;
-            };
-            if result.ledger.get(range.base()).is_none() {
-                result.ledger = result.ledger.with_inserted(
-                    range.base().clone(),
-                    MutexEntry::Unlocked {
-                        initialization: MutexInitialization::fresh(bytes)
-                            .expect("nonempty modeled mutex storage"),
-                        invariant: None,
-                        interface: None,
-                    },
-                );
-            }
-        }
-        for range in guards {
-            if range.is_unnamed_footprint() {
-                result.guard_unnamed = true;
-                continue;
-            }
-            let Some(bytes) = range.constant_end().filter(|bytes| {
-                *bytes > 0 && range.constant_start() == Some(0) && range.element_width() == 1
-            }) else {
-                result.guard_unnamed = true;
-                continue;
-            };
-            if result.guard_ledger.get(range.base()).is_none() {
-                result.guard_ledger = result.guard_ledger.with_inserted(
-                    range.base().clone(),
-                    MutexEntry::Unlocked {
-                        initialization: MutexInitialization::fresh(bytes)
-                            .expect("nonempty modeled mutex storage"),
-                        invariant: None,
-                        interface: None,
-                    },
-                );
-            }
-        }
-        (result.unnamed
-            || result.ledger.has_any_mutex()
-            || result.guard_unnamed
-            || result.guard_ledger.has_any_mutex())
-        .then_some(result)
+        let storage = MutexStorageIndex::from_ranges(ranges);
+        let guard_storage = MutexStorageIndex::from_ranges(guards);
+        (!storage.is_empty() || !guard_storage.is_empty())
+            .then(|| Self::new(storage, guard_storage))
     }
 }
 
@@ -784,7 +892,7 @@ fn bind_assumed_inputs(
         if reservations.contains_key(&mutex) {
             return Err(BorrowRefusal::InvalidEvidence);
         }
-        inputs.identity = MutexLedger::fresh_identity();
+        inputs.identity = fresh_protocol_identity();
         reservations.insert(mutex, bound.clone());
         state.resources = state
             .resources
@@ -997,22 +1105,15 @@ pub(super) fn storage_is_automatic(
     resolved.base.is_local_block() && state.memory().access_in_bounds(&resolved, bytes)
 }
 
-/// A storage release must not leave a live initialization behind. Abstract
-/// guard contracts lack checked lifecycle inputs for deciding this dependency;
-/// refuse retirement there until the lifetime-borrow model can discharge it.
+/// Retirement must respect both pre-existing input dependencies and any
+/// concrete initializations created by this body.
 pub(super) fn storage_retirement_refusal(
     state: &ExecutionState,
     allocation: &super::MemoryRange,
     assumptions: &PureFactContext,
 ) -> Option<super::RuntimeError> {
     if let Some(inputs) = &state.mutex_input_reservations {
-        if inputs.unnamed {
-            return Some(super::RuntimeError::UnsupportedMutexStorageRetirement);
-        }
-        if let Some(error) = inputs
-            .ledger
-            .storage_retirement_refusal(allocation, assumptions)
-        {
+        if let Some(error) = inputs.storage.retirement_refusal(allocation, assumptions) {
             return Some(error);
         }
     } else if state.preserves_mutex_protocols && state.mutex_ledger.is_none() {
@@ -1021,7 +1122,9 @@ pub(super) fn storage_retirement_refusal(
     state
         .mutex_ledger
         .as_ref()?
-        .storage_retirement_refusal(allocation, assumptions)
+        .storage
+        .reserved
+        .retirement_refusal(allocation, assumptions)
 }
 
 /// A concrete automatic object is fresh relative to input object provenance.
@@ -1065,6 +1168,7 @@ pub(super) fn automatic_storage_refusal(
     let ledger = state.mutex_ledger.as_ref()?;
     let direct = ledger
         .storage
+        .reserved
         .by_block
         .get(block)
         .and_then(|entries| entries.iter().next())
@@ -2153,7 +2257,7 @@ pub(super) fn follow_joined_uses(
             held.receipts = held
                 .receipts
                 .with_inserted(mutex.clone(), Arc::new(receipt));
-            held.identity = MutexLedger::fresh_identity();
+            held.identity = fresh_protocol_identity();
         }
         if let Some(ledger) = &mut state.mutex_ledger
             && let Some(mut entry) = ledger.get(mutex).cloned()
@@ -2172,21 +2276,14 @@ pub(super) fn follow_joined_uses(
 }
 
 impl MutexLedger {
-    fn fresh_identity() -> u64 {
-        static NEXT: AtomicU64 = AtomicU64::new(1);
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    }
-
     fn new() -> Self {
         Self {
             storage: Arc::new(MutexLedgerStorage {
-                identity: Self::fresh_identity(),
+                identity: fresh_protocol_identity(),
                 entries: PersistentMap::default(),
                 direct_loop_carriers: PersistentMap::default(),
                 direct_loop_selection: Arc::new(Vec::new()),
-                by_block: PersistentMap::default(),
-                reserved: MutexStorageIndex::default(),
-                by_provenance: PersistentMap::default(),
+                reserved: Arc::default(),
                 ambiguous_automatic_storage: PersistentMap::default(),
                 consumed_storage: PersistentMap::default(),
                 locked_count: 0,
@@ -2401,78 +2498,6 @@ impl MutexLedger {
         Ok(ranges)
     }
 
-    /// Visit the queried block and provenance buckets that can alias it.
-    /// A different symbolic spelling is not proof of disjoint storage.
-    /// Separation facts discharge ambiguous footprints; fresh unrelated
-    /// allocations and concrete objects are excluded by the index.
-    fn storage_retirement_refusal(
-        &self,
-        allocation: &super::MemoryRange,
-        assumptions: &PureFactContext,
-    ) -> Option<super::RuntimeError> {
-        let block = &allocation.base().base;
-        let direct = self
-            .storage
-            .by_block
-            .get(block)
-            .into_iter()
-            .flat_map(|entries| entries.iter());
-        let possible_aliases = ProvenanceKind::of(block)
-            .cross_block_candidates()
-            .iter()
-            .filter_map(|provenance| self.storage.by_provenance.get(provenance))
-            .flat_map(|entries| entries.iter())
-            .filter(|(mutex, _)| &mutex.base != block);
-        let allocation_resource = Resource::Memory(allocation.clone());
-        for (mutex, bytes) in direct.chain(possible_aliases) {
-            crate::instrumentation::record_deterministic_work(1);
-            let storage = Resource::Memory(storage_range(mutex, *bytes));
-            // Heap byte lengths are unsigned. Do not compare them using
-            // signed 32-bit element arithmetic: a large allocation or a
-            // footprint crossing INT32_MAX could otherwise appear disjoint.
-            let disjoint = (|| {
-                if allocation.element_width() != 1 || allocation.constant_start() != Some(0) {
-                    return None;
-                }
-                let size = i64::from(allocation.constant_end()?);
-                let delta = mutex.exact_element_delta_from_base(allocation.base(), 1, None)?;
-                if !delta.is_constant() {
-                    return None;
-                }
-                let end = delta.constant.checked_add(i64::from(*bytes))?;
-                Some(end <= 0 || delta.constant >= size)
-            })();
-            let stated_separation =
-                assumptions.proves_exact(&super::Proposition::ResourceSeparate {
-                    left: Box::new(allocation_resource.clone()),
-                    right: Box::new(storage.clone()),
-                }) || (allocation.element_width() == 1
-                    && allocation.constant_start() == Some(0)
-                    && allocation.constant_end().is_some_and(|size| {
-                        assumptions.proves_stated_byte_separation(
-                            allocation.base(),
-                            size,
-                            mutex,
-                            *bytes,
-                        )
-                    }));
-            if disjoint != Some(true) && !stated_separation {
-                return Some(if disjoint == Some(false) {
-                    super::RuntimeError::MutexStorageInUse {
-                        mutex: mutex.clone(),
-                        allocation: allocation.base().clone(),
-                    }
-                } else {
-                    super::RuntimeError::MutexStorageSeparationRequired {
-                        allocation: Box::new(allocation.clone()),
-                        storage: Box::new(storage_range(mutex, *bytes)),
-                    }
-                });
-            }
-        }
-        None
-    }
-
     pub(super) fn live_resource(&self, mutex: &Address) -> Option<ResourceFact> {
         let (MutexEntry::Unlocked { initialization, .. }
         | MutexEntry::Locked { initialization, .. }
@@ -2504,66 +2529,32 @@ impl MutexLedger {
     }
 
     fn with_inserted(&self, mutex: Address, entry: MutexEntry) -> Self {
+        let previous = self.get(&mutex);
         let was_locked = matches!(
-            self.get(&mutex),
+            previous,
             Some(MutexEntry::Locked { .. } | MutexEntry::ConditionalLoop { .. })
         );
         let now_locked = matches!(
             entry,
             MutexEntry::Locked { .. } | MutexEntry::ConditionalLoop { .. }
         );
-        let had_return_obligation = self
-            .get(&mutex)
-            .is_some_and(MutexEntry::has_return_obligation);
+        let had_return_obligation = previous.is_some_and(MutexEntry::has_return_obligation);
         let has_return_obligation = entry.has_return_obligation();
+        let mut reserved = self.storage.reserved.clone();
+        let mut ambiguous_automatic_storage = self.storage.ambiguous_automatic_storage.clone();
+        if previous.is_none() {
+            Arc::make_mut(&mut reserved).insert(&mutex, entry.initialization().1);
+            if may_alias_automatic_storage(&mutex.base) {
+                ambiguous_automatic_storage.insert(mutex.clone(), ());
+            }
+        }
         Self {
             storage: Arc::new(MutexLedgerStorage {
-                identity: Self::fresh_identity(),
+                identity: fresh_protocol_identity(),
                 direct_loop_carriers: self.storage.direct_loop_carriers.clone(),
                 direct_loop_selection: self.storage.direct_loop_selection.clone(),
-                reserved: if self.get(&mutex).is_none() {
-                    self.storage
-                        .reserved
-                        .changed(&mutex, entry.initialization().1, true)
-                } else {
-                    self.storage.reserved.clone()
-                },
-                by_provenance: if self.get(&mutex).is_none() {
-                    let provenance = ProvenanceKind::of(&mutex.base);
-                    let entries = self
-                        .storage
-                        .by_provenance
-                        .get(&provenance)
-                        .cloned()
-                        .unwrap_or_default()
-                        .with_inserted(mutex.clone(), entry.initialization().1);
-                    self.storage
-                        .by_provenance
-                        .with_inserted(provenance, entries)
-                } else {
-                    self.storage.by_provenance.clone()
-                },
-                by_block: if self.get(&mutex).is_none() {
-                    let entries = self
-                        .storage
-                        .by_block
-                        .get(&mutex.base)
-                        .cloned()
-                        .unwrap_or_default()
-                        .with_inserted(mutex.clone(), entry.initialization().1);
-                    self.storage
-                        .by_block
-                        .with_inserted(mutex.base.clone(), entries)
-                } else {
-                    self.storage.by_block.clone()
-                },
-                ambiguous_automatic_storage: if may_alias_automatic_storage(&mutex.base) {
-                    self.storage
-                        .ambiguous_automatic_storage
-                        .with_inserted(mutex.clone(), ())
-                } else {
-                    self.storage.ambiguous_automatic_storage.clone()
-                },
+                reserved,
+                ambiguous_automatic_storage,
                 consumed_storage: self.storage.consumed_storage.clone(),
                 entries: self.storage.entries.with_inserted(mutex.clone(), entry),
                 locked_count: self.storage.locked_count + usize::from(now_locked)
@@ -2587,15 +2578,8 @@ impl MutexLedger {
             .is_some_and(MutexEntry::has_return_obligation);
         Self {
             storage: Arc::new(MutexLedgerStorage {
-                identity: Self::fresh_identity(),
-                reserved: self.storage.reserved.changed(
-                    mutex,
-                    self.get(mutex)
-                        .expect("initialized mutex")
-                        .initialization()
-                        .1,
-                    false,
-                ),
+                identity: fresh_protocol_identity(),
+                reserved: self.storage.reserved.without(mutex),
                 entries: self.storage.entries.without_key(mutex),
                 direct_loop_carriers: self.storage.direct_loop_carriers.without_key(mutex),
                 direct_loop_selection: self.storage.direct_loop_selection.clone(),
@@ -2605,37 +2589,6 @@ impl MutexLedger {
                     self.storage.ambiguous_automatic_storage.clone()
                 },
                 consumed_storage: self.storage.consumed_storage.without_key(mutex),
-                by_provenance: {
-                    let provenance = ProvenanceKind::of(&mutex.base);
-                    let entries = self
-                        .storage
-                        .by_provenance
-                        .get(&provenance)
-                        .expect("initialized mutex provenance")
-                        .without_key(mutex);
-                    if entries.is_empty() {
-                        self.storage.by_provenance.without_key(&provenance)
-                    } else {
-                        self.storage
-                            .by_provenance
-                            .with_inserted(provenance, entries)
-                    }
-                },
-                by_block: {
-                    let entries = self
-                        .storage
-                        .by_block
-                        .get(&mutex.base)
-                        .expect("initialized mutex storage")
-                        .without_key(mutex);
-                    if entries.is_empty() {
-                        self.storage.by_block.without_key(&mutex.base)
-                    } else {
-                        self.storage
-                            .by_block
-                            .with_inserted(mutex.base.clone(), entries)
-                    }
-                },
                 locked_count: self.storage.locked_count - usize::from(was_locked),
                 return_obligation_count: self.storage.return_obligation_count
                     - usize::from(had_return_obligation),
@@ -2649,13 +2602,11 @@ impl MutexLedger {
         let storage = &self.storage;
         Self {
             storage: Arc::new(MutexLedgerStorage {
-                identity: Self::fresh_identity(),
+                identity: fresh_protocol_identity(),
                 entries: storage.entries.clone(),
                 direct_loop_carriers: storage.direct_loop_carriers.clone(),
                 direct_loop_selection: storage.direct_loop_selection.clone(),
-                by_block: storage.by_block.clone(),
                 reserved: storage.reserved.clone(),
-                by_provenance: storage.by_provenance.clone(),
                 ambiguous_automatic_storage: storage.ambiguous_automatic_storage.clone(),
                 consumed_storage: storage.consumed_storage.with_inserted(mutex.clone(), ()),
                 locked_count: storage.locked_count,
@@ -4092,6 +4043,10 @@ mod tests {
                 .is_none()
         );
         assert!(storage_write_refusal(&state, &storage_range(&local, 4), &assumptions).is_none());
+        assert!(matches!(
+            storage_retirement_refusal(&state, &storage_range(&mutex(91_203), 40), &assumptions),
+            Some(RuntimeError::UnsupportedMutexStorageRetirement)
+        ));
     }
 
     #[test]

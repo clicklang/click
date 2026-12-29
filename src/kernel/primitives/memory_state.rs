@@ -2575,6 +2575,20 @@ impl LocalEnvironment {
         ))
     }
 
+    /// The address of the whole array `name` names, as `&name` has it.
+    pub fn array_object_address(&self, name: impl Into<BindingName>) -> Option<ProgramValue> {
+        let name = self.resolve_binding(&name.into());
+        match self.bindings.get(&name)? {
+            LocalBinding::ArrayObject {
+                program_type, slot, ..
+            } => Some(ProgramValue::typed_pointer(
+                slot.clone(),
+                program_type.ptr(),
+            )),
+            _ => None,
+        }
+    }
+
     /// Each local array as a pointer to its first element, with the element
     /// type. Decay adds one pointer even when an element is itself a pointer.
     pub fn array_object_values(
@@ -2692,6 +2706,14 @@ impl LocalEnvironment {
         self.slots
             .get(pointer)
             .filter(|name| !self.hides_static_object(pointer, name))
+    }
+
+    /// The name of the global or static object at `pointer` that a local of
+    /// the same source name hides here.
+    pub fn hidden_static_object(&self, pointer: &Address) -> Option<&BindingName> {
+        self.slots
+            .get(pointer)
+            .filter(|name| self.hides_static_object(pointer, name))
     }
 
     /// Whether the static object at `slot`, bound as `name`, is hidden by a
@@ -5584,6 +5606,8 @@ pub(in crate::kernel) struct LoopNewBlocks {
     pub(in crate::kernel) unnamed: bool,
     /// Leave one in memory, and not only in a local.
     pub(in crate::kernel) stored: bool,
+    /// Leave parts of one in these cells.
+    pub(in crate::kernel) parts: Vec<MemoryRange>,
     /// Leave one in these locals' values at the head.
     pub(in crate::kernel) assigned: Vec<Address>,
 }
@@ -7988,6 +8012,7 @@ impl SymbolicMemory {
                     variable,
                     mutable_ranges: mutable_ranges.map(|ranges| ranges.to_vec()),
                     kept_by_function,
+                    new_block_parts: new_blocks.parts,
                 },
             );
         }

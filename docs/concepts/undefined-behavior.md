@@ -217,6 +217,11 @@ A call that takes the blocks at `x` and `y` and says that the one it gives back
 is `y` has not given back the one at `x`
 (`mdtests/a_block_is_not_usable_after_a_call_stores_the_other_one_it_took.md`,
 `mdtests/a_block_stays_usable_while_a_call_may_have_stored_it.md`).
+A block that a returned list or other resource defined by a `match` or an `if`
+could own at its own parameter is not counted as freed, as when a push says
+`ensures result == n` and gives back `list_at(result)`
+(`mdtests/a_node_stays_usable_while_a_returned_list_may_hold_it.md`,
+`mdtests/a_node_is_not_usable_after_a_call_returns_a_list_that_owns_no_block.md`).
 If the contract does not say whether `result` is `x`, pointers into the block at
 `x` are not refused, which is a known unsound gap. Write `ensures result == x`
 or `ensures result != x` where one of them holds.
@@ -249,6 +254,13 @@ own it
 `mdtests/a_pointer_to_a_list_stays_usable_while_a_list_may_hold_it.md`). An
 allocation the caller held beside the resource cannot own it
 (`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_returns_only_its_header.md`).
+Neither can an allocation that the contract says is another one, by
+`ensures result != p` or by naming a block the call took beside the resource,
+whether it is given back on its own or in a resource that has one case and holds
+no other resource
+(`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_returns_another_block.md`,
+`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_returns_the_node_it_took.md`,
+`mdtests/a_pointer_to_a_list_stays_usable_while_a_returned_node_may_be_its_first.md`).
 A resource handed over with `moves_in` is not freed
 (`mdtests/a_pointer_to_a_list_stays_usable_after_it_is_moved_into_an_abstract_owner.md`).
 Any other list given back could, and the block is not looked at again if that
@@ -269,10 +281,22 @@ This does not yet cover:
 
 - a cell read after a store into the same array, such as `a[i]` after `a[0] = r`;
 - an owned cell read after a loop that neither declares its resources nor states
-  the cell's value. `invariant b->p == p` keeps the value, and the use is refused.
+  the cell's value. `invariant b->p == p` keeps the value, and the use is refused;
+- a cell a call may write, when its contract does not state the cell's new
+  value, such as `b->p` after a call that takes `*(b->p)`, its allocation and
+  `owns b->p`. With `views b->p`, or `ensures b->p == old(b->p)`, the use is
+  refused;
+- a pointer that `memcpy` copied into or out of memory the function was given,
+  such as `s[0]` after `memcpy(&s[0], &p, sizeof(p))`. After `s[0] = p`, or a
+  copy between the function's own locals, the use is refused;
+- a pointer whose block a call may have freed through an abstract resource, such
+  as `p` after `fin(p)` under `consumes own(p)`, where `own` is abstract. Click
+  cannot see that `own` holds the block. If the contract also takes
+  `allocation(p, n)`, or `own` is defined with the allocation in its body, the
+  use is refused.
 
-There the read is a new value that nothing ties to the freed block. Using it is
-not refused, which is a known unsound gap.
+Such a use is not refused, which is a known unsound gap. A cell read there is a
+new value that nothing ties to the freed block.
 
 The exception is `==` or `!=` with an allocation the function made or a call
 returned to it. An older pointer that equals it may have been kept from a freed

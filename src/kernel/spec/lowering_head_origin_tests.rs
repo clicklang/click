@@ -85,6 +85,53 @@ fn inequality_lowering_records_its_negation() {
 }
 
 #[test]
+fn comparing_an_algebraic_equality_to_a_bool_records_its_actual_head() {
+    let algebraic = |index| SpecAlgebraicExpression {
+        algebraic_type: AlgebraicType::parameter("T".into()),
+        node: SpecAlgebraicExpressionNode::Variable(Variable(index)),
+    };
+    let boolean = |value| SpecExpression::value(ProgramValue::bool_constant(value));
+    let equality = SpecExpression::If {
+        condition: Box::new(SpecProposition::AlgebraicComparison {
+            left: algebraic(1),
+            equal: true,
+            right: algebraic(2),
+        }),
+        then_branch: Box::new(boolean(true)),
+        else_branch: Box::new(boolean(false)),
+    };
+    for truth in [false, true] {
+        for (left, right) in [
+            (equality.clone(), boolean(truth)),
+            (boolean(truth), equality.clone()),
+        ] {
+            for operator in [ComparisonOperator::Equal, ComparisonOperator::NotEqual] {
+                let source = SpecProposition::Comparison {
+                    left: left.clone(),
+                    operator,
+                    right: right.clone(),
+                };
+                let (goal, _, _, recorded) =
+                    crate::kernel::program_lower_spec_proposition_at_state_with_head_origins(
+                        &ExecutionState::new(),
+                        &source,
+                        None,
+                        &PureFactContext::new(),
+                    )
+                    .unwrap();
+                let negative = truth != (operator == ComparisonOperator::Equal);
+                assert_eq!(matches!(goal, Proposition::Not(_)), negative);
+                if negative {
+                    assert_eq!(recorded, [LoweringIntroduction::ComparisonNegation]);
+                } else {
+                    assert!(recorded.is_empty());
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn a_written_universal_over_a_written_implication_records_both() {
     let recorded = introductions(&universal(SpecProposition::Implies(
         Box::new(positive(bound(Variable(41)))),

@@ -2878,19 +2878,27 @@ impl CheckedResourceObservation {
                 .is_ordinary_abstract_family(name),
             _ => true,
         };
+        let mut count_facts = Vec::new();
         if counted {
             let crate::kernel::Resource::Composite { name, .. } = observed.resource() else {
                 return Err("count observation requires an owned declared member");
             };
-            function
+            let definition = function
                 .proof_composite_resource_definition(name)
                 .ok_or("the observed definition is not registered on the function")?;
             let bound = crate::kernel::api::checked_owned_resource_count_lower_bound(
                 before_state,
                 observed,
                 before_facts.assumptions(),
-            )
-            .ok_or("count observation lacks member ownership or count authority")?;
+            );
+            // A member held at least once shows its own body. Only the total
+            // needs the authority.
+            let shows_body = !definition.contains().is_empty()
+                && observed.is_own()
+                && observed.has_proven_positive_quantity(before_facts.assumptions());
+            if bound.is_none() && !shows_body {
+                return Err("count observation lacks member ownership or count authority");
+            }
             let nonnegative = crate::kernel::api::owned_quantity_nonnegative_claim(observed)
                 .ok_or("count observation requires owned member quantity")?;
             crate::kernel::api::prove_owned_resource_quantity_nonnegative(
@@ -2900,16 +2908,20 @@ impl CheckedResourceObservation {
                 before_facts.assumptions(),
             )
             .ok_or("count observation has no checked bound derivation")?;
-            return Ok(PreparedResourceObservation {
-                event: Self {
-                    before_state: before_state.clone(),
-                    after_state: before_state.clone(),
-                    definition: None,
-                },
-                before_facts: before_facts.clone(),
-                allowed: vec![bound, nonnegative],
-                body: None,
-            });
+            count_facts.extend(bound);
+            count_facts.push(nonnegative);
+            if !shows_body {
+                return Ok(PreparedResourceObservation {
+                    event: Self {
+                        before_state: before_state.clone(),
+                        after_state: before_state.clone(),
+                        definition: None,
+                    },
+                    before_facts: before_facts.clone(),
+                    allowed: count_facts,
+                    body: None,
+                });
+            }
         }
         let load_equality_capture =
             crate::kernel::CheckedLoadEqualityCapture::start_with_call_events(call_events);
@@ -3109,6 +3121,7 @@ impl CheckedResourceObservation {
             ResourceContext::new_with_equalities(assumptions).unchecked_with_facts(children);
         let mut allowed = child_context.observable_facts_assuming_valid(assumptions);
         allowed.push(Proposition::ResourceComposition(child_context.clone()));
+        allowed.extend(count_facts);
         let witnesses = crate::kernel::functions::PrivateResourceWitnesses::new(
             anonymous_witnesses,
             [observed.resource()],

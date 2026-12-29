@@ -1717,7 +1717,16 @@ impl<'a> MachineOperandView<'a> {
     #[track_caller]
     pub fn observe(self, ty: MachineIntegerType) -> Option<IntegerTerm> {
         if let Some(literal) = self.written_literal() {
-            return Some(IntegerTerm::constant(literal.constant_at(ty)?.to_integer()));
+            // A 64-bit word read at the other sign is its value there, as
+            // lowering the conversion folds it. Narrow and 128-bit formats
+            // admit no other carrier.
+            let (source, _) = literal.written_bits();
+            let constant = if source.bits() == 64 && ty.bits() == 64 {
+                literal.constant_at(source)?.convert_modulo(ty)
+            } else {
+                literal.constant_at(ty)?
+            };
+            return Some(IntegerTerm::constant(constant.to_integer()));
         }
         if let Self::Shared(term) = self
             && matches!(
@@ -2094,9 +2103,13 @@ mod tests {
                         .then_some(bits);
                     assert_eq!(literal.constant_at(destination).map(|v| v.bits()), expected);
                     assert_eq!(view.accepts_cast_operand(destination), expected.is_some());
+                    // A 64-bit observation also reads the other sign's word.
+                    let observed = expected.or_else(|| {
+                        (destination.bits() == 64 && source.bits() == 64).then_some(bits)
+                    });
                     assert_eq!(
                         view.observe(destination),
-                        expected.map(|bits| IntegerTerm::constant(
+                        observed.map(|bits| IntegerTerm::constant(
                             MachineIntegerConstant::from_term_bits(destination, bits).to_integer(),
                         )),
                     );
