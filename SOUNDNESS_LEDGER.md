@@ -4711,3 +4711,4 @@ generated in resource bodies. Speed not measured.
 - 11:44 (real, 12-29): 500 design agreed by 14 + 29 (one record: held by / ended if C / may have ended; 300-400 lines in two parts, after 489 and #7710): NEXT USER list. 489 x #7710 conflict in apply_verified_heap_allocation_delta: keep both setups; gate for the second.
 - 12:05 (real, 12-29): **490 = 52a4ea0932 passed all but the all-mdtests fact-stability audit** (running; fill in the text pr-replaced-block-cases); +74/-16, 0 lost: STANDING APPROVAL, after 421.
 - 12:06 (real, 12-29): 26 confirms 421's loop loss (master 5976a08b98 verifies); 495: 0 changes on 26's 7,238 programs (they don't contain the shape). 669b8d8543 next.
+- 12:07 (real, 12-29): 669b8d8543 does NOT bring 421's replace loops back (21: 10 correct refused, 6 of them verified on master; 12 wrong refused). 26 builds the repair on top of 430.
