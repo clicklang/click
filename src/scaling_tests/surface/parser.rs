@@ -728,7 +728,7 @@ fn contested_step_work(names: usize, scopes: usize, script: &str) -> usize {
     let mut parser = Parser::new(script).unwrap();
     parser.reference_binding_function = Some("f".into());
     parser.locals_by_function =
-        BTreeMap::from([("f".to_owned(), FunctionLocals::for_function(&function))]).into();
+        BTreeMap::from([("f".to_owned(), FunctionLocals::for_function(&function))]);
     let tokens = parser.tokens.len();
     let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
         while parser.peek().is_some() {
