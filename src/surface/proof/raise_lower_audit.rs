@@ -6493,6 +6493,26 @@ struct node* list_prepend(int32 value, struct node* tail) {
     }
 
     #[test]
+    fn a_resource_described_before_an_unfold_at_its_point_round_trips() {
+        // `unfold(vec(v))` records which bytes the body holds written, at the
+        // point where `vec(v)` was folded. Revealing `apart(v)` there describes
+        // `vec(v)` from the point alone, and must name the state beneath the
+        // view the `unfold` left.
+        let records = round_trip_records(
+            "a_predicate_does_not_carry_a_separation_past_a_changed_length.md",
+            include_str!(
+                "../../../mdtests/a_predicate_does_not_carry_a_separation_past_a_changed_length.md"
+            ),
+        );
+        assert!(
+            records.iter().any(|row| row[4] == "reveal"
+                && row[7].contains("separate(at(statement(6).entry, vec(v))")),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
     fn what_a_returned_unwritten_resource_contains_round_trips() {
         // The call marks the bytes its resource may hold unwritten. What the
         // resource contains is described at the point the call reaches.
