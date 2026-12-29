@@ -4598,3 +4598,4 @@ generated in resource bodies. Speed not measured.
 - 05:43 (real, 12-29): #8187 docs open. **46/95+427 ROUND DONE = a46e26b70e** (on 175ea2e9f8): 0 false, 0 lost, design/ 0 lost, +0.87%: lanes 20, 21 recheck; 7 (440), 3 (all-in). 464 = 2bcbc4f7c7 opening (standing). 330: 646 of 828 wrong accepted on master -> 0; 71 of 1,132 correct lost.
 - 05:45 (real, 12-29): OPENED with auto-merge: #8187 docs 417+480; #8188 468; #8189 nightly test; #8190 464; #8191 458; #8192 451; #8193 436. Waiting on typed push messages: 7, 27, 29; 21 cJSON.
 - 05:48 (real, 12-29): lane 3: #8172 clean (0 wrong of 5,500+2,040; +15; 0 lost), #8173 only 478.
+- 05:54 (real, 12-29): design/ sweep on 458+436+451+468+nightly test over master 4ab9574c9b: 0 lost (28 fail as before); Clippy ok. Queue: 8187, 8192, 8191.
