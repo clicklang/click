@@ -222,7 +222,7 @@ impl RetiredBlock {
 /// byte range `base[0..bytes]`. Coverage is the ordinary proof-aware
 /// `memory_range_covers`, so the owner may spell the range in another element
 /// width or with provably equal endpoints.
-fn lent_owned_memory_covers_allocation(
+pub(super) fn lent_owned_memory_covers_allocation(
     lent: &ResourceContext,
     base: &Address,
     bytes: &AllocationSize,

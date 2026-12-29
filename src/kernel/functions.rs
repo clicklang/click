@@ -13501,7 +13501,9 @@ fn apply_verified_heap_allocation_delta(
             );
         }
         // These writes are apart from the caller's views, and were compared with
-        // the views this call lends. They reach the whole block.
+        // the views this call lends. They reach the whole block, and the call
+        // is known to own all of it: a write it makes only if it owns the bytes
+        // does not say that it owns them.
         let apart_from_views = writes_apart_from_views.get(&base).into_iter().flatten().any(|write| {
             crate::instrumentation::record_deterministic_work(1);
             !write.has_holes()
@@ -13510,7 +13512,12 @@ fn apply_verified_heap_allocation_delta(
                     &base,
                     bytes.byte_operand(),
                 )
-        });
+        }) && heap_retirement::lent_owned_memory_covers_allocation(
+            &input,
+            &base,
+            bytes,
+            &allocation_assumptions,
+        );
         let (base, pointer) = match names.split_first() {
             None => (base, pointer.clone()),
             Some((name, others)) => {
@@ -15422,13 +15429,18 @@ fn prepare_contract_resource_transfer_unexplained(
         };
     // The caller hands over instances it holds, and may know the pointers they
     // hide from opening or folding them. A function's own entry is matched with
-    // its clauses where it is made.
+    // its clauses where it is made. An instance that hides nothing is known by
+    // its arguments alone.
     if purpose != ResourceTransitionPurpose::FunctionBoundary {
         let held = caller_state.resources();
-        required_resources = required_resources.supplied_by(held);
+        let definitions = interface.composite_resource_definitions();
+        let hides = |resource: &Resource| resource_hides_pointer(resource, definitions);
+        required_resources = required_resources.supplied_where(held, hides);
         let mut taken = TakenInstances::default();
         for checked in &mut checked_required_resources {
-            checked.fact = held.supplied_clause(checked.fact.clone(), &mut taken);
+            if hides(checked.fact.resource()) {
+                checked.fact = held.supplied_clause(checked.fact.clone(), &mut taken);
+            }
         }
     }
     for checked in &checked_required_resources {

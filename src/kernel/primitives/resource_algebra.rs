@@ -3520,10 +3520,22 @@ impl ResourceContext {
     /// This context, lowered from clauses that `held` supplies, with each
     /// composite made the instance that supplies it. Equal clauses are
     /// supplied by different instances.
-    pub fn supplied_by(mut self, held: &Self) -> Self {
+    pub fn supplied_by(self, held: &Self) -> Self {
+        self.supplied_where(held, |_| true)
+    }
+
+    /// [`Self::supplied_by`], for the composites `named` selects.
+    pub(in crate::kernel) fn supplied_where(
+        mut self,
+        held: &Self,
+        named: impl Fn(&Resource) -> bool,
+    ) -> Self {
         let mut taken = TakenInstances::default();
         for entry in self.composite_entries() {
             crate::instrumentation::record_deterministic_work(1);
+            if !named(self.fact(entry).resource()) {
+                continue;
+            }
             let clause = self.fact(entry).clone().without_held_instance();
             if let Some(supplier) = held.supplier_of(&clause, &mut taken) {
                 if self.fact(entry).instance_mark().identity == Some(supplier) {
