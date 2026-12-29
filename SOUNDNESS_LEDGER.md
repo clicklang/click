@@ -572,6 +572,7 @@ local libc++ copy, which is not included.
 | 466 | 7 | C++: `owns *this; requires &o == this; ensures this->value == v` doesn't verify for a generic class; it does for an ordinary one | not looked | refuses, old | open |
 | 467 | 7 | `click expand` fails on 32 correct generic C++ programs (22 before 460 too): writes `&(&o)->a`, which doesn't parse; `rewrite(p, (this as (int32 *)))` isn't an exact fact | raising | tooling, old | open; lane 7 sizes cause 1 |
 | 468 | 20 | HOLE, OLDER THAN #8178 (also on f77ae569a6 with a precondition that names no field): `at(function.exit, s.b)`, in a contract or proof step, reads another member when a local of another struct type hides the global `s`. #8178 only exposed it by fixing `requires` | the layout comes from the local although the name means the global at that point | yes: the function's own contract; no false caller found | lane 20: layout follows the object the name means at the point; standing approval if small |
+| 469 | 29 | "internal error: Click could not raise the generated statement safety obligation" when a call's argument may overflow, reads memory, and the call returns a new block | the goal's "subobject bounds" part has no source form | diagnostic, old; still refuses | lane 29 fixes locally; USER before merging |
 
 ## Large findings
 
@@ -4542,3 +4543,4 @@ generated in resource bodies. Speed not measured.
 - 03:14 (real, 12-29): 436 on C++: 8 programs, no wrong one possible, same loss (g[j] = h[j]) and way round. 430 commit local, tests compiling.
 - 03:21 (real, 12-29): OPENED the string fix (1aa531303d + master 6534df660e; branch string-lengths-per-path); approved 00:50. Lane 1: 330 gate runs, then 6b plant.
 - 03:21 (real, 12-29): #8182 = string fix, testing. **451 READY = 7a61db2963** (via f11ff9ac92; pr-lower-base): +19 correct, -2, 0 of 4,030 false; not soundness: USER. 430+437: 252 correct loop/call programs, 250 verify, the 2 refused before too (421's area).
+- 03:24 (real, 12-29): C AGAINST COMPILERS on master 6534df660e (lane 29): 2,140 false claims + 417 bounds programs all refused; 6 of 1,602 undefined accepted, all row 417. No wrong value.
