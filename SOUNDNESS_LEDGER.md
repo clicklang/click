@@ -643,6 +643,7 @@ local libc++ copy, which is not included.
 | 537 | Rust `extern fn` taking a Box/Vec by value without a clause: the caller keeps it (documented: extern keeps written clauses, trusted); since #8210 the same text consumes in a verified fn | lane 29 | DESIGN question for the user: same default for extern, or refuse silence |
 | 538 | importing an interface that takes Box<u64> can fail with 'conflicting declarations of resource' (refusal; older when both wrote the clause, now also by #8210's default) | lane 29 | → USER list, size unknown |
 | 539 | plain folded box, saved `b->p`, a call that takes only an unrelated abstract resource, free, then the saved pointer still usable (Click forgets the kept box's cells across the call); UB, very ordinary shape, on master | lane 23 | lane 17 sizes a fix, ahead of 533 |
+| 540 | SEVERE wrong value in a contract, on master and all older versions: a struct assignment inside a loop is taken to leave the target's padding VALUE unchanged (C may copy the source's padding; gcc does) | lane 21 | lane 21 fixes first, own small commit on ceef78829a; no C return value reached so far |
 
 ## Large findings
 
@@ -4955,3 +4956,5 @@ generated in resource bodies. Speed not measured.
 - 23:40 (real, 12-29): **7: 440 READY fbb42db43c** (+207/-47 all; audits clean) → USER. 460+467 first audits + imports + design clean; mdtest audits ~2 h. #8213 in the queue.
 - 23:41 (real, 12-29): **29: 528 READY 41729d98ef** (gate + audits ok) → USER (asked with 440). 7: 440 is 171 changed src lines. 29 next: design sweeps, 538, 537 size, attack #8210's cleanup/loans.
 - 23:45 (real, 12-29): **#8213 MERGED; master = ceef78829a** (49 of our PRs).
+
+- 23:52 (real, 12-29): 21: 540 found; 7d12b68dc7 refuses all 32 wrong padding programs of its second set, 1 correct lost (pointer to one of two locals, then `*t = u` in a loop); C++ no byte view found.
