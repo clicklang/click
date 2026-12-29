@@ -1749,6 +1749,7 @@ fn blocks_given_up_at_exit(
             assumptions,
         ),
         exit.resources().facts_added_since(entered),
+        &[],
         entered,
         definitions,
         exit,

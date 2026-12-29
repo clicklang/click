@@ -4689,6 +4689,13 @@ impl PureFactContext {
         self.equality_graph.address_class(address)
     }
 
+    /// The class of the number `pointer` has as an address. Pointers that only a
+    /// comparison in the program found equal share it.
+    pub(in crate::kernel) fn numeric_address_class(&self, pointer: &Address) -> u64 {
+        crate::instrumentation::record_deterministic_work(1);
+        self.equality_graph.numeric_address_class(pointer)
+    }
+
     /// Files the padded objects `state` holds under their names in this
     /// context, as a lookup of one does. What a lookup files in a clone is lost
     /// with it, so a context kept from step to step asks for it itself.

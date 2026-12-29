@@ -206,6 +206,7 @@ fn preserved_fold_can_continue_an_allocation_loaded_from_another_block() {
         &PureFactContext::new(),
         &state,
         &state,
+        &[],
     )
     .expect("the kept descriptor still supplies the input allocation");
     assert!(result.retired_allocations.is_empty());
@@ -268,6 +269,7 @@ fn contract_retirement_invalidates_creation_history_even_with_replacement() {
             &PureFactContext::new(),
             &state,
             &state,
+            &[],
         )
         .expect("checked allocation retirement");
         assert_eq!(retired.len(), 1);
@@ -342,6 +344,7 @@ fn contract_allocation_retirement_respects_initialized_mutex_storage() {
                 &PureFactContext::new(),
                 &state,
                 &state,
+                &[],
             );
             if symbolic {
                 assert!(matches!(
