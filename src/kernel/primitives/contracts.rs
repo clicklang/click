@@ -3804,6 +3804,12 @@ impl MemoryRange {
         self
     }
 
+    /// Whether `other` is this range under another carrier: the same base,
+    /// bounds and holes, written from a pointer of another origin.
+    pub(in crate::kernel) fn differs_only_in_carrier(&self, other: &Self) -> bool {
+        self != other && self.clone().with_carrier_of(other) == *other
+    }
+
     pub(in crate::kernel) fn access_provenance(&self) -> (&Address, Option<&Address>) {
         (&self.provenance, self.carrier.opaque_owner())
     }
@@ -4912,6 +4918,13 @@ impl ExecutionValue {
         };
         if let Some(value) = self.signed_range_constant() {
             return Some(KernelTerm::machine_word(T::UInt64, u128::from(value as u64)).into());
+        }
+        // A `uint32` constant bound is its `uint64` value too, as the written
+        // conversion of a literal is.
+        if source == T::UInt32
+            && let Some(bits) = operand.written_input_view().written_word32()
+        {
+            return Some(KernelTerm::machine_word(T::UInt64, u128::from(bits)).into());
         }
         let input = match self.shared() {
             Some(root) => root.clone(),

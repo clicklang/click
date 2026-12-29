@@ -11152,6 +11152,9 @@ pub enum MemoryDerivation {
         /// Flat ownership withheld from the body by its checked resource
         /// partition, even where an iterated footprint over-approximates writes.
         kept_by_function: Option<CallKeptRanges>,
+        /// The cells where the body may have left parts of a pointer to a new
+        /// block. What it may have left elsewhere marks the memory.
+        new_block_parts: Vec<MemoryRange>,
     },
     /// `base` after an automatic-storage object's lifetime ended. The block
     /// is named so the memory-DAG can preserve unrelated loads while stopping

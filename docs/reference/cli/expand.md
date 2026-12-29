@@ -136,7 +136,7 @@ function, theorem, or user-defined tactic that owns the claim.
 | An `ensures`, `owns`, or `produces` keyword | That clause. An `owns` clause's claim is its return obligation: the function gives back what it was lent. A clause that names an aggregate resource is one claim however many members it covers. |
 | An `exceptional` keyword | That `exceptional ensures` clause. |
 | The `by` of a grouped proof (`{ ... } by { ... }`) | The grouped proof, which proves every clause without its own `by` and any inherited guarantees; also a tactic's proof. |
-| The closing brace of a contract | The implicit proof of its inherited guarantees, when it has no grouped proof. |
+| The closing brace of a contract | An implicit [grouped proof](../language/index.md#grouped-proofs) for inherited guarantees, several claims without proofs, or a resource inferred from a Rust signature. |
 | An `initialize` or `maintain` keyword in a `loop` tactic | That loop phase's proof. |
 | A `loop` tactic's keyword | The first of its `initialize` and `maintain` phases the tactic leaves to automation. |
 | A function's name | The body-safety obligation of a contract that states no claim. |

@@ -5978,34 +5978,42 @@ void check(struct node* node) {
 
     #[test]
     #[cfg(not(feature = "fast-gate"))]
-    #[ignore = "nightly: force frame search on a refused pointer comparison"]
+    #[ignore = "nightly: audit a packed pointer proof and its refused comparison"]
     fn a_pointer_read_of_an_integer_cell_keeps_its_type_and_rewritten_domain() {
-        // Ask for the opposite comparison to force the frame search to
-        // spell its goals, including the one rewritten through child.
         let fixture =
-            include_str!("../../../mdtests/a_packed_pointer_cast_keeps_its_complete_word_point.md")
-                .replace(
-                    "have load<uint64 *>(node) ==",
-                    "have load<uint64 *>(node) !=",
-                );
-        let records = round_trip_records("packed.md", &fixture);
-        let goals: Vec<_> = records
-            .iter()
-            .filter(|row| row[7].starts_with("load<uint64*>(node) != "))
-            .collect();
+            include_str!("../../../mdtests/a_packed_pointer_cast_keeps_its_complete_word_point.md");
+        let records = round_trip_records("packed.md", fixture);
         assert!(
-            goals
+            records
                 .iter()
-                .any(|row| row[7].contains("old(load<uint64*>(node))")),
+                .any(|row| row[7] == "load<uint64*>(node) == old(load<uint64*>(node))"),
             "{records:#?}"
         );
         assert!(
-            goals
-                .iter()
-                .any(|row| row[7].contains("with_address(child,")),
+            records.iter().any(|row| {
+                row[7].starts_with("with_address(((node[0] & ")
+                    && row[7].contains("(old(node[0]) & ")
+            }),
             "{records:#?}"
         );
-        assert!(goals.iter().all(|row| row[0] == "same"), "{goals:#?}");
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+
+        // `child` equals the masked word, not the word itself. Searching the
+        // opposite comparison tries that equality, which must not give the
+        // word `child`'s provenance and keep its own address.
+        let refused = fixture.replace(
+            "have load<uint64 *>(node) ==",
+            "have load<uint64 *>(node) !=",
+        );
+        assert_ne!(fixture, refused);
+        let records = round_trip_records("packed.md", &refused);
+        assert!(!records.is_empty());
+        assert!(
+            records
+                .iter()
+                .all(|row| row[0] == "same" && !row[7].contains("with_address(child,")),
+            "{records:#?}"
+        );
     }
 
     #[test]

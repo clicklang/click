@@ -243,6 +243,14 @@ fn read_fold<'a>(
             .collect()
     };
     let evaluation = at_arguments(definition, &values, state);
+    // A fold whose condition is known to be false owns nothing.
+    if definition.condition.as_ref().is_some_and(|condition| {
+        let mut budget = ExecutionBudget::beside_live_state();
+        evaluate_guarded_contract_condition(condition, &evaluation, assumptions, &mut budget)
+            == Some(false)
+    }) {
+        return;
+    }
     let children = definition.children.iter().map(|child| (child, certain));
     let in_arms = arms.iter().flat_map(|arm| &arm.children);
     for (child, certain) in children.chain(in_arms.map(|child| (child, false))) {
@@ -364,14 +372,15 @@ pub(in crate::kernel) fn blocks_left_unowned<'a>(
         .into_iter()
         .filter(|block| {
             allocations.iter().all(|(pointer, size, was_taken)| {
-                // The two lookups come first: the general question reads what
-                // is held beside the block.
+                // The two lookups come first: the other questions read what is
+                // known or held beside the block.
                 allocations_stated_apart(&block.0, pointer, assumptions)
                     || *was_taken.get_or_init(|| {
                         taken
                             .get_or_init(|| AllocationsByAddress::new(unfiled.take(), assumptions))
                             .contain(pointer.address(), size, assumptions)
                     })
+                    || allocations_known_apart(&block.0, pointer, assumptions)
                     || {
                         crate::instrumentation::record_deterministic_work(1);
                         let (block, bytes) = block;
