@@ -186,6 +186,43 @@ fn coverage_follows_a_pointer_equality_to_a_bounds_name_beside_its_address() {
     }
 }
 
+/// Reads look a cell up by the name that represents its pointer's class. More
+/// coverage facts about one side of an equality do not choose that name.
+#[test]
+fn coverage_facts_do_not_change_the_name_a_pointer_class_is_represented_by() {
+    let p = pointer(930_310);
+    let q = pointer(930_311);
+    let representative = |ranges: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut facts = PureFactContext::new();
+        for start in 0..ranges {
+            facts = facts.assume_proposition(
+                p.opaque_coverage_fact(&MemoryRange::from_pointer_value(
+                    &p,
+                    &int32_literal(start),
+                    &int32_literal(start + 1),
+                    4,
+                ))
+                .unwrap(),
+            );
+        }
+        for bytes in [0, 4, 8] {
+            facts
+                .equality_graph
+                .register_address(&q.address().offset_by_bytes(bytes));
+        }
+        let facts = facts.assume_proposition(Proposition::condition_is(
+            StoredConditionTerm::written_pointer_equal(&p, &q),
+            true,
+        ));
+        let class = facts.equality_graph.canonical_pointer(p.address());
+        class.unwrap().representative
+    };
+    let expected = representative(1);
+    assert_eq!(expected, q.address().base);
+    assert_eq!(representative(16), expected);
+}
+
 /// A symbolic index is found from the pointer it is formed from, or from the
 /// position without the index.
 #[test]

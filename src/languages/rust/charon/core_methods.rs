@@ -247,7 +247,9 @@ impl Adapter<'_> {
         let receiver = self.ty(receiver.ty())?;
         let valid_arguments = match (method, call.args.as_slice()) {
             ("unwrap", [_]) => true,
-            ("unwrap_or", [_, default]) => self.ty(default.ty())? == payload,
+            // An unused fallback is dropped inside this library call.
+            // It must satisfy the ordinary abstract drop restriction.
+            ("unwrap_or", [_, default]) => self.type_argument(default.ty())? == payload,
             ("expect", [_, message]) => matches!(message.ty().kind(),
                 a::TyKind::Ref(_, text, a::RefKind::Shared) if matches!(text.kind(), a::TyKind::Adt(r) if r.builtin == Some(a::BuiltinAdt::Str))),
             _ => false,
