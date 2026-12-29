@@ -4712,6 +4712,13 @@ impl PureFactContext {
         }
     }
 
+    /// The class of addresses that recorded equalities join to `pointer`.
+    pub(in crate::kernel) fn address_class(&self, pointer: &Address) -> u64 {
+        crate::instrumentation::record_deterministic_work(1);
+        let address = self.equality_graph.register_address(pointer);
+        self.equality_graph.address_class(address)
+    }
+
     /// Files the padded objects `state` holds under their names in this
     /// context, as a lookup of one does. What a lookup files in a clone is lost
     /// with it, so a context kept from step to step asks for it itself.

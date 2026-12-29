@@ -1748,6 +1748,12 @@ fn blocks_given_up_at_exit(
     let at_exit = assumptions_with_path_context(assumptions, facts, obligations);
     super::functions::blocks_left_unowned(
         given_up,
+        super::functions::allocations_given_up(
+            entered.facts_added_since(exit.resources()),
+            definitions,
+            &head.entry,
+            assumptions,
+        ),
         exit.resources().facts_added_since(entered),
         entered,
         definitions,
