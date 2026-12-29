@@ -248,6 +248,15 @@ the read and the block. A store counts as leaving the cell alone when the functi
 holds the cell apart from the bytes written
 (`mdtests/a_freed_pointer_in_a_viewed_field_is_refused_after_a_store.md`).
 
+A loop that may write the cell may also leave it alone, or not run. After such a loop,
+and at the start of each pass, a pointer read from the cell counts as freed if the one
+the cell held before the loop was freed there
+(`mdtests/a_cell_freed_before_a_loop_is_not_read_as_if_a_pass_replaced_it.md`). An
+invariant that says what the cell holds once a pass has run, such as
+`i < n or a[0] == p`, lets it be read where the loop is known to have run
+(`mdtests/a_cell_freed_before_a_loop_is_read_once_a_pass_replaced_it.md`). A cell whose
+block a pass frees is not covered, a known unsound gap.
+
 A list or other resource defined by a `match` or an `if` has no definite block,
 since it may be empty. When a call takes one, the blocks it could own at the
 resource's own parameter, or at a pointer in one of its cells, count as freed

@@ -1322,7 +1322,7 @@ fn a_read_is_followed_before_a_free_without_reading_the_other_frees_or_cells() {
         let (before, work) = crate::instrumentation::measure_deterministic_work(|| {
             state.read_before_kept(&read, &mut None, &facts)
         });
-        assert!(before.is_some_and(|before| before != read));
+        assert!(before.is_some_and(|(before, _)| before != read));
         samples.push(work + store_work);
     }
     assert!(

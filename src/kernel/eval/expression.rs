@@ -1241,15 +1241,31 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
     if state.memory().is_in_reallocating_block(&address) {
         return Some(UndefinedBehavior::ReallocatedPointerUse);
     }
-    freed_allocation_at(state, &address, assumptions).map(|_| UndefinedBehavior::FreedPointerUse)
+    freed_allocation_reached(state, &address, assumptions).map(|(_, across_a_loop)| {
+        match across_a_loop {
+            true => UndefinedBehavior::PossiblyFreedPointerUse,
+            false => UndefinedBehavior::FreedPointerUse,
+        }
+    })
 }
 
-/// The freed allocation that `address` is known to point into, if any.
+/// The freed allocation that `address` is known to point into, if any, or that
+/// it points into if the passes of a loop left alone the cell it was read from.
 pub(in crate::kernel) fn freed_allocation_at(
     state: &ExecutionState,
     address: &Address,
     assumptions: &PureFactContext,
 ) -> Option<Address> {
+    freed_allocation_reached(state, address, assumptions).map(|(freed, _)| freed)
+}
+
+/// [`freed_allocation_at`], and whether a loop's head is between the read and
+/// the free.
+fn freed_allocation_reached(
+    state: &ExecutionState,
+    address: &Address,
+    assumptions: &PureFactContext,
+) -> Option<(Address, bool)> {
     // A live object, or its end, can have the address of the freed block's
     // end, or a new block that of its start. A null pointer is on a path where
     // the two are not equal.
@@ -1261,20 +1277,34 @@ pub(in crate::kernel) fn freed_allocation_at(
     // held before them.
     let mut place = Some(address.clone());
     let mut member = None;
+    // Past a loop's head, only what was freed before the loop counts: a pass may
+    // have changed the cell before it freed another block.
+    let mut at_entry: Option<crate::kernel::primitives::SharedMemory> = None;
     for _ in 0..=KEPT_STEPS {
         let earlier = place?;
-        let memory = state.memory();
+        let memory = at_entry
+            .as_ref()
+            .map_or(state.memory(), |entry| entry.memory());
         let freed = memory
             .deallocated_heap_allocation_holding(&earlier, assumptions)
+            // A pass may have put another pointer in the cell.
+            .filter(|_| {
+                at_entry.is_none()
+                    || !known_apart(address, crate::kernel::primitives::FreedPlace::default())
+            })
             .or_else(|| {
                 memory.deallocated_heap_allocation_equal_to(&earlier, assumptions, |freed| {
                     known_apart(address, freed) || known_apart(&earlier, freed)
                 })
             });
-        if freed.is_some() {
-            return freed;
+        if let Some(freed) = freed {
+            return Some((freed, at_entry.is_some()));
         }
-        place = state.read_before_kept(&earlier, &mut member, assumptions);
+        let (before, entered) = state.read_before_kept(&earlier, &mut member, assumptions)?;
+        if let Some(entered) = entered {
+            at_entry = Some(entered.seen_memory());
+        }
+        place = Some(before);
     }
     None
 }

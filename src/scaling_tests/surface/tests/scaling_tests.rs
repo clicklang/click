@@ -15374,6 +15374,59 @@ fn retiring_blocks_through_instances_costs_a_fixed_amount_more_than_without_a_fi
     }
 }
 
+/// The work a comparison of `a[0]` adds after `loops` loops that may write it,
+/// in a function that freed another block first and owns `kept` other cells.
+fn work_of_a_read_after_loops_past_a_free(loops: usize, kept: usize) -> usize {
+    let work = |read: bool| {
+        let c = format!(
+            "void free(void *);\nint f(int **a, int *q, int c{}) {{ int i; int u = 0; free(q); {} {} return u; }}\n",
+            pointers(kept, "", |i| format!(", int **p{i}")),
+            pointers(loops, " ", |_| {
+                "i = 0; while (i < 2) { if (c) { a[0] = 0; } i = i + 1; }".to_owned()
+            }),
+            if read { "u = a[0] == 0;" } else { "" },
+        );
+        let click = format!(
+            r#"verifying "probe.c";
+int32 f(int32** a, int32* q, int32 c{}) {{
+    owns a[0..1];
+    {}
+    consumes allocation(q, 4);
+    consumes q[0..1];
+    ensures 0 == 0;
+}} by {{
+    {}
+    step_until(function.exit);
+    close();
+}}
+"#,
+            pointers(kept, "", |i| format!(", int32** p{i}")),
+            pointers(kept, " ", |i| format!("owns p{i}[0..1];")),
+            pointers(loops, "\n    ", |i| format!(
+                "step_until(loop({i}).entry); loop {{ decreases 2 - i; invariant 0 <= i and i <= 2; }}"
+            )),
+        );
+        verified_work_of(&c, &click, |name| name == "step_until")
+    };
+    work(true) - work(false)
+}
+
+/// A read is followed back across a fixed number of loops, by lookups.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: a debug verify per size"]
+fn a_read_after_loops_past_a_free_costs_the_same() {
+    let loops = [4, 8, 16].map(|size| work_of_a_read_after_loops_past_a_free(size, 0));
+    let kept = [4, 8, 16].map(|size| work_of_a_read_after_loops_past_a_free(1, size));
+    println!("loops {loops:?} kept {kept:?}");
+    for [first, _, third] in [loops, kept] {
+        assert!(
+            first > 0 && third <= first + first / 4,
+            "a read costs more the more came before it: loops {loops:?} kept {kept:?}"
+        );
+    }
+}
+
 /// A fold after a loop reads each cell of a quotient as a plain argument reads
 /// it, whatever else is held.
 #[test]

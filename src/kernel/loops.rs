@@ -6285,6 +6285,7 @@ pub(super) fn prepare_loop_top_state(
         },
         &moved.assigned,
     )?;
+    top_state.note_loop_entered(entry_state);
     let mut overwritten = BTreeMap::new();
     for name in pointers_overwritten_before_read(
         entry_state,

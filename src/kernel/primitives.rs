@@ -8379,6 +8379,9 @@ pub enum UndefinedBehavior {
     /// operation through `crate::kernel::locate_undefined_behavior`; the
     /// kernel's name for the allocation is not something the reader wrote.
     FreedPointerUse,
+    /// An operation on a pointer read from a cell that held one into a freed
+    /// allocation before a loop. If no pass has run, the cell still does.
+    PossiblyFreedPointerUse,
     /// An allocation this function made or was handed by a call, compared with
     /// a pointer to no object shown live. Were they equal, the pointer would be
     /// one kept from a block since freed.
@@ -8457,6 +8460,11 @@ impl UndefinedBehavior {
                 .to_string(),
             Self::FreedPointerUse => "use of a pointer into a freed allocation: its value is \
                  indeterminate after the free"
+                .to_string(),
+            Self::PossiblyFreedPointerUse => "use of a pointer that may be into a freed \
+                 allocation: the cell it is read from held such a pointer before a loop, which may \
+                 have left it there; state what the cell holds as a loop invariant, such as \
+                 `i < n or a[0] == p`"
                 .to_string(),
             Self::PossiblyStaleConversion => "conversion to an integer of a pointer to a block \
                  that is not shown to be still live: its value is indeterminate once the block is \
@@ -12323,6 +12331,26 @@ pub struct StateAt {
     pub(super) point: program_point::PathLink,
 }
 
+/// What the step to one point left as it was.
+#[derive(Clone, Debug)]
+pub(super) struct KeptSince {
+    pub(super) before: ProgramPoint,
+    /// The resources held across the step.
+    pub(super) kept: ResourceContext,
+    pub(super) step: KeepingStep,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) enum KeepingStep {
+    /// A `free` or a call: no cell kept was changed.
+    Call,
+    /// A store of so many bytes at an address.
+    Store(Address, u32),
+    /// A loop: its head may still hold what the cells held before it, and does
+    /// if no pass has run.
+    Loop,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct ExecutionState {
     pub(super) aggregate_destination: Option<Arc<AggregateDestination>>,
@@ -12359,11 +12387,9 @@ pub struct ExecutionState {
     pub(super) held_since: Option<Arc<HeldSince>>,
     /// For each point a `free`, or a later call or store, made on this path:
     /// the point before it, the resources held across it, and the bytes a
-    /// store wrote. It selects nothing but a refusal.
-    pub(super) kept_since: PersistentMap<
-        program_point::ProgramPointId,
-        Arc<(ProgramPoint, ResourceContext, Option<(Address, u32)>)>,
-    >,
+    /// store wrote. A loop's head has the point before the loop, whose cells it
+    /// may still hold. It selects nothing but a refusal.
+    pub(super) kept_since: PersistentMap<program_point::ProgramPointId, Arc<KeptSince>>,
     /// Blocks standing for a pointer some loop pass may have left freed: the
     /// head's or the exit's unknown value of a local. Using one is refused.
     pub(super) maybe_freed: PersistentMap<AddressBase, super::loops::FreedMark>,
