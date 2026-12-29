@@ -4547,3 +4547,4 @@ generated in resource bodies. Speed not measured.
 - 03:30 (real, 12-29): 425 follow-ups = d41824d187 on 6534df660e: gate, Clippy ok; sets and audit left. 463 = fee5f27a5d, gate next (USER). 464 drafted (+17/-6): own PR on master, standing approval if no loss.
 - 03:34 (real, 12-29): #8179 checked by lane 7 on master 6534df660e: fp 0 of 1,740 false, 1,072 of 1,072 correct; le +44 correct, 0 lost. 421 must reach ~367 of 375 on le after merging. **462 READY = d9a22e097c** (local lane 7, importer crash, 12 lines): USER. 467 cause 1 ~10 lines, building.
 - 03:34 (real, 12-29): **421 candidate 9bc86f110f** on 6534df660e (lane 26): unreadable resources read once more with the fold's facts, correct ones back; gate, Clippy, sets, audit running; lanes 7 (le), 12 (big sets). 4fa8044beb superseded.
+- 03:35 (real, 12-29): 430+437 (d891ccda60): gate FAILS one scaling test (retiring_blocks_through_instances..., 475 vs 301); lane 12 measures and fixes; don't loosen the test.
