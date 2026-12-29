@@ -30,7 +30,7 @@ Two refusals of correct programs are fixed with it: freeing a node beside a list
 
 - Loops that replace a block, and loops that forget a memory cell holds a freed pointer.
 - Definitions with witnesses, or with a condition the facts don't decide, stay folded.
-- A cell whose link to the freed block is stated only by a `fact` inside a folded resource: `fact q->next == t`, with `t` freed. Master has this gap when the resource is given away before the free, or when the call takes the block through a resource with a field. This change refuses the second kind once the kept resource is unfolded or the contract states `q->next`. It also accepts one kind master refuses: a plain `free`, or a call taking the block through a resource without a field, beside the folded resource. Master refused the correct twins of those as well. I found only undefined behavior this way, no wrong value.
+- A cell whose link to the freed block is stated only by a `fact` inside a folded resource: `fact q->next == t`, with `t` freed. Master has this gap when the resource is given away before the free, or when the call takes the block through a resource with a field. This change refuses the second kind once the kept resource, and any resource inside it that owns the cell, is unfolded after the last call before the free. It also accepts one kind master refuses: a plain `free`, or a call taking the block through a resource without a field, beside the folded resource. Master refused the correct twins of those as well. I found only undefined behavior this way, no wrong value.
 - A contract that doesn't say whether the block came back, or that may replace a block inside a resource the caller keeps.
 - A block held in a resource whose body is a `match`, when the call gives back a different one.
 - A cell the caller keeps inside a named child of a resource, when a call that frees its block is given only the rest of it. A verified body can't free a block it doesn't own whole, so this needs an `extern` contract that understates what it takes.
@@ -43,6 +43,7 @@ All of these use a resource with a field. Of the random correct programs master 
 |---|---|
 | A call both views a cell and consumes a block: `views o[0]; consumes h: blk(x);` (76 of the 87) | Just before the call, `let { m: mm } = unfold(h); let h = fold(blk(q), { m: mm });`, or state the separation in the caller's contract. Works for 60 of the 76 |
 | A cell's block is replaced, then a call frees one block and gives another back, then the cell is used (11 of the 87) | None in general; unfolding and folding worked for 2 of the 11 |
+| A loop stores a new block on each pass through a call whose contract says `ensures o->p == q`. Refused with "loop state join changes heap allocation lifetime" | Say it through the resource's field: `ensures b.t == q`, where the body has `fact o->p == t` |
 | The caller only has `views *q`, or a C++ reference, and reads it after a call frees `p` | `requires separate(memory(*p), memory(*q))`; `p != q` is not enough. `owns *q` is unaffected |
 | The caller keeps a resource that views something inside `if o != 0 { ... }` | State the condition, such as `requires &r != 0` |
 | The caller keeps a second resource with a field whose body only `views` memory | `requires separate(memory(p[0..4]), memory(q[0..1]))` for the freed block and the viewed memory |
@@ -55,7 +56,7 @@ All of these use a resource with a field. Of the random correct programs master 
 | A block given partly under an equal pointer's name, beside kept memory | Give it under one name |
 | Bounds stated only in another resource's body | State them in the freed resource's body or on the path |
 
-In all, a way round works for 62 of the 87. The other 25 are refused on master too when the resource has no field.
+In all, a way round works for 62 of the 87. The other 25 are refused on master too when the resource has no field. The loop row is not among the 87: it was found afterwards, in 6 correct programs written by hand. My versions of that loop are refused on master without a field too.
 
 ## Cost
 
@@ -63,7 +64,7 @@ A call that takes a block through a resource with a field now opens that resourc
 
 ## Tested
 
-On `cb9f3ec0e8`, which contains master `5976a08b98`:
+On `cb9f3ec0e8`, which contains master `5976a08b98`. The one commit after it, `a1df1bc66d`, changes only a sentence in `docs/concepts/undefined-behavior.md`; `scripts/check.sh --docs-only` passes on it.
 
 - `scripts/check.sh` passed: 11,490 tests, then the 5 in its second part, which cover the mdtests and examples. It went over its ten-minute budget on a machine with four cores and one build job.
 - `cargo clippy --all-targets -- -D warnings` is clean.

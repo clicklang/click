@@ -4706,3 +4706,4 @@ generated in resource bodies. Speed not measured.
 - 11:37 (real, 12-29): 495 attacked by 20: 0 newly wrong; one kind of correct lost (returned resource that may own the old block without saying; same as 21's bag(z); master does so with ensures o->p == q).
 - 11:37 (real, 12-29): **421: NEW LOSS (page row 12)**: loop replacing the block through a setter with ensures o->p == q: 6 correct refused (master verifies), 11 of 12 wrong too; way round ensures g.q == q. Docs-only commit on cb9f3ec0e8 coming (unfold sentence): new hash. User told.
 - 11:37 (real, 12-29): **465 READY e572205940** (17 local, on 5976a08b98; text pr-local-array-place): USER asked as item 10. Can lane 17 push itself? It offers to.
+- 11:42 (real, 12-29): **421 FINAL = a1df1bc66d** (docs-only commit on cb9f3ec0e8; checked the diff); PR text updated. Loop loss repair belongs on top of 430 (10 false ones are refused only by that message).
