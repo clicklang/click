@@ -4700,3 +4700,4 @@ generated in resource bodies. Speed not measured.
 - 11:13 (real, 12-29): 505 closed. 500 design: holder defined as at the first call; 300-400 lines after 489; 14 + 29 agree a shared record.
 - 11:15 (real, 12-29): 6b's planted-cost check done (1): bound of_slice <= of_pointer + 500 catches 1 unit per 100,000 elements -> next USER list. 330: two regressions found by its gate (void* q + 1 fixed; memmove member bounds in the printer being fixed); 0/828 wrong, 70 lost, 18 gained; claim lookup to be indexed; two tests change.
 - 11:15 (real, 12-29): 443: NARROW chosen (~140 lines, asked at the use after a free; no messages, no cost when nothing freed); wide dropped (gate failure, 10x first call). Full round running (26); USER after 421.
+- 11:27 (real, 12-29): 421 + 46/95 trial merge 26632bd7db (13 local): no conflicts, suite 11,530, design/ ok, 91 mixed tests ok: either can land first. 446: repair B (14 lines) 18->11, +214, 0 false; needs corrected A + 17's gap 2.
