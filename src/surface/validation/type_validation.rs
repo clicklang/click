@@ -3256,6 +3256,7 @@ fn validate_resource_subject_expression_types(
         }
         ResourceSubject::Footprint(_)
         | ResourceSubject::ParameterObject { .. }
+        | ResourceSubject::RegionResource { .. }
         | ResourceSubject::Parameter { .. }
         | ResourceSubject::Shadowed { .. }
         | ResourceSubject::Instance { .. }
@@ -3890,7 +3891,8 @@ pub(super) fn infer_contract_expression_type(
         SyntaxTerm::Resource(_) => Err(ClickError::new("a Resource descriptor is not a C value")),
         SyntaxTerm::RegionResult(_)
         | SyntaxTerm::RegionAllocation(_)
-        | SyntaxTerm::RegionParameter { .. } => Ok(None),
+        | SyntaxTerm::RegionParameter { .. }
+        | SyntaxTerm::RegionResource { .. } => Ok(None),
         SyntaxTerm::Lambda { .. } => Err(ClickError::new(
             "a specification lambda is not a scalar value",
         )),

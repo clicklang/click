@@ -19,6 +19,9 @@
 
 mod composition;
 
+use super::contract_bindings::{Binding, Syntax, bind};
+use super::contract_types::ContractType;
+
 use super::rust_trait_objects::{Spanned, error_at, is_ident, matching};
 use super::*;
 
@@ -41,9 +44,8 @@ struct Block {
     bounds: BTreeMap<String, Option<Requirement>>,
     /// Logical bounds select checked methods, independently of ownership.
     traits: TypeBounds,
-    /// Click and C use Click's type syntax. Imported Rust and C++
-    /// instances follow their source language's spelling rules.
-    click_syntax: bool,
+    /// Slots in the signature and body, relative to the parameter list.
+    bindings: Vec<Binding>,
 }
 
 /// Copyable values in the supported source profiles need no cleanup.
@@ -206,15 +208,34 @@ fn cpp_integer(argument: &str) -> Option<&'static str> {
     })
 }
 
+fn cpp_leaf(ty: &ClickType) -> String {
+    // Logical argument names use Click types, while an instantiated
+    // template must retain the exact spelling chosen by Clang.
+    if let ClickType::Program(program) = ty {
+        match program.base_type() {
+            InterfaceType::Bool => return program.c_spelling().replacen("_Bool", "bool", 1),
+            InterfaceType::Int128 | InterfaceType::UInt128 => {}
+            base if base.is_c_arithmetic() => return program.c_spelling(),
+            _ => {}
+        }
+    }
+    crate::surface::validation::describe_click_type(ty)
+}
+
 /// Rust's importer scopes keys before expansion. Keep its evidence
 /// separate from C++ scalar spellings and the ordinary Click type parser.
 pub(super) enum Frontend<'a> {
     Click(&'a mut Parser),
     Rust(&'a BTreeSet<String>),
-    Cpp,
+    Cpp(&'a mut Parser),
 }
 
-type Uses = BTreeMap<usize, (String, Vec<String>, usize)>;
+type Uses = BTreeMap<usize, (String, Vec<ContractType>, usize)>;
+type Instances = BTreeMap<Vec<String>, Vec<ContractType>>;
+
+fn spellings(types: &[ContractType], at: &SourcePosition) -> Result<Vec<String>, ClickError> {
+    types.iter().map(|ty| ty.spelling(at)).collect()
+}
 
 fn click_builtin(name: &str) -> bool {
     is_c_type_keyword(name) || matches!(name, "Integer" | "Resource" | "Prop")
@@ -259,13 +280,50 @@ impl Parser {
         blocks: &BTreeMap<String, Block>,
         starts: &BTreeMap<usize, (&String, &Block)>,
         requirements: &mut bounds::ResourceBounds,
+        cpp_source: Option<&[Spanned]>,
     ) -> Result<Uses, ClickError> {
         let mut uses = Uses::new();
+        let cpp = cpp_source.is_some();
+        let mut template = BTreeSet::new();
+        let mut depth = 0i32;
         let mut index = 0;
         while index + 1 < self.tokens.len() {
             crate::instrumentation::record_deterministic_work(1);
             let at = index;
             index += 1;
+            // A C++ type parameter belongs to the original template's
+            // signature, clauses and proof. An emitted instance, or the
+            // next declaration, cannot inherit it. Extents are values.
+            if let Some(source) = cpp_source {
+                match &source[at].0 {
+                    Token::LBrace => depth += 1,
+                    Token::RBrace => {
+                        depth -= 1;
+                        if depth == 0 && !is_ident(source.get(index), "by") {
+                            template.clear();
+                        }
+                    }
+                    Token::Ident(name)
+                        if depth == 0
+                            && name == "template"
+                            && source[index].0 == Token::LessThan
+                            && let Some(close) = matching(source, index)
+                            && let Some(names) =
+                                super::cpp_generic_templates::template_parameters(
+                                    source, index, close,
+                                ) =>
+                    {
+                        template = names
+                            .into_iter()
+                            .filter(|p| !p.value)
+                            .map(|p| p.name)
+                            .collect();
+                        index = close + 1;
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
             if self.tokens[index] != Token::LessThan {
                 continue;
             }
@@ -313,13 +371,16 @@ impl Parser {
                 let mut pending = vec![argument];
                 while let Some(ty) = pending.pop() {
                     if let ClickType::Algebraic(app) = ty {
-                        let arity = if owner.is_some_and(|b| b.bounds.contains_key(&app.name)) {
+                        let declared = self.resource_datatype_arity(&app.name);
+                        let arity = if template.contains(&app.name)
+                            || owner.is_some_and(|b| b.bounds.contains_key(&app.name))
+                        {
                             // Nested bound checks must see the enclosing formal,
                             // even when a datatype has the same spelling.
                             app.rigid = true;
                             0
                         } else {
-                            self.resource_datatype_arity(&app.name).ok_or_else(|| {
+                            declared.ok_or_else(|| {
                                 self.error(format!(
                                     "unknown type `{}` in resource `{name}`",
                                     app.name
@@ -333,30 +394,48 @@ impl Parser {
                             )));
                         }
                         pending.extend(&mut app.arguments);
+                    } else if let ClickType::Function { parameters, result } = ty {
+                        pending.push(result.as_mut());
+                        pending.extend(parameters.iter_mut().rev());
                     }
                 }
             }
-            let types = arguments
+            let leaf = if cpp {
+                cpp_leaf
+            } else {
+                crate::surface::validation::describe_click_type
+            };
+            let args = arguments
                 .iter()
-                .map(crate::surface::validation::describe_click_type)
+                .map(|arg| ContractType::click(arg, leaf))
                 .collect::<Vec<_>>();
+            let types = spellings(&args, &self.positions[at])?;
             block.check_arguments(
                 &name,
                 &types,
                 owner,
-                |i, _| match &arguments[i] {
-                    ClickType::Program(ty)
-                        if ty.is_c_arithmetic()
-                            || matches!(ty, InterfaceType::Int128 | InterfaceType::UInt128)
-                            || ty.is_object_pointer() =>
-                    {
-                        Some(Requirement::Copy)
+                |i, name| {
+                    if cpp {
+                        cpp_concrete(name).then_some(Requirement::Copy)
+                    } else {
+                        match &arguments[i] {
+                            ClickType::Program(ty)
+                                if ty.is_c_arithmetic()
+                                    || matches!(
+                                        ty,
+                                        InterfaceType::Int128 | InterfaceType::UInt128
+                                    )
+                                    || ty.is_object_pointer() =>
+                            {
+                                Some(Requirement::Copy)
+                            }
+                            ClickType::Integer => Some(Requirement::Copy),
+                            // Pure models have no program destructor. This says
+                            // nothing about permissions associated with a model.
+                            ClickType::Algebraic(_) => Some(Requirement::TrivialDrop),
+                            _ => None,
+                        }
                     }
-                    ClickType::Integer => Some(Requirement::Copy),
-                    // Pure models have no program destructor. This says
-                    // nothing about permissions associated with a model.
-                    ClickType::Algebraic(_) => Some(Requirement::TrivialDrop),
-                    _ => None,
                 },
                 &self.positions[at],
             )?;
@@ -364,7 +443,7 @@ impl Parser {
                 Ok(arguments[i].clone())
             })?;
             index = self.position;
-            uses.insert(at, (name, types, index));
+            uses.insert(at, (name, args, index));
         }
         Ok(uses)
     }
@@ -395,7 +474,7 @@ pub(super) fn expand_generic_resources(
     let concrete: fn(&str) -> bool = match frontend {
         Frontend::Click(_) => click_builtin,
         Frontend::Rust(_) => rust_concrete,
-        Frontend::Cpp => cpp_concrete,
+        Frontend::Cpp(_) => cpp_concrete,
     };
     let rust = matches!(frontend, Frontend::Rust(_));
     let click = match &frontend {
@@ -418,7 +497,15 @@ pub(super) fn expand_generic_resources(
                 {
                     block.start = index - 1;
                 }
-                block.click_syntax = click.is_some();
+                let begin = block.close + 1;
+                let syntax = if rust {
+                    Syntax::Rust
+                } else {
+                    Syntax::Resource {
+                        callback_end: block.signature_end.map(|end| end - begin),
+                    }
+                };
+                block.bindings = bind(&source[begin..block.end], &block.names, &[], syntax);
                 blocks.insert(name.clone(), block).is_some()
             }
         {
@@ -471,7 +558,7 @@ pub(super) fn expand_generic_resources(
                         origin.filename.as_ref() == "catalog.interface.click"
                     });
                 if block.signature_end.is_some() || catalog {
-                    return (name.clone(), BTreeSet::new());
+                    return (name.clone(), Instances::new());
                 }
                 let mut own = block.names.clone();
                 if let (Some(parser), Some(occupied)) = (&click, &occupied) {
@@ -491,8 +578,16 @@ pub(super) fn expand_generic_resources(
                         free.insert(arg.clone());
                     }
                 }
-                let mut arguments = BTreeSet::from([own]);
-                arguments.extend(object_instances.get(name).into_iter().flatten().cloned());
+                let arguments = std::iter::once(own)
+                    .chain(object_instances.get(name).into_iter().flatten().cloned())
+                    .map(|keys| {
+                        let arguments = keys
+                            .iter()
+                            .map(|key| ContractType::atom(key.as_str()))
+                            .collect();
+                        (keys, arguments)
+                    })
+                    .collect::<Instances>();
                 (name.clone(), arguments)
             })
             .collect::<BTreeMap<_, _>>();
@@ -500,21 +595,44 @@ pub(super) fn expand_generic_resources(
         .iter()
         .map(|(name, block)| (block.start, (name, block)))
         .collect::<BTreeMap<_, _>>();
-    let mut typed = if let Frontend::Click(ref mut parser) = frontend {
-        Some(parser.click_resource_uses(&blocks, &starts, &mut requirements)?)
-    } else {
-        None
+    let standalone = matches!(frontend, Frontend::Click(_));
+    let mut typed = match &mut frontend {
+        Frontend::Click(parser) => {
+            parser.click_resource_uses(&blocks, &starts, &mut requirements, None)?
+        }
+        Frontend::Cpp(parser) if !blocks.is_empty() => {
+            // The source here already includes the selected template
+            // instances. Resolve their nested model arguments in the same
+            // type environment as the rest of this sidecar.
+            (parser.tokens, parser.positions) = source.iter().cloned().unzip();
+            parser.matching_parentheses =
+                validate_parenthesis_nesting(&parser.tokens, &parser.positions)?;
+            // As in a C++ declaration, long and long long select
+            // different template instances even at the same width.
+            let previous = std::mem::replace(&mut parser.exact_long_rank, true);
+            let uses =
+                parser.click_resource_uses(&blocks, &starts, &mut requirements, Some(&source));
+            parser.exact_long_rank = previous;
+            parser.position = 0;
+            uses?
+        }
+        _ => Uses::new(),
     };
     let mut uses = Uses::new();
     for index in 0..source.len() {
         crate::instrumentation::record_deterministic_work(1);
-        let application = match &mut typed {
-            Some(uses) => uses.remove(&index),
-            None => use_at(&source, index, &blocks, object_instances, rust),
+        let application = if rust
+            || (!standalone
+                && matches!(&source[index].0, Token::Ident(name) if object_instances.contains_key(name) && !blocks.contains_key(name)))
+        {
+            use_at(&source, index, &blocks, object_instances, rust)
+        } else {
+            typed.remove(&index)
         };
-        let Some((name, arguments, after)) = application else {
+        let Some((name, types, after)) = application else {
             continue;
         };
+        let arguments = spellings(&types, &source[index].1)?;
         let arity = blocks
             .get(&name)
             .map(|block| block.names.len())
@@ -533,7 +651,7 @@ pub(super) fn expand_generic_resources(
             .range(..=index)
             .next_back()
             .filter(|(_, (_, block))| index < block.end);
-        if typed.is_none()
+        if let Frontend::Rust(keys) = &frontend
             && let Some(block) = blocks.get(&name)
         {
             block.check_arguments(
@@ -541,14 +659,8 @@ pub(super) fn expand_generic_resources(
                 &arguments,
                 containing.map(|(_, (_, owner))| *owner),
                 |_, argument| {
-                    let copy = match &frontend {
-                        Frontend::Rust(keys) => {
-                            super::rust_syntax::rust_scalar_type(argument).is_some()
-                                || (containing.is_none() && keys.contains(argument))
-                        }
-                        Frontend::Cpp => cpp_concrete(argument),
-                        Frontend::Click(_) => unreachable!("already checked typed uses"),
-                    };
+                    let copy = super::rust_syntax::rust_scalar_type(argument).is_some()
+                        || (containing.is_none() && keys.contains(argument));
                     copy.then_some(Requirement::Copy)
                 },
                 &source[index].1,
@@ -560,25 +672,7 @@ pub(super) fn expand_generic_resources(
                 &mut requirements,
                 |i| {
                     let arg = &arguments[i];
-                    let ty = if rust {
-                        super::rust_syntax::rust_scalar_type(arg)
-                    } else {
-                        match arg.as_str() {
-                            "bool" | "Bool" => Some(InterfaceType::Bool),
-                            "float" => Some(InterfaceType::Float32),
-                            "double" => Some(InterfaceType::Float64),
-                            "int128" => Some(InterfaceType::Int128),
-                            "uint128" => Some(InterfaceType::UInt128),
-                            _ => crate::languages::c::integer_specifiers::parse(
-                                arg.split_whitespace(),
-                                None,
-                            )
-                            .ok()
-                            .flatten()
-                            .filter(|(_, n)| *n == arg.split_whitespace().count())
-                            .map(|(ty, _)| ty),
-                        }
-                    };
+                    let ty = super::rust_syntax::rust_scalar_type(arg);
                     ty.map(ClickType::Program).ok_or_else(|| {
                         error_at(
                             &source[index].1,
@@ -591,14 +685,14 @@ pub(super) fn expand_generic_resources(
         if containing.is_none()
             && let Some(local) = instances.get_mut(&name)
         {
-            local.insert(arguments.clone());
+            local.entry(arguments).or_insert_with(|| types.clone());
         }
-        uses.insert(index, (name, arguments, after));
+        uses.insert(index, (name, types, after));
     }
     // A body's use of a generic resource is at the instance's arguments,
     // so each instance written may need another, until none is new.
     let name_instance = |name: &str, arguments: &[String]| {
-        if typed.is_some() {
+        if standalone {
             format!("{name}<{}>", arguments.join(", "))
         } else {
             instance_name(name, arguments, object_instances.contains_key(name))
@@ -608,19 +702,20 @@ pub(super) fn expand_generic_resources(
     let mut resolved = BTreeMap::new();
     let mut pending = instances
         .iter()
-        .flat_map(|(name, lists)| lists.iter().map(move |list| (name.clone(), list.clone())))
+        .flat_map(|(name, lists)| lists.keys().map(move |list| (name.clone(), list.clone())))
         .collect::<Vec<_>>();
     while let Some((name, arguments)) = pending.pop() {
         let block = &blocks[&name];
         let mut body = BTreeMap::new();
         for (at, (used, _, after)) in uses.range(block.start..block.end) {
-            let used_arguments = templates[at]
+            let types = templates[at]
                 .iter()
-                .map(|arg| arg.apply(&arguments, rust, &source[*at].1))
-                .collect::<Result<Vec<_>, _>>()?;
+                .map(|template| template.apply(&instances[&name][&arguments]))
+                .collect::<Vec<_>>();
+            let used_arguments = spellings(&types, &source[*at].1)?;
             body.insert(*at, (name_instance(used, &used_arguments), *after));
             if let Some(local) = instances.get_mut(used)
-                && local.insert(used_arguments.clone())
+                && local.insert(used_arguments.clone(), types).is_none()
             {
                 pending.push((used.clone(), used_arguments));
             }
@@ -645,14 +740,14 @@ pub(super) fn expand_generic_resources(
                     format!("callback contract `{name}` needs a concrete application"),
                 ));
             }
-            for arguments in &instances[name] {
+            for (arguments, types) in &instances[name] {
                 // Forward under the actual binder spelling, including
                 // fresh names and reordered or repeated parameters.
                 if !block.traits.is_empty() {
                     let mut scope = TypeBounds::new();
                     for (param, arg) in block.names.iter().zip(arguments) {
                         if let Some(required) = block.traits.get(param)
-                            && (if typed.is_some() {
+                            && (if standalone {
                                 free.contains(arg)
                             } else {
                                 !concrete(arg)
@@ -675,9 +770,10 @@ pub(super) fn expand_generic_resources(
                     block,
                     name,
                     arguments,
+                    types,
                     &resolved[name][arguments],
                     &|word| {
-                        if typed.is_some() {
+                        if standalone {
                             !free.contains(word)
                         } else {
                             concrete(word)
@@ -691,7 +787,10 @@ pub(super) fn expand_generic_resources(
         }
         if let Some((name, arguments, after)) = uses.get(&index) {
             output.push((
-                Token::Ident(name_instance(name, arguments)),
+                Token::Ident(name_instance(
+                    name,
+                    &spellings(arguments, &source[index].1)?,
+                )),
                 source[index].1.clone(),
             ));
             index = *after;
@@ -820,7 +919,7 @@ fn block_at(
             names,
             bounds,
             traits,
-            click_syntax: false,
+            bindings: Vec::new(),
         },
     )))
 }
@@ -874,7 +973,7 @@ fn use_at(
     blocks: &BTreeMap<String, Block>,
     object_instances: &BTreeMap<String, BTreeSet<Vec<String>>>,
     paths: bool,
-) -> Option<(String, Vec<String>, usize)> {
+) -> Option<(String, Vec<ContractType>, usize)> {
     let (Token::Ident(name), _) = source.get(index)? else {
         return None;
     };
@@ -896,7 +995,7 @@ fn use_at(
         let mut arguments = Vec::new();
         loop {
             let ty = super::rust_type_resources::type_at(source, &mut at, &mut pending)?;
-            arguments.push(crate::languages::rust::names::contract_type_argument(&ty).into_owned());
+            arguments.push(ContractType::rust(&ty));
             if pending > 0 {
                 break;
             }
@@ -948,24 +1047,11 @@ fn use_at(
             }
         }
     }
-    Some((name.clone(), arguments, close + 1))
-}
-
-/// A value name in a resource is independent of its type binder.
-/// Substitute annotations and explicit type arguments, preserving fields,
-/// term variables and constructor patterns.
-fn click_type_position(source: &[Spanned], at: usize) -> bool {
-    match source[at - 1].0 {
-        Token::Colon | Token::Arrow => true,
-        Token::LessThan | Token::Comma => matches!(
-            source.get(at + 1).map(|s| &s.0),
-            Some(Token::Comma | Token::GreaterThan | Token::ShiftRight | Token::Star)
-        ),
-        Token::LParen if at >= 2 => {
-            is_ident(source.get(at - 2), "sizeof") || is_ident(source.get(at - 2), "alignof")
-        }
-        _ => is_ident(source.get(at - 1), "as"),
-    }
+    Some((
+        name.clone(),
+        arguments.into_iter().map(ContractType::atom).collect(),
+        close + 1,
+    ))
 }
 
 /// The generic resource `block`, `name`, written out at `arguments`: its
@@ -976,6 +1062,7 @@ fn instance(
     block: &Block,
     name: &str,
     arguments: &[String],
+    types: &[ContractType],
     uses: &BTreeMap<usize, (String, usize)>,
     concrete: &impl Fn(&str) -> bool,
     name_instance: &impl Fn(&str, &[String]) -> String,
@@ -1003,24 +1090,14 @@ fn instance(
         position.clone(),
     ));
     let mut abstract_arguments = BTreeSet::new();
-    let mut replacements = BTreeMap::new();
-    for (parameter, argument) in &substitution {
-        let (spelling, _) = tokenizer::tokenize(argument, None)
-            .map_err(|_| error_at(&position, format!("invalid type argument `{argument}`")))?;
-        // In Option<Box<T>> the only free parameter is T. Neither a
-        // constructor nor any segment of a crate path is a parameter.
-        if argument.contains(['<', '(']) {
-            for at in 0..spelling.len() {
-                if let Some(word) = composition::leaf(&spelling, at)
-                    && !concrete(word)
-                {
-                    abstract_arguments.insert(word.clone());
-                }
+    let mut replacements = Vec::with_capacity(types.len());
+    for argument in types {
+        argument.leaves(&mut |name| {
+            if !concrete(name) {
+                abstract_arguments.insert(name.to_string());
             }
-        } else if !concrete(argument) {
-            abstract_arguments.insert((*argument).clone());
-        }
-        replacements.insert(*parameter, spelling);
+        });
+        replacements.push(argument.tokens()?);
     }
     if !abstract_arguments.is_empty() {
         tokens.push((Token::LessThan, position.clone()));
@@ -1041,22 +1118,15 @@ fn instance(
             index = *after;
             continue;
         }
-        match &source[index] {
-            (Token::Ident(word), position)
-                if replacements.contains_key(word)
-                    && (!block.click_syntax
-                        || click_type_position(source, index)
-                        || (block.signature_end.is_some_and(|end| index < end)
-                            && matches!(source[index - 1].0, Token::LParen | Token::Comma))) =>
-            {
-                tokens.extend(
-                    replacements[word]
-                        .iter()
-                        .cloned()
-                        .map(|token| (token, position.clone())),
-                );
-            }
-            spanned => tokens.push(spanned.clone()),
+        if let Binding::Type(slot) = block.bindings[index - block.close - 1] {
+            tokens.extend(
+                replacements[slot]
+                    .iter()
+                    .cloned()
+                    .map(|token| (token, source[index].1.clone())),
+            );
+        } else {
+            tokens.push(source[index].clone());
         }
         index += 1;
     }
@@ -1115,7 +1185,7 @@ mod tests {
     #[test]
     fn imported_resource_bounds_use_the_source_language_and_the_enclosing_binder() {
         let keys = BTreeSet::from(["T".to_owned()]);
-        let check = |source: &str, frontend| {
+        fn check(source: &str, frontend: Frontend<'_>) -> Result<(), ClickError> {
             let (tokens, positions) = tokenizer::tokenize(source, None).unwrap();
             expand_generic_resources(
                 tokens,
@@ -1125,11 +1195,27 @@ mod tests {
                 &BTreeMap::new(),
             )
             .map(|_| ())
-        };
+        }
         for (bound, ty) in [("Copy", "T"), ("TrivialDrop", "u32"), ("TrivialDrop", "T")] {
             let source = format!("abstract resource cap<X: {bound}>(); owns cap<{ty}>();");
             check(&source, Frontend::Rust(&keys)).unwrap();
-            let error = check(&source, Frontend::Cpp).unwrap_err();
+            // A Rust scalar or a bound from another frontend introduces
+            // no C++ name. With a template parameter in scope, checking
+            // proceeds to the separate question of its bound evidence.
+            let mut parser = Parser::new(&source).unwrap();
+            parser.language = SourceLanguage::Cpp;
+            let error = check(&source, Frontend::Cpp(&mut parser)).unwrap_err();
+            assert!(
+                error.message().contains(&format!("unknown type `{ty}`")),
+                "{error}"
+            );
+            let source = format!(
+                "abstract resource cap<X: {bound}>();
+                 template<class {ty}> void Cell<{ty}>::use_it() {{ owns cap<{ty}>(); }}"
+            );
+            let mut parser = Parser::new(&source).unwrap();
+            parser.language = SourceLanguage::Cpp;
+            let error = check(&source, Frontend::Cpp(&mut parser)).unwrap_err();
             assert!(
                 error.message().contains(&format!("{ty}: {bound}")),
                 "{error}"
@@ -1162,13 +1248,14 @@ mod tests {
     fn one_cpp_integer_type_names_one_instance() {
         let source = "resource cells<T: TrivialDrop>(p: T*) {} \
                       owns cells<int>(p); owns cells<int32>(p); owns cells<int32_t>(p); \
-                      owns cells<unsigned>(p); owns cells<uint32>(p); owns cells<double>(p);";
+                      owns cells<unsigned>(p); owns cells<uint32>(p); owns cells<double>(p); \
+                      owns cells<Bool>(p); owns cells<bool>(p);";
         let (tokens, positions) = tokenizer::tokenize(source, None).unwrap();
         let (tokens, _, _, _) = expand_generic_resources(
             tokens,
             positions,
             BTreeSet::new(),
-            Frontend::Cpp,
+            Frontend::Cpp(&mut Parser::new(source).unwrap()),
             &BTreeMap::new(),
         )
         .unwrap();
@@ -1178,11 +1265,53 @@ mod tests {
             ("cells<int>", 4),
             ("cells<unsigned int>", 3),
             ("cells<double>", 2),
+            ("cells<bool>", 3),
         ] {
             let token = Token::Ident(name.into());
             let found = tokens.iter().filter(|other| **other == token).count();
             assert_eq!(found, occurrences, "{name}");
         }
+    }
+
+    #[test]
+    fn cpp_nested_arguments_preserve_scalar_rank_and_check_the_constructor() {
+        fn expand(source: &str) -> Result<Vec<Token>, ClickError> {
+            let mut parser = Parser::new(source)?;
+            parser.language = SourceLanguage::Cpp;
+            expand_generic_resources(
+                parser.tokens.clone(),
+                parser.positions.clone(),
+                BTreeSet::new(),
+                Frontend::Cpp(&mut parser),
+                &BTreeMap::new(),
+            )
+            .map(|result| result.0)
+        }
+        let source = "abstract resource ticket<A>();
+            resource cell<T>() { owns ticket<Option<T>>(); }
+            owns cell<uint64>(); owns ticket<Option<unsigned long>>();
+            owns cell<unsigned long long>();";
+        let tokens = expand(source).unwrap();
+        let occurrences = |name: &str| {
+            tokens
+                .iter()
+                .filter(|token| matches!(token, Token::Ident(word) if word == name))
+                .count()
+        };
+        assert_eq!(occurrences("ticket<Option<unsigned long>>"), 3);
+        assert_eq!(occurrences("ticket<Option<unsigned long long>>"), 2);
+        for invalid in ["Unknown<T>", "Option<T, T>", "Option<Ghost>"] {
+            assert!(expand(&source.replace("Option<T>", invalid)).is_err());
+        }
+        let method = "abstract resource ticket<A>();
+            template<class Item, size_t N> void Cell<Item, N>::read() {
+                owns ticket<Option<Item>>();
+            } by { unfold(ticket<Option<Item>>()); }";
+        expand(method).unwrap();
+        assert!(expand(&method.replace("Option<Item>", "Option<N>")).is_err());
+        let other = "void other() { owns ticket<Option<Item>>(); }";
+        let error = expand(&format!("{method} {other}")).unwrap_err();
+        assert!(error.report().contains("unknown type `Item`"), "{error}");
     }
 
     #[test]
@@ -1242,6 +1371,17 @@ mod tests {
 
     #[test]
     fn click_resource_arguments_are_checked_even_for_a_phantom_type() {
+        let file = parse(
+            "abstract resource cap<X>();
+             resource callable<T>() { owns cap<fn(T) -> Option<T>>(); }
+             contract void C() { owns callable<int32>(); }",
+        )
+        .unwrap();
+        assert!(
+            file.resource_definitions()
+                .iter()
+                .any(|d| d.name() == "cap<fn(int32) -> Option<int32>>")
+        );
         for (source, reason) in [
             ("abstract resource cap<T, T>();", "distinct"),
             ("abstract resource cap<T: Clone>();", "TrivialDrop"),
@@ -1256,6 +1396,14 @@ mod tests {
             (
                 "abstract resource cap<T>(); contract void C() { owns cap<Option<Integer, Integer>>(); }",
                 "expects 1",
+            ),
+            (
+                "abstract resource cap<T>(); contract void C() { owns cap<fn(Ghost) -> Integer>(); }",
+                "unknown type `Ghost`",
+            ),
+            (
+                "abstract resource cap<T>(); contract void C() { owns cap<Option<fn(Integer) -> Ghost>>(); }",
+                "unknown type `Ghost`",
             ),
             (
                 "resource cap<T>(p: T*) { owns *p; } contract void C(uint32* q) { owns cap<int32>(q); }",

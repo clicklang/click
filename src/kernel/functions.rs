@@ -5014,6 +5014,11 @@ fn execute_verified_function_applications_with_suspension(
                 None => site.introduction(),
             };
             post_state.record_mint(Some(site.mint_id), origins);
+            if !application.statement_free
+                && let Some(binder) = resource.instance_binder()
+            {
+                post_state.record_handed_back(site.mint_id, binder, produced);
+            }
             let references =
                 match evaluate_resource_reference_arguments(&entry_contract_state, resource) {
                     Ok(references) => references,
@@ -5081,6 +5086,11 @@ fn execute_verified_function_applications_with_suspension(
                     fresh_resource_instance_fields(before.schema(), site, &mut variables, budget)?;
                 let introduction = site.introduction();
                 post_state.record_mint(Some(site.mint_id), origins);
+                if !application.statement_free
+                    && let Some(binder) = resource.instance_binder()
+                {
+                    post_state.record_handed_back(site.mint_id, binder, before.identity);
+                }
                 let mut after = before.clone().introduced(introduction);
                 after.fields = fields;
                 after
@@ -25072,6 +25082,41 @@ fn plain_argument_reads_cell(
     Ok(read.is_ok())
 }
 
+/// A computed argument can contain an observation such as count(old(*q)).
+/// For a type with symbolic size this is a read of one complete object,
+/// just as in an ordinary specification. Use only the frame at the
+/// recorded point. A later frame may own the same bytes for another use.
+fn argument_reads_abstract_object(
+    entry: &ExecutionState,
+    frame: &ExecutionState,
+    goal: &Proposition,
+    assumptions: &PureFactContext,
+) -> bool {
+    let Proposition::MemoryReadDefined {
+        at: Some(at),
+        memory,
+        point,
+        value_type: ProgramType::Parameter(parameter),
+        ..
+    } = goal
+    else {
+        return false;
+    };
+    if !parameter.has_abstract_size() {
+        return false;
+    }
+    crate::instrumentation::record_deterministic_work(1);
+    let view = if frame.program_point_id() == Some(*at) {
+        frame
+    } else {
+        entry
+    };
+    view.program_point_id() == Some(*at)
+        && view.path_link() == point
+        && view.memory() == memory
+        && super::api::execution_state_justifies_loadability_obligation(view, goal, assumptions)
+}
+
 fn evaluate_function_declared_resource_spec(
     entry_state: &ExecutionState,
     state: &ExecutionState,
@@ -25128,6 +25173,12 @@ fn evaluate_function_declared_resource_spec(
                         || ProofObligation::evaluation_requirement_is_established(
                             assumptions,
                             obligation.proposition(),
+                        )
+                        || argument_reads_abstract_object(
+                            entry_state,
+                            argument_state,
+                            obligation.proposition(),
+                            assumptions,
                         )
                         || assumptions.reads_body_cells_from_storage()
                             && plain_argument_reads_cell(

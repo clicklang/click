@@ -1,95 +1,7 @@
 //! Resolve a body's resource applications at the enclosing instance.
 use super::*;
 
-pub(super) fn leaf(tokens: &[Token], at: usize) -> Option<&String> {
-    match &tokens[at] {
-        Token::Ident(word)
-            if !matches!(
-                tokens.get(at + 1),
-                Some(Token::ColonColon | Token::LessThan)
-            ) && (at == 0 || tokens[at - 1] != Token::ColonColon) =>
-        {
-            Some(word)
-        }
-        _ => None,
-    }
-}
-
-/// Ranges in the frontend's canonical spelling. Substitution is simultaneous,
-/// so an argument that itself mentions a formal is never substituted twice.
-pub(super) struct Argument<'a> {
-    text: &'a str,
-    slots: Vec<(std::ops::Range<usize>, usize)>,
-}
-
-impl Argument<'_> {
-    fn plain(&self) -> bool {
-        self.slots
-            .first()
-            .is_some_and(|(range, _)| *range == (0..self.text.len()))
-    }
-
-    pub(super) fn apply(
-        &self,
-        actual: &[String],
-        rust: bool,
-        position: &SourcePosition,
-    ) -> Result<String, ClickError> {
-        if self.slots.is_empty() {
-            return Ok(self.text.to_owned());
-        }
-        if self.plain() {
-            return Ok(actual[self.slots[0].1].clone());
-        }
-        // A finite chain of Pair<T, T> can still double at every step.
-        const MAX_BYTES: usize = 64 * 1024;
-        let bytes = self
-            .slots
-            .iter()
-            .fold(self.text.len(), |len, (range, slot)| {
-                (len - range.len()).saturating_add(actual[*slot].len())
-            });
-        if bytes > MAX_BYTES {
-            return Err(error_at(
-                position,
-                format!("composed resource argument exceeds {MAX_BYTES} bytes"),
-            ));
-        }
-        let mut result = String::with_capacity(bytes);
-        let mut start = 0;
-        for (range, slot) in &self.slots {
-            result.push_str(&self.text[start..range.start]);
-            result.push_str(&actual[*slot]);
-            start = range.end;
-        }
-        result.push_str(&self.text[start..]);
-        let (tokens, positions) = tokenizer::tokenize(&result, None)?;
-        crate::instrumentation::record_deterministic_work(tokens.len());
-        let mut depth = 0usize;
-        for token in &tokens {
-            match token {
-                Token::LessThan | Token::LParen => depth += 1,
-                Token::GreaterThan | Token::RParen => depth = depth.saturating_sub(1),
-                Token::ShiftRight => depth = depth.saturating_sub(2),
-                _ => {}
-            }
-            if depth > ALGEBRAIC_TYPE_NESTING_LIMIT {
-                return Err(error_at(
-                    position,
-                    "composed resource argument exceeds the type nesting limit",
-                ));
-            }
-        }
-        if rust {
-            // Rust normalizes some scalars differently inside a constructor.
-            let source = tokens.into_iter().zip(positions).collect::<Vec<_>>();
-            let ty = rust_type_resources::signature_type(&source)
-                .ok_or_else(|| error_at(position, "invalid composed Rust resource argument"))?;
-            return Ok(crate::languages::rust::names::contract_type_argument(&ty).into_owned());
-        }
-        Ok(result)
-    }
-}
+use super::contract_types::Template;
 
 /// Each edge passes a formal to a particular child parameter. A cycle
 /// generates unbounded types exactly when one of its edges adds structure.
@@ -98,7 +10,7 @@ pub(super) fn templates<'a>(
     source: &[Spanned],
     blocks: &BTreeMap<String, Block>,
     uses: &'a Uses,
-) -> Result<BTreeMap<usize, Vec<Argument<'a>>>, ClickError> {
+) -> Result<BTreeMap<usize, Vec<Template<'a>>>, ClickError> {
     let mut bases = BTreeMap::new();
     let mut edges = Vec::new();
     for (name, block) in blocks {
@@ -112,30 +24,19 @@ pub(super) fn templates<'a>(
             .names
             .iter()
             .enumerate()
-            .map(|(i, n)| (n, i))
+            .map(|(i, n)| (n.as_str(), i))
             .collect::<BTreeMap<_, _>>();
         for (&at, (target, args, _)) in uses.range(block.start..block.end) {
             let mut children = Vec::new();
-            for (j, text) in args.iter().enumerate() {
+            for (j, ty) in args.iter().enumerate() {
                 let mut slots = Vec::new();
-                if let Some(&i) = params.get(text) {
-                    slots.push((0..text.len(), i));
-                } else if text.contains(['<', '(']) {
-                    let (tokens, _, spans) = tokenizer::tokenize_with_spans(text, None)?;
-                    crate::instrumentation::record_deterministic_work(tokens.len());
-                    for (k, span) in spans.into_iter().enumerate() {
-                        if let Some(&i) = leaf(&tokens, k).and_then(|n| params.get(n)) {
-                            slots.push((span, i));
-                        }
-                    }
-                }
-                let arg = Argument { text, slots };
+                let arg = ty.bind(&params, &mut slots);
                 if let Some(base) = bases.get(target) {
-                    for (_, i) in &arg.slots {
+                    for i in slots {
                         let from = bases[name] + i;
                         let to = base + j;
                         edges[from].push(to);
-                        if !arg.plain() {
+                        if !matches!(arg, Template::Slot(_)) {
                             growing.push((from, to, at));
                         }
                     }
