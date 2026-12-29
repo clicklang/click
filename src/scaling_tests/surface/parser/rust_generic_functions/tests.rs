@@ -136,7 +136,14 @@ fn collection_cleanup_indexes_the_impl_heads_and_only_copies_the_guard() {
         let size = tokens.len();
         let mut callbacks = InterfaceCallbacks::new();
         let (expanded, work) = crate::instrumentation::measure_deterministic_work(|| {
-            expand_generic_functions(tokens, positions, &functions, &methods, &mut callbacks)
+            expand_generic_functions(
+                tokens,
+                positions,
+                &functions,
+                &methods,
+                &BTreeMap::new(),
+                &mut callbacks,
+            )
         });
         assert_eq!(callbacks.len(), n);
         for element in functions.values().next().unwrap().keys() {
@@ -166,5 +173,78 @@ fn collection_cleanup_indexes_the_impl_heads_and_only_copies_the_guard() {
             work >= 16 * n && work <= 4 * (size + tokens.len()),
             "n={n}, work={work}"
         );
+    }
+}
+
+#[test]
+fn nested_element_cleanup_visits_shared_unguarded_payloads_once() {
+    use crate::languages::rust::{
+        EnumInstance, names,
+        schema::{Enum, Type, Variant},
+    };
+
+    for n in [16, 64, 256] {
+        for guarded in [false, true] {
+            // The guarded chain writes one match per layer. In the other
+            // chain both fields share the same unguarded child, which
+            // needs just one callback and no match at any depth.
+            let mut enums = BTreeMap::new();
+            let mut element = String::from("Flag");
+            for i in 0..n {
+                let child = Type::Enum { name: element };
+                element = format!("Layer{i}");
+                enums.insert(
+                    element.clone(),
+                    EnumInstance {
+                        value_type: crate::kernel::TypeParameterName::intern(&element),
+                        declaration: Enum {
+                            name: element.clone(),
+                            has_drop: false,
+                            generic: None,
+                            arguments: vec![],
+                            variants: vec![Variant {
+                                name: "Hold".into(),
+                                field_names: vec![],
+                                fields: vec![child; if guarded { 1 } else { 2 }],
+                            }],
+                        },
+                    },
+                );
+            }
+            let clause = if guarded {
+                "requires self != Flag::Pending;"
+            } else {
+                "ensures true;"
+            };
+            let input = format!(
+                "fn Vec::drop<T>(v: Vec<T>) {{ requires drop_ready<T>(get(v)); }}
+                 impl Destruct for Flag {{ fn drop_glue(self) {{ {clause} }} }}"
+            );
+            let (tokens, positions) = tokenizer::tokenize(&input, None).unwrap();
+            let mut caller = names::path_name(&["Vec", "drop"]);
+            let instances = Instances::from([(vec![element.clone()], vec!["v".into()])]);
+            let functions = BTreeMap::from([(caller.clone(), instances)]);
+            names::push_type_argument(&mut caller, &element);
+            let mut callbacks = InterfaceCallbacks::new();
+            let (expanded, work) = crate::instrumentation::measure_deterministic_work(|| {
+                expand_generic_functions(
+                    tokens,
+                    positions,
+                    &functions,
+                    &BTreeMap::new(),
+                    &enums,
+                    &mut callbacks,
+                )
+            });
+            let (tokens, _, _) = expanded.unwrap();
+            let matches = tokens
+                .iter()
+                .filter(|t| matches!(t, Token::Ident(word) if word == "match"))
+                .count();
+            assert_eq!(matches, if guarded { n } else { 0 });
+            let callee = RustDestructor::Glue("Flag".into()).contract_name();
+            assert_eq!(callbacks[&caller], BTreeSet::from([callee]));
+            assert!((n..=8 * n + 128).contains(&work), "n={n}, work={work}");
+        }
     }
 }
