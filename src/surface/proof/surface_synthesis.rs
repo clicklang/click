@@ -8585,15 +8585,18 @@ fn raise_kernel_term_dispatch(
                 }
             };
             // As in the condition raiser: an equality between `unsigned long`
-            // reads and operands that read alike at either signedness is
+            // reads or calls and operands that read alike at either signedness is
             // spelled unsigned, decided before spelling
             // ([`wide_equality_is_unsigned`]).
+            let signed_by_source = |term: &crate::kernel::KernelTerm| {
+                is_descriptor_read(term) || matches!(term.node(), Node::Call { .. })
+            };
             let unsigned_equality = wide_equality
                 && arguments
                     .iter()
-                    .all(|term| is_descriptor_read(term) || unsigned_literal_term(term))
+                    .all(|term| signed_by_source(term) || unsigned_literal_term(term))
                 && wide_equality_is_unsigned(arguments.each_ref().map(|term| {
-                    if is_descriptor_read(term) {
+                    if signed_by_source(term) {
                         wide_operand_sign(V::Shared(term), parameter_binding, state)
                     } else {
                         WideOperandSign::Either
@@ -8601,7 +8604,7 @@ fn raise_kernel_term_dispatch(
                 }));
             if unsigned_equality {
                 let [left, right] = arguments.each_ref().map(|term| {
-                    if is_descriptor_read(term) {
+                    if signed_by_source(term) {
                         synthesize_unsigned_wide_operand(
                             V::Shared(term),
                             parameter_binding,
