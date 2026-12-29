@@ -2099,6 +2099,23 @@ int32 views(int32 *a, int32 i, int32 j, int32 n) {
 After `get(a + i)` returns, the caller holds `owns a[0..n]` again and can call
 `put(a + j)`. A piece still under a borrow stays apart until that borrow ends.
 
+A subrange a call consumes and produces again rejoins as well, with or without
+its values, and also when the call was given it through an equal pointer. It
+comes back written the way the caller held it: a call given `a[1..5]` as
+`a + 1` gives back `a[1..5]`.
+
+<!-- verified-example: mdtests/memory_a_call_gives_back_rejoins_its_array.md -->
+```click
+void at_variable(uint8 *a, int32 i, int32 n) {
+    requires 0 <= i and i < n;
+    consumes a[0..n];
+}
+```
+
+Two subranges one contract produces side by side stay two where they meet at a
+symbolic index: after `produces p[0..n]; produces p[n..8];` the caller holds
+both, not `p[0..8]`.
+
 One call can borrow several elements of an array at positions in no known
 order. Each must be inside the array the caller held before the call, and no
 two may overlap. Click takes the overlap question from the facts and does not
