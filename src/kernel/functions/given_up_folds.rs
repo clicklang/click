@@ -429,6 +429,65 @@ fn at_arguments(
     evaluation
 }
 
+/// Binds each witness of `definition` that is not bound yet and that a fact
+/// `cell == witness` gives a value. Whether there was one.
+fn bind_stated_witnesses(
+    definition: &CompositeResourceDefinition,
+    evaluation: &mut ExecutionState,
+    assumptions: &PureFactContext,
+) -> bool {
+    let mut any = false;
+    for witness in definition.witnesses() {
+        if evaluation.locals.get(witness.binding_name()).is_some() {
+            continue;
+        }
+        let is_witness = |side: &SpecExpression| {
+            matches!(side, SpecExpression::ProgramExpression(ProgramExpression::Variable(name))
+                if name == witness.binding_name())
+        };
+        let stated = definition.facts().iter().find_map(|fact| {
+            crate::instrumentation::record_deterministic_work(1);
+            let SpecProposition::Comparison {
+                left,
+                operator: ComparisonOperator::Equal,
+                right,
+            } = fact
+            else {
+                return None;
+            };
+            let other = match (is_witness(left), is_witness(right)) {
+                (true, false) => right,
+                (false, true) => left,
+                _ => return None,
+            };
+            let mut budget = ExecutionBudget::beside_live_state();
+            let paths = crate::kernel::spec::evaluate_resource_child_argument_paths(
+                evaluation,
+                other,
+                assumptions,
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+                &mut budget,
+            )
+            .ok()?;
+            let mut values = paths.into_iter().filter_map(|path| match path.outcome {
+                ExpressionOutcome::Value(value) => Some(value.native().into_owned()),
+                _ => None,
+            });
+            values.next().filter(|_| values.next().is_none())
+        });
+        if let Some(value) = stated {
+            evaluation.locals.set_typed(
+                witness.binding_name().clone(),
+                value,
+                witness.program_type(),
+            );
+            any = true;
+        }
+    }
+    any
+}
+
 /// Allocations filed by the class of their address, so that asking whether a
 /// block is one of them does not read them all.
 pub(in crate::kernel) struct AllocationsByAddress(BTreeMap<u64, Vec<(Pointer, AllocationSize)>>);
@@ -635,17 +694,29 @@ fn read_fold<'a>(
     if inside.is_some() {
         // The cells the clauses below may read a pointer from.
         let in_arms = arms.iter().flat_map(|arm| &arm.contains);
-        for clause in definition.contains.iter().chain(in_arms) {
-            crate::instrumentation::record_deterministic_work(1);
-            if matches!(clause.term(), ResourceTerm::Memory(_))
-                && let Ok(Ok(cells)) = evaluate_function_resource_spec(
+        let mut clauses: Vec<_> = definition.contains.iter().chain(in_arms).collect();
+        loop {
+            clauses.retain(|clause| {
+                crate::instrumentation::record_deterministic_work(1);
+                if !matches!(clause.term(), ResourceTerm::Memory(_)) {
+                    return false;
+                }
+                let Ok(Ok(cells)) = evaluate_function_resource_spec(
                     &evaluation,
                     clause,
                     assumptions,
                     &mut ExecutionBudget::beside_live_state(),
-                )
-            {
-                evaluation.resources = evaluation.resources.unchecked_with_facts([cells]);
+                ) else {
+                    return true;
+                };
+                let held = evaluation.resources.clone();
+                evaluation.resources = held.unchecked_with_facts([cells]);
+                false
+            });
+            // A witness is the pointer its `where` clause equates it with, which
+            // may be in one of those cells. Each round binds one or is the last.
+            if !bind_stated_witnesses(definition, &mut evaluation, assumptions) {
+                break;
             }
         }
     }
