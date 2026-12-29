@@ -441,8 +441,9 @@ An abstract `mem::drop<T>` cannot model the method's effects. The importer
 refuses such a type argument, including an owner that reaches the method
 through its fields. [Consuming destructors](charon-trial/composable-drop/slot.click)
 give a variant field or vector element a checked by-value operation
-that runs the method and drops the remaining fields. Vector cleanup
-requires the operation's preconditions over the initialized prefix.
+that runs the method and drops the remaining fields. For each element
+in the initialized prefix of a vector, the active enum variants select
+which of those operations run and which preconditions to prove.
 
 For `Vec<T>` start with the [owned range cases](#borrowing-an-owned-range).
 
