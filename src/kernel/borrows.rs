@@ -2296,6 +2296,53 @@ pub(crate) struct StableViewTransferPlan {
     /// whole frontier; only what the caller gets back differs.
     adapter_restorations: BTreeMap<BorrowId, Vec<RecoveredEscrow>>,
     protected_escrows: BTreeMap<ResourceOccurrenceId, RecoveredEscrow>,
+    /// Memory owners this call lent pieces of at positions the caller's facts
+    /// do not order, and which are therefore set aside whole.
+    pub(crate) set_aside_owners: Vec<SetAsideOwner>,
+}
+
+/// A caller's owned memory a call borrowed several pieces of.
+///
+/// Lending one piece splits its owner into what lies before and after it.
+/// Which of the two holds a second piece is a fact about the order of the two
+/// positions, and separation does not state one. So the owner is not split:
+/// each piece is inside it as the caller held it before the call, and the
+/// pieces are pairwise separate, which the caller proves. What the call was
+/// not lent cannot be described without an order, so the caller keeps no part
+/// of the owner while the call runs, and has it back whole with its pieces.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct SetAsideOwner {
+    owner: RecoveredEscrow,
+    pieces: Vec<ResourceFact>,
+}
+
+impl SetAsideOwner {
+    pub(crate) fn fact(&self) -> &ResourceFact {
+        self.owner.fact()
+    }
+
+    /// Exchanges the returned pieces for the owner they were lent from. Any
+    /// piece that did not come back leaves the resources as they are.
+    pub(crate) fn restore(
+        &self,
+        resources: ResourceContext,
+        assumptions: &PureFactContext,
+    ) -> Result<Option<ResourceContext>, super::ResourceContextValidityError> {
+        resources
+            .without_returned_memory_pieces(&self.pieces)
+            .map(|resources| resources.restore_checked_escrow(&self.owner, assumptions))
+            .transpose()
+    }
+}
+
+/// What one owner has lent to the call being planned.
+#[derive(Default)]
+struct LentPieces {
+    pieces: Vec<ResourceFact>,
+    /// A piece the call keeps, or one assembled from several owners. The
+    /// owner cannot be restored whole.
+    unrestorable: bool,
+    set_aside: bool,
 }
 
 /// Ownership emitted by a checked ledger recovery, retaining the actual
@@ -3038,6 +3085,8 @@ fn bound_view_covers_requirement(
 pub(crate) enum StableViewPlanError {
     UnestablishedOwnedBoundary(Box<Proposition>),
     UnestablishedLocalSeparation(Box<Proposition>),
+    /// Two pieces of one owner that a call borrows together.
+    UnestablishedLentSeparation(Box<Proposition>),
     InvalidRequirement,
     MissingResource(ResourceFact),
     ConflictingRequirement(ResourceFact),
@@ -3073,7 +3122,9 @@ impl StableViewPlanError {
         operation: BorrowRefusalOperation,
     ) -> Option<BorrowRefusalDiagnostic> {
         match self {
-            Self::UnestablishedOwnedBoundary(_) | Self::UnestablishedLocalSeparation(_) => None,
+            Self::UnestablishedOwnedBoundary(_)
+            | Self::UnestablishedLocalSeparation(_)
+            | Self::UnestablishedLentSeparation(_) => None,
             Self::Borrow(refusal) => Some(refusal.diagnostic(operation)),
             Self::MissingResource(resource) => {
                 Some(BorrowRefusal::MissingBacking.diagnostic_with_subject(
@@ -3380,6 +3431,7 @@ pub(crate) fn plan_stable_view_transfer_with_guard_inputs(
     let mut entry_transitions = Vec::new();
     let mut mutex_uses = Vec::new();
     let mut mutex_use_requirements = BTreeMap::new();
+    let mut lent_pieces = BTreeMap::<ResourceOccurrenceId, LentPieces>::new();
     let mut footprint_pending = false;
     // Reserve exclusive requirements first. This makes the partition stable
     // under source reordering and prevents a view from hiding a later write.
@@ -3555,6 +3607,12 @@ pub(crate) fn plan_stable_view_transfer_with_guard_inputs(
                         .map(|support| (requirement.fact.clone(), support)),
                 );
             }
+            for support in supports {
+                lent_pieces
+                    .entry(split_origins.origin_of(*support))
+                    .or_default()
+                    .unrestorable = true;
+            }
             canonical_transferred_ownership.push(None);
             transferred_ownership_sources.push(None);
             transferred_ownership.push(requirement.clone());
@@ -3571,11 +3629,68 @@ pub(crate) fn plan_stable_view_transfer_with_guard_inputs(
                     .owned_fact_for_occurrence(supports[0])
                     .map(|fact| (supports[0], fact))
             })
-            .or_else(|| residual.directly_supporting_owned_entry(&requirement.fact, assumptions));
-        let Some((occurrence, caller_fact)) = direct else {
+            .or_else(|| residual.directly_supporting_owned_entry(&requirement.fact, assumptions))
+            .map(|(occurrence, fact)| (occurrence, fact.clone()));
+        // No leftover piece covers this one. It can still be inside the owner
+        // the caller held before the call, beside what that owner has lent.
+        let set_aside = if direct.is_none()
+            && !split_reborrowed_views
+            && requirement.role == ResourceTransferRole::Borrow
+            && requirement.fact.memory_own_range().is_some()
+            && let Some((owner, owned)) =
+                caller_resources.directly_supporting_owned_entry(&requirement.fact, assumptions)
+            && owned.owned_quantity() == Some(1)
+            && parent_view_bindings
+                .get(&owner)
+                .is_none_or(|binding| binding.hold.is_none())
+            && let Some(lent) = lent_pieces.get_mut(&owner)
+            && !lent.unrestorable
+        {
+            for earlier in &lent.pieces {
+                crate::instrumentation::record_deterministic_work(1);
+                let separate = Proposition::ResourceSeparate {
+                    left: Box::new(earlier.resource().clone()),
+                    right: Box::new(requirement.fact.resource().clone()),
+                };
+                if !assumptions.states_memory_separation(&separate)
+                    && !assumptions.proves_exact(&separate)
+                {
+                    return Err(StableViewPlanError::UnestablishedLentSeparation(Box::new(
+                        separate,
+                    )));
+                }
+            }
+            if !lent.set_aside {
+                lent.set_aside = true;
+                for piece in split_origins.clone().pieces_of(owner) {
+                    let Some(fact) = residual.owned_fact_for_occurrence(piece).cloned() else {
+                        continue;
+                    };
+                    residual = residual
+                        .without_selected_fact_with_origins(
+                            piece,
+                            &fact,
+                            assumptions,
+                            &mut split_origins,
+                        )
+                        .ok_or(StableViewPlanError::InvalidResidual)?;
+                }
+            }
+            Some((owner, owned.clone()))
+        } else {
+            None
+        };
+        let is_set_aside = set_aside.is_some();
+        let Some((occurrence, caller_fact)) = &direct.or(set_aside) else {
             let error = missing_own_requirement(&requirement.fact);
             if let StableViewPlanError::MissingResource(missing) = &error
                 && !reserved_ownership_supports.is_empty()
+                // A piece only borrowed is still inside the owner the caller
+                // held before the call, so the caller's own holdings say what
+                // is missing.
+                && (split_reborrowed_views
+                    || requirement.role != ResourceTransferRole::Borrow
+                    || lent_pieces.values().any(|lent| lent.unrestorable))
             {
                 let reserved = reserved_ownership_supports
                     .iter()
@@ -3590,6 +3705,7 @@ pub(crate) fn plan_stable_view_transfer_with_guard_inputs(
             }
             return Err(error);
         };
+        let occurrence = *occurrence;
         let same_memory_span = match (requirement.fact.resource(), caller_fact.resource()) {
             (Resource::Memory(required), Resource::Memory(caller)) => {
                 match (required.has_wide_bounds(), caller.has_wide_bounds()) {
@@ -3662,7 +3778,15 @@ pub(crate) fn plan_stable_view_transfer_with_guard_inputs(
                 binding: binding.clone(),
             });
         }
-        if let Some((remaining, supports, origins)) = fragment_reservation
+        let origin = split_origins.origin_of(occurrence);
+        if requirement.fact.memory_own_range().is_some() {
+            let lent = lent_pieces.entry(origin).or_default();
+            lent.unrestorable |= requirement.role != ResourceTransferRole::Borrow;
+            lent.pieces.push(requirement.fact.clone());
+        }
+        if is_set_aside {
+            // The owner already left the residual whole.
+        } else if let Some((remaining, supports, origins)) = fragment_reservation
             && supports.len() == 1
         {
             remaining.publish_memory_changes_from(&residual, assumptions);
@@ -4406,6 +4530,22 @@ pub(crate) fn plan_stable_view_transfer_with_guard_inputs(
         suspended_local_reborrows: BTreeMap::new(),
         adapter_restorations,
         protected_escrows,
+        set_aside_owners: lent_pieces
+            .into_iter()
+            .filter(|(_, lent)| lent.set_aside)
+            .filter_map(|(occurrence, lent)| {
+                Some(SetAsideOwner {
+                    owner: RecoveredEscrow::root(
+                        caller_resources
+                            .owned_fact_for_occurrence(occurrence)?
+                            .clone(),
+                        occurrence,
+                        None,
+                    ),
+                    pieces: lent.pieces,
+                })
+            })
+            .collect(),
     })
 }
 

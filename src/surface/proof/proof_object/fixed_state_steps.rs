@@ -2806,6 +2806,9 @@ impl<'a> Proof<'a> {
                 Some(("equality", equality.clone(), None)),
             )
         })?;
+        if let Some(view) = self.premise_fixed_state_view() {
+            rewritten.restate_resources_in(&view.fixed_state.state.description());
+        }
         let induction = self.uses_structural_induction();
         let checked_candidate =
             |rewritten: &mut crate::kernel::proof::equality_rewrite::CheckedEqualityRewrite,

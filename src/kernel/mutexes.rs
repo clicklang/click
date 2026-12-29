@@ -534,6 +534,36 @@ fn ledger_storage_write_refusal(
     None
 }
 
+/// The protocol inputs to resource body expansion. A folded head can
+/// look identical after a relock, while its guard has a different epoch.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct MutexProtocolIdentities {
+    ledger: Option<u64>,
+    inputs: Option<u64>,
+    acquisitions: Option<u64>,
+    preserving: bool,
+}
+
+impl MutexProtocolIdentities {
+    pub(super) fn of(state: &ExecutionState) -> Self {
+        Self {
+            ledger: state
+                .mutex_ledger
+                .as_ref()
+                .map(|ledger| ledger.storage.identity),
+            inputs: state
+                .mutex_input_reservations
+                .as_ref()
+                .map(|inputs| inputs.identity),
+            acquisitions: state
+                .opaque_mutex_acquisitions
+                .as_ref()
+                .map(|held| held.identity),
+            preserving: state.preserves_mutex_protocols,
+        }
+    }
+}
+
 /// Immutable storage dependencies of an independently assumed contract input.
 /// Also retains descriptions of direct input acquisitions across folding.
 /// These descriptions grant no authority; runtime transitions do not consult them.
@@ -669,9 +699,18 @@ fn fresh_acquisition_epoch() -> Result<u64, MutexTransitionError> {
     .map_err(|_| MutexTransitionError::Refusal("mutex acquisition identity space exhausted"))
 }
 
-/// Bind actual direct guard inputs at independent proof entry. This does not
-/// initialize a mutex or make a transition executable. Hidden wrapper inputs
-/// remain under the protocol freeze until their occurrences can be bound too.
+fn fresh_assumed_guard(mutex: &Address) -> Result<ResourceFact, MutexTransitionError> {
+    Ok(ResourceFact::own(Resource::MutexGuard(
+        super::MutexIdentity {
+            epoch: Some(fresh_acquisition_epoch()?),
+            mutex: mutex.clone(),
+        },
+    )))
+}
+
+/// Bind direct guard occurrences at independent proof entry. A consumed
+/// package gets its acquisition when its corresponding use is rooted. All
+/// preserving inputs stay frozen.
 pub(super) fn bind_assumed_guard_inputs(
     state: ExecutionState,
     assumptions: &PureFactContext,
@@ -733,10 +772,7 @@ fn bind_assumed_inputs(
             return Err(BorrowRefusal::MissingBacking);
         }
         let bound = match kind {
-            Guard => ResourceFact::own(Resource::MutexGuard(super::MutexIdentity {
-                epoch: Some(fresh_acquisition_epoch().map_err(|_| BorrowRefusal::InvalidEvidence)?),
-                mutex: mutex.clone(),
-            })),
+            Guard => fresh_assumed_guard(&mutex).map_err(|_| BorrowRefusal::InvalidEvidence)?,
             Lifetime => MutexInitializationId::fresh()
                 .map_err(|_| BorrowRefusal::IdentitySpaceExhausted)?
                 .description(&mutex),

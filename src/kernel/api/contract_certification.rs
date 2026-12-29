@@ -2116,6 +2116,7 @@ fn program_function_contract_entry_facts(
             function.composite_resource_definitions(),
             &entry_state,
             &assumptions,
+            None,
         )?;
     let mut entry_resources =
         super::super::functions::checked_expand_all_composite_resource_facts_at_state(
@@ -2123,6 +2124,7 @@ fn program_function_contract_entry_facts(
             function.composite_resource_definitions(),
             &entry_state,
             &assumptions,
+            None,
         )?
         .normalized(&assumptions);
     let mut missing = Vec::new();
@@ -2991,7 +2993,7 @@ fn resource_contexts_definitionally_equal_ignoring_counts(
                                 evaluate_composite_resource_relation_propositions(
                                     fact,
                                     composite_resource_definitions,
-                                    point,
+                                    crate::kernel::functions::CompositeRead::Point(Some(point)),
                                     &crate::kernel::StateDescription::at_point(point),
                                     assumptions,
                                 )

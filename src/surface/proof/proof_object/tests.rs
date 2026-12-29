@@ -11275,17 +11275,20 @@ fn contextual_store_step_scales_with_unrelated_named_facts() {
                 .expect("the unrelated surface fact should be indexed");
             pure_facts.push(fact);
         }
+        let facts = PureFactStore::from_ordered(&pure_facts.into_vec());
+        let resources = ResourceContext::new_with_equalities(facts.assumptions())
+            .unchecked_with_facts(state.resources().facts().iter().cloned());
         let root = Proof::for_execution_frontier(
             crate::surface::ClaimId::test("contextual store step"),
             0,
             ExecutionProofState::at_entry(
-                state.clone(),
+                state.clone().with_resource_context(resources),
                 ExecutionFrontier::default(),
                 RecordedStates::new(),
                 surface_propositions,
                 PersistentSequence::default(),
             ),
-            pure_facts.into_vec(),
+            facts,
             ExecutionProofConstants {
                 source_layout: SourceExecutionLayout::new(parsed_function.body()),
                 ..ExecutionProofConstants::default()

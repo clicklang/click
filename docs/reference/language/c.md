@@ -2291,13 +2291,14 @@ can be reassigned while the literal bytes stay read-only.
 <!-- verified-example: mdtests/file_scope_string_pointer_table.md -->
 <!-- verified-example: mdtests/file_scope_literal_cross_file.md -->
 
-A literal is also a C string by construction. A call whose contract views
-`click::c::string::cstr_at(p, n)` for a value parameter `n`, or any composite resource whose every piece is
-string-literal bytes, for a pointer `p` into a literal takes that view from
-the literal: its bytes decide the resource's body facts and fix the
-instance's `len`, and since no path can write them the view is intrinsic read
-authority, as a `views` of read-only memory is, never a borrow. `strlen("abc")`
-and `strlen("abc" + 1)` take it, in the program entry too
+A literal provides an intrinsic read-only view. For a call that views
+`click::c::string::cstr_at(p, n)`, the planner can fill in an omitted `n`
+from the first zero byte starting at `p`. Expansion records that length in
+the call map. For other composites the same inference requires a byte at
+the chosen index and a clause excluding that byte at every earlier index.
+The caller can also write the length explicitly. The call checks all the
+body facts and that the view stays within the literal's storage.
+`strlen("abc")` and `strlen("abc" + 1)` take this view even at program entry
 (`mdtests/a_program_entry_string_literal_provides_its_c_string_view.md`). A
 length the bytes do not give is refused
 (`mdtests/a_string_literal_view_has_only_its_own_length.md`). A pointer a
