@@ -9945,6 +9945,24 @@ impl ResourceContext {
         provenance: (&Address, Option<&Address>),
         assumptions: &PureFactContext,
     ) -> bool {
+        self.permits_designated_pointer_position_in(
+            pointer,
+            operand,
+            provenance,
+            assumptions,
+            |_| true,
+        )
+    }
+
+    /// The same, in a range that `accepts`.
+    pub(in crate::kernel) fn permits_designated_pointer_position_in(
+        &self,
+        pointer: &Address,
+        operand: &Address,
+        provenance: (&Address, Option<&Address>),
+        assumptions: &PureFactContext,
+        accepts: impl Fn(&MemoryRange) -> bool,
+    ) -> bool {
         // A field of a symbolic layout formed from `operand` is inside the
         // whole object held at `operand`, by the layout's rule.
         if crate::kernel::SymbolicLayoutName::field_displacement(&pointer.offset).is_some()
@@ -9964,7 +9982,9 @@ impl ResourceContext {
         let Some(range) = resource_fact_read_core_range(self.fact(entry)) else {
             return false;
         };
-        if !assumptions.access_provenance_matches_bytes(provenance, pointer, 0, &range) {
+        if !accepts(&range)
+            || !assumptions.access_provenance_matches_bytes(provenance, pointer, 0, &range)
+        {
             return false;
         }
         if pointer_formation_in_range(&address, operand, &range, assumptions)

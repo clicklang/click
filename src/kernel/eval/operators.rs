@@ -4357,13 +4357,15 @@ fn pointer_offset_by_elements_paths(
     // when the result (including a range endpoint) is provably in the range.
     // The range an access there would use is asked first: one lookup, also when
     // the range is written over an equal pointer. Under the pointer's own name
-    // a call may have given back only a part of the object.
+    // a call may have given back only a part of the object. A 64-bit index is
+    // not narrowed to meet a range of 32-bit indices written over that name.
     let membership = if displaces
-        && state.resources().permits_designated_pointer_position(
+        && state.resources().permits_designated_pointer_position_in(
             &checked,
             &pointer,
             value.access_provenance(),
             assumptions,
+            |range| !wide || range.has_wide_bounds() || *range.base() != pointer,
         ) {
         HeldRangeMembership::Inside
     } else {

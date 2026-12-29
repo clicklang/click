@@ -2444,6 +2444,15 @@ fn evaluate_retained_memory_load_case(
             || !continues_split && known_equal(alias_cache, stored_pointer)
     };
     let mut alias_selected: Option<ExecutionValue> = None;
+    // An integer cell at the read's address that holds only its first bytes,
+    // as when they are written one at a time through an equal pointer. It says
+    // nothing of the whole read, which is no value from before that write.
+    let is_narrower_integer = |stored: &ProgramValue| {
+        MachineIntegerType::from_program_type(value_type).is_some()
+            && MachineIntegerType::from_program_type(stored.program_type()).is_some()
+            && stored.byte_width() < value_type.byte_width()
+    };
+    let mut holds_first_bytes = false;
     if let Some(value) =
         known.filter(|value| !names_version || retained_cell_holds_its_own_read(value, &pointer))
     {
@@ -2529,7 +2538,8 @@ fn evaluate_retained_memory_load_case(
                 obligations,
             }];
         }
-        if !pointer_cell_defers_to_symbolic(&native) {
+        holds_first_bytes = is_narrower_integer(&native);
+        if !holds_first_bytes && !pointer_cell_defers_to_symbolic(&native) {
             return vec![ExpressionPath {
                 outcome: ExpressionOutcome::RuntimeError(RuntimeError::LoadTypeMismatch {
                     pointer: pointer.clone(),
@@ -3047,7 +3057,7 @@ fn evaluate_retained_memory_load_case(
                     obligations,
                     context,
                     read_authority,
-                    false,
+                    holds_first_bytes,
                     purpose,
                     origin,
                     &read_point,
@@ -3071,15 +3081,17 @@ fn evaluate_retained_memory_load_case(
     // run's load enters as its side equation. A specification read denotes
     // the value and takes the run's load itself.
     let mut run_selected = alias_selected.take();
-    if let Some(value) = symbolic_index_run_load(
-        &memory,
-        &pointer,
-        value_type,
-        &mut facts,
-        assumptions,
-        source,
-        purpose,
-    ) {
+    if !holds_first_bytes
+        && let Some(value) = symbolic_index_run_load(
+            &memory,
+            &pointer,
+            value_type,
+            &mut facts,
+            assumptions,
+            source,
+            purpose,
+        )
+    {
         if !matches!(purpose, LoadPurpose::Program | LoadPurpose::VolatileProgram) {
             return vec![ExpressionPath {
                 outcome: ExpressionOutcome::Value(value.into()),
@@ -3208,21 +3220,60 @@ fn evaluate_retained_memory_load_case(
                 purpose,
                 site,
             ) {
-                ExpressionOutcome::Value(value.into())
+                Some(ExpressionOutcome::Value(value.into()))
             } else if let Some(value) = value_type.read_cell(&stored_value.native()) {
-                ExpressionOutcome::Value(retained_cell_conversion(&stored_value, value))
+                Some(ExpressionOutcome::Value(retained_cell_conversion(
+                    &stored_value,
+                    value,
+                )))
+            } else if is_narrower_integer(&stored_value.native()) {
+                None
             } else {
-                ExpressionOutcome::RuntimeError(RuntimeError::LoadTypeMismatch {
-                    pointer: pointer.clone(),
-                    value_type,
-                    stored: None,
-                })
+                Some(ExpressionOutcome::RuntimeError(
+                    RuntimeError::LoadTypeMismatch {
+                        pointer: pointer.clone(),
+                        value_type,
+                        stored: None,
+                    },
+                ))
             };
-            paths.push(ExpressionPath {
-                outcome: equal_outcome,
-                facts: equal_facts,
-                obligations: obligations.clone(),
-            });
+            if let Some(outcome) = equal_outcome {
+                paths.push(ExpressionPath {
+                    outcome,
+                    facts: equal_facts,
+                    obligations: obligations.clone(),
+                });
+            } else {
+                // It holds only the first bytes read. The read is its load over
+                // this state, and the other bytes owe their initialization.
+                let mut obligations = obligations.clone();
+                if may_read_unwritten_heap() {
+                    owe_initialized_read(
+                        purpose,
+                        &mut obligations,
+                        assumptions,
+                        written,
+                        &read_point,
+                        &pointer,
+                        value_type,
+                    );
+                }
+                paths.extend(finish_unresolved_load(
+                    &memory,
+                    written,
+                    &pointer,
+                    value_type,
+                    equal_facts,
+                    obligations,
+                    assumptions,
+                    read_authority,
+                    true,
+                    purpose,
+                    None,
+                    &read_point,
+                    symbolic_path,
+                ));
+            }
         }
         if known_equal {
             return paths;
@@ -3339,7 +3390,7 @@ fn evaluate_retained_memory_load_case(
         obligations,
         assumptions,
         read_authority,
-        zeros_undecided,
+        zeros_undecided || holds_first_bytes,
         purpose,
         origin,
         &read_point,
