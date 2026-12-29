@@ -253,7 +253,9 @@ written by hand.
 - The raise-lower audit over the whole repository (can each fact of a proof be written back as source)
   fails 33 facts of 201,385, all of them failing on master too, which fails 34. Rounds before this
   commit did not include it; lane 3 ran it and found the two failures 55a0689017 repairs.
-- The sets of lanes 20 and 21 were last run on the commits named above, before that repair.
+- After merging master 9e5555f7cd (b08b4506b8): the suite (11,536 tests), Clippy, fact stability, the
+  raise-lower audit (37 failing, master 38) and the `design/` proofs were run again and are clean.
+- Lane 20 checked 55a0689017 and found no false program accepted. Its and lane 21's older sets were last run on the commits named above.
 - Not run: the rest of the nightly suite, and `click expand` on every proof.
 
 **Can it be split?** Not usefully. Everything without the check at `fold` is unsafe. The check alone

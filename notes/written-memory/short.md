@@ -1,6 +1,6 @@
 # Should `owns` in a resource body mean written bytes?
 
-Rows 46, 95 and 427. Commit 55a0689017, on master 5976a08b98. The long version is `decision.md`.
+Rows 46, 95 and 427. Commit b08b4506b8 (55a0689017 merged with master 9e5555f7cd). The long version is `decision.md`.
 
 ## What it closes
 

@@ -1,6 +1,6 @@
 # Working notes: resources that say which bytes are written
 
-Not for merging. The change ends at 55a0689017, on master 5976a08b98. It is the second parent of
+Not for merging. The change ends at b08b4506b8, on master 9e5555f7cd. It is the second parent of
 the tip of `claude/soundness-13-folded-initialization`; never merge that tip itself, whose history
 holds another pull request's commits. The change waits for the user to accept the rule.
 
