@@ -209,6 +209,41 @@ fn automatic_storage_query_does_not_scan_unrelated_initializations() {
 }
 
 #[test]
+fn guard_reservations_select_and_remove_one_range() {
+    let assumptions = PureFactContext::new();
+    let base = mutex(91_204);
+    let mut samples = Vec::new();
+    for size in [8, 32, 128] {
+        // Grow both the selected block and the number of unrelated blocks.
+        let guards = (0..size).flat_map(|i| {
+            [
+                storage_range(&base.offset_by_bytes(i * 64), 40),
+                storage_range(&mutex(i as usize), 40),
+            ]
+        });
+        let selected = base.offset_by_bytes(size / 2 * 64);
+        let tail = storage_range(&selected.offset_by_bytes(39), 1);
+        let next = storage_range(&selected.offset_by_bytes(64), 1);
+        let index = MutexStorageIndex::from_ranges(guards);
+        let (((), work), persistent) = crate::persistent::measure_persistent_work(|| {
+            crate::instrumentation::measure_deterministic_work(|| {
+                let remaining = index.without(&selected);
+                assert!(remaining.conflict(&tail, &assumptions, None).is_none());
+                assert!(remaining.conflict(&next, &assumptions, None).is_some());
+                assert!(index.conflict(&tail, &assumptions, None).is_some());
+            })
+        });
+        samples.push((work, persistent));
+    }
+    for pair in samples.windows(2) {
+        assert!(
+            pair[1].0 <= pair[0].0 + 8 && pair[1].1 <= pair[0].1 + 1024,
+            "guard reservation lookup and removal must stay logarithmic: {samples:?}"
+        );
+    }
+}
+
+#[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn abstract_reservation_queries_do_not_scan_other_mutexes_in_one_object() {
