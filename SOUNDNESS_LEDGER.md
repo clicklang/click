@@ -640,6 +640,8 @@ local libc++ copy, which is not included.
 | 534 | SEVERE wrong value, on master: `sizeof(a)` is 0 for a declared array whose elements are structs (C); a memset/memcpy with it counts as nothing | lane 13: struct abi size 0 in the C front end's sizeof of an array object | 521231e554, **PR #8211** open, auto-merge on (standing approval) |
 | 535 | a pointer saved BEFORE a loop stays usable after a pass frees its block, when that pass leaves by return or some pass may reassign it; UB | lane 26 | lane 26 after the short 508: the first free in a pass marks entry blocks the head can't show held |
 | 536 | block tied to a saved pointer only by a fact on the resource's hidden pointer; after a call consumes the resource the pointer still compares with null; UB, no loop needed | lane 26 | try lane 12's parked witness fix 8266b95f28 first |
+| 537 | Rust `extern fn` taking a Box/Vec by value without a clause: the caller keeps it (documented: extern keeps written clauses, trusted); since #8210 the same text consumes in a verified fn | lane 29 | DESIGN question for the user: same default for extern, or refuse silence |
+| 538 | importing an interface that takes Box<u64> can fail with 'conflicting declarations of resource' (refusal; older when both wrote the clause, now also by #8210's default) | lane 29 | → USER list, size unknown |
 
 ## Large findings
 
@@ -4934,3 +4936,5 @@ generated in resource bodies. Speed not measured.
 - 22:40 (real, 12-29): **20: 475+476 d203e02b09 fully audited** (raise-lower 29 = master's, fact stability 0, design identical): waits only for the user's yes (merge) + typed push.
 - 22:47 (real, 12-29): 3: a6b9ae4998 finished, no objection (imports 1,167/1,175: 5 known, 1 disk, **2 from #8210**: rust_import.rs 7842, 7759 expect a refusal that #8210's default permission lifts; 29 checks on master alone + attacks; then tell the user). 531 built: 336 wrong refused, 0 lost; gate etc. next.
 - 22:57 (real, 12-29): opened **PR #8211** (534, 521231e554); 8 json-c + 3 rbtree proofs verify; watching.
+
+- 22:59 (real, 12-29): 29: **529 READY 7f38a31670** (gate 11,562, audits = master's, 525 + 176 no change): only the typed push missing. Two box tests outdated by #8210 (confirmed on master, ~150 programs sound); repair local on claude/box-default-tests → ASK USER. 528 = 41729d98ef gate running.
