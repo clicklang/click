@@ -4938,3 +4938,4 @@ generated in resource bodies. Speed not measured.
 - 22:57 (real, 12-29): opened **PR #8211** (534, 521231e554); 8 json-c + 3 rbtree proofs verify; watching.
 
 - 22:59 (real, 12-29): 29: **529 READY 7f38a31670** (gate 11,562, audits = master's, 525 + 176 no change): only the typed push missing. Two box tests outdated by #8210 (confirmed on master, ~150 programs sound); repair local on claude/box-default-tests → ASK USER. 528 = 41729d98ef gate running.
+- 23:04 (real, 12-29): #8211 green, in the merge queue. 14: #7710 lists per resource built: 58 small programs all false refused (but 513's kind, as master); a->p->v and swap repaired; still lost: hider under a resource with a field + unrelated free, loop lending both boxes w/o invariant. mdtests running, then hash.
