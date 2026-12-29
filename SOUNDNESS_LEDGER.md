@@ -4896,3 +4896,4 @@ generated in resource bodies. Speed not measured.
 - 21:08 (real, 12-29): 29: **527+529 = 36d502d649** (local claude/row-527 on 58c23e2643; 2 wrong contracts refused, 12/12 true ones verify, 5 gained), **528 = 9e80e2eacd** (local; → USER); full checks queued. **489 = 1cf5aadcb1** (ccf725c9b6 doesn't compile its tests: must not land). #8210 cures none of 469/472/473/489.
 - 21:14 (real, 12-29): **7: 460+467 READY d121823378** (gate 11,565/11,566, 1 unrelated timeout passes alone); waits for the typed push (text given to the user 20:52, final).
 - 21:14 (real, 12-29): 13: **b4cfee7e1e must not land** (row 532 open in it); new version building; page and 520 later.
+- 21:15 (real, 12-29): 21: b4cfee7e1e refuses 36 of 44 false, accepts 8: (1) loop with memcpy of a struct into a folded owner, (2) row 532's local assignment; 13 has both. 21 builds #7710 f32e451cf3 now, 319's gate after it.
