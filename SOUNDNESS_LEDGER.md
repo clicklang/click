@@ -4918,3 +4918,4 @@ generated in resource bodies. Speed not measured.
 - 21:53 (real, 12-29): **27: stack cc4ebdf512 gate ok** (11,545; 952 s, base alone 939 s: the machine); Clippy + audits running; 23's attack needs the user's typed push in 27.
 - 22:02 (real, 12-29): 20's round on f32e451cf3 done: only its two holes; rest held; internal error texts on right-only resources (new). **475+476 = d203e02b09** (local, on 58c23e2643): gate ok 11,562, 360 + 1,000 + 38 right; Clippy running → USER list.
 - 22:04 (real, 12-29): **1: 330 FINAL d71cf2533e** (local, on 58c23e2643, gate ok); waits for the typed push.
+- 22:08 (real, 12-29): **20: 475+476 READY d203e02b09c63c81ff32baa03350ee6c987953cc** (+619/-14, 24 files; 2 audits + design not repeated on the merge). ASKED THE USER: merge + Clippy PR + block headers second.
