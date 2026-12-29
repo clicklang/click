@@ -1,10 +1,10 @@
 # Working notes: resources that say which bytes are written
 
-Not for merging. The change ends at 3815c52e9e, on master 5976a08b98. It is the second parent of
+Not for merging. The change ends at 55a0689017, on master 5976a08b98. It is the second parent of
 the tip of `claude/soundness-13-folded-initialization`; never merge that tip itself, whose history
 holds another pull request's commits. The change waits for the user to accept the rule.
 
-`decision.md` and `invariant.md` describe 3815c52e9e. The other files here are older.
+`decision.md` and `invariant.md` describe 55a0689017. The other files here are older.
 
 - `short.md`: the short page to decide from.
 - `decision.md`: the long version.
