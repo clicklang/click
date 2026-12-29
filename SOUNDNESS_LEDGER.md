@@ -4685,3 +4685,4 @@ generated in resource bodies. Speed not measured.
 - 10:14 (real, 12-29): 498 = a4ede11677 (7 local on the trial merge; +105/-99 kernel: over the standing limit -> USER after 430+437).
 - 10:16 (real, 12-29): text pr-contract-errors for 5d97fdd877; lane 20 needs the user's typed word to push it. #7710 spellings on 19be ok; ca27453ca5 being tested (20).
 - 10:25 (real, 12-29): 27 attacked raise-lower kinds B/C: no UB or wrong result; 502 found.
+- 10:32 (real, 12-29): **46/95+427 FINAL = 3815c52e9e** (13, on master 5976a08b98; all checks clean incl. design/; second parent of the tip of claude/soundness-13-folded-initialization, NOT the tip): waits for the USER and lane 20's retest of two spots.
