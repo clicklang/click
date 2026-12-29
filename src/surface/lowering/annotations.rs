@@ -9881,7 +9881,7 @@ pub(in crate::surface) fn region_resource_read(
 /// `expression` is no such read, or `s` is no reference parameter the call
 /// binds, for the by-value reading. Each step is one keyed lookup, and the
 /// field one lookup by name in the instance's schema.
-pub(super) fn resolve_region_instance_read(
+pub(in crate::surface) fn resolve_region_instance_read(
     retained_states: Option<&RecordedStates>,
     expression: &SyntaxTerm,
 ) -> Option<Result<crate::surface::ResourceFieldAccess, String>> {

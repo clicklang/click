@@ -29,6 +29,7 @@ spec enum Mode { Idle, Busy }
 abstract resource Counter(p: int32*) {
     field count: int32;
     field mode: Mode;
+    field total: Integer;
     owns p[0..1];
 }
 
@@ -50,6 +51,7 @@ extern void bump(int32* p) {
     owns c: Counter(p);
     ensures c.count == 5;
     ensures c.mode == Mode::Busy;
+    ensures c.total == 7;
 }
 
 extern void unbind(int32* p) {
@@ -69,6 +71,8 @@ int32 use(int32* p, int32* q) {
     have statement(1).call(get, 0).resource(o).count == old(p[0]) by close();
     step();
     have call(bump, 0).resource(c).count == 5 by close();
+    have call(bump, 0).resource(c).total == 7 by close();
+    have 0 <= call(bump, 0).resource(c).total + 1 by close();
     have at(call(get, 0).exit, call(get, 0).resource(o).count) == old(p[0]) by close();
     have at(call(get, 0).exit, call(get, 0).resource(o).mode) == Mode::Idle by close();
 }

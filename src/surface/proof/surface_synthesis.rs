@@ -9739,6 +9739,14 @@ fn named_wide_variable(
     Some((spelled, sign))
 }
 
+/// Whether `name` is one identifier, as a contract writes a binder.
+pub(in crate::surface) fn is_plain_name(name: &str) -> bool {
+    name.starts_with(|first: char| first.is_ascii_alphabetic() || first == '_')
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+}
+
 /// The declared type of the value a raised scalar spelling names.
 fn spelled_declared_type(
     spelled: &SyntaxTerm,
@@ -9768,6 +9776,19 @@ fn spelled_declared_type(
             Some(ClickType::Program(interface_type)) => Some(interface_type.to_kernel_type()),
             _ => None,
         },
+        // A field of an instance a call's region names, as lowering types it.
+        SyntaxTerm::Field { .. } => {
+            let field = SYNTHESIS_RECORDED_POINTS.with(|slot| {
+                crate::surface::lowering::resolve_region_instance_read(
+                    slot.borrow().as_ref(),
+                    spelled,
+                )
+            })?;
+            match field.ok()?.click_type? {
+                ClickType::Program(interface_type) => Some(interface_type.to_kernel_type()),
+                _ => None,
+            }
+        }
         SyntaxTerm::Old(expression) | SyntaxTerm::At { expression, .. } => {
             spelled_declared_type(expression, parameter_binding, state)
         }

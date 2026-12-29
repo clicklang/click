@@ -6815,6 +6815,11 @@ impl RecordedStates {
         let Some((binder, identity)) = log.handed_back(mint) else {
             return;
         };
+        // An owner the front end names, such as C++'s `object_resource(x)`,
+        // is no name a contract writes, so `.resource(name)` can't hold it.
+        if !crate::surface::proof::surface_synthesis::is_plain_name(binder) {
+            return;
+        }
         if let Some(wider) = self.call_resource_names.remove(&mint)
             && self
                 .call_resources

@@ -13433,10 +13433,10 @@ fn a_call_names_the_resource_it_hands_back_in_constant_work_as_calls_grow() {
                 .is_err(),
             "{size}: a name the contract does not use"
         );
-        // A region with a higher number that made the same mint is the
-        // wider one here, and was recorded first.
-        let nested = size + 1;
-        call(&mut recorded_states, nested, Some(nested as usize + 1));
+        // Of two regions that made the same mint the later one is the
+        // nested one; here the wider one is recorded first.
+        let nested = size + 2;
+        call(&mut recorded_states, nested, Some(nested as usize - 1));
         assert_eq!(
             recorded_states
                 .region_resource(&CodeRegionRef::Region(nested as usize), "c")
@@ -13444,7 +13444,7 @@ fn a_call_names_the_resource_it_hands_back_in_constant_work_as_calls_grow() {
             Ok(id(810_000 + nested)),
             "{size}"
         );
-        let wide = CodeRegionRef::Region(nested as usize + 1);
+        let wide = CodeRegionRef::Region(nested as usize - 1);
         assert_eq!(
             recorded_states.region_resource(&wide, "c").is_ok(),
             false,

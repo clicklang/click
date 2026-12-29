@@ -3147,6 +3147,15 @@ impl Elaborator<'_> {
         {
             return SurfaceTerm::GeneratedInteger { binder };
         }
+        // An Integer model field of an instance a call's region names, as a
+        // binder's field is read. A machine one is read as C, below.
+        match resolve_region_instance_read(self.retained_states, &term) {
+            Some(Ok(access)) if access.click_type == Some(ClickType::Integer) => {
+                return SurfaceTerm::ResourceField { access };
+            }
+            Some(Err(message)) => return SurfaceTerm::Refused { message },
+            _ => {}
+        }
         let binary = |op, left: Box<SyntaxTerm>, right: Box<SyntaxTerm>| SurfaceTerm::Binary {
             op,
             kind: ArithmeticKind::Integer,
@@ -3683,6 +3692,10 @@ impl Elaborator<'_> {
                 crate::kernel::BindingName::Named(name),
             )) => typing.is_integer_binding(name.as_str()),
             SyntaxTerm::ResourceField(access) => access.click_type == Some(ClickType::Integer),
+            SyntaxTerm::Field { .. } => matches!(
+                resolve_region_instance_read(self.retained_states, endpoint),
+                Some(Ok(access)) if access.click_type == Some(ClickType::Integer)
+            ),
             SyntaxTerm::Call { name, .. } => {
                 super::is_integer_truncation(name)
                     || self
