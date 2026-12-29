@@ -613,6 +613,8 @@ local libc++ copy, which is not included.
 | 507 | Bounds known only through a fact (`requires n == 8; consumes p[0..n]`, `two(p + 1, q + 3)` with q == p) refused; master too without an earlier call | lane 19 (446 losses, group 3) | open: old gap in symbolic bounds, after 446 |
 | 508 | Loop: a local still pointing to the block of the pass before is read after that block is freed in the pass (i_prev, n_prev); accepted, master mostly too | lane 26 (421 replace loops) | open: check at the end of a pass beside 430's freed_local_read_next_pass, 60-100 lines, on 430+437 |
 | 509 | `fold` offers no way to name a new `let` witness (`{ q: a->k, t: t0 }` refused), so a correct fold after the word changed is refused with an internal error | lane 20 (from 12) | missing feature, not a hole: propose to the user, low priority |
+| 510 | `click expand` writes a proof that doesn't parse ("algebraic datatype arguments must be value types"): charon_stack_transport_repairs, charon_vector_loan_proofs; on master | lane 3 | expansion defect, open: 3 looks, first against 470 |
+| 511 | `click expand` of adler_resumed::resumed writes a string literal where a contract expression is expected; on master | lane 3 | expansion defect, open: 3 looks |
 
 ## Large findings
 
@@ -4759,3 +4761,4 @@ generated in resource bodies. Speed not measured.
 - 14:50 (real, 12-29): slow test split 068c0c8e18 (7 local, test only +12/-7, on 5976a08b98; pr-split-slow-test): USER item 11 + push in 7. Loop half doesn't guard #8157 (bound 2.2 vs 2.19): suggest 2.12. 490 raise-lower examples 0 failing.
 - 14:55 (real, 12-29): **421 HUNT DONE (21): 4,381 everyday correct programs, master accepts 2,321, 421 loses 38 (1.6%; 28 = row 12), GAINS 1,178.** New rows 14, 15 on page + text. Back in the USER question: a1df1bc66d.
 - 14:56 (real, 12-29): row 13 cure also cures kind A (26's own version). Order on 12's final: 508 + loop repair (n_pass open), then row 13 cure.
+- 15:03 (real, 12-29): all-in 6 complete: expansion 0 new failures (35,355 sites; design 48 same as master), import suites 1,167/1,172, the 5 fail on master too (rows 510, 511; 2 C++ manifest tests: toolchain?).
