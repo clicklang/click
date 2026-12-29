@@ -3494,6 +3494,8 @@ generates its body from the same cleanup steps as for a local. It calls
 `Drop::drop` with a mutable borrow, then drops the fields of the resulting
 value. In this example both methods require that the value is not
 `Pending`.
+Write both contracts once, for `Cleanup<T>`. One for an instance such as
+`Cleanup<u32>` is refused, since an instance has no body of its own.
 
 In `optional`, scope exit drops an `Option<Cleanup<T>>`. The `Some` arm
 passes the payload and its resource to `drop_glue`. The `None` arm has
