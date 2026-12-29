@@ -1076,7 +1076,7 @@ fn keeping_held_writes_across_unnamed_memory_places_each_record_once() {
         };
         let object = |index: u32| {
             if of_unknown_size {
-                SymbolicMemory::local_pointer(&format!("held_whole_{index}"))
+                SymbolicMemory::local_pointer(format!("held_whole_{index}"))
             } else {
                 parameter_address(1_000_000 + u64::from(index))
             }
