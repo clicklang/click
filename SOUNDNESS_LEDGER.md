@@ -4763,3 +4763,4 @@ generated in resource bodies. Speed not measured.
 - 14:56 (real, 12-29): row 13 cure also cures kind A (26's own version). Order on 12's final: 508 + loop repair (n_pass open), then row 13 cure.
 - 15:03 (real, 12-29): all-in 6 complete: expansion 0 new failures (35,355 sites; design 48 same as master), import suites 1,167/1,172, the 5 fail on master too (rows 510, 511; 2 C++ manifest tests: toolchain?).
 - 15:04 (real, 12-29): **46/95 FINAL = 55a0689017** (d258235f89^2 on 13-folded-initialization; +99/-27 raising only on 3815c52e9e; raise-lower 33 vs master's 34; suite, Clippy, design, sets clean). Text pr-written-memory. 7 (440), 3, 20 told.
+- 15:07 (real, 12-29): 421 row 15 = same limit as master without field; row 14 partly a real new limit (26 has the clue). 21's generator: claude/soundness-21-correct-heap-programs 36e88f266f.
