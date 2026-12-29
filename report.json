@@ -1,8 +1,8 @@
 {
- "commit": "11bbb1953ea1fcd4477cd0fa480fc489a64f4c37",
- "run_url": "https://github.com/clicklang/click/actions/runs/52337038812",
- "date": "2026-12-28",
- "previous_commit": "d5098900f292c0464b955445957c1f7134b2516a",
+ "commit": "5976a08b9836b8f28458951c17d3bb12737a4b0d",
+ "run_url": "https://github.com/clicklang/click/actions/runs/52546540511",
+ "date": "2026-12-29",
+ "previous_commit": "11bbb1953ea1fcd4477cd0fa480fc489a64f4c37",
  "jobs": [
   {
    "job": "slow-tests",
@@ -10,7 +10,7 @@
   },
   {
    "job": "expansion-audit",
-   "result": "failure"
+   "result": "success"
   },
   {
    "job": "raise-lower-audit",
@@ -22,319 +22,182 @@
   },
   {
    "job": "integrations",
-   "result": "success"
+   "result": "failure"
   }
  ],
  "phases": [
   {
    "name": "expansion",
-   "seconds": 1732,
-   "status": 1
+   "seconds": 2231,
+   "status": 0
   },
   {
    "name": "fact-stability",
-   "seconds": 175,
+   "seconds": 146,
    "status": 0
   },
   {
    "name": "raise-lower",
-   "seconds": 239,
+   "seconds": 152,
    "status": 0
   },
   {
    "name": "clippy",
-   "seconds": 187,
+   "seconds": 193,
    "status": 0
   },
   {
    "name": "tests-1/3",
-   "seconds": 2062,
+   "seconds": 2186,
    "status": 100
   },
   {
    "name": "fixtures",
-   "seconds": 228,
+   "seconds": 277,
    "status": 100
   },
   {
    "name": "tests-2/3",
-   "seconds": 2003,
-   "status": 0
+   "seconds": 2807,
+   "status": 100
   },
   {
    "name": "tests-3/3",
-   "seconds": 1898,
+   "seconds": 2556,
    "status": 100
   }
  ],
  "failures": [
   {
-   "kind": "audit",
-   "name": "examples/rbtree/rbtree-augmented/rbtree_size_insert_mirrored_double_rotation.click",
-   "summary": "could not lower resource `sized_at` argument 0: missing pure fact",
-   "seconds": 0.0,
-   "reproduce": "cargo run --release --bin click -- audit examples/rbtree/rbtree-augmented/rbtree_size_insert_mirrored_double_rotation.click",
-   "id": "audit:examples/rbtree/rbtree-augmented/rbtree_size_insert_mirrored_double_rotation.click",
+   "kind": "integration",
+   "name": "cjson",
+   "summary": "failed: cjson-parse-string-tokens.click",
+   "seconds": 74.0,
+   "reproduce": "scripts/integrations.sh cjson",
+   "id": "integration:cjson",
    "status": "new",
-   "signature": "could not lower resource `\u2026` argument N: missing pure fact"
+   "signature": "failed: cjson-parse-string-tokens.click"
   },
   {
-   "kind": "example",
-   "name": "rbtree/rbtree-augmented",
-   "summary": "sidecar `examples/rbtree/rbtree-augmented/rbtree_size_insert_mirrored_double_rotation.click` failed: could not lower resource `sized_at` argument 0: missing pure fact",
-   "seconds": 67.94,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_EXAMPLE=rbtree/rbtree-augmented cargo test --test examples -- --exact example_projects",
-   "id": "example:rbtree/rbtree-augmented",
+   "kind": "mdtest",
+   "name": "array_fact_does_not_survive_a_callee_that_frees_the_array.md",
+   "summary": "expected failure containing `a fact about `a` as a whole does not carry across the release of `a`. Only a step the kernel proves leaves the whole object alone carries one, and a stated `separate(...)` is not read here.`, got ``26:3 (in caller)` tactic 10: `have` failed for `icount(a, 0, 1) == 5`: `\u2026",
+   "seconds": 0.21,
+   "reproduce": "RUST_MIN_STACK=8388608 MDTEST_FILTER=array_fact_does_not_survive_a_callee_that_frees_the_array.md cargo test --test mdtests -- --exact mdtests",
+   "id": "mdtest:array_fact_does_not_survive_a_callee_that_frees_the_array.md",
    "status": "new",
-   "signature": "sidecar `\u2026` failed: could not lower resource `\u2026` argument N: missing pure fact"
+   "signature": "expected failure containing `\u2026`a`\u2026`a`\u2026`separate(...)`\u2026`, got `\u2026`N:N (in caller)`\u2026`have`\u2026`icount(a, N, N) == N`\u2026`\u2026"
   },
   {
-   "kind": "test",
-   "name": "click-verifier surface::proof::proof_object::tests::contextual_store_step_scales_with_unrelated_named_facts",
-   "summary": "missing resource registration at memory input admission",
-   "seconds": 0.19,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::proof::proof_object::tests::contextual_store_step_scales_with_unrelated_named_facts)'",
-   "id": "test:click-verifier surface::proof::proof_object::tests::contextual_store_step_scales_with_unrelated_named_facts",
+   "kind": "mdtest",
+   "name": "symbolic_owned_pieces_caller_must_prove_separation.md",
+   "summary": "expected failure containing `missing resource fact`, got ``22:1 (in call_pieces)` tactic 0: `step()` could not verify C operation: call cannot finish with unresolved proof obligations: context: memory borrowed by two arguments must be separate",
+   "seconds": 0.13,
+   "reproduce": "RUST_MIN_STACK=8388608 MDTEST_FILTER=symbolic_owned_pieces_caller_must_prove_separation.md cargo test --test mdtests -- --exact mdtests",
+   "id": "mdtest:symbolic_owned_pieces_caller_must_prove_separation.md",
    "status": "new",
-   "signature": "missing resource registration at memory input admission"
-  },
-  {
-   "kind": "test",
-   "name": "clicklang::bin/click tests::documented_entry_restrictions_report_contract_errors",
-   "summary": "mutex_helper_transfers_rejects_missing_state.md: tactic error: `mutex_helper_transfers_rejects_missing_state.md:23:3 (in release)` tactic 0",
-   "seconds": 0.29,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --bin click -E 'test(=tests::documented_entry_restrictions_report_contract_errors)'",
-   "id": "test:clicklang::bin/click tests::documented_entry_restrictions_report_contract_errors",
-   "status": "new",
-   "signature": "mutex_helper_transfers_rejects_missing_state.md: tactic error: `\u2026` tactic N"
+   "signature": "memory borrowed by two arguments must be separate"
   },
   {
    "kind": "test",
-   "name": "clicklang::examples rbtree_sized_mirrored_double_rotation_retained_session_expansion_rechecks",
-   "summary": "the expanded rotation must recheck against the retained function environment: could not lower resource `sized_at` argument 0: missing pure fact",
-   "seconds": 1.34,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test examples -E 'test(=rbtree_sized_mirrored_double_rotation_retained_session_expansion_rechecks)'",
-   "id": "test:clicklang::examples rbtree_sized_mirrored_double_rotation_retained_session_expansion_rechecks",
-   "status": "persisting",
-   "signature": "the expanded rotation must recheck against the retained function environment: could not lower resource `\u2026` argument N: m"
+   "name": "clicklang::rust_import adler2_helpers::charon_adler2_resumed_client_tools_check_all_original_bodies",
+   "summary": "[\"expand\", \"--claim\", \"/tmp/click-rust-fixture-part-27364-0/design/adler32/project/adler2/borrow.click:4219:3\", \"--in-place\"]: stdout: stderr: click: expanding `adler_resumed::resumed` grouped contract proof at line 4219, column 3: the expansion did not parse as Click (report this as a bug)",
+   "seconds": 77.97,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test rust_import -E 'test(=adler2_helpers::charon_adler2_resumed_client_tools_check_all_original_bodies)'",
+   "id": "test:clicklang::rust_import adler2_helpers::charon_adler2_resumed_client_tools_check_all_original_bodies",
+   "status": "new",
+   "signature": "the expansion did not parse as Click (report this as a bug)"
+  },
+  {
+   "kind": "test",
+   "name": "clicklang::rust_import charon_stack_transport_repairs_expand_and_replay",
+   "summary": "recursive-drop: expanding `__rust_q_I14_recursive_drop_T36___rust_q_I14_recursive_drop_I5_Stack_I3_pop` grouped contract proof at line 104, column 7: the expansion did not parse as Click (report this as a bug)",
+   "seconds": 0.93,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test rust_import -E 'test(=charon_stack_transport_repairs_expand_and_replay)'",
+   "id": "test:clicklang::rust_import charon_stack_transport_repairs_expand_and_replay",
+   "status": "new",
+   "signature": "recursive-drop: expanding `\u2026` grouped contract proof at line N, column N: the expansion did not parse as Click (report t"
+  },
+  {
+   "kind": "test",
+   "name": "clicklang::rust_import charon_vector_loan_proofs_expand_and_replay",
+   "summary": "write_right: expanding `__rust_q_I16_borrowed_vectors_I11_write_right` grouped contract proof at line 538, column 3: the expansion did not parse as Click (report this as a bug)",
+   "seconds": 101.43,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test rust_import -E 'test(=charon_vector_loan_proofs_expand_and_replay)'",
+   "id": "test:clicklang::rust_import charon_vector_loan_proofs_expand_and_replay",
+   "status": "new",
+   "signature": "write_right: expanding `\u2026` grouped contract proof at line N, column N: the expansion did not parse as Click (report this"
   }
  ],
  "fixed": [
-  "audit:examples/arena/arena_cells.click",
-  "audit:examples/detachable-buffer/detachable_buffer.click:62:5",
-  "audit:examples/rbtree/rbtree-augmented/rbtree_size_change_child.click:67:68",
-  "audit:examples/rbtree/rbtree-augmented/rbtree_size_insert_color_flip.click:95:92",
-  "audit:examples/rbtree/rbtree-augmented/rbtree_size_insert_context_color_flip.click:145:107",
-  "audit:examples/rbtree/rbtree-augmented/rbtree_size_insert_context_double_far_rotation.click:142:141",
-  "audit:examples/rbtree/rbtree-augmented/rbtree_size_insert_context_double_middle_subtree_rotation.click:150:200",
-  "audit:examples/rbtree/rbtree-augmented/rbtree_size_insert_context_double_rotation.click:123:121",
-  "audit:examples/rbtree/rbtree-augmented/rbtree_size_insert_context_focus_rotation.click:124:144",
-  "audit:examples/rbtree/rbtree-augmented/rbtree_size_insert_context_middle_rotation.click:115:149",
-  "audit:examples/rbtree/rbtree-augmented/rbtree_size_insert_context_middle_subtree_rotation.click:115:195",
-  "audit:examples/rbtree/rbtree-augmented/rbtree_size_insert_context_rotation.click:121:119",
-  "audit:examples/rbtree/rbtree-augmented/rbtree_size_insert_context_stop.click:49:46",
-  "audit:examples/rbtree/rbtree-augmented/rbtree_size_insert_context_uncle_rotation.click:115:210",
-  "audit:examples/rbtree/rbtree-augmented/rbtree_size_insert_double_rotation.click:83:99",
-  "audit:examples/rbtree/rbtree-augmented/rbtree_size_insert_flip_boundary.click:83:46",
-  "audit:examples/rbtree/rbtree-augmented/rbtree_size_insert_flip_chain.click:113:46",
-  "audit:examples/rbtree/rbtree-augmented/rbtree_size_insert_mirrored_color_flip.click:94:94",
-  "audit:examples/rbtree/rbtree-augmented/rbtree_size_insert_mirrored_context_color_flip.click:144:109",
-  "audit:examples/rbtree/rbtree-augmented/rbtree_size_insert_mirrored_context_double_far_rotation.click:137:143",
-  "audit:examples/rbtree/rbtree-augmented/rbtree_size_insert_mirrored_context_double_middle_subtree_rotation.click:144:202",
-  "audit:examples/rbtree/rbtree-augmented/rbtree_size_insert_mirrored_context_double_rotation.click:118:123",
-  "audit:examples/rbtree/rbtree-augmented/rbtree_size_insert_mirrored_context_focus_rotation.click:119:146",
-  "audit:examples/rbtree/rbtree-augmented/rbtree_size_insert_mirrored_context_rotation.click:116:121",
-  "audit:examples/rbtree/rbtree-augmented/rbtree_size_insert_mirrored_context_uncle_rotation.click:114:212",
-  "audit:examples/rbtree/rbtree-augmented/rbtree_size_insert_mirrored_double_rotation.click:83:101",
-  "audit:examples/rbtree/rbtree-augmented/rbtree_size_insert_mirrored_rotation.click:75:93",
-  "audit:examples/rbtree/rbtree-augmented/rbtree_size_insert_rotation.click:79:82",
-  "audit:examples/rbtree/rbtree-augmented/rbtree_size_rotate_model.click:1123:49",
-  "audit:examples/rbtree/rbtree-augmented/rbtree_size_rotate_model.click:74:49",
-  "audit:examples/rbtree/rbtree-erase/rbtree_change_child.click:240:53",
-  "audit:examples/rbtree/rbtree-erase/rbtree_erase_augmented.click:164:79",
-  "audit:examples/rbtree/rbtree-erase/rbtree_erase_augmented.click:567:36",
-  "audit:examples/rbtree/rbtree-erase/rbtree_erase_color_flips_red_all.click",
-  "audit:examples/rbtree/rbtree-erase/rbtree_rotate_set_parents.click:18:22",
-  "audit:examples/rbtree/rbtree-insert/rbtree_insert.click",
-  "audit:examples/rbtree/rbtree-insert/rbtree_insert_rotation.click:58:13",
-  "audit:examples/string-get-size/string_get_size.click",
-  "audit:mdtests/a_call_given_abstract_owners_keeps_a_cell_of_a_range.md:78:1",
-  "audit:mdtests/a_call_that_locks_and_produces_keeps_what_it_promises.md:95:5",
-  "audit:mdtests/a_lent_resource_that_keeps_its_fields_but_moves_has_the_value_the_call_gives.md:43:5",
-  "audit:mdtests/a_local_a_worker_wrote_keeps_its_resource_facts.md:78:13",
-  "audit:mdtests/a_loop_calls_with_an_abstract_owner_beside_a_view.md:66:5",
-  "audit:mdtests/a_loop_calls_with_an_abstract_owner_beside_a_view.md:81:5",
-  "audit:mdtests/a_rotation_callbacks_view_needs_no_stated_boundary.md:145:33",
-  "audit:mdtests/an_element_read_before_a_call_is_read_again_after_it.md:26:1",
-  "audit:mdtests/an_integer_stated_body_fact_assembles_a_c_string_view.md:43:5",
-  "audit:mdtests/arena_prefix_free_reads_region_arena.md:83:5",
-  "audit:mdtests/cpp_class_object_state_named_in_a_proof.md:103:13",
-  "audit:mdtests/cpp_class_resource_state_lent_as_const.md:67:5",
-  "audit:mdtests/cpp_class_subclass_inherits_a_method_it_keeps.md:72:1",
-  "audit:mdtests/cpp_class_template_object_state.md:80:5",
-  "audit:mdtests/cpp_generic_class_state_in_a_resource.md:176:13",
-  "audit:mdtests/do_while_restored_field_frame_remains_separate.md:60:23",
-  "audit:mdtests/do_while_restored_frame_remains_separate.md:60:23",
-  "audit:mdtests/entry_alignment_premise_expands.md:165:13",
-  "audit:mdtests/joined_pointer_field_store_rewrites_model_alias.md",
-  "audit:mdtests/owned_range_fact_across_a_preserved_pointer_call.md:42:5",
-  "audit:mdtests/owned_range_fact_direct_base_rejoins.md:27:5",
-  "audit:mdtests/rb_next.md:1705:28",
-  "audit:mdtests/rb_prev.md:1700:28",
-  "audit:mdtests/rb_replace_node.md:261:5",
-  "audit:mdtests/resource_field_memory_endpoint.md:78:5",
-  "audit:mdtests/resource_unfold_binds_scalar_field.md:67:23",
-  "audit:mdtests/resource_unfold_reads_the_opened_field.md:51:23",
-  "example:arena",
-  "example:rbtree/rbtree-erase",
-  "example:rbtree/rbtree-insert",
-  "example:string-get-size",
-  "integration:cjson",
-  "lowering:fact-stability differs",
-  "mdtest:branch_interface_rejects_changed_aliased_wide_word.md",
-  "mdtest:joined_pointer_field_read_rejects_different_field.md",
-  "mdtest:joined_pointer_field_store_rewrites_model_alias.md",
-  "test:click-kernel kernel::borrows::tests::scaling_tests::overlapping_memory_view_clustering_handles_chains_and_equal_starts",
-  "test:click-kernel kernel::functions::callback_contract_tests::scaling_tests::checked_transition_projection_ignores_unrelated_caller_frame",
-  "test:click-kernel kernel::functions::mixed_return_resources::scaling_tests::composite_parameter_footprints_scale_with_parts_not_the_frame_or_alias_classes",
-  "test:click-kernel kernel::primitives::memory_equality_index::cell_tests::scaling_tests::captured_interior_pointer_reads_keep_owned_bounds_and_opaque_base_identity",
-  "test:click-kernel kernel::primitives::memory_equality_index::cell_tests::scaling_tests::checked_attachment_is_flat_beside_unrelated_equality_history",
-  "test:click-kernel kernel::primitives::memory_equality_index::cell_tests::scaling_tests::first_memory_occurrence_on_a_sibling_uses_closed_equality_state",
-  "test:click-kernel kernel::primitives::memory_equality_index::projection_tests::scaling_tests::fresh_and_framing_publication_do_not_scan_ambient_inputs",
-  "test:click-kernel kernel::tests::resource_tests::scaling_tests::narrow_ownership_query_scales_with_selected_pieces",
-  "test:click-kernel kernel::tests::resource_tests::scaling_tests::native_ownership_query_scales_with_selected_pieces",
-  "test:click-verifier program_tests::linux_rbtree::linux_rbtree_locked_contracts_verify_offline",
-  "test:click-verifier surface::tests::expansion_tests::an_unfold_bound_scalar_field_expands_and_reverifies",
-  "test:click-verifier surface::tests::expansion_tests::cpp_allocation_rewrites_expand_and_replay",
-  "test:click-verifier surface::tests::expansion_tests::opened_field_replays_with_ordinary_preservation",
-  "test:click-verifier surface::tests::expansion_tests::original_arena_alloc_expands_without_transport_and_rechecks",
-  "test:click-verifier surface::tests::expansion_tests::original_arena_init_expands_without_transport_and_rechecks",
-  "test:click-verifier surface::tests::expansion_tests::original_arena_pipeline_return_expands_without_transport_and_rechecks",
-  "test:click-verifier surface::tests::expansion_tests::original_arena_write_expands_without_transport_and_rechecks",
-  "test:click-verifier surface::tests::expansion_tests::returned_struct_pointer_lemmas_survive_expansion_and_retained_verification",
-  "test:click-verifier surface::tests::expansion_tests::saved_memory_descriptors_expand_and_replay",
-  "test:click-verifier surface::tests::expansion_tests::store_ownership_frame_repairs_expand_without_search",
-  "test:click-verifier surface::tests::preservation::pointer_rejection_prefixes_expand_and_replay",
-  "test:click-verifier surface::tests::preservation::resource_scope_preservation_migrations_expand_and_replay",
-  "test:click-verifier surface::tests::scaling_tests::owned_parameter_field_store_work_is_flat",
-  "test:click-verifier surface::tests::step_shape_scaling_tests::pointer_field_links_cost_the_same_at_every_position",
-  "test:clicklang::bin/click audit::tests::an_unfold_bound_scalar_field_audits_every_site",
-  "test:clicklang::bin/click expand::tests::a_large_certificate_expands_within_separate_phase_budgets",
-  "test:clicklang::bitcoin_core_money_range pinned_spanreader_read32_verifies_and_replays_both_outcomes_offline",
-  "test:clicklang::documentation local_markdown_links_resolve",
-  "test:clicklang::examples cell_source_repair_arena_replays",
-  "test:clicklang::examples pointer_history_repair_arena_replays",
-  "test:clicklang::examples rbtree_erase_color_flips_red_all_requires_left_detached_child_link",
-  "test:clicklang::examples rbtree_erase_color_flips_red_all_requires_left_inner_parent_link",
-  "test:clicklang::examples rbtree_erase_color_general_flips_outer_left_requires_parent_child_link",
-  "test:clicklang::examples rbtree_erase_color_general_flips_outer_requires_far_child_blackening",
-  "test:clicklang::examples rbtree_erase_color_general_flips_outer_requires_near_parent",
-  "test:clicklang::examples rbtree_erase_color_general_flips_outer_right_requires_parent_child_link",
-  "test:clicklang::examples rbtree_erase_color_general_flips_red_exit_left_requires_parent_link",
-  "test:clicklang::examples rbtree_erase_color_general_flips_red_exit_left_requires_sibling_link",
-  "test:clicklang::examples rbtree_erase_color_general_flips_red_exit_requires_near_blackening",
-  "test:clicklang::examples rbtree_erase_color_general_flips_red_exit_requires_near_parent",
-  "test:clicklang::examples rbtree_erase_color_general_flips_red_exit_requires_near_sibling_cursor",
-  "test:clicklang::examples rbtree_erase_color_general_flips_red_exit_requires_red_parent",
-  "test:clicklang::examples rbtree_erase_color_general_flips_red_exit_right_requires_parent_link",
-  "test:clicklang::examples rbtree_erase_color_general_flips_red_exit_right_requires_sibling_link",
-  "test:clicklang::examples rbtree_erase_color_general_flips_requires_focus_ascent",
-  "test:clicklang::examples rbtree_erase_color_general_flips_rotations_requires_first_grandchild_blackening",
-  "test:clicklang::examples rbtree_erase_color_general_flips_rotations_requires_first_grandchild_parent",
-  "test:clicklang::examples rbtree_erase_color_general_flips_rotations_requires_inner_node_as_sibling",
-  "test:clicklang::examples rbtree_erase_color_general_flips_rotations_requires_old_sibling_as_far_child",
-  "test:clicklang::examples rbtree_erase_color_general_flips_rotations_right_requires_inner_child_link",
-  "test:clicklang::examples rbtree_erase_color_general_flips_rotations_right_requires_sibling_child_link",
-  "test:clicklang::examples rbtree_erase_color_general_inner_left_requires_attached_old_sibling",
-  "test:clicklang::examples rbtree_erase_color_general_inner_left_requires_detached_inner_child",
-  "test:clicklang::examples rbtree_erase_color_general_inner_left_requires_old_sibling_parent",
-  "test:clicklang::examples rbtree_erase_color_general_inner_right_requires_attached_old_sibling",
-  "test:clicklang::examples rbtree_erase_color_general_inner_right_requires_detached_inner_child",
-  "test:clicklang::examples rbtree_erase_color_general_outer_left_requires_parent_blackening",
-  "test:clicklang::examples rbtree_erase_color_general_outer_left_requires_sibling_child_link",
-  "test:clicklang::examples rbtree_erase_color_general_outer_nonempty_left_requires_near_link",
-  "test:clicklang::examples rbtree_erase_color_general_outer_nonempty_right_requires_near_link",
-  "test:clicklang::examples rbtree_erase_color_general_outer_right_requires_sibling_child_link",
-  "test:clicklang::examples rbtree_erase_color_general_red_left_requires_parent_blackening",
-  "test:clicklang::examples rbtree_erase_color_general_red_left_requires_sibling_recoloring",
-  "test:clicklang::examples rbtree_erase_color_general_red_left_requires_the_sibling_parent",
-  "test:clicklang::examples rbtree_erase_color_general_red_sibling_left_requires_sibling_link",
-  "test:clicklang::examples rbtree_erase_color_general_red_sibling_outer_left_requires_second_parent_link",
-  "test:clicklang::examples rbtree_erase_color_general_red_sibling_outer_right_requires_second_parent_link",
-  "test:clicklang::examples rbtree_erase_color_general_red_sibling_right_requires_sibling_link",
-  "test:clicklang::examples rbtree_erase_color_general_root_left_requires_the_null_parent_cursor",
-  "test:clicklang::examples rbtree_insert_whole_claim_expansion_verifies",
-  "test:clicklang::examples rbtree_sized_context_double_rotation_retained_session_expansion_rechecks",
-  "test:clicklang::examples rbtree_sized_context_rotation_retained_session_expansion_rechecks",
-  "test:clicklang::examples rbtree_sized_mirrored_context_double_rotation_retained_session_expansion_rechecks",
-  "test:clicklang::examples rbtree_sized_mirrored_context_rotation_retained_session_expansion_rechecks",
-  "test:clicklang::examples rbtree_sized_uncle_rotation_origin_order_and_expansion_recheck",
-  "test:clicklang::examples rbtree_solve_recolor_expansion_rechecks",
-  "test:clicklang::examples separation_history_repairs_expand_and_replay",
-  "test:clicklang::examples written_store_alias_frame_expands_and_rechecks"
+  "audit:examples/rbtree/rbtree-augmented/rbtree_size_insert_mirrored_double_rotation.click",
+  "example:rbtree/rbtree-augmented",
+  "test:click-verifier surface::proof::proof_object::tests::contextual_store_step_scales_with_unrelated_named_facts",
+  "test:clicklang::bin/click tests::documented_entry_restrictions_report_contract_errors",
+  "test:clicklang::examples rbtree_sized_mirrored_double_rotation_retained_session_expansion_rechecks"
  ],
  "not_run": [],
  "groups": [],
  "slowest": [
   {
    "id": "test:click-verifier surface::tests::execution_tests::every_mdtest_names_each_read_once",
-   "seconds": 598.65
-  },
-  {
-   "id": "test:clicklang::compiler_import pinned_zlib_incremental_c_matches_checked_shared_specification_offline",
-   "seconds": 290.19
+   "seconds": 829.82
   },
   {
    "id": "test:clicklang::compiler_import pinned_zlib_full_stream_matches_checked_shared_specification_offline",
-   "seconds": 255.07
+   "seconds": 365.11
   },
   {
-   "id": "test:clicklang::compiler_import pinned_zlib_canonical_seed_matches_checked_shared_specification_offline",
-   "seconds": 251.88
-  },
-  {
-   "id": "test:clicklang::rust_import adler2_helpers::charon_adler2_general_compute_tools_recheck_original_contract",
-   "seconds": 216.1
-  },
-  {
-   "id": "test:clicklang::compiler_import pinned_zlib_stream_matches_checked_shared_specification_offline",
-   "seconds": 213.25
-  },
-  {
-   "id": "test:clicklang::compiler_import pinned_zlib_canonical_seed_lemmas_have_checked_bodies",
-   "seconds": 166.27
-  },
-  {
-   "id": "test:clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_tools_recheck_original_contract",
-   "seconds": 161.24
-  },
-  {
-   "id": "test:clicklang::rust_import adler2_helpers::adler32_prepared_demonstration_verifies_offline",
-   "seconds": 160.45
-  },
-  {
-   "id": "test:clicklang::compiler_import pinned_zlib_full_stream_lemmas_have_checked_bodies",
-   "seconds": 152.12
-  },
-  {
-   "id": "test:clicklang::compiler_import pinned_zlib_seeded_batch_lemmas_have_checked_bodies",
-   "seconds": 141.01
-  },
-  {
-   "id": "integration:cjson",
-   "seconds": 139.0
-  },
-  {
-   "id": "test:clicklang::compiler_import pinned_zlib_nmax_batch_matches_checked_shared_specification_offline",
-   "seconds": 134.18
-  },
-  {
-   "id": "test:clicklang::compiler_import pinned_zlib_repeated_blocks_match_checked_shared_specification_offline",
-   "seconds": 125.49
+   "id": "test:clicklang::compiler_import pinned_zlib_incremental_c_matches_checked_shared_specification_offline",
+   "seconds": 301.94
   },
   {
    "id": "test:clicklang::rust_import charon_a_mutable_reference_cannot_exchange_the_loan_it_holds",
-   "seconds": 113.71
+   "seconds": 298.89
+  },
+  {
+   "id": "test:clicklang::compiler_import pinned_zlib_canonical_seed_matches_checked_shared_specification_offline",
+   "seconds": 268.93
+  },
+  {
+   "id": "test:clicklang::rust_import adler2_helpers::charon_adler2_general_compute_tools_recheck_original_contract",
+   "seconds": 238.52
+  },
+  {
+   "id": "test:clicklang::rust_import adler2_helpers::adler32_prepared_demonstration_verifies_offline",
+   "seconds": 238.01
+  },
+  {
+   "id": "test:clicklang::compiler_import pinned_zlib_canonical_seed_lemmas_have_checked_bodies",
+   "seconds": 228.38
+  },
+  {
+   "id": "test:clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_tools_recheck_original_contract",
+   "seconds": 224.68
+  },
+  {
+   "id": "test:clicklang::compiler_import pinned_zlib_stream_matches_checked_shared_specification_offline",
+   "seconds": 223.38
+  },
+  {
+   "id": "test:clicklang::compiler_import pinned_zlib_seeded_batch_lemmas_have_checked_bodies",
+   "seconds": 200.31
+  },
+  {
+   "id": "test:clicklang::compiler_import pinned_zlib_repeated_blocks_match_checked_shared_specification_offline",
+   "seconds": 182.1
+  },
+  {
+   "id": "test:clicklang::compiler_import pinned_zlib_full_stream_lemmas_have_checked_bodies",
+   "seconds": 161.25
+  },
+  {
+   "id": "test:clicklang::compiler_import pinned_zlib_nmax_batch_matches_checked_shared_specification_offline",
+   "seconds": 140.87
+  },
+  {
+   "id": "test:clicklang::compiler_import pinned_zlib_sixteen_block_matches_checked_shared_specification_offline",
+   "seconds": 140.78
   }
  ],
  "counts": [
@@ -342,14 +205,14 @@
    "audit": "fact-stability",
    "outcome": "failing",
    "count": 0,
-   "previous": 1,
+   "previous": 0,
    "rose": false
   },
   {
    "audit": "fact-stability",
    "outcome": "checked",
-   "count": 1013067,
-   "previous": 968674,
+   "count": 1023944,
+   "previous": 1013067,
    "rose": false
   },
   {
@@ -362,8 +225,8 @@
   {
    "audit": "fact-stability",
    "outcome": "unexpected",
-   "count": 1,
-   "previous": 5,
+   "count": 0,
+   "previous": 1,
    "rose": false
   },
   {
@@ -383,15 +246,15 @@
   {
    "audit": "raise-lower",
    "outcome": "failing",
-   "count": 115,
-   "previous": 162,
+   "count": 33,
+   "previous": 115,
    "rose": false
   },
   {
    "audit": "raise-lower",
    "outcome": "checked",
-   "count": 195180,
-   "previous": 185988,
+   "count": 197662,
+   "previous": 195180,
    "rose": false
   },
   {
@@ -404,394 +267,161 @@
   {
    "audit": "raise-lower",
    "outcome": "unexpected",
-   "count": 1,
-   "previous": 5,
+   "count": 0,
+   "previous": 1,
    "rose": false
   },
   {
    "audit": "raise-lower",
    "outcome": "differs",
-   "count": 84,
-   "previous": 88,
+   "count": 9,
+   "previous": 84,
    "rose": false
   },
   {
    "audit": "raise-lower",
    "outcome": "same",
-   "count": 195085,
-   "previous": 185836,
+   "count": 197632,
+   "previous": 195085,
    "rose": false
   },
   {
    "audit": "raise-lower",
    "outcome": "unlowered",
-   "count": 7,
+   "count": 8,
    "previous": 7,
-   "rose": false
+   "rose": true
   },
   {
    "audit": "raise-lower",
    "outcome": "unraised",
-   "count": 24,
-   "previous": 67,
+   "count": 16,
+   "previous": 24,
    "rose": false
   }
  ],
  "failure_first_seen": {
-  "74666195928a": "2026-12-24 98b485c25928",
-  "ab769ffd7447": "2026-12-23 50b6018b62ac",
-  "4731f762d68d": "2026-12-23 50b6018b62ac",
-  "3161ef8a762f": "2026-12-23 50b6018b62ac",
-  "0dc3a2d72220": "2026-12-23 50b6018b62ac",
-  "854d4c5a2358": "2026-12-25 7cd2653e01ba",
   "f555def314cb": "2026-12-23 50b6018b62ac",
   "7adf8380ad41": "2026-12-23 50b6018b62ac",
   "64b63c01740f": "2026-12-23 50b6018b62ac",
   "c1bfbcd948ee": "2026-12-25 7cd2653e01ba",
-  "af34e6d6e649": "2026-12-25 7cd2653e01ba",
-  "cfa66766afa7": "2026-12-25 7cd2653e01ba",
-  "16a2cd18570b": "2026-12-25 7cd2653e01ba",
-  "578a485a707c": "2026-12-25 7cd2653e01ba",
-  "752f40262a75": "2026-12-25 7cd2653e01ba",
-  "87cbd8c611ce": "2026-12-28 11bbb1953ea1",
-  "d38c54cbd2a4": "2026-12-23 50b6018b62ac",
-  "69be75e81562": "2026-12-23 50b6018b62ac",
-  "73bb3393daa8": "2026-12-25 7cd2653e01ba",
-  "e74e9f671b99": "2026-12-25 7cd2653e01ba",
-  "8a510c710305": "2026-12-25 7cd2653e01ba",
-  "2fbd5165da99": "2026-12-25 7cd2653e01ba",
-  "231324291cd7": "2026-12-25 7cd2653e01ba",
-  "b0924fdec5d9": "2026-12-26 e3e13af0e9c1",
-  "6805adc05ddc": "2026-12-26 e3e13af0e9c1",
-  "a61b53f03b29": "2026-12-26 e3e13af0e9c1",
-  "ffcadb54e274": "2026-12-26 e3e13af0e9c1",
-  "9cdfe4d3b8da": "2026-12-24 98b485c25928",
-  "5fe19476fe29": "2026-12-24 98b485c25928",
-  "823d87c85356": "2026-12-24 98b485c25928",
-  "bccdb0175c63": "2026-12-24 98b485c25928",
-  "522f66d95513": "2026-12-24 98b485c25928",
-  "f5b047275505": "2026-12-24 98b485c25928",
-  "2e64ed84c164": "2026-12-25 7cd2653e01ba",
-  "7e81bea49fa8": "2026-12-25 7cd2653e01ba",
-  "935d81eca0b5": "2026-12-23 50b6018b62ac",
-  "43d437275557": "2026-12-23 50b6018b62ac",
-  "87cc1049c90f": "2026-12-23 50b6018b62ac",
-  "4e4d0d22a3b2": "2026-12-23 50b6018b62ac",
-  "1e0959dd33cc": "2026-12-23 50b6018b62ac",
-  "6f5fa65c2b3f": "2026-12-23 50b6018b62ac",
-  "2458944453f8": "2026-12-24 98b485c25928",
-  "46ab7c417e4b": "2026-12-28 11bbb1953ea1",
-  "4e29a2ff8cc1": "2026-12-28 11bbb1953ea1",
-  "e8330c8188bd": "2026-12-28 11bbb1953ea1",
-  "dfad47426c11": "2026-12-28 11bbb1953ea1",
-  "4d824c1adf01": "2026-12-28 11bbb1953ea1",
-  "e9955600ce9a": "2026-12-28 11bbb1953ea1",
-  "30cacac8f8c5": "2026-12-28 11bbb1953ea1",
-  "e3ada7ed6ac2": "2026-12-28 11bbb1953ea1",
-  "33830b97c4e9": "2026-12-26 e3e13af0e9c1",
-  "a02714cf59e3": "2026-12-26 e3e13af0e9c1",
-  "a6303ce95a44": "2026-12-24 98b485c25928",
-  "6362065f2d58": "2026-12-24 98b485c25928",
+  "dc1c5946650a": "2026-12-29 5976a08b9836",
+  "2fc0f218ab69": "2026-12-29 5976a08b9836",
+  "db9f85d33b0d": "2026-12-29 5976a08b9836",
+  "612dac252c3c": "2026-12-29 5976a08b9836",
+  "d8a8e23fc63c": "2026-12-29 5976a08b9836",
+  "268ac1b9921c": "2026-12-29 5976a08b9836",
   "7c8a500f28ef": "2026-12-24 98b485c25928",
-  "520ca6f1d7f6": "2026-12-26 e3e13af0e9c1",
-  "1fd6bd3efbf1": "2026-12-24 98b485c25928",
-  "416d15ff78b8": "2026-12-24 98b485c25928",
-  "e2193f4b6670": "2026-12-24 98b485c25928",
-  "22078d425dbc": "2026-12-24 98b485c25928",
-  "f8d56cbbf457": "2026-12-24 98b485c25928",
-  "0eb76a34d104": "2026-12-24 98b485c25928",
-  "11c7343eaabd": "2026-12-24 98b485c25928",
-  "5b5f3df55acd": "2026-12-24 98b485c25928",
-  "5199cc3a237b": "2026-12-24 98b485c25928",
-  "4ce874fa0670": "2026-12-24 98b485c25928",
-  "c3201ef9daf5": "2026-12-24 98b485c25928",
-  "3832d0c12c43": "2026-12-24 98b485c25928",
   "78ded892210e": "2026-12-25 7cd2653e01ba",
   "9dd2786a9ad4": "2026-12-25 7cd2653e01ba",
   "4b948ece08f6": "2026-12-25 7cd2653e01ba",
   "cc1758a3600c": "2026-12-25 7cd2653e01ba",
-  "1898cb2fcbf5": "2026-12-24 98b485c25928",
-  "68241a440a7e": "2026-12-24 98b485c25928",
-  "76d5d0309d11": "2026-12-23 50b6018b62ac",
-  "0953fbad3b19": "2026-12-23 50b6018b62ac",
-  "8715e845c11b": "2026-12-23 50b6018b62ac",
-  "c60b2432b732": "2026-12-23 50b6018b62ac",
-  "36171bec8663": "2026-12-23 50b6018b62ac",
-  "af3a4fed2d8f": "2026-12-24 98b485c25928",
-  "86eecdf1cffa": "2026-12-28 11bbb1953ea1",
   "bebb16537ba2": "2026-12-23 50b6018b62ac",
-  "c2b0b407793e": "2026-12-23 50b6018b62ac",
   "aa2abe5757e3": "2026-12-26 e3e13af0e9c1",
-  "47d4f4e91a99": "2026-12-26 e3e13af0e9c1",
   "562b0aa20467": "2026-12-26 e3e13af0e9c1",
-  "c7ff99075fb1": "2026-12-28 11bbb1953ea1",
-  "c974f23c41c0": "2026-12-28 11bbb1953ea1",
   "9d42e9658f0d": "2026-12-23 50b6018b62ac",
   "8f5e831b6eac": "2026-12-23 50b6018b62ac",
   "59790097b20a": "2026-12-26 e3e13af0e9c1",
   "514ed61bceaa": "2026-12-26 e3e13af0e9c1",
-  "452b35649a76": "2026-12-24 98b485c25928",
-  "411c565a1b46": "2026-12-23 50b6018b62ac",
-  "0bbc3aff6ed3": "2026-12-23 50b6018b62ac",
-  "5d9dffbcb2ed": "2026-12-25 7cd2653e01ba",
+  "0d31e8f3d4f5": "2026-12-29 5976a08b9836",
   "5f31ca63149a": "2026-12-24 98b485c25928",
   "a5034bcb7547": "2026-12-24 98b485c25928",
   "2e00f5dd6eae": "2026-12-24 98b485c25928",
   "a6f280851e2e": "2026-12-24 98b485c25928",
-  "3915712800f1": "2026-12-23 50b6018b62ac",
-  "9adb9cd07620": "2026-12-23 50b6018b62ac",
-  "399b4877e1cf": "2026-12-24 98b485c25928",
-  "5beef29d59a5": "2026-12-24 98b485c25928",
   "ae99485cd889": "2026-12-25 7cd2653e01ba",
-  "3e20fbd2016e": "2026-12-25 7cd2653e01ba",
-  "478651860b4e": "2026-12-25 7cd2653e01ba",
   "192c1a52c921": "2026-12-25 7cd2653e01ba",
-  "25538d723503": "2026-12-25 7cd2653e01ba",
-  "79f6067920c4": "2026-12-25 7cd2653e01ba",
   "2d6deba5260b": "2026-12-25 7cd2653e01ba",
   "cc30d180e879": "2026-12-25 7cd2653e01ba",
   "c148d9a68041": "2026-12-24 98b485c25928",
-  "68dabe6357cb": "2026-12-25 7cd2653e01ba",
-  "d4fd2e1df7a3": "2026-12-23 50b6018b62ac",
-  "ba1a6641867f": "2026-12-28 11bbb1953ea1"
+  "68dabe6357cb": "2026-12-25 7cd2653e01ba"
  },
  "new_audit_failures": [
   {
    "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "ResourceSeparate",
-   "container": "mdtests/a_store_in_an_open_body_can_reach_what_stood_beside_the_resource.md",
-   "place": "a_store_in_an_open_body_can_reach_what_stood_beside_the_resource.md:26:3",
-   "fact": "separate(vec(n, d), memory(slot[0]))",
-   "raised": "separate(vec(n, d), memory((slot as (int32 *))[0..1]))",
-   "lowered": "separate(vec(n, d), memory(slot[0]))",
-   "reproduce": "click audit raise-lower --claim a_store_in_an_open_body_can_reach_what_stood_beside_the_resource.md:26:3 mdtests/a_store_in_an_open_body_can_reach_what_stood_beside_the_resource.md",
-   "id": "30cacac8f8c5"
+   "outcome": "unlowered",
+   "kind": "predicate:internal",
+   "container": "mdtests/pointers_in_one_allocation_can_be_too_far_apart_to_subtract.md",
+   "place": "pointers_in_one_allocation_can_be_too_far_apart_to_subtract.md:12:5",
+   "fact": "defined((char *)p + 5000000000000000000 - (char *)p + -5000000000000000000)",
+   "raised": "defined(((p + 5000000000000000000u64) - (p + -5000000000000000000i64)))",
+   "lowered": "",
+   "reproduce": "click audit raise-lower --claim pointers_in_one_allocation_can_be_too_far_apart_to_subtract.md:12:5 mdtests/pointers_in_one_allocation_can_be_too_far_apart_to_subtract.md",
+   "id": "0d31e8f3d4f5"
   },
   {
    "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "ResourceContains",
-   "container": "mdtests/a_resource_does_not_contain_a_part_it_no_longer_points_at.md",
-   "place": "a_resource_does_not_contain_a_part_it_no_longer_points_at.md:22:3",
-   "fact": "contains(top(h), buf(old(h[0])))",
-   "raised": "contains(top(h), buf(old(load<struct s*>(h))))",
-   "lowered": "contains(top(h), buf(old(h[0])))",
-   "reproduce": "click audit raise-lower --claim a_resource_does_not_contain_a_part_it_no_longer_points_at.md:22:3 mdtests/a_resource_does_not_contain_a_part_it_no_longer_points_at.md",
-   "id": "46ab7c417e4b"
+   "outcome": "unlowered",
+   "kind": "predicate",
+   "container": "mdtests/a_proof_may_address_a_local_another_function_shares_the_name_of.md",
+   "place": "a_proof_may_address_a_local_another_function_shares_the_name_of.md:41:3",
+   "fact": "ok2(&i)",
+   "raised": "ok2((\"s.c\"::g.local(0).storage(implicit) as (uint8 *)))",
+   "lowered": "",
+   "reproduce": "click audit raise-lower --claim a_proof_may_address_a_local_another_function_shares_the_name_of.md:41:3 mdtests/a_proof_may_address_a_local_another_function_shares_the_name_of.md",
+   "id": "268ac1b9921c"
   },
   {
    "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "ResourceSeparate",
-   "container": "mdtests/a_separation_does_not_outlive_a_write_in_an_open_resource.md",
-   "place": "a_separation_does_not_outlive_a_write_in_an_open_resource.md:41:3",
-   "fact": "separate(vec(n, d), memory(slot[0]))",
-   "raised": "separate(vec(n, d), memory((slot as (int32 *))[0..1]))",
-   "lowered": "separate(vec(n, d), memory(slot[0]))",
-   "reproduce": "click audit raise-lower --claim a_separation_does_not_outlive_a_write_in_an_open_resource.md:41:3 mdtests/a_separation_does_not_outlive_a_write_in_an_open_resource.md",
-   "id": "4d824c1adf01"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "ResourceSeparate",
-   "container": "mdtests/a_separation_does_not_hold_in_an_open_resource_a_loop_writes.md",
-   "place": "a_separation_does_not_hold_in_an_open_resource_a_loop_writes.md:32:3",
-   "fact": "separate(vec(n, d), memory(slot[0]))",
-   "raised": "separate(vec(n, d), memory((slot as (int32 *))[0..1]))",
-   "lowered": "separate(vec(n, d), memory(slot[0]))",
-   "reproduce": "click audit raise-lower --claim a_separation_does_not_hold_in_an_open_resource_a_loop_writes.md:32:3 mdtests/a_separation_does_not_hold_in_an_open_resource_a_loop_writes.md",
-   "id": "4e29a2ff8cc1"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "ResourceContains",
-   "container": "mdtests/break_after_a_call_keeps_memory_owned_under_an_equal_name.md",
-   "place": "break_after_a_call_keeps_memory_owned_under_an_equal_name.md:26:3",
-   "fact": "contains(memory(q[1]), region(1).footprint)",
-   "raised": "contains(memory((((q + 1) as Pointer) as (uint8 *))[0..1]), region(1).footprint)",
-   "lowered": "contains(memory(q[1]), region(1).footprint)",
-   "reproduce": "click audit raise-lower --claim break_after_a_call_keeps_memory_owned_under_an_equal_name.md:26:3 mdtests/break_after_a_call_keeps_memory_owned_under_an_equal_name.md",
-   "id": "86eecdf1cffa"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "ResourceSeparate",
-   "container": "mdtests/a_grown_resource_is_not_separate_from_the_cell_it_took_in.md",
-   "place": "a_grown_resource_is_not_separate_from_the_cell_it_took_in.md:25:3",
-   "fact": "separate(buffer(p), memory(a[2]))",
-   "raised": "separate(buffer(p), memory(((a + 2) as (int32 *))[0..1]))",
-   "lowered": "separate(buffer(p), memory(a[2]))",
-   "reproduce": "click audit raise-lower --claim a_grown_resource_is_not_separate_from_the_cell_it_took_in.md:25:3 mdtests/a_grown_resource_is_not_separate_from_the_cell_it_took_in.md",
-   "id": "87cbd8c611ce"
-  },
-  {
-   "audit": "expansion",
-   "outcome": "failed",
-   "kind": "site",
-   "container": "examples/rbtree/rbtree-augmented/rbtree_size_insert_mirrored_double_rotation.click",
-   "place": "examples/rbtree/rbtree-augmented/rbtree_size_insert_mirrored_double_rotation.click",
-   "fact": "could not lower resource `sized_at` argument 0: missing pure fact",
+   "outcome": "unraised",
+   "kind": "not/equal:algebraic",
+   "container": "mdtests/a_node_stays_usable_while_a_returned_list_may_hold_it.md",
+   "place": "a_node_stays_usable_while_a_returned_list_may_hold_it.md:61:119",
+   "fact": "not (<unnamed A> == Links::Nil)",
    "raised": "",
    "lowered": "",
-   "reproduce": "cargo run --release --bin click -- audit examples/rbtree/rbtree-augmented/rbtree_size_insert_mirrored_double_rotation.click",
-   "id": "ba1a6641867f"
+   "reproduce": "click audit raise-lower --claim a_node_stays_usable_while_a_returned_list_may_hold_it.md:61:119 mdtests/a_node_stays_usable_while_a_returned_list_may_hold_it.md",
+   "id": "2fc0f218ab69"
   },
   {
    "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "ResourceSeparate",
-   "container": "mdtests/cpp_a_separation_does_not_outlive_a_write_in_an_open_resource.md",
-   "place": "cpp_a_separation_does_not_outlive_a_write_in_an_open_resource.md:21:3",
-   "fact": "separate(vec(n, d), memory(slot[0]))",
-   "raised": "separate(vec(n, d), memory((slot as (int32 *))[0..1]))",
-   "lowered": "separate(vec(n, d), memory(slot[0]))",
-   "reproduce": "click audit raise-lower --claim cpp_a_separation_does_not_outlive_a_write_in_an_open_resource.md:21:3 mdtests/cpp_a_separation_does_not_outlive_a_write_in_an_open_resource.md",
-   "id": "c7ff99075fb1"
+   "outcome": "unlowered",
+   "kind": "predicate:internal",
+   "container": "mdtests/a_pointer_distance_at_byte_offsets_must_fit.md",
+   "place": "a_pointer_distance_at_byte_offsets_must_fit.md:12:5",
+   "fact": "defined((char *)p + 8000000000000000000 - (char *)p + -8000000000000000000)",
+   "raised": "defined(((p + 8000000000000000000u64) as (int32 *) - (p + -8000000000000000000i64) as (int32 *)))",
+   "lowered": "",
+   "reproduce": "click audit raise-lower --claim a_pointer_distance_at_byte_offsets_must_fit.md:12:5 mdtests/a_pointer_distance_at_byte_offsets_must_fit.md",
+   "id": "612dac252c3c"
   },
   {
    "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "ResourceSeparate",
-   "container": "mdtests/cpp_a_separation_does_not_outlive_a_write_in_an_open_resource.md",
-   "place": "cpp_a_separation_does_not_outlive_a_write_in_an_open_resource.md:21:3",
-   "fact": "separate(vec(n, d), memory(slot[0..*n]))",
-   "raised": "separate(vec(n, d), memory((slot as (int32 *))[0..old(n[0])]))",
-   "lowered": "separate(vec(n, d), memory(slot[0..*n]))",
-   "reproduce": "click audit raise-lower --claim cpp_a_separation_does_not_outlive_a_write_in_an_open_resource.md:21:3 mdtests/cpp_a_separation_does_not_outlive_a_write_in_an_open_resource.md",
-   "id": "c974f23c41c0"
+   "outcome": "unlowered",
+   "kind": "and/implies/condition:Compare(int32 ==)",
+   "container": "mdtests/a_proof_may_address_a_local_another_function_shares_the_name_of.md",
+   "place": "a_proof_may_address_a_local_another_function_shares_the_name_of.md:41:3",
+   "fact": "(ok2(&i) implies idp(&i) == 1) and (idp(&i) == 1 implies ok2(&i))",
+   "raised": "(ok2((\"s.c\"::g.local(0).storage(implicit) as (uint8 *))) implies idp((\"s.c\"::g.local(0).storage(implicit) as (int32 *))) == 1) and (idp((\"s.c\"::g.local(0).storage(implicit) as (int32 *))) == 1 implies ok2((\"s.c\"::g.local(0).storage(implicit) as (uint8 *))))",
+   "lowered": "",
+   "reproduce": "click audit raise-lower --claim a_proof_may_address_a_local_another_function_shares_the_name_of.md:41:3 mdtests/a_proof_may_address_a_local_another_function_shares_the_name_of.md",
+   "id": "d8a8e23fc63c"
   },
   {
    "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "ResourceSeparate",
-   "container": "mdtests/a_separation_does_not_outlive_a_write_to_an_open_local.md",
-   "place": "a_separation_does_not_outlive_a_write_to_an_open_local.md:29:3",
-   "fact": "separate(vec(p, d), memory(slot[0]))",
-   "raised": "separate(vec(&x, d), memory((slot as (int32 *))[0..1]))",
-   "lowered": "separate(vec(p, d), memory(slot[0]))",
-   "reproduce": "click audit raise-lower --claim a_separation_does_not_outlive_a_write_to_an_open_local.md:29:3 mdtests/a_separation_does_not_outlive_a_write_to_an_open_local.md",
-   "id": "dfad47426c11"
+   "outcome": "unraised",
+   "kind": "ResourceContains",
+   "container": "mdtests/a_node_stays_usable_while_a_returned_list_may_hold_it.md",
+   "place": "a_node_stays_usable_while_a_returned_list_may_hold_it.md:61:119",
+   "fact": "contains(list_at(r), region(6).footprint)",
+   "raised": "",
+   "lowered": "",
+   "reproduce": "click audit raise-lower --claim a_node_stays_usable_while_a_returned_list_may_hold_it.md:61:119 mdtests/a_node_stays_usable_while_a_returned_list_may_hold_it.md",
+   "id": "db9f85d33b0d"
   },
   {
    "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "ResourceSeparate",
-   "container": "mdtests/a_store_in_an_open_body_can_reach_what_stood_beside_the_resource.md",
-   "place": "a_store_in_an_open_body_can_reach_what_stood_beside_the_resource.md:26:3",
-   "fact": "separate(vec(n, d), memory(slot[0..*n]))",
-   "raised": "separate(vec(n, d), memory((slot as (int32 *))[0..old(n[0])]))",
-   "lowered": "separate(vec(n, d), memory(slot[0..*n]))",
-   "reproduce": "click audit raise-lower --claim a_store_in_an_open_body_can_reach_what_stood_beside_the_resource.md:26:3 mdtests/a_store_in_an_open_body_can_reach_what_stood_beside_the_resource.md",
-   "id": "e3ada7ed6ac2"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "ResourceSeparate",
-   "container": "mdtests/a_separation_does_not_hold_in_an_open_resource_a_loop_writes.md",
-   "place": "a_separation_does_not_hold_in_an_open_resource_a_loop_writes.md:32:3",
-   "fact": "separate(vec(n, d), memory(slot[0..*n]))",
-   "raised": "separate(vec(n, d), memory((slot as (int32 *))[0..old(n[0])]))",
-   "lowered": "separate(vec(n, d), memory(slot[0..*n]))",
-   "reproduce": "click audit raise-lower --claim a_separation_does_not_hold_in_an_open_resource_a_loop_writes.md:32:3 mdtests/a_separation_does_not_hold_in_an_open_resource_a_loop_writes.md",
-   "id": "e8330c8188bd"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "ResourceSeparate",
-   "container": "mdtests/a_separation_does_not_outlive_a_write_in_an_open_resource.md",
-   "place": "a_separation_does_not_outlive_a_write_in_an_open_resource.md:41:3",
-   "fact": "separate(vec(n, d), memory(slot[0..*n]))",
-   "raised": "separate(vec(n, d), memory((slot as (int32 *))[0..old(n[0])]))",
-   "lowered": "separate(vec(n, d), memory(slot[0..*n]))",
-   "reproduce": "click audit raise-lower --claim a_separation_does_not_outlive_a_write_in_an_open_resource.md:41:3 mdtests/a_separation_does_not_outlive_a_write_in_an_open_resource.md",
-   "id": "e9955600ce9a"
+   "outcome": "unraised",
+   "kind": "not/equal:algebraic",
+   "container": "mdtests/a_node_is_not_usable_after_a_call_returns_a_list_that_owns_no_block.md",
+   "place": "a_node_is_not_usable_after_a_call_returns_a_list_that_owns_no_block.md:72:119",
+   "fact": "not (<unnamed A> == Links::Nil)",
+   "raised": "",
+   "lowered": "",
+   "reproduce": "click audit raise-lower --claim a_node_is_not_usable_after_a_call_returns_a_list_that_owns_no_block.md:72:119 mdtests/a_node_is_not_usable_after_a_call_returns_a_list_that_owns_no_block.md",
+   "id": "dc1c5946650a"
   }
  ],
  "shapes": [
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "ResourceContains",
-   "count": 20,
-   "new": 2,
-   "example": {
-    "id": "3161ef8a762f",
-    "container": "mdtests/a_call_writing_calloc_memory_through_a_returned_pointer_ends_its_zeros.md",
-    "fact": "contains(memory(q[1]), region(8).footprint)",
-    "reproduce": "click audit raise-lower --claim a_call_writing_calloc_memory_through_a_returned_pointer_ends_its_zeros.md:37:5 mdtests/a_call_writing_calloc_memory_through_a_returned_pointer_ends_its_zeros.md"
-   }
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "ResourceSeparate",
-   "count": 11,
-   "new": 10,
-   "example": {
-    "id": "87cbd8c611ce",
-    "container": "mdtests/a_grown_resource_is_not_separate_from_the_cell_it_took_in.md",
-    "fact": "separate(buffer(p), memory(a[2]))",
-    "reproduce": "click audit raise-lower --claim a_grown_resource_is_not_separate_from_the_cell_it_took_in.md:25:3 mdtests/a_grown_resource_is_not_separate_from_the_cell_it_took_in.md"
-   }
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "predicate:internal",
-   "count": 11,
-   "new": 0,
-   "example": {
-    "id": "5fe19476fe29",
-    "container": "mdtests/a_pointer_distance_at_byte_offsets_must_fit.md",
-    "fact": "defined(&p[k] - &p[10446744073709551616u64])",
-    "reproduce": "click audit raise-lower --claim a_pointer_distance_at_byte_offsets_must_fit.md:12:5 mdtests/a_pointer_distance_at_byte_offsets_must_fit.md"
-   }
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:Compare(int32 ==)",
-   "count": 9,
-   "new": 0,
-   "example": {
-    "id": "74666195928a",
-    "container": "mdtests/a_call_reads_a_written_range_at_an_offset.md",
-    "fact": "statement(0).call(at, 0).result == old(*(q[(a + 5)])) as int32",
-    "reproduce": "click audit raise-lower --claim a_call_reads_a_written_range_at_an_offset.md:24:1 mdtests/a_call_reads_a_written_range_at_an_offset.md"
-   }
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:PointerEqual",
-   "count": 7,
-   "new": 0,
-   "example": {
-    "id": "231324291cd7",
-    "container": "mdtests/a_loop_call_advances_a_local_pointer_through_its_address.md",
-    "fact": "(c[(i + 1)]) == (c[(i + 1u64)])",
-    "reproduce": "click audit raise-lower --claim a_loop_call_advances_a_local_pointer_through_its_address.md:46:3 mdtests/a_loop_call_advances_a_local_pointer_through_its_address.md"
-   }
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:AddressEqual",
-   "count": 6,
-   "new": 0,
-   "example": {
-    "id": "c1bfbcd948ee",
-    "container": "mdtests/a_fold_may_hide_the_address_of_an_unaddressed_local.md",
-    "fact": "&i != 0",
-    "reproduce": "click audit raise-lower --claim a_fold_may_hide_the_address_of_an_unaddressed_local.md:28:3 mdtests/a_fold_may_hide_the_address_of_an_unaddressed_local.md"
-   }
-  },
   {
    "audit": "raise-lower",
    "outcome": "unraised",
@@ -807,28 +437,15 @@
   },
   {
    "audit": "raise-lower",
-   "outcome": "unraised",
-   "kind": "equal:sequence",
+   "outcome": "differs",
+   "kind": "predicate:internal",
    "count": 5,
    "new": 0,
    "example": {
-    "id": "43d437275557",
-    "container": "mdtests/a_quantifier_opens_inside_sequences_of_any_element_type.md",
-    "fact": "[flag(w)] ++ [z] == [z, z]",
-    "reproduce": "click audit raise-lower --claim a_quantifier_opens_inside_sequences_of_any_element_type.md:29:5 mdtests/a_quantifier_opens_inside_sequences_of_any_element_type.md"
-   }
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:Compare(uint8 ==)",
-   "count": 4,
-   "new": 0,
-   "example": {
-    "id": "16a2cd18570b",
-    "container": "mdtests/a_function_using_a_slices_length_changes_with_the_bytes.md",
-    "fact": "old(last(slice::from_raw_parts(p, 2u64))) == (if width(slice::from_raw_parts(p, 2u64)) == 2u64 { p[1] } else { 0 })",
-    "reproduce": "click audit raise-lower --claim a_function_using_a_slices_length_changes_with_the_bytes.md:23:1 mdtests/a_function_using_a_slices_length_changes_with_the_bytes.md"
+    "id": "ae99485cd889",
+    "container": "mdtests/two_cursors_of_one_buffer_can_be_too_far_apart.md",
+    "fact": "defined(&p[end] - &p[i])",
+    "reproduce": "click audit raise-lower --claim two_cursors_of_one_buffer_can_be_too_far_apart.md:12:5 mdtests/two_cursors_of_one_buffer_can_be_too_far_apart.md"
    }
   },
   {
@@ -847,79 +464,40 @@
   {
    "audit": "raise-lower",
    "outcome": "differs",
-   "kind": "and/condition:IntegerLessEqual",
-   "count": 3,
+   "kind": "condition:Compare(int32 ==)",
+   "count": 2,
    "new": 0,
    "example": {
-    "id": "33830b97c4e9",
-    "container": "mdtests/a_struct_array_index_does_not_wrap_into_bounds.md",
-    "fact": "to_integer(2305843009213693952u64) * 8 <= 9223372036854775807 and to_integer(2305843009213693952u64) * 8 >= -9223372036854775808",
-    "reproduce": "click audit raise-lower --claim a_struct_array_index_does_not_wrap_into_bounds.md:21:56 mdtests/a_struct_array_index_does_not_wrap_into_bounds.md"
-   }
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:IntegerLessEqual",
-   "count": 3,
-   "new": 0,
-   "example": {
-    "id": "a02714cf59e3",
-    "container": "mdtests/a_struct_array_index_does_not_wrap_into_bounds.md",
-    "fact": "to_integer(2305843009213693952u64) * 8 <= 9223372036854775807",
-    "reproduce": "click audit raise-lower --claim a_struct_array_index_does_not_wrap_into_bounds.md:21:56 mdtests/a_struct_array_index_does_not_wrap_into_bounds.md"
+    "id": "514ed61bceaa",
+    "container": "mdtests/decode_does_not_mix_up_two_members.md",
+    "fact": "click::bytes::decode<int32>(representation(statement(0).result, 0u64, 4u64)) == old(s->y)",
+    "reproduce": "click audit raise-lower --claim decode_does_not_mix_up_two_members.md:29:3 mdtests/decode_does_not_mix_up_two_members.md"
    }
   },
   {
    "audit": "raise-lower",
    "outcome": "unlowered",
    "kind": "condition:PointerEqual",
-   "count": 3,
+   "count": 2,
    "new": 0,
    "example": {
-    "id": "af34e6d6e649",
-    "container": "mdtests/a_function_of_a_slices_length_or_address_reads_no_bytes.md",
-    "fact": "half(slice::from_raw_parts(p, n)) == slice::from_raw_parts(&p[1], n - 1u64)",
-    "reproduce": "click audit raise-lower --claim a_function_of_a_slices_length_or_address_reads_no_bytes.md:28:3 mdtests/a_function_of_a_slices_length_or_address_reads_no_bytes.md"
+    "id": "9d42e9658f0d",
+    "container": "mdtests/cpp_returned_polymorphic_reference_must_be_live.md",
+    "fact": "call(same, 0).result == &square",
+    "reproduce": "click audit raise-lower --claim cpp_returned_polymorphic_reference_must_be_live.md:41:5 mdtests/cpp_returned_polymorphic_reference_must_be_live.md"
    }
   },
   {
    "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:Compare(int64 <=)",
+   "outcome": "unlowered",
+   "kind": "predicate:internal",
    "count": 2,
-   "new": 0,
+   "new": 2,
    "example": {
-    "id": "0eb76a34d104",
-    "container": "mdtests/a_widened_negative_byte_read_as_int64_is_not_its_uint64_value.md",
-    "fact": "-128i64 <= a as uint64 as int64",
-    "reproduce": "click audit raise-lower --claim a_widened_negative_byte_read_as_int64_is_not_its_uint64_value.md:9:5 mdtests/a_widened_negative_byte_read_as_int64_is_not_its_uint64_value.md"
-   }
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:IntegerEqual",
-   "count": 2,
-   "new": 0,
-   "example": {
-    "id": "11c7343eaabd",
-    "container": "mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md",
-    "fact": "to_integer(a as uint64 - 1i64) == -8",
-    "reproduce": "click audit raise-lower --claim a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md:10:5 mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md"
-   }
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:IntegerGreaterEqual",
-   "count": 2,
-   "new": 0,
-   "example": {
-    "id": "22078d425dbc",
-    "container": "mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md",
-    "fact": "to_integer(18446744073709551609u64) - 1 >= -9223372036854775808",
-    "reproduce": "click audit raise-lower --claim a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md:10:5 mdtests/a_widened_byte_read_at_the_other_sign_is_an_arithmetic_operand.md"
+    "id": "612dac252c3c",
+    "container": "mdtests/a_pointer_distance_at_byte_offsets_must_fit.md",
+    "fact": "defined((char *)p + 8000000000000000000 - (char *)p + -8000000000000000000)",
+    "reproduce": "click audit raise-lower --claim a_pointer_distance_at_byte_offsets_must_fit.md:12:5 mdtests/a_pointer_distance_at_byte_offsets_must_fit.md"
    }
   },
   {
@@ -938,79 +516,40 @@
   {
    "audit": "raise-lower",
    "outcome": "unraised",
-   "kind": "implies/condition:PointerEqual",
+   "kind": "not/equal:algebraic",
    "count": 2,
-   "new": 0,
+   "new": 2,
    "example": {
-    "id": "935d81eca0b5",
-    "container": "mdtests/a_quantifier_opens_inside_sequences_of_any_element_type.md",
-    "fact": "[a] == [p] implies a == p",
-    "reproduce": "click audit raise-lower --claim a_quantifier_opens_inside_sequences_of_any_element_type.md:20:5 mdtests/a_quantifier_opens_inside_sequences_of_any_element_type.md"
-   }
-  },
-  {
-   "audit": "expansion",
-   "outcome": "failed",
-   "kind": "site",
-   "count": 1,
-   "new": 1,
-   "example": {
-    "id": "ba1a6641867f",
-    "container": "examples/rbtree/rbtree-augmented/rbtree_size_insert_mirrored_double_rotation.click",
-    "fact": "could not lower resource `sized_at` argument 0: missing pure fact",
-    "reproduce": "cargo run --release --bin click -- audit examples/rbtree/rbtree-augmented/rbtree_size_insert_mirrored_double_rotation.click"
+    "id": "dc1c5946650a",
+    "container": "mdtests/a_node_is_not_usable_after_a_call_returns_a_list_that_owns_no_block.md",
+    "fact": "not (<unnamed A> == Links::Nil)",
+    "reproduce": "click audit raise-lower --claim a_node_is_not_usable_after_a_call_returns_a_list_that_owns_no_block.md:72:119 mdtests/a_node_is_not_usable_after_a_call_returns_a_list_that_owns_no_block.md"
    }
   },
   {
    "audit": "raise-lower",
    "outcome": "differs",
-   "kind": "MemoryLoadable",
+   "kind": "condition:AddressEqual",
    "count": 1,
    "new": 0,
    "example": {
-    "id": "399b4877e1cf",
-    "container": "mdtests/resource_fact_index_and_range_of_different_signedness.md",
-    "fact": "viewable((p as (uint8 *))[0..(4u32 as uint64 - 0u32 as uint64) * 4u64])",
-    "reproduce": "click audit raise-lower --claim resource_fact_index_and_range_of_different_signedness.md:31:3 mdtests/resource_fact_index_and_range_of_different_signedness.md"
+    "id": "c1bfbcd948ee",
+    "container": "mdtests/a_fold_may_hide_the_address_of_an_unaddressed_local.md",
+    "fact": "&i != 0",
+    "reproduce": "click audit raise-lower --claim a_fold_may_hide_the_address_of_an_unaddressed_local.md:28:3 mdtests/a_fold_may_hide_the_address_of_an_unaddressed_local.md"
    }
   },
   {
    "audit": "raise-lower",
    "outcome": "differs",
-   "kind": "and/condition:Constant",
+   "kind": "condition:PointerEqual",
    "count": 1,
    "new": 0,
    "example": {
-    "id": "af3a4fed2d8f",
-    "container": "mdtests/ascii_trim.md",
-    "fact": "true and (0u64 == 0u64 or 0u64 == len or not click::utf8::continuation(old(data[0u64])))",
-    "reproduce": "click audit raise-lower --claim ascii_trim.md:72:5 mdtests/ascii_trim.md"
-   }
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:Compare(int64 ==)",
-   "count": 1,
-   "new": 0,
-   "example": {
-    "id": "1fd6bd3efbf1",
-    "container": "mdtests/a_value_equal_to_its_own_unsigned_difference_is_decided.md",
-    "fact": "to_integer(c as uint64 - c as uint64 / b) == 1i64",
-    "reproduce": "click audit raise-lower --claim a_value_equal_to_its_own_unsigned_difference_is_decided.md:19:5 mdtests/a_value_equal_to_its_own_unsigned_difference_is_decided.md"
-   }
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "forall/implies/condition:Compare(int32 ==)",
-   "count": 1,
-   "new": 0,
-   "example": {
-    "id": "68241a440a7e",
-    "container": "mdtests/an_entry_read_names_the_global_a_local_hides_later.md",
-    "fact": "forall (y: int32) { y == 1 implies old(*p) == 6 }",
-    "reproduce": "click audit raise-lower --claim an_entry_read_names_the_global_a_local_hides_later.md:31:3 mdtests/an_entry_read_names_the_global_a_local_hides_later.md"
+    "id": "7c8a500f28ef",
+    "container": "mdtests/a_struct_copy_keeps_no_other_pointer_in_a_word.md",
+    "fact": "q == v",
+    "reproduce": "click audit raise-lower --claim a_struct_copy_keeps_no_other_pointer_in_a_word.md:21:3 mdtests/a_struct_copy_keeps_no_other_pointer_in_a_word.md"
    }
   },
   {
@@ -1031,11 +570,11 @@
    "outcome": "unlowered",
    "kind": "and/implies/condition:Compare(int32 ==)",
    "count": 1,
-   "new": 0,
+   "new": 1,
    "example": {
-    "id": "2e64ed84c164",
+    "id": "d8a8e23fc63c",
     "container": "mdtests/a_proof_may_address_a_local_another_function_shares_the_name_of.md",
-    "fact": "(ok2(old(&i)) implies idp(&i) == 1) and (idp(&i) == 1 implies ok2(old(&i)))",
+    "fact": "(ok2(&i) implies idp(&i) == 1) and (idp(&i) == 1 implies ok2(&i))",
     "reproduce": "click audit raise-lower --claim a_proof_may_address_a_local_another_function_shares_the_name_of.md:41:3 mdtests/a_proof_may_address_a_local_another_function_shares_the_name_of.md"
    }
   },
@@ -1057,25 +596,25 @@
    "outcome": "unlowered",
    "kind": "predicate",
    "count": 1,
-   "new": 0,
+   "new": 1,
    "example": {
-    "id": "7e81bea49fa8",
+    "id": "268ac1b9921c",
     "container": "mdtests/a_proof_may_address_a_local_another_function_shares_the_name_of.md",
-    "fact": "ok2(old(&i))",
+    "fact": "ok2(&i)",
     "reproduce": "click audit raise-lower --claim a_proof_may_address_a_local_another_function_shares_the_name_of.md:41:3 mdtests/a_proof_may_address_a_local_another_function_shares_the_name_of.md"
    }
   },
   {
    "audit": "raise-lower",
    "outcome": "unraised",
-   "kind": "and/equal:sequence",
+   "kind": "ResourceContains",
    "count": 1,
-   "new": 0,
+   "new": 1,
    "example": {
-    "id": "1e0959dd33cc",
-    "container": "mdtests/a_quantifier_opens_inside_sequences_of_any_element_type.md",
-    "fact": "[flag(w)] ++ [z] == [z, z] and w == Tag::Zero",
-    "reproduce": "click audit raise-lower --claim a_quantifier_opens_inside_sequences_of_any_element_type.md:29:5 mdtests/a_quantifier_opens_inside_sequences_of_any_element_type.md"
+    "id": "db9f85d33b0d",
+    "container": "mdtests/a_node_stays_usable_while_a_returned_list_may_hold_it.md",
+    "fact": "contains(list_at(r), region(6).footprint)",
+    "reproduce": "click audit raise-lower --claim a_node_stays_usable_while_a_returned_list_may_hold_it.md:61:119 mdtests/a_node_stays_usable_while_a_returned_list_may_hold_it.md"
    }
   },
   {
@@ -1090,63 +629,24 @@
     "fact": "statement(0).call(identity, 0).result == x",
     "reproduce": "click audit raise-lower --claim c_float_negation_of_any_float_operand_keeps_signed_zero.md:37:5 mdtests/c_float_negation_of_any_float_operand_keeps_signed_zero.md"
    }
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "unraised",
-   "kind": "exists/and/equal:sequence",
-   "count": 1,
-   "new": 0,
-   "example": {
-    "id": "87cc1049c90f",
-    "container": "mdtests/a_quantifier_opens_inside_sequences_of_any_element_type.md",
-    "fact": "exists (t: Tag) { [flag(t)] ++ [z] == [z, z] and t == Tag::Zero }",
-    "reproduce": "click audit raise-lower --claim a_quantifier_opens_inside_sequences_of_any_element_type.md:29:5 mdtests/a_quantifier_opens_inside_sequences_of_any_element_type.md"
-   }
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "unraised",
-   "kind": "forall/equal:sequence",
-   "count": 1,
-   "new": 0,
-   "example": {
-    "id": "0953fbad3b19",
-    "container": "mdtests/an_opened_datatype_quantifier_replaces_its_variable_inside_a_sequence.md",
-    "fact": "forall (t: Tag) { [flag(t)] == [z] }",
-    "reproduce": "click audit raise-lower --claim an_opened_datatype_quantifier_replaces_its_variable_inside_a_sequence.md:16:5 mdtests/an_opened_datatype_quantifier_replaces_its_variable_inside_a_sequence.md"
-   }
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "unraised",
-   "kind": "implies/equal:algebraic",
-   "count": 1,
-   "new": 0,
-   "example": {
-    "id": "4e4d0d22a3b2",
-    "container": "mdtests/a_quantifier_opens_inside_sequences_of_any_element_type.md",
-    "fact": "[flag(w)] ++ [z] == [z, z] implies w == Tag::Zero",
-    "reproduce": "click audit raise-lower --claim a_quantifier_opens_inside_sequences_of_any_element_type.md:29:5 mdtests/a_quantifier_opens_inside_sequences_of_any_element_type.md"
-   }
   }
  ],
  "audit_headlines": [
   {
    "audit": "fact-stability",
    "failing": 0,
-   "checked": 1013067,
+   "checked": 1023944,
    "tracked": 242,
-   "unexpected": 1,
-   "previous_failing": 1
+   "unexpected": 0,
+   "previous_failing": 0
   },
   {
    "audit": "raise-lower",
-   "failing": 115,
-   "checked": 195180,
+   "failing": 33,
+   "checked": 197662,
    "tracked": 0,
-   "unexpected": 1,
-   "previous_failing": 162
+   "unexpected": 0,
+   "previous_failing": 115
   }
  ]
 }
