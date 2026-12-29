@@ -623,6 +623,7 @@ local libc++ copy, which is not included.
 | 517 | FALSE REFUSAL (old): ANY uint64/uint32/int64 index into an array inside a struct is refused, reads too, even after `if (i < 4)` or in a bounded loop; int32/uint8 and plain arrays work | `subobject_bounds_guards` (kernel/eval/operators.rs) wants the byte offset as int32; fall back to `subobject_position_guards` (~4 lines), local struct needs `address_base_bounds` too; write under `owns *s` = own cause, unknown | lane 27 commits locally, 23 attacks -> USER |
 | 518 | on master and #7710: a visible owned piece beside a call taking a hidden, only partly owned block with its free right is accepted (refused when the pointer is visible); a verified callee can't free it, no false claim found | lane 14 | listed; 20 and 23 try it with 14's next hash |
 | 519 | FALSE REFUSAL (old): `int *p = a + 1; p[i] = 1;` with `owns a[0..6]` and a uint64 i < 4 stops at missing resource; int i and `a[1 + i]` verify | `pointer_access_in_range` wants one 32-bit distance (lane 27, from reading) | open: size asked; check 24ac490847 first |
+| 520 | FALSE REFUSAL (before and after #8207): local array, owner with its unwritten part in a NESTED resource, loop body opens and refolds it: 'loop state join changes heap allocation lifetime' | lane 13 | open: cause + size asked |
 
 ## Large findings
 
@@ -4831,3 +4832,5 @@ generated in resource bodies. Speed not measured.
 - 19:02 (real, 12-29): **12: 430+437 candidate 916025c86e** (claude/soundness-12-loops, master 9e5555f7cd): gate 11,495, Clippy, design, fact stability ok, 0 changed vs 669b8d8543; raise-lower running; merges aaca432d5a next. Loss without way round: old head of a front-growing list after a loop that frees a given block (26 tests its repair on it). Plan: one decision with 26's repair + 508.
 - 19:02 (real, 12-29): **7: 490 READY = 79ec7ed1ce** (66031a8638 inside; gate 11,541, sets ok), only the typed push missing. Master = 9258d7c97b (#8209).
 - 19:02 (real, 12-29): **319 HOLD, QUESTION WITHDRAWN**: 21's 7,471 programs: 32 correct lost, all `while { poke(a) }` (owner lent in a loop); needs a repair (21). #8209 (user's json-c targets) is on master: candidates should also run its four integrations.
+
+- 19:10 (real, 12-29): 13: #8207 keeps all `while { poke(a) }` loops (599 + follow-ups: 0 lost, 0 false, 343/430 correct against 116 before). json-c targets running on 9258d7c97b.
