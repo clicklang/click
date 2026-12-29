@@ -563,6 +563,9 @@ local libc++ copy, which is not included.
 | 457 | 14 | freed-block rules don't see a block whose pointer a resource hides behind a `let` (`fact q == x`): undecided condition, unknown match case, in a loop, another block returned, which of two returned; an old pointer is used after the free | `blocks_of_given_up_folds` takes only allocations at a parameter; returned/consumed blocks compared by hidden names | yes, master bed43e6ec3 and #7710; UB, wrong value not tried | open; lane 14 writes it on top of #7710 (has the table); check against 437 |
 | 458 | 14 | REGRESSION of ours: a consumed fold whose own condition is known false (`requires k == 0`, `if k != 0 { owns ... }`) counts its block as possibly freed; a correct program is refused | `blocks_of_given_up_folds` doesn't look at the condition | refuses only; a430638ab4 accepted it | lane 14: small commit on master, needs the user's yes |
 | 459 | 19 | a call doesn't find an owned range through a proven-equal pointer: `d == a + 1`, owned `a[1..5]`, `one(d + 3)` refused | contract spelling only | refuses only, old | open, larger; not started |
+| 460 | 7 | C++: printing or raising a claim about a generic object panics ("a byte offset of a concrete layout"); hits correct programs (`ensures this->value == v`) | symbolic_layout.rs:145/:182 reached from surface_synthesis | crash, old | lane 7 drafts on master + 452 |
+| 461 | 7 | C++: an array after the `T` field: internal error "symbolic struct field has unsupported type" | 452 handles arrays before it only | refuses, old | open |
+| 462 | 7 | C++ importer SIGSEGV on `*this = o;` in a generic class with an array field | not looked | crash, old | open |
 
 ## Large findings
 
@@ -4501,3 +4504,4 @@ generated in resource bodies. Speed not measured.
 - 01:05 (real, 12-29): **458 = 5772317994 (lane 14, local; claude/soundness-14-empty-fold once checked)**, 8 lines, caused by #8160 (380): wins back 5 of 5, 11 wrong refused; still refused: condition learned after the call, one half of an 'and'. PR text in lane 14's 01:05 message. READY FOR USER'S YES (checks to run). #7710 sets on 66f8363253: 7 of 3,562 'false' = known mislabels, 1,302 of 2,811; conditional-link refusal costs 0 of 6,373. #8175, #8176 queued. 451's losses: respell the range in the contract.
 - 01:05 (real, 12-29): 421 HELD by lane 26: a consumed fold with a field whose allocation size needs the body's own bounds (n * 8 under fact n < 1000) counts as freeing nothing: UB accepted, also on master, no untrue extern. Fix building (read the body under its facts; refuse if unreadable); final round restarts.
 - 01:05 (real, 12-29): 58aa2b1fea rechecked by lane 21: 0 false (1,848 new C loops, 93 flag programs, C++ sets). 452 on f77ae569a6 = 9a252a0b3c, checks running. User typed 'Approved' in session 21 (what it covers: unclear, session asks).
+- 01:07 (real, 12-29): 452 CLEARED by lane 7 (0 of 430 false, nothing broken); waits for lane 21's checks on 9a252a0b3c.
