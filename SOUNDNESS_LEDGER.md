@@ -4709,3 +4709,4 @@ generated in resource bodies. Speed not measured.
 - 11:42 (real, 12-29): **421 FINAL = a1df1bc66d** (docs-only commit on cb9f3ec0e8; checked the diff); PR text updated. Loop loss repair belongs on top of 430 (10 false ones are refused only by that message).
 - 11:42 (real, 12-29): **#7710 = 5b08925049** (refusal at the use; 48/49 correct, 0 weaker than master, 105/230 wrong caught); full run started; 20 attacks; then a NEW question for the user (replaces option A).
 - 11:44 (real, 12-29): 500 design agreed by 14 + 29 (one record: held by / ended if C / may have ended; 300-400 lines in two parts, after 489 and #7710): NEXT USER list. 489 x #7710 conflict in apply_verified_heap_allocation_delta: keep both setups; gate for the second.
+- 12:05 (real, 12-29): **490 = 52a4ea0932 passed all but the all-mdtests fact-stability audit** (running; fill in the text pr-replaced-block-cases); +74/-16, 0 lost: STANDING APPROVAL, after 421.
