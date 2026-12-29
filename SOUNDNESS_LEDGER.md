@@ -4744,3 +4744,4 @@ generated in resource bodies. Speed not measured.
 - 13:30 (real, 12-29): 443 narrow gate ok, sets running. **Replace-loop repair HELD (3 of 12 wrong pass: i_prev, n_prev, n_pass); way round + 430 is as good.** Needs local=resource block equality across passes.
 - 13:31 (real, 12-29): row 508 added.
 - 13:38 (real, 12-29): 501 E + 497 + 470 together clean (raise-lower 33->29). **502 docs READY d047ed163a** (27 local; pr-defined-of-a-read). C: clean version ordered (0 losses).
+- 13:41 (real, 12-29): 498 a4ede11677 (+108/-101): 76 wrong -> 2, 0 lost; gate 1 timeout = a_call_or_loop_beside_unrelated_arrays_grows_linearly_with_them (~22 s of 30; from #8157, test-level fix asked). Repeat on 12's new base. 490 raise-lower asked.
