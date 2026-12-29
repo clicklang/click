@@ -4575,3 +4575,4 @@ generated in resource bodies. Speed not measured.
 - 04:21 (real, 12-29): ATTACK on #8178 done: 0 of 1,200 false integer claims, +15 true, none lost; 30 false hidden-name claims, all 468.
 - 04:26 (real, 12-29): MERGED #8184 (425 follow-ups; 30 of ours).
 - 04:34 (real, 12-29): lane 3 on #8172 so far: 2,500 string programs, 0 wrong, +15 correct, 0 lost.
+- 04:38 (real, 12-29): **444 rule 1 READY = 34097c2ab6** (local, lane 23): 33 of 183 wrong refused, 0 of 217 lost, 32 of 32 'always overwritten, unsaid' lost (way round: invariant): USER with 421. Lane 23 attacks #8147, #8170, #8183.
