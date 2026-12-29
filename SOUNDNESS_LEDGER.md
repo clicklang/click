@@ -607,7 +607,7 @@ local libc++ copy, which is not included.
 | 501 | 27 | 31 raise-lower failures on master sorted: 9 differs (5 distance on one base; 1 same address, other origin; 2 member bounds dropped in the text; 1 local's address), 6 unlowered (2 locals, 2 bytes of a generic C++ value named one T too far, 2 base-class refs), 16 unraised (8 unnamed produced instances, 5 float results, 3 parameter reads) | printing/reading of goals | no soundness hole found by reading; not attacked | 27 attacks origin/bounds kinds, then fixes E and C locally: USER |
 | 502 | 27 | `ensures defined((&d->x)[1])` proves although the C read leaves the member (reference: `defined` follows the same rules as execution); also `defined(a->v[2])` for `int v[2]` | `defined` of a read checks the memory, not member bounds | false contract claim; no way found to use it for C; negation doesn't prove | USER decides: check bounds, or correct the reference; 27 measures |
 | 503 | 20 | `consumes k of r(x)` with only `1 <= k` known, or k in 0..1, doesn't count as possibly freeing x's block, even when r owns `allocation(x, 4)` openly | not looked | undefined use; no false value; old | lane 14 with the k = 1 repair, or own fix |
-| 504 | 23 | after a call that `produces 2 of t(c)`, giving up one is refused (missing `owns t(a)`); both together works | not looked | correct program refused; old | lane 12 looks |
+| 504 | 23 | after a call that `produces 2 of t(c)`, giving up one is refused (missing `owns t(a)`); both together works | direct_nonmemory_support_entry accepts a group with exactly one entry; the derived view counts as a second | correct program refused; old | 12: ~40-line fix built locally, 15 of 20 correct recovered, 7 wrong refused; finishing: USER |
 
 ## Large findings
 
