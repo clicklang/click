@@ -333,6 +333,9 @@ This does not yet cover:
   know in which case of a `match`, or under what `if`, the resource was, or the
   resource owns memory through a witness (`let t: … where`). Otherwise the use is refused
   (`mdtests/a_pointer_a_call_returned_is_not_usable_after_another_replaces_its_block.md`);
+- a pointer saved from a cell of a resource that names its block through a witness,
+  as `let q: int32* where b->p == q` does, when a call, a loop or a joined worker may
+  free the block;
 - a local that a pass copied from a cell for the next pass to use, when a call in
   the next pass frees the block. Where a pass begins, nothing says which block the
   local points to;
