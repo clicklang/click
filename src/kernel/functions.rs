@@ -12208,20 +12208,22 @@ fn allocation_continuity(
 }
 
 /// Whether the call says that these two allocations are different ones, as
-/// `ensures result != p` does: one lookup of the stated fact in either order.
+/// `ensures result != p` does, in either order and also of a pointer known to be
+/// equal to `p`. The lookup of the stated fact comes first, as it is cheaper.
 fn allocations_stated_apart(
     consumed: &Pointer,
     returned: &Pointer,
     assumptions: &PureFactContext,
 ) -> bool {
-    [(returned, consumed), (consumed, returned)]
-        .into_iter()
-        .any(|(left, right)| {
-            assumptions.contains_assumed_exact(&Proposition::condition_is(
-                StoredConditionTerm::pointer_equal(left, right),
-                false,
-            ))
-        })
+    let stated = [(returned, consumed), (consumed, returned)].map(|(left, right)| {
+        Proposition::condition_is(StoredConditionTerm::pointer_equal(left, right), false)
+    });
+    stated
+        .iter()
+        .any(|apart| assumptions.contains_assumed_exact(apart))
+        || stated
+            .iter()
+            .any(|apart| required_obligation_is_exactly_discharged(assumptions, apart))
 }
 
 #[cfg(test)]
