@@ -322,7 +322,11 @@ impl AddressOffset {
             (None, MachineIntegerType::Int32 | MachineIntegerType::UInt32) => {
                 i64::from(bits as i32) * byte_width
             }
-            (Some(false), MachineIntegerType::Int64) => (bits as i64).checked_mul(byte_width)?,
+            // A signed index reads its 64 bits as `int64`, whichever sign
+            // the literal was written at.
+            (Some(false), MachineIntegerType::Int64 | MachineIntegerType::UInt64) => {
+                (bits as i64).checked_mul(byte_width)?
+            }
             (Some(true), MachineIntegerType::UInt64) => {
                 i64::try_from(bits as u64).ok()?.checked_mul(byte_width)?
             }

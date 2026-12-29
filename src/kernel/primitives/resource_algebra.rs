@@ -8777,6 +8777,20 @@ impl ResourceContext {
         ) {
             return true;
         }
+        // One unit taken from a symbolic count and put back is held beside the
+        // rest. Two units of one resource are one lookup and one exact sum.
+        if fact.is_own()
+            && let Some(entries) = self.storage.index.by_resource.get(fact.resource())
+            && entries.len() == 2
+            && let [first, second] = entries.iter().collect::<Vec<_>>()[..]
+            && let (first, second) = (self.fact(*first), self.fact(*second))
+            && first.is_own()
+            && second.is_own()
+            && normalize_resource_fact_pair(first, second, assumptions)
+                .is_some_and(|total| resource_fact_entails(&total, fact, assumptions))
+        {
+            return true;
+        }
         // Zero ownership is the multiplicative identity even when the zero
         // is visible only after resolving a short chain of checked symbolic
         // equalities. Pay for that bounded proof only after the indexed
@@ -10935,13 +10949,14 @@ impl ResourceContext {
             .is_some_and(|quantity| stored_quantity_resolves_to_zero(quantity, assumptions))
     }
 
-    /// Consume a constant owned quantity no single held unit covers from
-    /// several plain units of the same resource. A body that took one of two
-    /// `slot(pool)` and later produced another holds `slot(pool) x 1` twice;
+    /// Consume an owned quantity no single held unit covers from several
+    /// plain units of the same resource. A body that took one of two
+    /// `slot(pool)` and later produced another holds `slot(pool) x 1` twice,
+    /// and one that opened and folded one of `k` holds `k - 1` beside `1`;
     /// a context only merges them when it normalizes, which consumption
     /// deliberately does not do first. The units are those the consumption
-    /// already selected by key, admitted with the family's own pair rule in
-    /// their index order until their constant total covers `fact`. Memory keeps
+    /// already selected by key, summed with the family's own pair rule in
+    /// their index order until their total covers `fact`. Memory keeps
     /// its own supplier composition, and a unit with a borrow, support,
     /// projection or witness keeps its identity.
     fn consume_fact_from_merged_units(
@@ -10950,24 +10965,17 @@ impl ResourceContext {
         assumptions: &PureFactContext,
         candidates: &[ResourceEntryId],
     ) -> bool {
-        if fact.memory_range().is_some() || fact.owned_quantity().is_none() {
+        if fact.memory_range().is_some() {
             return false;
         }
         let algebra = resource_family_algebra(fact.family());
-        // The first selected unit, the running constant total, and the units
-        // merged so far. Each further unit is checked against the first with
-        // the family's pair rule, so the check stays the size of one unit
-        // while the total is kept as a constant.
-        let mut first: Option<ResourceFact> = None;
-        let mut total = 0_u32;
+        // The units merged so far and their exact total.
+        let mut merged: Option<ResourceFact> = None;
         let mut used = Vec::new();
         let mut seen = BTreeSet::new();
         for &entry in candidates {
             crate::instrumentation::record_deterministic_work(1);
             let unit = self.fact(entry);
-            let Some(quantity) = unit.owned_quantity() else {
-                continue;
-            };
             if !seen.insert(entry)
                 || !self.merged_unit_eligible(entry)
                 || !unit.is_own()
@@ -10975,27 +10983,18 @@ impl ResourceContext {
             {
                 continue;
             }
-            if let Some(first) = &first
-                && normalize_resource_fact_pair(first, unit, assumptions).is_none()
-            {
+            let Some(total) = &merged else {
+                merged = Some(unit.clone());
+                used.push(entry);
                 continue;
-            }
-            let Some(next_total) = total.checked_add(quantity) else {
-                return false;
             };
-            first.get_or_insert_with(|| unit.clone());
-            total = next_total;
-            used.push(entry);
-            if used.len() < 2 {
+            let Some(total) = normalize_resource_fact_pair(total, unit, assumptions) else {
                 continue;
-            }
-            let merged = ResourceFact::own_quantity(
-                fact.resource().clone(),
-                crate::kernel::StoredMachineTerm::from(total),
-            );
-            if let Some(ResourceFactConsumption::Replace(residual)) =
-                algebra.consume(&merged, fact, assumptions)
-            {
+            };
+            used.push(entry);
+            let consumption = algebra.consume(&total, fact, assumptions);
+            merged = Some(total);
+            if let Some(ResourceFactConsumption::Replace(residual)) = consumption {
                 for entry in &used {
                     let occurrence = self.occurrence(*entry);
                     if self
@@ -13074,6 +13073,30 @@ mod zero_quantity_graph_tests {
         let oversized = ResourceContext::new().unchecked_with_facts([large.clone(), large]);
         assert!(oversized.satisfies_fact(&two, &assumptions));
         assert!(oversized.satisfies_fact(&required(i32::MAX as u32), &assumptions,));
+    }
+
+    #[test]
+    fn a_unit_put_back_beside_the_rest_of_a_symbolic_count_restores_it() {
+        let assumptions = PureFactContext::new();
+        let symbolic = ResourceFact::own_quantity(
+            required(1).resource().clone(),
+            crate::kernel::test_terms::stored(crate::kernel::test_terms::int32_variable(7)),
+        );
+        let rest = symbolic.without_one_unit().unwrap();
+        let context = ResourceContext::new().unchecked_with_facts([rest.clone(), required(1)]);
+        assert!(context.satisfies_fact(&symbolic, &assumptions));
+        assert!(
+            context
+                .without_fact_delaying_normalization(&symbolic, &assumptions)
+                .unwrap()
+                .is_empty()
+        );
+        // Neither part alone is the count, and two units beside the rest are
+        // not known to add up to anything.
+        for held in [vec![rest.clone()], vec![rest, required(2)]] {
+            let held = ResourceContext::new().unchecked_with_facts(held);
+            assert!(!held.satisfies_fact(&symbolic, &assumptions));
+        }
     }
 
     #[test]
@@ -16803,6 +16826,25 @@ impl ResourceFact {
         }
     }
 
+    /// This symbolic count as consumption leaves it after taking one unit.
+    pub fn without_one_unit(&self) -> Option<Self> {
+        let Self::Own(resource, quantity) = self else {
+            return None;
+        };
+        if quantity.as_const().is_some() {
+            return None;
+        }
+        let one = KernelTerm::int32_literal(1);
+        let rest = KernelTerm::machine_subtract_folded32(
+            MachineIntegerType::Int32,
+            [quantity.operand_view(), MachineOperandView::Shared(&one)],
+        );
+        Some(Self::own_quantity(
+            resource.clone(),
+            StoredMachineTerm::from_root(rest)?,
+        ))
+    }
+
     /// What a view of a body shows of this child. A child held no times, or
     /// an unknown number, shows nothing.
     pub fn shown_in_viewed_body(&self, assumptions: &PureFactContext) -> Option<Self> {
@@ -17144,9 +17186,11 @@ fn merge_abutting_memory_ranges(
     if left.base() != right.base() {
         // Pieces over two spellings of one block, such as the residue of
         // `owns x[0..4]` and the `owns (x + i)[0..1]` a call returns, meet
-        // over whichever base the other can be restated on exactly. A join that
-        // starts below the left base is made over the right one if it starts at
-        // or above that: no 64-bit range covers a negative index.
+        // over whichever base the other can be restated on exactly. Of two such
+        // bases the join is made over the lower one it does not start below: a
+        // 64-bit range covers no negative index, and `a[1..5]` split at `a + 1`
+        // comes back as `a[1..5]`, which an equal name for `a` still reaches,
+        // not as `(a + 1)[0..4]`.
         let over_right = || {
             let left = memory_range_rebased(left, right.base(), assumptions)?;
             merge_abutting_memory_ranges(&left, right, assumptions)
@@ -17155,11 +17199,11 @@ fn merge_abutting_memory_ranges(
             return over_right();
         };
         let over_left = merge_abutting_memory_ranges(left, &rebased, assumptions)?;
-        let starts_below =
-            |range: &MemoryRange| range.signed_constant_start().is_some_and(|s| s < 0);
-        if starts_below(&over_left)
+        if let Some(from_left) = over_left.signed_constant_start()
             && let Some(over_right) = over_right()
-            && !starts_below(&over_right)
+            && over_right
+                .signed_constant_start()
+                .is_some_and(|from_right| from_right >= 0 && from_right > from_left)
         {
             return Some(over_right);
         }
