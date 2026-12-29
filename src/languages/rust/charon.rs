@@ -1400,7 +1400,8 @@ impl Adapter<'_> {
             a::TyKind::Adt(_) if let Some((ok, err)) = self.result_payloads(t) => {
                 self.result_enum(self.enum_field_type(ok)?, self.enum_field_type(err)?)?
             }
-            // A sequence may own an element with checked consuming glue.
+            // A sequence may reach checked consuming glue through its
+            // elements' variant fields and nested sequences.
             // Other elements obey the ordinary abstract drop restrictions.
             a::TyKind::Adt(_) if let Some(element) = self.vec_element(t) => {
                 let element = self.collection_element(element)?;
