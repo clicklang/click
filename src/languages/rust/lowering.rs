@@ -890,7 +890,12 @@ pub(super) fn lower_with_types(
                 .enums
                 .iter()
                 .filter(|decl| decl.has_drop)
-                .map(|decl| super::names::RustDestructor::Drop(decl.name.clone())),
+                .flat_map(|decl| {
+                    [
+                        super::names::RustDestructor::Drop(decl.name.clone()),
+                        super::names::RustDestructor::Glue(decl.name.clone()),
+                    ]
+                }),
         )
         .map(|target| (target.contract_name(), target))
         .collect::<BTreeMap<_, _>>();

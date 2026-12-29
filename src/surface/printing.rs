@@ -1896,7 +1896,25 @@ fn spell_names(symbols: &names::SymbolTable, source: &str) -> Result<String, Cli
     let mut output = String::with_capacity(source.len());
     let mut copied = 0;
     let mut index = 0;
+    let rust = super::diagnostics::rust_spelling();
     while index < tokens.len() {
+        // Match patterns, type arguments and resource heads can all name
+        // an imported datatype. Spell whole paths at the same token boundary
+        // as module names, leaving literals and partial method names alone.
+        let token = &tokens[index];
+        if rust
+            && crate::languages::rust::names::is_rust_name(&token.text)
+            && crate::languages::rust::names::call_path_is_whole(&token.text)
+            && let Some(path) = crate::languages::rust::names::rust_display_name(&token.text)
+        {
+            output.push_str(&source[copied..token.span.start]);
+            output.push_str(&crate::languages::rust::names::display_parameter_names(
+                &path,
+            ));
+            copied = token.span.end;
+            index += 1;
+            continue;
+        }
         if tokens[index].text != "click" {
             index += 1;
             continue;

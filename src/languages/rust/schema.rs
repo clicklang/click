@@ -389,6 +389,9 @@ pub enum ValueDrop {
     /// The abstract drop, `mem::drop<T>(*b)`: a type parameter's value or a
     /// generic struct.
     Abstract { value_type: Type },
+    /// A consuming cleanup contract. The callee receives the value, not
+    /// an address into an enclosing enum or an opaque collection.
+    Consume { function: String },
     /// Run the user method on the place, then drop the fields of its
     /// current variant in declaration order.
     Enum {

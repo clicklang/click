@@ -213,13 +213,16 @@ pub(super) fn scope_copy_parameters(
 fn type_parameters(
     source: &[Spanned],
     structs: &BTreeMap<String, RecordLayout>,
+    enums: &EnumInstances,
     copy: BTreeSet<String>,
 ) -> TypeParameters {
     let mut declared = BTreeSet::new();
     for index in 0..source.len() {
         let external = index > 0 && is_ident(source.get(index - 1), "extern");
         parameters_at(source, index, |name, _| {
-            if external && structs.contains_key(name) {
+            // An instantiated library method can name an unqualified
+            // single-file enum or struct as a concrete argument.
+            if external && (structs.contains_key(name) || enums.contains_key(name)) {
                 return;
             }
             declared.insert(name.to_owned());
@@ -1128,7 +1131,7 @@ pub(super) fn write_type_resources(
             struct_layouts,
             enums,
             enum_ownership: Default::default(),
-            parameters: type_parameters(&source, struct_layouts, copy),
+            parameters: type_parameters(&source, struct_layouts, enums, copy),
             declared,
         },
         definitions: BTreeMap::new(),
