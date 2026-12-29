@@ -725,6 +725,26 @@ pub(in crate::kernel) fn clause_can_be_folded_as_written(
     held_bytes_are_written(state, &lender, range, None, None, assumptions)
 }
 
+/// [`clause_can_be_folded_as_written`] for a range the loop `head` holds,
+/// asked of its fields alone where the head does not know its padding written:
+/// a pass that leaves that padding unwritten takes nothing the head has.
+pub(in crate::kernel) fn clause_can_be_folded_as_at_head(
+    head: &ExecutionState,
+    end: &ExecutionState,
+    range: &MemoryRange,
+    definitions: &[CompositeResourceDefinition],
+    assumptions: &PureFactContext,
+) -> bool {
+    let padding = (!padding_under_clause_is_written(head, range, assumptions))
+        .then(|| head.memory().padding_at(&range.start_pointer()))
+        .flatten();
+    if padding.is_none() {
+        return clause_can_be_folded_as_written(end, range, definitions, assumptions);
+    }
+    let lender = Lender::new(end, definitions);
+    held_bytes_are_written(end, &lender, range, None, padding, assumptions)
+}
+
 /// Whether the elements in `range`, which the state holds by a clause of its
 /// own and an iterated clause is to take, are written.
 pub(in crate::kernel) fn iterated_elements_are_written(
@@ -899,8 +919,44 @@ pub(in crate::kernel) fn with_evaluated_body_clause(
 /// never opened, and every read through a folded resource asks the memory. One
 /// level: what a nested resource holds is recorded when its owner is opened.
 /// Cost is the clauses of the owners, and none where no definition has an
-/// `uninitialized(...)` clause.
+/// `uninitialized(...)` clause or a struct with padding.
 pub(in crate::kernel) fn with_folded_body_initialization<'a>(
+    state: ExecutionState,
+    owners: impl Iterator<Item = &'a ResourceFact> + Clone,
+    definitions: &[CompositeResourceDefinition],
+    assumptions: &PureFactContext,
+) -> ExecutionState {
+    let state = with_folded_padding_unwritten(state, owners.clone(), definitions, assumptions);
+    with_folded_body_records(state, owners, definitions, assumptions)
+}
+
+/// `state` with the padding of the structs its folded `owners` hold recorded
+/// as unwritten, at each level a folded resource can be read through: the fold
+/// that made each promised the fields and nothing about the padding.
+pub(in crate::kernel) fn with_folded_padding_unwritten<'a>(
+    state: ExecutionState,
+    owners: impl Iterator<Item = &'a ResourceFact>,
+    definitions: &[CompositeResourceDefinition],
+    assumptions: &PureFactContext,
+) -> ExecutionState {
+    // The fold that made each owner checked its clauses.
+    let established = super::reading_returned_clauses(assumptions).assume_entry_clause_spans();
+    let mut padding = Vec::new();
+    for owner in owners.filter(|fact| fact.is_own()) {
+        super::composite_expansion::folded_body_padding(
+            owner.resource(),
+            definitions,
+            &state,
+            &established,
+            &mut Vec::new(),
+            &mut padding,
+        );
+    }
+    state.opening_object_padding(padding)
+}
+
+/// [`with_folded_body_initialization`] without the padding.
+pub(in crate::kernel) fn with_folded_body_records<'a>(
     mut state: ExecutionState,
     owners: impl Iterator<Item = &'a ResourceFact> + Clone,
     definitions: &[CompositeResourceDefinition],
@@ -1210,17 +1266,24 @@ fn folded_unwritten_ranges<'a>(
 /// Whether a clause of `definition`'s own body, in any arm, is
 /// `uninitialized(...)`.
 pub(in crate::kernel) fn holds_unwritten_clause(definition: &CompositeResourceDefinition) -> bool {
+    memory_clauses_in_any_arm(definition).any(MemorySegment::is_uninitialized)
+}
+
+/// Whether a clause of `definition`'s own body, in any arm, names structs with
+/// padding.
+pub(in crate::kernel) fn has_padded_clause(definition: &CompositeResourceDefinition) -> bool {
+    memory_clauses_in_any_arm(definition).any(|segment| segment.padding().is_some())
+}
+
+fn memory_clauses_in_any_arm(
+    definition: &CompositeResourceDefinition,
+) -> impl Iterator<Item = &MemorySegment> {
     let arms = definition.matched.iter().flat_map(|body| &body.arms);
     definition
         .contains()
         .iter()
         .chain(arms.flat_map(|arm| &arm.contains))
-        .any(|clause| {
-            clause
-                .term()
-                .memory_segment()
-                .is_some_and(MemorySegment::is_uninitialized)
-        })
+        .filter_map(|clause| clause.term().memory_segment())
 }
 
 /// Whether the unwritten marks a loop body added concern only memory it folded

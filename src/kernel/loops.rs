@@ -6564,7 +6564,24 @@ pub(super) fn prepare_loop_top_state(
     top_state =
         super::functions::without_hidden_written_records(top_state, definitions, assumptions);
     let held = top_state.resources().clone();
-    top_state = super::functions::with_folded_body_initialization(
+    // The head stands for every pass, so padding a pass may leave unwritten is
+    // not known written here, whatever the function wrote before the loop.
+    if statement_may_leave_padding(body, environment) {
+        top_state = super::functions::with_folded_padding_unwritten(
+            top_state,
+            held.facts().iter(),
+            definitions,
+            assumptions,
+        );
+        top_state = with_declared_padding_unwritten(
+            top_state,
+            &head_state,
+            &ordinary_specs,
+            assumptions,
+            budget,
+        )?;
+    }
+    top_state = super::functions::with_folded_body_records(
         top_state,
         held.facts().iter(),
         definitions,
@@ -6884,6 +6901,11 @@ fn with_arm_views_preserving_support(
 #[cfg(test)]
 mod written_automatic_objects_tests {
     include!("../scaling_tests/kernel/loops/written_automatic_objects_tests.rs");
+}
+
+#[cfg(test)]
+mod struct_padding_tests {
+    include!("../scaling_tests/kernel/loops/struct_padding.rs");
 }
 
 #[cfg(test)]
@@ -7869,24 +7891,26 @@ fn loop_body_loses_written_claim(
 ) -> bool {
     // Where the head's clauses are no evidence, nothing can be lost.
     !head.memory().holds_copied_unwritten()
-        && loses_written_claim_of(head.resources(), end, definitions, assumptions)
+        && loses_written_claim_of(head, end, definitions, assumptions)
 }
 
-/// Whether `end` no longer shows some bytes written that a clause of `held`
+/// Whether `end` no longer shows some bytes written that a clause of `head`
 /// claims are. Visits the clauses that differ. What `end` holds in pieces is
 /// shown written as a `fold` of the whole clause there would show it.
 fn loses_written_claim_of(
-    held: &ResourceContext,
+    head: &ExecutionState,
     end: &ExecutionState,
     definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
 ) -> bool {
-    held.claims_missing_from(end.resources())
+    head.resources()
+        .claims_missing_from(end.resources())
         .filter_map(ResourceFact::memory_own_range)
         .any(|range| {
             let shown = |written: MemoryRange| {
                 super::functions::held_range_is_written(end, &written, assumptions)
-                    || super::functions::clause_can_be_folded_as_written(
+                    || super::functions::clause_can_be_folded_as_at_head(
+                        head,
                         end,
                         &written,
                         definitions,
@@ -9560,6 +9584,137 @@ fn statement_may_make_a_block(
             statement_may_make_a_block(child, environment)
         }),
     }
+}
+
+/// Whether running `statement` can leave the padding of a struct unwritten
+/// that was written before: it copies a whole struct, or calls a function that
+/// may be given one or hand one back. A call of a function that is not known
+/// may. Every statement is listed, so that a new one is placed here.
+fn statement_may_leave_padding(
+    statement: &ProgramStatement,
+    environment: Option<&ExecutionEnvironment>,
+) -> bool {
+    crate::instrumentation::record_deterministic_work(1);
+    match statement {
+        ProgramStatement::Call {
+            function_name,
+            callee: None,
+            dispatch: crate::kernel::CallDispatch::Direct,
+            ..
+        }
+        | ProgramStatement::CallResult {
+            function_name,
+            callee: None,
+            dispatch: crate::kernel::CallDispatch::Direct,
+            ..
+        } => !environment
+            .is_some_and(|environment| handles_no_padded_struct(environment, function_name)),
+        ProgramStatement::CallConstruct { .. }
+        | ProgramStatement::Call { .. }
+        | ProgramStatement::CallResult { .. }
+        | ProgramStatement::CopyAggregate { .. } => true,
+        ProgramStatement::Seq(_)
+        | ProgramStatement::If { .. }
+        | ProgramStatement::Switch { .. }
+        | ProgramStatement::Loop { .. }
+        | ProgramStatement::TryCatchInt32 { .. }
+        | ProgramStatement::UnwindCleanup { .. } => any_statement_child(statement, |child| {
+            statement_may_leave_padding(child, environment)
+        }),
+        // Each writes scalars, a new object or an ended one, or nothing.
+        ProgramStatement::Skip
+        | ProgramStatement::Break
+        | ProgramStatement::Continue
+        | ProgramStatement::Goto { .. }
+        | ProgramStatement::Declare { .. }
+        | ProgramStatement::DeclareAggregate { .. }
+        | ProgramStatement::InitializeScalarArray { .. }
+        | ProgramStatement::Assign { .. }
+        | ProgramStatement::BuiltinConstantP { .. }
+        | ProgramStatement::CreateClosure { .. }
+        | ProgramStatement::StepValue { .. }
+        | ProgramStatement::HeapAllocate { .. }
+        | ProgramStatement::HeapFree { .. }
+        | ProgramStatement::AssertSeparate { .. }
+        | ProgramStatement::Assert { .. }
+        | ProgramStatement::Return(_)
+        | ProgramStatement::Throw(_)
+        | ProgramStatement::ThrowOpaque(_)
+        | ProgramStatement::Store { .. }
+        | ProgramStatement::TypedStore { .. }
+        | ProgramStatement::Update { .. }
+        | ProgramStatement::LoopTest { .. }
+        | ProgramStatement::EndAutomaticLifetimes { .. } => false,
+    }
+}
+
+/// Whether no clause of the contract of `name` names a struct with padding,
+/// itself or in the body of a resource. An abstract resource may hold one.
+fn handles_no_padded_struct(environment: &ExecutionEnvironment, name: &str) -> bool {
+    environment.declares_no_function_contract()
+        && environment
+            .get_verified_function_rule(name)
+            .map(|rule| &rule.function)
+            .or_else(|| {
+                environment
+                    .get_external_function_rule(name)
+                    .map(|rule| &rule.function)
+            })
+            .is_some_and(|function| {
+                let interface = function.contract_interface();
+                let clauses = interface.resource_requires().iter();
+                !clauses.chain(interface.resource_ensures()).any(|clause| {
+                    match clause.term().memory_segment() {
+                        Some(segment) => segment.padding().is_some(),
+                        None => clause
+                            .contained_definition_name()
+                            .and_then(|family| interface.composite_resource_definition(family))
+                            .is_none_or(|definition| {
+                                definition.may_leave_padding()
+                                    || definition.owns_an_abstract_resource()
+                            }),
+                    }
+                })
+            })
+}
+
+/// `state`, a loop head, with the padding unwritten that the loop's own memory
+/// clauses `specs` name, evaluated at `names`. A loop without clauses holds
+/// what the function does, so there it is the padding of every object a clause
+/// of the function named.
+fn with_declared_padding_unwritten(
+    state: ExecutionState,
+    names: &ExecutionState,
+    specs: &[ResourceSpec],
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<ExecutionState> {
+    if specs.is_empty() {
+        let objects = state.memory().padded_clause_objects();
+        return Ok(state.opening_object_padding(objects));
+    }
+    let mut objects = Vec::new();
+    for spec in specs {
+        let Some(padding) = spec
+            .term()
+            .memory_segment()
+            .and_then(|segment| segment.padding())
+        else {
+            continue;
+        };
+        // A clause that cannot be evaluated is refused where it is declared.
+        if let Ok(fact) =
+            super::functions::evaluate_function_resource_spec(names, spec, assumptions, budget)?
+            && let Some(range) = fact.memory_range()
+        {
+            objects.extend(super::functions::opened_padding(
+                range,
+                padding,
+                assumptions,
+            ));
+        }
+    }
+    Ok(state.opening_object_padding(objects))
 }
 
 /// Whether a call of `name` can leave no block with its caller: its contract

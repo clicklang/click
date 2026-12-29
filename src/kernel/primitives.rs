@@ -7315,6 +7315,9 @@ pub struct CompositeResourceDefinition {
     /// Whether the body has an `uninitialized(...)` clause, itself or through
     /// a contained family. Computed when definitions are installed.
     pub(super) may_hold_unwritten: bool,
+    /// Whether the body has a plain clause over structs with padding, itself
+    /// or through a contained family. Computed when definitions are installed.
+    pub(super) may_leave_padding: bool,
     /// Whether some family of the same definition set may hold unwritten
     /// bytes. Computed when definitions are installed.
     pub(super) beside_unwritten: bool,

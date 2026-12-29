@@ -715,6 +715,23 @@ impl SymbolicMemory {
         true
     }
 
+    /// The padded objects opened clauses named here, but for a local's.
+    pub(in crate::kernel) fn padded_clause_objects(
+        &self,
+    ) -> Vec<(Address, Option<u32>, ObjectPadding)> {
+        let held = self.heap.padded_objects.iter();
+        held.flat_map(|(_, objects)| objects.iter())
+            .map(|objects| {
+                crate::instrumentation::record_deterministic_work(1);
+                (
+                    objects.start.clone(),
+                    objects.count,
+                    objects.padding.clone(),
+                )
+            })
+            .collect()
+    }
+
     pub(in crate::kernel) fn has_padded_objects(&self) -> bool {
         !self.heap.padded_objects.is_empty()
     }

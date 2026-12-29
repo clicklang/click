@@ -1189,6 +1189,77 @@ fn opening_children_that_hold_unwritten_bytes_is_linear_in_them() {
     }
 }
 
+/// A loop head and a call record the padding each folded struct may have left
+/// unwritten: work in the structs, and none for other folded resources.
+#[test]
+fn recording_the_padding_of_folded_structs_is_linear_in_them() {
+    let padding =
+        crate::kernel::primitives::ObjectPadding::outside_runs(4, [(0, 1)]).expect("three bytes");
+    let struct_spec = ResourceSpec::owned_memory(
+        MemorySegment::new(
+            crate::kernel::program_expression::variable("p"),
+            crate::kernel::program_expression::int32_literal(0),
+            crate::kernel::program_expression::int32_literal(1),
+        )
+        .with_padding(Some(padding)),
+    );
+    let mut definition = CompositeResourceDefinition::new(
+        "padded",
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
+        None,
+        false,
+        vec![struct_spec],
+        vec![],
+    );
+    definition.may_leave_padding = true;
+    let definitions = [definition];
+    let assumptions = PureFactContext::new();
+    let work = |structs: u64, unrelated: u64| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let addresses = (0..structs).map(|index| parameter_address(1_000_000 + index));
+        let folded = |address: Address| {
+            ResourceFact::own(Resource::Composite {
+                name: "padded".into(),
+                arguments: vec![crate::kernel::test_terms::int32_pointer(address).into()].into(),
+            })
+        };
+        let owners: Vec<_> = addresses.clone().map(folded).collect();
+        let others = (0..unrelated).map(|index| {
+            ResourceFact::own_memory(MemoryRange::new(
+                parameter_address(2_000_000 + index),
+                &KernelTerm::int32_literal(0),
+                &KernelTerm::int32_literal(1),
+            ))
+        });
+        let state = ExecutionState::new().with_resource_context(
+            ResourceContext::new().unchecked_with_facts(owners.iter().cloned().chain(others)),
+        );
+        let (opened, work) = crate::instrumentation::measure_deterministic_work(|| {
+            super::call_initialization::with_folded_padding_unwritten(
+                state,
+                owners.iter(),
+                &definitions,
+                &assumptions,
+            )
+        });
+        for address in addresses {
+            let memory = opened.memory();
+            assert!(memory.may_meet_unwritten_padding(&address.offset_by_bytes(1), 1, None));
+            assert!(!memory.may_meet_unwritten_padding(&address, 1, None));
+        }
+        work
+    };
+    let by_structs = [8, 32, 128].map(|structs| work(structs, 8));
+    for pair in by_structs.windows(2) {
+        assert!(pair[1] <= pair[0] * 5, "{by_structs:?}");
+    }
+    let by_others = [8, 32, 128, 512].map(|unrelated| work(8, unrelated));
+    assert!(
+        by_others.iter().all(|work| *work <= by_others[0] + 16),
+        "{by_others:?}"
+    );
+}
+
 /// A body that states no fact is assembled from its own pieces, whatever else
 /// is held. Comparing two contexts asks this once for each folded resource.
 #[test]

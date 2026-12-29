@@ -2757,6 +2757,7 @@ impl CompositeResourceDefinition {
             reaches_population: false,
             may_own_allocation: false,
             may_hold_unwritten: false,
+            may_leave_padding: false,
             beside_unwritten: false,
             owned_footprint_unnamed: false,
             owns_an_abstract_resource: false,
@@ -3150,6 +3151,12 @@ impl CompositeResourceDefinition {
     /// the `may_hold_unwritten` field.
     pub(crate) fn may_hold_unwritten(&self) -> bool {
         self.may_hold_unwritten
+    }
+
+    /// Whether the body promises structs without their padding at any depth:
+    /// see the `may_leave_padding` field.
+    pub(crate) fn may_leave_padding(&self) -> bool {
+        self.may_leave_padding
     }
 
     /// Whether an instance can own a heap allocation: see the
