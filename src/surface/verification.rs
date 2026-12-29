@@ -4323,7 +4323,9 @@ pub(in crate::surface) fn c_statement_calls(
 }
 
 impl parser::FunctionLocals {
-    fn for_function(function: &crate::languages::interface::ImportedFunction) -> Self {
+    pub(in crate::surface) fn for_function(
+        function: &crate::languages::interface::ImportedFunction,
+    ) -> Self {
         // Resolve a bare spelling only if all its declarations agree. A
         // qualified reference retains the exact type even across shadowing.
         let mut types: BTreeMap<String, Option<InterfaceType>> = BTreeMap::new();

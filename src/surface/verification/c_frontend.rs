@@ -1629,11 +1629,8 @@ pub(super) fn record_function_tables(
             entry.insert(locals);
         }
         std::collections::btree_map::Entry::Occupied(mut entry) => {
-            if entry.get() != &locals {
-                entry.insert(parser::FunctionLocals::default());
-            } else {
-                entry.get_mut().keep_common_statement_names(&locals);
-            }
+            let common = entry.get().common_with(&locals);
+            entry.insert(common);
         }
     }
 }
