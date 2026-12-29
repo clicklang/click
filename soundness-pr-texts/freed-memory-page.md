@@ -87,7 +87,7 @@ I verified `put`, `pick` and `drop` with their bodies, so both causes can happen
 
 - 20 of the false programs with fixed-size blocks and 5 with variable-size ones. All of them involve a loop, most of them a block replaced inside it (row 430, session 23).
 - A pointer whose link to the freed block is written only inside a folded resource (row 443). Master has this too. This change closes some ways in and **opens one: beside a plain `free`, which master refuses along with correct programs.** In 12 attempts I found no wrong value, only undefined behavior.
-- A call that may replace a block inside something the caller keeps, when its contract doesn't say so (row 437, session 12).
+- A call that may replace a block inside something the caller keeps, when its contract doesn't say so (row 437, session 12). The same goes for a call that takes a block and gives one back when its contract doesn't say which one. Master accepts these too; #430 and #437 refuse them.
 - A block held in a resource whose body is a `match`, when the call gives back a different one. The old pointer can still be used. Master has this too. It is row 490 (session 7), done on top of this change.
 - A call that frees one block and gives another back, when only a `fact` in the returned resource says which cell holds the pointer. It is row 495 (session 21), done on top of this change.
 - The caller keeps one cell of a block inside a named child of a resource, and hands the rest of the block to a call that frees it (row 442). Master has this too. It needs an outside function that is given less than it frees: Click refuses to verify such a function's body.

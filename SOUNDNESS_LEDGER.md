@@ -4751,3 +4751,4 @@ generated in resource bodies. Speed not measured.
 - 13:57 (real, 12-29): **#7710 2b81da9b3c REJECTED: new hole (bytes owned under an undecided condition beside a view; ASan-confirmed w/ extern) + mdtest two_returned_resources_may_borrow_one_input fails.** 14 repairs. 506 rest (threads, wording) = 20 after #7710.
 - 14:10 (real, 12-29): 430+437: raise-lower repaired in the change (facts stated after the marks; 11 files 0 failing), 26's wrong program refused, scaling linear in depth and cases; full audits + round running; hash to come.
 - 14:11 (real, 12-29): 12's fold error is cured by #7710 (regression test ordered). Row 509 = naming the witness in fold, feature.
+- 14:12 (real, 12-29): 26 advises AGAINST row 13's cure in 421 (would accept 3 wrong ones that 421 refuses; needs 430): stays page row; cure on 12's final hash. 443 narrow: gate, 7,000 random, design, fact stability clean.
