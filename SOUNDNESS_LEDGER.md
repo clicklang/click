@@ -4553,3 +4553,4 @@ generated in resource bodies. Speed not measured.
 - 03:45 (real, 12-29): MERGED #8182 (string fix; 29 of ours).
 - 03:45 (real, 12-29): d891ccda60 CONTAINS EARLY 421 (d21651306a, 55222b5850, 4be7871fed, 1ba58df71e): MUST NOT LAND ALONE; loses 2 correct vs master. ORDER: 421 (final hash) -> 430+437 on top (lane 12 trial merge with 9bc86f110f). Scaling failure = 421's own test, not on master; 8e3ccb5538 allows +150 units per block given (linear): tell the user with 421.
 - 03:46 (real, 12-29): 421 costs for its page: +150 units per block allowed in its own new test; arena example +4.5% overall, its calls +45%; loss: keep blk(r, n) while giving blk(p, n), way round `fact 4 <= n`.
+- 03:47 (real, 12-29): check-in done, re-armed 06:50 UTC. Lane 21 attacks #8181; lane 3 attacks #8172, #8173 while waiting.
