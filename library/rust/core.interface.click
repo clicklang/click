@@ -21,6 +21,13 @@ type Vec<T> {
     abstract;
 }
 
+// Each initialized value is consumed using its checked by-value glue.
+// The backing storage and elements stay inside the vector's owner.
+fn Vec::drop<T>(v: Vec<T>) {
+    consumes Vec<T>(v);
+    requires forall (i: usize) { i < click::rust::vec::len(v) implies drop_ready<T>(click::rust::vec::get(v, i)) };
+}
+
 fn Vec::new<T>() -> Vec<T> {
     produces Vec<T>(result);
     ensures click::rust::vec::len(result) == 0u64;

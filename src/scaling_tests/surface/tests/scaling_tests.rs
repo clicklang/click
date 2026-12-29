@@ -14281,36 +14281,49 @@ void f(struct node* p, int32* q, {}) {{
     }
 }
 
-/// A loop's head keeps the cells its writes miss, one question per cell. Each
-/// must read the owners of that cell and of the write, not every other owned
-/// cell the loop leaves alone.
-#[test]
-fn a_loop_beside_unrelated_resources_grows_linearly_with_them() {
-    use crate::instrumentation::measure_deterministic_work;
-    let measure = |kind: &str, size: usize| {
-        let (c_type, click_type) = if kind == "cells" {
-            ("int *", "int32*")
-        } else {
-            ("struct node *", "struct node*")
+/// Work to verify `program` over one owned int beside `size` resources of
+/// `kind` that it does not name.
+fn work_beside_unrelated_resources(program: &str, kind: &str, size: usize) -> usize {
+    let (c_type, click_type) = match kind {
+        "cells" => ("int *", "int32*"),
+        "arrays" => ("int **", "int32**"),
+        _ => ("struct node *", "struct node*"),
+    };
+    let mut c_parameters = String::new();
+    let mut parameters = String::new();
+    let mut owned = String::new();
+    for index in 0..size {
+        c_parameters += &format!(", {c_type}p{index}");
+        parameters += &format!(", {click_type} p{index}");
+        owned += &match kind {
+            "cells" => format!("owns *p{index};\n"),
+            "arrays" => format!("owns arr(p{index});\n"),
+            _ => format!("owns x{index}: list_at(p{index});\n"),
         };
-        let mut c_parameters = String::new();
-        let mut parameters = String::new();
-        let mut owned = String::new();
-        for index in 0..size {
-            c_parameters += &format!(", {c_type}p{index}");
-            parameters += &format!(", {click_type} p{index}");
-            owned += &match kind {
-                "cells" => format!("owns *p{index};\n"),
-                _ => format!("owns x{index}: list_at(p{index});\n"),
-            };
-        }
-        let c_source = format!(
-            "struct node {{ struct node *next; int v; }};\n\
-             void f(int *a{c_parameters}) {{\n\
-             int i = 0;\n while (i < 3) {{ *a = i; i = i + 1; }}\n *a = 4;\n}}\n"
-        );
-        let source = format!(
-            r#"verifying "loop.c";
+    }
+    let (body, proof) = match program {
+        "call" => ("touch(a);\n touch(a);", "step(touch);\n    step(touch);"),
+        _ => (
+            "int i = 0;\n while (i < 3) { *a = i; i = i + 1; }\n *a = 4;",
+            "step();
+    step();
+    loop {
+        invariant 0 <= i;
+        invariant i <= 3;
+        owns *a;
+        decreases 3 - i;
+        initialize by close();
+        maintain by { step(); step(); close(); }
+    }
+    step();",
+        ),
+    };
+    let c_source = format!(
+        "struct node {{ struct node *next; int v; }};\nvoid touch(int *a);\n\
+         void f(int *a{c_parameters}) {{\n{body}\n}}\n"
+    );
+    let source = format!(
+        r#"verifying "unrelated.c";
 spec enum Links {{ Nil, Cons(Links) }}
 resource list_at(p: struct node*) {{
     field model: Links;
@@ -14324,48 +14337,297 @@ resource list_at(p: struct node*) {{
         }},
     }}
 }}
+resource arr(q: int32**) {{ owns *q; owns (*q)[0..2]; }}
+extern void touch(int32* a) {{ owns *a; }}
 void f(int32* a{parameters}) {{
     owns *a;
     {owned}
 }} by {{
-    step();
-    step();
-    loop {{
-        invariant 0 <= i;
-        invariant i <= 3;
-        owns *a;
-        decreases 3 - i;
-        initialize by close();
-        maintain by {{ step(); step(); close(); }}
-    }}
-    step();
+    {proof}
     step_until(function.exit);
     close();
 }}
 "#
+    );
+    let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+        verify_c_sources(&source, &[("unrelated.c", &c_source)])
+    });
+    result.unwrap_or_else(|error| panic!("{program}, {kind} {size}: {}", error.message()));
+    work
+}
+
+/// Adding twice as many resources of `kind` beside `program` adds about twice
+/// as much work.
+fn assert_linear_beside_unrelated_resources(program: &str, kind: &str, sizes: [usize; 4]) {
+    // The first size only warms what the session keeps.
+    let samples = sizes.map(|size| work_beside_unrelated_resources(program, kind, size));
+    let (first, second) = (samples[2] - samples[1], samples[3] - samples[2]);
+    assert!(
+        first > 0 && second * 10 <= first * 22,
+        "{program}, {kind}: {samples:?}"
+    );
+}
+
+/// A loop's head keeps the cells its writes miss, one question per cell. Each
+/// must read the owners of that cell and of the write, not every other owned
+/// cell the loop leaves alone.
+#[test]
+fn a_loop_beside_unrelated_resources_grows_linearly_with_them() {
+    for kind in ["cells", "lists"] {
+        assert_linear_beside_unrelated_resources("loop", kind, [4, 16, 32, 64]);
+    }
+}
+
+/// Each folded `arr` states a partition of its own. A call or a loop asks
+/// about every cell it leaves alone, and each question must read the
+/// partitions of that cell and of the write, not every array's.
+#[test]
+fn a_call_or_loop_beside_unrelated_arrays_grows_linearly_with_them() {
+    for program in ["call", "loop"] {
+        assert_linear_beside_unrelated_resources(program, "arrays", [4, 8, 16, 32]);
+    }
+}
+
+/// A call that writes at a symbolic place in one buffer keeps the cells of
+/// another that the caller views. No fact places the two buffers, and the
+/// call never asks about a kept cell.
+#[test]
+fn a_call_at_a_symbolic_place_ignores_the_cells_of_a_viewed_buffer() {
+    use crate::instrumentation::measure_deterministic_work;
+    let measure = |size: usize| {
+        let c_source = "void g(unsigned char *p);\n\
+             int f(unsigned char *p, unsigned char *q, int k) { g(p + (k + 14)); return 0; }\n";
+        let source = format!(
+            r#"verifying "call.c";
+extern void g(uint8* p) {{ consumes p[0..1]; produces uninitialized(p[0..1]); }}
+int32 f(uint8* p, uint8* q, int32 k) {{
+    consumes p[0..24];
+    views q[0..{size}];
+    requires 0 <= k and k <= 3;
+    ensures 0 == 0;
+}} by {{ step(); step_until(function.exit); close(); }}
+"#
         );
         let (result, work) =
-            measure_deterministic_work(|| verify_c_sources(&source, &[("loop.c", &c_source)]));
-        result.unwrap_or_else(|error| panic!("{kind} {size}: {}", error.message()));
+            measure_deterministic_work(|| verify_c_sources(&source, &[("call.c", c_source)]));
+        result.unwrap_or_else(|error| panic!("{size}: {}", error.message()));
         work
     };
-    for kind in ["cells", "lists"] {
-        // The first size only warms what the session keeps.
-        let samples = [4, 16, 32, 64].map(|size| measure(kind, size));
-        // Twice as many more resources cost about twice as much more work.
-        let (first, second) = (samples[2] - samples[1], samples[3] - samples[2]);
-        assert!(
-            first > 0 && second * 10 <= first * 22,
-            "{kind}: {samples:?}"
-        );
-    }
+    // The first size only warms what the session keeps.
+    let samples = [4, 8, 16, 32, 64].map(measure);
+    eprintln!("call beside viewed cells: {samples:?}");
+    // The call skips memory the caller still owns or views, so 56 more cells
+    // cost nothing. Asking the separation facts about each cost 5,000 units.
+    assert!(samples[4] <= samples[1] + 1_000, "{samples:?}");
+}
+
+/// The work of the steps of `f`, which gives `given` lists to one call while
+/// it holds `kept` others and as many unrelated facts. The nodes are
+/// allocations if `allocated`.
+fn work_of_giving_up_lists(given: usize, kept: usize, allocated: bool) -> usize {
+    use crate::instrumentation::{VerificationEvent, collect};
+
+    let list = |separator: &str, item: &dyn Fn(usize) -> String, from: usize, to: usize| {
+        (from..to).map(item).collect::<Vec<_>>().join(separator)
+    };
+    let all = given + kept;
+    let parameter = |index: usize| format!("struct node *p{index}");
+    let c = format!(
+        "struct node {{ struct node *next; int32 v; }};\nvoid drop({});\nvoid f({}) {{ drop({}); }}\n",
+        list(", ", &parameter, 0, given),
+        list(", ", &parameter, 0, all),
+        list(", ", &|index| format!("p{index}"), 0, given),
+    );
+    let click_parameter = |index: usize| format!("struct node* p{index}");
+    let consumes = list(
+        "\n",
+        &|index| format!("    consumes x{index}: list_at(p{index});"),
+        0,
+        given,
+    );
+    let source = format!(
+        r#"verifying "t.c";
+spec enum Links {{ Nil, Cons(Links) }}
+resource list_at(p: struct node*) {{
+    field model: Links;
+    match model {{
+        Links::Nil => {{ fact p == 0; }},
+        Links::Cons(rest_model) => {{
+            {}
+            owns *p;
+            owns rest: list_at(p->next);
+            fact p != 0;
+            fact rest.model == rest_model;
+        }},
+    }}
+}}
+extern void drop({}) {{
+{consumes}
+}}
+void f({}) {{
+{consumes}
+{}
+}} by {{
+    step(drop, {{ {} }});
+}}
+"#,
+        if allocated {
+            "owns allocation(p, sizeof(struct node));"
+        } else {
+            ""
+        },
+        list(", ", &click_parameter, 0, given),
+        list(", ", &click_parameter, 0, all),
+        list(
+            "\n",
+            &|index| format!("    owns x{index}: list_at(p{index});\n    requires p{index} != 0;"),
+            given,
+            all,
+        ),
+        list(", ", &|index| format!("x{index}: x{index}"), 0, given),
+    );
+    let (verified, events) = collect(|| verify_c_sources(&source, &[("t.c", &c)]));
+    verified.unwrap_or_else(|error| panic!("{given} given, {kept} kept: {}", error.message()));
+    events
+        .iter()
+        .filter_map(|event| match event {
+            VerificationEvent::TacticFinished { tactic, work, .. }
+                if tactic.tactic_name == "step" =>
+            {
+                Some(*work)
+            }
+            _ => None,
+        })
+        .sum()
+}
+
+#[test]
+fn a_call_that_gives_up_lists_costs_what_it_is_given() {
+    // Lists that own no allocation cannot be freed, so the call records nothing.
+    let added = |given, kept| {
+        work_of_giving_up_lists(given, kept, true) - work_of_giving_up_lists(given, kept, false)
+    };
+    let given = [2, 8, 32].map(|size| added(size, 0));
+    assert!(
+        given[0] > 0 && given.windows(2).all(|pair| pair[1] <= 5 * pair[0]),
+        "the record grows faster than the lists the call takes: {given:?}"
+    );
+    let kept = [2, 8, 32].map(|size| added(1, size));
+    assert!(
+        kept.iter().all(|work| *work == kept[0]),
+        "the record reads what the call is not given: {kept:?}"
+    );
+}
+
+/// The work of the `loop` tactic over a loop that frees a block of its own on
+/// every pass and carries `carried` lists, while the function holds `kept`
+/// others. The nodes are allocations if `allocated`.
+fn work_of_a_freeing_loop_that_carries_lists(
+    carried: usize,
+    kept: usize,
+    allocated: bool,
+) -> usize {
+    use crate::instrumentation::{VerificationEvent, collect};
+
+    let list = |separator: &str, item: &dyn Fn(usize) -> String, to: usize| {
+        (0..to).map(item).collect::<Vec<_>>().join(separator)
+    };
+    let all = carried + kept;
+    let c = format!(
+        "#include <stdlib.h>\nstruct node {{ struct node *next; int v; }};\nvoid f({}) {{ int n = 0; while (n < 3) {{ int *m = malloc(4); if (m != 0) {{ free(m); }} n = n + 1; }} }}\n",
+        list(", ", &|index| format!("struct node *p{index}"), all),
+    );
+    let owns = |to| {
+        list(
+            "\n",
+            &|index| format!("    owns x{index}: list_at(p{index});"),
+            to,
+        )
+    };
+    let source = format!(
+        r#"verifying "t.c";
+spec enum Links {{ Nil, Cons(Links) }}
+resource list_at(p: struct node*) {{
+    field model: Links;
+    match model {{
+        Links::Nil => {{ fact p == 0; }},
+        Links::Cons(rest_model) => {{
+            {}
+            owns *p;
+            owns rest: list_at(p->next);
+            fact p != 0;
+            fact rest.model == rest_model;
+        }},
+    }}
+}}
+void f({}) {{
+{}
+}} by {{
+    step();
+    step();
+    loop {{
+{}
+        invariant 0 <= n and n <= 3;
+        decreases 3 - n;
+        initialize by close();
+        maintain by {{
+            step();
+            step();
+            branch {{ true => {{ finish(); }} false => {{ finish(); }} }}
+        }}
+    }}
+    step_until(function.exit);
+    close();
+}}
+"#,
+        if allocated {
+            "owns allocation(p, sizeof(struct node));"
+        } else {
+            ""
+        },
+        list(", ", &|index| format!("struct node* p{index}"), all),
+        owns(all),
+        owns(carried),
+    );
+    let (verified, events) = collect(|| verify_c_sources(&source, &[("t.c", &c)]));
+    verified.unwrap_or_else(|error| panic!("{carried} carried, {kept} kept: {}", error.message()));
+    events
+        .iter()
+        .filter_map(|event| match event {
+            VerificationEvent::TacticFinished { tactic, work, .. }
+                if tactic.tactic_name == "loop" =>
+            {
+                Some(*work)
+            }
+            _ => None,
+        })
+        .sum()
+}
+
+#[test]
+fn a_freeing_loop_records_lists_for_what_it_carries() {
+    // Lists that own no allocation cannot be freed, so the exit records nothing.
+    let added = |carried, kept| {
+        work_of_a_freeing_loop_that_carries_lists(carried, kept, true)
+            - work_of_a_freeing_loop_that_carries_lists(carried, kept, false)
+    };
+    let carried = [2, 8, 16].map(|size| added(size, 0));
+    assert!(
+        carried[0] > 0 && carried.windows(2).all(|pair| pair[1] <= 5 * pair[0]),
+        "the record grows faster than the lists the loop carries: {carried:?}"
+    );
+    let kept = [2, 8, 16].map(|size| added(1, size));
+    assert!(
+        kept.iter().all(|work| *work == kept[0]),
+        "the record reads what the loop does not carry: {kept:?}"
+    );
 }
 
 /// A fold after a loop reads each cell of a quotient as a plain argument reads
 /// it, whatever else is held.
 #[test]
 fn a_fold_reads_a_quotient_of_a_kept_cell_beside_unrelated_resources() {
-    let works = [4, 16, 32].map(|count| {
+    let works = [2, 16].map(|count| {
         let c = format!(
             "int probe(int *p{}) {{ int i = 0; while (i < 3) {{ i = i + 1; p[0] = 5; }} return 0; }}\n",
             pointers(count, "", |i| format!(", int *u{i}"))
@@ -14399,7 +14661,7 @@ int32 probe(int32* p{}) {{
         let reads = events.iter().filter_map(|event| match event {
             VerificationEvent::OperationFinished { name, work, .. }
                 if name == "resource argument: read of a cell" =>
-            {
+           {
                 Some(*work)
             }
             _ => None,
@@ -14408,7 +14670,106 @@ int32 probe(int32* p{}) {{
     });
     eprintln!("the read of a quotient's cell beside unrelated resources: {works:?}");
     assert!(
-        works[0] > 0 && works[2] <= works[0] + works[0] / 8,
+        works[0] > 0 && works[1] <= works[0] + works[0] / 16,
         "{works:?}"
+    );
+}
+
+/// The work of the steps of `f`, which gives a list and `given` nodes to one
+/// call that gives the nodes back, while it holds `kept` other nodes.
+fn work_of_returning_nodes(given: usize, kept: usize, allocated: bool) -> usize {
+    use crate::instrumentation::{VerificationEvent, collect};
+
+    let each = |separator: &str, count: usize, item: &dyn Fn(usize) -> String| {
+        (0..count).map(item).collect::<Vec<_>>().join(separator)
+    };
+    let all = given + kept;
+    let c = format!(
+        "struct node {{ struct node *next; int32 v; }};\nvoid sort(struct node *p{});\nvoid f(struct node *p{}) {{ sort(p{}); }}\n",
+        each("", given, &|index| format!(", struct node *n{index}")),
+        each("", all, &|index| format!(", struct node *n{index}")),
+        each("", given, &|index| format!(", n{index}")),
+    );
+    let taken = each("\n", given, &|index| {
+        format!("    consumes allocation(n{index}, sizeof(struct node));\n    consumes *n{index};")
+    });
+    let returned = each("\n", given, &|index| format!("    produces one(n{index});"));
+    let held = each("\n", kept, &|index| {
+        format!("    owns one(n{});", given + index)
+    });
+    let source = format!(
+        r#"verifying "t.c";
+spec enum Links {{ Nil, Cons(Links) }}
+resource list_at(p: struct node*) {{
+    field model: Links;
+    match model {{
+        Links::Nil => {{ fact p == 0; }},
+        Links::Cons(rest_model) => {{
+            {}
+            owns *p;
+            owns rest: list_at(p->next);
+            fact p != 0;
+            fact rest.model == rest_model;
+        }},
+    }}
+}}
+resource one(n: struct node*) {{
+    owns allocation(n, sizeof(struct node));
+    owns *n;
+}}
+extern void sort(struct node* p{}) {{
+    consumes x: list_at(p);
+{taken}
+{returned}
+}}
+void f(struct node* p{}) {{
+    consumes x: list_at(p);
+{taken}
+{returned}
+{held}
+}} by {{
+    step(sort, {{ x: x }});
+    step_until(function.exit);
+    close();
+}}
+"#,
+        if allocated {
+            "owns allocation(p, sizeof(struct node));"
+        } else {
+            ""
+        },
+        each("", given, &|index| format!(", struct node* n{index}")),
+        each("", all, &|index| format!(", struct node* n{index}")),
+    );
+    let (verified, events) = collect(|| verify_c_sources(&source, &[("t.c", &c)]));
+    verified.unwrap_or_else(|error| panic!("{given} given, {kept} kept: {}", error.message()));
+    events
+        .iter()
+        .filter_map(|event| match event {
+            VerificationEvent::TacticFinished { tactic, work, .. }
+                if tactic.tactic_name == "step" =>
+            {
+                Some(*work)
+            }
+            _ => None,
+        })
+        .sum()
+}
+
+#[test]
+fn a_call_that_returns_nodes_beside_a_list_reads_only_what_it_is_given() {
+    // A list that owns no allocation cannot be freed, so the call records nothing.
+    let added = |given, kept| {
+        work_of_returning_nodes(given, kept, true) - work_of_returning_nodes(given, kept, false)
+    };
+    let given = [4, 16].map(|size| added(size, 0));
+    assert!(
+        given[0] > 0 && given[1] <= 5 * given[0],
+        "the record grows faster than the nodes the call returns: {given:?}"
+    );
+    let kept = [2, 16].map(|size| added(1, size));
+    assert!(
+        kept[1] <= 2 * kept[0],
+        "the record reads the nodes the call is not given: {kept:?}"
     );
 }

@@ -1935,6 +1935,7 @@ pub(super) fn initial_claim_context_with_caller_owner(
             spec_definitions,
         )?,
     );
+    state = crate::kernel::execution_state_with_assumed_mutex_inputs(state);
     // The entry lowers its requirements one at a time; the index lets each
     // read only the parameters it names.
     let parameter_index = crate::surface::ParameterIndex::new(parsed_function.parameters());
@@ -2424,6 +2425,15 @@ pub(super) fn initial_claim_context_with_caller_owner(
         &state,
         &arguments,
         requirement_pure_facts.store().assumptions(),
+    )?;
+    crate::surface::validation::refuse_shared_entry_reads(
+        function_block,
+        parsed_function,
+        resource_environment,
+        &state,
+        &arguments,
+        requirement_pure_facts.store().assumptions(),
+        spec_definitions,
     )?;
     state.settle_held_since_at_entry();
     Ok(InitialClaimContext {
