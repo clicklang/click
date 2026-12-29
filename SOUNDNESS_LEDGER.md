@@ -636,6 +636,7 @@ local libc++ copy, which is not included.
 | 530 | in a generic resource a C field named like the type parameter (`p->T`) is replaced by the type argument, and `<` ... `>>` in an expression pairs as a type list so a value named like a parameter is renamed: the resource says something else than it reads; no false `ensures` about C (every use misreads alike); correct ones refused too; old | lane 23: surface/parser/contract_bindings.rs | lane 23 fixes (a few lines) -> standing approval |
 | 531 | a freed pointer copied with memcpy into a pointer local or cell can be compared with null, tested, cast or subtracted from itself (docs say refused, copies count too); UB, no wrong value; on master | lane 3: only comparisons of two pointers ask recent_values_possibly_read (from reading) | lane 3 fixes after the a6b9ae4998 round |
 | 532 | REGRESSION OF OURS (#8207): a local struct memset before a loop whose body assigns it from a struct with unwritten padding; the padding byte read after the loop is accepted (5976a08b98 refuses); UB, no wrong value | lane 21 | b4cfee7e1e still accepts it (13 confirmed) → MUST NOT LAND; 13 adds ~120 lines (back edge + loop head), new hash follows |
+| 533 | the documented gaps of the stale-pointer comparison (cell filled in a called function or inside a loop) give WRONG RESULTS with clang -O2/-O3 (45 of 90 programs; none with GCC) | lane 17 (programs stay local) | open; 17 sizes a fix after the 446 comparison |
 
 ## Large findings
 
@@ -4903,3 +4904,5 @@ generated in resource bodies. Speed not measured.
 - 21:22 (real, 12-29): 29: **529 split out: claude/row-529 (+20/-6 in charon.rs)**: 96 naming programs 0 false (master 4), 0 lost, 7 gained; gate, imports, sidecars queued; standing approval if clean. 527 later on top (with 528 → USER); 36d502d649 no merge candidate. **489 = 1cf5aadcb1 gate ok 11,562**; audits, Clippy running.
 - 21:25 (real, 12-29): 29: 529 = 7f38a31670: two-crate names (by reading) and drop glue (run) sound. Observation, no hole: `H<u64>(a)` of a generic struct with a box is silently an EMPTY resource (docs: no derived resource yet); maybe a refusal later, mention to the user with 528.
 - 21:27 (real, 12-29): 20: **#7710 f32e451cf3 MUST NOT LAND**: (1) loop owns by equal alias keeps old hidden pointer (regression in one form), (2) nested box after if/loop loses its link (master too). 14 told: undecided link = possibly freed by default. 512/514 confirmed fixed. 475+476 merged locally d203e02b09 (360 claims, 1,000 random, 38 new right; gate + Clippy open).
+
+- 21:29 (real, 12-29): 17: 526 = missed refusal, no wrong value; a6b9ae4998 refuses all 99 forms found; its comparison with the base is running.
