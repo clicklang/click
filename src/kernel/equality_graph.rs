@@ -701,6 +701,16 @@ pub fn logical_pointer_read_cell(value: &Address) -> Option<crate::kernel::Kerne
         &load.defining_address,
     ))
 }
+
+/// The constant `c` where `offset` is written as `base` and `c` added once.
+fn constant_step_from(offset: &AddressOffset, base: &AddressOffset) -> Option<i64> {
+    match offset.view() {
+        OffsetView::Add(left, right) if left == base => right.as_const(),
+        OffsetView::Add(left, right) if right == base => left.as_const(),
+        _ => None,
+    }
+}
+
 /// How many places are asked for a freed block: a pointer's own, then each one
 /// that replacing terms by equal sums gives.
 const FREED_PLACES: usize = 4;
@@ -1846,6 +1856,17 @@ impl EqualityGraph {
                         return Some(aligned.with_offset(AddressOffset::add(
                             aligned.offset.clone(),
                             rest.clone(),
+                        )));
+                    }
+                    // `q + 12` with `q = p + 4` is `p + 16`. Both steps are
+                    // constant, so no source index loses its own bounds.
+                    if let Some(rest) = rest.as_const()
+                        && let Some(step) = constant_step_from(&aligned.offset, &base.offset)
+                        && let Some(step) = step.checked_add(rest)
+                    {
+                        return Some(base.with_offset(AddressOffset::add(
+                            base.offset.clone(),
+                            AddressOffset::constant(step),
                         )));
                     }
                 }
@@ -4734,6 +4755,38 @@ mod tests {
         assert!(graph.add_equality(&base, &address));
         let unrelated = Address::symbolic(Variable(999_103));
         assert!(graph.pointer_at_base(&base, &unrelated).is_none());
+    }
+
+    // `q = p + 4` places `q + 12` at `p + 16`. A step the graph does not know
+    // as a constant is not folded into it.
+    #[test]
+    fn a_constant_step_from_an_equal_place_is_restated_from_the_base() {
+        let external = |id| {
+            Address::new(
+                AddressBase::ExternalArgument,
+                crate::kernel::test_terms::scale_int32_root(index(id), 1),
+            )
+        };
+        let (base, other, unrelated) = (external(999_301), external(999_302), external(999_303));
+        let mut graph = EqualityGraph::default();
+        assert!(graph.add_offset_equality(&other.offset, &base.offset_by_bytes(4).offset));
+        assert_eq!(
+            graph.pointer_at_base(&other.offset_by_bytes(12), &base),
+            Some(base.offset_by_bytes(16))
+        );
+        assert_ne!(
+            graph.pointer_at_base(&unrelated.offset_by_bytes(12), &base),
+            Some(base.offset_by_bytes(16))
+        );
+        let shifted = other.offset_by_elements(
+            crate::kernel::MachineOperandView::Shared(&index(999_304)),
+            1,
+        );
+        assert!(
+            graph
+                .pointer_at_base(&shifted, &base)
+                .is_none_or(|aligned| constant_step_from(&aligned.offset, &base.offset).is_none())
+        );
     }
 
     #[test]
