@@ -279,30 +279,20 @@ fn instance(
     }
     tokens.push((Token::GreaterThan, position.clone()));
     tokens.push((Token::LBrace, position.clone()));
-    let mut body = generic
-        .map(|block| {
-            let substitution = block
-                .arguments
-                .iter()
-                .zip(arguments)
-                .collect::<BTreeMap<_, _>>();
-            items(source, block)
-                .into_iter()
-                .map(|(name, item)| {
-                    let item = item
-                        .into_iter()
-                        .map(|(token, position)| match token {
-                            Token::Ident(word) if substitution.contains_key(&word) => {
-                                (Token::Ident(substitution[&word].clone()), position)
-                            }
-                            token => (token, position),
-                        })
-                        .collect::<Vec<_>>();
-                    (name, item)
-                })
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+    let mut body = Vec::new();
+    if let Some(block) = generic {
+        let types = super::rust_generic_functions::type_arguments(arguments)?;
+        for (name, item) in items(source, block) {
+            let mut bound = Vec::new();
+            super::contract_bindings::ContractPart::new(
+                std::borrow::Cow::Owned(item),
+                &block.arguments,
+                super::contract_bindings::Syntax::Rust,
+            )
+            .write(&types, &mut bound);
+            body.push((name, bound));
+        }
+    }
     for (name, item) in written
         .map(|block| items(source, block))
         .unwrap_or_default()

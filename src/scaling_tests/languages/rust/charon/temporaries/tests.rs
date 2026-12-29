@@ -153,7 +153,8 @@ fn a_borrowed_field_uses_only_its_own_stable_reads() {
 
 #[test]
 fn resolving_a_receiver_visits_only_its_reborrow_chain() {
-    let object = Type::Vec {
+    let object = Type::Collection {
+        constructor: "Vec".into(),
         element: Box::new(Type::U32),
     };
     let ty = Type::Reference {
@@ -277,7 +278,8 @@ fn vector_receiver_survives_a_chain_of_observers_at_its_original_site() {
     let mut receiver = place("v");
     receiver.value_type = Type::Reference {
         mutable: false,
-        pointee: Box::new(Type::Vec {
+        pointee: Box::new(Type::Collection {
+            constructor: "Vec".into(),
             element: Box::new(Type::U32),
         }),
     };

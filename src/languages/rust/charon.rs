@@ -38,11 +38,11 @@ pub(super) use temporaries::{
     statement_expressions, terminator_expressions,
 };
 mod borrowed_methods;
+mod indexed_methods;
 mod traits;
 mod try_flow;
 mod user_iterators;
 mod value_layouts;
-mod vec_methods;
 
 use self::enum_values::EnumInstances;
 use super::names::RustDestructor;
@@ -637,6 +637,36 @@ pub(super) fn core_declaration<'a>(
     }
 }
 
+/// Bind imported types to the corresponding interface parameter slots.
+/// Names, including those for synthetic inputs at expiry, belong to the
+/// library declaration and may differ between a method and its companion.
+pub(super) fn generic_declaration(
+    name: &str,
+    result: Type,
+    parameters: impl IntoIterator<Item = Type>,
+    specification: String,
+    span: out::Span,
+) -> out::Function {
+    let (generic, _) = super::names::split_type_arguments(name);
+    let formals =
+        super::standard_library::formal_parameters(&generic).expect("registered generic interface");
+    let mut actuals = parameters.into_iter();
+    let declaration = core_declaration(
+        name,
+        result,
+        formals.iter().map(|formal| {
+            (
+                formal.as_str(),
+                actuals.next().expect("missing library input"),
+            )
+        }),
+        specification,
+        span,
+    );
+    assert!(actuals.next().is_none(), "extra library input");
+    declaration
+}
+
 /// An expiry takes the saved inputs and, for an element loan, the
 /// returned slot. A mutable receiver can also supply its entry value.
 pub(super) fn expiry_declaration(
@@ -650,27 +680,22 @@ pub(super) fn expiry_declaration(
         .iter()
         .take(1 + loan.arguments.len())
         .filter(|_| !loan.detached())
-        .map(|p| {
-            (
-                p.name.source_name().expect("library parameter"),
-                p.value_type.clone(),
-            )
-        });
+        .map(|p| p.value_type.clone());
     let before = loan.snapshot().map(|_| {
         let Type::Reference { pointee, .. } = &function.parameters[0].value_type else {
             unreachable!("a mutable library receiver is a reference")
         };
-        ("before", (**pointee).clone())
+        (**pointee).clone()
     });
-    core_declaration(
+    generic_declaration(
         loan.expiry.name(),
         Type::Unit,
         inputs
-            .chain(loan.parent_type().map(|ty| ("v", ty.clone())))
+            .chain(loan.parent_type().cloned())
             .chain(
                 loan.expiry
                     .uses_result()
-                    .then(|| ("slot", function.return_type.clone())),
+                    .then(|| function.return_type.clone()),
             )
             .chain(before),
         format!("{}::on_expiry", function.core_method.as_ref().unwrap()),
@@ -852,34 +877,17 @@ impl Adapter<'_> {
     /// Declare one instance of an ownership operation supplied by the
     /// library. Its contract is specialized by the ordinary generic pass.
     pub(super) fn owner_library_function(&self, method: &str, argument: &Type) -> String {
-        use super::standard_library::{BOX_DROP, BOX_NEW, MEM_DROP, VEC_DROP};
         let function = super::standard_library::owner_function(method, &boxed_type_name(argument));
-        let boxed = || Type::Box {
-            pointee: Box::new(argument.clone()),
-        };
-        let (parameters, return_type) = match method {
-            BOX_NEW => (vec![("x", argument.clone())], boxed()),
-            BOX_DROP => (vec![("b", boxed())], Type::Unit),
-            MEM_DROP => (vec![("x", argument.clone())], Type::Unit),
-            VEC_DROP => (
-                vec![(
-                    "v",
-                    Type::Vec {
-                        element: Box::new(argument.clone()),
-                    },
-                )],
-                Type::Unit,
-            ),
-            _ => unreachable!("unknown owner method"),
-        };
         self.core_methods
             .borrow_mut()
             .entry(function.clone())
             .or_insert_with(|| {
+                let (parameter, input, result) =
+                    super::standard_library::owner_signature(method, argument);
                 core_declaration(
                     &function,
-                    return_type,
-                    parameters,
+                    result,
+                    [(parameter, input)],
                     method.into(),
                     out::Span { line: 0, column: 0 },
                 )
@@ -1217,11 +1225,7 @@ impl Adapter<'_> {
                 let element = self.ty(element)?;
                 if !element.is_integer() {
                     return self.borrowed_type(
-                        if *kind == a::RefKind::Mut {
-                            "SliceMut"
-                        } else {
-                            "SliceRef"
-                        },
+                        super::names::slice_handle(*kind == a::RefKind::Mut),
                         element,
                     );
                 }
@@ -1403,7 +1407,7 @@ impl Adapter<'_> {
             // A sequence may reach checked consuming glue through its
             // elements' variant fields and nested sequences.
             // Other elements obey the ordinary abstract drop restrictions.
-            a::TyKind::Adt(_) if let Some(element) = self.vec_element(t) => {
+            a::TyKind::Adt(_) if let Some((owner, element)) = self.indexed_type(t) => {
                 let element = self.collection_element(element)?;
                 if !element.is_scalar()
                     && !element.is_algebraic_value()
@@ -1414,7 +1418,8 @@ impl Adapter<'_> {
                         self.describe_type(t)
                     )));
                 }
-                Type::Vec {
+                Type::Collection {
+                    constructor: owner.name.into(),
                     element: Box::new(element),
                 }
             }
@@ -1648,8 +1653,12 @@ impl Adapter<'_> {
         let (_, payload) = self.option_argument(ty)?;
         (!self.protocol_option(ty)).then_some(payload)
     }
-    /// The element type of an `alloc::vec::Vec<T, Global>`.
-    fn vec_element<'t>(&self, ty: &'t a::Ty) -> Option<&'t a::Ty> {
+    /// Only compiler-selected external declarations in the name table
+    /// can supply indexed owners. The type argument remains a source type.
+    fn indexed_type<'t>(
+        &self,
+        ty: &'t a::Ty,
+    ) -> Option<(super::standard_library::IndexedOwner, &'t a::Ty)> {
         let a::TyKind::Adt(r) = ty.kind() else {
             return None;
         };
@@ -1657,10 +1666,11 @@ impl Adapter<'_> {
         let [element, _allocator] = r.generics.types.as_raw_slice() else {
             return None;
         };
-        (!decl.item_meta.is_local
-            && decl.item_meta.diagnostic_item.as_deref() == Some("Vec")
-            && protocol::path(&decl.item_meta.name, &["alloc", "vec", "Vec"]))
-        .then_some(element)
+        let path = super::names::indexed_path(&[decl.item_meta.diagnostic_item.as_deref()?])?;
+        if decl.item_meta.is_local || !protocol::path(&decl.item_meta.name, path.source) {
+            return None;
+        }
+        Some((super::standard_library::indexed_owner(path.name)?, element))
     }
     /// The `Ok` and `Err` payload types of a `core::result::Result<T, E>`.
     fn result_payloads<'t>(&self, ty: &'t a::Ty) -> Option<(&'t a::Ty, &'t a::Ty)> {
@@ -1815,7 +1825,7 @@ impl Adapter<'_> {
         }))
     }
     fn holds_vec(&self, ty: &a::Ty) -> bool {
-        self.vec_element(ty).is_some()
+        self.indexed_type(ty).is_some()
             || self.option_payload(ty).is_some_and(|p| self.holds_vec(p))
             || self
                 .result_payloads(ty)
@@ -1832,10 +1842,12 @@ impl Adapter<'_> {
             Type::Parameter { name } if self.copy_parameters.borrow().contains(name) => {
                 out::ValueDrop::Nothing
             }
-            Type::Vec { element } if let Some(action) = self.collection_drop(ty, element)? => {
+            Type::Collection { element, .. }
+                if let Some(action) = self.collection_drop(ty, element)? =>
+            {
                 action
             }
-            Type::Parameter { .. } | Type::Vec { .. } => {
+            Type::Parameter { .. } | Type::Collection { .. } => {
                 self.owner_library_function(super::standard_library::MEM_DROP, &value_type);
                 out::ValueDrop::Abstract { value_type }
             }
@@ -2767,13 +2779,10 @@ impl BodyAdapter<'_, '_> {
                 ) = &place.kind
                     && let a::PlaceKind::Projection(base, a::ProjectionElem::Deref) = &slice.kind
                     && matches!(slice.ty.kind(), a::TyKind::Slice(..))
-                    && let Type::Borrowed {
-                        constructor,
-                        element,
-                    } = self.adapter.ty(&base.ty)?
+                    && let Some((element, access)) = self.adapter.ty(&base.ty)?.slice_handle()
                 {
                     if *element != source
-                        || constructor != if mutable { "SliceMut" } else { "SliceRef" }
+                        || access != mutable
                         || self.adapter.ty(offset.ty())? != Type::Usize
                     {
                         return Err(unsupported("slice element borrow type mismatch"));
@@ -3308,7 +3317,7 @@ impl BodyAdapter<'_, '_> {
                 ..
             } if matches!(
                 self.adapter.ty(&place.ty),
-                Ok(Type::Box { .. } | Type::Enum { .. } | Type::Vec { .. })
+                Ok(Type::Box { .. } | Type::Enum { .. } | Type::Collection { .. })
             ) =>
             {
                 let a::PlaceKind::Local(local) = place.kind else {
@@ -3551,8 +3560,8 @@ impl BodyAdapter<'_, '_> {
                     Adapter::slice_split_at_call,
                     Adapter::option_take_method_call,
                     Adapter::mem_swap_call,
-                    Adapter::vec_method_call,
-                    Adapter::optional_vec_method,
+                    Adapter::indexed_method_call,
+                    Adapter::optional_slice_method,
                     Adapter::borrowed_method_call,
                 ] {
                     let Some(function) = recognize(self.adapter, callee, ptr, call)? else {
@@ -3628,7 +3637,7 @@ impl BodyAdapter<'_, '_> {
                             | Type::Box { .. }
                             | Type::Enum { .. }
                             | Type::Parameter { .. }
-                            | Type::Vec { .. }
+                            | Type::Collection { .. }
                     ) {
                         return Ok(T::DropValue {
                             local: self.local(local)?,
@@ -5083,7 +5092,7 @@ pub(super) fn decode_with_interfaces(
     for (name, function) in adapter.core_methods.take() {
         // A native integer slice has no opaque range interface. Its
         // conversion is only accepted as part of a checked Vec receiver.
-        if vec_methods::native_receiver(&function) {
+        if indexed_methods::native_receiver(&function) {
             continue;
         }
         // The crate `Box`'s own `new<T>` would take the contract of the
@@ -5152,7 +5161,8 @@ pub(super) fn decode_with_interfaces(
             // order its fields in any way.
             let mut least = 1;
             for ty in &field_types {
-                least = value_layouts::least_alignment(ty)?.max(least);
+                least =
+                    value_layouts::least_alignment(ty, &adapter.value_layouts.borrow())?.max(least);
             }
             let layout = adapter.record_layouts.borrow_mut().remove(&name);
             let symbolic = layout.is_none();

@@ -2419,7 +2419,7 @@ fn returned_directly(value_type: &super::super::schema::Type) -> bool {
             | Type::Usize
             | Type::Bool
             | Type::Enum { .. }
-            | Type::Vec { .. }
+            | Type::Collection { .. }
     )
 }
 
@@ -4262,6 +4262,9 @@ pub(super) fn vector_receivers(
     temporaries: &BTreeSet<MirLocalId>,
     methods: &BTreeMap<String, super::out::Function>,
 ) -> Result<Vec<usize>, String> {
+    use super::super::standard_library::{
+        is_conversion, is_split, mutable_receiver, receiver_conversion,
+    };
     let core = |term: &T| {
         let T::Call {
             function: MirCallee::Direct(name),
@@ -4278,13 +4281,10 @@ pub(super) fn vector_receivers(
     for (id, block) in blocks.iter().enumerate() {
         crate::instrumentation::record_deterministic_work(1);
         match core(&block.terminator) {
-            Some("Vec::split_at" | "Vec::get" | "Vec::first" | "Vec::last") => {
-                calls.insert(id, "Vec::deref");
+            Some(method) if let Some(via) = receiver_conversion(method) => {
+                calls.insert(id, via);
             }
-            Some("Vec::split_at_mut" | "Vec::get_mut" | "Vec::first_mut" | "Vec::last_mut") => {
-                calls.insert(id, "Vec::deref_mut");
-            }
-            Some("Vec::deref" | "Vec::deref_mut") => {
+            Some(method) if is_conversion(method) => {
                 if let Some(dest) = call_destination(&block.terminator) {
                     conversions.insert(dest.clone());
                 }
@@ -4292,7 +4292,7 @@ pub(super) fn vector_receivers(
                     function: MirCallee::Direct(name),
                     ..
                 } = &block.terminator
-                    && super::vec_methods::native_receiver(&methods[name])
+                    && super::indexed_methods::native_receiver(&methods[name])
                 {
                     native.insert(id);
                 }
@@ -4310,7 +4310,7 @@ pub(super) fn vector_receivers(
         if let T::Call { arguments, .. } = &mut blocks[id].terminator
             && let Some(E::Borrow { place, value_type }) = arguments.first()
             && let Some((_, mutable)) = value_type.as_slice_ref()
-            && mutable == (expected == "Vec::deref_mut")
+            && mutable == mutable_receiver(expected)
             && let E::Local { name } = place.as_ref()
         {
             arguments[0] = E::Local { name: name.clone() };
@@ -4388,10 +4388,7 @@ pub(super) fn vector_receivers(
         };
         if copied.is_none()
             && !receiver.is_some_and(|r| conversions.contains(r))
-            && matches!(
-                core(&blocks[id].terminator),
-                Some("Vec::split_at" | "Vec::split_at_mut")
-            )
+            && core(&blocks[id].terminator).is_some_and(is_split)
         {
             nested.push(id);
             continue;
@@ -6563,7 +6560,8 @@ mod tests {
         check_reborrow(Type::Record {
             name: "Slot".into(),
         });
-        check_reborrow(Type::Vec {
+        check_reborrow(Type::Collection {
+            constructor: "Vec".into(),
             element: Box::new(Type::U32),
         });
     }

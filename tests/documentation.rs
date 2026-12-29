@@ -901,6 +901,7 @@ const SIDECAR_LIBRARY_FILES: &[(&str, &str)] = &[
     ("library/c/pthread.interface.click", "runtime"),
     ("library/cpp/", "cpp"),
     ("library/rust/core.interface.click", "rust"),
+    ("library/rust/effects.interface.click", "rust"),
     ("library/rust/index.interface.click", "rust"),
     ("library/rust/borrowed.interface.click", "rust"),
     ("library/rust/integers.interface.click", "rust"),
@@ -1405,6 +1406,8 @@ fn every_sidecar_library_contract_has_a_cited_use() {
             ("Vec::last::on_expiry", _) => ".last(".to_string(),
             ("Vec::index::on_expiry", _) => "&v[".to_string(),
             ("Vec::index_mut" | "Vec::index_mut::on_expiry", _) => "&mut v[".to_string(),
+            ("VecDeque::index" | "VecDeque::index::on_expiry", _) => "&q[".to_string(),
+            ("VecDeque::index_mut" | "VecDeque::index_mut::on_expiry", _) => "&mut q[".to_string(),
             (_, "operator[]" | "index") => "[".to_string(),
             // The importer's own `ChunksExact` operations are called by the
             // Rust call it lowers to them: the iterator's construction and

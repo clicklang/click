@@ -497,18 +497,14 @@ fn library_module_path(identity: &str) -> String {
 
 /// The primitive types the Click library declares with `type`, like
 /// `uint32` is to the kernel: each has no definition, only the library's
-/// bodyless functions over it and the axioms relating them. Only a library
-/// module declares one, and only one listed here.
-pub(crate) const LIBRARY_PRIMITIVE_TYPES: &[&str] = &[
-    "Vec",
-    "SliceRef",
-    "SliceMut",
-    "Iter",
-    "IterMut",
-    "type",
-    "any",
-    "Representation",
-];
+/// bodyless functions over it and the axioms relating them. The Rust
+/// interface catalog supplies its own owners and borrowed handles.
+fn is_library_primitive(name: &str) -> bool {
+    use crate::languages::rust::standard_library::{handle_owner, indexed_owner};
+    matches!(name, "type" | "any" | "Representation")
+        || indexed_owner(name).is_some()
+        || handle_owner(name).is_some()
+}
 
 /// The name a loop's invariants and proof read its pass count by: the number
 /// of passes the loop has completed.
@@ -882,6 +878,10 @@ const CLICK_LIBRARY_MODULES: &[(&str, &str)] = &[
     (
         "library/rust/result.click",
         include_str!("../library/rust/result.click"),
+    ),
+    (
+        "library/rust/deque.click",
+        include_str!("../library/rust/deque.click"),
     ),
     (
         "library/rust/vec.click",
