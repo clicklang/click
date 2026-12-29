@@ -638,8 +638,8 @@ local libc++ copy, which is not included.
 | 532 | REGRESSION OF OURS (#8207): a local struct memset before a loop whose body assigns it from a struct with unwritten padding; the padding byte read after the loop is accepted (5976a08b98 refuses); UB, no wrong value | lane 21 | b4cfee7e1e still accepts it (13 confirmed) → MUST NOT LAND; 13 adds ~120 lines (back edge + loop head), new hash follows |
 | 533 | the documented gaps of the stale-pointer comparison (cell filled in a called function or inside a loop) give WRONG RESULTS with clang -O2/-O3 (45 of 90 programs; none with GCC) | lane 17 (programs stay local) | open; 17 sizes a fix after the 446 comparison |
 | 534 | SEVERE wrong value, on master: `sizeof(a)` is 0 for a declared array whose elements are structs (C); a memset/memcpy with it counts as nothing | lane 13: struct abi size 0 in the C front end's sizeof of an array object | FIXED, PR #8211 merged |
-| 535 | a pointer saved BEFORE a loop stays usable after a pass frees its block, when that pass leaves by return or some pass may reassign it; UB | lane 26 | lane 26 after the short 508: the first free in a pass marks entry blocks the head can't show held |
-| 536 | block tied to a saved pointer only by a fact on the resource's hidden pointer; after a call consumes the resource the pointer still compares with null; UB, no loop needed | lane 26 | try lane 12's parked witness fix 8266b95f28 first |
+| 535 | a pointer saved BEFORE a loop stays usable after a pass frees its block, when that pass leaves by return or some pass may reassign it; also: block freed through a local that the loop reassigns while another pointer to it is read before a return (lane 23); UB | lane 26 | lane 26 after the short 508: the first free in a pass marks entry blocks the head can't show held |
+| 536 | block tied to a saved pointer only by a fact on the resource's hidden pointer; after a call consumes the resource the pointer still compares with null; UB, no loop needed | lane 26 | 8266b95f28 does NOT cover it (12 ran it); 26 reuses two existing functions |
 | 537 | Rust `extern fn` taking a Box/Vec by value without a clause: the caller keeps it (documented: extern keeps written clauses, trusted); since #8210 the same text consumes in a verified fn | lane 29 | DESIGN question for the user: same default for extern, or refuse silence |
 | 538 | importing an interface that takes Box<u64> can fail with 'conflicting declarations of resource' (refusal; older when both wrote the clause, now also by #8210's default) | lane 29 | → USER list, size unknown |
 
@@ -4943,3 +4943,5 @@ generated in resource bodies. Speed not measured.
 - 23:06 (real, 12-29): 26: **S3 chosen for 508** (repair + 508 = +452/-42 instead of +947/-36): 168 kept, 13/13, 9/9, attacks refused; 2 more loops lost, but invariants now read (a->p == z is a way round for the ones that had none). 535 written (~135 lines, own commit, untested). Final round on 12's new hash.
 - 23:06 (real, 12-29): **12: 430+437 = b7419973a4**: 360 ordinary shapes, 177 verify on master: 0 lost (5f2aed9254 lost 66). Full round 2-3 h; 23 attacks, 26 rebases.
 - 23:12 (real, 12-29): **#8211 MERGED; master = fed275219f** (47 of our PRs). Candidates on 58c23e2643 need only a trivial merge (one file, syntax.rs).
+
+- 23:14 (real, 12-29): 12 pushed b7419973a4 to claude/soundness-12-loops; round running.
