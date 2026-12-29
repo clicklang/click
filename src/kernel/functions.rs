@@ -12558,13 +12558,6 @@ fn allocation_continuity(
     }
 }
 
-/// The call saying that these two allocations are different ones, in either order.
-fn statements_apart(consumed: &Pointer, returned: &Pointer) -> [Proposition; 2] {
-    [(returned, consumed), (consumed, returned)].map(|(left, right)| {
-        Proposition::condition_is(StoredConditionTerm::pointer_equal(left, right), false)
-    })
-}
-
 /// Whether the call says that these two allocations are different ones, as
 /// `ensures result != p` does, under these names: one lookup of the stated fact
 /// in either order.
@@ -12573,22 +12566,28 @@ fn allocations_stated_apart(
     returned: &Pointer,
     assumptions: &PureFactContext,
 ) -> bool {
-    statements_apart(consumed, returned)
-        .iter()
-        .any(|apart| assumptions.contains_assumed_exact(apart))
+    [(returned, consumed), (consumed, returned)]
+        .into_iter()
+        .any(|(left, right)| {
+            assumptions.contains_assumed_exact(&Proposition::condition_is(
+                StoredConditionTerm::pointer_equal(left, right),
+                false,
+            ))
+        })
 }
 
 /// `allocations_stated_apart`, also where the call says it of a pointer known to
-/// be equal, as `ensures result != q` does under `p == q`.
+/// be equal, as `ensures result != q` does under `p == q`. The equality classes
+/// of the two pointers answer it, so no other fact is read.
 fn allocations_known_apart(
     consumed: &Pointer,
     returned: &Pointer,
     assumptions: &PureFactContext,
 ) -> bool {
     allocations_stated_apart(consumed, returned, assumptions)
-        || statements_apart(consumed, returned)
-            .iter()
-            .any(|apart| required_obligation_is_exactly_discharged(assumptions, apart))
+        || assumptions.decide_boolean_operand(
+            StoredConditionTerm::pointer_equal(returned, consumed).producer_view(),
+        ) == Some(false)
 }
 
 #[cfg(test)]
