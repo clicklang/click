@@ -14,7 +14,7 @@ Design check
 - Failure: "use of a pointer into a freed allocation", as for any freed block
 ```
 
-Tests: three mdtests, the scaling test, the full gate and Clippy, a sweep of the `design/` files, and the fact-stability audit [over all mdtests and examples: fill in when done]. The nightly suite was not run.
+Tests: three mdtests, the scaling test, the full gate and Clippy, a sweep of the `design/` files, and the fact-stability audit over all mdtests and examples. The nightly suite was not run.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
