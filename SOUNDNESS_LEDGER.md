@@ -566,6 +566,9 @@ local libc++ copy, which is not included.
 | 460 | 7 | C++: printing or raising a claim about a generic object panics ("a byte offset of a concrete layout"); hits correct programs (`ensures this->value == v`) | symbolic_layout.rs:145/:182 reached from surface_synthesis | crash, old | lane 7 drafts on master + 452 |
 | 461 | 7 | C++: an array after the `T` field: internal error "symbolic struct field has unsupported type" | 452 handles arrays before it only | refuses, old | open |
 | 462 | 7 | C++ importer SIGSEGV on `*this = o;` in a generic class with an array field | not looked | crash, old | open |
+| 463 | 17 | REGRESSION from #8171: a loop with a `break` whose body can move a new block's pointer into a local whose address is taken: "loop exits reach different states" | loop_exit_residual_difference records returned pointers before the exit's locals are restored | refuses correct programs (12 variants) | fix 67973d87aa (moves one statement; local, lane 17): USER |
+| 464 | 17 | a pointer's bytes copied by memcpy, one byte then changed by `memset` (or B[0] = 0), copied back and compared with a stale pointer: accepted | #8174's look-back | yes, old; no wrong value | open, low; lane 17 sizes |
+| 465 | 17 | memset(B + 8 + k, 0, 1) on a local array while a parameter is viewed: "internal error: Click could not express the requirement for implicit proof search" | not looked | diagnostic, old | open |
 
 ## Large findings
 
@@ -4516,3 +4519,4 @@ generated in resource bodies. Speed not measured.
 - 02:06 (real, 12-29): 452 OPENED (9a252a0b3c + master fcfdd7cb5d; branch claude/soundness-generic-array-field-452). NEW NIGHTLY FAILURE on f77ae569a6 (passed on fbeebec3fc): a_pointer_read_of_an_integer_cell_keeps_its_type_and_rewritten_domain: a forced search's goals no longer appear; lane 21 bisects.
 - 02:17 (real, 12-29): OPENED item 20 (53e7d4c546; branch which-block-given-back; nightly raise-lower count +6, gaps master has already) and 435 (80b00eb442; branch lent-freed-pointer; standing approval). 452 = #8177 queued.
 - 02:20 (real, 12-29): MERGED #8177 (452; 26 of ours). #8179, #8180 testing. 437 may share 421's unreadable-body gap: lane 12 tests.
+- 02:22 (real, 12-29): ATTACK on f77ae569a6 (#8165, #8171, #8174) by lane 17: 0 of 5,325 false newly accepted, +94 of 4,457 correct, 1 loss = 463. 425 merge now starts (waits for #8179).
