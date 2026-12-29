@@ -3105,9 +3105,6 @@ impl ResourceContext {
         // additive syntax tree. Its checked class retains a producer spelling
         // with that base; use it for indexed supplier selection only.
         let selected_pointer = index.query.additive.as_ref().unwrap_or(pointer);
-        // An owner the facts show to reach past the access is not hidden by
-        // another one written over the same base.
-        let mut covers = false;
         let entries = if let Some(entries) =
             Self::indexed_access_entries(&index, pointer, bytes, owned)
                 .or_else(|| Self::partial_start_entries(&index, pointer, bytes, owned))
@@ -3123,7 +3120,6 @@ impl ResourceContext {
                 assumptions,
             )
         {
-            covers = true;
             MemoryAccessEntries::SingleSupplier(Some(entry))
         } else {
             if !index.points_initialized {
@@ -3163,7 +3159,7 @@ impl ResourceContext {
                 index,
                 preferred_owner: None,
             }
-            .prefer_owned_supplier(!owned && !covers, bytes),
+            .prefer_owned_supplier(!owned, bytes),
         )
     }
 

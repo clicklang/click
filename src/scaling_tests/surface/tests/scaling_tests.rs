@@ -4547,66 +4547,6 @@ fn calls_borrowing_a_64_bit_block_scale_near_linearly() {
     assert_near_linear_scaling("calls borrowing a 64-bit block", &samples);
 }
 
-/// An array held in `pieces` written over `a`, and `calls` calls that each
-/// borrow or replace a cell of one through one of `names` pointers equal to
-/// `a + 1`.
-fn calls_through_pointers_into_pieces(
-    calls: usize,
-    names: usize,
-    pieces: usize,
-) -> (String, String) {
-    let parameters = |kind: &str| {
-        (0..names).fold(format!("{kind} *a"), |list, name| {
-            format!("{list}, {kind} *d{name}")
-        })
-    };
-    let mut c_source = format!(
-        "void set(int *p);\nvoid swap(int *p);\nint f({}) {{\n",
-        parameters("int")
-    );
-    for call in 0..calls {
-        c_source.push_str(&format!(
-            "    {}(d{} + {});\n",
-            ["set", "swap"][call % 2],
-            call % names,
-            4 * (call % pieces)
-        ));
-    }
-    c_source.push_str("    return d0[0] == 1;\n}\n");
-    let mut click_source = format!(
-        "verifying \"pieces.c\";\nextern void set(int32* p) {{ owns p[0..1]; }}\nextern void swap(int32* p) {{ consumes p[0..2]; produces p[0..1]; produces p[1..2]; }}\nint32 f({}) {{\n",
-        parameters("int32")
-    );
-    for name in 0..names {
-        click_source.push_str(&format!("    requires d{name} == a + 1;\n"));
-    }
-    for piece in 0..pieces {
-        click_source.push_str(&format!("    owns a[{}..{}];\n", 4 * piece, 4 * piece + 3));
-    }
-    click_source.push_str("}\n");
-    (c_source, click_source)
-}
-
-/// Each call selects its piece through the pointer it is given and rejoins it:
-/// the work grows near-linearly in the calls, names and pieces together.
-#[test]
-#[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: 5s in an unoptimized test build"]
-fn calls_through_pointers_into_pieces_scale_near_linearly() {
-    let samples = [2, 4, 8, 16]
-        .into_iter()
-        .map(|size| {
-            let (c_source, click_source) = calls_through_pointers_into_pieces(size, size, size);
-            let (verified, sample) = scaling_sample(size, || {
-                verify_c_sources(&click_source, &[("pieces.c", c_source.as_str())])
-            });
-            verified.unwrap_or_else(|error| panic!("size {size}: {}", error.message()));
-            sample
-        })
-        .collect::<Vec<_>>();
-    assert_near_linear_scaling("calls through pointers into pieces", &samples);
-}
-
 /// The frozen byte-representation round trip
 /// (`mdtests/byte_representation_roundtrip.md`) beside `unrelated` live heap
 /// allocations, each null-checked with every failure path freeing the earlier

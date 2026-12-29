@@ -1,8 +1,7 @@
 # An open resource does not restate a fact a call changed in a piece
 
 `hide` takes `s[0]` out of the open body and `back` returns it as 2, beside
-`s[1]`. The body is whole again there, so `r(s)` can be observed, but it does not
-state `s[0] == 1` again: a call changed that cell, and `run` returns 2.
+`s[1]`. Observing `r(s)` there would state `s[0] == 1` again, and `run` returns 2.
 
 ```c filename=an_open_resource_does_not_restate_a_fact_a_call_changed_in_a_piece.c
 void hide(int *p) { }
@@ -47,5 +46,5 @@ int32 run() { ensures result == 1; } by {
 ```
 
 ```expect
-fail: `ensures result == 1` failed
+fail: its body is not held here
 ```

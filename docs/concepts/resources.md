@@ -2099,37 +2099,6 @@ int32 views(int32 *a, int32 i, int32 j, int32 n) {
 After `get(a + i)` returns, the caller holds `owns a[0..n]` again and can call
 `put(a + j)`. A piece still under a borrow stays apart until that borrow ends.
 
-A subrange a call consumes and produces again rejoins as well, with or without
-its values, and also when the call was given it through an equal pointer, or
-one a constant distance into the array (`d == a + 1`). It comes back written
-the way the caller held it: a call given `a[1..5]` as `a + 1` gives back
-`a[1..5]`. The array can then be used through either pointer.
-
-<!-- verified-example: mdtests/memory_a_call_gives_back_rejoins_its_array.md -->
-```click
-void at_variable(uint8 *a, int32 i, int32 n) {
-    requires 0 <= i and i < n;
-    consumes a[0..n];
-}
-```
-
-At a symbolic index, only a range given back exactly as it was taken rejoins.
-One given back in pieces or in part keeps its edges there, against the other
-pieces and against what the caller held beside it: after
-`consumes c[i..k]; produces c[i..j]; produces c[j..k];` on `a[0..n]` the caller
-holds `a[0..i]`, `a[i..j]`, `a[j..k]` and `a[k..n]`, so `a[k]` is found by its
-index. At constant indices every piece rejoins.
-
-<!-- verified-example: mdtests/pieces_a_call_gives_back_at_variable_indices_are_found_again.md -->
-```click
-extern void split(int32* c, int32 l, int32 m, int32 h) {
-    requires 0 <= l and l <= m and m <= h;
-    consumes c[l..h];
-    produces c[l..m];
-    produces c[m..h];
-}
-```
-
 One call can borrow several elements of an array at positions in no known
 order. Each must be inside the array the caller held before the call, and no
 two may overlap. Click takes the overlap question from the facts and does not
