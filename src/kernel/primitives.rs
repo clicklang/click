@@ -9346,6 +9346,7 @@ impl RuntimeError {
                 self,
                 Self::InvalidContractResource(_)
                     | Self::UnsuppliedResourceValue(_)
+                    | Self::DuplicateResource { .. }
                     | Self::OverlappingOwnedMemoryResources { .. }
                     | Self::OverlappingContractInputView { .. }
             )
