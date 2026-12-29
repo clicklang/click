@@ -1114,10 +1114,6 @@ pub(in crate::kernel) fn describe_certification_runtime_error(error: &RuntimeErr
         RuntimeError::StaleResourceAfterFree { .. } => {
             "a resource would remain usable after its allocation is freed".to_string()
         }
-        RuntimeError::HiddenBlockNamedUnder { .. } => {
-            "the call may free a hidden block whose name depends on an undecided condition"
-                .to_string()
-        }
         RuntimeError::DuplicateResource { .. } => {
             "the same resource is declared twice".to_string()
         }

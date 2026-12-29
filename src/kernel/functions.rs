@@ -12343,21 +12343,14 @@ fn one_of_each_folded_count(
 #[derive(Default)]
 struct HiddenPointerTies {
     ties: BTreeMap<Variable, Vec<HiddenPointerTie>>,
+    /// The ties, and those that deciding an undecided fact could add.
+    possible: BTreeMap<Variable, Vec<HiddenPointerTie>>,
     /// What is said of one under a condition the call does not decide. The
     /// caller can learn the condition later, and then what the pointer is.
-    undecided: BTreeMap<Variable, Vec<UndecidedTie>>,
+    undecided: BTreeMap<Variable, Vec<Proposition>>,
 }
 
-struct UndecidedTie {
-    fact: Proposition,
-    /// Whether the fact can tell which pointer the hidden one is once it is
-    /// decided, and not only something else of it.
-    compares: bool,
-    /// What the caller would have to decide, when that can be written without
-    /// the hidden pointer.
-    condition: Option<Proposition>,
-}
-
+#[derive(Clone)]
 struct HiddenPointerTie {
     /// The hidden pointer is `other` moved by `distance`.
     other: Address,
@@ -12464,7 +12457,8 @@ impl HiddenPointerTies {
                     }
                 } else if value {
                     for (addresses, pointers) in stated_equal_addresses(condition, caller) {
-                        self.tie(addresses, pointers);
+                        Self::tie(&mut self.possible, addresses.clone(), pointers.clone());
+                        Self::tie(&mut self.ties, addresses, pointers);
                     }
                 }
             }
@@ -12497,17 +12491,10 @@ impl HiddenPointerTies {
             }
             return;
         }
+        for (side, truth) in sides {
+            self.collect_possible(side, truth, caller);
+        }
         let variables = crate::kernel::api::proposition_variables(fact);
-        let compares = compares_a_hidden_pointer(fact, caller);
-        let condition = sides
-            .into_iter()
-            .map(|(side, _)| side)
-            .find(|side| {
-                !crate::kernel::api::proposition_variables(side)
-                    .into_iter()
-                    .any(is_hidden_pointer)
-            })
-            .cloned();
         let fact = if holds {
             fact.clone()
         } else {
@@ -12519,27 +12506,53 @@ impl HiddenPointerTies {
                 self.undecided
                     .entry(variable)
                     .or_default()
-                    .push(UndecidedTie {
-                        fact: fact.clone(),
-                        compares,
-                        condition: condition.clone(),
-                    });
+                    .push(fact.clone());
             }
+        }
+    }
+
+    /// Reads the equations `fact` would make certain if it, or a part of it,
+    /// turned out to be true or false as `holds` says.
+    fn collect_possible(&mut self, fact: &Proposition, holds: bool, caller: &PureFactContext) {
+        crate::instrumentation::record_deterministic_work(1);
+        match fact {
+            Proposition::Not(inner) => self.collect_possible(inner, !holds, caller),
+            Proposition::And(left, right) | Proposition::Or(left, right) => {
+                self.collect_possible(left, holds, caller);
+                self.collect_possible(right, holds, caller);
+            }
+            Proposition::Implies(antecedent, body) => {
+                self.collect_possible(antecedent, !holds, caller);
+                self.collect_possible(body, holds, caller);
+            }
+            Proposition::ConditionIs(condition, value) => {
+                let value = *value == holds;
+                if let Some(cases) = conditional_cases(condition, value) {
+                    for case in cases {
+                        self.collect_possible(&case, true, caller);
+                    }
+                } else if value {
+                    for (addresses, pointers) in stated_equal_addresses(condition, caller) {
+                        Self::tie(&mut self.possible, addresses, pointers);
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
     /// What the caller may still learn of a block after the call, given how
     /// each hidden pointer spells it, written with the caller's names. A hidden
     /// pointer the caller has no name for cannot be written once its resource
-    /// is gone: `Err` is for a fact that may say which pointer it is, with the
-    /// condition to decide, and anything else said of it is of no use to the
-    /// caller.
+    /// is gone. The second result says whether that left out a fact, and
+    /// [`Self::possible_names_of`] is what it may have been about.
     fn undecided_about(
         &self,
         spellings: &[Address],
         name: Option<&Address>,
-    ) -> Result<Vec<Proposition>, Option<Proposition>> {
+    ) -> (Vec<Proposition>, bool) {
         let mut facts = Vec::new();
+        let mut left_out = false;
         for spelling in spellings {
             crate::instrumentation::record_deterministic_work(1);
             let Some(variable) = hidden_pointer_block(spelling) else {
@@ -12550,26 +12563,35 @@ impl HiddenPointerTies {
                 Some(name.with_offset(AddressOffset::add(name.offset.clone(), back)))
             });
             for undecided in self.undecided.get(&variable).into_iter().flatten() {
-                match self.written_by_the_caller(undecided, variable, named.as_ref()) {
-                    Some(fact) => facts.push(fact),
-                    None if undecided.compares => return Err(undecided.condition.clone()),
-                    None => {}
-                }
+                let fact = self.written_by_the_caller(undecided, variable, named.as_ref());
+                left_out |= fact.is_none();
+                facts.extend(fact);
             }
         }
-        Ok(facts)
+        (facts, left_out)
+    }
+
+    /// What `block` may turn out to be called once an undecided fact is
+    /// decided, besides the caller's `names` for it.
+    fn possible_names_of(&self, block: &Address, names: &[HiddenBlockAlias]) -> Vec<Address> {
+        let (possible, _) = Self::names_through(&self.possible, block);
+        possible
+            .into_iter()
+            .map(|name| name.address)
+            .filter(|address| names.iter().all(|name| name.address != *address))
+            .collect()
     }
 
     /// The fact with the caller's name for each hidden pointer in it, `named`
     /// for `variable`.
     fn written_by_the_caller(
         &self,
-        undecided: &UndecidedTie,
+        undecided: &Proposition,
         variable: Variable,
         named: Option<&Address>,
     ) -> Option<Proposition> {
-        let mut fact = undecided.fact.clone();
-        for hidden in crate::kernel::api::proposition_variables(&undecided.fact) {
+        let mut fact = undecided.clone();
+        for hidden in crate::kernel::api::proposition_variables(undecided) {
             crate::instrumentation::record_deterministic_work(1);
             if !is_hidden_pointer(hidden) {
                 continue;
@@ -12588,7 +12610,11 @@ impl HiddenPointerTies {
         Some(fact)
     }
 
-    fn tie(&mut self, addresses: [Address; 2], pointers: Option<[Pointer; 2]>) {
+    fn tie(
+        ties: &mut BTreeMap<Variable, Vec<HiddenPointerTie>>,
+        addresses: [Address; 2],
+        pointers: Option<[Pointer; 2]>,
+    ) {
         let [left, right] = addresses;
         let swapped = pointers.clone().map(|[left, right]| [right, left]);
         for (hidden, other, pointers) in [
@@ -12598,14 +12624,11 @@ impl HiddenPointerTies {
             if let Some(variable) = hidden_pointer_block(&hidden)
                 && let Some(distance) = opposite_offset(&hidden.offset)
             {
-                self.ties
-                    .entry(variable)
-                    .or_default()
-                    .push(HiddenPointerTie {
-                        other,
-                        distance,
-                        pointers,
-                    });
+                ties.entry(variable).or_default().push(HiddenPointerTie {
+                    other,
+                    distance,
+                    pointers,
+                });
             }
         }
     }
@@ -12613,6 +12636,13 @@ impl HiddenPointerTies {
     /// The caller's names for `block`, pointers before integers, and how each
     /// hidden pointer tied to it spells it.
     fn names_of(&self, block: &Address) -> (Vec<HiddenBlockAlias>, Vec<Address>) {
+        Self::names_through(&self.ties, block)
+    }
+
+    fn names_through(
+        ties: &BTreeMap<Variable, Vec<HiddenPointerTie>>,
+        block: &Address,
+    ) -> (Vec<HiddenBlockAlias>, Vec<Address>) {
         let mut spellings = Vec::new();
         let mut names = Vec::new();
         let mut named = BTreeSet::new();
@@ -12632,7 +12662,7 @@ impl HiddenPointerTies {
                 continue;
             }
             spellings.push(address.clone());
-            for tie in self.ties.get(&variable).into_iter().flatten() {
+            for tie in ties.get(&variable).into_iter().flatten() {
                 crate::instrumentation::record_deterministic_work(1);
                 let other = tie.other.with_offset(AddressOffset::add(
                     AddressOffset::add(tie.other.offset.clone(), address.offset.clone()),
@@ -12762,37 +12792,6 @@ fn stated_equal_addresses(
         equal.push((addresses, None));
     }
     equal
-}
-
-/// Whether `fact` compares a hidden pointer with another one, so that deciding
-/// the rest of it may say which pointer the hidden one is. An inequality counts:
-/// `q != x implies n == 1` says that `q` is `x` where `n` is not one.
-fn compares_a_hidden_pointer(fact: &Proposition, caller: &PureFactContext) -> bool {
-    crate::instrumentation::record_deterministic_work(1);
-    match fact {
-        Proposition::And(left, right)
-        | Proposition::Or(left, right)
-        | Proposition::Implies(left, right) => {
-            compares_a_hidden_pointer(left, caller) || compares_a_hidden_pointer(right, caller)
-        }
-        Proposition::Not(inner) => compares_a_hidden_pointer(inner, caller),
-        Proposition::ConditionIs(condition, value)
-            if let Some(cases) = conditional_cases(condition, *value) =>
-        {
-            cases
-                .iter()
-                .any(|case| compares_a_hidden_pointer(case, caller))
-        }
-        Proposition::ConditionIs(condition, _) => stated_equal_addresses(condition, caller)
-            .into_iter()
-            .any(|(sides, _)| {
-                sides
-                    .iter()
-                    .any(|side| hidden_pointer_block(side).is_some())
-                    && sides.iter().all(|side| side.base != Address::null().base)
-            }),
-        _ => false,
-    }
 }
 
 /// The addresses two equal words carry, when both carry the same tag.
@@ -12978,6 +12977,7 @@ fn apply_verified_heap_allocation_delta(
         .fold(assumptions.clone(), |assumptions, fact| {
             assumptions.assume_proposition(fact)
         });
+    let mut possibly_freed = Vec::new();
     let hidden_pointers =
         HiddenPointerTies::of(&hidden_block_facts, &allocation_assumptions, assumptions);
     // A move may hide an allocation in a new owner. Inspect just those
@@ -13295,17 +13295,23 @@ fn apply_verified_heap_allocation_delta(
             Some(_) => hidden_pointers.names_of(&base),
             None => Default::default(),
         };
-        effects.extend(
-            hidden_pointers
-                .undecided_about(&spellings, names.first().map(|name| &name.address))
-                .map_err(|condition| {
-                    VerifiedAllocationDeltaError::Runtime(RuntimeError::HiddenBlockNamedUnder {
-                        condition: condition.map(Box::new),
+        let (undecided, left_out) =
+            hidden_pointers.undecided_about(&spellings, names.first().map(|name| &name.address));
+        effects.extend(undecided.into_iter().map(ExecutionPureFact::new));
+        // A pointer of the caller's that may be the block's is not used after
+        // the call, unless what the caller still holds shows that it is live.
+        if left_out {
+            possibly_freed.extend(
+                hidden_pointers
+                    .possible_names_of(&base, &names)
+                    .into_iter()
+                    .filter(|name| {
+                        !preserved_caller_resources.holds_byte_at(name, &allocation_assumptions)
+                            && !output_resources.holds_byte_at(name, &allocation_assumptions)
                     })
-                })?
-                .into_iter()
-                .map(ExecutionPureFact::new),
-        );
+                    .map(|name| (name, bytes.clone())),
+            );
+        }
         let (base, pointer) = match names.split_first() {
             None => (base, pointer.clone()),
             Some((name, others)) => {
@@ -13399,6 +13405,10 @@ fn apply_verified_heap_allocation_delta(
                         .to_string(),
                 ))
             })?;
+    }
+    for block in possibly_freed {
+        crate::instrumentation::record_deterministic_work(1);
+        memory = memory.with_possibly_freed_allocation(block);
     }
     Ok(VerifiedAllocationDelta {
         memory,

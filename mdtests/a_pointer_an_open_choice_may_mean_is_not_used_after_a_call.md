@@ -1,15 +1,14 @@
-# A call may not free a hidden block named only in an `or`
+# A pointer an open choice may mean is not used after a call
 
-The body says that `x` is the block it hides unless `n` is something else than
-one. The caller learns that `n` is one only after the call, when nothing can name
-the freed block.
+Whether the body hides the block at `x` or the one at `y` depends on `n`, so the
+call may free the block at `x`.
 
 ```c filename=t.c
 void ec(int *x, int *y, int n);
 int f(int *x, int *y, int n) {
     int c = 0;
     ec(x, y, n);
-    if (n == 1) { c = x == 0; }
+    c = x == 0;
     return c;
 }
 ```
@@ -20,7 +19,7 @@ resource c(x: int32*, y: int32*, n: int32) {
     let q: int32* where 0 == 0;
     owns allocation(q, 4);
     owns q[0..1];
-    fact n != 1 or q == x;
+    fact q == (if n == 1 { x } else { y });
 }
 extern void ec(int32* x, int32* y, int32 n) { consumes c(x, y, n); }
 int32 f(int32* x, int32* y, int32 n) {
@@ -30,5 +29,5 @@ int32 f(int32* x, int32* y, int32 n) {
 ```
 
 ```expect
-fail: decide it before the call
+fail: use of a pointer into a freed allocation
 ```

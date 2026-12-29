@@ -1,8 +1,8 @@
-# A call may not free a hidden block named only under a condition
+# A pointer a condition may mean is not used after a call
 
 The body says `x` is the block it hides when `n` is one. After the call nothing
-could name the freed block, so what the body says would be lost, and `x` with it
-when `n` turns out to be one. The caller has to decide `n == 1` before the call.
+names the freed block, so what the body says of it cannot be kept as a fact. The
+call records instead that `x` may have been freed.
 
 ```c filename=t.c
 void ec(int *x, int *y, int n);
@@ -30,5 +30,5 @@ int32 f(int32* x, int32* y, int32 n) {
 ```
 
 ```expect
-fail: decide it before the call
+fail: use of a pointer into a freed allocation
 ```

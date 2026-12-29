@@ -8689,13 +8689,6 @@ pub enum RuntimeError {
     StaleResourceAfterFree {
         resource: Box<ResourceFact>,
     },
-    /// A call may free a block whose pointer a resource hides, and whether the
-    /// resource says which pointer it is depends on something the facts do not
-    /// decide: `condition`, when that is not about the hidden pointer itself.
-    /// After the call nothing could name the block.
-    HiddenBlockNamedUnder {
-        condition: Option<Box<Proposition>>,
-    },
     DuplicateResource {
         resource: Box<ResourceFact>,
     },
