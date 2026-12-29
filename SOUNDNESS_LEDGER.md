@@ -4777,3 +4777,4 @@ generated in resource bodies. Speed not measured.
 - 15:46 (real, 12-29): #8205 unit shard 1/6 never ran a test: GitHub artifact download timed out twice; the ONE re-run used.
 - 15:51 (real, 12-29): **#7710 candidate 42a22a37ea PUSHED** (private-merge, contains 5976a08b98; all mdtests pass; unit, matrix, 35 sets running). 20, 21, 23 attack; 3 audits; 13 trial merge.
 - 15:54 (real, 12-29): **#8204 (485) MERGED.**
+- 15:56 (real, 12-29): 20: **55a0689017 CLEARED** (3,419 false claims all refused, 26 by-hand false refused, usual sets same as master). Item 2 waits only for #8200 + 13's merge/rerun. 20 then attacks 42a22a37ea; 20's push of 5d97fdd877 needs the user's word there.
