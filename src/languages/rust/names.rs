@@ -240,7 +240,7 @@ pub fn is_rust_name(name: &str) -> bool {
 /// The checked method invoked when dropping a particular Rust value.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum RustDestructor {
-    /// Compiler-generated record field cleanup.
+    /// Generated drop glue for a record or an owned enum.
     Glue(String),
     /// The user-written Drop::drop, before field cleanup.
     Drop(String),

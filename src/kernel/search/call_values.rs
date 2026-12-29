@@ -1,6 +1,7 @@
 //! Planning for omitted call-map values. A step lends its plan to the
 //! evaluation of its arguments, then retains the choices in the written
 //! call map. The plan supplies values only, never a resource or a proof.
+use crate::kernel::literal_bytes::{ByteTest, byte_clause, non_marker_prefix};
 use crate::kernel::prelude::*;
 use crate::kernel::{MachineIntegerConstant, MachineIntegerType};
 use std::sync::{Arc, Mutex};
@@ -101,18 +102,8 @@ impl CallValuePlan {
 }
 
 fn prefix_length(bytes: &[u8], marker: u8) -> Option<usize> {
-    for (index, &byte) in bytes.iter().enumerate() {
-        crate::instrumentation::record_deterministic_work(1);
-        if index.is_multiple_of(256)
-            && crate::instrumentation::exceeded_verification_limit_context().is_some()
-        {
-            return None;
-        }
-        if byte == marker {
-            return Some(index);
-        }
-    }
-    None
+    let n = non_marker_prefix(bytes, marker)?;
+    (n < bytes.len()).then_some(n)
 }
 
 /// Pair p[n] == c with forall k in [0, n), p[k] != c. Both the pointer
@@ -127,12 +118,20 @@ fn first_marker(
     let mut prefixes = BTreeSet::new();
     for fact in definition.facts() {
         crate::instrumentation::record_deterministic_work(1);
-        if let Some((pointer, index, byte)) = byte_test(fact, ComparisonOperator::Equal)
-            && binding(index) == Some(length)
-        {
-            ends.insert((pointer, byte));
-        } else if let Some(prefix) = prefix_test(fact, length, format) {
-            prefixes.insert(prefix);
+        let Some(clause) = byte_clause(fact) else {
+            continue;
+        };
+        if clause.length != length {
+            continue;
+        }
+        match clause.test {
+            ByteTest::At(byte) => {
+                ends.insert((clause.pointer, byte));
+            }
+            ByteTest::ExcludedBefore(ty, byte) if ty == format => {
+                prefixes.insert((clause.pointer, byte));
+            }
+            _ => {}
         }
     }
     let mut pairs = ends.intersection(&prefixes);
@@ -145,123 +144,6 @@ fn first_marker(
         .iter()
         .position(|parameter| parameter.binding_name() == pointer)?;
     Some((position, byte))
-}
-
-fn prefix_test<'a>(
-    fact: &'a SpecProposition,
-    length: &BindingName,
-    format: MachineIntegerType,
-) -> Option<(&'a BindingName, u8)> {
-    use SpecProposition::*;
-    let (variable, body) = match fact {
-        ForAllMachineInteger {
-            variable,
-            integer_type,
-            body,
-            ..
-        } if *integer_type == format => (variable, body),
-        ForAllInt32 { variable, body, .. } if format == MachineIntegerType::Int32 => {
-            (variable, body)
-        }
-        _ => return None,
-    };
-    let Implies(guard, conclusion) = body.as_ref() else {
-        return None;
-    };
-    let bound = |expr: &SpecExpression| {
-        value(expr).and_then(|v| v.written_machine()?.1.variable()) == Some(variable)
-    };
-    let upper = match guard.as_ref() {
-        And(lower, upper) => {
-            let Comparison {
-                left,
-                operator: ComparisonOperator::LessEqual,
-                right,
-            } = lower.as_ref()
-            else {
-                return None;
-            };
-            if byte(left) != Some(0) || !bound(right) {
-                return None;
-            }
-            upper.as_ref()
-        }
-        upper if !format.is_signed() => upper,
-        _ => return None,
-    };
-    let Comparison {
-        left,
-        operator: ComparisonOperator::LessThan,
-        right,
-    } = upper
-    else {
-        return None;
-    };
-    if !bound(left) || binding(right) != Some(length) {
-        return None;
-    }
-    let (pointer, index, marker) = byte_test(conclusion, ComparisonOperator::NotEqual)?;
-    bound(index).then_some((pointer, marker))
-}
-
-fn byte_test(
-    fact: &SpecProposition,
-    expected: ComparisonOperator,
-) -> Option<(&BindingName, &SpecExpression, u8)> {
-    let SpecProposition::Comparison {
-        left,
-        operator,
-        right,
-    } = fact
-    else {
-        return None;
-    };
-    if *operator != expected {
-        return None;
-    }
-    let (load, marker) = if let Some(marker) = byte(right) {
-        (left, marker)
-    } else {
-        (right, byte(left)?)
-    };
-    let SpecExpression::MemoryLoad {
-        point: SpecPoint::Current,
-        value_type: ProgramType::UInt8,
-        pointer,
-        exact: false,
-    } = load
-    else {
-        return None;
-    };
-    let SpecExpression::PointerOffset {
-        pointer,
-        elements,
-        byte_width: 1,
-    } = pointer.as_ref()
-    else {
-        return None;
-    };
-    Some((binding(pointer)?, elements, marker))
-}
-
-fn binding(expr: &SpecExpression) -> Option<&BindingName> {
-    match expr {
-        SpecExpression::ProgramExpression(ProgramExpression::Variable(name)) => Some(name),
-        _ => None,
-    }
-}
-
-fn value(expr: &SpecExpression) -> Option<&ExecutionValue> {
-    match expr {
-        SpecExpression::Value(value)
-        | SpecExpression::ProgramExpression(ProgramExpression::Value(value)) => Some(value.value()),
-        _ => None,
-    }
-}
-
-fn byte(expr: &SpecExpression) -> Option<u8> {
-    let (_, bits) = value(expr)?.written_machine()?.1.written_literal_bits()?;
-    u8::try_from(bits).ok()
 }
 
 #[cfg(test)]
