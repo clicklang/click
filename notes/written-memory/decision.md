@@ -194,7 +194,7 @@ come from an earlier version, and measuring them again changed none of them.
   the fact-stability audit finds no failure.
 - Of the 243 nightly tests I picked as closest to the change, 242 pass. The other,
   `charon_vector_loan_proofs_expand_and_replay`, fails on that master too, with the same error.
-- Lane 20 rechecked this version: no false program accepted, none lost against a46e26b70e, the version
+- Lane 20 rechecked 3815c52e9e, the version before the last repair: no false program accepted, none lost against a46e26b70e, the version
   before two merges with master and a small fix they needed. On that version, of its 82 mutex
   programs, 17 verdicts changed. All 82 now match master, checked on one version before and
   one after the master this is based on.
