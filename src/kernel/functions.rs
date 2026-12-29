@@ -12537,7 +12537,9 @@ fn allocation_continuity(
 }
 
 /// Whether the call says that these two allocations are different ones, as
-/// `ensures result != p` does: one lookup of the stated fact in either order.
+/// `ensures result != p` does: one lookup in either order, of the stated fact
+/// and then of the equality classes, since the call may state it about another
+/// name of the block than the one its owner has.
 fn allocations_stated_apart(
     consumed: &Pointer,
     returned: &Pointer,
@@ -12546,7 +12548,7 @@ fn allocations_stated_apart(
     [(returned, consumed), (consumed, returned)]
         .into_iter()
         .any(|(left, right)| {
-            assumptions.contains_assumed_exact(&Proposition::condition_is(
+            assumptions.contains_known(&Proposition::condition_is(
                 StoredConditionTerm::pointer_equal(left, right),
                 false,
             ))
