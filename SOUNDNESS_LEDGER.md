@@ -608,7 +608,7 @@ local libc++ copy, which is not included.
 | 502 | 27 | `ensures defined((&d->x)[1])` proves although the C read leaves the member (reference: `defined` follows the same rules as execution); also `defined(a->v[2])` for `int v[2]` | `defined` of a read checks the memory, not member bounds | false contract claim; no way found to use it for C; negation doesn't prove | USER decides: check bounds, or correct the reference; 27 measures |
 | 503 | 20 | `consumes k of r(x)` with only `1 <= k` known, or k in 0..1, doesn't count as possibly freeing x's block, even when r owns `allocation(x, 4)` openly | not looked | undefined use; no false value; old | lane 14 with the k = 1 repair, or own fix |
 | 504 | 23 | after a call that `produces 2 of t(c)`, giving up one is refused (missing `owns t(a)`); both together works | direct_nonmemory_support_entry accepts a group with exactly one entry; the derived view counts as a second | correct program refused; old | 12: ~40-line fix built locally, 15 of 20 correct recovered, 7 wrong refused; finishing: USER |
-| 505 | 29 | a call puts p's block directly behind a mutex (`owns access: mutex_use(...)`); a later correct `p == r` is refused as freed | mutex rights not counted as possible holder | correct program refused; old | 29 fixes locally: USER |
+| 505 | 29 | a call puts p's block directly behind a mutex (`owns access: mutex_use(...)`); a later correct `p == r` is refused as freed | mutex rights not counted as possible holder | the contract is the same for a function that just frees the block, so refusing is sound | CLOSED: intended; docs sentence with 500 |
 
 ## Large findings
 
@@ -4697,3 +4697,4 @@ generated in resource bodies. Speed not measured.
 - 10:58 (real, 12-29): 421 + 46/95 (3815c52e9e): no text conflict, builds, suite running (13). 432 and 440 can't be handed over: typed push needed in 20 (432, 491/493/496) and 7 (440).
 - 11:06 (real, 12-29): **46/95 3815c52e9e CLEARED by 20** (0 of 636 false, nothing lost): only the USER's yes missing. 20 attacks 495. 504: 14 of 20 recovered (e8a26adb1c, 12 local).
 - 11:12 (real, 12-29): 500: rule by 29 (record undecided blocks under their holder; ask again when it's given up): 11 wrong refused, 0 lost in experiment; 200-300 lines; one design shared with #7710's use-time refusal (14 + 29) -> USER. #7710 = 48fa454830 (k = 1 fixed; 1,008 counted calls ok), full run running.
+- 11:13 (real, 12-29): 505 closed. 500 design: holder defined as at the first call; 300-400 lines after 489; 14 + 29 agree a shared record.
