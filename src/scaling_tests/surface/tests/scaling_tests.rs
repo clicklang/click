@@ -15586,6 +15586,73 @@ fn a_loop_that_replaces_a_block_costs_what_it_carries_and_reads() {
     );
 }
 
+/// The work of a loop with `breaks` ways out that each may replace the block of
+/// one box, after `freed` other blocks were freed.
+fn work_of_a_loop_that_replaces_a_block_on_its_way_out(breaks: usize, freed: usize) -> usize {
+    let c = format!(
+        "struct o {{ int *p; }};\nvoid rep(struct o *b);\nvoid drop(int *p);\n\
+         void f(struct o *b, int k{}) {{ int i = 0; {} while (i < k) {{ {} i = i + 1; }} }}\n",
+        pointers(freed, "", |i| format!(", int *a{i}")),
+        pointers(freed, " ", |i| format!("drop(a{i});")),
+        pointers(breaks, " ", |i| format!(
+            "if (i == {i}) {{ rep(b); break; }}"
+        )),
+    );
+    let source = format!(
+        r#"verifying "probe.c";
+resource held(o: struct o*) {{
+    field q: int32*;
+    owns *o;
+    owns *(o->p);
+    owns allocation(o->p, 4);
+    fact o->p == q;
+}}
+extern void rep(struct o* o) {{ consumes h: held(o); produces g: held(o); }}
+extern void drop(int32* p) {{ consumes p[0..1]; consumes allocation(p, 4); }}
+void f(struct o* b, int32 k{}) {{
+    owns hb: held(b);
+    requires 0 <= k;
+{}
+}} by {{
+    step_until(loop(0).entry);
+    loop {{
+        decreases k - i;
+        invariant 0 <= i;
+        invariant i <= k;
+        owns hb: held(b);
+    }}
+    step_until(function.exit);
+    close();
+}}
+"#,
+        pointers(freed, "", |i| format!(", int32* a{i}")),
+        pointers(freed, "\n", |i| format!(
+            "    consumes a{i}[0..1]; consumes allocation(a{i}, 4);"
+        )),
+    );
+    verified_work_of(&c, &source, |name| name == "loop")
+}
+
+/// The blocks each way out may have freed are joined without visiting those
+/// freed before the loop.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: a debug verify per size"]
+fn a_loop_that_replaces_a_block_on_its_way_out_costs_its_ways_out() {
+    let breaks = [2, 4, 8].map(|size| work_of_a_loop_that_replaces_a_block_on_its_way_out(size, 0));
+    let [first, second, third] = breaks;
+    assert!(
+        first > 0 && third - second <= 3 * (second - first) + 64,
+        "the check grows faster than the ways out: {breaks:?}"
+    );
+    let freed = [4, 8, 16].map(|size| work_of_a_loop_that_replaces_a_block_on_its_way_out(1, size));
+    let [first, second, third] = freed;
+    assert!(
+        third - second <= 3 * (second - first) + 64,
+        "the check grows with the blocks freed before the loop: {freed:?}"
+    );
+}
+
 /// The work of finding the blocks that one call may have replaced in the `lent`
 /// holders it borrows, each owning the block its cell points to, while the
 /// caller holds `kept` others.

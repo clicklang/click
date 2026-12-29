@@ -1837,6 +1837,7 @@ fn join_loop_exits(
             path,
             assumptions,
         ));
+        given_up.extend(state.memory().blocks_freed_since(head.top.memory()));
     }
     for (state, facts, _, _, context) in &mut exits {
         if !given_up.is_empty() {

@@ -324,6 +324,9 @@ were
 of a list are not covered. After a loop with several ways out, a block that any of
 them may have freed counts as freed
 (`mdtests/a_pointer_to_a_list_is_not_usable_after_a_loop_with_two_ways_out_frees_it.md`,
+`mdtests/a_pointer_is_not_usable_after_a_loop_replaces_its_block_on_its_way_out.md`,
+`mdtests/a_pointer_stays_usable_after_a_loop_that_keeps_its_block_on_its_way_out.md`,
+`mdtests/a_loop_may_replace_a_block_on_its_way_out.md`,
 `mdtests/a_loop_that_frees_a_list_may_have_two_ways_out.md`).
 
 This does not yet cover:

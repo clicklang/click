@@ -7518,6 +7518,23 @@ impl SymbolicMemory {
                 })
     }
 
+    /// The blocks freed since `earlier`, or that may have been. Visits only these.
+    pub(in crate::kernel) fn blocks_freed_since<'a>(
+        &'a self,
+        earlier: &'a Self,
+    ) -> impl Iterator<Item = (Address, AllocationSize)> + 'a {
+        let freed = &self.heap.deallocated_allocations;
+        earlier
+            .heap
+            .deallocated_allocations
+            .diff(freed)
+            .filter_map(|change| {
+                crate::instrumentation::record_deterministic_work(1);
+                let block = change.key();
+                Some((block.clone(), freed.get(block)?.clone()))
+            })
+    }
+
     #[cfg(test)]
     pub(in crate::kernel) fn take_heap_containment_checks() -> usize {
         HEAP_CONTAINMENT_CHECKS.with(|checks| checks.replace(0))
