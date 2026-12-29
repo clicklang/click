@@ -4594,3 +4594,4 @@ generated in resource bodies. Speed not measured.
 - 05:37 (real, 12-29): **472 READY = b670022e5e** (gate, Clippy, audits as master; no nightly): USER item 1. 480 docs text saved; I confirmed the gap and the way round.
 - 05:37 (real, 12-29): **USER: OK to all eight** (458+463+460/467+462+469+472; option A in #7710; merge #7710 after 481+A+full run+design/; docs 417+480; nightly test; 436; 451; 468).
 - 05:43 (real, 12-29): #8187 docs open. **46/95+427 ROUND DONE = a46e26b70e** (on 175ea2e9f8): 0 false, 0 lost, design/ 0 lost, +0.87%: lanes 20, 21 recheck; 7 (440), 3 (all-in). 464 = 2bcbc4f7c7 opening (standing). 330: 646 of 828 wrong accepted on master -> 0; 71 of 1,132 correct lost.
+- 05:45 (real, 12-29): OPENED with auto-merge: #8187 docs 417+480; #8188 468; #8189 nightly test; #8190 464; #8191 458; #8192 451; #8193 436. Waiting on typed push messages: 7, 27, 29; 21 cJSON.
