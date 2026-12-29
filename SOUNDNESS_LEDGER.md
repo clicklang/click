@@ -609,6 +609,7 @@ local libc++ copy, which is not included.
 | 503 | 20 | `consumes k of r(x)` with only `1 <= k` known, or k in 0..1, doesn't count as possibly freeing x's block, even when r owns `allocation(x, 4)` openly | not looked | undefined use; no false value; old | lane 14 with the k = 1 repair, or own fix |
 | 504 | 23 | after a call that `produces 2 of t(c)`, giving up one is refused (missing `owns t(a)`); both together works | direct_nonmemory_support_entry accepts a group with exactly one entry; the derived view counts as a second | correct program refused; old | 12: ~40-line fix built locally, 15 of 20 correct recovered, 7 wrong refused; finishing: USER |
 | 505 | 29 | a call puts p's block directly behind a mutex (`owns access: mutex_use(...)`); a later correct `p == r` is refused as freed | mutex rights not counted as possible holder | the contract is the same for a function that just frees the block, so refusing is sound | CLOSED: intended; docs sentence with 500 |
+| 506 | Internal error ("could not express the requirement for implicit proof search") for `views x[...]` beside a resource with an undecided hidden pointer; on master too | lane 20 (attack on #7710) | open: 20 reduces, checks against 465's fix |
 
 ## Large findings
 
@@ -4716,3 +4717,4 @@ generated in resource bodies. Speed not measured.
 - 12:08 (real, 12-29): 421 replace loops, way round without ensures: 10/10 correct verify, but 12/12 wrong accepted (master 11; the 1 = nested, NEWLY WEAKER? asked 26). In page + PR text; user told.
 - 12:08 (real, 12-29): **485 change = 93886b7163** (7f3228b044 superseded: failed a nightly scaling limit), gate rerunning, not ready. 23 needs the user's word to push new branches soundness-23-resource-literals (484), -member-address (485): in the question. 444 rule 1 merged = 92bca36d05 local.
 - 12:10 (real, 12-29): **#7710 5b08925049 passes 20's attack**: 64 of 70 correct (42 before), 0 weaker than master, consumes-k regression closed; remaining: 6 lost = lent resource w/ undecided fact, pointer used after. Waits for 14's full run, then USER.
+- 12:11 (real, 12-29): 14: full run on 5b08925049 continues (gate; 9 of 35 sets). Row 506 added.
