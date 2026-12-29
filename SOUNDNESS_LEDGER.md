@@ -598,6 +598,7 @@ local libc++ copy, which is not included.
 | 492 | 26/12 | SAME AS 442 (withdrawn) | - | - | see 442 |
 | 493 | 20 | two `mutex_use` clauses for one mutex with different contents (or the plain one first) end in "internal error: could not establish stable authority ..." | not recognised as duplicates | diagnostic; refused | 20-30 lines + tests, contract entry only (permission can be shared elsewhere); after 491 |
 | 494 | 7 | after a loop that replaces a block, with `invariant i == 1 implies r != p`, the old `p` may still be used | the exit doesn't conclude `r != p` from the implication | undefined use; no wrong value; old | one-case form closed by 430+437, match form needs 490 too (lane 7 tests both together) |
+| 495 | 21 | a setter/`reset` that frees the held block and stores a new one: the caller's copy of the old pointer may still be used when the new value is stated only through the resource's field; an inequality between the old and new field doesn't help (one on the cell itself does, with 421) | not looked | undefined use; no wrong value; old, documented gap | lane 21 looks for the cause |
 
 ## Large findings
 
@@ -4654,3 +4655,4 @@ generated in resource bodies. Speed not measured.
 - 08:21 (real, 12-29): **479 READY = 9438526dc3** (21 local, all checks; text pr-union-member): USER asked. 319's loop set clean. Lane 21 attacks 421 cb9f3ec0e8 from C++/Rust.
 - 08:25 (real, 12-29): 421 LOSSES reconciled (26): of 947 correct: 76 = call looks at one cell while it takes a block (common shape; unfold/fold before the call or state separation: 60 have way round); 11 = replaced cell block then free/give back (2 have). The 25 without: refused on master too without the field. + lane 12's 288/2/2. Cost: linear, 457 vs 221 units per kept resource. #7710 candidate 010dad06b0 (claude/soundness-14-private-merge), run going, lane 20 attacks total_of_units.
 - 08:35 (real, 12-29): d5415386a1 (421+481+430+437) gate, Clippy ok; size sets 240->0, loops 36->0, 0 lost beyond 421.
+- 08:40 (real, 12-29): 421 cb9f3ec0e8 attacked from C++/Rust (21): 433 programs, 0 newly false, 15 more refused, 11 correct newly refused (10 = `views` of something else across the freeing call; way round separate(...)), 10 newly verify; 7 false on both (495, documented gaps).
