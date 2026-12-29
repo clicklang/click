@@ -4350,9 +4350,23 @@ impl parser::FunctionLocals {
             .filter(|(name, _)| types.contains_key(*name))
             .map(|(name, declaration)| (name.to_owned(), declaration))
             .collect::<BTreeMap<_, _>>();
+        let disagreeing = types
+            .iter()
+            .filter(|(_, ty)| ty.is_none())
+            .map(|(name, _)| name.clone())
+            .collect::<BTreeSet<_>>();
+        let contested = !hidden_objects.is_empty()
+            || !disagreeing.is_empty()
+            || (function.parameters().iter()).any(|parameter| types.contains_key(parameter.name()));
+        let statement_names = contested
+            .then(|| lowering::SourceExecutionLayout::for_function(function).ok())
+            .flatten()
+            .map(|layout| parser::StatementNames::new(layout, function.shared_local_types()));
         Self {
             execution_name: Some(function.name().to_string()),
             hidden_objects: hidden_objects.into(),
+            disagreeing: disagreeing.into(),
+            statement_names,
             types: types
                 .into_iter()
                 .filter_map(|(name, ty)| Some((name, ty?)))
@@ -4365,6 +4379,23 @@ impl parser::FunctionLocals {
                 .collect::<BTreeSet<_>>()
                 .into(),
             loop_iterators: function.loop_iterators().to_vec(),
+        }
+    }
+
+    /// Whether the objects `name` means in different parts of the function
+    /// differ in type, so that a read depends on which one it means.
+    pub(in crate::surface) fn contests(
+        &self,
+        name: &str,
+        parameter: Option<InterfaceType>,
+    ) -> bool {
+        let Some(&local) = self.types.get(name) else {
+            return self.disagreeing.contains(name);
+        };
+        match (parameter, self.hidden_objects.get(name)) {
+            (Some(parameter), _) => parameter != local,
+            (None, Some(&hidden)) => hidden != StorageDeclaration::Complete(local.to_kernel_type()),
+            (None, None) => false,
         }
     }
 
