@@ -26,5 +26,5 @@ int32 f(struct counter* c) {
 ```
 
 ```expect
-fail: the same resource is declared twice
+fail: duplicate resource fact `owns mutex_use(&c->mu)`
 ```

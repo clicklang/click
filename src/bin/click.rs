@@ -1780,7 +1780,17 @@ int32 check(struct link* node) {
             (
                 "a_contract_that_owns_one_mutex_with_and_without_contents_is_a_contract_error.md",
                 "contract error",
-                "the same resource is declared twice",
+                "duplicate resource fact `owns mutex_use(&c->mu)`",
+            ),
+            (
+                "a_contract_that_owns_one_mutex_without_and_with_contents_is_a_contract_error.md",
+                "contract error",
+                "duplicate resource fact `owns mutex_use(&c->mu",
+            ),
+            (
+                "a_contract_that_owns_one_mutex_with_two_contents_is_a_contract_error.md",
+                "contract error",
+                "duplicate resource fact `owns mutex_use(&c->mu",
             ),
             (
                 // The call site owes the duplicate, not a contract.
