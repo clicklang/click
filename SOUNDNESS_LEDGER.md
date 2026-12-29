@@ -4826,3 +4826,4 @@ generated in resource bodies. Speed not measured.
 - 18:38 (real, 12-29): 14: hand-over mark alone let 2 false programs through (also 42a22a37ea) -> built mark-at-free with 'succeeds' links after all; ~140 own programs right; losses: loop needs invariant `b->p == x`; `x[0]` after a branch/unrelated free (unfold/fold after the call). Next mutex/realloc/break/nesting, all checks, hash.
 
 - 18:44 (real, 12-29): 27: 517 = 93175390d4 local, gates queued; size-16 refusal reaches the search limit (1.6 s): to cure first. All 4 new raise-lower failures = row 515. h2 f4fe34a6e6, 515 85a21be192 on 66031a8638.
+- 18:43 (real, 12-29): 13: master 9e5555f7cd's raise-lower count is 37, not 38 (corrected in #8207's description). 319 on ec55fc9306: gate 11,542, Clippy, scaling ok; sets, audits, design/ running.

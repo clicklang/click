@@ -69,7 +69,7 @@ that says `uninitialized(...)`.
   `charon_vector_loan_proofs_expand_and_replay`, which fails the same way on master 5976a08b98.
 - Every `design/` proof has the same verdict as on master.
 - The raise-lower audit over the whole repository (can each fact of a proof be written back as source)
-  fails 37 facts of 201,944, all of them failing on master 9e5555f7cd too, which fails 38.
+  fails 37 facts of 201,944, the same 37 as master 9e5555f7cd.
 - Not run: the rest of the nightly suite, and `click expand` on every proof.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
