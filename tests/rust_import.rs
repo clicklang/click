@@ -8348,6 +8348,67 @@ fn charon_enum_drop_calls_the_checked_method_before_dropping_fields() {
     }
 }
 
+/// `Pair<T, T>` names only the block's own parameters, as the generic head
+/// `Pair<A, B>` does, but is an instance with no body of its own.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: live Charon extraction of a generic destructor"]
+fn charon_a_destructor_contract_at_an_instance_has_no_body_to_verify() {
+    let p = Project::isolated(
+        "pub enum Pair<A, B> { Left(A), Right(B), Pending }
+         impl<A, B> Drop for Pair<A, B> {
+             fn drop(&mut self) { if let Self::Pending = self { panic!() } }
+         }
+         pub fn release<T>(pair: Pair<T, T>) { let _pair = pair; }",
+    );
+    fs::write(
+        p.project_file(),
+        r#"{"units": {"pairs": {"language": "rust", "sources": {"borrow.rs": {}},
+            "crate": {"name": "pairs", "edition": "2021", "features": [],
+                "roots": ["pairs::release"], "files": ["borrow.rs"]}}}}"#,
+    )
+    .unwrap();
+    let instance = "impl<T> Drop for pairs::Pair<T, T> { fn drop(&mut self) { ensures true; } }
+        fn pairs::release<T>(pair: pairs::Pair<T, T>) { ensures true; }";
+    let generic = "impl<A, B> Drop for pairs::Pair<A, B> {
+            fn drop(&mut self) {
+                requires *self != pairs::Pair<A, B>::Pending;
+                ensures *self == old(*self);
+            } by {
+                match *self {
+                    pairs::Pair::Left(a) => { step_until(function.exit); },
+                    pairs::Pair::Right(b) => { step_until(function.exit); },
+                    pairs::Pair::Pending => { have false; step_until(function.exit); },
+                }
+            }
+        }
+        fn pairs::release<T>(pair: pairs::Pair<T, T>) {
+            requires pair != pairs::Pair<T, T>::Pending;
+            ensures true;
+        } by {
+            match pair {
+                pairs::Pair::Left(a) => { step_until(function.exit); },
+                pairs::Pair::Right(b) => { step_until(function.exit); },
+                pairs::Pair::Pending => { have false; step_until(function.exit); },
+            }
+        }";
+    for (contracts, verifies) in [(instance, false), (generic, true)] {
+        fs::write(
+            p.root.join("borrow.click"),
+            format!("verifying \"borrow.rs\";\n{contracts}"),
+        )
+        .unwrap();
+        let output = p.cli(&["verify"]);
+        let report =
+            String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.success(), verifies, "{report}");
+        assert!(
+            verifies || report.contains("has no body of its own to verify"),
+            "{report}"
+        );
+    }
+}
+
 const COMPOSABLE_DROP: &str = include_str!("../design/charon-trial/composable-drop/slot.click");
 
 // Both containers and all type arguments share one checked body. The
