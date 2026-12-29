@@ -27,7 +27,7 @@ fn component_type(component: &Type) -> Result<ProgramType, String> {
         || interface_type.is_thin_pointer()
         || matches!(
             component,
-            Type::Tuple { .. } | Type::Enum { .. } | Type::Vec { .. }
+            Type::Tuple { .. } | Type::Enum { .. } | Type::Collection { .. }
         )
     {
         return Err(

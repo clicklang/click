@@ -1,0 +1,160 @@
+{
+  "constants": [],
+  "dependencies": [],
+  "exception_behavior": "normal_only",
+  "functions": [
+    {
+      "body": [
+        {
+          "cleanups": [],
+          "kind": "return",
+          "span": {
+            "end_column": 43,
+            "end_line": 1,
+            "file": "cell.cpp",
+            "start_column": 34,
+            "start_line": 1
+          },
+          "value": {
+            "kind": "dereference",
+            "pointer": {
+              "kind": "load",
+              "place": {
+                "declaration_id": "c:cell.cpp@14@F@read_cell#*I#@p",
+                "name": "p",
+                "span": {
+                  "end_column": 43,
+                  "end_line": 1,
+                  "file": "cell.cpp",
+                  "start_column": 42,
+                  "start_line": 1
+                }
+              },
+              "span": {
+                "end_column": 43,
+                "end_line": 1,
+                "file": "cell.cpp",
+                "start_column": 42,
+                "start_line": 1
+              },
+              "value_type": {
+                "kind": "pointer",
+                "pointee": {
+                  "bits": 32,
+                  "is_const": false,
+                  "kind": "integer",
+                  "signed": true,
+                  "source_aliases": []
+                }
+              }
+            },
+            "span": {
+              "end_column": 43,
+              "end_line": 1,
+              "file": "cell.cpp",
+              "start_column": 41,
+              "start_line": 1
+            },
+            "value_type": {
+              "bits": 32,
+              "is_const": false,
+              "kind": "integer",
+              "signed": true,
+              "source_aliases": []
+            }
+          }
+        }
+      ],
+      "declaration_id": "c:@F@read_cell#*I#",
+      "declared_noexcept": true,
+      "function_kind": {
+        "kind": "free"
+      },
+      "link_symbol": "_Z9read_cellPi",
+      "name": "read_cell",
+      "parameter_type_spellings": [
+        "int *"
+      ],
+      "parameters": [
+        {
+          "declaration_id": "c:cell.cpp@14@F@read_cell#*I#@p",
+          "name": "p",
+          "span": {
+            "end_column": 21,
+            "end_line": 1,
+            "file": "cell.cpp",
+            "start_column": 15,
+            "start_line": 1
+          },
+          "value_type": {
+            "kind": "pointer",
+            "pointee": {
+              "bits": 32,
+              "is_const": false,
+              "kind": "integer",
+              "signed": true,
+              "source_aliases": []
+            }
+          }
+        }
+      ],
+      "path": [
+        "read_cell"
+      ],
+      "return_type": {
+        "bits": 32,
+        "is_const": false,
+        "kind": "integer",
+        "signed": true,
+        "source_aliases": []
+      },
+      "span": {
+        "end_column": 46,
+        "end_line": 1,
+        "file": "cell.cpp",
+        "start_column": 1,
+        "start_line": 1
+      }
+    }
+  ],
+  "language": "c++",
+  "logical_source": "cell.cpp",
+  "preprocessor_files": [
+    {
+      "accessed_path": "$unit/cell.cpp",
+      "canonical_path": "$unit/cell.cpp"
+    }
+  ],
+  "profile": {
+    "compilation_command": [
+      "clang++",
+      "-x",
+      "c++",
+      "-std=c++20",
+      "--target=x86_64-unknown-linux-gnu",
+      "-fno-exceptions",
+      "-fno-rtti",
+      "-O2",
+      "-fno-strict-aliasing",
+      "-funsigned-char",
+      "-ffreestanding",
+      "-nostdinc",
+      "-nostdinc++",
+      "-c",
+      "cell.cpp",
+      "-o",
+      "cell.cpp.o"
+    ],
+    "compilation_directory": "$unit",
+    "compilation_file": "cell.cpp",
+    "exceptions": false,
+    "frontend": "clang",
+    "frontend_version": "clang version 19.1.7",
+    "rtti": false,
+    "standard": "c++20",
+    "target": "x86_64-unknown-linux-gnu"
+  },
+  "reachable_functions": [],
+  "records": [],
+  "schema": 62
+}
