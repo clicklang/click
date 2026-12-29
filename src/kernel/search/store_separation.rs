@@ -9,6 +9,7 @@
 //! runs the statement again. A requested `--trace-proof` reads the same
 //! inspection to show which cells a traced step dropped. Checking never calls
 //! this.
+use crate::kernel::Resource;
 use crate::kernel::primitives::HashedOrdMapChange;
 use crate::kernel::{
     Address, CompareRelation, MachineIntegerType, Proposition, SharedMachineIntegerTerm,
@@ -106,5 +107,29 @@ pub fn element_address_disequality_indices(
         return None;
     };
     crate::kernel::reasoning::common_base_store_indices(left, right)
+        .map(|indices| (indices.left, indices.right, indices.format))
+}
+
+/// The element indices of a goal that two whole elements of one common base
+/// are separate, the conclusion shape of `separation::separate_elements`, as
+/// [`element_address_disequality_indices`] reads them for its law. It reads
+/// the two ranges' addresses only.
+pub fn element_separation_indices(
+    goal: &Proposition,
+) -> Option<(
+    SharedMachineIntegerTerm,
+    SharedMachineIntegerTerm,
+    MachineIntegerType,
+)> {
+    let Proposition::ResourceSeparate { left, right } = goal else {
+        return None;
+    };
+    let (Resource::Memory(left), Resource::Memory(right)) = (left.as_ref(), right.as_ref()) else {
+        return None;
+    };
+    if left.single_element_width()? != right.single_element_width()? {
+        return None;
+    }
+    crate::kernel::reasoning::common_base_store_indices(left.base(), right.base())
         .map(|indices| (indices.left, indices.right, indices.format))
 }
