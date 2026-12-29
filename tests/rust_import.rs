@@ -8393,7 +8393,6 @@ fn charon_composable_drop_checks_the_active_payload_and_every_live_element() {
             "recover",
             "optional_batch",
             "parcels",
-            "vacant",
             "occupied",
             "recover_slot",
         ],

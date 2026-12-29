@@ -56,12 +56,6 @@ pub fn parcels<U>(a: Vec<Parcel<U>>) {
     drop(a);
 }
 
-pub fn vacant<T>() {
-    let mut a: Vec<Option<Cleanup<T>>> = Vec::new();
-    a.push(None);
-    drop(a);
-}
-
 pub fn occupied<T>(x: Cleanup<T>) {
     let mut a: Vec<Option<Cleanup<T>>> = Vec::new();
     a.push(Some(x));
@@ -70,6 +64,7 @@ pub fn occupied<T>(x: Cleanup<T>) {
 
 pub fn recover_slot<T>(x: Option<Cleanup<T>>) -> Option<Option<Cleanup<T>>> {
     let mut a: Vec<Option<Cleanup<T>>> = Vec::new();
+    a.push(None);
     a.push(x);
     a.pop()
 }

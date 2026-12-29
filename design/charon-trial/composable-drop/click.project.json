@@ -18,7 +18,6 @@
           "composable_drop::recover",
           "composable_drop::optional_batch",
           "composable_drop::parcels",
-          "composable_drop::vacant",
           "composable_drop::occupied",
           "composable_drop::recover_slot"
         ],

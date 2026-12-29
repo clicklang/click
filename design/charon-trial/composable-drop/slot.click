@@ -158,30 +158,6 @@ fn composable_drop::parcels<U>(a: Vec<composable_drop::Parcel<U>>) {
     step_until(function.exit);
 }
 
-fn composable_drop::vacant<T>() {
-    ensures true;
-} by {
-    step_until(statement(1).call(0).entry);
-    fold(Option<composable_drop::Cleanup<T>>(Option<composable_drop::Cleanup<T>>::None));
-    step_until(statement(2).call(0).entry);
-    have vec::len(a) == 1u64;
-    have vec::get(a, 0u64) == Option<composable_drop::Cleanup<T>>::None;
-    have forall (j: usize) { j < vec::len(a) implies match vec::get(a, j) {
-        Option::None => true,
-        Option::Some(y) => (y != composable_drop::Cleanup<T>::Pending),
-    } } by {
-        intro() {
-            intro() {
-                have j < 1u64;
-                have j == 0u64;
-                have vec::get(a, j) == Option<composable_drop::Cleanup<T>>::None;
-                close();
-            }
-        }
-    }
-    step_until(function.exit);
-}
-
 // After pushing Some the guard must hold at the new index.
 fn composable_drop::occupied<T>(x: composable_drop::Cleanup<T>) {
     requires x != composable_drop::Cleanup<T>::Pending;
@@ -218,30 +194,49 @@ fn composable_drop::occupied<T>(x: composable_drop::Cleanup<T>) {
     step_until(function.exit);
 }
 
-// The returned option now owns the slot, including a possible Pending value.
+// Pop the second slot, which may hold Pending. Only the first slot,
+// known to be None, remains in the vector at scope exit.
 fn composable_drop::recover_slot<T>(x: Option<composable_drop::Cleanup<T>>) -> Option<Option<composable_drop::Cleanup<T>>> {
     ensures result == Option<Option<composable_drop::Cleanup<T>>>::Some(x);
 } by {
-    step_until(statement(2).call(0).entry);
+    step_until(statement(1).call(0).entry);
+    fold(Option<composable_drop::Cleanup<T>>(Option<composable_drop::Cleanup<T>>::None));
+    let one = statement(2).call(0).entry;
+    step_until(one);
     have vec::len(a) == 1u64;
-    have vec::get(a, 0u64) == x;
-    let pop = statement(2).call(0).entry;
+    have vec::get(a, 0u64) == Option<composable_drop::Cleanup<T>>::None;
+    let pop = statement(3).call(0).entry;
+    step_until(pop);
+    have vec::len(a) == 2u64;
+    have vec::get(a, 1u64) == x;
+    instantiate(forall (k: usize) { k < vec::len(at(one, a)) implies vec::get(a, k) == vec::get(at(one, a), k) }, 0u64);
+    have 0u64 < vec::len(at(one, a));
+    have vec::get(a, 0u64) == vec::get(at(one, a), 0u64) by {
+        apply(0u64 < vec::len(at(one, a)) implies vec::get(a, 0u64) == vec::get(at(one, a), 0u64));
+    }
+    have vec::get(a, 0u64) == Option<composable_drop::Cleanup<T>>::None;
     have 0u64 < vec::len(a);
     step();
     have vec::len(a) == vec::len(at(pop, a)) - 1;
-    have vec::len(a) == 0u64;
-    have statement(2).call(0).result == Option<Option<composable_drop::Cleanup<T>>>::Some(vec::get(at(pop, a), vec::len(a)));
-    have statement(2).call(0).result == Option<Option<composable_drop::Cleanup<T>>>::Some(x);
+    have vec::len(a) == 1u64;
+    have statement(3).call(0).result == Option<Option<composable_drop::Cleanup<T>>>::Some(vec::get(at(pop, a), vec::len(a)));
+    have statement(3).call(0).result == Option<Option<composable_drop::Cleanup<T>>>::Some(x);
+    instantiate(forall (k: usize) { k < vec::len(a) implies vec::get(a, k) == vec::get(at(pop, a), k) }, 0u64);
+    have 0u64 < vec::len(a);
+    have vec::get(a, 0u64) == vec::get(at(pop, a), 0u64) by {
+        apply(0u64 < vec::len(a) implies vec::get(a, 0u64) == vec::get(at(pop, a), 0u64));
+    }
+    have vec::get(a, 0u64) == Option<composable_drop::Cleanup<T>>::None;
     have forall (j: usize) { j < vec::len(a) implies match vec::get(a, j) {
         Option::None => true,
         Option::Some(y) => (y != composable_drop::Cleanup<T>::Pending),
     } } by {
         intro() {
             intro() {
-                have 0u64 <= j;
-                have vec::len(a) <= j;
-                have not (j < vec::len(a));
-                have false;
+                have j < 1u64;
+                have j == 0u64;
+                have vec::get(a, j) == Option<composable_drop::Cleanup<T>>::None;
+                close();
             }
         }
     }
