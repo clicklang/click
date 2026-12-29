@@ -4726,3 +4726,4 @@ generated in resource bodies. Speed not measured.
 - 12:20 (real, 12-29): 501 E text saved (pr-generic-byte-offset).
 - 12:36 (real, 12-29): 446+B+corrected A vs master: +724/-11, +76/-5, +293/-9, 0 of 5,903 wrong; 4 of the losses = row 507 (split off); 17's prototype + group 4 next, then full round, USER.
 - 12:37 (real, 12-29): replace loops WITHOUT ensures: 669b8d8543 catches 9 of 12 wrong, 10/10 correct verify. 26's repair ~60 lines building. **443 narrow = 771812dc04** (26 local, on a1df1bc66d), full round queued.
+- 12:41 (real, 12-29): **421: 13th loss kind reported by 12** (resource owning under a condition that reads a cell, kept only through fields; way round ensures o->k == old(o->k)); 26 confirms. 21 hunts 421's losses systematically (~1,000 correct programs). 430+437: nested + case gap closed locally by 12.
