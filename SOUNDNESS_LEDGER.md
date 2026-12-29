@@ -575,6 +575,9 @@ local libc++ copy, which is not included.
 | 469 | 29 | "internal error: Click could not raise the generated statement safety obligation" when a call's argument may overflow, reads memory, and the call returns a new block | the goal's "subobject bounds" part has no source form | diagnostic, old; still refuses | lane 29 fixes locally; USER before merging |
 | 470 | 27 | REGRESSION on master from the user's #8173 (6c8649fc3d): three live Rust tests fail, `click expand` writes text that doesn't parse ("algebraic datatype arguments must be value types"; string literal "resumed.rs") | likely spell_names in src/surface/printing.rs rewriting every imported Rust name; being confirmed | tooling, nightly only | USER told; lane 27 drafts a repair |
 | 471 | 7 | `click expand`, plain C too: with `requires p == &b->c[0]` the expansion's `rewrite` isn't an exact fact and is rejected | not found | tooling, old | open; lane 7 sizes |
+| 472 | 29 | correct contract refused: `requires 0 <= i and i < 3; owns q->a[i];` = internal error ("range of 4-byte elements reaches outside the 12-byte subobject"); `owns q->a[i..i+1]` works | not looked | refuses, old | lane 29 sizes |
+| 473 | 29 | correct contract refused: `owns o->v[1].k` alone (array of structs): "pointer arithmetic left the pointed-to object"; index 0 works | not looked | refuses, old | lane 29 sizes |
+| 474 | 29 | `&o->v[1]` as a call argument: "array of struct values are only supported through field access"; `o->v + 1` works | a front-end limit | refuses, old | open, low |
 
 ## Large findings
 
@@ -4559,3 +4562,4 @@ generated in resource bodies. Speed not measured.
 - 03:50 (real, 12-29): design/ sweep of 436 + 451 on 175ea2e9f8: 164 of 192 verify, 0 lost; 28 fail with master's build too (same 28 as lane 13).
 - 03:51 (real, 12-29): Rust enum fix NOT at fault for the 3 live failures; lane 27 merges current master into it and redoes gate, Clippy, Rust tests.
 - 03:54 (real, 12-29): 421 candidate 9bc86f110f: le 373 of 375. 460 now c9633a08d5 on 6534df660e, 467 = 079a0dc759 on top; gate on both running.
+- 03:56 (real, 12-29): 469 fixed locally 8c0dea5ac1 (one line; no source form needed), checks running. Second compiler generator running (nested loops, structs through two calls), no wrong value in trials.
