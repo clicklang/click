@@ -4756,3 +4756,4 @@ generated in resource bodies. Speed not measured.
 - 14:37 (real, 12-29): **446 final = 92a9172ee2** (19 local + 17's three commits, on 5976a08b98): +2,051 correct, 0 of 5,903 wrong, 7 lost (5 = row 507); quadratic cost found by scaling test and removed; full round + attacks by 17 and 23 running.
 - 14:43 (real, 12-29): **443 narrow READY 29f697f417** (26, 2 commits on a1df1bc66d; 0 lost, all clean; text pr-folded-owner-facts); maybe STANDING APPROVAL if <150 lines; after 421. 430 loses 1 of 1,477 list programs (invariant a[0]==p).
 - 14:43 (real, 12-29): 443 narrow pushed (branch tip 29f697f417), 151+/14- = 165 lines > 150: needs USER's yes (next list).
+- 14:50 (real, 12-29): slow test split 068c0c8e18 (7 local, test only +12/-7, on 5976a08b98; pr-split-slow-test): USER item 11 + push in 7. Loop half doesn't guard #8157 (bound 2.2 vs 2.19): suggest 2.12. 490 raise-lower examples 0 failing.
