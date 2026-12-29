@@ -5044,9 +5044,9 @@ fn install_borrowed_contract_inputs(
         //
         // A view of no element is no right, and an owner that ends where it
         // starts covers it: `owns a[0..k]; views a[k..n]` with `n <= k`.
-        let of_no_element = viewed.memory_view_range().is_some_and(|range| {
-            crate::kernel::primitives::memory_range_holds_no_element(range, assumptions)
-        });
+        let of_no_element = viewed
+            .memory_view_range()
+            .is_some_and(|range| range.is_empty_under(assumptions));
         if !of_no_element
             && let Some((_, owner)) = state
                 .resources()

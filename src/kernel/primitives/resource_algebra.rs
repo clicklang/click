@@ -13421,24 +13421,6 @@ pub(in crate::kernel) fn memory_range_is_proven_empty(
     assumptions.int32_values_known_equal_views(range.start_operand(), range.end_operand())
 }
 
-/// Whether the facts leave `range` no element, as `a[4..i]` with `i <= 4`. At
-/// most two decisions on the range's own bounds.
-pub(in crate::kernel) fn memory_range_holds_no_element(
-    range: &MemoryRange,
-    assumptions: &PureFactContext,
-) -> bool {
-    memory_range_is_proven_empty(range, assumptions)
-        || !range.has_wide_bounds()
-            && assumptions.decide_boolean_operand(
-                crate::kernel::assumptions::index_comparison(
-                    CompareRelation::LessEqual,
-                    range.end_operand(),
-                    range.start_operand(),
-                )
-                .producer_view(),
-            ) == Some(true)
-}
-
 /// Compare the two quantity operands as written, including literal pairs.
 pub(in crate::kernel) fn quantity_comparison_holds_views(
     assumptions: &PureFactContext,
@@ -17043,7 +17025,7 @@ pub(in crate::kernel) fn contract_entry_memory_overlap(
     overlaps
         && ![owned, viewed]
             .into_iter()
-            .any(|range| memory_range_holds_no_element(range, assumptions))
+            .any(|range| range.is_empty_under(assumptions))
 }
 
 /// Exact geometry in a shared coordinate system. None means the bases or
