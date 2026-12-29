@@ -4784,3 +4784,4 @@ generated in resource bodies. Speed not measured.
 - 16:01 (real, 12-29): **#8205 (484) MERGED.** #8200 at the front of the queue.
 - 16:11 (real, 12-29): **42a22a37ea REJECTED (must not land)**: 23 found two false kinds that master refuses: (A) a borrow between, then a consuming free; (B) the free inside a loop (break, do-while, n blocks, copies). 14 asked for the shape first: new rule only adds refusals to master's, listed lifts with arguments; one repair commit for A, B, 512 + 20's, 21's.
 - 16:12 (real, 12-29): **#8200 (421) MERGED; master = 9e5555f7cd.** 13 merges it into 55a0689017; 7 prepares 490; 21 merges into 495; 12 told.
+- 16:12 (real, 12-29): 7: 490 on master = d45601e1e7 (replaces 52a4ea0932), gate running, branch claude/soundness-07-returned-match once the user types there.
