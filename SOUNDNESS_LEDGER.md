@@ -559,7 +559,7 @@ local libc++ copy, which is not included.
 | 453 | 7 | a kept cell that overlaps the freed block isn't noticed when the block's address is read from a cell (`k == *p`) and the call gives up the allocation without all its bytes | lookup of kept resources by the block's name (guess) | yes, master and 421; only through an assumed extern contract | open, low; lane 7 looks for the cause |
 | 454 | 7 | `owns v->d[v->len + 1..v->cap]` in a resource body: "internal error: Click did not classify this verifier failure" | like 440, in a resource body | yes, master | open, after 440 |
 | 455 | 21 | `clear()` runs `delete head;` with `owns this->head` and doesn't state its new value; the caller may then use `l.head` (null check, copy, return), a freed pointer; plain C too | what a callee left in an owned cell isn't known to be possibly freed | yes, old; UB only (comparing with a new block is refused) | open; docs line drafted by lane 21; ask whether 437 covers it |
-| 456 | 20 | `memcpy` carries an unwritten word into a local array and it counts as written, if an earlier call split ownership of that array; no loop, no extern | not confirmed (lane 13 has a lead) | yes, master a430638ab4 and 58aa2b1fea; no wrong value known; program stays local | open; lane 13 includes a small fix in 46/95's last round, else follow-up |
+| 456 | 20 | `memcpy` carries an unwritten word into a local array and it counts as written, if an earlier call split ownership of that array; no loop, no extern | not confirmed (lane 13 has a lead) | yes, master a430638ab4 and 58aa2b1fea; WRONG VALUE: proved 1, clang -O1..-O3 returns 0 (lane 20); program stays local | open, TOP: lane 13 finds the cause; own commit for plain master if small |
 
 ## Large findings
 
@@ -4482,3 +4482,4 @@ generated in resource bodies. Speed not measured.
 - 00:18 (real, 12-29): lane 20 on 58aa2b1fea: 0 of 720 false, 362 of 720 correct (+5, 0 lost); found 456.
 - 00:18 (real, 12-29): MERGED #8174 (item 21, byte copies; 23 of ours). MASTER SETTLED f77ae569a6; only #7710 open. Told lanes 13, 26, 23, 3, 14. Item 20/9/10/25/435 wait on typed permissions.
 - 00:21 (real, 12-29): ORDER 421 -> 430 (+ lane 12's 7-line repair: facts argument) -> 437. 437's PR TEXT: drop 'the same 242 refusals as without this change' until lane 12 confirms. 421 being finished by lane 26 on f77ae569a6 (two-resource loss fixed); wait for its final hash.
+- 00:22 (real, 12-29): 456 gives a WRONG VALUE. 58aa2b1fea recheck by lane 20: 4 of 4 nested-loop losses back; 0 of 720; 900 random: 3 false (all 456), 1 gained, 1 lost (3_883).
