@@ -4640,3 +4640,4 @@ generated in resource bodies. Speed not measured.
 - 07:31 (real, 12-29): 481: lane 7 1,080 same as master, 0 lost; only the design/ sweep (14) left. 421+481 36494e76de: 72 of 360 wrong left, all row 490; 540/540 correct. **462 READY = 3d901c3dc6** (7 local; approved; typed push). 490 started on 36494e76de.
 - 07:33 (real, 12-29): **46/95+427 PAGE to the USER** (lane 13 short.md; 39 files edited, memset contract, 13 loss kinds, 2 without way round, +0.9%, +5,972 lines). Merge with 88fd73790f = 7b0efefdba (13 local), full round running; needs 481 merged too. PR text pr.md there: holds a full false program, trim before opening.
 - 07:41 (real, 12-29): **483 READY = 79e8aaa327** (claude/soundness-03-stateless-open, on 88fd73790f; + nightly test; 15 crashes gone): USER.
+- 07:52 (real, 12-29): #8197 (463) released after lane 17's combination check (0 false, 0 lost), auto-merge ON. 465 cause: local array element synthesized as &B[8+k]; fix building.
