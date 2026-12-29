@@ -4583,3 +4583,4 @@ generated in resource bodies. Speed not measured.
 - 04:43 (real, 12-29): lane 29's second compiler run on 6534df660e: 736 false claims all refused (nested loops, structs through two calls), 263 of 462 true proved. 472 = b670022e5e alone.
 - 04:45 (real, 12-29): **421 candidate 7aebce817e** (16 lost correct ones back; 12 wrong twins refused); 9bc86f110f results: gate ok, design/ 0 lost, le 373/375, arena +3.9% (calls +40%). Conditional block with n * 8 skipped on master: likely closed by 437's a3d2e322e5; lane 26 checks.
 - 04:53 (real, 12-29): #7710 FULL RUN PASSED on f77bb14aec (gate 11,490, Clippy, scaling 2,578, audit 0 of 1,024,405); design/ sweep running; must merge 481's fix first.
+- 05:01 (real, 12-29): **RUST ENUM READY = a130b5865e** (lane 27, local, on f52c89c422; gate 11,481, Clippy, 119 Rust, audit): waits ONLY for the user's push message in session 27. 470 repair testing. 481: lane 29 confirms, six variants.
