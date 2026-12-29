@@ -4477,3 +4477,4 @@ generated in resource bodies. Speed not measured.
 - 00:00 (real, 12-29): **46/95 NEW = 58aa2b1fea5acb013ce63e4fa32a0936b3762308** (on 11bbb1953e): 11,470 ok, Clippy, 158 nightly, audit; 0 of 6,690 + 982 + 512 false; page 4b77cc087e. Lanes 20, 21 recheck its 3 changes; lane 13 merges master (then + #8165, #8174); then USER with 432, 440, 319.
 - 00:06 (real, 12-29): C++ ATTACK on master 17c24ee38e (lane 21, ~270 new + old sets): 0 new false, 0 lost. #8165, #8174 queued.
 - 00:14 (real, 12-29): Rust enum fix: HALF OF IT is in the user's #8173 (merged); rest = ~10 lines + tests + rust.md, on d1803b95f6, rerunning (lane 27); e94c609dcc superseded; tell the user. 46/95 merged with master locally d17f37886e, first round running; waits for #8165, #8174.
+- 00:17 (real, 12-29): MERGED #8165 (item 26; 22 of ours). #8174 still queued; then tell lanes 13, 23, 26, 3 master is settled.
