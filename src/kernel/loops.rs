@@ -1738,8 +1738,19 @@ fn blocks_given_up_at_exit(
     // What the loop never touched is held at the same occurrence still, beside
     // the folds the loop was given.
     let entered = head.entry.resources();
-    let given = entered.facts_added_since(exit.resources());
-    let held = exit.resources().facts_added_since(entered);
+    let mut given = entered.facts_added_since(exit.resources());
+    let mut held = exit.resources().facts_added_since(entered);
+    // A pass may have exchanged the block of a fold that kept its name.
+    let changed = head.changed_by_passes.iter();
+    let renamed_alike = changed.filter(|fact| {
+        crate::instrumentation::record_deterministic_work(1);
+        entered.contains_exact_representation(fact)
+            && exit.resources().contains_exact_representation(fact)
+    });
+    for fact in renamed_alike {
+        given.push(fact);
+        held.push(fact);
+    }
     blocks_not_held_since_entry(head, (given, held), definitions, exit, &at_exit)
 }
 
@@ -4147,13 +4158,17 @@ fn execute_program_loop_exit_paths(
             // unusable once the loop is done.
             let passes = back_edges.iter().map(|proof| &proof.freed_locals);
             settle_marks(&mut head, passes, state, assumptions);
-            head.passes_free = back_edges.iter().any(|proof| {
-                proof.states.iter().any(|state| {
-                    !state
-                        .memory()
-                        .frees_only_blocks_made_since(proof.head.body.memory())
-                })
-            });
+            for proof in back_edges {
+                let body = &proof.head.body;
+                for state in &proof.states {
+                    if state.memory().frees_only_blocks_made_since(body.memory()) {
+                        continue;
+                    }
+                    head.passes_free = true;
+                    let changed = body.resources().facts_added_since(state.resources());
+                    head.changed_by_passes.extend(changed.into_iter().cloned());
+                }
+            }
             head
         }
         None => prepare_loop_top_state(
@@ -5855,6 +5870,9 @@ pub(super) struct LoopHead {
     /// Some pass that returns to the head frees a block it did not make itself,
     /// or may.
     passes_free: bool,
+    /// What such a pass was given and did not leave as it was. A resource with no
+    /// field has one name for what it owned before and after.
+    changed_by_passes: BTreeSet<ResourceFact>,
 }
 
 /// Why a declared loop resource could not be taken from the enclosing
@@ -6742,6 +6760,7 @@ pub(super) fn prepare_loop_top_state(
         read,
         settled_marks: Default::default(),
         passes_free: false,
+        changed_by_passes: BTreeSet::new(),
     })
 }
 
