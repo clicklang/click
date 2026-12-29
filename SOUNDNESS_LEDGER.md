@@ -593,6 +593,8 @@ local libc++ copy, which is not included.
 | 487 | 27 | Rust: `internal error: Click could not express the requirement` for a Vec of an enum with a struct variant holding an Option, with the full correct requirement | not looked | no, diagnostic | FIXED by the approved Rust enum fix (56e6b0d39b + 2 tests; supersedes a130b5865e); waits for push |
 | 488 | 27 | Rust (since #8185 allows the import): `internal error: could not lower requirement w == t::H::No()`, "0 paths, not one"; like lane 3's `requires o == O::B` | not looked | no, diagnostic | FIXED by the approved Rust enum fix (56e6b0d39b + 2 tests; supersedes a130b5865e); waits for push |
 | 489 | 29 | as 481, old: a freed block isn't seen as gone when `p == x` comes only from a C branch, when the inequality is on integer addresses, or between displaced pointers | the lookup doesn't connect them | undefined use; no wrong value | lane 29, on top of 5c6f76a5fc |
+| 490 | 7 | HOLE (old): a block held through a non-recursive resource whose body is a `match` isn't seen as freed when a call takes it and returns another block with `ensures result != x`; the old pointer may still be used | a returned resource with several cases is taken as able to own any block | undefined use; no wrong value | lane 7, on 36494e76de |
+| 491 | 20 | a contract with both `owns mutex_use(&c->mu, contents(c))` and `owns mutex_use(&c->mu)` ends in an internal error ("declared twice") | not looked | no, diagnostic | lane 20 notes the cause: USER |
 
 ## Large findings
 
@@ -4622,3 +4624,4 @@ generated in resource bodies. Speed not measured.
 - 06:25 (real, 12-29): option A strict (milder form unsafe: contrapositive). The 'or' gap of #7710 (known, on the page) stays; separate later.
 - 06:37 (real, 12-29): 481 5c6f76a5fc: lane 29 reviews OK, six refused, le 555 same, cost settled; le/fp rerun on the new hash.
 - 06:44 (real, 12-29): **#8196 OPEN: 478+482** (914f9e47aa on master, auto-merge; standing approval); lane 27 reruns 67. Crash fix 483 = 3aca6f282e: USER.
+- 06:45 (real, 12-29): #8196 moved to ee43edcd2c's tree. 421 = 36494e76de (with 481 5c6f76a5fc + master), full round running; "421 passed lane 7" WITHDRAWN (set missed equal names). 46/95 a46e26b70e rechecked by lane 20: 0 of 1,170 false, 0 lost. 477 not reachable on master (13,112 files): part of 330; 70 of 330's 71 losses fixed by one `have`. 475/476: lane 20 proposes 476 (expander, ~50 lines) + B (refuse mismatch, ~100 lines) or A (~300 lines): USER.
