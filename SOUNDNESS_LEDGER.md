@@ -4780,3 +4780,4 @@ generated in resource bodies. Speed not measured.
 - 15:54 (real, 12-29): **#8204 (485) MERGED.**
 - 15:56 (real, 12-29): 20: **55a0689017 CLEARED** (3,419 false claims all refused, 26 by-hand false refused, usual sets same as master). Item 2 waits only for #8200 + 13's merge/rerun. 20 then attacks 42a22a37ea; 20's push of 5d97fdd877 needs the user's word there.
 - 15:59 (real, 12-29): row 512 (counted units hiding a free right skip the check), to be fixed in #7710 on top of 42a22a37ea; next hash after the first reports.
+- 15:59 (real, 12-29): 19: 446 new candidate 15b5ba1e02 (six commits on dd390aea30, replaces 92a9172ee2 = must not land), 3 known losses on the old sets; round, 17's and 23's attacks to follow; my split question (index checks alone) still open.
