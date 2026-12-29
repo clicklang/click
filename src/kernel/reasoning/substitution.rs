@@ -1461,6 +1461,15 @@ fn walk_execution_state<S: VariableSubstitution + ?Sized>(
                 freed
             },
         ),
+        joined_from: state.joined_from.iter().fold(
+            Default::default(),
+            |mut joined, (block, held)| {
+                let whole = Address::new(block.clone(), AddressOffset::constant(0));
+                let held = held.iter().map(|value| s.pointer(value)).collect();
+                joined.insert(s.pointer(&whole).base.clone(), held);
+                joined
+            },
+        ),
         thread_ledger: state.thread_ledger.clone(),
         mutex_ledger: state.mutex_ledger.clone(),
         mutex_input_reservations: state.mutex_input_reservations.clone(),

@@ -151,3 +151,61 @@ fn recording_equal_freed_pointers_is_linear_in_the_exits_facts() {
         "the walk grows faster than the facts: {costs:?}"
     );
 }
+
+/// `count` joins in a row each give the local `z` a new unknown value, beside
+/// `others` locals with a joined value of their own. A use of `z` after a free
+/// follows back the joins of `z`, up to a limit, and none of the others.
+#[test]
+fn a_joined_pointer_is_followed_back_through_its_own_joins_only() {
+    let measure = |count: u64, others: u64| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let none = PureFactContext::new();
+        let place = |base| Address::new(base, AddressOffset::constant(0));
+        let pointer = |index| place(AddressBase::Symbolic(Variable(1_000 + index)));
+        let (freed, live) = (place(AddressBase::Heap(1)), place(AddressBase::Heap(2)));
+        let memory = [&freed, &live]
+            .into_iter()
+            .fold(SymbolicMemory::new(), |memory, block| {
+                memory
+                    .with_heap_allocation_claim(block.clone(), AllocationSize::int32(4))
+                    .unwrap()
+            });
+        let memory = memory.free_heap_block(&freed, &none).ok().unwrap();
+        let name = BindingName::from("z");
+        let arm = |held: &Address| {
+            ExecutionState::new().with_local("z", ProgramValue::pointer(held.clone()))
+        };
+        let mut state = ExecutionState::new().with_memory(memory);
+        for index in 0..others {
+            state.note_joined_value(&pointer(10_000 + index), &name, &[arm(&live)]);
+        }
+        let mut joined = freed.clone();
+        for index in 0..count {
+            let next = pointer(index);
+            state.note_joined_value(&next, &name, &[arm(&joined), arm(&live)]);
+            joined = next;
+        }
+        let used = ProgramValue::pointer(joined);
+        let beside = ProgramValue::pointer(pointer(10_000));
+        let (used, work) = crate::instrumentation::measure_deterministic_work(|| {
+            crate::kernel::eval::freed_pointer_use(&state, &used, &none)
+        });
+        assert!(used.is_some());
+        assert!(crate::kernel::eval::freed_pointer_use(&state, &beside, &none).is_none());
+        work
+    };
+    let by_joins = [8, 16, 32].map(|count| measure(count, 1));
+    assert!(
+        by_joins.windows(2).all(|pair| pair[1] <= 3 * pair[0]),
+        "following joins grows faster than the joins: {by_joins:?}"
+    );
+    assert!(
+        measure(1_024, 1) <= 3 * by_joins[2],
+        "following joins has no limit"
+    );
+    let by_locals = [16, 256, 1_024].map(|others| measure(4, others));
+    assert!(
+        by_locals.windows(2).all(|pair| pair[1] <= pair[0] + 32),
+        "a use visits the other joined locals: {by_locals:?}"
+    );
+}

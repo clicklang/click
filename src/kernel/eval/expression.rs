@@ -1232,6 +1232,13 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
     {
         return Some(UndefinedBehavior::FreedPointerUse);
     }
+    if state.joined_from.contains_key(address.atom())
+        && address
+            .export()
+            .is_ok_and(|address| joined_value_may_be_freed(state, &address, assumptions))
+    {
+        return Some(UndefinedBehavior::FreedPointerUse);
+    }
     if state.memory().heap_has_no_stale_pointers() {
         return None;
     }
@@ -1242,6 +1249,29 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
         return Some(UndefinedBehavior::ReallocatedPointerUse);
     }
     freed_allocation_at(state, &address, assumptions).map(|_| UndefinedBehavior::FreedPointerUse)
+}
+
+/// Whether one of the pointers that `address`, the unknown value of a join,
+/// stands for is freed by now. A pointer that this path knows to differ from it
+/// does not count. One lookup, and the pointers the joins recorded.
+fn joined_value_may_be_freed(
+    state: &ExecutionState,
+    address: &Address,
+    assumptions: &PureFactContext,
+) -> bool {
+    if state.has_no_stale_pointers() || known_null(address.clone(), assumptions) {
+        return false;
+    }
+    let joined = Address::new(address.base.clone(), AddressOffset::constant(0));
+    let Some(values) = state.values_joined_in(&address.base) else {
+        return true;
+    };
+    values.iter().any(|value| {
+        (state.maybe_freed.contains_key(&value.base)
+            || state.memory().is_ended_local_block(&value.base)
+            || freed_allocation_at(state, value, assumptions).is_some())
+            && !known_to_differ(&joined, value, assumptions)
+    })
 }
 
 /// The freed allocation that `address` is known to point into, if any.
@@ -1277,6 +1307,12 @@ pub(in crate::kernel) fn freed_allocation_at(
         place = state.read_before_kept(&earlier, &mut member, assumptions);
     }
     None
+}
+
+/// Whether the facts of this path say that the two pointers differ.
+fn known_to_differ(left: &Address, right: &Address, assumptions: &PureFactContext) -> bool {
+    let equal = super::operators::pointer_equality_condition(left.clone(), right.clone());
+    decide_stored_with_facts(assumptions, &ExecutionFacts::new(), &equal) == Some(false)
 }
 
 /// Whether the facts of this path say that `place` is null.

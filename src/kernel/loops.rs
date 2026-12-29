@@ -1120,6 +1120,7 @@ fn loop_state_components_match_at_back_edge_inner(
         held_since: _,
         kept_since: _,
         maybe_freed: _,
+        joined_from: _,
         // Set only while a resource body or one statement is evaluated.
         instance_field_scope: _,
         body_field_view: _,
@@ -2191,6 +2192,7 @@ fn abstract_loop_exit_states(
     let mut successor = rebound[0].clone();
     for state in &rebound[1..] {
         successor.keep_maybe_freed_of(state);
+        successor.keep_joined_values_of(state);
     }
     let mut restatements = vec![LoopExitRestatement::default(); rebound.len()];
     // Every binding shared by all exits already has its joined value and
@@ -3509,6 +3511,9 @@ fn abstract_loop_exit_locals(
                 .maybe_freed
                 .insert(pointer.address().base.clone(), mark);
         }
+        if let Some(pointer) = fresh.pointer() {
+            successor.note_joined_value(pointer.address(), &name, exits);
+        }
         for (restatement, held) in restatements.iter_mut().zip(held) {
             restatement.pin(&fresh, &held.native());
         }
@@ -3978,6 +3983,7 @@ fn loop_exit_state_difference(
         // The function's own, the same on every path.
         resource_definitions: _,
         maybe_freed: _,
+        joined_from: _,
         thread_ledger,
         mutex_ledger,
         preserves_mutex_protocols,

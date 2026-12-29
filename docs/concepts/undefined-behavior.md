@@ -232,6 +232,16 @@ If the contract does not say whether `result` is `x`, pointers into the block at
 `x` are not refused, which is a known unsound gap. Write `ensures result == x`
 or `ensures result != x` where one of them holds.
 
+Where branches join, or a loop with several ways out ends, a local that holds a
+different pointer on each path may be any of them. It is freed once one of those
+is, unless this path knows that the two differ
+(`mdtests/a_pointer_one_arm_took_is_used_before_its_block_is_freed.md`). The proof
+does not remember which arm gave which pointer: to use `z` only on the path where
+it is not the freed one, finish that path inside its arm. The arms are followed
+back to at most 64 pointers; a local that joins more counts as freed after any
+free. A memory cell that the arms leave different is not covered, which is a known
+unsound gap.
+
 A cell the function owns or views across a free keeps its value, so a pointer
 read from it afterwards is tied to the block as it was before: under
 `requires b->p == p`, `b->p` is refused after `free(p)`

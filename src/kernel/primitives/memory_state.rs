@@ -12874,6 +12874,10 @@ impl ProgramPoint {
     }
 }
 
+/// The most pointers a joined value is followed back to. One of more counts as
+/// freed once a block of the path is.
+const JOINED_VALUES: usize = 64;
+
 impl ExecutionState {
     /// The read named by a local that holds an abstract or enum value in
     /// memory. The indexed write supplies its version when available. A
@@ -15226,6 +15230,7 @@ impl ExecutionState {
         self.mint_log = from.mint_log.clone();
         self.kept_since = from.kept_since.clone();
         self.maybe_freed = from.maybe_freed.clone();
+        self.joined_from = from.joined_from.clone();
         self.held_since = from.held_since.clone();
     }
 
@@ -15272,6 +15277,7 @@ impl ExecutionState {
         self.mint_log = from.mint_log.clone();
         self.kept_since = from.kept_since.clone();
         self.maybe_freed = from.maybe_freed.clone();
+        self.joined_from = from.joined_from.clone();
         // The resources come from that path too, with the views it opened.
         self.opened_resource_views = from.opened_resource_views.clone();
         self.held_since = from.held_since.clone();
@@ -15368,6 +15374,72 @@ impl ExecutionState {
                 self.maybe_freed.insert(block.clone(), mark);
             }
         }
+    }
+
+    /// Take what `other`, joined with this state, records of the values its own
+    /// joins made. Visits only what the two do not share.
+    pub(in crate::kernel) fn keep_joined_values_of(&mut self, other: &Self) {
+        let own = self.joined_from.clone();
+        for (block, ours, theirs) in own.changed_entries(&other.joined_from) {
+            if let (None, Some(theirs)) = (ours, theirs) {
+                self.joined_from.insert(block.clone(), theirs.clone());
+            }
+        }
+    }
+
+    /// Record that `joined`, the unknown value a local gets where the paths of
+    /// `arms` join, is one of the pointers it holds there. One entry, and one
+    /// read of the local on each arm.
+    pub(in crate::kernel) fn note_joined_value(
+        &mut self,
+        joined: &Address,
+        name: &BindingName,
+        arms: &[impl std::borrow::Borrow<Self>],
+    ) {
+        let mut held = Vec::new();
+        for arm in arms {
+            crate::instrumentation::record_deterministic_work(1);
+            let Some(pointer) = arm
+                .borrow()
+                .locals
+                .get(name)
+                .and_then(|value| value.pointer())
+            else {
+                continue;
+            };
+            let address = pointer.address();
+            if !address.shared().is_null() && !held.contains(address) {
+                held.push(address.clone());
+            }
+        }
+        if !held.is_empty() {
+            self.joined_from.insert(joined.base.clone(), held.into());
+        }
+    }
+
+    /// The pointers that the value `block` stands for may be, back through the
+    /// joins that made it; `None` past [`JOINED_VALUES`] of them. One lookup for
+    /// each.
+    pub(in crate::kernel) fn values_joined_in(&self, block: &AddressBase) -> Option<Vec<Address>> {
+        let mut values: Vec<Address> = Vec::new();
+        let mut pending = Vec::from_iter(self.joined_from.get(block));
+        let mut seen = BTreeSet::new();
+        while let Some(held) = pending.pop() {
+            for value in held.iter() {
+                crate::instrumentation::record_deterministic_work(1);
+                if !seen.insert(value) {
+                    continue;
+                }
+                if seen.len() > JOINED_VALUES {
+                    return None;
+                }
+                match self.joined_from.get(&value.base) {
+                    Some(inner) => pending.push(inner),
+                    None => values.push(value.clone()),
+                }
+            }
+        }
+        Some(values)
     }
 
     /// Whether no pointer value held here can be stale.
