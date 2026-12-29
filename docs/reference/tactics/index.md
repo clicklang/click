@@ -666,7 +666,8 @@ leaves an open claim to the report that names it
 `step_until` repeats `step()` up to the target, walking any loop the facts
 decide, and never splits: an undecided branch before the target refuses it, as
 it refuses `step()`. Its only proof search is the ordinary closer for each
-step's obligations. State any index disequality a store needs before it runs.
+step's obligations. State any index disequality a store needs, and any
+separation of two arguments a call borrows, before it runs.
 If the proof is already at the target, `step_until` succeeds with zero steps,
 including in checked-only verification. If reaching the target takes a step,
 checked-only verification requires explicit execution steps instead.
@@ -2318,6 +2319,15 @@ refusal stands
 ([`solve_proves_element_addresses_distinct_from_their_indices.md`](https://github.com/clicklang/click/blob/master/mdtests/solve_proves_element_addresses_distinct_from_their_indices.md),
 [`solve_proves_element_addresses_distinct_at_each_index_type.md`](https://github.com/clicklang/click/blob/master/mdtests/solve_proves_element_addresses_distinct_at_each_index_type.md),
 [`solve_does_not_prove_element_addresses_distinct_when_the_indices_may_be_equal.md`](https://github.com/clicklang/click/blob/master/mdtests/solve_does_not_prove_element_addresses_distinct_when_the_indices_may_be_equal.md)).
+
+Two elements of one base are proved separate the same way: `close()` closes
+`separate(memory(a[i]), memory(a[j]))` with `have i != j` and
+`apply(click::separation::separate_elements(a, i, j))`. The implicit tail does
+this for a call that borrows two elements of one array, so such a call needs no
+written `have`. A written `step()` or `step_until(...)` adds no fact before a
+call that is refused, so state the separation before it
+([`solve_proves_elements_separate_from_their_indices.md`](https://github.com/clicklang/click/blob/master/mdtests/solve_proves_elements_separate_from_their_indices.md),
+[`solve_does_not_prove_elements_separate_when_the_indices_may_be_equal.md`](https://github.com/clicklang/click/blob/master/mdtests/solve_does_not_prove_elements_separate_when_the_indices_may_be_equal.md)).
 
 **Failure, checking, and tools:**
 

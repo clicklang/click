@@ -13,6 +13,7 @@
 //! [`plan_iterated_guard_store`] or drops the fact.
 
 use super::*;
+use crate::kernel::functions::iterated_elements_are_written;
 use crate::kernel::{CompareRelation, MachineIntegerType, StoredMachineTerm};
 
 /// The element-level proof steps and the whole-range conversions.
@@ -335,6 +336,7 @@ fn unfold_slot(
         }
     }
     let element = exposed_range(iterated.element_range(index.operand_view()), assumptions)?;
+    let state = with_exposed_elements(state, iterated, Some(&element));
     let next = iterated.with_hole(index.clone());
     let resources = replace_iterated(state.resources().clone(), current, next)?;
     // The checked owner lost exactly this element to its new hole.
@@ -344,7 +346,8 @@ fn unfold_slot(
     let opened = state.opening_object_padding(iterated.padding.iter().flat_map(|padding| {
         crate::kernel::functions::opened_padding(&element, padding, assumptions)
     }));
-    let resources = resources.unchecked_with_fact(ResourceFact::own_memory(element));
+    let resources =
+        resources.unchecked_with_fact(ResourceFact::own_memory(written_as_held(element, iterated)));
     Ok(opened.with_resource_context(resources))
 }
 
@@ -401,6 +404,7 @@ fn fold_slot(
     // that clause's coordinates instead of rediscovering its held
     // supplier through a later pointer-read spelling.
     let owned_element = iterated.element_range(index.operand_view());
+    require_written(state, iterated, &owned_element, assumptions)?;
     let resources = state
         .resources()
         .clone()
@@ -408,6 +412,40 @@ fn fold_slot(
         .ok_or_else(|| "the element is not owned here".to_string())?;
     let resources = replace_iterated(resources, current, next)?;
     Ok(state.clone().with_resource_context(resources))
+}
+
+/// `range`, taken out of `iterated`, with the claim the clause holds it under.
+/// Forming a plain clause, and giving an element back to it, required written
+/// bytes. Padding is recorded apart, so elements that have any claim nothing.
+fn written_as_held(range: MemoryRange, iterated: &IteratedMemory) -> MemoryRange {
+    range.claimed_written(!iterated.is_uninitialized() && iterated.padding.is_none())
+}
+
+/// The state in which elements taken out of `iterated` are held: a clause that
+/// makes no claim about their bytes exposes them unwritten.
+fn with_exposed_elements(
+    state: &ExecutionState,
+    iterated: &IteratedMemory,
+    range: Option<&MemoryRange>,
+) -> ExecutionState {
+    let unwritten = range.filter(|_| iterated.is_uninitialized());
+    state.clone().with_initialization_view(unwritten, [])
+}
+
+/// A clause not written `uninitialized(...)` holds its elements as written
+/// memory, so forming it, or giving an element back, requires that.
+fn require_written(
+    state: &ExecutionState,
+    iterated: &IteratedMemory,
+    range: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> Result<(), String> {
+    if iterated.is_uninitialized()
+        || iterated_elements_are_written(state, range, iterated.padding.as_ref(), assumptions)
+    {
+        return Ok(());
+    }
+    Err("the elements are held as initialized memory, but this function has not initialized every byte of them; a clause that may hold unwritten elements holds them as `uninitialized(...)`".to_string())
 }
 
 /// Checks whether the clause or slot captured by a `with` is already held.
@@ -501,6 +539,7 @@ pub(crate) fn apply_iterated_step(
                         "the elements do not tile one range"
                             .to_string()
                     })?;
+                    require_written(state, template, &covering, assumptions)?;
                     let resources = state
                         .resources()
                         .clone()
@@ -523,9 +562,13 @@ pub(crate) fn apply_iterated_step(
                 ),
             }
         }
-        IteratedStep::UnfoldClause { template } => Ok(state.clone().with_resource_context(
-            prepare_iterated_clause_unfold(state, template, assumptions)?.install(),
-        )),
+        IteratedStep::UnfoldClause { template } => {
+            let exposure = prepare_iterated_clause_unfold(state, template, assumptions)?;
+            Ok(
+                with_exposed_elements(state, template, exposure.range.as_ref())
+                    .with_resource_context(exposure.install()),
+            )
+        }
     }
 }
 
@@ -567,7 +610,10 @@ fn prepare_iterated_clause_unfold(
             let covering = template
                 .covering_range()
                 .ok_or_else(|| "the elements do not tile one range".to_string())?;
-            Some(exposed_range(covering, assumptions)?)
+            Some(written_as_held(
+                exposed_range(covering, assumptions)?,
+                template,
+            ))
         }
         Some(false) => None,
         None => return Err("unfolding the whole clause needs every guard known: a fact `forall (k: int32) { lo <= k and k < hi implies guard }` or its negation".to_string()),
