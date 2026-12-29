@@ -339,6 +339,9 @@ This does not yet cover:
 - a pointer saved from a cell of a resource that names its block through a witness,
   as `let q: int32* where b->p == q` does, when a call, a loop or a joined worker may
   free the block;
+- a use of a pointer in the pass that frees its block, when the pass then returns
+  from the function and frees the block through another local, one that the loop
+  assigns;
 - a local that a pass copied from a cell for the next pass to use, when a call in
   the next pass frees the block. Where a pass begins, nothing says which block the
   local points to;
