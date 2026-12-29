@@ -4810,3 +4810,4 @@ generated in resource bodies. Speed not measured.
 - 17:36 (real, 12-29): 14: C, D, B, 21's A work locally (~60 programs); mark at the HAND-OVER kept (5 lines against 150-200 for links): new loss = comparing/copying/passing x after ref(b) unless its contract says the block is unchanged; 21 measures; goes on the page. 3: 8207's expansion/raise-lower/fact stability clean.
 - 17:44 (real, 12-29): rows 516, 517 new (false refusals, 27).
 - 17:47 (real, 12-29): **#8207 (46/95/427) MERGED; master = 66031a8638.** Next: 319 (13), 490 + 440 (7), 432 (20) on typed pushes.
+- 17:48 (real, 12-29): 7's hashes on master 66031a8638: 490 79ec7ed1ce, test split 6b8e45aa55, 440 fbb42db43c (460+467 079a0dc759, 462 3d901c3dc6 unchanged); needs typed text naming them "and later merges of master into them". 490 on d45601e1e7 all clean; new hash's gate running.
