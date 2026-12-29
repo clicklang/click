@@ -251,10 +251,10 @@ written by hand.
 - The new rule adds one pass over the memory a loop holds, each time a loop starts. The work counter
   does not see it. Loops on master already make two such passes.
 - The raise-lower audit over the whole repository (can each fact of a proof be written back as source)
-  fails 33 facts of 201,385, all of them failing on master too, which fails 34. Rounds before this
+  fails 33 facts of 201,385, the same 33 as master. Rounds before this
   commit did not include it; lane 3 ran it and found the two failures 55a0689017 repairs.
 - After merging master 9e5555f7cd (b08b4506b8): the suite (11,536 tests), Clippy, fact stability, the
-  raise-lower audit (37 failing, master 38) and the `design/` proofs were run again and are clean.
+  raise-lower audit (37 failing, the same as master) and the `design/` proofs were run again and are clean.
 - Lane 20 checked 55a0689017 and found no false program accepted. Its and lane 21's older sets were last run on the commits named above.
 - Not run: the rest of the nightly suite, and `click expand` on every proof.
 
