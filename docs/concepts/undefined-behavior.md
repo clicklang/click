@@ -130,8 +130,15 @@ return q == p;
 
 A pointer counts as freed when its own block holds an allocation base the
 path has deallocated by the current point: the exact base, or an offset into it.
-Copies count too, so a pointer restored through a byte-representation copy
-is refused in the same way.
+Copies count too: a pointer restored through a byte-representation copy is
+refused in the same way
+(`mdtests/a_copy_of_a_freed_pointer_is_not_compared_with_null.md`). When a recent
+store or copy surely wrote such a pointer to a cell, and a later store to an
+undecided element may have replaced it, the cell counts as still holding it,
+unless the facts show that the pointer read is another one, null, or to a live
+object. A store of a freed pointer to an element that only may be the one read
+does not count, nor does a byte copy made before a `realloc` in between: those
+uses are not yet refused.
 
 A call that takes a resource and does not return its block frees the block,
 whether the resource owns it directly, beside a `field`

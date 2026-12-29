@@ -6140,6 +6140,26 @@ pub(in crate::kernel) fn recent_values_possibly_read(
     point: &ProgramPoint,
     assumptions: &PureFactContext,
 ) -> Vec<ProgramValue> {
+    recent_values(cell, point, false, assumptions)
+}
+
+/// Those of [`recent_values_possibly_read`] that were surely written to the
+/// cell itself, not to one that may be another element of its array. A later
+/// write to an undecided element may have replaced them.
+pub(in crate::kernel) fn recent_values_written_to(
+    cell: &Address,
+    point: &ProgramPoint,
+    assumptions: &PureFactContext,
+) -> Vec<ProgramValue> {
+    recent_values(cell, point, true, assumptions)
+}
+
+fn recent_values(
+    cell: &Address,
+    point: &ProgramPoint,
+    only_to_the_cell: bool,
+    assumptions: &PureFactContext,
+) -> Vec<ProgramValue> {
     let bytes = crate::kernel::primitives::C_POINTER_BYTE_WIDTH;
     let mut found = Vec::new();
     let mut left = STEPS_CHECKED_FOR_A_NEW_BLOCK;
@@ -6163,14 +6183,21 @@ pub(in crate::kernel) fn recent_values_possibly_read(
                     ..
                 } => {
                     let width = value.byte_width();
-                    if !overwritten
-                        .iter()
-                        .any(|(later, bytes)| later == written && *bytes >= width)
+                    let same = *written == cell
+                        || crate::kernel::reasoning::pointers_proven_equal_for_memory_resolution(
+                            written,
+                            &cell,
+                            assumptions,
+                        );
+                    if (same || !only_to_the_cell)
+                        && !overwritten
+                            .iter()
+                            .any(|(later, bytes)| later == written && *bytes >= width)
                         && !store_misses_cell(written, width, &cell, bytes, assumptions)
                     {
                         found.push(value.value().clone().into_native());
                     }
-                    if *written == cell && width >= bytes {
+                    if same && width >= bytes {
                         continue 'paths;
                     }
                     overwritten.push((written.clone(), width));
@@ -6195,8 +6222,18 @@ pub(in crate::kernel) fn recent_values_possibly_read(
                         // The rest of the cell is as it was.
                         continue;
                     };
+                    // The copy may be to the same cell under another name.
+                    if crate::kernel::reasoning::pointers_proven_equal_for_memory_resolution(
+                        copied.destination(),
+                        &cell,
+                        assumptions,
+                    ) {
+                        cell = copied.destination().clone();
+                    }
                     let (held, earlier) = copied.values_reaching(&cell, bytes, base.memory());
-                    found.extend(held);
+                    if !only_to_the_cell || earlier.as_ref() != Some(&cell) {
+                        found.extend(held);
+                    }
                     let Some(earlier) = earlier else {
                         continue 'paths;
                     };
