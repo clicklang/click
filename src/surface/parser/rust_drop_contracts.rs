@@ -1,8 +1,9 @@
 //! Specialize a library's `drop_ready<T>(value)` from the checked
 //! consuming destructors reached through T. Index the impl heads visited
-//! by generic expansion so that order does not matter. Never read a
-//! method's proof.
+//! by generic expansion so that order does not matter. Keep only the
+//! contract for each method, including after proof expansion.
 
+use super::rust_generic_functions::instance_contract;
 use super::rust_trait_objects::{Spanned, error_at, is_ident, matching, split_clauses};
 use super::rust_type_resources::{signature_type, type_at, variant_pattern};
 use super::*;
@@ -11,6 +12,7 @@ use crate::languages::rust::{
     names::{RustDestructor, display_rust_names},
     schema,
 };
+use std::borrow::Cow;
 
 /// Positions in the expanded source. A generic impl contributes both
 /// its original head and each instantiated head.
@@ -44,8 +46,8 @@ impl DropContracts {
             }
         }
 
-        // Only the replacements borrow the source. Move all other tokens
-        // once and transport the generic pass's instance locations.
+        // Finish all reads from the source before moving the surviving
+        // tokens and transporting the generic pass's instance locations.
         let mut edits = Vec::with_capacity(self.requests.len());
         for (at, caller) in self.requests {
             let position = &source[at].1;
@@ -73,7 +75,6 @@ impl DropContracts {
             let close = matching(&source, end).ok_or_else(invalid)?;
             let mut guards = ElementGuards {
                 enums,
-                source: &source,
                 methods: &methods,
                 position,
                 callbacks: BTreeSet::new(),
@@ -127,8 +128,7 @@ impl DropContracts {
 /// still contributes its callback to termination and assumption reporting.
 struct ElementGuards<'a> {
     enums: &'a EnumInstances,
-    source: &'a [Spanned],
-    methods: &'a BTreeMap<String, usize>,
+    methods: &'a BTreeMap<String, Cow<'a, [Spanned]>>,
     position: &'a SourcePosition,
     callbacks: BTreeSet<String>,
     unconditional: BTreeSet<String>,
@@ -163,12 +163,7 @@ impl ElementGuards<'_> {
                     format!("missing consuming Destruct contract for `{name}`"),
                 )
             })?;
-            out.extend(value_guard(
-                &self.source[*method..],
-                owner,
-                value,
-                position,
-            )?);
+            out.extend(value_guard(method, owner, value, position)?);
             self.callbacks
                 .insert(RustDestructor::Glue(owner.to_owned()).contract_name());
         }
@@ -241,7 +236,11 @@ impl ElementGuards<'_> {
     }
 }
 
-fn destructor(source: &[Spanned], at: usize, instance: bool) -> Option<(String, usize)> {
+fn destructor(
+    source: &[Spanned],
+    at: usize,
+    instance: bool,
+) -> Option<(String, Cow<'_, [Spanned]>)> {
     let mut head = at + 1;
     if matches!(source.get(head), Some((Token::LessThan, _))) {
         head = matching(source, head)? + 1;
@@ -257,7 +256,16 @@ fn destructor(source: &[Spanned], at: usize, instance: bool) -> Option<(String, 
     // The generic pass writes each instance as an extern method.
     let method = open + 1;
     let external = instance && is_ident(source.get(method), "extern");
-    Some((name, method + usize::from(external)))
+    let method = source.get(method + usize::from(external)..)?;
+    // An expanded claim can have its own proof inside the clause block.
+    // Remove it once for all projections, leaving the original for checking.
+    // Other signatures are diagnosed by value_guard only if requested.
+    let contract = if matches!(method.get(5), Some((Token::LBrace, _))) {
+        instance_contract(&method[..=matching(method, 5)?])
+    } else {
+        Cow::Borrowed(method)
+    };
+    Some((name, contract))
 }
 
 /// A container supplies exactly the selected owner's resource. Each
