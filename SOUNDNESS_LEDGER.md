@@ -4688,3 +4688,4 @@ generated in resource bodies. Speed not measured.
 - 10:25 (real, 12-29): 27 attacked raise-lower kinds B/C: no UB or wrong result; 502 found.
 - 10:32 (real, 12-29): **46/95+427 FINAL = 3815c52e9e** (13, on master 5976a08b98; all checks clean incl. design/; second parent of the tip of claude/soundness-13-folded-initialization, NOT the tip): waits for the USER and lane 20's retest of two spots.
 - 10:41 (real, 12-29): **#7710 ca27453ca5 HELD** (20): `consumes k of c(x)`, k known 1, leaves x usable (master refuses); and 28 of 70 correct programs newly refused at the call, also for lends / unused pointers. Asked 14: refuse at the use instead? Spellings (88) clean otherwise.
+- 10:42 (real, 12-29): 459 = two gaps (1: lent cell comes back under callee's name -> 19; 2: pointer_at_base doesn't restate a constant difference -> 17 prototype). 465 fix holds (0 false, 0 lost, +4), gate rerun on 5976a08b98.
