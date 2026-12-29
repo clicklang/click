@@ -7873,6 +7873,15 @@ pub(super) enum CallInitialization {
     },
 }
 
+/// The bytes a call copied, by the contract it was applied under.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CopiedBytes {
+    pub(super) destination: Address,
+    pub(super) source: Address,
+    /// `None` when the count is not a constant.
+    pub(super) bytes: Option<i64>,
+}
+
 /// An exact byte span of a checked representation copy whose source may
 /// contain unwritten bytes.
 pub(super) struct RepresentationCopyRange {
@@ -11173,6 +11182,9 @@ pub enum MemoryDerivation {
         /// consumes `list(child)`. The call's write footprint is its
         /// `mutable_ranges`, inside this resource.
         resource_bound: Option<std::sync::Arc<Resource>>,
+        /// The bytes the call copied, when its contract says that a range it
+        /// wrote holds what another held before.
+        copied: Option<std::sync::Arc<CopiedBytes>>,
     },
     /// `base` with a run of seeded cells added: exactly the stores, in
     /// element order, of each slot the run held live when it was seeded

@@ -670,6 +670,68 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
     identity
 }
 
+/// The most cells looked at for what a copy may have left in one.
+const COPIED_CELLS_CHECKED: usize = 16;
+
+impl CopiedBytes {
+    pub(in crate::kernel) fn new(
+        destination: Address,
+        source: Address,
+        bytes: Option<i64>,
+    ) -> Self {
+        Self {
+            destination,
+            source,
+            bytes,
+        }
+    }
+
+    /// What the copy may have left in the `bytes` bytes at `cell`, of the values
+    /// `before` held in its source, and the cell whose earlier bytes may be in
+    /// it too: the one all of them came from when its value was not known, or
+    /// `cell` itself when the copy may have left some of them there.
+    pub(in crate::kernel) fn values_reaching(
+        &self,
+        cell: &Address,
+        bytes: u32,
+        before: &SymbolicMemory,
+    ) -> (Vec<ProgramValue>, Option<Address>) {
+        let width = i64::from(bytes);
+        let into = if *cell == self.destination {
+            Some(0)
+        } else if cell.base == self.destination.base {
+            cell.offset
+                .as_const()
+                .zip(self.destination.offset.as_const())
+                .and_then(|(cell, start)| cell.checked_sub(start))
+        } else {
+            None
+        };
+        let Some(into) = into else {
+            let count = self.bytes.unwrap_or(i64::MAX);
+            let held = before.first_values_in(&self.source, count, COPIED_CELLS_CHECKED);
+            return (held, Some(cell.clone()));
+        };
+        let source = self.source.with_offset(AddressOffset::add(
+            self.source.offset.clone(),
+            AddressOffset::constant(into),
+        ));
+        let covered = into >= 0
+            && self
+                .bytes
+                .zip(into.checked_add(width))
+                .is_some_and(|(count, end)| end <= count);
+        if !covered {
+            let held = before.first_values_in(&source, width, COPIED_CELLS_CHECKED);
+            return (held, Some(cell.clone()));
+        }
+        match before.known_value(&source) {
+            Some(value) if value.byte_width() == bytes => (vec![value], None),
+            _ => (Vec::new(), Some(source)),
+        }
+    }
+}
+
 #[cfg(test)]
 mod call_havoc_local_retention_tests {
     use super::*;
@@ -4142,6 +4204,111 @@ fn call_havoc_run_slots(mutable_ranges: &[MemoryRange], run: &CellRun) -> Option
     }
 }
 
+/// The most slots in reach of a write at no constant distance from their run
+/// that a call asks one by one. Each such question fails only after a search,
+/// and a fact that excludes one slot inside the reach does not answer it.
+const CALL_HAVOC_REACH_SLOT_BY_SLOT: u32 = 8;
+
+/// What a call leaves of a run when it writes at no constant distance from it.
+/// One question covers the whole run; if it fails, halving finds the slots
+/// before and after the write. A run costs a logarithm of its length and the
+/// few slots left in reach, which the per-slot rule decides. More than
+/// [`CALL_HAVOC_REACH_SLOT_BY_SLOT`] left in reach are dropped together, which
+/// only forgets their cached values.
+///
+/// Each question is the per-slot rule asked of all the bytes of an access, so
+/// the call writes no slot outside the reach. A run the caller still views
+/// whole follows [`CallHavocCellRule::KeptByCaller`] at once.
+fn call_havoc_run_reach(
+    mutable_ranges: &[MemoryRange],
+    run: &CellRun,
+    assumptions: &PureFactContext,
+    kept: Option<&CallKeptOwnership>,
+) -> Option<SlotSet> {
+    use crate::kernel::reasoning::memory_resolution::{
+        RunAccess, cell_access_byte_width, run_access,
+    };
+    use crate::kernel::reasoning::store_gap::store_gap_skip_disabled;
+
+    if store_gap_skip_disabled()
+        || run.element_width() == 0
+        || run.value_width() == 0
+        || matches!(run.element_type(), ProgramType::Parameter(_))
+        || matches!(run.value_mode(), cell_store::RunValueMode::Constant(value)
+            if cell_access_byte_width(value) > run.value_width())
+    {
+        return None;
+    }
+    let (first, end) = run.live_bounds()?;
+    if end - first < 2 {
+        return None;
+    }
+    let extent = |low: u32, high: u32| {
+        (high - low - 1)
+            .checked_mul(run.element_width())
+            .and_then(|bytes| bytes.checked_add(run.value_width()))
+            .filter(|bytes| i32::try_from(*bytes).is_ok())
+            .map(crate::kernel::AccessExtent::from)
+    };
+    let misses = |low: u32, high: u32| {
+        crate::instrumentation::record_deterministic_work(1);
+        extent(low, high).is_some_and(|extent| {
+            let start = run.slot_pointer(low);
+            call_misses_access(mutable_ranges, &start, extent, assumptions, kept)
+        })
+    };
+    if misses(first, end) {
+        return Some(SlotSet::All);
+    }
+    // One member holds all of the run, so it holds each slot, and no slot
+    // needs its own search for a separation.
+    if let Some(kept) = kept
+        && extent(first, end).is_some_and(|extent| {
+            kept.member_holding(&run.slot_pointer(first), extent, assumptions)
+                .is_some()
+        })
+    {
+        return Some(if kept.keeps_cells {
+            SlotSet::All
+        } else {
+            SlotSet::Nothing
+        });
+    }
+    // Asking a short run slot by slot costs no more than halving it.
+    if end - first <= CALL_HAVOC_REACH_SLOT_BY_SLOT {
+        return None;
+    }
+    let (mut low, mut above) = (first, end);
+    while above - low > 1 {
+        let middle = low + (above - low) / 2;
+        if misses(low, middle) {
+            low = middle;
+        } else {
+            above = middle;
+        }
+    }
+    let (mut below, mut high) = (low, end);
+    while high - below > 1 {
+        let middle = below + (high - below) / 2;
+        if misses(middle, high) {
+            high = middle;
+        } else {
+            below = middle;
+        }
+    }
+    if high - low > CALL_HAVOC_REACH_SLOT_BY_SLOT
+        && mutable_ranges.iter().any(|range| {
+            !matches!(
+                run_access(run, &range.start_pointer()),
+                RunAccess::DistinctBlock | RunAccess::Shift(_)
+            )
+        })
+    {
+        return Some(SlotSet::Except(low, high));
+    }
+    Some(SlotSet::PerSlotIn(low, high))
+}
+
 /// What a caller keeps unchanged across one call: the residual resource context
 /// left once the call's consumed and borrowed resources are transferred, the
 /// owned memory of that residual's owned instances and folded composites,
@@ -5009,26 +5176,32 @@ fn call_havoc_keeps_cell(
             CallHavocCellRule::Dropped
         };
     }
-    // Whole parameter runs are filtered by the flat caller frame already.
-    // A partial borrow leaves the run as a candidate; apply the same rule
-    // to its individual slots before consulting older compositions.
-    if kept.is_some_and(|kept| {
-        assumptions
-            .parameter_partition_cell_base(&kept.residual, pointer, cell)
-            .is_some()
-    }) {
-        return CallHavocCellRule::Separate;
-    }
-    if cell.bytes().is_some_and(|bytes| {
-        assumptions.ranges_directly_disjoint_from_access(mutable_ranges, pointer, bytes)
-    }) || assumptions.ranges_proven_disjoint_from_access(mutable_ranges, pointer, cell)
-    {
+    if call_misses_access(mutable_ranges, pointer, cell, assumptions, kept) {
         return CallHavocCellRule::Separate;
     }
     match kept.and_then(|kept| kept.member_holding(pointer, cell, assumptions)) {
         Some(_) => CallHavocCellRule::KeptByCaller,
         None => CallHavocCellRule::Dropped,
     }
+}
+
+/// Whether a call is shown to write no byte of an access: the caller still owns
+/// all of it, or the write set misses it. What the caller owns is one index
+/// lookup, so it is asked before any search for a separation. Whole parameter
+/// runs are filtered by the flat caller frame already; this also covers what a
+/// partial borrow leaves of one.
+fn call_misses_access(
+    mutable_ranges: &[MemoryRange],
+    pointer: &Address,
+    extent: crate::kernel::AccessExtent,
+    assumptions: &PureFactContext,
+    kept: Option<&CallKeptOwnership>,
+) -> bool {
+    kept.is_some_and(|kept| {
+        assumptions.access_held_by_owned_member(&kept.residual, pointer, extent)
+    }) || extent.bytes().is_some_and(|bytes| {
+        assumptions.ranges_directly_disjoint_from_access(mutable_ranges, pointer, bytes)
+    }) || assumptions.ranges_proven_disjoint_from_access(mutable_ranges, pointer, extent)
 }
 
 /// Retain all flat residual owners and the opened-body ranges and premises
@@ -8335,6 +8508,7 @@ impl SymbolicMemory {
             None,
             &[],
             None,
+            None,
         )
     }
 
@@ -8356,6 +8530,7 @@ impl SymbolicMemory {
             None,
             &[],
             Some(resource_bound),
+            None,
         )
     }
 
@@ -8391,6 +8566,7 @@ impl SymbolicMemory {
             initialization,
             &[],
             None,
+            None,
         )
     }
 
@@ -8405,6 +8581,7 @@ impl SymbolicMemory {
         initialization: Option<&CallInitialization>,
         taken_statics: &[Address],
         resource_bound: Option<std::sync::Arc<Resource>>,
+        copied: Option<std::sync::Arc<CopiedBytes>>,
     ) -> Self {
         self.with_memory_havoc(
             variable,
@@ -8415,6 +8592,7 @@ impl SymbolicMemory {
             initialization,
             taken_statics,
             resource_bound,
+            copied,
         )
     }
 
@@ -8429,6 +8607,7 @@ impl SymbolicMemory {
         initialization: Option<&CallInitialization>,
         taken_statics: &[Address],
         resource_bound: Option<std::sync::Arc<Resource>>,
+        copied: Option<std::sync::Arc<CopiedBytes>>,
     ) -> Self {
         let base = Some(intern_derivation_base(&mut self));
         let candidates = call_havoc_candidates(mutable_ranges);
@@ -8497,7 +8676,10 @@ impl SymbolicMemory {
                 }
                 match call_havoc_run_window(exact_write.as_ref(), run) {
                     Some((low, high)) => (SlotSet::PerSlotIn(low, high), RuleAnswer::Exact),
-                    None => ask_every_slot(run),
+                    None => match call_havoc_run_reach(mutable_ranges, run, assumptions, kept) {
+                        Some(slots) => (slots, RuleAnswer::Sound),
+                        None => ask_every_slot(run),
+                    },
                 }
             },
         );
@@ -8585,6 +8767,7 @@ impl SymbolicMemory {
                     mutable_ranges: mutable_ranges.to_vec(),
                     kept_by_caller: kept_ranges,
                     resource_bound,
+                    copied,
                 },
             );
         }
@@ -10326,6 +10509,26 @@ impl SymbolicMemory {
 
     pub(in crate::kernel) fn known_value(&self, pointer: &Address) -> Option<ProgramValue> {
         self.cells.get(pointer)
+    }
+
+    /// The values of the cells that start in `start .. start + bytes`, at most
+    /// `most` of them. One range query.
+    pub(in crate::kernel) fn first_values_in(
+        &self,
+        start: &Address,
+        bytes: i64,
+        most: usize,
+    ) -> Vec<ProgramValue> {
+        let Some(first) = start.offset.as_const() else {
+            return self.known_value(start).into_iter().collect();
+        };
+        let end = start.with_offset(AddressOffset::constant(first.saturating_add(bytes)));
+        self.cells
+            .range(start.clone()..end)
+            .take(most)
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+            .map(|(_, value)| value.clone())
+            .collect()
     }
 
     pub(in crate::kernel) fn known_pointer_integer(

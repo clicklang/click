@@ -14389,8 +14389,8 @@ fn a_call_or_loop_beside_unrelated_arrays_grows_linearly_with_them() {
 }
 
 /// A call that writes at a symbolic place in one buffer keeps the cells of
-/// another. No fact places the two buffers, so each kept cell asks what is
-/// known to be separate and never starts an order search.
+/// another that the caller views. No fact places the two buffers, and the
+/// call never asks about a kept cell.
 #[test]
 fn a_call_at_a_symbolic_place_ignores_the_cells_of_a_viewed_buffer() {
     use crate::instrumentation::measure_deterministic_work;
@@ -14416,14 +14416,9 @@ int32 f(uint8* p, uint8* q, int32 k) {{
     // The first size only warms what the session keeps.
     let samples = [4, 8, 16, 32, 64].map(measure);
     eprintln!("call beside viewed cells: {samples:?}");
-    let grown = |from: usize| samples[from + 1] - samples[from];
-    for from in [1, 2] {
-        // Twice as many more cells cost about twice as much more work.
-        assert!(grown(from + 1) * 10 <= grown(from) * 22, "{samples:?}");
-    }
-    // Asking the separation facts about a cell costs under 5,000 units over
-    // the step's two preparations. An order search for each cost 25,000.
-    assert!(grown(3) <= 32 * 8_000, "{samples:?}");
+    // The call skips memory the caller still owns or views, so 56 more cells
+    // cost nothing. Asking the separation facts about each cost 5,000 units.
+    assert!(samples[4] <= samples[1] + 1_000, "{samples:?}");
 }
 
 /// The work of the steps of `f`, which gives `given` lists to one call while
@@ -14632,7 +14627,7 @@ fn a_freeing_loop_records_lists_for_what_it_carries() {
 /// it, whatever else is held.
 #[test]
 fn a_fold_reads_a_quotient_of_a_kept_cell_beside_unrelated_resources() {
-    let works = [4, 16, 32].map(|count| {
+    let works = [2, 16].map(|count| {
         let c = format!(
             "int probe(int *p{}) {{ int i = 0; while (i < 3) {{ i = i + 1; p[0] = 5; }} return 0; }}\n",
             pointers(count, "", |i| format!(", int *u{i}"))
@@ -14675,7 +14670,7 @@ int32 probe(int32* p{}) {{
     });
     eprintln!("the read of a quotient's cell beside unrelated resources: {works:?}");
     assert!(
-        works[0] > 0 && works[2] <= works[0] + works[0] / 8,
+        works[0] > 0 && works[1] <= works[0] + works[0] / 16,
         "{works:?}"
     );
 }
