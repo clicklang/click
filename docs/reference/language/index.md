@@ -2310,6 +2310,9 @@ the same pointer does, such as `views q[0..1]`, `owns q->c` or `views p[0..n]`
 with `0 <= i and i <= n`, and so does a pointer to an object the state knows
 (`mdtests/defined_of_a_pointer_sum_claims_the_position.md`,
 `mdtests/a_member_address_requirement_is_shown_at_the_call_rejected.md`).
+The range also shows it for an argument displaced from that pointer, such as
+`q + i` at an element it holds
+(`mdtests/a_call_shows_a_member_address_of_a_displaced_argument.md`).
 Memory held only through a cast to another type does not bound the original
 pointer; state the requirement.
 
@@ -4099,12 +4102,13 @@ payload ownership. See the [checked nested example](https://github.com/clicklang
 
 A [guard transfer](../../internals/mutex-resource-contracts.md#acquiring-and-releasing-helpers)
 depends on a preserved use of the same mutex. Ordinary clauses can
-transfer the folded state, its [owned fields](https://github.com/clicklang/click/blob/master/mdtests/mutex_guard_open_payload.md),
-or [project its type](../../concepts/resources.md#projecting-a-resource-type)
+transfer the folded state or its [owned fields](https://github.com/clicklang/click/blob/master/mdtests/mutex_guard_open_payload.md),
+[package the guard and state together](https://github.com/clicklang/click/blob/master/mdtests/mutex_guard_package.md),
+or [project the payload type](../../concepts/resources.md#projecting-a-resource-type)
 with `type_of(access.payload)`. A call can transfer several guards and
 borrow other resources. A consumed and produced guard on one use requires
-a new acquisition. Named primitive children and theorem parameters remain
-unsupported.
+a new acquisition. A guard can be an unnamed ingredient of a named child
+resource. Named primitive children and theorem parameters remain unsupported.
 
 With the same call syntax, `let { child: writing } = step(pthread_create);`
 names a [completion](../../concepts/resources.md#thread-completions). On
@@ -4187,10 +4191,12 @@ Use `owns mutex_guard(mu)` inside a declared-resource body. Folding consumes
 the existing guard and unfolding returns it; proving `held(mu)` cannot create
 it. A preserving helper returns the same acquisition it received, either
 through a direct `owns g: mutex_guard(mu)` clause or a folded wrapper.
-A helper with a named preserved `mutex_use` may instead declare
-`produces g: mutex_guard(mu)` or `consumes g: mutex_guard(mu)`. Its proof
-must acquire or release the selected mutex and transfer any exposed state
-in the same direction as the guard. A worker cannot receive a guard.
+A synchronous helper with a preserved `mutex_use(mu)` may instead declare
+`produces g: mutex_guard(mu)` or `consumes g: mutex_guard(mu)`. It may also
+produce or consume an ordinary resource that owns the guard unconditionally,
+including through a named child. The body must acquire or release the selected
+mutex. One wrapper can carry the guard and the protected state together.
+Guards remain confined to the acquiring thread.
 
 As a proof resource subject, `mutex_guard(mu)` describes the acquisition at
 the current state. `at(point, mutex_guard(mu))` describes the acquisition at

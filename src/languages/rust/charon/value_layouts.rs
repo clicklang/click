@@ -284,10 +284,10 @@ impl Adapter<'_> {
 pub(super) fn least_alignment(ty: &Type) -> Result<u32, String> {
     match ty {
         Type::Bool | Type::Parameter { .. } | Type::Enum { .. } => Ok(1),
-        Type::Box { .. } => Ok(8),
+        Type::Box { .. } | Type::Vec { .. } => Ok(8),
         integer if let Some(bits) = integer.integer_bits() => Ok(bits / 8),
         _ => Err(unsupported(
-            "generic struct field other than a parameter, scalar, enum or box",
+            "generic struct field other than a parameter, scalar, enum, vector or box",
         )),
     }
 }

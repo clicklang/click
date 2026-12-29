@@ -4062,6 +4062,9 @@ impl<'a> Proof<'a> {
         &self,
     ) -> Result<(Self, ExecutionSplit<'a>), ClickError> {
         let _timing = crate::instrumentation::OperationTiming::new("", "", "C branch split");
+        if let Some(entered) = self.entering_try_starting_with_region("branch")? {
+            return entered.split_focused_execution_branch();
+        }
         let prepared = self.prepare_execution_branch()?;
         let Some(Obligation::Frontier(_)) = self.focused_obligation() else {
             return Err(self.step_error("`branch` requires an open execution frontier"));

@@ -34,6 +34,11 @@ pub(super) fn rust_type_instance_name(path: &[String], arguments: &[String]) -> 
     }
 }
 
+fn selects_compound_literal(tokens: &[Token]) -> bool {
+    matches!(tokens, [Token::Dot, Token::Ident(selector), Token::LParen, ..]
+            if selector == "compound_literal")
+}
+
 /// A Rust sidecar's crate functions named as values, `Doubling(f)` with `f`
 /// written `crate_name::twice`, as the address of the function the importer
 /// names: `&` and the importer name, which reads as C's `&twice`. A path
@@ -77,8 +82,12 @@ pub(super) fn rewrite_function_values<V>(
                     && matches!(index.checked_sub(1).and_then(|at| tokens.get(at)), Some(Token::Ident(word)) if word == "fn"))
                 && functions.contains_key(&name)
             {
-                out_tokens.push(Token::Amp);
-                out_positions.push(positions[index].clone());
+                // A compound literal names its owning function, even
+                // when its crate and the source file have the same name.
+                if !selects_compound_literal(&tokens[end..]) {
+                    out_tokens.push(Token::Amp);
+                    out_positions.push(positions[index].clone());
+                }
                 out_tokens.push(Token::Ident(name));
                 out_positions.push(positions[index].clone());
                 index = end;
@@ -221,12 +230,12 @@ impl Parser {
                 }
                 if self.rust_impl_destruct && name != "drop_glue" {
                     return Err(
-                        self.error("an `impl Destruct` block declares `fn drop_glue(&mut self)`")
+                        self.error("an `impl Destruct` block declares `fn drop_glue(&mut self)` for a record or `fn drop_glue(self)` for an owned enum")
                     );
                 }
                 match (&self.rust_impl_trait, &self.rust_impl_method_suffix) {
                     (None, _) if self.rust_impl_destruct => {
-                        crate::languages::rust::names::RustDestructor { record: impl_type }
+                        crate::languages::rust::names::RustDestructor::Glue(impl_type)
                             .contract_name()
                     }
                     (Some(trait_name), _) => crate::languages::rust::names::trait_method_name(
@@ -440,13 +449,14 @@ impl Parser {
                 impl_trait = Some(trait_instance_name(&impl_path, &instance));
             }
             impl_path = self.expect_rust_path("type name")?;
-            // A generic struct implementing the trait, `for cells::Wrap<T>`,
-            // is the instance its arguments name.
-            let for_arguments = if impl_path.len() > 1 {
-                self.parse_rust_type_arguments()?
-            } else {
-                Vec::new()
-            };
+            // The enum path pass has already joined an enum receiver's
+            // segments into one name. Its arguments still follow the path.
+            let for_arguments = self.parse_rust_type_arguments()?;
+            if written {
+                // Drop and Destruct bind their parameters on the receiver,
+                // not on the trait. A caller can use a different binder.
+                self.bind_rust_instance_arguments(for_arguments.clone());
+            }
             if !for_arguments.is_empty() {
                 for_instance = Some(trait_instance_name(&impl_path, &for_arguments));
             }
@@ -467,14 +477,7 @@ impl Parser {
         // A written instance at abstract types, from generic code, reads
         // them as abstract types.
         if written {
-            self.rust_abstract_type_parameters.extend(
-                instance
-                    .iter()
-                    .filter(|argument| {
-                        !rust_generic_traits::INSTANCE_SCALARS.contains(&argument.as_str())
-                    })
-                    .cloned(),
-            );
+            self.bind_rust_instance_arguments(instance.clone());
         }
         self.expect(Token::LBrace)?;
         let segments: Vec<&str> = impl_path.iter().map(String::as_str).collect();
@@ -857,6 +860,13 @@ impl Parser {
     /// that path. Rust keeps modules and types in one namespace, so the
     /// path's parent names a type or a module, never both.
     fn rust_path_function(&self, path: &[String]) -> Result<String, ClickError> {
+        // The enum path pass joins the receiver path before this
+        // selector is read. Resolve it like an explicit type instance.
+        if let [receiver, method] = path
+            && self.rust_enum_types.contains_key(receiver)
+        {
+            return self.rust_inherent_method(None, receiver, method);
+        }
         if let [parent @ .., _, method] = path
             && !parent.is_empty()
         {
@@ -866,6 +876,20 @@ impl Parser {
             }
         }
         Ok(trait_instance_name(path, &[]))
+    }
+
+    /// A source-qualified binding can name a materialized value in a
+    /// crate function. Only consume the Rust path before the literal
+    /// selector, leaving constructors and ordinary calls to their parser.
+    pub(super) fn rust_literal_owner(&self) -> bool {
+        if !self.verifies_rust() || self.peek() != Some(&Token::ColonColon) {
+            return false;
+        }
+        let mut rest = &self.tokens[self.position..];
+        while let [Token::ColonColon, Token::Ident(_), tail @ ..] = rest {
+            rest = tail;
+        }
+        selects_compound_literal(rest)
     }
 
     /// A Rust path, `name` or `crate_name::module::name`, as its segments.
@@ -1032,10 +1056,14 @@ impl Parser {
             }
         }
         self.position = index + 2;
-        // A written instance may contain parameters below a constructor.
-        // An instance at Box<T> still binds T in the contract, including
-        // inside Option<Box<T>>. Only the leaves bind names.
-        let mut pending = arguments.clone();
+        self.bind_rust_instance_arguments(arguments.clone());
+        arguments
+    }
+
+    // A written instance may contain parameters below a constructor.
+    // An instance at Box<T> still binds T in the contract, including
+    // inside Option<Box<T>>. Only the leaves bind names.
+    fn bind_rust_instance_arguments(&mut self, mut pending: Vec<String>) {
         while let Some(argument) = pending.pop() {
             let (_, nested) = rust_type_resources::split_type(&argument);
             if !nested.is_empty() {
@@ -1048,7 +1076,6 @@ impl Parser {
                 self.rust_abstract_type_parameters.insert(argument);
             }
         }
-        arguments
     }
 
     /// A lifetime, `'a` in `&'a T`, which a contract does not use.
@@ -1306,7 +1333,12 @@ impl Parser {
             return Ok(None);
         }
         self.position += 1;
-        let receiver = impl_type.map_or(InterfaceType::Opaque, InterfaceType::struct_type);
+        let receiver = impl_type.map_or(InterfaceType::Opaque, |name| {
+            self.rust_enum_types.get(name).copied().map_or_else(
+                || InterfaceType::struct_type(name),
+                InterfaceType::Parameter,
+            )
+        });
         Ok(Some(ParsedType {
             interface_type: if reference { receiver.ptr() } else { receiver },
             constant: false,

@@ -347,7 +347,7 @@ impl TermClasses {
                 right,
             })
         };
-        match *self.applications.get(&id)? {
+        match *self.written_application(id)? {
             Application::Int32Add(left, right) => {
                 operator(OperatorFormat::Word32, SignFree::Add, left, Some(right))
             }
@@ -402,7 +402,7 @@ impl TermClasses {
                     };
                 }
                 let Some(Application::Apply(head, left)) =
-                    self.applications.get(&function).copied()
+                    self.written_application(function).copied()
                 else {
                     return None;
                 };
@@ -922,7 +922,7 @@ impl TermClasses {
 
     /// The conversion `cast` applies, applied to the class `value`.
     fn convert_like(&mut self, cast: u64, value: u64, pending: &mut PendingUnions) -> Option<u64> {
-        match *self.applications.get(&cast)? {
+        match *self.written_application(cast)? {
             Application::Int32Unary(Int32Unary::Cast(source, destination), _)
                 if representation::narrow_carrier_mask(destination).is_some() =>
             {

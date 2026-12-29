@@ -26018,6 +26018,20 @@ fn terminal_model_match_in_open_keeps_expanded_outcome_steps_in_its_arms() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_81")]
+fn steps_after_a_nested_case_at_function_exit_stay_after_it() {
+    let (click, sources) = mdtest_sources(
+        "mdtests/an_outer_case_keeps_memory_after_an_undecided_case_at_function_exit.md",
+    );
+    let sources = crate::source::source_refs(&sources);
+    let expanded = expand_function_proof_source(&click, &sources, "f").unwrap();
+    verify_c_sources(&expanded, &sources)
+        .unwrap_or_else(|error| panic!("{}\n{expanded}", error.message()));
+    // One fold in each arm of the outer case, and none in the inner arms.
+    assert_eq!(expanded.matches("fold(cell(p));").count(), 2, "{expanded}");
+}
+
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_81")]
 fn rejoined_model_match_in_open_expands_without_moving_the_continuation_inside() {
     let (click, sources) = mdtest_sources("mdtests/open_scope_model_match_rejoins.md");
     let sources = crate::source::source_refs(&sources);
@@ -28995,6 +29009,7 @@ test_batches! {
         a_bare_open_expands_its_close_proof_and_needs_it,
     ],
     expansion_batch_81: [
+        steps_after_a_nested_case_at_function_exit_stay_after_it,
         rejoined_model_match_in_open_expands_without_moving_the_continuation_inside,
         retained_project_recheck_ignores_shifted_import_positions_but_checks_paths,
     ],
@@ -31627,6 +31642,149 @@ theorem increment_domain(x: int32) {
     assert!(expanded.contains("-2147483648"), "{expanded}");
     crate::surface::proof::without_implicit_solve(|| verify_c_sources(&expanded, &[]))
         .expect("the raised bounds should replay without implicit solve");
+}
+
+#[cfg(not(feature = "fast-gate"))]
+const LITERAL_CALL_PROOF: &str = r#"verifying "literal.c";
+resource marker(p: const uint8*, n: uint64) {
+    owns p[0..n + 1u64];
+    fact n < 18446744073709551615u64;
+    fact p[n] == 'X';
+    fact forall (k: uint64) { 0u64 <= k and k < n implies p[k] != 'X' };
+}
+extern uint64 locate(const uint8* p) {
+    let n: uint64;
+    views marker(p, n);
+    ensures result == n;
+}
+uint64 measured() { ensures result == 2u64; } by { step(); step(); close(); }"#;
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: expansion and strict replay take over 3s in parallel"]
+fn literal_call_length_expands_into_a_replayable_call_map() {
+    // The old per-byte proposition evaluator exhausted the simple step
+    // budget on a 548-byte prefix. Start past a marker and leave a later
+    // marker to catch a checker that validates only the final byte.
+    let c = format!(
+        r#"uint64 measured(void) {{ return locate("X{}XcX" + 1); }}"#,
+        "a".repeat(548)
+    );
+    let inputs = [("literal.c", c.as_str())];
+    let source = LITERAL_CALL_PROOF.replace("result == 2u64", "result == 548u64");
+    let expanded = expand_function_proof_source(&source, &inputs, "measured")
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    assert!(
+        expanded.contains("step(locate, { n: 548u64 })"),
+        "{expanded}"
+    );
+    let selected = crate::surface::claim_labels::claim(&expanded, &inputs, "step(locate,");
+    let strict = |proof: &str| {
+        crate::surface::without_proof_search_for_claim(&selected, || {
+            verify_c_sources(proof, &inputs).map_err(|error| error.report())
+        })
+    };
+    strict(&expanded).unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+    let missing = strict(&expanded.replace("step(locate, { n: 548u64 })", "step()"))
+        .expect_err("replay cannot discover a missing literal length");
+    assert!(missing.contains("step(locate, { n: value })"), "{missing}");
+    // An incorrect written length must not be silently corrected by the planner.
+    let wrong = source.replace("step(); step();", "step(locate, { n: 550u64 }); step();");
+    let error = verify_c_sources(&wrong, &inputs).expect_err("the earlier X violates the prefix");
+    assert!(error.report().contains("missing pure fact"), "{error}");
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: checks two calls through a displaced literal alias"]
+fn literal_call_length_checks_the_alias_but_reports_the_written_arguments() {
+    let inputs = [(
+        "literal.c",
+        r#"uint64 measured(const uint8 *arg) { return locate(arg, "XabXcX" + 1); }"#,
+    )];
+    let source = LITERAL_CALL_PROOF
+        .replace("locate(const uint8* p)", "locate(const uint8* p, const uint8* tag)")
+        .replace(
+            "measured() {",
+            "measured(const uint8* arg) { requires arg == (measured.string_literal(0) as (const uint8 *)) + 1;",
+        )
+        .replace("step(); step();", "step(locate, { n: 2u64 }); step();");
+    // The caller states only an equality. The bytes must supply both facts.
+    verify_c_sources(&source, &inputs).unwrap_or_else(|error| panic!("{}", error.report()));
+    let wrong = source.replace("n: 2u64", "n: 4u64");
+    let failure = verify_c_sources(&wrong, &inputs)
+        .expect_err("a second marker cannot discharge the prefix")
+        .report();
+    assert!(failure.contains("missing pure fact"), "{failure}");
+    assert!(failure.contains("with p = arg, n = 4u64"), "{failure}");
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: expand and replay a call with implicit resource transport"]
+fn literal_call_length_keeps_resource_transport_implicit() {
+    let inputs = [(
+        "literal.c",
+        r#"uint64 measured(void) { return locate("abX"); }"#,
+    )];
+    let source = LITERAL_CALL_PROOF
+        .replace(
+            "resource marker",
+            "resource Counter() { field value: int32; }\nresource marker",
+        )
+        .replace(
+            "views marker(p, n);",
+            "views marker(p, n);\n    consumes before: Counter();\n    produces after: Counter();",
+        )
+        .replace("measured() {", "measured() { owns other: Counter();")
+        .replace("by { step();", "by { let { result: answer } = step();");
+    let expanded = expand_function_proof_source(&source, &inputs, "measured")
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    assert!(
+        expanded.contains("let { result: answer } = step(locate, { n: 2u64 })"),
+        "{expanded}"
+    );
+    let selected = crate::surface::claim_labels::claim(&expanded, &inputs, "step(locate,");
+    crate::surface::without_proof_search_for_claim(&selected, || {
+        verify_c_sources(&expanded, &inputs).map_err(|error| error.report())
+    })
+    .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: expands and replays an additional partial map and checks refusals"]
+fn literal_call_length_preserves_other_arguments_and_checks_all_the_facts() {
+    let c = r#"uint64 measured(void) { return locate("ab\0c"); }"#;
+    let inputs = [("literal.c", c)];
+    let source = LITERAL_CALL_PROOF
+        .replace("'X'", r"'\0'")
+        .replace(
+            "let n: uint64;",
+            "let tag: uint64;\n    let n: uint64;\n    requires tag == 7u64;",
+        )
+        .replace("step(); step();", "step(locate, { tag: 7u64 }); step();");
+    let expanded = expand_function_proof_source(&source, &inputs, "measured")
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    assert!(expanded.contains("tag: 7u64"), "{expanded}");
+    assert!(expanded.contains("n: 2u64"), "{expanded}");
+    let selected = crate::surface::claim_labels::claim(&expanded, &inputs, "step(locate,");
+    crate::surface::without_proof_search_for_claim(&selected, || {
+        verify_c_sources(&expanded, &inputs).map_err(|error| error.report())
+    })
+    .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+
+    let more = source.replace("fact n <", "fact n == 0u64;\n    fact n <");
+    let failure = verify_c_sources(&more, &inputs).expect_err("the marker grants no other facts");
+    assert!(failure.report().contains("missing pure fact"), "{failure}");
+    // A different prefix byte does not establish this marker's first occurrence.
+    let different = source.replace(r"p[k] != '\0'", "p[k] != 'X'");
+    let failure =
+        verify_c_sources(&different, &inputs).expect_err("an explicit length is required");
+    assert!(
+        failure.report().contains("step(locate, { n: value })"),
+        "{failure}"
+    );
 }
 
 #[test]
