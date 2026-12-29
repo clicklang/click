@@ -32,6 +32,8 @@ That fact can come from:
 - the contract's own split between what it transfers and what it borrows
   (below),
 - a precise owned footprint,
+- two names a known constant distance apart: with `e == d + 2`, a store to
+  `e[1]` leaves `d[1]` as it was and changes `d[3]`,
 - the loop's owned resources,
 - or an explicit invariant.
 
