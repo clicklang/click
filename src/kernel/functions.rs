@@ -12414,71 +12414,117 @@ impl HiddenPointerTies {
     fn of(facts: &[Proposition], assumptions: &PureFactContext, caller: &PureFactContext) -> Self {
         let mut ties = Self::default();
         for fact in facts {
-            ties.collect(fact, assumptions, caller);
+            ties.collect(fact, true, assumptions, caller);
         }
         ties
     }
 
+    /// Reads `fact`, which is known to be true or false as `holds` says, down to
+    /// the equations it makes certain. One that is only certain once something
+    /// else is decided is kept as undecided.
     fn collect(
         &mut self,
         fact: &Proposition,
+        holds: bool,
         assumptions: &PureFactContext,
         caller: &PureFactContext,
     ) {
         crate::instrumentation::record_deterministic_work(1);
-        let decided = |side: &Proposition| decided_side(side, assumptions);
-        match fact {
-            Proposition::And(left, right) => {
-                self.collect(left, assumptions, caller);
-                self.collect(right, assumptions, caller);
+        match (fact, holds) {
+            (Proposition::Not(inner), _) => self.collect(inner, !holds, assumptions, caller),
+            (Proposition::And(left, right), true) | (Proposition::Or(left, right), false) => {
+                self.collect(left, holds, assumptions, caller);
+                self.collect(right, holds, assumptions, caller);
             }
-            Proposition::Implies(antecedent, body) if decided(antecedent) == Some(true) => {
-                self.collect(body, assumptions, caller);
+            (Proposition::Implies(antecedent, body), false) => {
+                self.collect(antecedent, true, assumptions, caller);
+                self.collect(body, false, assumptions, caller);
             }
-            // It says nothing of the pointer.
-            Proposition::Implies(antecedent, body)
-                if decided(antecedent) == Some(false) || decided(body) == Some(true) => {}
-            Proposition::Implies(antecedent, body)
-                if decided(body) == Some(false)
-                    && let Proposition::ConditionIs(condition, value) = antecedent.as_ref() =>
-            {
-                let opposite = Proposition::ConditionIs(condition.clone(), !value);
-                self.collect(&opposite, assumptions, caller);
+            (Proposition::And(left, right), false) | (Proposition::Or(left, right), true) => {
+                self.collect_either(
+                    fact,
+                    holds,
+                    [(left, holds), (right, holds)],
+                    assumptions,
+                    caller,
+                );
             }
-            Proposition::Or(left, right) if decided(left) == Some(false) => {
-                self.collect(right, assumptions, caller);
+            (Proposition::Implies(antecedent, body), true) => {
+                let sides = [(antecedent.as_ref(), false), (body.as_ref(), true)];
+                self.collect_either(fact, holds, sides, assumptions, caller);
             }
-            Proposition::Or(left, right) if decided(right) == Some(false) => {
-                self.collect(left, assumptions, caller);
-            }
-            Proposition::ConditionIs(condition, true) => {
-                for (addresses, pointers) in stated_equal_addresses(condition, caller) {
-                    self.tie(addresses, pointers);
-                }
-            }
-            Proposition::Implies(antecedent, body) => {
-                let condition = compares_a_hidden_pointer(fact, caller).then(|| {
-                    let hides = crate::kernel::api::proposition_variables(antecedent)
-                        .into_iter()
-                        .any(is_hidden_pointer);
-                    // The side the caller can decide.
-                    let side = if hides { body } else { antecedent };
-                    side.as_ref().clone()
-                });
-                for variable in crate::kernel::api::proposition_variables(fact) {
-                    crate::instrumentation::record_deterministic_work(1);
-                    if is_hidden_pointer(variable) {
-                        self.undecided
-                            .entry(variable)
-                            .or_default()
-                            .push(UndecidedTie {
-                                fact: fact.clone(),
-                                condition: condition.clone(),
-                            });
+            (Proposition::ConditionIs(condition, value), _) => {
+                let value = *value == holds;
+                if let Some(cases) = conditional_cases(condition, value) {
+                    for case in cases {
+                        self.collect(&case, true, assumptions, caller);
+                    }
+                } else if value {
+                    for (addresses, pointers) in stated_equal_addresses(condition, caller) {
+                        self.tie(addresses, pointers);
                     }
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Reads a fact that says one of two `sides` is true or false as written
+    /// beside it. A side the facts decide is certain, also when it is the other
+    /// way than the fact needs: then the other side is certain too.
+    fn collect_either(
+        &mut self,
+        fact: &Proposition,
+        holds: bool,
+        sides: [(&Proposition, bool); 2],
+        assumptions: &PureFactContext,
+        caller: &PureFactContext,
+    ) {
+        let mut known = sides.map(|(side, _)| decided_side(side, assumptions));
+        for (one, other) in [(0, 1), (1, 0)] {
+            if known[one].is_some_and(|truth| truth != sides[one].1) && known[other].is_none() {
+                known[other] = Some(sides[other].1);
+            }
+        }
+        if known.iter().any(Option::is_some) {
+            for ((side, _), truth) in sides.into_iter().zip(known) {
+                if let Some(truth) = truth {
+                    self.collect(side, truth, assumptions, caller);
+                }
+            }
+            return;
+        }
+        if holds && matches!(fact, Proposition::Or(..)) {
+            // A known gap: see `docs/concepts/undefined-behavior.md`.
+            return;
+        }
+        let variables = crate::kernel::api::proposition_variables(fact);
+        let condition = compares_a_hidden_pointer(fact, caller).then(|| {
+            let hides = |side: &Proposition| {
+                crate::kernel::api::proposition_variables(side)
+                    .into_iter()
+                    .any(is_hidden_pointer)
+            };
+            // The side the caller can decide.
+            let [(first, _), (second, _)] = sides;
+            (if hides(first) { second } else { first }).clone()
+        });
+        let fact = if holds {
+            fact.clone()
+        } else {
+            Proposition::Not(Box::new(fact.clone()))
+        };
+        for variable in variables {
+            crate::instrumentation::record_deterministic_work(1);
+            if is_hidden_pointer(variable) {
+                self.undecided
+                    .entry(variable)
+                    .or_default()
+                    .push(UndecidedTie {
+                        fact: fact.clone(),
+                        condition: condition.clone(),
+                    });
+            }
         }
     }
 
@@ -12612,10 +12658,48 @@ impl HiddenPointerTies {
     }
 }
 
-/// Whether the facts decide `side`, through its `and`s and `or`s.
+/// What a condition that chooses between two cases says of each, as
+/// `q == (if n == 1 { x } else { y })` says `n == 1 implies q == x` and
+/// `not (n == 1) implies q == y`.
+fn conditional_cases(condition: &StoredConditionTerm, value: bool) -> Option<[Proposition; 2]> {
+    let view = condition.producer_view();
+    let (guard, arms) = match condition.pointer_cases() {
+        Some([guard, yes, no]) => (
+            guard,
+            [yes, no].map(|arm| Proposition::condition_is(arm, value)),
+        ),
+        None => {
+            let [guard, yes, no] = view.conditional()?;
+            (
+                guard.stored_field(),
+                [yes, no].map(|arm| arm.truth_claim(value)),
+            )
+        }
+    };
+    let [yes, no] = arms;
+    Some([(true, yes), (false, no)].map(|(taken, arm)| {
+        Proposition::Implies(
+            Box::new(Proposition::condition_is(guard.clone(), taken)),
+            Box::new(arm),
+        )
+    }))
+}
+
+/// Whether the facts decide `side`, through its connectives.
 fn decided_side(side: &Proposition, assumptions: &PureFactContext) -> Option<bool> {
     crate::instrumentation::record_deterministic_work(1);
     match side {
+        Proposition::Not(inner) => decided_side(inner, assumptions).map(|truth| !truth),
+        Proposition::Implies(antecedent, body) => {
+            match (
+                decided_side(antecedent, assumptions),
+                decided_side(body, assumptions),
+            ) {
+                (Some(false), _) | (_, Some(true)) => Some(true),
+                (Some(true), Some(false)) => Some(false),
+                _ => None,
+            }
+        }
         Proposition::ConditionIs(condition, value) => assumptions
             .decide_boolean_operand(condition.producer_view())
             .map(|decided| decided == *value),
@@ -12694,6 +12778,13 @@ fn compares_a_hidden_pointer(fact: &Proposition, caller: &PureFactContext) -> bo
             compares_a_hidden_pointer(left, caller) || compares_a_hidden_pointer(right, caller)
         }
         Proposition::Not(inner) => compares_a_hidden_pointer(inner, caller),
+        Proposition::ConditionIs(condition, value)
+            if let Some(cases) = conditional_cases(condition, *value) =>
+        {
+            cases
+                .iter()
+                .any(|case| compares_a_hidden_pointer(case, caller))
+        }
         Proposition::ConditionIs(condition, _) => stated_equal_addresses(condition, caller)
             .into_iter()
             .any(|(sides, _)| {
