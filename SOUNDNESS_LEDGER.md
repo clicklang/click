@@ -4644,3 +4644,4 @@ generated in resource bodies. Speed not measured.
 - 07:52 (real, 12-29): #8197 (463) released after lane 17's combination check (0 false, 0 lost), auto-merge ON. 465 cause: local array element synthesized as &B[8+k]; fix building.
 - 07:53 (real, 12-29): **491 READY = 29a58963c9** (20 local, one line + tests): USER, text to come. 475 A designed, size now 300-450 lines (B+476: 250-300); still recommended.
 - 07:54 (real, 12-29): 491 = 69660b533c now (test prose only); text pr-duplicate-clause.
+- 07:58 (real, 12-29): **#8198 OPEN: 481** (5c6f76a5fc + 88fd73790f, auto-merge). #7710 option A = e36a9ac08f (14 local): one NEW loss not on the page: resource whose only link is `n == 1 implies q != x`: USER.
