@@ -4725,3 +4725,4 @@ generated in resource bodies. Speed not measured.
 - 12:20 (real, 12-29): **501 E READY 7273213ed2** (27 local, on 5976a08b98; raise-lower 33->31; text to come) -> NEXT USER list. **502: option 1 cheap version PROVES FALSE; full version loses 28 containers -> recommend option 2 (docs sentence), NEXT USER list.** C: 27 measures fix 1.
 - 12:20 (real, 12-29): 501 E text saved (pr-generic-byte-offset).
 - 12:36 (real, 12-29): 446+B+corrected A vs master: +724/-11, +76/-5, +293/-9, 0 of 5,903 wrong; 4 of the losses = row 507 (split off); 17's prototype + group 4 next, then full round, USER.
+- 12:37 (real, 12-29): replace loops WITHOUT ensures: 669b8d8543 catches 9 of 12 wrong, 10/10 correct verify. 26's repair ~60 lines building. **443 narrow = 771812dc04** (26 local, on a1df1bc66d), full round queued.
