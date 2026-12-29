@@ -10303,6 +10303,26 @@ impl AllocationSize {
         )
     }
 
+    /// The block's range in the elements its size is written in: `base[0..n]` at
+    /// width `w` for a written `n * w`. `None` for a size that is not a product
+    /// with a constant width. `w` bytes for each of `n` elements are at least the
+    /// `n * w` bytes of the size, so an owner of this range owns the whole block.
+    pub(in crate::kernel) fn written_element_range(&self, base: Address) -> Option<MemoryRange> {
+        use crate::kernel::{MachineBinaryOp, WrittenMachineLeaf};
+
+        let bytes = self.byte_operand();
+        let (_, MachineBinaryOp::Multiply, operands) = bytes.binary()? else {
+            return None;
+        };
+        let width = operands.into_iter().rev().find_map(|operand| {
+            let Some(WrittenMachineLeaf::Literal(_, width)) = operand.written_leaf() else {
+                return None;
+            };
+            u32::try_from(width).ok().filter(|width| *width > 0)
+        })?;
+        Some(self.range_with_stored_count(base, self.stored_element_count(width)?, width))
+    }
+
     pub(crate) fn byte_range(&self, base: Address) -> MemoryRange {
         self.range_with_stored_count(base, self.bytes.clone(), 1)
     }
@@ -10421,6 +10441,9 @@ pub(super) struct HeapMemory {
     /// resource it returned about them. An allocation this function makes itself has a heap
     /// block of its own; see [`SymbolicMemory::is_new_heap_object`].
     pub(super) returned_allocations: HashedOrdSet<Address>,
+    /// The starts of blocks a call returned that it was given none to return,
+    /// so that they are none the caller held before the call.
+    pub(super) made_by_calls: HashedOrdSet<Address>,
     /// Pointers a call returned that may be to a new block it was given, and the
     /// records it returned that may hold one. Unlike a pointer in
     /// `returned_allocations`, such a pointer may also be an older one.
@@ -10451,6 +10474,10 @@ impl std::hash::Hash for HeapMemory {
         if !self.returned_allocations.is_empty() {
             "returned_allocations".hash(state);
             self.returned_allocations.hash(state);
+        }
+        if !self.made_by_calls.is_empty() {
+            "made_by_calls".hash(state);
+            self.made_by_calls.hash(state);
         }
         if !self.possibly_returned_arguments.is_empty() {
             "possibly_returned_arguments".hash(state);
@@ -10507,6 +10534,7 @@ impl HeapMemory {
             pending_reallocations,
             reallocating_blocks: _,
             returned_allocations: _,
+            made_by_calls: _,
             possibly_returned_arguments: _,
             effective_types: _,
             sealed_allocations,
@@ -10548,6 +10576,7 @@ impl HeapMemory {
             possibly_returned_arguments,
             effective_types,
             sealed_allocations,
+            made_by_calls,
             holds_copied_unwritten,
         } = self;
         live_allocations.eq_relative_to(&other.live_allocations, &base.live_allocations)
@@ -10586,6 +10615,7 @@ impl HeapMemory {
                 &other.possibly_returned_arguments,
                 &base.possibly_returned_arguments,
             )
+            && made_by_calls.eq_relative_to(&other.made_by_calls, &base.made_by_calls)
             && effective_types.eq_relative_to(&other.effective_types, &base.effective_types)
             && sealed_allocations
                 .eq_relative_to(&other.sealed_allocations, &base.sealed_allocations)

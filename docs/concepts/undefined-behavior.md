@@ -133,6 +133,12 @@ path has deallocated by the current point: the exact base, or an offset into it.
 Copies count too, so a pointer restored through a byte-representation copy
 is refused in the same way.
 
+A call that takes a resource and does not return its block frees the block,
+whether the resource owns it directly, beside a `field`
+(`mdtests/a_block_owned_through_a_field_is_not_usable_after_a_call_frees_it.md`),
+or through a named child
+(`mdtests/a_block_owned_through_a_named_child_is_not_usable_after_a_call_frees_it.md`).
+
 A block may also be named from a pointer that lies in it. After
 `consumes allocation(x - 1, 8)`, `x` counts as freed
 (`mdtests/a_pointer_into_the_middle_of_a_freed_block_is_unusable.md`), and so
@@ -243,15 +249,13 @@ holds the cell apart from the bytes written
 (`mdtests/a_freed_pointer_in_a_viewed_field_is_refused_after_a_store.md`).
 
 A list or other resource defined by a `match` or an `if` has no definite block,
-since it may be empty. When a call takes one, or a loop that frees
-something declares one, the block it could own at the resource's own parameter
-counts as freed afterwards, unless something the call or loop gives back could
-own it
+since it may be empty. When a call takes one, the blocks it could own at the
+resource's own parameter, or at a pointer in one of its cells, count as freed
+afterwards, unless something the call gives back could own them
 (`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_frees_it.md`,
 `mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_returns_an_empty_list.md`,
-`mdtests/a_pointer_to_a_list_is_not_usable_after_a_loop_frees_it.md`,
-`mdtests/a_pointer_to_a_list_stays_usable_while_a_call_may_return_it.md`,
-`mdtests/a_pointer_to_a_list_stays_usable_while_a_list_may_hold_it.md`). An
+`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_empties_the_box_that_holds_it.md`,
+`mdtests/a_pointer_to_a_list_stays_usable_while_a_call_may_return_it.md`). An
 allocation the caller held beside the resource cannot own it
 (`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_returns_only_its_header.md`).
 Neither can an allocation that the contract says is another one, by
@@ -264,24 +268,49 @@ no other resource
 A resource handed over with `moves_in` is not freed
 (`mdtests/a_pointer_to_a_list_stays_usable_after_it_is_moved_into_an_abstract_owner.md`).
 Any other list given back could, and the block is not looked at again if that
-list is freed later. Later nodes, and blocks the resource reaches through
-memory, such as `h->first` in a box at `h`, are not covered. Neither is a use
-inside the loop, where the list still held could own the first node. After a
-loop with several ways out, a block that any of them may have freed counts as
-freed
+list is freed later. Later nodes are not covered. A list given back at other
+arguments need not hold the first node, so this accepts wrong programs, a known
+unsound gap: after `r = keep(p)`, where `keep` takes one list and gives back
+another, a use of `p` is accepted although the first node may have been freed.
+
+A resource that a call borrows with `owns`, or takes and gives back at the same
+arguments, may own another block when it comes back. The blocks it could own before
+the call count as freed, unless what comes back is known to own them
+(`mdtests/a_pointer_is_not_usable_after_a_call_replaces_the_block_in_its_cell.md`,
+`mdtests/a_pointer_is_not_usable_after_a_call_takes_a_holder_and_gives_another_back.md`).
+To keep using a pointer saved from a cell of the resource, state in the callee's
+contract that the cell is unchanged, as `ensures h.c == old(h.c)` does for a field
+that holds it
+(`mdtests/a_pointer_stays_usable_after_a_call_that_keeps_the_block_in_its_cell.md`).
+
+A loop is held to more. When a pass may free a block it did not make itself, every
+block that the resources the loop took could own counts as freed, unless a
+resource held afterwards is known to own it. This holds after the loop and for a
+local that the next pass may read, and it covers blocks reached through a cell
+(`mdtests/a_pointer_is_not_usable_after_a_loop_replaces_its_block.md`,
+`mdtests/a_pointer_is_not_usable_in_the_pass_after_one_that_replaced_its_block.md`,
+`mdtests/a_pointer_is_not_usable_after_a_loop_replaces_the_block_in_its_cell.md`,
+`mdtests/a_pointer_is_not_usable_after_a_loop_empties_the_box_of_its_list.md`,
+`mdtests/a_pointer_to_a_list_is_not_usable_after_a_loop_frees_it.md`). An invariant
+such as `c == p`, or `h.c == old(h.c)` for a pointer kept in a field, says that a
+block is still held. Blocks the loop did not take, or made itself, stay as they
+were
+(`mdtests/a_pointer_stays_usable_beside_a_loop_that_replaces_another_block.md`,
+`mdtests/a_pointer_stays_usable_beside_a_loop_that_drops_the_blocks_it_makes.md`,
+`mdtests/a_pointer_to_a_list_stays_usable_while_a_list_may_hold_it.md`). Later nodes
+of a list are not covered. After a loop with several ways out, a block that any of
+them may have freed counts as freed
 (`mdtests/a_pointer_to_a_list_is_not_usable_after_a_loop_with_two_ways_out_frees_it.md`,
 `mdtests/a_loop_that_frees_a_list_may_have_two_ways_out.md`).
-
-A list given back need not hold the first node, so this accepts wrong programs,
-a known unsound gap. After `r = keep(p)`, where `keep` takes one list and gives
-back another, or after a loop that frees some nodes and links the others into
-`r`, a use of `p` is accepted although the first node may have been freed.
 
 This does not yet cover:
 
 - a cell read after a store into the same array, such as `a[i]` after `a[0] = r`;
 - an owned cell read after a loop that neither declares its resources nor states
   the cell's value. `invariant b->p == p` keeps the value, and the use is refused;
+- a cell whose value only a folded resource's own `fact` states, such as
+  `fact q->next == t` when `t` is freed. Unfold the resource while it is held, or
+  state `q->next` in the contract, and the use is refused;
 - a cell a call may write, when its contract does not state the cell's new
   value, such as `b->p` after a call that takes `*(b->p)`, its allocation and
   `owns b->p`. With `views b->p`, or `ensures b->p == old(b->p)`, the use is

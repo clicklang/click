@@ -1716,8 +1716,9 @@ impl LoopExitFacts {
 }
 
 /// The blocks the loop's folds could own where it was entered, if a pass freed
-/// something and nothing `exit` holds could own them: a loop that frees a list
-/// moves its fold past the first node.
+/// a block it did not make itself and nothing `exit` holds is known to own
+/// them: a loop that frees a list moves its fold past the first node, and one
+/// that renews a block holds another one after it.
 fn blocks_given_up_at_exit(
     head: &LoopHead,
     definitions: &[CompositeResourceDefinition],
@@ -1728,38 +1729,43 @@ fn blocks_given_up_at_exit(
     if !head.passes_free
         && exit
             .memory()
-            .shares_heap_deallocations_with(head.top.memory())
+            .frees_only_blocks_made_since(head.top.memory())
     {
-        return Vec::new();
-    }
-    // What the loop never touched is held at the same occurrence still, beside
-    // the folds the loop was given.
-    let entered = head.entry.resources();
-    let given_up = super::functions::blocks_of_given_up_folds(
-        entered.facts_added_since(exit.resources()),
-        definitions,
-        &head.entry,
-        assumptions,
-    );
-    if given_up.is_empty() {
         return Vec::new();
     }
     // The false guard is what says that the fold the loop leaves is empty.
     let at_exit = assumptions_with_path_context(assumptions, facts, obligations);
-    super::functions::blocks_left_unowned(
-        given_up,
-        super::functions::allocations_given_up(
-            entered.facts_added_since(exit.resources()),
-            definitions,
-            &head.entry,
-            assumptions,
-        ),
-        exit.resources().facts_added_since(entered),
-        entered,
+    // What the loop never touched is held at the same occurrence still, beside
+    // the folds the loop was given.
+    let entered = head.entry.resources();
+    let given = entered.facts_added_since(exit.resources());
+    let held = exit.resources().facts_added_since(entered);
+    blocks_not_held_since_entry(head, (given, held), definitions, exit, &at_exit)
+}
+
+/// The blocks the folds in `given` could own where the loop was entered that
+/// nothing in `held`, read at `state`, is known to own.
+fn blocks_not_held_since_entry(
+    head: &LoopHead,
+    (given, held): (Vec<&ResourceFact>, Vec<&ResourceFact>),
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Vec<(Address, AllocationSize)> {
+    let blocks = super::functions::blocks_of_folds(
+        given.iter().copied(),
         definitions,
-        exit,
-        &at_exit,
-    )
+        &head.entry,
+        assumptions,
+    );
+    if blocks.is_empty() {
+        return Vec::new();
+    }
+    // A body's own equation may say that a cell holds what it held at entry.
+    let known =
+        super::functions::with_fold_facts(assumptions.clone(), given, definitions, &head.entry);
+    let known = super::functions::with_fold_facts(known, held.iter().copied(), definitions, state);
+    super::functions::blocks_not_shown_held(blocks, held, definitions, state, &known)
 }
 
 /// Joins every way out of one loop into the single successor path the
@@ -4132,7 +4138,7 @@ fn execute_program_loop_exit_paths(
                 proof.states.iter().any(|state| {
                     !state
                         .memory()
-                        .shares_heap_deallocations_with(proof.head.body.memory())
+                        .frees_only_blocks_made_since(proof.head.body.memory())
                 })
             });
             head
@@ -5549,7 +5555,12 @@ pub(super) fn collect_loop_preservation_summary(
                             )
                             .err()
                             .or_else(|| {
-                                freed_local_read_next_pass(head, &next_state, &path_assumptions)
+                                freed_local_read_next_pass(
+                                    head,
+                                    &next_state,
+                                    composite_resource_definitions,
+                                    &path_assumptions,
+                                )
                             })
                         };
                         if let Some(message) = join_failure {
@@ -5824,9 +5835,12 @@ pub(super) struct LoopHead {
     /// The locals a pass may end with freed, by the block of the head's
     /// unknown value of each: every pass assigns them before reading them.
     overwritten: BTreeMap<BindingName, AddressBase>,
+    /// The pointer locals the body reads.
+    read: BTreeSet<BindingName>,
     /// What became of these marks once every pass was checked.
     settled_marks: overwritten_locals::SettledMarks,
-    /// Some pass that returns to the head frees an allocation, or may.
+    /// Some pass that returns to the head frees a block it did not make itself,
+    /// or may.
     passes_free: bool,
 }
 
@@ -6133,9 +6147,10 @@ pub(super) fn prepare_loop_top_state(
     )?;
     let include_mutable_summaries = statement_may_write_memory(entry_state, body);
     // The locals whose address a body that writes memory may write through,
-    // found once for the write set below and the head's havoc.
-    let escaped = if include_mutable_summaries {
-        address_escaped_locals(entry_state, body, assumptions)
+    // found once for the write set below and the head's havoc; and the pointer
+    // locals it reads by name. A body that writes no memory frees nothing.
+    let (escaped, read) = if include_mutable_summaries {
+        locals_escaped_and_read(entry_state, body, assumptions)
     } else {
         Default::default()
     };
@@ -6711,6 +6726,7 @@ pub(super) fn prepare_loop_top_state(
         effect_checks,
         forgotten: loop_havoc_ranges,
         overwritten,
+        read,
         settled_marks: Default::default(),
         passes_free: false,
     })
@@ -7917,7 +7933,7 @@ pub(super) fn unabstracted_loop_write(
     definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
 ) -> Option<String> {
-    if let Some(refusal) = freed_local_read_next_pass(head, state, assumptions) {
+    if let Some(refusal) = freed_local_read_next_pass(head, state, definitions, assumptions) {
         return Some(refusal);
     }
     let entry_locals = &head.entry.locals;
@@ -9856,14 +9872,19 @@ fn run_slots_clear_of_loop_summaries(
 /// Locals whose storage may be reached by a pointer held at loop entry, or
 /// by an address `body` can use: one an integer local holds, or one that
 /// `assumptions` equate with a pointer local.
-/// Interior pointers name their containing aggregate or array as well.
-pub(super) fn address_escaped_locals(
+/// Interior pointers name their containing aggregate or array as well. Also the
+/// pointer locals `body` names, found in the same walk.
+pub(super) fn locals_escaped_and_read(
     state: &ExecutionState,
     body: &ProgramStatement,
     assumptions: &PureFactContext,
-) -> BTreeSet<BindingName> {
-    let mut escaped = BTreeSet::new();
-    collect_address_taken_locals(body, &mut escaped);
+) -> (BTreeSet<BindingName>, BTreeSet<BindingName>) {
+    let (mut escaped, mut read) = Default::default();
+    collect_locals_escaped_and_read(body, &mut escaped, &mut read);
+    read.retain(|name| {
+        let value = state.locals.get(name);
+        value.is_some_and(|value| value.pointer().is_some())
+    });
 
     let record_address = |pointer: &Address, escaped: &mut BTreeSet<BindingName>| {
         if let Some(name) = state.locals.name_for_slot(pointer) {
@@ -9934,7 +9955,7 @@ pub(super) fn address_escaped_locals(
             record_address(&slot, &mut escaped);
         }
     }
-    escaped
+    (escaped, read)
 }
 
 /// Locals whose value `statement` may use as an address to write: the ones it
@@ -10129,12 +10150,20 @@ pub(super) fn visit_direct_expressions<'a>(
     }
 }
 
-pub(crate) fn collect_address_taken_locals(
+/// The locals whose address `statement` may take, and those it names. One walk.
+fn collect_locals_escaped_and_read(
     statement: &ProgramStatement,
-    names: &mut BTreeSet<BindingName>,
+    escaped: &mut BTreeSet<BindingName>,
+    read: &mut BTreeSet<BindingName>,
 ) {
-    for_each_statement_expression(statement, IndirectCallees::Skip, &mut |expression| {
-        collect_address_taken_in_expression(expression, names);
+    visit_direct_expressions(statement, IndirectCallees::Skip, &mut |expression| {
+        collect_address_taken_in_expression(expression, escaped);
+    });
+    visit_direct_expressions(statement, IndirectCallees::Include, &mut |expression| {
+        collect_variable_names(expression, read);
+    });
+    for_each_statement_child(statement, |child| {
+        collect_locals_escaped_and_read(child, escaped, read);
     });
 }
 

@@ -59,7 +59,7 @@ fn loop_head_havoc_ignores_private_scalar_slots() {
         let entry = entry.with_memory(memory);
         let mut variables = KernelVariableGenerator::fresh_for_execution(BTreeSet::new());
         let (after, work) = crate::instrumentation::measure_deterministic_work(|| {
-            let escaped = address_escaped_locals(&entry, &body, &PureFactContext::new());
+            let (escaped, _) = locals_escaped_and_read(&entry, &body, &PureFactContext::new());
             havoc_loop_modified_locals(
                 &entry,
                 &body,
@@ -101,7 +101,7 @@ fn finding_the_locals_a_loop_writes_through_does_not_scan_the_frame() {
             entry = entry.with_local(format!("other{index}"), int32(index));
         }
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-            address_escaped_locals(&entry, &body, &PureFactContext::new())
+            locals_escaped_and_read(&entry, &body, &PureFactContext::new()).0
         });
         work
     });
