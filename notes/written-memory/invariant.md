@@ -74,6 +74,7 @@ Other ways to come by memory that counts as written:
 |---|---|---|---|
 | Part of a range is given away | the rest did not move | `an_element_unwritten_after_a_call_wrote_the_range_is_not_returned` | `an_element_of_a_range_a_call_wrote_is_lent` |
 | Clauses beside a call | the call did not have them | `a_write_does_not_survive_a_call_that_takes_its_resource` | `a_written_local_lent_beside_a_folded_resource_stays_written` |
+| A lent value of unknown size, beside memory the call does not name | the record covers the whole value, not a stand-in width | | `a_lent_value_of_unknown_size_stays_written_beside_an_unnamed_footprint` |
 | Clauses around a loop | dropped for what the loop had, unless its exit shows the bytes written | `a_cell_a_loop_unwrites_beside_an_unwritten_one_is_not_read`, `a_cell_a_loop_unwrites_under_another_name_is_not_read`, `a_cell_an_inner_loop_unwrites_is_not_read_after_the_outer_one` | `a_cell_beside_the_ones_a_loop_unwrites_is_read`, `a_cell_a_loop_writes_again_is_read_after_it` |
 | Join of equal arms | only what every arm claims | `a_cell_unwritten_before_two_equal_arms_is_not_read_after_them` | `a_cell_written_after_two_equal_arms_is_read`, `a_pass_whose_inner_arms_end_alike_goes_on` |
 | Inside `with` | the resource stays held, but its body has the bytes, so the resource's views go | `a_with_body_that_unwrites_a_cell_does_not_read_it`, `a_memset_in_a_with_body_does_not_outlast_a_call_that_unwrites` | `a_with_body_that_writes_a_cell_again_closes` |

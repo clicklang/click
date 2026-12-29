@@ -36,7 +36,7 @@ that master refuses. In my two random sets master can read, of the correct progr
 | Calls that take and give back pieces (645) | 72 | 627 |
 
 One program goes the other way. In lane 20's 4,000 programs, kept as correct,
-281 are gained and 4 correct ones lost. In a newer set of its, 357 of 720 correct
+281 are gained and 4 correct ones lost. In a newer set of its, 362 of 720 correct
 programs verify, against 217 on master. Such sets aim at this rule, so expect less in ordinary code.
 
 A set by lane 20 shows the other side: it folds at random, so it often folds bytes nobody wrote.
@@ -66,6 +66,7 @@ resource (10) or fold and unfold in a loop (5), so they need more than that.
 | Splits one array between two equal pointers inside an `if`, then reads it through the other pointer | Not looked for. Master refuses the same code without the `if` |
 | A loop with several calls at moving positions, one of them borrowing two pieces | Not looked for |
 | Copies partly unwritten bytes into one local array in a loop that reads another at a variable index | None found, in six forms |
+| Before a loop, a call leaves part of an array unwritten. Each pass copies partly unwritten bytes over that part. A call after the loop writes it again | None in the proof alone. In the C: copy only the written bytes, or make one such copy before the loop too |
 
 **Partly filled buffers** are the everyday loss. The new body verifies with a push loop, growing the
 buffer, a call that fills more (given the array, a start and an end), and a hand-written C++ buffer.
@@ -98,7 +99,7 @@ No `ensures` was removed.
 Eight more mdtests change without it. Four are still refused, with a new message. Four have proof
 steps added or removed, and one of those changes its C: it used `memset` to leave padding
 unwritten, and a call now does that. The old program is kept as a new test. All 41 mdtests together
-are +61 / -57 lines, and there are 220 new ones.
+are +61 / -57 lines, and there are 222 new ones.
 
 No C under `examples/`, `design/` or `integrations/` changes. The largest kind of edit is a vector's spare room:
 
@@ -125,17 +126,18 @@ caller shows every source byte written.
 
 | | Lines |
 |---|---|
-| Verifier source, without its test files (50 files) | +5,899 / -602 |
-| Rust test files (13 files) | +1,085 / -28 |
+| Verifier source, without its test files (50 files) | +5,972 / -612 |
+| Rust test files (14 files) | +1,159 / -30 |
 | Documentation | +32 / -6 |
 
 | Work done, against master | |
 |---|---|
-| Checked-in proofs, all together | 0.8% more, over the 171 example and integration files that verify by themselves. Most: `owned-vector`, 19%, whose proof changed; then `arena`, 5% |
-| One step beside 128 unrelated resources | Mostly equal, up to 3% more. A call beside resources holding pointers 16% more; beside ones that say `uninitialized(...)`, less than half of master's |
+| Checked-in proofs, all together | 0.9% more, over the 171 example and integration files that verify by themselves. Most: `owned-vector`, 19%, whose proof changed; then `arena`, 5% |
+| One step beside 128 unrelated resources | Mostly equal, up to 3% more. A branch up to 7% more. A call beside resources holding pointers 14% more. A call that hands over a resource beside 128 `uninitialized(...)` clauses 12% more. A call beside folded resources that say `uninitialized(...)`, less than half of master's |
 | Folding a resource that holds a pointer | 105 units more, a third, whatever else is held |
-| Finishing a proof that folds one of many cells | 43% more of a small step |
-| A loop beside 128 folded resources that say `uninitialized(...)` | 11% more |
+| Finishing a proof that folds one of many cells | 42% more of a small step |
+| A loop beside 128 folded resources | 11% more when they say `uninitialized(...)`, else up to 4% |
+| A loop beside unrelated cells or buffers | 3 to 5% less |
 | Unfold and fold, for each unrelated `uninitialized(...)` clause | About 6 units more; 2 on master |
 | Unfold and fold beside a folded resource that says `uninitialized(...)` | A fixed 25,000 units, against 1,300. A small loop costs about 500,000 |
 
@@ -183,12 +185,23 @@ lists every field, so a new field can't be forgotten without the compiler saying
 
 That commit also repairs a loss lane 20 found: four correct C++ programs, with one loop inside
 another that borrows an object's field and writes another local variable, were refused. The smallest
-of them and its variants verify again. Lane 20 has not yet rerun the other three.
+of them and its variants verify again, and lane 20 confirmed all four.
 
-**Checked at 58aa2b1fea**, which includes master 11bbb1953e. The full suite passes, 11,470 tests, and
-Clippy is clean. The 158 nightly tests I picked as closest to the change pass, and the fact-stability
-audit finds no failure. Lanes 20 and 21 cleared the commit before it, 028ce2bd57, and have still to
-recheck what the last one can affect. The costs above were not measured again on this version.
+**Checked at a46e26b70e**, which includes master 175ea2e9f8. The costs above were measured on it too.
+
+- The full suite passes, 11,518 tests, and so do the 567 scaling tests outside it. Clippy is clean, and
+  the fact-stability audit finds no failure.
+- Of the 243 nightly tests I picked as closest to the change, 242 pass. The other,
+  `charon_vector_loan_proofs_expand_and_replay`, fails on that master too, with the same error.
+- Lanes 20 and 21 cleared 58aa2b1fea. They have still to recheck what changed since: the merges with
+  master and the two repairs below.
+
+**Two repairs since 58aa2b1fea**, both to faults of this branch only.
+
+- Folding one element of an array looked through every equal pointer held. Lane 3 found it. The work is
+  now flat, except when nothing shows the element written.
+- Two Rust proofs in `design/`, which drop an enum and a composed value of unknown size, were refused.
+  They verify again, with tests for the cause.
 
 | Who looked, at bb43eea77f unless noted | False programs | Accepted |
 |---|---|---|
@@ -201,17 +214,20 @@ recheck what the last one can affect. The costs above were not measured again on
 | Lane 1, on 13e667f89e, which had that hole | 15 | 0 |
 | Lane 20, on 502182d6bb with its row 432 fix | 5,261 and 740 older ones | 0 |
 | Lane 20, random, on 028ce2bd57 | 720 | 0 |
+| Lane 20, random, on 58aa2b1fea | 720 | 0 |
+| Lane 21, new C loops, on 58aa2b1fea | 847 | 0 |
 | Lane 20, on 028ce2bd57 with its row 432 fix | 2,810 | 0 |
 | Lane 21, generic C++ objects and loops, on 028ce2bd57 | part of 940 programs | 0 (13e667f89e: 112) |
 | Lane 21, older C and C++ sets, on 028ce2bd57 | part of about 1,140 programs | 0 through this rule. Constructor contracts still let some through; that is row 448, fixed separately |
 | Mine, on 502182d6bb | 8,155 | 0 |
-| Mine, the same sets on 58aa2b1fea and the two versions before it | 6,690 | 0 |
+| Mine, the same sets on a46e26b70e and the versions before it | 6,690 | 0 |
 | Mine, generic C++ objects and loops, on 58aa2b1fea | 982 | 0 (13e667f89e: at least 156) |
 | Mine, aimed at the lost mark, on 58aa2b1fea | 512 | 0 |
 
 **A gap I found late.** I had not run the `design/` proofs. Lane 3 did, and three failed. One was a
-mistake of mine: a Rust `for` loop over a generic `Vec` was refused. It is fixed. I have since run
-all 189 on both versions: no other differs, but 28 fail on both when run alone, so they show nothing.
+mistake of mine: a Rust `for` loop over a generic `Vec` was refused. It is fixed. I now
+run them on every version. Of 193, 165 verify. The other 28 fail on master too when run alone, so they
+show nothing.
 
 Random programs covered little of C++ or Rust. Generic objects inside one another, and arrays of them,
 are not tested, because Click refuses such programs. For Rust loops I have only small programs
@@ -219,10 +235,9 @@ written by hand.
 
 **Still open**
 
-- **Order of landing:** lane 14's lock rule (rows 380 and 381) and row 425 first, then this, then
-  lane 20's row 432. This version holds none of the three. Row 425 closes a read through a resource
-  held zero times, which this change closes only in part.
-- Lane 29's freed-pointer rows also land before this. After they are in, I merge and test again.
+- **Order of landing:** the lock rule (rows 380 and 381), row 425 and the freed-pointer fix are on
+  master and in this version. This can go next, then lane 20's row 432. Master after 175ea2e9f8 has a
+  known fault, row 481, whose fix is in checks, so I merge again only once that is in.
 - The new rule adds one pass over the memory a loop holds, each time a loop starts. The work counter
   does not see it. Loops on master already make two such passes.
 - Not run: the rest of the nightly suite, and `click expand` on every proof.
