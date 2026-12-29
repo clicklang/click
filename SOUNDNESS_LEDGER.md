@@ -4673,3 +4673,4 @@ generated in resource bodies. Speed not measured.
 - 09:46 (real, 12-29): **497 READY fe54c3b519** (27 local; text pr-far-distance): USER. 446: cause confirmed (bounds check under the pointer's own name only), repairs A/B measured (19).
 - 09:47 (real, 12-29): 446 attack figures CORRECTED (23): 28 of 705 lost, +123, 3,831 wrong all refused. 484 fact stability clean.
 - 09:50 (real, 12-29): 430+437 on d5415386a1/669b8d8543: wide run, design/, fact stability clean, nothing newly refused; 706 wrong then four large sets running.
+- 09:51 (real, 12-29): 443 candidate (26, ~50 lines on cb9f3ec0e8: publish body facts of folded field resources at entry/calls/loops): closes the form 421 opens; stays a separate commit; stale-fact attack, cost, visibility to show; then USER.
