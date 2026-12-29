@@ -4719,3 +4719,4 @@ generated in resource bodies. Speed not measured.
 - 12:10 (real, 12-29): **#7710 5b08925049 passes 20's attack**: 64 of 70 correct (42 before), 0 weaker than master, consumes-k regression closed; remaining: 6 lost = lent resource w/ undecided fact, pointer used after. Waits for 14's full run, then USER.
 - 12:11 (real, 12-29): 14: full run on 5b08925049 continues (gate; 9 of 35 sets). Row 506 added.
 - 12:13 (real, 12-29): **#7710 HELD again: loses correct programs (any views held + call freeing a hidden block, after unfold+fold: 506's internal error; master verifies)**. 465 does not cure 506. 14 + 20 make one joint proposal.
+- 12:16 (real, 12-29): 430+437: nested loss understood + repaired (reads inner resources); gap in 437 (contract keeps pointer, not the case; master too) being closed in the same change, losses measured. 669b8d8543 will be superseded.
