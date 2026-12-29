@@ -4635,3 +4635,4 @@ generated in resource bodies. Speed not measured.
 - 07:22 (real, 12-29): **319 READY = 4196f3c11c** (after 46/95; text pr-forget-at-take; same 3 losses as approved 12-26; 5-8% per round trip). 479 = 875360faac + 9438526dc3 (test edit), checks running. Lane 13 asked for 46/95's page + PR text -> USER.
 - 07:25 (real, 12-29): 421 loses 0 of 1,304 correct in the four large sets; two known causes. d5415386a1 = 36494e76de + 430 + 437 (lane 12 local), building. 446: +412, -18, 0 false, 10,222 files 0 lost (lane 19).
 - 07:26 (real, 12-29): 421 LOSSES vs master (for the user's page): (1) call takes allocation but only part of the block: 288 set programs, unverifiable extern contracts, way round `owns *x`; (2) allocation(q, n) without `fact 4 <= n`: 2; (3) block in pieces, n*4 without upper bound: 2.
+- 07:27 (real, 12-29): **Rust enum fix FINAL = a66f53a666** (27, local, all checks passed; approved): only needs the typed push message.
