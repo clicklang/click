@@ -4618,3 +4618,4 @@ generated in resource bodies. Speed not measured.
 - 06:22 (real, 12-29): CORRECTION lane 12: 421 loses 2 more real ones (ok_nobound_field_0/_k), and 704 other refused correct ones aren't yet compared with master; running.
 - 06:23 (real, 12-29): **481 FIX NOW = 5c6f76a5fc** (-3; e-graph lookup, no measurable cost; 4a9610473a superseded); full checks running. Option A of #7710 written, not compiled; milder on conditional inequalities: lane 14 must show 0 false.
 - 06:25 (real, 12-29): #8190 MERGED: all seven of today's in (37 of ours).
+- 06:25 (real, 12-29): option A strict (milder form unsafe: contrapositive). The 'or' gap of #7710 (known, on the page) stays; separate later.
