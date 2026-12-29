@@ -4636,3 +4636,4 @@ generated in resource bodies. Speed not measured.
 - 07:25 (real, 12-29): 421 loses 0 of 1,304 correct in the four large sets; two known causes. d5415386a1 = 36494e76de + 430 + 437 (lane 12 local), building. 446: +412, -18, 0 false, 10,222 files 0 lost (lane 19).
 - 07:26 (real, 12-29): 421 LOSSES vs master (for the user's page): (1) call takes allocation but only part of the block: 288 set programs, unverifiable extern contracts, way round `owns *x`; (2) allocation(q, n) without `fact 4 <= n`: 2; (3) block in pieces, n*4 without upper bound: 2.
 - 07:27 (real, 12-29): **Rust enum fix FINAL = a66f53a666** (27, local, all checks passed; approved): only needs the typed push message.
+- 07:31 (real, 12-29): 481: lane 29 done, no objection (le 555, fp 1,476 same). 473 gate GREEN 4c0948bac0 (local; user push yes -> 21 attacks). 489 = d19105bff4 (29 local, +76/-7 on 5c6f76a5fc, 0 lost so far), gate running; two rarer shapes stay the documented gap.
