@@ -14567,6 +14567,52 @@ void f(int32* z, int32* d, int32 len, int32 cap) {{
     );
 }
 
+/// A given resource whose size has a value only under what its fold knew is
+/// read by visiting each of its clauses once more.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: a debug verify per size"]
+fn a_call_given_a_resource_with_an_unbounded_size_is_linear_in_its_clauses() {
+    let work = |clauses: usize| {
+        let list = |part: &dyn Fn(usize) -> String| pointers(clauses, "", part);
+        let c = format!(
+            "void drop(long *d, int n{0});\n\
+             void f(int *z, long *d, int n{0}) {{ drop(d, n{1}); }}\n",
+            list(&|i| format!(", long *p{i}")),
+            list(&|i| format!(", p{i}")),
+        );
+        let click = format!(
+            r#"verifying "probe.c";
+resource buf(d: int64*, n: int32{}) {{
+    field v: int32;
+    owns allocation(d, n * 8);
+    owns d[0..n];
+    {}
+}}
+extern void drop(int64* d, int32 n{2}) {{ consumes gone: buf(d, n{3}); }}
+void f(int32* z, int64* d, int32 n{2}) {{
+    owns z[0];
+    consumes gone: buf(d, n{3});
+    ensures 0 == 0;
+}} by {{
+    step(drop, {{ gone: gone }});
+    step_until(function.exit);
+    close();
+}}"#,
+            list(&|i| format!(", p{i}: int64*")),
+            list(&|i| format!("owns p{i}[0..n];\n    ")),
+            list(&|i| format!(", int64* p{i}")),
+            list(&|i| format!(", p{i}")),
+        );
+        verified_work_of(&c, &click, |name| name == "step")
+    };
+    let [first, second, third] = [4, 8, 16].map(work);
+    assert!(
+        first > 0 && third - second <= 3 * (second - first) + 64,
+        "{first} {second} {third}"
+    );
+}
+
 /// Work to verify `program` over one owned int beside `size` resources of
 /// `kind` that it does not name.
 fn work_beside_unrelated_resources(program: &str, kind: &str, size: usize) -> usize {
