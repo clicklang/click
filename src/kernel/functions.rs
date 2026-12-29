@@ -346,6 +346,8 @@ struct FunctionResourceTransfer {
     consumed_cell_returns: ConsumedCellReturns,
     allocation_creator: Option<CreationEvents>,
     callee_resources: ResourceContext,
+    /// Heap inspection still required after checking the selected inputs.
+    input_allocations: AllocationCheck,
     /// Resources left in the caller after the entry requirements have been
     /// consumed; this is the caller frame for the remainder of the call.
     caller_resources_after_requirements: ResourceContext,
@@ -5121,6 +5123,7 @@ fn execute_verified_function_applications_with_suspension(
         let ContractReturnResources {
             produced_authorities,
             produced_composites,
+            output_allocations,
             output_resources,
             return_resources,
             escrow_boundary,
@@ -5401,14 +5404,19 @@ fn execute_verified_function_applications_with_suspension(
                 .memory_effects
                 .iter()
                 .any(MemoryRange::is_unnamed_footprint);
-        let token_free = |resources: &ResourceContext| {
-            !opens_sealed
-                && !resources.has_owned_allocation_tokens()
-                && !resources.has_folded_composites()
+        let allocation_check = if opens_sealed {
+            AllocationCheck::General
+        } else {
+            transfer.input_allocations.max(output_allocations)
         };
-        let allocation_delta =
-            if token_free(&transfer.callee_resources) && token_free(&output_resources) {
-                Ok(VerifiedAllocationDelta::unchanged(&post_state))
+        let allocation_delta = if allocation_check == AllocationCheck::Done {
+            Ok(VerifiedAllocationDelta::unchanged(&post_state))
+        } else {
+            // A later guarantee can settle an earlier guarded identity,
+            // even when the later fact is a universal. If a token might
+            // need matching, keep all the guarantees in declaration order.
+            let provisional = if allocation_check == AllocationCheck::OpenRanges {
+                None
             } else {
                 let provisional_post_contract_state = with_bound_contract_interface_argument_views(
                     &post_state,
@@ -5449,43 +5457,48 @@ fn execute_verified_function_applications_with_suspension(
                         .filter(|marked| {
                             !early_coordinates || !return_coordinate_ensure(marked.ensure)
                         }),
-                    EnsureLowering::Whole,
+                    EnsureLowering::ForAllocation,
                     &effective_assumptions,
                     budget,
                 )?;
                 drop(provisional_ensure_timing);
 
-                let _allocation_delta_timing = crate::instrumentation::OperationTiming::new(
-                    name,
-                    "verified function rule application",
-                    "verified call heap allocation delta",
-                );
-                let allocation_assumptions = assumptions_with_path_context(
+                Some(provisional_facts)
+            };
+            let _allocation_delta_timing = crate::instrumentation::OperationTiming::new(
+                name,
+                "verified function rule application",
+                "verified call heap allocation delta",
+            );
+            let allocation_assumptions = match provisional {
+                Some(provisional_facts) => assumptions_with_path_context(
                     &effective_assumptions,
                     &provisional_facts,
                     &obligations,
-                );
-                // The caller still owns what it only lent for the call.
-                let kept_resources = if opens_sealed {
-                    caller_resources_after_requirements
-                        .clone()
-                        .unchecked_with_facts(escrowed_owners(&transfer).iter().cloned())
-                } else {
-                    caller_resources_after_requirements.clone()
-                };
-                apply_verified_heap_allocation_delta(
-                    &entry_state,
-                    &transfer.callee_resources,
-                    &transfer.consumed_inputs,
-                    &kept_resources,
-                    opens_sealed,
-                    &output_resources,
-                    interface,
-                    &allocation_assumptions,
-                    caller_state,
-                    &post_state,
-                )
+                ),
+                None => return_assumptions.clone(),
             };
+            // The caller still owns what it only lent for the call.
+            let kept_resources = if opens_sealed {
+                caller_resources_after_requirements
+                    .clone()
+                    .unchecked_with_facts(escrowed_owners(&transfer).iter().cloned())
+            } else {
+                caller_resources_after_requirements.clone()
+            };
+            apply_verified_heap_allocation_delta(
+                &entry_state,
+                &transfer.callee_resources,
+                &transfer.consumed_inputs,
+                &kept_resources,
+                opens_sealed,
+                &output_resources,
+                interface,
+                &allocation_assumptions,
+                caller_state,
+                &post_state,
+            )
+        };
         let VerifiedAllocationDelta {
             mut memory,
             effects: allocation_effects,
@@ -11928,6 +11941,9 @@ enum EnsureLowering {
     /// The ensure and its registered predicate identity, both at the given
     /// state.
     Whole,
+    /// A whole guarantee used before the caller can take the step.
+    /// A guarded identity can be required to keep an allocation alive.
+    ForAllocation,
     /// The ensure, and its registered predicate identity unless that quotes
     /// the population state: the call publishes that one once the caller's
     /// population ledger is finished.
@@ -11935,6 +11951,39 @@ enum EnsureLowering {
     /// Only the registered predicate identity, which quotes the population
     /// state: the given state carries the ledger the caller continues from.
     PopulationIdentityOnly,
+}
+
+/// The heap check can need a consequence before a proof can apply its
+/// implication. It keeps the full stated-goal rule. At exit a condition or
+/// predicate miss need not force the index of unrelated propositions.
+fn ensure_premise_available(
+    context: &PureFactContext,
+    premise: &Proposition,
+    lowering: EnsureLowering,
+) -> bool {
+    let stated = |goal: &Proposition| match lowering {
+        EnsureLowering::ForAllocation => context.states_required_goal(goal),
+        _ => context.states_exit_guard(goal),
+    };
+    if crate::kernel::reasoning::path_facts::solve_builtin_prop(premise) || stated(premise) {
+        return true;
+    }
+    // A written i32 comparison can arrive with its operands reversed.
+    if let Proposition::ConditionIs(field, truth) = premise
+        && let Some((MachineIntegerType::Int32, relation, [left, right])) =
+            field.producer_view().comparison()
+        && relation != CompareRelation::Equal
+    {
+        return stated(&Proposition::condition_is(
+            StoredConditionTerm::written_machine_comparison_with_raw_reads(
+                MachineIntegerType::Int32,
+                relation.mirrored(),
+                [right, left],
+            ),
+            *truth,
+        ));
+    }
+    false
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -12037,63 +12086,27 @@ fn add_verified_function_ensure_facts_selected_with_interface<'a>(
                 &ensure_path.facts,
                 &[],
             )));
-            let specialized_assumptions = assumptions_with_path_context(
+            // Keep the implication for an explicit application. Also supply
+            // the consequent when its leading premises are already at hand.
+            let Proposition::Implies(..) = &ensure_path.proposition else {
+                continue;
+            };
+            let context = assumptions_with_path_context(
                 &ensure_assumptions,
                 &ensure_path.facts,
                 &ensure_path.obligations,
             );
-            // The callee's ensure holds under its own leading premises. Where
-            // one of those premises is exactly available at this call, the
-            // consequent is available too, and publishing it saves every
-            // caller an implication application. This is the kernel's modus ponens, so it
-            // walks only the ensure's own implication chain and cites each
-            // discharged premise exactly: an indexed hit in the call context,
-            // or a premise already discharged above it in this chain. A
-            // premise neither route settles ends the walk, and the ensure
-            // stays available as the implication it was written as, for the
-            // proof to discharge with `apply(fact)`.
-            let mut specialized = ensure_path.proposition.clone();
-            let mut discharged_premises: Vec<Proposition> = Vec::new();
-            while let Proposition::Implies(premise, body) = specialized {
-                let reversed_order = if let Proposition::ConditionIs(field, truth) =
-                    premise.as_ref()
-                    && let Some((MachineIntegerType::Int32, relation, [left, right])) =
-                        field.producer_view().comparison()
-                    && relation != CompareRelation::Equal
-                {
-                    Some(Proposition::condition_is(
-                        StoredConditionTerm::written_machine_comparison_with_raw_reads(
-                            MachineIntegerType::Int32,
-                            relation.mirrored(),
-                            [right, left],
-                        ),
-                        *truth,
-                    ))
-                } else {
-                    None
-                };
-                // A closed premise, such as the constant condition left by
-                // a decided argument comparison, settles without the call
-                // context under either semantics.
-                let available = {
-                    crate::kernel::reasoning::path_facts::solve_builtin_prop(&premise)
-                        || specialized_assumptions.states_required_goal(&premise)
-                        || reversed_order.as_ref().is_some_and(|premise| {
-                            specialized_assumptions.states_required_goal(premise)
-                        })
-                } || discharged_premises
-                    .iter()
-                    .any(|discharged| discharged == premise.as_ref());
-                if !available {
-                    specialized = Proposition::Implies(premise, body);
-                    break;
-                }
-                discharged_premises.push((*premise).clone());
-                specialized = *body;
+            let mut consequence = &ensure_path.proposition;
+            let mut discharged = false;
+            while let Proposition::Implies(premise, body) = consequence
+                && ensure_premise_available(&context, premise, lowering)
+            {
+                consequence = body;
+                discharged = true;
             }
-            if !discharged_premises.is_empty() {
+            if discharged {
                 facts.push(ExecutionPureFact::certified(wrap_path_context(
-                    specialized,
+                    consequence.clone(),
                     &branch_facts,
                     &[],
                 )));
@@ -12106,7 +12119,7 @@ fn add_verified_function_ensure_facts_selected_with_interface<'a>(
         // (`FunctionContractInterface::contract_ensures_with_population_identity`).
         if let Some(unfolding) = registered_identity
             && match lowering {
-                EnsureLowering::Whole => true,
+                EnsureLowering::Whole | EnsureLowering::ForAllocation => true,
                 EnsureLowering::DeferPopulationIdentity => {
                     !crate::kernel::spec::predicate_dependencies::identity_quotes_population_state(
                         unfolding.predicate(),
@@ -12295,6 +12308,62 @@ fn one_of_each_folded_count(
         .filter(|held| held.owned_quantity() != Some(1))
         .map(|held| ResourceFact::own(held.resource().clone()))
         .collect()
+}
+
+/// The stronger of the two checked partitions determines which facts
+/// allocation processing needs before the exit point.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+enum AllocationCheck {
+    /// No allocation, and every body was checked at these exact arguments.
+    Done,
+    /// Check the ranges at their own memory points. No token to compare.
+    OpenRanges,
+    /// A token or a more general body can require the full call context.
+    General,
+}
+
+impl AllocationCheck {
+    /// Only the selected call inputs or outputs, never the caller frame.
+    fn for_resources(
+        resources: &ResourceContext,
+        interface: &FunctionContractInterface,
+        checked_ranges: impl Fn(&ResourceFact) -> bool,
+    ) -> Self {
+        if resources.has_owned_allocation_tokens() {
+            return Self::General;
+        }
+        if !resources.has_folded_composites() {
+            return Self::Done;
+        }
+        if !resources
+            .storage
+            .expansions_by_support_occurrence
+            .is_empty()
+        {
+            return Self::General;
+        }
+        let mut check = Self::Done;
+        for fact in resources.composite_facts() {
+            // Borrow bindings follow the children of an opened view. They
+            // cannot add a token. We neither open nor rebind the view here.
+            if checked_ranges(fact) {
+                continue;
+            }
+            let Resource::Composite { name, .. } = fact.resource() else {
+                return Self::General;
+            };
+            let Some(definition) = interface.composite_resource_definition(name) else {
+                return Self::General;
+            };
+            if (!fact.is_view() && !fact.owned_quantity_is_unit())
+                || !definition.has_unconditional_range_body()
+            {
+                return Self::General;
+            }
+            check = Self::OpenRanges;
+        }
+        check
+    }
 }
 
 fn apply_verified_heap_allocation_delta(
@@ -14459,6 +14528,7 @@ fn prepare_contract_resource_transfer_unexplained(
             canonical_borrowed_owners: Vec::new(),
             consumed_cell_returns: ConsumedCellReturns::default(),
             allocation_creator: checked_allocation_creator(caller_state, callee_state),
+            input_allocations: AllocationCheck::Done,
             callee_resources: with_private_parameter_owners(
                 ResourceContext::new_with_equalities(assumptions),
                 callee_state,
@@ -15679,6 +15749,13 @@ fn prepare_contract_resource_transfer_unexplained(
         canonical_borrowed_owners,
         consumed_cell_returns,
         allocation_creator: checked_allocation_creator(caller_state, callee_state),
+        input_allocations: if purpose.lends() {
+            AllocationCheck::for_resources(&callee_resources, interface, |fact| {
+                footprints.get(fact).is_some()
+            })
+        } else {
+            AllocationCheck::General
+        },
         callee_resources: with_private_parameter_owners(callee_resources, callee_state, interface),
         caller_resources_after_requirements: return_resources,
         memory_effects: Vec::new(),
@@ -17007,6 +17084,26 @@ fn evaluate_contract_return_resources(
     Ok(Ok(ContractReturnResources {
         produced_authorities,
         produced_composites,
+        output_allocations: if matches!(
+            composition,
+            ReturnResourceComposition::ApplyTransfers(_)
+                | ReturnResourceComposition::FramedTransfers { .. }
+        ) {
+            AllocationCheck::for_resources(ensured_resources, interface, |fact| {
+                let Resource::Composite { name, .. } = fact.resource() else {
+                    return false;
+                };
+                fact.owned_quantity_is_unit()
+                    && interface
+                        .composite_resource_definition(name)
+                        .is_some_and(CompositeResourceDefinition::has_argument_direct_body)
+                    && ensured_resources
+                        .unique_owned_occurrence_for_fact(fact)
+                        .is_some_and(|(source, _)| return_bodies.has_open_body(source))
+            })
+        } else {
+            AllocationCheck::General
+        },
         output_resources: evaluated.resources,
         return_resources,
         escrow_boundary,
@@ -17025,6 +17122,8 @@ pub(crate) struct ContractReturnResources {
     produced_composites: BTreeMap<usize, ResourceFact>,
     /// The explicit output delta, without the caller's unrelated frame.
     returned_entry_partition: Option<mixed_return_resources::ReturnedEntryPartition>,
+    /// Only the callee's checked output delta can establish this, never the caller frame.
+    output_allocations: AllocationCheck,
     pub(crate) output_resources: ResourceContext,
     pub(crate) return_resources: ResourceContext,
     pub(in crate::kernel) escrow_boundary: EscrowRecoveryBoundary,
@@ -25686,6 +25785,7 @@ fn function_outcome_from_body_with_resource_transfer(
     let ContractReturnResources {
         produced_authorities: _,
         produced_composites: _,
+        output_allocations: _,
         output_resources,
         return_resources,
         escrow_boundary,
