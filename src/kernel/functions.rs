@@ -10250,8 +10250,9 @@ pub(in crate::kernel) fn argument_direct_composite_ranges(
     expand_composites_for_frame(
         &ResourceContext::new_with_equalities(&assumptions).unchecked_with_fact(fact.clone()),
         definitions,
-        // The body reads no state, so it is opened at none.
-        None,
+        // The body reads no state. Pointer arithmetic still asks the memory
+        // about its block, and an empty one knows none.
+        &ProgramPoint::starting_at(&SymbolicMemory::new()),
         &assumptions,
     )
     .map(|expanded| owned_memory_ranges_of(&expanded))
@@ -10261,12 +10262,11 @@ pub(in crate::kernel) fn argument_direct_composite_ranges(
 /// Expose ordinary bodies with their existing access, leaving counted heads opaque,
 /// including heads nested inside an ordinary wrapper. This expansion is for
 /// custody and framing, not for a checked opening of a population body.
-/// `at` is the point the bodies are opened at, or none for bodies that read
-/// no state.
+/// `at` is the point the bodies are opened at.
 fn expand_composites_for_frame(
     context: &ResourceContext,
     definitions: &[CompositeResourceDefinition],
-    at: Option<&ProgramPoint>,
+    at: &ProgramPoint,
     assumptions: &PureFactContext,
 ) -> Option<ResourceContext> {
     enum Visit {
@@ -10485,7 +10485,7 @@ fn open_unmatched_instance_body(
         expand_composites_for_frame(
             &body_resources,
             definitions,
-            Some(&evaluation.program_point()),
+            &evaluation.program_point(),
             &evaluation_assumptions,
         )?
     } else {
@@ -13575,7 +13575,7 @@ pub(super) fn checked_one_level_frontier(
         &singleton,
         head,
         definitions,
-        Some(&caller_state.program_point()),
+        &caller_state.program_point(),
         assumptions,
     )?;
     Some((children, written))
@@ -15119,7 +15119,7 @@ fn prepare_contract_resource_transfer_unexplained(
                             &singleton,
                             owned,
                             interface.composite_resource_definitions(),
-                            Some(&caller_state.program_point()),
+                            &caller_state.program_point(),
                             assumptions,
                         )
                         .map(|(_, children, written)| (children, written))
@@ -19502,14 +19502,8 @@ pub(super) fn expand_composite_resource_fact(
     at: &ProgramPoint,
     assumptions: &PureFactContext,
 ) -> Option<ResourceContext> {
-    expand_composite_resource_fact_with_children(
-        context,
-        composite,
-        definitions,
-        Some(at),
-        assumptions,
-    )
-    .map(|(expanded, _, _)| expanded)
+    expand_composite_resource_fact_with_children(context, composite, definitions, at, assumptions)
+        .map(|(expanded, _, _)| expanded)
 }
 
 /// The kernel's own one-level expansion of a viewed composite, packaged as
@@ -19531,13 +19525,8 @@ pub fn checked_composite_projection_evidence(
         .ok()?;
     #[cfg(test)]
     head.observe_composite_context();
-    let (_, children, _) = expand_composite_resource_fact_with_children(
-        &head,
-        viewed,
-        definitions,
-        Some(at),
-        assumptions,
-    )?;
+    let (_, children, _) =
+        expand_composite_resource_fact_with_children(&head, viewed, definitions, at, assumptions)?;
     CompositeProjectionEvidence::from_checked_expansion(viewed.clone(), children)
 }
 
@@ -19545,7 +19534,7 @@ pub(super) fn expand_composite_resource_fact_with_children(
     context: &ResourceContext,
     composite: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
-    at: Option<&ProgramPoint>,
+    at: &ProgramPoint,
     assumptions: &PureFactContext,
 ) -> Option<(ResourceContext, Vec<ResourceFact>, Vec<ResourceFact>)> {
     checked_expand_composite_resource_fact_with_children(
@@ -19562,16 +19551,14 @@ pub(super) fn expand_composite_resource_fact_with_children(
 /// resource also needs the identities that its protocol ingredients denote.
 #[derive(Clone, Copy)]
 pub(super) enum CompositeRead<'a> {
-    Point(Option<&'a ProgramPoint>),
+    Point(&'a ProgramPoint),
     State(&'a ExecutionState),
 }
 
 impl CompositeRead<'_> {
     fn evaluation(self) -> ExecutionState {
         match self {
-            Self::Point(point) => {
-                point.map_or_else(ExecutionState::stateless, ExecutionState::at_point)
-            }
+            Self::Point(point) => ExecutionState::at_point(point),
             Self::State(source) => ExecutionState::at_resource_state(source),
         }
     }
@@ -19662,7 +19649,7 @@ fn construct_composite_resource_body(
         assumptions,
         selected,
         return_admission,
-        CompositeBodySource::Held(CompositeRead::Point(Some(at))),
+        CompositeBodySource::Held(CompositeRead::Point(at)),
     )
     .ok()
 }
@@ -20143,7 +20130,7 @@ pub(super) fn expand_all_composite_resource_facts_with_composites(
     checked_expand_all_composite_resource_facts_with_composites(
         context,
         definitions,
-        CompositeRead::Point(Some(at)),
+        CompositeRead::Point(at),
         assumptions,
         None,
     )
@@ -20668,7 +20655,7 @@ fn consume_returned_resource_unit(
             &singleton,
             required,
             interface.composite_resource_definitions(),
-            Some(&state.program_point()),
+            &state.program_point(),
             &assumptions.clone().owe_clause_places(),
         )?;
         if !unit && written_children.iter().any(ResourceFact::is_own) {
@@ -20795,7 +20782,7 @@ fn resource_context_satisfies_definitional_fact(
     let Some((required, assembled)) = expand_composite_resource_context(
         &required_context,
         definitions,
-        CompositeRead::Point(Some(at)),
+        CompositeRead::Point(at),
         &assumptions.clone().owe_clause_places(),
     )
     .ok() else {
@@ -22811,7 +22798,7 @@ fn resource_clause_supply_with_fact(
             &expansion_context,
             &composite,
             definitions,
-            Some(&at),
+            &at,
             assumptions,
         ) else {
             continue;
