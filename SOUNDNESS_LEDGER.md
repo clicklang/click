@@ -4878,3 +4878,4 @@ generated in resource bodies. Speed not measured.
 
 - 20:37 (real, 12-29): 23: #8210 kernel/C++/generics: only row 530 (old); ~4,000 random generic resources right; stored programs running.
 - 20:35 (real, 12-29): **20: 475+476 = 5fb3a5eec0** (66031a8638 inside): gate, Clippy, design 193/193 same, raise-lower same 34, fact stability 0; merging 58c23e2643 + retest, then USER.
+- 20:39 (real, 12-29): 13: 524+525 as ONE change (~330 lines, 9 files): 637 small programs: 0 of 201 false accepted, 0 lost against master, +24; fold/call/unfold bodies (10) repair building; 2 leftover-view losses listed. -> USER.
