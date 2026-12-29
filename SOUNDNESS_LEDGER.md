@@ -4782,3 +4782,4 @@ generated in resource bodies. Speed not measured.
 - 15:59 (real, 12-29): row 512 (counted units hiding a free right skip the check), to be fixed in #7710 on top of 42a22a37ea; next hash after the first reports.
 - 15:59 (real, 12-29): 19: 446 new candidate 15b5ba1e02 (six commits on dd390aea30, replaces 92a9172ee2 = must not land), 3 known losses on the old sets; round, 17's and 23's attacks to follow; my split question (index checks alone) still open.
 - 16:01 (real, 12-29): **#8205 (484) MERGED.** #8200 at the front of the queue.
+- 16:11 (real, 12-29): **42a22a37ea REJECTED (must not land)**: 23 found two false kinds that master refuses: (A) a borrow between, then a consuming free; (B) the free inside a loop (break, do-while, n blocks, copies). 14 asked for the shape first: new rule only adds refusals to master's, listed lifts with arguments; one repair commit for A, B, 512 + 20's, 21's.
