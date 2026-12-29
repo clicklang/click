@@ -4792,3 +4792,4 @@ generated in resource bodies. Speed not measured.
 - 16:22 (real, 12-29): 19: index checks part of 446/459 CAN stand alone (+540/-39, 181 scaling tests, + 17's ~270 incl. tests): clean commit on 9e5555f7cd first, then USER. Rejoining: rejoin only what the call gave back exactly; 15b5ba1e02 superseded (must not land).
 - 16:28 (real, 12-29): 23 on 42a22a37ea: one cause (tie between x and b's hidden block dropped by any owning call, lock or loop) gives the false acceptances and 8 of 948 lost. 14 asked: keep the tie (frame rule), plan and size first. Row 513 new.
 - 16:35 (real, 12-29): 20's round on 42a22a37ea done: only 512 and 514 left (both on master), ~130 programs otherwise held; 20 starts 475+476 option A.
+- 16:37 (real, 12-29): 3 on 42a22a37ea: audits, design, gate, Clippy clean; 5 of 2,026 verdicts change, all right (3 false now refused incl. row 403, 2 correct gained); +0.03% work. 3 now checks master 9e5555f7cd's nightly neighbours.
