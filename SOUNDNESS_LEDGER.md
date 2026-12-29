@@ -4713,3 +4713,4 @@ generated in resource bodies. Speed not measured.
 - 12:06 (real, 12-29): 26 confirms 421's loop loss (master 5976a08b98 verifies); 495: 0 changes on 26's 7,238 programs (they don't contain the shape). 669b8d8543 next.
 - 12:07 (real, 12-29): 669b8d8543 does NOT bring 421's replace loops back (21: 10 correct refused, 6 of them verified on master; 12 wrong refused). 26 builds the repair on top of 430.
 - 12:07 (real, 12-29): **490 READY 52a4ea0932** (fact stability 0 of 1,024,982 failing); text ready; after 421 + typed push in 7.
+- 12:08 (real, 12-29): 421 replace loops, way round without ensures: 10/10 correct verify, but 12/12 wrong accepted (master 11; the 1 = nested, NEWLY WEAKER? asked 26). In page + PR text; user told.
