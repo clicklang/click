@@ -590,8 +590,8 @@ local libc++ copy, which is not included.
 | 484 | 23 | a bare `0` for an int64 resource parameter is refused, in a contract as an internal error; `(0 : int64)` works | not looked | no, diagnostic/conversion | lane 23 reduces: USER |
 | 485 | 23 | `fill(&s->data[0], 5)` in a loop with `owns *s` refused ("pointer arithmetic left the pointed-to object"); `s->data` works | not looked | no, correct program refused | lane 23 sizes: USER |
 | 486 | 7 | 10 programs that compare an old pointer with a variable that got a new block inside a branch are accepted (on 421's build) | left-over of 423? | lane 7 checks on current master, and for wrong values | NOT A HOLE: mislabelled (the variable never receives the block); the 10 real variants are refused on master |
-| 487 | 27 | Rust: `internal error: Click could not express the requirement` for a Vec of an enum with a struct variant holding an Option, with the full correct requirement | not looked | no, diagnostic | lane 27 reduces: USER |
-| 488 | 27 | Rust (since #8185 allows the import): `internal error: could not lower requirement w == t::H::No()`, "0 paths, not one"; like lane 3's `requires o == O::B` | not looked | no, diagnostic | lane 27 reduces: USER |
+| 487 | 27 | Rust: `internal error: Click could not express the requirement` for a Vec of an enum with a struct variant holding an Option, with the full correct requirement | not looked | no, diagnostic | FIXED by the approved Rust enum fix (56e6b0d39b + 2 tests; supersedes a130b5865e); waits for push |
+| 488 | 27 | Rust (since #8185 allows the import): `internal error: could not lower requirement w == t::H::No()`, "0 paths, not one"; like lane 3's `requires o == O::B` | not looked | no, diagnostic | FIXED by the approved Rust enum fix (56e6b0d39b + 2 tests; supersedes a130b5865e); waits for push |
 
 ## Large findings
 

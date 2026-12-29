@@ -2,6 +2,8 @@
 
 In a crate unit, a contract about a crate enum whose payload is another crate enum failed with "internal error: elaboration could not type this constructor". The parser read the payload's path as the enum's program type, which a binder needs, but a datatype field holds its logical value, as the imported schema has it. #8173 fixed the same mistake for type arguments; this fixes it for fields. Records are unchanged.
 
+This also fixes comparing such an enum with a fieldless variant, and dropping a vector of enums whose fields hold a crate enum with its own destructor.
+
 The new fixture `crate-enum-payloads` covers Option, Result, nested, Vec and generic-enum payloads, plus a generic function used at a crate enum. A gate test refuses ten false variants. A nightly test covers search-free replay, `click expand` and the raise-lower audit. `rust.md` now also gives the qualified type-argument form, and says that `==` on an `Option<Box<u32>>` compares the variant and the box's address; for the contents, write `*b` in the `Some(b)` arm.
 
 Design check
