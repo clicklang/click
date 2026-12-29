@@ -282,7 +282,8 @@ The same holds after `pthread_join` for what the worker's contract borrows
 (`mdtests/a_pointer_from_a_box_a_joined_worker_owned_may_be_freed.md`).
 To keep using a pointer saved from a cell of the resource, state in the callee's
 contract that the cell is unchanged, as `ensures h.c == old(h.c)` does for a field
-that holds it
+that holds it, or `ensures g.c == old(h.c)` when it consumes the resource as `h` and
+produces it as `g`
 (`mdtests/a_pointer_stays_usable_after_a_call_that_keeps_the_block_in_its_cell.md`).
 The field may be stated by a resource inside it
 (`mdtests/a_pointer_stays_usable_after_a_call_that_keeps_a_block_in_a_nested_resource.md`).
