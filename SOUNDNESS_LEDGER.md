@@ -569,6 +569,8 @@ local libc++ copy, which is not included.
 | 463 | 17 | REGRESSION from #8171: a loop with a `break` whose body can move a new block's pointer into a local whose address is taken: "loop exits reach different states" | loop_exit_residual_difference records returned pointers before the exit's locals are restored | refuses correct programs (12 variants) | fix 67973d87aa (moves one statement; local, lane 17): USER |
 | 464 | 17 | a pointer's bytes copied by memcpy, one byte then changed by `memset` (or B[0] = 0), copied back and compared with a stale pointer: accepted | #8174's look-back | yes, old; no wrong value | open, low; lane 17 sizes |
 | 465 | 17 | memset(B + 8 + k, 0, 1) on a local array while a parameter is viewed: "internal error: Click could not express the requirement for implicit proof search" | not looked | diagnostic, old | open |
+| 466 | 7 | C++: `owns *this; requires &o == this; ensures this->value == v` doesn't verify for a generic class; it does for an ordinary one | not looked | refuses, old | open |
+| 467 | 7 | `click expand` fails on 32 correct generic C++ programs (22 before 460 too): writes `&(&o)->a`, which doesn't parse; `rewrite(p, (this as (int32 *)))` isn't an exact fact | raising | tooling, old | open; lane 7 sizes cause 1 |
 
 ## Large findings
 
@@ -4520,3 +4522,4 @@ generated in resource bodies. Speed not measured.
 - 02:17 (real, 12-29): OPENED item 20 (53e7d4c546; branch which-block-given-back; nightly raise-lower count +6, gaps master has already) and 435 (80b00eb442; branch lent-freed-pointer; standing approval). 452 = #8177 queued.
 - 02:20 (real, 12-29): MERGED #8177 (452; 26 of ours). #8179, #8180 testing. 437 may share 421's unreadable-body gap: lane 12 tests.
 - 02:22 (real, 12-29): ATTACK on f77ae569a6 (#8165, #8171, #8174) by lane 17: 0 of 5,325 false newly accepted, +94 of 4,457 correct, 1 loss = 463. 425 merge now starts (waits for #8179).
+- 02:28 (real, 12-29): **460 READY = bb4ffc509d** (lane 7, local, on f77 + 452; +76/-100, 2 mdtests): 277 crashes -> 0, 0 lost, 0 false; gate, Clippy ok: USER (merge + push). 461 ~60-150 lines; 462 ~10 lines. #8179, #8180 queued.
