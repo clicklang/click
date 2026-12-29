@@ -4958,3 +4958,4 @@ generated in resource bodies. Speed not measured.
 - 23:45 (real, 12-29): **#8213 MERGED; master = ceef78829a** (49 of our PRs).
 
 - 23:52 (real, 12-29): 21: 540 found; 7d12b68dc7 refuses all 32 wrong padding programs of its second set, 1 correct lost (pointer to one of two locals, then `*t = u` in a loop); C++ no byte view found.
+- 23:53 (real, 12-29): 27: audits on aaca432d5a: stack cc4ebdf512 29 raise-lower rows (= master's 29 on 58c23e2643), 515 54988ba389 25 (cures 4), printers a88abd52b1 18 (cures 8 places); C still running; fact stability 0 failing; Clippy 0 on all four. Stack needs only the push + 23's attack → USER.
