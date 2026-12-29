@@ -278,6 +278,8 @@ arguments, may own another block when it comes back. The blocks it could own bef
 the call count as freed, unless what comes back is known to own them
 (`mdtests/a_pointer_is_not_usable_after_a_call_replaces_the_block_in_its_cell.md`,
 `mdtests/a_pointer_is_not_usable_after_a_call_takes_a_holder_and_gives_another_back.md`).
+The same holds after `pthread_join` for what the worker's contract borrows
+(`mdtests/a_pointer_from_a_box_a_joined_worker_owned_may_be_freed.md`).
 To keep using a pointer saved from a cell of the resource, state in the callee's
 contract that the cell is unchanged, as `ensures h.c == old(h.c)` does for a field
 that holds it
@@ -307,7 +309,8 @@ local that the next pass may read, and it covers blocks reached through a cell
 `mdtests/a_pointer_is_not_usable_in_the_pass_after_one_that_replaced_its_block.md`,
 `mdtests/a_pointer_is_not_usable_after_a_loop_replaces_the_block_in_its_cell.md`,
 `mdtests/a_pointer_is_not_usable_after_a_loop_empties_the_box_of_its_list.md`,
-`mdtests/a_pointer_to_a_list_is_not_usable_after_a_loop_frees_it.md`). An invariant
+`mdtests/a_pointer_to_a_list_is_not_usable_after_a_loop_frees_it.md`,
+`mdtests/a_loop_that_replaces_a_list_with_no_field_may_free_the_old_one.md`). An invariant
 such as `c == p`, or `h.c == old(h.c)` for a pointer kept in a field, says that a
 block is still held. A cell that the loop only views, as with `views a[0..1]`, needs
 none: no pass can change it
@@ -316,6 +319,7 @@ Blocks the loop did not take, or made itself, stay as they
 were
 (`mdtests/a_pointer_stays_usable_beside_a_loop_that_replaces_another_block.md`,
 `mdtests/a_pointer_stays_usable_beside_a_loop_that_drops_the_blocks_it_makes.md`,
+`mdtests/a_list_with_no_field_stays_usable_while_a_loop_replaces_another.md`,
 `mdtests/a_pointer_to_a_list_stays_usable_while_a_list_may_hold_it.md`). Later nodes
 of a list are not covered. After a loop with several ways out, a block that any of
 them may have freed counts as freed
