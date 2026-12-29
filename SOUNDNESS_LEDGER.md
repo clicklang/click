@@ -610,6 +610,7 @@ local libc++ copy, which is not included.
 | 504 | 23 | after a call that `produces 2 of t(c)`, giving up one is refused (missing `owns t(a)`); both together works | direct_nonmemory_support_entry accepts a group with exactly one entry; the derived view counts as a second | correct program refused; old | 12: ~40-line fix built locally, 15 of 20 correct recovered, 7 wrong refused; finishing: USER |
 | 505 | 29 | a call puts p's block directly behind a mutex (`owns access: mutex_use(...)`); a later correct `p == r` is refused as freed | mutex rights not counted as possible holder | the contract is the same for a function that just frees the block, so refusing is sound | CLOSED: intended; docs sentence with 500 |
 | 506 | Internal error ("could not express the requirement for implicit proof search") for `views x[...]` beside a resource with an undecided hidden pointer; on master too | lane 20 (attack on #7710) | open: 20 reduces, checks against 465's fix |
+| 507 | Bounds known only through a fact (`requires n == 8; consumes p[0..n]`, `two(p + 1, q + 3)` with q == p) refused; master too without an earlier call | lane 19 (446 losses, group 3) | open: old gap in symbolic bounds, after 446 |
 
 ## Large findings
 
@@ -4723,3 +4724,4 @@ generated in resource bodies. Speed not measured.
 - 12:17 (real, 12-29): **421: second case weaker than master** (nested replace loop, s from the pass before): master refused by accident, correct twin too. In page + PR text. 421 back in the question. 26's repair drafted on 669b8d8543.
 - 12:20 (real, 12-29): **501 E READY 7273213ed2** (27 local, on 5976a08b98; raise-lower 33->31; text to come) -> NEXT USER list. **502: option 1 cheap version PROVES FALSE; full version loses 28 containers -> recommend option 2 (docs sentence), NEXT USER list.** C: 27 measures fix 1.
 - 12:20 (real, 12-29): 501 E text saved (pr-generic-byte-offset).
+- 12:36 (real, 12-29): 446+B+corrected A vs master: +724/-11, +76/-5, +293/-9, 0 of 5,903 wrong; 4 of the losses = row 507 (split off); 17's prototype + group 4 next, then full round, USER.
