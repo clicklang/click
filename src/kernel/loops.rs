@@ -6566,13 +6566,21 @@ pub(super) fn prepare_loop_top_state(
     let held = top_state.resources().clone();
     // The head stands for every pass, so padding a pass may leave unwritten is
     // not known written here, whatever the function wrote before the loop.
-    if statement_may_leave_padding(body, environment) {
+    let handles_a_struct =
+        statement_may_leave_padding(body, &|name| may_handle_a_padded_struct(environment, name));
+    // Bytes that come back unwritten show where the pass ends, unless they are
+    // the padding of a struct it folded.
+    if handles_a_struct
+        || statement_may_leave_padding(body, &|name| may_return_unwritten_bytes(environment, name))
+    {
         top_state = super::functions::with_folded_padding_unwritten(
             top_state,
             held.facts().iter(),
             definitions,
             assumptions,
         );
+    }
+    if handles_a_struct {
         top_state = with_declared_padding_unwritten(
             top_state,
             &head_state,
@@ -6580,6 +6588,12 @@ pub(super) fn prepare_loop_top_state(
             assumptions,
             budget,
         )?;
+        if copies_a_padded_struct(body) {
+            let mut assigned = Vec::new();
+            let mut names = top_state.clone();
+            collect_assigned_local_padding(body, &mut names, assumptions, budget, &mut assigned)?;
+            top_state = top_state.opening_object_padding(assigned);
+        }
     }
     top_state = super::functions::with_folded_body_records(
         top_state,
@@ -9588,11 +9602,11 @@ fn statement_may_make_a_block(
 
 /// Whether running `statement` can leave the padding of a struct unwritten
 /// that was written before: it copies a whole struct, or calls a function that
-/// may be given one or hand one back. A call of a function that is not known
-/// may. Every statement is listed, so that a new one is placed here.
+/// `callee_may`. A call through a pointer may. Every statement is listed, so
+/// that a new one is placed here.
 fn statement_may_leave_padding(
     statement: &ProgramStatement,
-    environment: Option<&ExecutionEnvironment>,
+    callee_may: &impl Fn(&str) -> bool,
 ) -> bool {
     crate::instrumentation::record_deterministic_work(1);
     match statement {
@@ -9607,8 +9621,7 @@ fn statement_may_leave_padding(
             callee: None,
             dispatch: crate::kernel::CallDispatch::Direct,
             ..
-        } => !environment
-            .is_some_and(|environment| handles_no_padded_struct(environment, function_name)),
+        } => callee_may(function_name),
         ProgramStatement::CallConstruct { .. }
         | ProgramStatement::Call { .. }
         | ProgramStatement::CallResult { .. }
@@ -9619,7 +9632,7 @@ fn statement_may_leave_padding(
         | ProgramStatement::Loop { .. }
         | ProgramStatement::TryCatchInt32 { .. }
         | ProgramStatement::UnwindCleanup { .. } => any_statement_child(statement, |child| {
-            statement_may_leave_padding(child, environment)
+            statement_may_leave_padding(child, callee_may)
         }),
         // Each writes scalars, a new object or an ended one, or nothing.
         ProgramStatement::Skip
@@ -9648,34 +9661,171 @@ fn statement_may_leave_padding(
     }
 }
 
-/// Whether no clause of the contract of `name` names a struct with padding,
-/// itself or in the body of a resource. An abstract resource may hold one.
-fn handles_no_padded_struct(environment: &ExecutionEnvironment, name: &str) -> bool {
-    environment.declares_no_function_contract()
-        && environment
-            .get_verified_function_rule(name)
-            .map(|rule| &rule.function)
-            .or_else(|| {
-                environment
-                    .get_external_function_rule(name)
-                    .map(|rule| &rule.function)
-            })
-            .is_some_and(|function| {
-                let interface = function.contract_interface();
-                let clauses = interface.resource_requires().iter();
-                !clauses.chain(interface.resource_ensures()).any(|clause| {
-                    match clause.term().memory_segment() {
-                        Some(segment) => segment.padding().is_some(),
-                        None => clause
-                            .contained_definition_name()
-                            .and_then(|family| interface.composite_resource_definition(family))
-                            .is_none_or(|definition| {
-                                definition.may_leave_padding()
-                                    || definition.owns_an_abstract_resource()
-                            }),
-                    }
+/// The struct a statement assigns whole, and its padding.
+fn padded_struct_copy(statement: &ProgramStatement) -> Option<(&ProgramExpression, ObjectPadding)> {
+    let ProgramStatement::CopyAggregate { target, layout, .. } = statement else {
+        return None;
+    };
+    let gaps = super::functions::padding_gaps(layout);
+    Some((
+        target,
+        ObjectPadding::of_gaps(layout.size().bytes()?, gaps)?,
+    ))
+}
+
+fn copies_a_padded_struct(statement: &ProgramStatement) -> bool {
+    crate::instrumentation::record_deterministic_work(1);
+    padded_struct_copy(statement).is_some()
+        || any_statement_child(statement, copies_a_padded_struct)
+}
+
+/// Adds to `objects` the structs in locals and heap blocks that `statement`
+/// assigns whole.
+/// `names` is the loop head, with each pointer the pass has set so far. This
+/// only chooses what the head forgets: a pass that loses the padding of a
+/// struct not found here is refused where it ends.
+fn collect_assigned_local_padding(
+    statement: &ProgramStatement,
+    names: &mut ExecutionState,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+    objects: &mut Vec<(Address, Option<u32>, ObjectPadding)>,
+) -> ExecutionResult<()> {
+    crate::instrumentation::record_deterministic_work(1);
+    let mut pointer_at = |names: &ExecutionState, expression: &ProgramExpression| {
+        let paths = evaluate_program_expression_paths(names, expression, assumptions, budget)?;
+        // The pass proves that no path with undefined behavior is taken.
+        let mut values = paths.into_iter().filter_map(|path| match path.outcome {
+            ExpressionOutcome::Value(value) => Some(value),
+            _ => None,
+        });
+        Ok(match (values.next(), values.next()) {
+            (Some(ProgramValue::Pointer(pointer)), None) => Some(pointer),
+            _ => None,
+        })
+    };
+    match statement {
+        ProgramStatement::CopyAggregate { .. } => {
+            if let Some((target, padding)) = padded_struct_copy(statement)
+                && let Some(target) = pointer_at(names, target)?
+            {
+                let object = names
+                    .memory()
+                    .assigned_struct_in_own_block(target.address(), padding);
+                objects.extend(object);
+            }
+            Ok(())
+        }
+        ProgramStatement::Declare {
+            name,
+            program_type,
+            initializer: Some(value),
+            ..
+        } if program_type.pointee_type().is_some() => {
+            if let Some(pointer) = pointer_at(names, value)? {
+                *names = names
+                    .clone()
+                    .with_local(name.binding().clone(), ProgramValue::Pointer(pointer));
+            }
+            Ok(())
+        }
+        ProgramStatement::Assign {
+            name, expression, ..
+        } => {
+            // Integers have no address to assign through.
+            let may_point = names
+                .locals()
+                .get(name)
+                .is_none_or(|value| value.pointer().is_some());
+            if may_point && let Some(pointer) = pointer_at(names, expression)? {
+                *names = names
+                    .clone()
+                    .with_local(name.clone(), ProgramValue::Pointer(pointer));
+            }
+            Ok(())
+        }
+        _ => crate::kernel::api::try_for_each_statement_child(
+            statement,
+            crate::kernel::api::StatementOrder::Structural,
+            |child| collect_assigned_local_padding(child, names, assumptions, budget, objects),
+        ),
+    }
+}
+
+/// Whether `may` holds for the contract of `name`. An unknown one may.
+fn contract_may(
+    environment: Option<&ExecutionEnvironment>,
+    name: &str,
+    may: impl FnOnce(&FunctionContractInterface) -> bool,
+) -> bool {
+    environment
+        .filter(|environment| environment.declares_no_function_contract())
+        .and_then(|environment| {
+            environment
+                .get_verified_function_rule(name)
+                .map(|rule| &rule.function)
+                .or_else(|| {
+                    environment
+                        .get_external_function_rule(name)
+                        .map(|rule| &rule.function)
                 })
+        })
+        .is_none_or(|function| may(function.contract_interface()))
+}
+
+/// Whether `clause` names a resource whose body `may`. An abstract one may.
+fn resource_body_may(
+    interface: &FunctionContractInterface,
+    clause: &ResourceSpec,
+    may: impl FnOnce(&CompositeResourceDefinition) -> bool,
+) -> bool {
+    clause
+        .contained_definition_name()
+        .and_then(|family| interface.composite_resource_definition(family))
+        .is_none_or(|definition| definition.owns_an_abstract_resource() || may(definition))
+}
+
+/// Whether a clause of the contract of `name` names a struct with padding,
+/// itself or in the body of a resource.
+fn may_handle_a_padded_struct(environment: Option<&ExecutionEnvironment>, name: &str) -> bool {
+    contract_may(environment, name, |interface| {
+        let taken = interface.resource_requires().iter();
+        taken.chain(interface.resource_ensures()).any(|clause| {
+            clause.term().memory_segment().map_or_else(
+                || {
+                    resource_body_may(
+                        interface,
+                        clause,
+                        CompositeResourceDefinition::may_leave_padding,
+                    )
+                },
+                |segment| segment.padding().is_some(),
+            )
+        })
+    })
+}
+
+/// Whether `name` may hand back bytes unwritten that its caller wrote: it
+/// produces them so, or copies unwritten bytes over them as `memcpy` may. Any
+/// other borrow of `uninitialized` memory takes no initialization away.
+fn may_return_unwritten_bytes(environment: Option<&ExecutionEnvironment>, name: &str) -> bool {
+    contract_may(environment, name, |interface| {
+        interface.has_raw_outputs()
+            || interface.resource_ensures().iter().any(|clause| {
+                clause.term().memory_segment().map_or_else(
+                    || {
+                        resource_body_may(
+                            interface,
+                            clause,
+                            CompositeResourceDefinition::may_hold_unwritten,
+                        )
+                    },
+                    |segment| {
+                        segment.is_uninitialized() && clause.role() != ResourceTransferRole::Borrow
+                    },
+                )
             })
+    })
 }
 
 /// `state`, a loop head, with the padding unwritten that the loop's own memory
