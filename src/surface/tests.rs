@@ -2729,6 +2729,7 @@ mod expansion_tests;
 mod fold_body_tests;
 mod imported_contract_tests;
 mod loop_tests;
+mod member_padding_tests;
 mod project_tests;
 mod rust_literals;
 mod rust_slice_functions;
