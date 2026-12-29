@@ -5958,7 +5958,8 @@ fn is_older_than_new_blocks(pointer: &Address, memory: &SymbolicMemory) -> bool 
 /// reads it, when the read did not resolve to one of them. Looks at a fixed
 /// number of the last steps, past calls shown not to write the cell and in each
 /// arm of an `if`; a write of any other kind ends the search of its path. A
-/// call that copied the cell's bytes sends it on to where they were.
+/// call that copied the cell's bytes sends it on to where they were, and a write
+/// that may leave some of them in place does not end it.
 pub(in crate::kernel) fn recent_values_possibly_read(
     cell: &Address,
     point: &ProgramPoint,
@@ -5971,7 +5972,7 @@ pub(in crate::kernel) fn recent_values_possibly_read(
         point.path_link().clone(),
         point.seen_memory(),
         cell.clone(),
-        Vec::<Address>::new(),
+        Vec::<(Address, u32)>::new(),
     )];
     'paths: while let Some((end, memory, mut cell, mut overwritten)) = pending.pop() {
         let mut steps = end.steps_back_from(&memory, STEPS_CHECKED_FOR_A_NEW_BLOCK);
@@ -5986,7 +5987,10 @@ pub(in crate::kernel) fn recent_values_possibly_read(
                     value,
                     ..
                 } => {
-                    if !overwritten.contains(written)
+                    let width = value.byte_width();
+                    if !overwritten
+                        .iter()
+                        .any(|(later, bytes)| later == written && *bytes >= width)
                         && !crate::kernel::reasoning::pointers_proven_distinct_for_memory_resolution(
                             written,
                             &cell,
@@ -5995,10 +5999,10 @@ pub(in crate::kernel) fn recent_values_possibly_read(
                     {
                         found.push(value.value().clone().into_native());
                     }
-                    if *written == cell {
+                    if *written == cell && width >= bytes {
                         continue 'paths;
                     }
-                    overwritten.push(written.clone());
+                    overwritten.push((written.clone(), width));
                 }
                 MemoryDerivation::CallHavoc {
                     base,
@@ -6011,7 +6015,14 @@ pub(in crate::kernel) fn recent_values_possibly_read(
                         continue;
                     }
                     let Some(copied) = copied else {
-                        continue 'paths;
+                        if mutable_ranges
+                            .iter()
+                            .any(|range| assumptions.kept_range_holds_access(range, &cell, bytes))
+                        {
+                            continue 'paths;
+                        }
+                        // The rest of the cell is as it was.
+                        continue;
                     };
                     let (held, earlier) = copied.values_reaching(&cell, bytes, base.memory());
                     found.extend(held);
