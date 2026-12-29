@@ -604,10 +604,17 @@ fn population_transfer_frontier<'a>(
             if matches!(fact.resource(), Resource::Instance(_)) && fact.is_own() {
                 // The storage anchor of a block the body owns moves with it.
                 work.extend(
-                    instance_body_with_children(&fact, definitions, state, assumptions, None)
-                        .into_iter()
-                        .filter(|owned| owned.allocation_size().is_some())
-                        .map(Work::Fact),
+                    instance_body_with_children(
+                        &fact,
+                        definitions,
+                        state,
+                        assumptions,
+                        None,
+                        &mut None,
+                    )
+                    .into_iter()
+                    .filter(|owned| owned.allocation_size().is_some())
+                    .map(Work::Fact),
                 );
             }
             frontier.push(fact);
@@ -10441,7 +10448,10 @@ fn open_unmatched_instance_body(
 }
 
 /// The clauses of an instance's unmatched, witness-free body, evaluated at
-/// `state` with the field-free composites among them expanded.
+/// `state` with the field-free composites among them expanded. A clause may
+/// have a value only where the body's own facts hold, such as a size `n * 8`
+/// under `fact n < 1000`. A held instance's facts hold, so a body that does not
+/// evaluate is read once more under those that can be stated.
 fn open_plain_instance_body(
     instance: &ResourceInstance,
     definition: &CompositeResourceDefinition,
@@ -10450,19 +10460,44 @@ fn open_plain_instance_body(
     assumptions: &PureFactContext,
 ) -> Option<ResourceContext> {
     let evaluation = instance_body_evaluation(state, instance, definition).ok()?;
-    let evaluation_assumptions = assumptions
+    let assumptions = assumptions
         .clone()
         .allow_symbolic_contract_loads()
         .prefer_symbolic_external_loads()
         // This opens a held body's established footprint, as unfold does.
         .assume_entry_clause_spans()
         .assume_held_resource_domains();
+    evaluated_plain_body(&evaluation, definition, definitions, &assumptions).or_else(|| {
+        if definition.facts.is_empty() {
+            return None;
+        }
+        let stated = lowered_body_facts(
+            &evaluation,
+            &definition.contains,
+            definition.facts.iter().collect(),
+            &assumptions,
+        )
+        .collect::<Vec<_>>()
+        .into_iter()
+        .fold(assumptions.clone(), |assumptions, fact| {
+            assumptions.assume_proposition(fact)
+        });
+        evaluated_plain_body(&evaluation, definition, definitions, &stated)
+    })
+}
+
+fn evaluated_plain_body(
+    evaluation: &ExecutionState,
+    definition: &CompositeResourceDefinition,
+    definitions: &[CompositeResourceDefinition],
+    assumptions: &PureFactContext,
+) -> Option<ResourceContext> {
     let mut budget = ExecutionBudget::beside_live_state();
     let Ok(Ok(body_resources)) = evaluate_function_resource_context_with_normalization(
-        &evaluation,
+        evaluation,
         &definition.contains,
         &[],
-        &evaluation_assumptions,
+        assumptions,
         &mut budget,
         false,
     ) else {
@@ -10478,7 +10513,7 @@ fn open_plain_instance_body(
             &body_resources,
             definitions,
             Some(&evaluation.program_point()),
-            &evaluation_assumptions,
+            assumptions,
         )?
     } else {
         body_resources.clone()
@@ -10489,8 +10524,9 @@ fn open_plain_instance_body(
 /// `resources` with each owned instance of a definition that `opens` accepts
 /// replaced by what its body owns, read at `state`. An instance whose body is
 /// not decided stays folded. What the opened bodies state is added to `facts`
-/// when it is given. The work is the selected families' instances and their
-/// bodies.
+/// when it is given. Also returns the name of a definition whose body is
+/// decided but does not evaluate, so that what it owns is unknown. The work is
+/// the selected families' instances and their bodies.
 fn with_instances_opened(
     resources: &ResourceContext,
     definitions: &[CompositeResourceDefinition],
@@ -10498,17 +10534,18 @@ fn with_instances_opened(
     state: impl FnOnce() -> ExecutionState,
     assumptions: &PureFactContext,
     mut facts: Option<&mut Vec<Proposition>>,
-) -> ResourceContext {
+) -> (ResourceContext, Option<String>) {
     let instances = resources
         .owned_folded_of_families(|name| resource_definition(definitions, name).is_some_and(&opens))
         .filter(|fact| matches!(fact.resource(), Resource::Instance(_)))
         .cloned()
         .collect::<Vec<_>>();
     if instances.is_empty() {
-        return resources.clone();
+        return (resources.clone(), None);
     }
     let state = state();
     let mut opened = resources.clone();
+    let mut unread = None;
     for fact in instances {
         let body = instance_body_with_children(
             &fact,
@@ -10516,6 +10553,7 @@ fn with_instances_opened(
             &state,
             assumptions,
             facts.as_deref_mut(),
+            &mut unread,
         );
         if !body.is_empty()
             && let Some(rest) = opened.clone().without_exact_representation(&fact)
@@ -10523,7 +10561,7 @@ fn with_instances_opened(
             opened = rest.unchecked_with_facts(body);
         }
     }
-    opened
+    (opened, unread)
 }
 
 fn resource_definition<'a>(
@@ -10542,13 +10580,15 @@ fn resource_definition<'a>(
 /// What an owned instance owns through its body and the named children of
 /// that body, read at `state`. A body that is matched, has witnesses, is under
 /// a condition not known to hold, does not evaluate, or is inside a body of its
-/// own family adds nothing. `facts` receives what each body read states.
+/// own family adds nothing. `facts` receives what each body read states, and
+/// `unread` the name of a definition whose body does not evaluate.
 fn instance_body_with_children(
     fact: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
     assumptions: &PureFactContext,
     mut facts: Option<&mut Vec<Proposition>>,
+    unread: &mut Option<String>,
 ) -> Vec<ResourceFact> {
     let mut owned = Vec::new();
     let mut pending = vec![(fact.clone(), BTreeSet::new())];
@@ -10569,6 +10609,9 @@ fn instance_body_with_children(
             continue;
         }
         let body = open_plain_instance_body(instance, definition, definitions, state, assumptions);
+        if body.is_none() {
+            unread.get_or_insert_with(|| definition.name().to_owned());
+        }
         if let Some(facts) = facts.as_deref_mut()
             && !definition.facts.is_empty()
             && let Ok(evaluation) = instance_body_evaluation(state, instance, definition)
@@ -10596,6 +10639,10 @@ fn instance_body_with_children(
                 {
                     let child = ResourceFact::own(Resource::Instance(child));
                     pending.push((child, inside.clone()));
+                } else if resource_definition(definitions, &child.resource)
+                    .is_none_or(CompositeResourceDefinition::may_own_allocation)
+                {
+                    unread.get_or_insert_with(|| child.resource.clone());
                 }
             }
         }
@@ -12516,19 +12563,32 @@ fn apply_verified_heap_allocation_delta(
         };
     // A block an instance's body owns is consumed or returned with the
     // instance, just as one a field-free composite owns.
-    let expand_allocations =
+    let open_allocations =
         |resources: &ResourceContext, state: &ExecutionState, memory_of: &ExecutionState| {
-            let opened = with_instances_opened(
+            with_instances_opened(
                 resources,
                 interface.composite_resource_definitions(),
                 CompositeResourceDefinition::may_own_allocation,
                 || state.clone().with_memory_of(memory_of),
                 assumptions,
                 None,
-            );
+            )
+        };
+    let expand_allocations =
+        |resources: &ResourceContext, state: &ExecutionState, memory_of: &ExecutionState| {
+            let (opened, _) = open_allocations(resources, state, memory_of);
             expand_composites(&opened, state, memory_of)
         };
-    let input = expand_allocations(input_resources, mutex_state, entry_state).ok_or_else(|| {
+    // A consumed body that does not evaluate may own a block the call freed.
+    let (opened_input, unread) = open_allocations(input_resources, mutex_state, entry_state);
+    if let Some(name) = unread {
+        return Err(VerifiedAllocationDeltaError::Runtime(
+            RuntimeError::FunctionContract(format!(
+                "could not read which blocks the given `{name}` owns: its body does not evaluate (`unfold` it before the call to see why)"
+            )),
+        ));
+    }
+    let input = expand_composites(&opened_input, mutex_state, entry_state).ok_or_else(|| {
         VerifiedAllocationDeltaError::Runtime(RuntimeError::FunctionContract(
             "could not inspect input allocation effects at call".to_string(),
         ))
@@ -12669,7 +12729,7 @@ fn apply_verified_heap_allocation_delta(
     let lent_as_unfolded = || {
         lent_as_unfolded.get_or_init(|| {
             let mut facts = Vec::new();
-            let opened = with_instances_opened(
+            let (opened, _) = with_instances_opened(
                 input_resources,
                 interface.composite_resource_definitions(),
                 |_| true,
@@ -22332,7 +22392,8 @@ fn held_owner_memory(
     state: &ExecutionState,
     assumptions: &PureFactContext,
 ) -> Vec<ResourceFact> {
-    let mut owned = instance_body_with_children(owner, definitions, state, assumptions, None);
+    let mut owned =
+        instance_body_with_children(owner, definitions, state, assumptions, None, &mut None);
     if let Resource::Instance(instance) = owner.resource() {
         let owns =
             |fact: &ResourceFact| fact.is_own() && fact.has_proven_positive_quantity(assumptions);
