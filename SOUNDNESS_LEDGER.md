@@ -4681,3 +4681,4 @@ generated in resource bodies. Speed not measured.
 - 10:02 (real, 12-29): #7710 exception explained: master refuses drop(r)/owns pool(7) by accident (its correct twin too); #7710 accepts both. Page sections ready in scratchpad (7710-sections.md), to the user with the run's result. 443 narrow trial written (26, ~110 lines). swap/free visible case -> 500.
 - 10:05 (real, 12-29): 490 = 52a4ea0932 gate 11,496, Clippy ok; audits, design/, older sets left. 498 built on 490+430+437 (WIP): 44->0 of 64 wrong, 0 lost.
 - 10:14 (real, 12-29): 498 = a4ede11677 (7 local on the trial merge; +105/-99 kernel: over the standing limit -> USER after 430+437).
+- 10:16 (real, 12-29): text pr-contract-errors for 5d97fdd877; lane 20 needs the user's typed word to push it. #7710 spellings on 19be ok; ca27453ca5 being tested (20).
