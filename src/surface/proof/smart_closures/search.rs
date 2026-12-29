@@ -7804,11 +7804,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let Some(spelling) = proof.revealed_equation(kernel) else {
             return Ok(None);
         };
-        // The recorded definition can keep a `match` over a constructor that
-        // its written form lowers to the selected arm. Rewrite by the written
-        // form, so the goal searched from here is the one replay reaches.
-        let step = ProofStep::Rewrite(spelling.clone());
-        attempt::candidate_outcome(proof.driver().apply_step(step))
+        // The immediately preceding reveal supplies the checked equation.
+        attempt::candidate_outcome(proof.driver().apply_cited_rewrite(&CitedPremise {
+            kernel: kernel.clone(),
+            spelling: spelling.clone(),
+        }))
     }
 
     /// Tries the finite set of function applications already present in the
@@ -8065,18 +8065,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 };
                 // A reveal keeps this level's goal as written. Substitute its
                 // equation before the closer checks the selected arm.
-                if let Some(equation) = nested
-                    .body()
-                    .checked_facts()
-                    .last()
-                    .and_then(|fact| nested.body().revealed_equation(fact))
-                    && let Some(rewritten) = attempt::candidate_outcome(
-                        nested
-                            .driver()
-                            .apply_step(ProofStep::Rewrite(equation.clone())),
-                    )?
-                {
-                    nested = rewritten;
+                if let Some(rewritten) = Self::try_rewrite_revealed_equation(nested.body())? {
+                    nested = nested.driver().with_checked_body(rewritten);
                 }
                 if !nested.is_complete() {
                     // `close()` decides a level a constructor states; a
@@ -8173,11 +8163,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             }
             matches!(right, SyntaxTerm::AlgebraicConstructor { .. })
         };
-        let mut constructor_equations: Vec<SyntaxProposition> = introduced_surfaces
-            .iter()
-            .filter(|surface| is_constructor_equation(surface))
-            .cloned()
-            .collect();
+        let mut constructor_equations: Vec<(SyntaxProposition, Option<Proposition>)> =
+            introduced_surfaces
+                .iter()
+                .filter(|surface| is_constructor_equation(surface))
+                .map(|surface| (surface.clone(), None))
+                .collect();
         let mut fact_equations_gathered = false;
         let mut proof = search_input.clone();
         // Each step lowers the whole goal again, and the goal grows with each
@@ -8224,7 +8215,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         )
                 {
                     for equality in equalities.iter().take(CONSTRUCTOR_EVALUATION_FACTS) {
-                        if let Some((_, surface)) =
+                        if let Some((kernel, surface)) =
                             crate::surface::proof::ProofSearch::resolve_solve_premises(
                                 &(proof),
                                 std::slice::from_ref(equality),
@@ -8232,20 +8223,26 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                             )
                             .and_then(|mut spelled| spelled.pop())
                             && is_constructor_equation(&surface)
-                            && !constructor_equations.contains(&surface)
+                            && !constructor_equations.iter().any(|(s, _)| s == &surface)
                         {
-                            constructor_equations.push(surface);
+                            constructor_equations.push((surface, Some(kernel)));
                         }
                     }
                 }
             }
             if next.is_none() {
-                for equation in &constructor_equations {
-                    if let Some(rewritten) = attempt::candidate_outcome(
-                        proof
+                for (equation, kernel) in &constructor_equations {
+                    let result = match kernel {
+                        Some(kernel) => proof.driver().apply_cited_rewrite(&CitedPremise {
+                            kernel: kernel.clone(),
+                            spelling: equation.clone(),
+                        }),
+                        None => proof
                             .driver()
                             .apply_step(ProofStep::Rewrite(equation.clone())),
-                    )? && rewritten.goal() != proof.goal()
+                    };
+                    if let Some(rewritten) = attempt::candidate_outcome(result)?
+                        && rewritten.goal() != proof.goal()
                     {
                         next = Some(rewritten);
                         break;
