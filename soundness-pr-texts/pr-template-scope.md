@@ -7,3 +7,5 @@ The new test runs the exporter on these templates: each is now exported or refus
 Tests: the full gate (8 tests timed out beside other work and pass when rerun alone), Clippy, the importer tests and the 20 nightly template tests. The rest of the nightly suite was not run.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+https://claude.ai/code/session_011RV43HNHuPH2Uscyn7LTH8
