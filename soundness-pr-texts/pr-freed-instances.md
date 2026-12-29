@@ -12,7 +12,7 @@ Design check
 
 A call that takes a block through a resource with a `field` was treated as freeing nothing, so the caller could go on using the old pointer. The same call through a resource without a field was handled correctly.
 
-Two refusals of correct programs are fixed with it: freeing a node beside a list whose first node a loop published as readable (row 433), and a call that frees a node beside a list that may be empty (row 434).
+Two refusals of correct programs are fixed with it: freeing a node beside a list whose first node a loop published as readable, and a call that frees a node beside a list that may be empty.
 
 ## The change
 
@@ -28,7 +28,7 @@ Two refusals of correct programs are fixed with it: freeing a node beside a list
 
 ## What still isn't covered
 
-- Loops that replace a block (row 430), and loops that forget a memory cell holds a freed pointer.
+- Loops that replace a block, and loops that forget a memory cell holds a freed pointer.
 - Definitions with witnesses, or with a condition the facts don't decide, stay folded.
 - A cell whose link to the freed block is stated only by a `fact` inside a folded resource: `fact q->next == t`, with `t` freed. Master has this gap when the resource is given away before the free, or when the call takes the block through a resource with a field. This change refuses the second kind once the kept resource is unfolded or the contract states `q->next`. It also accepts one kind master refuses: a plain `free`, or a call taking the block through a resource without a field, beside the folded resource. Master refused the correct twins of those as well. I found only undefined behavior this way, no wrong value.
 - A contract that doesn't say whether the block came back, or that may replace a block inside a resource the caller keeps.
@@ -37,7 +37,29 @@ Two refusals of correct programs are fixed with it: freeing a node beside a list
 
 ## Correct programs this refuses
 
-These use a resource with a field. A call that both views a cell and consumes a block (`views o[0..1]; consumes h: blk(x);`) now owes a separation it can't find while the block is folded. Unfolding the resource and folding it again just before the call (`let { m: m } = unfold(h); let h = fold(blk(q), { m: m });`) often helps, and so does stating the separation in the contract for a block of fixed size. Of the random correct programs master `6534df660e` accepts, this refuses 66 of 803 with fixed-size blocks and 21 of 144 with variable-size ones; unfolding and folding, before the right calls, recovers 50 and 12 of them. The other 25 are refused on master too when the resource has no field: most use a cell whose block was replaced, after a call that frees one block and gives another back. A call's cost grows linearly with the kept resources that have a field, at about twice the rate before (about 457 work units each instead of 221). A caller that keeps a second resource with a field whose body only `views` memory is refused too. So is a block given partly under an equal pointer's name beside kept memory. Bounds count only when the freed resource's own body or the path states them, not another resource's body. An array whose spare slot is its last, with only `cap == len + 1` stated, also needs `len < cap`. An array given in two pieces that meet at `n` and end at `n * 2` is refused; write it as one piece, `q[0..n * 2]`. A 64-bit count times a plain 4, such as `cap * 4` or `cap * sizeof(int32)`, can't be read in any resource, and `fold` can't make one; write `cap * 4u64`. A block given in two or more pieces needs an upper bound on its size, such as `fact n < 1000`. A caller that keeps `blk(r, n)` while giving away `blk(p, n)`, where the body owns `q[0..1]` and `allocation(q, n)`, needs `fact 4 <= n`. A call given `allocation(x, sizeof(struct s))` and only some fields, beside another kept resource, needs `owns *x`. A caller that only has `views *q`, or a C++ reference, and reads it after a call frees `p` needs `requires separate(memory(*p), memory(*q))`; without a field master already asks for this. A kept resource with a view inside `if o != 0 { ... }` needs that condition stated.
+All of these use a resource with a field. Of the random correct programs master `6534df660e` accepts, this refuses 66 of 803 with fixed-size blocks and 21 of 144 with variable-size ones. The first two rows cover all 87; the rest were found by separate tests.
+
+| Cause | Way round |
+|---|---|
+| A call both views a cell and consumes a block: `views o[0]; consumes h: blk(x);` (76 of the 87) | Just before the call, `let { m: mm } = unfold(h); let h = fold(blk(q), { m: mm });`, or state the separation in the caller's contract. Works for 60 of the 76 |
+| A cell's block is replaced, then a call frees one block and gives another back, then the cell is used (11 of the 87) | None in general; unfolding and folding worked for 2 of the 11 |
+| The caller only has `views *q`, or a C++ reference, and reads it after a call frees `p` | `requires separate(memory(*p), memory(*q))`; `p != q` is not enough. `owns *q` is unaffected |
+| The caller keeps a resource that views something inside `if o != 0 { ... }` | State the condition, such as `requires &r != 0` |
+| The caller keeps a second resource with a field whose body only `views` memory | `requires separate(memory(p[0..4]), memory(q[0..1]))` for the freed block and the viewed memory |
+| A call takes `allocation(x, sizeof(struct s))` and only some fields, beside another kept resource. Only `extern` contracts that understate what they take | `owns *x` |
+| An array given in two pieces that meet at `n` and end at `n * 2` | One piece: `q[0..n * 2]` |
+| A block given in two or more pieces with nothing bounding its size | An upper bound, such as `fact n < 1000` |
+| Keeping `blk(r, n)` while giving away `blk(p, n)`, where the body owns `q[0..1]` and `allocation(q, n)` | `fact 4 <= n` |
+| An array whose spare slot is its last, with only `cap == len + 1` stated | Also state `len < cap` |
+| A 64-bit count times a plain 4: `cap * 4` or `cap * sizeof(int32)`. `fold` can't make such a resource on master either | `cap * 4u64` |
+| A block given partly under an equal pointer's name, beside kept memory | Give it under one name |
+| Bounds stated only in another resource's body | State them in the freed resource's body or on the path |
+
+In all, a way round works for 62 of the 87. The other 25 are refused on master too when the resource has no field.
+
+## Cost
+
+A call that takes a block through a resource with a field now opens that resource and checks each kept resource against the freed block. The call's cost grows linearly with the kept resources that have a field: about 457 work units each, up from 221. It stays below the same call without a field, except when nothing is kept (764 units against 726).
 
 ## Tested
 
