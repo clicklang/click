@@ -592,6 +592,7 @@ local libc++ copy, which is not included.
 | 486 | 7 | 10 programs that compare an old pointer with a variable that got a new block inside a branch are accepted (on 421's build) | left-over of 423? | lane 7 checks on current master, and for wrong values | NOT A HOLE: mislabelled (the variable never receives the block); the 10 real variants are refused on master |
 | 487 | 27 | Rust: `internal error: Click could not express the requirement` for a Vec of an enum with a struct variant holding an Option, with the full correct requirement | not looked | no, diagnostic | FIXED by the approved Rust enum fix (56e6b0d39b + 2 tests; supersedes a130b5865e); waits for push |
 | 488 | 27 | Rust (since #8185 allows the import): `internal error: could not lower requirement w == t::H::No()`, "0 paths, not one"; like lane 3's `requires o == O::B` | not looked | no, diagnostic | FIXED by the approved Rust enum fix (56e6b0d39b + 2 tests; supersedes a130b5865e); waits for push |
+| 489 | 29 | as 481, old: a freed block isn't seen as gone when `p == x` comes only from a C branch, when the inequality is on integer addresses, or between displaced pointers | the lookup doesn't connect them | undefined use; no wrong value | lane 29, on top of 5c6f76a5fc |
 
 ## Large findings
 
@@ -4619,3 +4620,4 @@ generated in resource bodies. Speed not measured.
 - 06:23 (real, 12-29): **481 FIX NOW = 5c6f76a5fc** (-3; e-graph lookup, no measurable cost; 4a9610473a superseded); full checks running. Option A of #7710 written, not compiled; milder on conditional inequalities: lane 14 must show 0 false.
 - 06:25 (real, 12-29): #8190 MERGED: all seven of today's in (37 of ours).
 - 06:25 (real, 12-29): option A strict (milder form unsafe: contrapositive). The 'or' gap of #7710 (known, on the page) stays; separate later.
+- 06:37 (real, 12-29): 481 5c6f76a5fc: lane 29 reviews OK, six refused, le 555 same, cost settled; le/fp rerun on the new hash.
