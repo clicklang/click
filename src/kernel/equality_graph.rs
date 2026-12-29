@@ -701,6 +701,20 @@ pub fn logical_pointer_read_cell(value: &Address) -> Option<crate::kernel::Kerne
         &load.defining_address,
     ))
 }
+
+/// `offset` as a sum's symbolic part and its constant part, `0` for an offset
+/// that adds none.
+fn constant_part(offset: &AddressOffset) -> (AddressOffset, i64) {
+    if let OffsetView::Add(left, right) = offset.view() {
+        for (part, constant) in [(left, right), (right, left)] {
+            if let Some(constant) = constant.as_const() {
+                return (part.clone(), constant);
+            }
+        }
+    }
+    (offset.clone(), 0)
+}
+
 /// How many places are asked for a freed block: a pointer's own, then each one
 /// that replacing terms by equal sums gives.
 const FREED_PLACES: usize = 4;
@@ -1761,7 +1775,55 @@ impl EqualityGraph {
         pointer: &Address,
         base: &Address,
     ) -> Option<Address> {
-        self.pointer_at_base_with_spelling(pointer, base, true)
+        self.at_constant_distance(pointer, base)
+            .or_else(|| self.pointer_at_base_with_spelling(pointer, base, true))
+    }
+
+    fn at_constant_distance(&self, pointer: &Address, base: &Address) -> Option<Address> {
+        let distance = self.constant_distance(pointer, base)?;
+        if distance == 0 {
+            return Some(base.clone());
+        }
+        Some(base.with_offset(AddressOffset::add(
+            base.offset.clone(),
+            AddressOffset::constant(distance),
+        )))
+    }
+
+    /// How many bytes `pointer` is after `base`, where the two name places in
+    /// one block by different symbolic offsets and the graph knows both from a
+    /// common one: `q + 12` is 16 after `p` when `q = p + 4`. Each symbolic part
+    /// is replaced at most once, by the one sum its class retains. A distance
+    /// with a symbolic part is not looked for, so no index loses its bounds.
+    fn constant_distance(&self, pointer: &Address, base: &Address) -> Option<i64> {
+        if pointer.base != base.base {
+            return None;
+        }
+        let (pointer_part, pointer_step) = constant_part(&pointer.offset);
+        let (base_part, base_step) = constant_part(&base.offset);
+        if pointer_part == base_part
+            || pointer_part.as_const().is_some()
+            || base_part.as_const().is_some()
+        {
+            return None;
+        }
+        let place = |part: AddressOffset, step: i64| {
+            let place = pointer.with_offset(part);
+            if let Some(spelling) = self.additive_address(&place)
+                && spelling.base == place.base
+                && let (part, more) = constant_part(&spelling.offset)
+                && more != 0
+            {
+                return Some((place.with_offset(part), step.checked_add(more)?));
+            }
+            Some((place, step))
+        };
+        let (pointer_place, pointer_step) = place(pointer_part, pointer_step)?;
+        let (base_place, base_step) = place(base_part, base_step)?;
+        if !self.are_equal(&pointer_place, &base_place) {
+            return None;
+        }
+        pointer_step.checked_sub(base_step)
     }
 
     /// Keep the wide producer's source index when borrowing from a wide range.
@@ -1771,6 +1833,9 @@ impl EqualityGraph {
         pointer: &Address,
         base: &Address,
     ) -> Option<Address> {
+        if let Some(aligned) = self.at_constant_distance(pointer, base) {
+            return Some(aligned);
+        }
         // A native step from a captured cursor has its own wide offset,
         // but aligning that offset alone can select a narrow spelling of
         // the cursor. Retain the cursor's native producer before adding
@@ -4734,6 +4799,53 @@ mod tests {
         assert!(graph.add_equality(&base, &address));
         let unrelated = Address::symbolic(Variable(999_103));
         assert!(graph.pointer_at_base(&base, &unrelated).is_none());
+    }
+
+    // `q = p + 4` places `q + 12` at `p + 16`. A step the graph does not know
+    // as a constant is not folded into it.
+    #[test]
+    fn a_constant_step_from_an_equal_place_is_restated_from_the_base() {
+        let external = |id| {
+            Address::new(
+                AddressBase::ExternalArgument,
+                crate::kernel::test_terms::scale_int32_root(index(id), 1),
+            )
+        };
+        let (base, other, unrelated) = (external(999_301), external(999_302), external(999_303));
+        let mut graph = EqualityGraph::default();
+        assert!(graph.add_offset_equality(&other.offset, &base.offset_by_bytes(4).offset));
+        assert_eq!(
+            graph.pointer_at_base(&other.offset_by_bytes(12), &base),
+            Some(base.offset_by_bytes(16))
+        );
+        assert_ne!(
+            graph.pointer_at_base(&unrelated.offset_by_bytes(12), &base),
+            Some(base.offset_by_bytes(16))
+        );
+        // The other way round, and between two places known from a third.
+        assert_eq!(
+            graph.pointer_at_base(&base.offset_by_bytes(12), &other),
+            Some(other.offset_by_bytes(8))
+        );
+        let third = external(999_305);
+        assert!(graph.add_offset_equality(&third.offset, &base.offset_by_bytes(12).offset));
+        assert_eq!(
+            graph.pointer_at_base(&third, &other.offset_by_bytes(4)),
+            Some(other.offset_by_bytes(8))
+        );
+        // Equal names, one of them already moved.
+        let same = external(999_306);
+        assert!(graph.add_offset_equality(&same.offset, &unrelated.offset));
+        assert_eq!(
+            graph.pointer_at_base(&same.offset_by_bytes(12), &unrelated.offset_by_bytes(8)),
+            Some(unrelated.offset_by_bytes(12))
+        );
+        assert_eq!(graph.constant_distance(&unrelated, &base), None);
+        let shifted = other.offset_by_elements(
+            crate::kernel::MachineOperandView::Shared(&index(999_304)),
+            1,
+        );
+        assert_eq!(graph.constant_distance(&shifted, &base), None);
     }
 
     #[test]
