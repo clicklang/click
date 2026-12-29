@@ -4886,3 +4886,4 @@ generated in resource bodies. Speed not measured.
 - 21:01 (real, 12-29): **13: 524+525 = b4cfee7e1e** local on 58c23e2643 (+379 src in 9 files): 0 of 201 false, 0 lost against 9258d7c97b, all #8207 losses back but 2 leftover-view ones; cost: padding of a after a loop that owns a and calls a function on z (leave a out). Full round running; 21 attacks.
 - 21:01 (real, 12-29): 21: 319 + loop repair = 53ae4a7ae1 (local, on 66031a8638): 6,285 of 7,471: 0 lost, 4 correct gained; rest + 840 loops + gate running. Then 524+525.
 - 21:02 (real, 12-29): 3 on a6b9ae4998: expansion, fact stability, raise-lower (29 against 37), 2,026 clean; 526: UB only, 46 wrong value claims refused on both builds. Nightly picks running.
+- 21:03 (real, 12-29): 13 pushed b4cfee7e1e (branch tip f753b6e59f has notes: PR from b4cfee7e1e only); mutex, forall owners refused; C++/Rust: padding not reachable by the ways tried.
