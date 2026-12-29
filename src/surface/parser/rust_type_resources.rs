@@ -347,6 +347,32 @@ pub(super) fn signature_type(source: &[Spanned]) -> Option<String> {
     Some(name)
 }
 
+/// The same constructor pattern selects both the resource owned by an
+/// enum and the preconditions to destroy its active fields.
+pub(super) fn variant_pattern(
+    declaration: &crate::languages::rust::schema::Enum,
+    variant: &crate::languages::rust::schema::Variant,
+    bindings: &[String],
+) -> Vec<Token> {
+    let datatype = declaration.generic.as_ref().unwrap_or(&declaration.name);
+    let mut tokens = vec![
+        Token::Ident(datatype.clone()),
+        Token::ColonColon,
+        Token::Ident(variant.name.clone()),
+    ];
+    if !bindings.is_empty() {
+        tokens.push(Token::LParen);
+        for (index, binding) in bindings.iter().enumerate() {
+            if index != 0 {
+                tokens.push(Token::Comma);
+            }
+            tokens.push(Token::Ident(binding.clone()));
+        }
+        tokens.push(Token::RParen);
+    }
+    tokens
+}
+
 /// What a value of a type owns (`design/abstract-types.md`, section 3).
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum Owned {
@@ -828,16 +854,12 @@ impl Writer<'_> {
                 // Bind the actual program value. Each arm mentions the
                 // resource of its fields, leaving all nested owners folded.
                 let declaration = &self.types.enums[instance].declaration;
-                let datatype = declaration.generic.as_ref().unwrap_or(instance);
                 definition.extend(text(format!("(p: {instance}) {{ match p {{"))?);
                 for variant in &declaration.variants {
                     let bindings = (0..variant.fields.len())
                         .map(|index| format!("payload{index}"))
                         .collect::<Vec<_>>();
-                    body.extend(text(format!("{datatype}::{}", variant.name))?);
-                    if !bindings.is_empty() {
-                        body.extend(text(format!("({})", bindings.join(", ")))?);
-                    }
+                    body.extend(variant_pattern(declaration, variant, &bindings));
                     body.extend([Token::FatArrow, Token::LBrace]);
                     for (field, binding) in variant.fields.iter().zip(bindings) {
                         for (index, field) in self.types.payload_fields(field) {

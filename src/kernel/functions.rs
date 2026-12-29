@@ -934,9 +934,13 @@ fn rejoin_borrowed_memory(
         .stable_view_plan
         .as_ref()
         .map_or(&[][..], |plan| &plan.set_aside_owners);
-    if !set_aside.is_empty() && !boundary.is_framed() {
+    let mut unchecked = set_aside
+        .iter()
+        .filter(|owner| !owner.backs_a_view())
+        .peekable();
+    if unchecked.peek().is_some() && !boundary.is_framed() {
         let protected = ResourceContext::new_with_equalities(assumptions)
-            .unchecked_with_facts(set_aside.iter().map(|owner| owner.fact().clone()));
+            .unchecked_with_facts(unchecked.map(|owner| owner.fact().clone()));
         boundary.admit(&protected, false, &resources, assumptions)?;
     }
     let mut separate = None;
@@ -945,7 +949,16 @@ fn rejoin_borrowed_memory(
             .restore(resources.clone(), assumptions)
             .map_err(resource_context_runtime_error)?
         {
-            separate.get_or_insert(std::mem::replace(&mut resources, restored));
+            let returned = std::mem::replace(&mut resources, restored);
+            // With the owner a borrow restored, the returned pieces are held
+            // twice, so that state is no partition to record.
+            if !owner.backs_a_view() {
+                separate.get_or_insert(returned);
+            }
+        } else if owner.backs_a_view() {
+            return Err(RuntimeError::FunctionContract(
+                "memory borrowed beside a view of the same owner did not come back".to_string(),
+            ));
         }
     }
     let seeds = transfer
@@ -8432,6 +8445,15 @@ fn prepare_verified_function_call<'a>(
         let mut bound = None;
         for input in &checked_transition_inputs {
             let selected = canonical.get(&input.fact).copied().unwrap_or(&input.fact);
+            // An owner held under another name supplies the same bytes with
+            // its own origin. The argument names that memory, so the bound
+            // keeps the range the argument spells.
+            let selected = match (selected.memory_own_range(), input.fact.memory_own_range()) {
+                (Some(owner), Some(argument)) if owner.differs_only_in_carrier(argument) => {
+                    &input.fact
+                }
+                _ => selected,
+            };
             if let ResourceFact::Own(resource, quantity) = selected {
                 if quantity.as_const() != Some(1) {
                     bound = None;
@@ -12536,23 +12558,37 @@ fn allocation_continuity(
     }
 }
 
+/// The call saying that these two allocations are different ones, in either order.
+fn statements_apart(consumed: &Pointer, returned: &Pointer) -> [Proposition; 2] {
+    [(returned, consumed), (consumed, returned)].map(|(left, right)| {
+        Proposition::condition_is(StoredConditionTerm::pointer_equal(left, right), false)
+    })
+}
+
 /// Whether the call says that these two allocations are different ones, as
-/// `ensures result != p` does: one lookup in either order, of the stated fact
-/// and then of the equality classes, since the call may state it about another
-/// name of the block than the one its owner has.
+/// `ensures result != p` does, under these names: one lookup of the stated fact
+/// in either order.
 fn allocations_stated_apart(
     consumed: &Pointer,
     returned: &Pointer,
     assumptions: &PureFactContext,
 ) -> bool {
-    [(returned, consumed), (consumed, returned)]
-        .into_iter()
-        .any(|(left, right)| {
-            assumptions.contains_known(&Proposition::condition_is(
-                StoredConditionTerm::pointer_equal(left, right),
-                false,
-            ))
-        })
+    statements_apart(consumed, returned)
+        .iter()
+        .any(|apart| assumptions.contains_assumed_exact(apart))
+}
+
+/// `allocations_stated_apart`, also where the call says it of a pointer known to
+/// be equal, as `ensures result != q` does under `p == q`.
+fn allocations_known_apart(
+    consumed: &Pointer,
+    returned: &Pointer,
+    assumptions: &PureFactContext,
+) -> bool {
+    allocations_stated_apart(consumed, returned, assumptions)
+        || statements_apart(consumed, returned)
+            .iter()
+            .any(|apart| required_obligation_is_exactly_discharged(assumptions, apart))
 }
 
 #[cfg(test)]
@@ -13063,7 +13099,7 @@ fn apply_verified_heap_allocation_delta(
                     AllocationContinuity::Distinct => {}
                     AllocationContinuity::Undecided(_) => {
                         let is_another = || {
-                            allocations_stated_apart(
+                            allocations_known_apart(
                                 pointer,
                                 output_pointer,
                                 &allocation_assumptions,
@@ -13071,8 +13107,9 @@ fn apply_verified_heap_allocation_delta(
                                 .get_or_init(|| continues(output_pointer, output_bytes))
                                 .is_some()
                         };
-                        continuity_is_undecided |=
-                            !kept && (!is_another() || may_be_kept_inside(pointer));
+                        // One undecided allocation settles it for the rest.
+                        continuity_is_undecided = continuity_is_undecided
+                            || !kept && (!is_another() || may_be_kept_inside(pointer));
                     }
                     AllocationContinuity::Inconsistent => {
                         return Err(VerifiedAllocationDeltaError::InconsistentReturnedAllocation);

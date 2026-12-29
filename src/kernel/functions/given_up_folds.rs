@@ -364,14 +364,15 @@ pub(in crate::kernel) fn blocks_left_unowned<'a>(
         .into_iter()
         .filter(|block| {
             allocations.iter().all(|(pointer, size, was_taken)| {
-                // The two lookups come first: the general question reads what
-                // is held beside the block.
+                // The two lookups come first: the other questions read what is
+                // known or held beside the block.
                 allocations_stated_apart(&block.0, pointer, assumptions)
                     || *was_taken.get_or_init(|| {
                         taken
                             .get_or_init(|| AllocationsByAddress::new(unfiled.take(), assumptions))
                             .contain(pointer.address(), size, assumptions)
                     })
+                    || allocations_known_apart(&block.0, pointer, assumptions)
                     || {
                         crate::instrumentation::record_deterministic_work(1);
                         let (block, bytes) = block;

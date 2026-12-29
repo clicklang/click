@@ -1679,6 +1679,10 @@ impl Adapter<'_> {
     fn library_enum(&self, ty: &a::Ty) -> bool {
         self.option_payload(ty).is_some() || self.result_payloads(ty).is_some()
     }
+    fn imported_enum(&self, ty: &a::Ty) -> bool {
+        matches!(ty.kind(), a::TyKind::Adt(r) if self.enums.contains_key(&r.id))
+            || self.library_enum(ty)
+    }
     /// The locals of `body` that hold a crate enum's discriminant, with the
     /// enum each reads.
     fn enum_discriminants(&self, body: &u::ExprBody) -> BTreeMap<a::LocalId, a::Place> {
@@ -1688,8 +1692,7 @@ impl Adapter<'_> {
                 if let u::StatementKind::Assign(target, a::Rvalue::Discriminant(place)) =
                     &statement.kind
                     && let a::PlaceKind::Local(local) = target.kind
-                    && (matches!(place.ty.kind(), a::TyKind::Adt(r) if self.enums.contains_key(&r.id))
-                        || self.library_enum(&place.ty))
+                    && self.imported_enum(&place.ty)
                 {
                     discriminants.insert(local, place.clone());
                 }
