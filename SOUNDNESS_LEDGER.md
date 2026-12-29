@@ -4835,3 +4835,4 @@ generated in resource bodies. Speed not measured.
 
 - 19:10 (real, 12-29): 13: #8207 keeps all `while { poke(a) }` loops (599 + follow-ups: 0 lost, 0 false, 343/430 correct against 116 before). json-c targets running on 9258d7c97b.
 - 19:10 (real, 12-29): 13: 319 loses 16 more loops (nested unwritten part, owner lent in the loop); likely one cause with 21's 32: 319 changed how a call's returned owner is recorded, not the loop head. 21 repairs.
+- 19:16 (real, 12-29): 7: split 6b8e45aa55 gate ok (11,541), call half 11.1 s, loop half 24.6 s (not 12): text corrected. READY for typed push: 490, split, 460+467, 462. 440 gate running.
