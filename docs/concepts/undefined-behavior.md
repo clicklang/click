@@ -273,7 +273,10 @@ This does not yet cover:
 - a cell a call may write, when its contract does not state the cell's new
   value, such as `b->p` after a call that takes `*(b->p)`, its allocation and
   `owns b->p`. With `views b->p`, or `ensures b->p == old(b->p)`, the use is
-  refused.
+  refused;
+- a pointer that `memcpy` copied into or out of memory the function was given,
+  such as `s[0]` after `memcpy(&s[0], &p, sizeof(p))`. After `s[0] = p`, or a
+  copy between the function's own locals, the use is refused.
 
 There the read is a new value that nothing ties to the freed block. Using it is
 not refused, which is a known unsound gap.
