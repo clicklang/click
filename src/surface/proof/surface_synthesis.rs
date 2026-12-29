@@ -17602,6 +17602,23 @@ fn synthesize_pointer_equality_address(
             let value = points.borrow().as_ref()?.region_result_value(region).ok()?;
             Some(value.value().program_type())
         }),
+        // A pointer to a C++ base class can hold the address of a derived
+        // object, whose name gives the derived type.
+        SyntaxTerm::ProgramExpression(ProgramExpression::AddressOf(object))
+            if let ProgramExpression::Variable(name) = object.as_ref() =>
+        {
+            let base = program_type.pointee().and_then(ProgramType::struct_name);
+            let object = state
+                .locals()
+                .aggregate_layout(name.clone())
+                .and_then(|layout| layout.program_type().struct_name());
+            if let (Some(base), Some(object)) = (base, object)
+                && base != object
+            {
+                return synthesize_observation_operand(expression, program_type);
+            }
+            None
+        }
         _ => None,
     };
     // A byte displacement keeps the base's type, even when it

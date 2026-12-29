@@ -2385,6 +2385,31 @@ pass
         );
     }
 
+    /// A `const Shape&` that refers to a `Square` holds the object's address
+    /// at the base type, so the object's own address is cast to it.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    fn a_derived_object_raises_at_its_base_class_pointer() {
+        let path = crate::workspace_root()
+            .join("mdtests/cpp_returned_polymorphic_reference_to_a_live_object.md");
+        let target = crate::inputs::load_target_inputs(&path, None).unwrap();
+        let records = capture(|| {
+            crate::surface::verify_project_functions(
+                &target.project,
+                &target.inputs.program_inputs(),
+                ["caller".to_string()],
+            )
+            .unwrap();
+        })
+        .iter()
+        .map(|line| line.split('\t').map(str::to_string).collect())
+        .collect::<Vec<Vec<String>>>();
+        assert_round_trips(
+            &records,
+            &["call(same, 0).result == (&square as (struct Shape *))"],
+        );
+    }
+
     fn round_trip_field(name: &str, text: &str, field: usize) -> Vec<(String, String)> {
         round_trip_records(name, text)
             .into_iter()
