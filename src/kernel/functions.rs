@@ -5725,12 +5725,14 @@ fn execute_verified_function_applications_with_suspension(
         // A fold the call takes and gives nothing back for may have been freed
         // with it, whichever arm it was in. The ensures may show that a fold it
         // gives back is empty.
-        let given_up = blocks_of_given_up_folds(
-            transfer
-                .consumed_inputs
-                .iter()
+        let consumed = || {
+            let inputs = transfer.consumed_inputs.iter();
+            inputs
                 .filter(|input| !input.moves_intact(interface))
-                .map(|input| &input.fact),
+                .map(|input| &input.fact)
+        };
+        let given_up = blocks_of_given_up_folds(
+            consumed(),
             interface.composite_resource_definitions(),
             &entry_state,
             &effective_assumptions,
@@ -5738,6 +5740,12 @@ fn execute_verified_function_applications_with_suspension(
         if !given_up.is_empty() {
             let unowned = blocks_left_unowned(
                 given_up,
+                allocations_given_up(
+                    consumed(),
+                    interface.composite_resource_definitions(),
+                    &entry_state,
+                    &effective_assumptions,
+                ),
                 output_resources.facts(),
                 caller_state.resources(),
                 interface.composite_resource_definitions(),
@@ -12178,7 +12186,7 @@ fn allocation_continuity(
 }
 
 /// Whether the call says that these two allocations are different ones, as
-/// `ensures result != p` does. A question of exact facts, in either order.
+/// `ensures result != p` does: one lookup of the stated fact in either order.
 fn allocations_stated_apart(
     consumed: &Pointer,
     returned: &Pointer,
@@ -12187,10 +12195,10 @@ fn allocations_stated_apart(
     [(returned, consumed), (consumed, returned)]
         .into_iter()
         .any(|(left, right)| {
-            required_obligation_is_exactly_discharged(
-                assumptions,
-                &Proposition::condition_is(StoredConditionTerm::pointer_equal(left, right), false),
-            )
+            assumptions.contains_assumed_exact(&Proposition::condition_is(
+                StoredConditionTerm::pointer_equal(left, right),
+                false,
+            ))
         })
 }
 
@@ -12198,7 +12206,9 @@ fn allocations_stated_apart(
 mod allocation_continuity_tests;
 
 mod given_up_folds;
-pub(in crate::kernel) use given_up_folds::{blocks_left_unowned, blocks_of_given_up_folds};
+pub(in crate::kernel) use given_up_folds::{
+    AllocationsByAddress, allocations_given_up, blocks_left_unowned, blocks_of_given_up_folds,
+};
 mod heap_retirement;
 pub(in crate::kernel) use heap_retirement::{
     caller_resource_left_stale_by_retirement, heap_retirement_refusal,
@@ -12513,6 +12523,24 @@ fn apply_verified_heap_allocation_delta(
         })
     };
 
+    // What a returned list could own at its parameters. It may be empty, so it
+    // has no token above, but a block it could own is not known to be freed.
+    let folded_outputs = std::cell::OnceCell::new();
+    let may_be_folded = |base: &Address, bytes: &AllocationSize| {
+        let blocks: &AllocationsByAddress = folded_outputs.get_or_init(|| {
+            AllocationsByAddress::new(
+                blocks_of_given_up_folds(
+                    output_resources.facts(),
+                    interface.composite_resource_definitions(),
+                    output_state,
+                    &allocation_assumptions,
+                ),
+                &allocation_assumptions,
+            )
+        });
+        blocks.contain(base, bytes, &allocation_assumptions)
+    };
+
     for &(fact, pointer, ref bytes) in &input_allocations {
         let base = pointer.address().clone();
         if output
@@ -12617,6 +12645,7 @@ fn apply_verified_heap_allocation_delta(
                 continue;
             }
         }
+        continuity_is_undecided = continuity_is_undecided || may_be_folded(&base, bytes);
         // Both retirement outcomes give up the input allocation's identity.
         // A retained caller resource must be separate from its entire extent.
         if let Some(resource) = caller_resource_left_stale_by_retirement(
