@@ -784,6 +784,14 @@ impl GlobalDeclarations {
             })
     }
 
+    /// Every declaration visible under a source spelling.
+    pub fn named_declarations(&self) -> impl Iterator<Item = (&str, StorageDeclaration)> + '_ {
+        self.0
+            .declarations
+            .iter()
+            .filter_map(|(name, &declaration)| Some((name.named()?, declaration)))
+    }
+
     /// The `_Bool` objects visible under source spellings.
     pub fn boolean_names(&self) -> impl Iterator<Item = String> + '_ {
         (self.0.declarations.iter()).filter_map(|(name, declaration)| {

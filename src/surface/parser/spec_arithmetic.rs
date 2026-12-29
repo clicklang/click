@@ -711,9 +711,7 @@ impl Parser {
         };
         self.named_operand_type(name).is_none()
             && self
-                .names
-                .object_declarations
-                .get(name)
+                .object_declaration(name)
                 .is_some_and(|object| object.array_element_type().is_some())
     }
 
@@ -874,6 +872,12 @@ impl Parser {
     }
 
     pub(super) fn local_operand_type(&self, name: &str) -> Option<InterfaceType> {
+        if let Some(hidden) = self.hidden_object(name) {
+            return match hidden {
+                StorageDeclaration::Complete(ty) if !ty.is_aggregate() => Some(ty.into()),
+                _ => None,
+            };
+        }
         self.locals_by_function
             .get(self.reference_binding_function.as_ref()?)?
             .types
@@ -919,7 +923,7 @@ impl Parser {
             | SyntaxTerm::Exact(inner)
             | SyntaxTerm::At {
                 expression: inner, ..
-            } => self.machine_operand_type(inner),
+            } => self.in_operand_scope(operand, |parser| parser.machine_operand_type(inner)),
             SyntaxTerm::Index(base, _) => self.machine_operand_type(base)?.subscript_type(),
             SyntaxTerm::Binding(name)
             | SyntaxTerm::ProgramBinding(name)
