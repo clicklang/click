@@ -8351,6 +8351,8 @@ fn charon_enum_drop_calls_the_checked_method_before_dropping_fields() {
 /// `Pair<T, T>` names only the block's own parameters, as the generic head
 /// `Pair<A, B>` does, but is an instance with no body of its own.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: live Charon extraction of a generic destructor"]
 fn charon_a_destructor_contract_at_an_instance_has_no_body_to_verify() {
     let p = Project::isolated(
         "pub enum Pair<A, B> { Left(A), Right(B), Pending }
