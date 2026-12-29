@@ -25155,6 +25155,41 @@ fn plain_argument_reads_cell(
     Ok(read.is_ok())
 }
 
+/// A computed argument can contain an observation such as count(old(*q)).
+/// For a type with symbolic size this is a read of one complete object,
+/// just as in an ordinary specification. Use only the frame at the
+/// recorded point. A later frame may own the same bytes for another use.
+fn argument_reads_abstract_object(
+    entry: &ExecutionState,
+    frame: &ExecutionState,
+    goal: &Proposition,
+    assumptions: &PureFactContext,
+) -> bool {
+    let Proposition::MemoryReadDefined {
+        at: Some(at),
+        memory,
+        point,
+        value_type: ProgramType::Parameter(parameter),
+        ..
+    } = goal
+    else {
+        return false;
+    };
+    if !parameter.has_abstract_size() {
+        return false;
+    }
+    crate::instrumentation::record_deterministic_work(1);
+    let view = if frame.program_point_id() == Some(*at) {
+        frame
+    } else {
+        entry
+    };
+    view.program_point_id() == Some(*at)
+        && view.path_link() == point
+        && view.memory() == memory
+        && super::api::execution_state_justifies_loadability_obligation(view, goal, assumptions)
+}
+
 fn evaluate_function_declared_resource_spec(
     entry_state: &ExecutionState,
     state: &ExecutionState,
@@ -25211,6 +25246,12 @@ fn evaluate_function_declared_resource_spec(
                         || ProofObligation::evaluation_requirement_is_established(
                             assumptions,
                             obligation.proposition(),
+                        )
+                        || argument_reads_abstract_object(
+                            entry_state,
+                            argument_state,
+                            obligation.proposition(),
+                            assumptions,
                         )
                         || assumptions.reads_body_cells_from_storage()
                             && plain_argument_reads_cell(

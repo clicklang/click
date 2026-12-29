@@ -16,7 +16,7 @@ impl Adapter<'_> {
     /// elements. Their cleanup is checked when the enclosing collection
     /// drops. Arbitrary generic calls still use type_argument.
     pub(super) fn collection_element(&self, ty: &a::Ty) -> Result<Type, String> {
-        if self.imported_enum(ty) || self.vec_element(ty).is_some() {
+        if self.imported_enum(ty) || self.indexed_type(ty).is_some() {
             self.ty(ty)
         } else {
             self.type_argument(ty)
@@ -32,23 +32,23 @@ impl Adapter<'_> {
         ty: &a::Ty,
         element: &Type,
     ) -> Result<Option<out::ValueDrop>, String> {
-        use super::super::standard_library::{VEC_DROP, owner_function};
-        let Some(item) = self.vec_element(ty) else {
+        use super::super::standard_library::owner_function;
+        let Some((owner, item)) = self.indexed_type(ty) else {
             return Err(unsupported("missing collection element"));
         };
         if !self.drop_runs_crate_code(item) {
             return Ok(None);
         }
-        let register = |item: &a::Ty, element: &Type, pending: &mut Vec<a::Ty>| {
-            let function = owner_function(VEC_DROP, &boxed_type_name(element));
+        let register = |method: &str, item: &a::Ty, element: &Type, pending: &mut Vec<a::Ty>| {
+            let function = owner_function(method, &boxed_type_name(element));
             if !self.core_methods.borrow().contains_key(&function) {
-                self.owner_library_function(VEC_DROP, element);
+                self.owner_library_function(method, element);
                 pending.push(item.clone());
             }
             function
         };
         let mut pending = Vec::new();
-        let function = register(item, element, &mut pending);
+        let function = register(owner.cleanup, item, element, &mut pending);
         let mut seen = BTreeSet::new();
         while let Some(ty) = pending.pop() {
             crate::instrumentation::record_deterministic_work(1);
@@ -58,8 +58,13 @@ impl Adapter<'_> {
             if self.consuming_glue(&ty)?.is_some() {
                 continue;
             }
-            if let Some(inner) = self.vec_element(&ty) {
-                register(inner, &self.collection_element(inner)?, &mut pending);
+            if let Some((child, inner)) = self.indexed_type(&ty) {
+                register(
+                    child.cleanup,
+                    inner,
+                    &self.collection_element(inner)?,
+                    &mut pending,
+                );
                 continue;
             }
             if !self.imported_enum(&ty) {

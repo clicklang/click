@@ -7,7 +7,8 @@ fn vector_method(method: &str, result: Type) -> Function {
     names::push_type_argument(&mut name, "u32");
     let receiver = Type::Reference {
         mutable: true,
-        pointee: Box::new(Type::Vec {
+        pointee: Box::new(Type::Collection {
+            constructor: "Vec".into(),
             element: Box::new(Type::U32),
         }),
     };
