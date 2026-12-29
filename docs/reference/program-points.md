@@ -495,6 +495,15 @@ has since consumed, which the proof no longer holds. Each case is one lookup:
    "`name` did not exist yet at `point`; it was introduced at `<point>`",
    naming where it starts to exist.
 
+A C name inside `at(point, ...)` means the object it names in the source at
+that point, whose declared type gives its members and elements. Where a local
+hides a global of another type, `at(function.exit, s.b)` and a point before the
+local's declaration read the global, and a point in the local's scope reads the
+local (`mdtests/a_name_at_a_point_means_the_object_in_scope_there.md`). A point
+inside the statement that declares the local, such as one of its calls, does
+not tell which, and the name is refused there; `statement(i).entry` and
+`statement(i).exit` do.
+
 A read never grants ownership: `at(point, name)` used as a resource names the
 instance's value, not a resource the proof holds
 (`mdtests/a_consumed_resource_instance_is_named_at_call_entry.md`,
