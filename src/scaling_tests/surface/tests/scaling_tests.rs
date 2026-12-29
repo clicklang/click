@@ -15218,3 +15218,113 @@ fn a_call_that_returns_nodes_beside_a_list_reads_only_what_it_is_given() {
         "the record reads the nodes the call is not given: {kept:?}"
     );
 }
+
+/// The work of the steps of `f`, which gives `blocks` boxes and `returned`
+/// nodes to one call that gives each node back in a box with `arms` cases.
+/// Without `allocated`, nothing owns an allocation.
+fn work_of_returning_boxes(blocks: usize, returned: usize, arms: usize, allocated: bool) -> usize {
+    use crate::instrumentation::{VerificationEvent, collect};
+
+    let each = |separator: &str, count: usize, item: &dyn Fn(usize) -> String| {
+        (0..count).map(item).collect::<Vec<_>>().join(separator)
+    };
+    let parameters = |of: &str| {
+        let boxes = each(", ", blocks, &|index| format!("{of}p{index}"));
+        let nodes = each("", returned, &|index| format!(", {of}n{index}"));
+        format!("{boxes}{nodes}")
+    };
+    let owned = |verb: &str, pointer: &str| match allocated {
+        true => format!("{verb} allocation({pointer}, 4); "),
+        false => String::new(),
+    };
+    let c = format!(
+        "void swap({});\nvoid f({}) {{ swap({}); }}\n",
+        parameters("int32 *"),
+        parameters("int32 *"),
+        parameters(""),
+    );
+    let contract = format!(
+        "{}\n{}\n{}",
+        each("\n", blocks, &|index| format!(
+            "    consumes x{index}: box(p{index});"
+        )),
+        each("\n", returned, &|index| format!(
+            "    {}consumes *n{index};",
+            owned("consumes", &format!("n{index}"))
+        )),
+        each("\n", returned, &|index| format!(
+            "    produces y{index}: box(n{index});"
+        )),
+    );
+    let source = format!(
+        r#"verifying "t.c";
+spec enum Kind {{ Empty, {} }}
+resource box(p: int32*) {{
+    field kind: Kind;
+    match kind {{
+        Kind::Empty => {{ fact p == 0; }},
+{}
+    }}
+}}
+extern void swap({}) {{
+{contract}
+}}
+void f({}) {{
+{contract}
+}} by {{
+    let {{ {} }} = step(swap, {{ {} }});
+    step_until(function.exit);
+    close();
+}}
+"#,
+        each(", ", arms, &|index| format!("Full{index}")),
+        each("\n", arms, &|index| format!(
+            "        Kind::Full{index} => {{ {}owns *p; fact p != 0; }},",
+            owned("owns", "p")
+        )),
+        parameters("int32* "),
+        parameters("int32* "),
+        each(", ", returned, &|index| format!("y{index}: y{index}")),
+        each(", ", blocks, &|index| format!("x{index}: x{index}")),
+    );
+    let (verified, events) = collect(|| verify_c_sources(&source, &[("t.c", &c)]));
+    verified.unwrap_or_else(|error| {
+        panic!(
+            "{blocks} blocks, {returned} returned, {arms} arms: {}",
+            error.message()
+        )
+    });
+    events
+        .iter()
+        .filter_map(|event| match event {
+            VerificationEvent::TacticFinished { tactic, work, .. }
+                if tactic.tactic_name == "step" =>
+            {
+                Some(*work)
+            }
+            _ => None,
+        })
+        .sum()
+}
+
+#[test]
+fn a_call_that_returns_boxes_reads_each_case_of_each_once() {
+    // Boxes that own no allocation cannot be freed, so the call records nothing.
+    let added = |blocks, returned, arms| {
+        work_of_returning_boxes(blocks, returned, arms, true)
+            - work_of_returning_boxes(blocks, returned, arms, false)
+    };
+    for (what, work) in [
+        ("boxes returned", [2, 8].map(|size| added(1, size, 2))),
+        ("cases", [2, 8].map(|size| added(1, 2, size))),
+        (
+            "boxes given and returned",
+            [2, 8].map(|size| added(size, size, 2)),
+        ),
+    ] {
+        assert!(
+            work[0] > 0 && work[1] <= 5 * work[0],
+            "the record grows faster than the {what}: {work:?}"
+        );
+    }
+}
