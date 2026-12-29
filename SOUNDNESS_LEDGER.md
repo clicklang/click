@@ -602,6 +602,8 @@ local libc++ copy, which is not included.
 | 496 | 21 | "internal error: Click did not classify this verifier failure" for (a) a body that owns through its own field, (b) an `extern` contract for a function the source defines | wrong label | diagnostic; refused | lane 20 with 493: USER |
 | 497 | 29, 27 | `defined(q - r)` with literal offsets farther apart than ptrdiff_t holds can't be lowered (internal error); a rewrite reaches it since #8183, so the raise-lower audit fails on master in pointers_in_one_allocation_can_be_too_far_apart_to_subtract.md | older gap in eval/operators.rs, spec/operation_defined.rs | refused, tooling; no soundness hole | 27: fix local (claude/soundness-27-far-distance), checks running: USER |
 | 498 | 7 | a block whose size is stored in the resource's own `match` value (`O::Yes(v) => owns allocation(p, v * 4)`) is not recorded as handed over by a call, so the old pointer stays usable | size can't be read from the arguments | undefined use; accepted with 421, 490, 430+437 | lane 7: master?, cause, size |
+| 499 | 20 | links between a hidden pointer and a caller's pointer written with `exists`, `forall`, a `function` or an `if` count are never noticed, so a block a call may free stays usable (`fact q == idp(x)`) | not looked | undefined use; no false value; old | after #7710 |
+| 500 | 20 | `put(p); drop(); p`: a call takes p's block into a resource that hides it, a second call may free it, p is still used | not looked | undefined use; no false value; old | after #7710 |
 
 ## Large findings
 
@@ -4663,3 +4665,4 @@ generated in resource bodies. Speed not measured.
 - 08:51 (real, 12-29): 497 = the audit failure 29 saw; exposed by the user's #8183, not ours. Symbolic offsets variant left alone. 421+430+437 readable as 669b8d8543 (claude/soundness-12-loops).
 - 08:56 (real, 12-29): 46/95 on 7b0efefdba: suite 11,529, Clippy, scaling, fact stability, sets clean (0 false, 0 lost); charon_vector_loan_proofs_expand_and_replay fails as on older master. Merged with 5976a08b98, last round + design/ running.
 - 09:02 (real, 12-29): 494 CLOSED by 490 + 430+437 together (trial 3e340835a3: 0/4 wrong, 0/32, twins fine). 490 = 52a4ea0932 on cb9f3ec0e8. Landing order: 421, 490, 430+437 (with 494's pairs).
+- 09:07 (real, 12-29): **#7710 010dad06b0 MUST NOT LAND**: option A (e36a9ac08f) accepts uses master refuses (contrapositive, not(and), if-valued link, undecided or). Lane 14 repairs: never weaker than master. Counts clean: 0/3,968.
