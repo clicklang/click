@@ -2683,9 +2683,10 @@ consumes `Option<Box<borrowed_boxes::Cell>>(*o)` and leaves `None`.
 A box can hold a record with a `Drop` implementation, as in `latched`
 above. Import refuses a struct that has both its own `Drop` implementation
 and compiler-generated drop glue for its fields
-("destructor of a struct holding a box"). A struct with its own `Drop`
-that holds a vector is refused too ("destructor of a struct holding a
-vector").
+("destructor of a struct holding a box"). The same restriction applies
+to a struct with its own `Drop` and a field holding a `Vec` or `VecDeque`,
+including through nested `Option` and `Result` payloads. The refusal names
+the indexed owner in the field.
 
 ## Option values
 
@@ -2827,6 +2828,32 @@ over `unwrap`, `expect` and `unwrap_or`; each false claim mutated into the
 sidecar is refused (`tests/rust_import.rs::charon_result_values_read_as_click_results`).
 Other `Result` methods, `map_err`, and `?` across error types remain later
 work.
+
+## VecDeque values
+
+Use `VecDeque<T>`, `std::collections::VecDeque<T>` or the corresponding
+shared or mutable reference in a Rust signature. A signature with that
+owner loads [`click::rust::deque`](library/index.md#clickrustdeque).
+Use `import click::rust::deque;` to name the module explicitly.
+The contract expressions `q.len()` and `q[i]` observe `deque::count`
+and `deque::item` at a logical index from the front. Index zero
+is the front even when the physical buffer wraps.
+
+The [contracts](library/index.md#vecdequet-methods) cover `new`, `len`,
+`push_front`, `push_back`, `pop_front`, `pop_back`, both forms of indexing
+and cleanup. An insertion transfers the element's owner into the deque.
+Both pops return `Option<T>`. Popping an empty deque transfers no element.
+A shared subscript lends a view. A mutable subscript suspends the owner
+until the returned reference expires, restores the final slot and
+preserves the length and the other slots. A reference returned by a helper
+can use a saved index computed from the entry length.
+
+See the [checked examples](https://github.com/clicklang/click/blob/master/design/charon-trial/indexed-owners/items.click)
+for a move through an unconstrained type parameter, returning references
+into a `VecDeque<Option<Box<T>>>`, and recursive destruction of a deque
+of optional vectors and a vector of optional deques. `VecDeque` and
+`Vec` have distinct owners. A deque has no contiguous slice contract
+or iterator contract in this interface.
 
 ## Vec values
 
