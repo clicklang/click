@@ -12387,7 +12387,7 @@ impl Parser {
         };
         let parse = |parser: &mut Self, meanings: &NameMeanings| {
             parser.position = position;
-            parser.names.end(mark.clone());
+            parser.names.end(mark);
             parser.resource_ids = ids.clone();
             parser.loop_proof_value_names = values.clone();
             parser.implicit_proof_spans.truncate(spans.0);
