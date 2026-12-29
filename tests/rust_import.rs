@@ -7752,14 +7752,20 @@ fn charon_scalar_boxes_hold_their_value() {
         let expected = claims::named_in_failure(&invalid, &prepared, expected);
         assert!(rendered.contains(&expected), "{rendered}");
     }
-    // `unbox` frees the box it is given: it must consume the box's type
-    // resource, `Box<u64>(b)`.
-    let kept = SCALAR_BOX_SIDECAR.replacen("    consumes Box<u64>(b);\n", "", 1);
-    assert_ne!(kept, SCALAR_BOX_SIDECAR);
-    assert!(
-        ProgramVerificationSession::new_program_prepared(&kept, &prepared).is_err(),
-        "a free of a box the callee does not own must be refused"
-    );
+    // `unbox` frees the box it is given. A box passed by value is consumed
+    // with no clause written, and a contract that keeps it is refused.
+    let clause = "    consumes Box<u64>(b);\n";
+    assert_eq!(SCALAR_BOX_SIDECAR.matches(clause).count(), 1);
+    let derived = SCALAR_BOX_SIDECAR.replacen(clause, "", 1);
+    ProgramVerificationSession::new_program_prepared(&derived, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    let kept = SCALAR_BOX_SIDECAR.replacen(clause, "    owns Box<u64>(b);\n", 1);
+    let error = ProgramVerificationSession::new_program_prepared(&kept, &prepared)
+        .err()
+        .expect("a caller cannot keep a box the callee frees");
+    let report = error.report();
+    let expected = claims::named_in_failure(&kept, &prepared, "owns Box<u64>(b);");
+    assert!(report.contains(&expected), "{report}");
 }
 
 const ZERO_SIZED_BOX_SIDECAR: &str =
@@ -7816,6 +7822,12 @@ fn charon_generic_boxes_verify_once_for_every_type() {
     let prepared = p.prepared().unwrap();
     ProgramVerificationSession::new_program_prepared(GENERIC_BOX_SIDECAR, &prepared)
         .unwrap_or_else(|error| panic!("{error:?}"));
+    // A box passed by value is consumed with no clause written.
+    let clause = "    consumes Box<T>(b);\n";
+    assert_eq!(GENERIC_BOX_SIDECAR.matches(clause).count(), 1);
+    let derived = GENERIC_BOX_SIDECAR.replacen(clause, "", 1);
+    ProgramVerificationSession::new_program_prepared(&derived, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
     for (before, after, expected) in [
         // `sizeof(T)` may be 0.
         (
@@ -7823,11 +7835,11 @@ fn charon_generic_boxes_verify_once_for_every_type() {
             "    ensures result != 0;\n    ensures sizeof(T) > 0;\n",
             "ensures sizeof(T) > 0;",
         ),
-        // A box the callee does not own is not its to free.
+        // A caller cannot keep a box the callee frees.
         (
             "    consumes Box<T>(b);\n",
-            "",
-            "ensures result == old(*b);",
+            "    owns Box<T>(b);\n",
+            "owns Box<T>(b);",
         ),
         (
             "fn generic_boxes::round_trip(x: u32) -> u32 {\n    ensures result == x;",
