@@ -589,8 +589,8 @@ fn name_folded_composite_resource_cells(
     spec_definitions: SpecDefinitions<'_>,
     assumptions: &PureFactContext,
 ) -> Result<ExecutionState, String> {
-    // Clause evaluation uses just the memory view and the caller's point.
-    let mut naming_state = ExecutionState::at_state(state);
+    // Body evaluation names the same acquisitions as the entry clauses.
+    let mut naming_state = ExecutionState::at_resource_state(state);
     for resource in state.resources().facts() {
         let name = match resource.resource() {
             Resource::Footprint(_) | Resource::Parameter(_) | Resource::Emp | Resource::Star(_) => {
@@ -611,6 +611,11 @@ fn name_folded_composite_resource_cells(
                 continue;
             }
         };
+        // A named cell counts as written. Only a resource held at least once
+        // has cells to name.
+        if resource.core_with_assumptions(assumptions).is_none() {
+            continue;
+        }
         let Some(definition) = resource_environment.get(name) else {
             continue;
         };
@@ -841,6 +846,10 @@ pub(super) fn project_initial_composite_resource_cores(
                 include,
                 owner,
             );
+            continue;
+        }
+        // Only a resource held at least once shows the memory of its body.
+        if resource.core_with_assumptions(&assumptions).is_none() {
             continue;
         }
         let head = resource.clone();
@@ -2535,13 +2544,11 @@ pub(in crate::surface) fn instantiate_composite_resource_body_resources(
             .clone()
             .with_materialized_memory_at_current_point(memory.clone())
             .with_resource_context(resources.clone());
-        let lowered = lower_resource_clause_at_state_with_assumptions(
+        let lowered = crate::surface::lowering::lower_resource_definition_clause(
             &contained,
             parameter_binding,
             &clause_state,
-            None,
             assumptions,
-            None,
         )
         .map_err(|error| {
             format!(
@@ -3150,7 +3157,10 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
             witness_children.push(lowered.clone());
         }
         if opening_view {
-            lowered = ResourceFact::View(lowered.resource().clone());
+            let Some(shown) = lowered.shown_in_viewed_body(&assumptions) else {
+                continue;
+            };
+            lowered = shown;
         }
         unfolded_facts.push(lowered.clone());
         // A completed outcome has no more C loads to execute. Its proof

@@ -17,7 +17,7 @@ src/kernel/functions.rs	legacy-caller	::execute_verified_function_applications_w
 src/kernel/functions.rs	legacy-caller	::expand_composite_resource_fact	expand_composite_resource_fact_with_children	1
 src/kernel/functions.rs	legacy-caller	::expand_composites_for_frame	expand_composite_resource_fact_with_children	1
 src/kernel/functions.rs	legacy-caller	::function_return_resources_definitionally_established	expand_all_composite_resource_facts_at_state	1
-src/kernel/functions.rs	legacy-caller	::prepare_contract_resource_transfer_unexplained	expand_all_composite_resource_facts_at_state	1
+src/kernel/functions.rs	legacy-caller	::prepare_contract_resource_transfer_unexplained	checked_expand_all_composite_resource_facts_at_state	1
 src/kernel/functions.rs	legacy-caller	::prepare_contract_resource_transfer_unexplained	expand_composite_resource_fact_with_children	1
 src/kernel/functions.rs	legacy-caller	::prepare_contract_resource_transfer_unexplained	try_compose_with_fact	2
 src/kernel/functions.rs	legacy-caller	::prepare_contract_resource_transfer_unexplained	try_compose_with_facts_delaying_normalization	1

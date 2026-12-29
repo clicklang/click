@@ -1236,6 +1236,7 @@ impl ReturnFamilies<'_> {
             ResourceTerm::Memory(_)
             | ResourceTerm::Token { .. }
             | ResourceTerm::Completion { .. }
+            | ResourceTerm::MutexGuard { .. }
             | ResourceTerm::Iterated(_) => true,
             ResourceTerm::Composite { name, .. } => {
                 child.quantity() == &ResourceQuantity::One
@@ -1543,11 +1544,10 @@ impl ConstructedReturnBodies {
             &context,
             support,
             definitions,
-            Some(&state.program_point()),
             assumptions,
             Some(selected),
             admission.as_mut(),
-            CompositeBodySource::Description,
+            CompositeBodySource::Description(state),
         )
         .ok()?;
         if !body.opened {

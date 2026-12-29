@@ -49,12 +49,13 @@ and is refused with it.
 | Lane 7, one shape after another | 258 | 64 | 4 | 1,290 | **60** |
 | Lane 7, with padding of four kinds | 688 | 177 | 8 | 688 | **48** |
 | Lane 23, random | 383 | not reported | 0 | 817 | 25 refused, some of them maybe without the rule |
-| Lane 7, on 1ea53e3157 | 639 | not reported | 0 | 851 | 20 refused, some of them maybe without the rule |
+| Lane 7, mixed, on 9459801ea2 | 639 | 579 | 0 | 851 | **0** |
+| Lane 7, loop indexes, on 9459801ea2 | 700 | not reported on this build | 0 | 410 | **99** |
 | Lane 12, on 9459801ea2 | 1,704 | not reported | 0 | 3,258 | **88** |
 
 - **Lane 7's 60 and 48** are three shapes: chains of 7 and of 9 copies, and 9 optional writes. All of them run into the
   limit of 8 steps.
-- **Lane 7's 4 and 8 still accepted** are two shapes, `pick` and `pickcell`.
+- **Lane 7's 4 and 8 still accepted** are two shapes, `pick` and `pickcell`, where the contract doesn't settle what the call returned.
 - **My 15 still accepted:** the 12 that lend a cell, and `F_callee`, `F_next_after_destroy` and `F_copy_after`.
 
 **The repository.** I ran 1,172 of its files **as if every function had already freed a block**, to make losses show. The
@@ -109,8 +110,10 @@ In the one repository test with the call, the contract also lets the call free t
 - **A block a call may have given back, once that one is freed.** If a call may return the block it took, and the
   caller then frees the result, the old pointer is dead whichever block came back, but a use of it is accepted. The pointer is still tracked, so this rule doesn't apply. A separate
   follow-up to row 381 is meant to close it.
-- **A contract that says `result == a or result == b`.** The result counts as tracked, so it's usable after `free(a)`.
-  Treating it as merged from both would close it.
+- **A call's result, when the contract doesn't settle which pointer it is.** It may say `result == a or result == b`, or
+  nothing. The result counts as tracked, so it's usable after `free(a)`. These are lane 7's `pick` and `pickcell`.
+  Treating the "or" form as merged from both would close that form only. For a contract that says nothing, refusing every
+  result that might be the freed pointer would also refuse correct callers. Lane 7 suggests documenting it as a limit.
 - **Pointers that were there at entry and may be equal without the contract saying so:** two parameters, two cells
   unchanged since entry, or one of each. Freeing one and then using the other is accepted, on master and in the trial.
   With `requires b->p == p` it's refused. Left out on purpose: refusing it would refuse every function that frees one
@@ -125,8 +128,9 @@ In the one repository test with the call, the contract also lets the call free t
     through `h = &x` with the `free` in an inner loop. Those 8 are nested loops getting a limit flat loops already have:
     master refuses the same program without the inner loop, because a store through `h` isn't counted as assigning `x`.
     Way round: assign to `x` by name.
-  - Lane 7, on the older 1ea53e3157: 99 of 410, with 0 of 700 wrong ones accepted. Its generator picks index pairs at
-    random, so this doesn't say how often real code is hit. Being rerun on 9459801ea2.
+  - Lane 7's loop-index set, on 9459801ea2: 99 of 410, with 0 of 700 wrong ones accepted. 93 fail at the check on the
+    next pass and 6 inside the pass. Its generator picks index pairs at random, so this doesn't say how often real code
+    is hit.
   - One such shape does look like real code: `a[i] = m; free(m); u = a[i + 1] == 0; i = i + 1;`.
 - **Work:** the longest search in my sets visited 15 values. But the trial goes past the writes a resource rules out
   one at a time, at every use. The real one must jump past them; see the next section. **That jump is the main risk:**
