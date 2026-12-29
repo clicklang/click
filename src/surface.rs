@@ -10226,6 +10226,19 @@ pub enum ProgramPointSelector {
     ProgramPoint(ProgramPointRef),
 }
 
+impl ProgramPointSelector {
+    /// Whether this is the verified function's own entry.
+    pub(crate) fn is_function_entry(&self) -> bool {
+        matches!(
+            self,
+            Self::ProgramPoint(ProgramPointRef {
+                region: CodeRegionRef::Function,
+                kind: ProgramPointKind::Entry,
+            })
+        )
+    }
+}
+
 #[cfg(test)]
 impl ProgramPointSelector {
     pub(crate) fn test_entry(label: String) -> Self {
