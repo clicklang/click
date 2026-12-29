@@ -618,7 +618,9 @@ local libc++ copy, which is not included.
 | 512 | `2 of c(x)` whose body hides the right to free x's block is accepted beside `views` of x (one `c(x)` is refused); `n of` too on 2b81da9b3c (lane 20, on master) | - | OPEN, fix in #7710 (14) |
 | 513 | freed pointer read from a cell of a folded resource with a VISIBLE body stays usable when a store or an owning call comes between the read and the consuming call that frees it; refused without the store | lane 23, on master 5976a08b98 | open: 23 traces the cause; perhaps cured with #7710's tie repair |
 | 514 | the right to free under an undecided condition behind a hidden pointer isn't seen: the call is accepted beside a view of the block or a live mutex (needs an extern callee) | lane 20, on master and 42a22a37ea | open: with 512 in #7710 (one rule: an unopened right may free) |
-| 515 | raise-lower: after `fill(&s->data[i], ...)` with i not constant, `memory(s->data[i])` writes back as `s->data[(i * 4)]`; with a live view of `s->len` the step stops with an internal error ("could not express the requirement") | lane 3 (#8204's new tests show it; old master too) | open: spelling defect only (26 programs checked); 27 looks, first whether 501 E cures it |
+| 515 | raise-lower: after `fill(&s->data[i], ...)` with i not constant, `memory(s->data[i])` writes back as `s->data[(i * 4)]`; with a live view of `s->len` the step stops with an internal error ("could not express the requirement") | lane 3 (#8204's new tests show it; old master too) | FIXED locally by 27 (soundness-27-member-array-step on 9e5555f7cd, ~60 lines surface_synthesis.rs: cast the base to the element type; also cures 1-, 2-, 8-byte arrays); gate + audit queued -> USER |
+| 516 | FALSE REFUSAL: `views s->len; owns s->data[0..4]` with padding between them (int, long[4]) is refused as not initialized; verifies without the view | lane 27 | open: cause + size asked |
+| 517 | FALSE REFUSAL: `&s->data[i]` with a uint64 i < 4 is refused as pointer arithmetic leaving the object | lane 27 | open: cause + size asked |
 
 ## Large findings
 
@@ -4806,3 +4808,4 @@ generated in resource bodies. Speed not measured.
 - 17:29 (real, 12-29): 21: **495 READY 8b0985feb6** on master 9e5555f7cd (all clean) -> USER next list. #8202 (user's own, checked call postconditions) merged, master = 7cbe033446; edits functions.rs; 23 asked to attack it.
 - 17:29 (real, 12-29): 1: 330 = 3c7e70db09 local (contains 27's ec644722d); src+docs +1527/-134; 646 -> 0 of 828 wrong accepted; correct 1,114 -> 1,062 of 1,132 (70 lost, 18 gained, all with a tested way round; >8 block claims from one start none); 3 existing tests change; merges master next, then page -> USER (ask again).
 - 17:36 (real, 12-29): 14: C, D, B, 21's A work locally (~60 programs); mark at the HAND-OVER kept (5 lines against 150-200 for links): new loss = comparing/copying/passing x after ref(b) unless its contract says the block is unchanged; 21 measures; goes on the page. 3: 8207's expansion/raise-lower/fact stability clean.
+- 17:44 (real, 12-29): rows 516, 517 new (false refusals, 27).
