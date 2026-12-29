@@ -7258,6 +7258,11 @@ impl SymbolicMemory {
             .file_freed(&self.heap.deallocated_allocations);
     }
 
+    /// Whether `block` counts as freed under exactly this name.
+    pub(in crate::kernel) fn is_recorded_freed(&self, block: &Address) -> bool {
+        self.heap.deallocated_allocations.contains_key(block)
+    }
+
     /// Records that `block` may have been freed, so that a pointer into it is
     /// not used. No byte changes, and nothing follows from the record but
     /// refusals.
@@ -15072,6 +15077,34 @@ impl ExecutionState {
             super::intern_memory_ref(&self.state_at().memory),
         );
         self.join_held_since(&[left, right]);
+        self.meet_held_instances(&[left, right]);
+    }
+
+    /// Of the resources that hide a pointer, only an instance every arm holds
+    /// is known where they meet.
+    pub(in crate::kernel) fn meet_held_instances(&mut self, arms: &[&Self]) {
+        let mut resources = self.resources.clone();
+        let mut renewed = Vec::new();
+        for arm in arms {
+            renewed.extend(resources.meet_held_instances(&arm.resources));
+        }
+        if !renewed.is_empty() {
+            self.resources = resources;
+            self.succeed_instances(renewed);
+        }
+    }
+
+    /// Records what each renewed instance may have been.
+    pub(in crate::kernel) fn succeed_instances(
+        &mut self,
+        renewed: Vec<super::resource_algebra::RenewedInstance>,
+    ) {
+        for (instance, earlier) in renewed {
+            crate::instrumentation::record_deterministic_work(1);
+            self.state_at_mut()
+                .point
+                .succeed_instances(instance, earlier);
+        }
     }
 
     pub fn prepare_interface_join_point(
@@ -15152,6 +15185,7 @@ impl ExecutionState {
             super::intern_memory_ref(&self.state_at().memory),
         );
         self.join_held_since(exits);
+        self.meet_held_instances(exits);
     }
 
     /// Summarize the installed inputs while establishing an execution entry.

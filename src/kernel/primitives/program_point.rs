@@ -1031,9 +1031,11 @@ pub struct PathLink(
 ///   thread's join and a published payload. Each renews the names where it adds
 ///   the resource.
 ///
-/// Within a stretch a name also belongs to one held instance
-/// ([`super::HeldInstance`]), since two instances with equal arguments can hide
-/// different pointers.
+/// Where the held instance is known ([`super::HeldInstance`]), the name belongs
+/// to it instead, for as long as it is held: whatever replaces an instance, or
+/// may have, gives a new one. So what folds chose for instances outlives a
+/// stretch. Of arms that meet, the first one's record is kept: an instance both
+/// hold was folded before they split.
 ///
 /// Links share one value until a fold or an opening adds to it, so arms that
 /// did neither meet with the names they split with.
@@ -1056,14 +1058,56 @@ struct WitnessNames {
     /// witness position. A fold may propose one, and then owes the body of it.
     /// No opening reads them, so they outlive the stretch.
     proposals: imbl::HashMap<(u64, usize), super::Address>,
+    /// The instances each renewed one may be, from before it was. Unlike the
+    /// rest, arms that meet keep the records of all.
+    succeeded: imbl::OrdMap<super::HeldInstance, Arc<[super::HeldInstance]>>,
+    /// What the block a returned resource hides was called where a call
+    /// consumed it, or may have been, by the pointer that hides it now.
+    continued: imbl::OrdMap<super::Variable, Arc<[super::Address]>>,
+}
+
+/// `first` with what the others add. Shared parts are not visited.
+fn union_of_arms<K: Clone + Ord, V: Clone + PartialEq>(
+    first: &imbl::OrdMap<K, V>,
+    rest: impl IntoIterator<Item = imbl::OrdMap<K, V>>,
+) -> imbl::OrdMap<K, V> {
+    let mut union = first.clone();
+    for arm in rest {
+        let added: Vec<_> = union
+            .diff(&arm)
+            .filter_map(|item| {
+                crate::instrumentation::record_deterministic_work(1);
+                match item {
+                    imbl::ordmap::DiffItem::Add(key, value) => Some((key.clone(), value.clone())),
+                    _ => None,
+                }
+            })
+            .collect();
+        union.extend(added);
+    }
+    union
 }
 
 impl WitnessNames {
-    fn starting_at(id: ProgramPointId, before: Option<&Arc<Self>>) -> Option<Arc<Self>> {
+    fn starting_at(id: ProgramPointId, arms: &[PathLink]) -> Option<Arc<Self>> {
+        let none = Self::default();
+        let mut arms = arms.iter().map(|arm| arm.3.as_deref().unwrap_or(&none));
+        let first = arms.next().unwrap_or(&none);
+        let rest: Vec<_> = arms.collect();
         Some(Arc::new(Self {
             since: Some(id),
-            proposals: before.map_or_else(Default::default, |names| names.proposals.clone()),
-            ..Self::default()
+            selected: Default::default(),
+            chosen: first.chosen.clone(),
+            nested: first.nested.clone(),
+            proposals: first.proposals.clone(),
+            succeeded: union_of_arms(
+                &first.succeeded,
+                rest.iter().map(|arm| arm.succeeded.clone()),
+            ),
+            continued: union_of_arms(
+                &first.continued,
+                rest.iter().map(|arm| arm.continued.clone()),
+            ),
         }))
     }
 }
@@ -1584,7 +1628,7 @@ impl PathLink {
     /// Another owner may have replaced a folded resource here, so the
     /// witnesses of a body opened from now on are new.
     pub(in crate::kernel) fn renew_witness_names(&mut self) {
-        self.3 = WitnessNames::starting_at(ProgramPointId::fresh(), self.3.as_ref());
+        self.3 = WitnessNames::starting_at(ProgramPointId::fresh(), std::slice::from_ref(self));
     }
 
     /// The stretch of the path a witness named here belongs to.
@@ -1637,6 +1681,68 @@ impl PathLink {
         self.3
             .as_ref()
             .is_some_and(|names| names.nested.contains_key(&outer))
+    }
+
+    /// Whether anything on the way here was renewed.
+    pub(in crate::kernel) fn renews_instances(&self) -> bool {
+        (self.3.as_ref())
+            .is_some_and(|names| !(names.succeeded.is_empty() && names.continued.is_empty()))
+    }
+
+    /// Record that `renewed` may be any of `earlier`.
+    pub(in crate::kernel) fn succeed_instances(
+        &mut self,
+        renewed: super::HeldInstance,
+        earlier: Vec<super::HeldInstance>,
+    ) {
+        self.witness_names_mut()
+            .succeeded
+            .insert(renewed, earlier.into());
+    }
+
+    /// The instances `instance` may have been: those it was recorded for, and
+    /// for the one at a clause of another, those at that clause of what the
+    /// other may have been.
+    pub(in crate::kernel) fn succeeded_by(
+        &self,
+        instance: super::HeldInstance,
+    ) -> Vec<super::HeldInstance> {
+        crate::instrumentation::record_deterministic_work(1);
+        let Some(names) = &self.3 else {
+            return Vec::new();
+        };
+        let mut earlier =
+            (names.succeeded.get(&instance)).map_or_else(Vec::new, |all| all.to_vec());
+        if let Some((outer, index)) = instance.place() {
+            earlier.extend(self.succeeded_by(outer).into_iter().map(|outer| {
+                self.nested_instance(outer, index)
+                    .unwrap_or_else(|| outer.inside(index))
+            }));
+        }
+        earlier
+    }
+
+    /// Record that `block` may be the block the hidden pointer `returned` is of.
+    pub(in crate::kernel) fn record_continued_block(
+        &mut self,
+        returned: super::Variable,
+        block: super::Address,
+    ) {
+        let continued = &mut self.witness_names_mut().continued;
+        let mut blocks = continued
+            .get(&returned)
+            .map_or_else(Vec::new, |blocks| blocks.to_vec());
+        blocks.push(block);
+        continued.insert(returned, blocks.into());
+    }
+
+    pub(in crate::kernel) fn continued_blocks(
+        &self,
+        returned: super::Variable,
+    ) -> &[super::Address] {
+        (self.3.as_ref())
+            .and_then(|names| names.continued.get(&returned))
+            .map_or(&[], |blocks| blocks)
     }
 
     pub(in crate::kernel) fn nest_instance(
@@ -1827,7 +1933,16 @@ impl PathLink {
     pub(crate) fn loop_head(&self) -> Option<ProgramPointId> {
         let node = self.node()?;
         let log = node.steps.as_deref()?;
-        matches!(*log.step, MemoryDerivation::LoopHavoc { .. }).then_some(node.id)
+        match (&*log.step, &*node.predecessors) {
+            (MemoryDerivation::LoopHavoc { .. }, _) => Some(node.id),
+            // The head may note after that step what a pass may have freed.
+            (MemoryDerivation::ContractAllocationClaimsChanged { .. }, [head]) => {
+                let head = head.node()?;
+                let log = head.steps.as_deref()?;
+                matches!(*log.step, MemoryDerivation::LoopHavoc { .. }).then_some(head.id)
+            }
+            _ => None,
+        }
     }
 
     /// A new point where two arms that split at `split` rejoin with
@@ -1876,7 +1991,7 @@ impl PathLink {
             {
                 first.3.clone()
             }
-            arms => WitnessNames::starting_at(id, arms.first().and_then(|arm| arm.3.as_ref())),
+            arms => WitnessNames::starting_at(id, arms),
         };
         let node = Arc::new(PointNode {
             id,
@@ -1965,7 +2080,7 @@ impl PathLink {
                 .is_some_and(|log| !log.keeps_folded_resources);
         let witnesses = match predecessors.as_ref() {
             [parent] if !replaced => parent.3.clone(),
-            arms => WitnessNames::starting_at(id, arms.first().and_then(|arm| arm.3.as_ref())),
+            arms => WitnessNames::starting_at(id, arms),
         };
         let node = Arc::new({
             let edge = indexed_transition(&predecessors, steps.as_deref(), &memory, transition);

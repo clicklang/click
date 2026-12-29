@@ -577,7 +577,7 @@ pub(crate) fn resolve_observed_publications(
             next.resources = ResourceContext::receive_published_payload(
                 PublishedPayloadReceipt {
                     residual: resources,
-                    payload: payload_fact(right),
+                    payload: payload_fact(right).without_held_instance(),
                 },
                 assumptions,
             );

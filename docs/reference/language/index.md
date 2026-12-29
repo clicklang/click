@@ -3431,22 +3431,33 @@ Unfolding never uses it, since two pointers can have one address
 
 Folding a resource and unfolding it again finds the same witness
 (`mdtests/a_witness_stays_the_same_until_the_resource_is_replaced.md`). The
-witness is a new pointer after anything that could have replaced the resource: a
-call whose contract transfers a resource that has a body, a lock, a thread's
-join, or a branch with an arm that folded a resource that binds a witness
+witness is a new pointer after anything that could have replaced that resource: a
+call whose contract takes it, alone or inside another resource, a lock, a thread's
+join, or a branch with an arm that folded it or handed it over
 (`mdtests/a_witness_is_new_after_a_call_that_returns_the_resource_rejected.md`).
-It is also new after three constructs that need not have replaced it:
+Calls, branches and `with` blocks that take only other resources keep it
+(`mdtests/a_hidden_pointer_stays_the_same_beside_another_resource.md`), unless the
+resource has a `field`: its witness is new after a call that takes any resource
+with a body, and after a `with` block. It is also new after two constructs that
+need not have replaced it:
 
-- a loop that owns any resource that has a body, or has no `owns` clause. A loop
-  that owns only memory or abstract resources keeps the witness
-  (`mdtests/a_loop_that_lends_only_memory_leaves_a_hidden_pointer_alone.md`);
-- a `branch` whose `ensuring` lists the resource, even when no arm folded it;
-- a `with` block on any resource, even an empty block, for the resources nested in
-  the one it opens and for every other one folded before it.
+- a loop that owns the resource, or has no `owns` clause. A loop that owns only
+  memory, abstract resources or other resources keeps the witness
+  (`mdtests/a_loop_that_lends_only_memory_leaves_a_hidden_pointer_alone.md`), and
+  an invariant such as `b->p == x` carries it over any loop
+  (`mdtests/a_saved_pointer_is_usable_while_its_box_keeps_the_block.md`);
+- a `branch` whose `ensuring` lists the resource, even when no arm folded it.
+
+A free of the block also ends the pointers saved before the witness was new. After
+`x = b->p; look(b); end(b);`, where `end` frees the block, `x` may not be used,
+whether or not the contract of `look` says that the block stayed the same
+(`mdtests/a_saved_pointer_is_freed_with_its_box_after_the_box_was_lent_rejected.md`).
+After a loop whose body may free it, `x` may not be used unless an invariant ties
+it to the resource
+(`mdtests/a_saved_pointer_may_be_freed_in_a_loop_rejected.md`).
 
 To keep the witness, unfold the resource before the loop or the branch, own what
-it holds across, and fold it afterwards. Instead of `with(p) { ... }`, unfold `p`
-and fold it again.
+it holds across, and fold it afterwards.
 
 Resources that bind a witness are separate instances even when their arguments
 are equal: each `r(0)` has its own pointer, and folding one inside another

@@ -86,6 +86,46 @@ fn propagate_nested_views(definitions: &mut [CompositeResourceDefinition]) {
     }
 }
 
+/// Marks each definition that owns a named resource whose own body hides a
+/// block, or owns a definition marked here.
+fn propagate_named_hidden_blocks(
+    definitions: &mut [CompositeResourceDefinition],
+    owners: &[Vec<usize>],
+) {
+    let hiding: std::collections::BTreeSet<String> = definitions
+        .iter()
+        .filter(|definition| definition.hides_its_own_block())
+        .map(|definition| definition.name.clone())
+        .collect();
+    let mut pending = VecDeque::new();
+    for (index, definition) in definitions.iter_mut().enumerate() {
+        let arms = || definition.matched.iter().flat_map(|body| &body.arms);
+        let children = definition
+            .children
+            .iter()
+            .chain(arms().flat_map(|arm| &arm.children))
+            .map(|child| child.resource.as_str());
+        let named = definition
+            .contains
+            .iter()
+            .chain(arms().flat_map(|arm| &arm.contains))
+            .filter(|spec| matches!(spec.term(), super::ResourceTerm::Instance { .. }))
+            .filter_map(|spec| spec.contained_definition_name());
+        if children.chain(named).any(|name| hiding.contains(name)) {
+            definition.nests_a_named_hidden_block = true;
+            pending.push_back(index);
+        }
+    }
+    while let Some(child) = pending.pop_front() {
+        for &parent in &owners[child] {
+            if !definitions[parent].nests_a_named_hidden_block {
+                definitions[parent].nests_a_named_hidden_block = true;
+                pending.push_back(parent);
+            }
+        }
+    }
+}
+
 /// Marks each definition that binds a pointer in its body, or owns a resource
 /// marked here.
 fn propagate_hidden_pointers(definitions: &mut [CompositeResourceDefinition]) {
@@ -97,6 +137,7 @@ fn propagate_hidden_pointers(definitions: &mut [CompositeResourceDefinition]) {
             pending.push_back(index);
         }
     }
+    propagate_named_hidden_blocks(definitions, &owners);
     while let Some(child) = pending.pop_front() {
         for &parent in &owners[child] {
             if !definitions[parent].hides_pointer {

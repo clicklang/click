@@ -15029,3 +15029,73 @@ fn a_call_that_returns_nodes_beside_a_list_reads_only_what_it_is_given() {
         "the record reads the nodes the call is not given: {kept:?}"
     );
 }
+
+/// Work to verify a function that saves the pointer a resource hides, does
+/// `body` `steps` times, frees the block and drops the pointer, beside
+/// `unrelated` resources of the same kind.
+fn renewed_hidden_block_sample(
+    (body, tactic): (&str, &str),
+    steps: usize,
+    unrelated: usize,
+) -> ScalingSample {
+    let others = |one: &dyn Fn(usize) -> String| (0..unrelated).map(one).collect::<String>();
+    let c = format!(
+        "struct box {{ int *p; }};
+        void look(struct box *b); void end(struct box *b);
+        int f(struct box *b, int k{}) {{ int *x = b->p; {} end(b); return 0; }}",
+        others(&|index| format!(", struct box *u{index}")),
+        body.repeat(steps),
+    );
+    let click = format!(
+        "resource bx(b: struct box*) {{
+            let q: int32* where b->p == q;
+            owns b->p; owns q[0..1]; owns allocation(q, 4); fact q != 0;
+        }}
+        verifying \"probe.c\";
+        extern void look(struct box* b) {{ owns bx(b); }}
+        extern void end(struct box* b) {{ consumes bx(b); }}
+        int32 f(struct box* b, int32 k{}) {{ consumes bx(b); {} ensures result == 0; }} by {{
+            unfold(bx(b)); step(); step(); fold(bx(b)); {} step_until(function.exit); close();
+        }}",
+        others(&|index| format!(", struct box* u{index}")),
+        others(&|index| format!("owns bx(u{index}); ")),
+        tactic.repeat(steps),
+    );
+    let (verified, sample) = scaling_sample(steps.max(unrelated), || {
+        verify_c_sources(&click, &[("probe.c", &c)])
+    });
+    verified.unwrap_or_else(|error| panic!("{steps} {unrelated}: {}", error.message()));
+    sample
+}
+
+const LENT: (&str, &str) = ("look(b); ", "step(); ");
+const LENT_IN_AN_ARM: (&str, &str) = (
+    "if (k) { look(b); } ",
+    "branch { true => { step(); } false => { } } ",
+);
+
+/// A free follows a block back through every renewal of the resource that
+/// hides it, each once.
+#[test]
+fn freeing_a_block_whose_resource_was_lent_is_linear_in_the_calls() {
+    let samples = [4, 8, 16, 32].map(|size| renewed_hidden_block_sample(LENT, size, 0));
+    assert_near_linear_scaling("calls that lend the resource", &samples);
+}
+
+#[test]
+fn freeing_a_block_whose_resource_met_itself_is_linear_in_the_branches() {
+    let samples = [2, 4, 8, 16].map(|size| renewed_hidden_block_sample(LENT_IN_AN_ARM, size, 0));
+    assert_near_linear_scaling("branches that lend the resource", &samples);
+}
+
+#[test]
+fn lending_a_resource_is_linear_in_the_resources_beside_it() {
+    let samples = [2, 4, 8, 16].map(|size| renewed_hidden_block_sample(LENT, 1, size));
+    assert_near_linear_scaling("resources beside the lent one", &samples);
+}
+
+#[test]
+fn meeting_a_resource_is_linear_in_the_resources_beside_it() {
+    let samples = [2, 4, 8, 16].map(|size| renewed_hidden_block_sample(LENT_IN_AN_ARM, 1, size));
+    assert_near_linear_scaling("resources beside the renewed one", &samples);
+}

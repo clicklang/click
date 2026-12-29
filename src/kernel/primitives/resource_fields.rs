@@ -214,6 +214,10 @@ pub struct InstanceMark {
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct HeldInstance(std::num::NonZeroU64);
 
+type InstancePlaces = std::collections::HashMap<HeldInstance, (HeldInstance, usize)>;
+static PLACES: std::sync::LazyLock<std::sync::Mutex<InstancePlaces>> =
+    std::sync::LazyLock::new(std::sync::Mutex::default);
+
 impl HeldInstance {
     pub(in crate::kernel) fn fresh() -> Self {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -228,7 +232,26 @@ impl HeldInstance {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         (self, index).hash(&mut hasher);
-        Self(std::num::NonZeroU64::new(hasher.finish() | (1 << 63)).expect("the top bit is set"))
+        let inner = Self(
+            std::num::NonZeroU64::new(hasher.finish() | (1 << 63)).expect("the top bit is set"),
+        );
+        PLACES
+            .lock()
+            .expect("instance places")
+            .insert(inner, (self, index));
+        inner
+    }
+
+    /// The instance whose body [`Self::inside`] gave this one, and the clause.
+    pub(in crate::kernel) fn place(self) -> Option<(Self, usize)> {
+        (self.0.get() >> 63 == 1).then(|| {
+            PLACES
+                .lock()
+                .expect("instance places")
+                .get(&self)
+                .copied()
+                .expect("an inner instance has a place")
+        })
     }
 }
 struct FieldData {

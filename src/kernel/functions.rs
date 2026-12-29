@@ -5450,6 +5450,7 @@ fn execute_verified_function_applications_with_suspension(
             !opens_sealed
                 && !resources.has_owned_allocation_tokens()
                 && !resources.has_folded_composites()
+                && !named_resource_hides_a_block(resources, interface)
         };
         let allocation_delta =
             if token_free(&transfer.callee_resources) && token_free(&output_resources) {
@@ -5538,6 +5539,7 @@ fn execute_verified_function_applications_with_suspension(
             retired_allocations,
             retired_apart_from_views,
             continued_tokens,
+            continued_blocks,
         } = match allocation_delta {
             Ok(result) => result,
             Err(VerifiedAllocationDeltaError::Runtime(error)) => {
@@ -5564,6 +5566,11 @@ fn execute_verified_function_applications_with_suspension(
             continue;
         };
         facts.extend(allocation_effects);
+        for (returned, block) in continued_blocks {
+            post_state
+                .path_link_mut()
+                .record_continued_block(returned, block);
+        }
         // The expansion above stops at an undecided condition, such as whether
         // `result` is null in `list(result)`. The pointer such a resource is
         // about may then be to a block the call made.
@@ -12373,6 +12380,7 @@ fn allocations_known_apart(
 #[cfg(test)]
 mod allocation_continuity_tests;
 
+mod earlier_names;
 mod given_up_folds;
 pub(in crate::kernel) use given_up_folds::{
     AllocationsByAddress, allocations_given_up, blocks_left_unowned, blocks_of_given_up_folds,
@@ -12413,19 +12421,190 @@ fn preserved_heap_retirement_frontier<'a>(
 fn one_of_each_folded_count(
     resources: &ResourceContext,
     interface: &FunctionContractInterface,
+    assumptions: &PureFactContext,
 ) -> Vec<ResourceFact> {
     let hides = |name: &str| {
         interface
             .composite_resource_definition(name)
-            .is_some_and(|definition| {
-                definition.may_own_allocation() && !definition.witnesses().is_empty()
-            })
+            .is_some_and(|definition| definition.may_own_allocation() && definition.hides_pointer)
     };
     resources
         .owned_folded_of_families(hides)
-        .filter(|held| held.owned_quantity() != Some(1))
+        .filter(|held| {
+            held.owned_quantity() != Some(1) && !held.has_proven_zero_quantity(assumptions)
+        })
         .map(|held| ResourceFact::own(held.resource().clone()))
         .collect()
+}
+
+/// A hidden block that a resource holds the right to free only in some case, or
+/// that stands for the blocks of several units.
+struct UnopenedBlock {
+    base: Address,
+    bytes: AllocationSize,
+    /// Whether whoever has the right to free it also owns all of its bytes.
+    owned: bool,
+    /// The context the resource was opened in, with what the bodies say.
+    known: PureFactContext,
+    /// What the bodies say.
+    facts: Arc<[Proposition]>,
+}
+
+/// Resources with the assumptions they are opened under.
+struct Unopened {
+    held: ResourceContext,
+    known: PureFactContext,
+    /// Opened before, and only what is not in it is new.
+    before: Option<ResourceContext>,
+    /// A family inside itself: the blocks in it stand for all the deeper ones.
+    repeated: bool,
+}
+
+/// Whether a named resource in `held` hides a block. It stays folded at a call,
+/// so the block has no name to record as freed.
+fn named_resource_hides_a_block(
+    held: &ResourceContext,
+    interface: &FunctionContractInterface,
+) -> bool {
+    let definition = |name: &str| interface.composite_resource_definition(name);
+    let hides = |name: &str| {
+        definition(name).is_some_and(|definition| {
+            definition.hides_its_own_block() || definition.nests_a_named_hidden_block
+        })
+    };
+    held.owned_folded_of_families(hides)
+        .any(|held| match held.resource() {
+            Resource::Instance(_) => true,
+            Resource::Composite { name, .. } => definition(name.as_str())
+                .is_some_and(|definition| definition.nests_a_named_hidden_block),
+            _ => false,
+        })
+}
+
+/// The hidden blocks `held` has a right to free that opening it does not show:
+/// one unit stands for each count, even one that may be zero, and a condition
+/// that is not decided is taken to hold. The work is that of opening `held`
+/// once for each condition and count in it, and no family is entered twice in
+/// itself. `None` when a named resource hides a block.
+fn hidden_blocks_not_opened(
+    held: &ResourceContext,
+    interface: &FunctionContractInterface,
+    caller_state: &ExecutionState,
+    entry_state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Option<Vec<UnopenedBlock>> {
+    let definitions = interface.composite_resource_definitions();
+    let definition = |name: &str| interface.composite_resource_definition(name);
+    let may_free = |name: &str| definition(name).is_some_and(|family| family.may_own_allocation());
+    let mut blocks = Vec::new();
+    let mut entered = BTreeSet::new();
+    let mut pending = vec![Unopened {
+        held: held.clone(),
+        known: assumptions.clone(),
+        before: Some(ResourceContext::new()),
+        repeated: false,
+    }];
+    let mut first = true;
+    while let Some(next) = pending.pop() {
+        crate::instrumentation::record_deterministic_work(1);
+        let (opened, facts) = open_handed_over_resources(
+            &next.held,
+            definitions,
+            caller_state,
+            entry_state,
+            &next.known,
+        )?;
+        if named_resource_hides_a_block(&opened, interface) {
+            return None;
+        }
+        let facts: Arc<[Proposition]> = facts.into();
+        let known = facts
+            .iter()
+            .cloned()
+            .fold(next.known.clone(), PureFactContext::assume_proposition);
+        // What the call is handed shows its own blocks; they are not new.
+        for token in opened.owned_allocation_tokens().filter(|_| !first) {
+            let Some((pointer, bytes)) = token.allocation_size() else {
+                continue;
+            };
+            let base = pointer.address();
+            let shown = (next.before.as_ref())
+                .is_some_and(|before| before.contains_exact_representation(token));
+            if shown || hidden_pointer_block(base).is_none() {
+                continue;
+            }
+            let owned = !next.repeated
+                && heap_retirement::lent_owned_memory_covers_allocation(
+                    &opened, base, &bytes, &known,
+                );
+            blocks.push(UnopenedBlock {
+                base: base.clone(),
+                bytes,
+                owned,
+                known: known.clone(),
+                facts: facts.clone(),
+            });
+        }
+        first = false;
+        if next.repeated {
+            continue;
+        }
+        for unit in one_of_each_folded_count(&opened, interface, &known) {
+            let repeated = !entered.insert(unit.resource().clone());
+            pending.push(Unopened {
+                held: ResourceContext::new_with_equalities(&known).unchecked_with_fact(unit),
+                known: known.clone(),
+                before: None,
+                repeated,
+            });
+        }
+        let mut undecided = Vec::new();
+        for fold in opened.owned_folded_of_families(may_free) {
+            crate::instrumentation::record_deterministic_work(1);
+            if fold.owned_quantity() != Some(1) {
+                continue;
+            }
+            let guard = written_call_write_guard(
+                fold.resource(),
+                definitions,
+                entry_state,
+                &known,
+                &mut ExecutionBudget::beside_live_state(),
+            )
+            .ok()?;
+            let Some(guard) = guard else {
+                undecided.push(fold);
+                continue;
+            };
+            let Resource::Composite { name, .. } = fold.resource() else {
+                continue;
+            };
+            let repeated = !entered.insert(Resource::Composite {
+                name: name.clone(),
+                arguments: Default::default(),
+            });
+            pending.push(Unopened {
+                held: next.held.clone(),
+                known: known.clone().assume_proposition(guard),
+                before: Some(opened.clone()),
+                repeated,
+            });
+        }
+        let unread = blocks_of_given_up_folds(undecided, definitions, entry_state, &known);
+        blocks.extend(
+            unread
+                .into_iter()
+                .filter(|(pointer, _)| hidden_pointer_block(pointer.address()).is_some())
+                .map(|(pointer, bytes)| UnopenedBlock {
+                    base: pointer.address().clone(),
+                    bytes,
+                    owned: false,
+                    known: known.clone(),
+                    facts: facts.clone(),
+                }),
+        );
+    }
+    Some(blocks)
 }
 
 /// Which pointers opened bodies say the ones they hide are.
@@ -12468,6 +12647,17 @@ impl HiddenBlockAlias {
             .shared()
             .integer_address_root()
             .is_some()
+    }
+
+    /// What the body says of this name and `hidden`, how a hidden pointer spells
+    /// the same block.
+    fn is_hidden_as(&self, hidden: &Address) -> StoredConditionTerm {
+        match &self.pointers {
+            Some([pointer, name]) if pointer.address() == hidden => {
+                StoredConditionTerm::pointer_equal(pointer, name)
+            }
+            _ => StoredConditionTerm::address_equal(hidden, &self.address),
+        }
     }
 
     /// What the body says of two of its names for one block. Nothing is said
@@ -12972,6 +13162,80 @@ fn open_handed_over_resources(
     )
 }
 
+/// The blocks the resources `before` hid, each as they spell it and as the
+/// caller may call it, unless one that `after` hides is shown to be the same
+/// under each of `known`. They are `before` a loop's passes and `after` them.
+pub(in crate::kernel) fn hidden_blocks_left_behind(
+    [before, after]: [Vec<ResourceFact>; 2],
+    [entry, head]: [&ExecutionState; 2],
+    definitions: &[CompositeResourceDefinition],
+    known: &[PureFactContext],
+    assumptions: &PureFactContext,
+) -> Vec<(Address, AllocationSize)> {
+    let open = |owners: Vec<ResourceFact>, state: &ExecutionState| {
+        let held = ResourceContext::new_with_equalities(assumptions).unchecked_with_facts(owners);
+        expand_all_composite_resource_facts_and_propositions_at_state(
+            &held,
+            definitions,
+            &state.clone().with_resource_context(held.clone()),
+            assumptions,
+        )
+    };
+    let Some((before, facts)) = open(before, entry) else {
+        return Vec::new();
+    };
+    if !hides_a_block(&before) {
+        return Vec::new();
+    }
+    let with = |known: &PureFactContext, facts: &[Proposition]| {
+        facts
+            .iter()
+            .cloned()
+            .fold(known.clone(), PureFactContext::assume_proposition)
+    };
+    let (after, later_facts) = open(after, head).unwrap_or_default();
+    let known: Vec<_> = known
+        .iter()
+        .map(|known| with(&with(known, &facts), &later_facts))
+        .collect();
+    let ties = HiddenPointerTies::of(&facts, &with(assumptions, &facts), assumptions);
+    let mut left = Vec::new();
+    for (pointer, bytes) in before
+        .owned_allocation_tokens()
+        .filter_map(ResourceFact::allocation_size)
+    {
+        let block = pointer.address();
+        if hidden_pointer_block(block).is_none() {
+            continue;
+        }
+        let kept = !known.is_empty()
+            && known.iter().all(|known| {
+                after
+                    .owned_allocation_tokens()
+                    .filter_map(ResourceFact::allocation_size)
+                    .any(|(pointer, size)| {
+                        crate::instrumentation::record_deterministic_work(1);
+                        matches!(
+                            allocation_continuity(block, &bytes, pointer.address(), &size, known),
+                            AllocationContinuity::Same
+                        )
+                    })
+            });
+        if !kept {
+            let (names, _) = ties.names_of(block);
+            left.extend(names.into_iter().map(|name| (name.address, bytes.clone())));
+            left.extend(
+                entry
+                    .earlier_names_of(block, assumptions)
+                    .into_iter()
+                    .map(|name| (name, bytes.clone())),
+            );
+            left.push((block.clone(), bytes));
+        }
+    }
+    left
+}
+
 /// What the call writes, with a hidden block it is handed written the way its
 /// free will be, by the caller's name. A cell apart from the writes is then
 /// known to be apart from the free, as it is for a block the caller names
@@ -13145,7 +13409,16 @@ fn apply_verified_heap_allocation_delta(
     // Expansion can fail even when neither side contains an allocation.
     // Only after both inspections succeed can we skip deriving the facts
     // used to compare allocation identities.
+    let unopened = hidden_blocks_not_opened(
+        input_resources,
+        interface,
+        mutex_state,
+        entry_state,
+        assumptions,
+    )
+    .ok_or_else(uninspected_input)?;
     if !opens_sealed
+        && unopened.is_empty()
         && !input.has_owned_allocation_tokens()
         && !output.has_owned_allocation_tokens()
     {
@@ -13166,6 +13439,59 @@ fn apply_verified_heap_allocation_delta(
             assumptions.assume_proposition(fact)
         });
     let mut possibly_freed = Vec::new();
+    let returned_unopened = if unopened.is_empty() {
+        Vec::new()
+    } else {
+        hidden_blocks_not_opened(
+            output_resources,
+            interface,
+            output_state,
+            output_state,
+            assumptions,
+        )
+        .ok_or_else(uninspected_output)?
+    };
+    for block in &unopened {
+        let returned = output
+            .owned_allocation_tokens()
+            .filter_map(ResourceFact::allocation_size)
+            .map(|(pointer, bytes)| (pointer.address().clone(), bytes, &continuity_assumptions))
+            .chain(
+                returned_unopened
+                    .iter()
+                    .map(|back| (back.base.clone(), back.bytes.clone(), &back.known)),
+            )
+            .any(|(base, bytes, known)| {
+                crate::instrumentation::record_deterministic_work(1);
+                let known = (block.facts.iter().cloned())
+                    .fold(known.clone(), PureFactContext::assume_proposition);
+                matches!(
+                    allocation_continuity(&block.base, &block.bytes, &base, &bytes, &known),
+                    AllocationContinuity::Same
+                )
+            });
+        if returned {
+            continue;
+        }
+        let ties = HiddenPointerTies::of(&block.facts, &block.known, assumptions);
+        possibly_freed.extend(
+            ties.possible_names_of(&block.base, &[])
+                .into_iter()
+                .chain(mutex_state.earlier_names_of(&block.base, &block.known))
+                .map(|name| (name, block.bytes.clone())),
+        );
+        let range = block.bytes.byte_range(block.base.clone());
+        if block.owned {
+            // Memory the call is handed is apart from the caller's views and
+            // from the storage of live mutexes.
+            retired_apart_from_views.insert(range.clone());
+        } else if let Some(error) =
+            super::mutexes::storage_retirement_refusal(mutex_state, &range, &allocation_assumptions)
+        {
+            return Err(VerifiedAllocationDeltaError::Runtime(error));
+        }
+        retired_allocations.push(range);
+    }
     let hidden_pointers =
         HiddenPointerTies::of(&hidden_block_facts, &allocation_assumptions, assumptions);
     // A move may hide an allocation in a new owner. Inspect just those
@@ -13276,7 +13602,7 @@ fn apply_verified_heap_allocation_delta(
             // A count of units that each hide a block stays folded. One unit shows
             // the name they share, which this call then cannot have freed.
             .and_then(|kept| {
-                let units = one_of_each_folded_count(&kept, interface);
+                let units = one_of_each_folded_count(&kept, interface, assumptions);
                 if units.is_empty() {
                     return Some(kept);
                 }
@@ -13350,6 +13676,7 @@ fn apply_verified_heap_allocation_delta(
         blocks.contain(base, bytes, &allocation_assumptions)
     };
 
+    let mut continued_blocks = Vec::new();
     for &(fact, pointer, ref bytes) in &input_allocations {
         let base = pointer.address().clone();
         if output
@@ -13400,6 +13727,8 @@ fn apply_verified_heap_allocation_delta(
             .filter(|(output, ..)| !base.blocks_proven_distinct(output.address()))
             .collect::<Vec<_>>();
         let mut continuity_is_undecided = false;
+        // The block may have come back under a name no later free leads from.
+        let mut may_be_back_unnamed = false;
         if !candidates.is_empty() {
             let mut retained = false;
             for (output_pointer, output_bytes, returned, kept, continued) in candidates {
@@ -13413,6 +13742,11 @@ fn apply_verified_heap_allocation_delta(
                 ) {
                     AllocationContinuity::Same => {
                         retained = true;
+                        if output_base.base != base.base
+                            && let Some(returned) = hidden_pointer_block(output_base)
+                        {
+                            continued_blocks.push((returned, base.clone()));
+                        }
                         if let Some(returned) = returned
                             && output_base.base != base.base
                             && !continued_tokens.iter().any(|(token, _)| token == *returned)
@@ -13422,6 +13756,14 @@ fn apply_verified_heap_allocation_delta(
                     }
                     AllocationContinuity::Distinct => {}
                     AllocationContinuity::Undecided(_) => {
+                        if !kept {
+                            match hidden_pointer_block(output_base) {
+                                Some(returned) => {
+                                    continued_blocks.push((returned, base.clone()));
+                                }
+                                None => may_be_back_unnamed = true,
+                            }
+                        }
                         let is_another = || {
                             allocations_known_apart(
                                 pointer,
@@ -13455,7 +13797,10 @@ fn apply_verified_heap_allocation_delta(
                 continue;
             }
         }
-        continuity_is_undecided = continuity_is_undecided || may_be_folded(&base, bytes);
+        if may_be_folded(&base, bytes) {
+            continuity_is_undecided = true;
+            may_be_back_unnamed = true;
+        }
         // Both retirement outcomes give up the input allocation's identity.
         // A retained caller resource must be separate from its entire extent.
         if let Some(resource) = caller_resource_left_stale_by_retirement(
@@ -13486,6 +13831,33 @@ fn apply_verified_heap_allocation_delta(
         let (undecided, left_out) =
             hidden_pointers.undecided_about(&spellings, names.first().map(|name| &name.address));
         effects.extend(undecided.into_iter().map(ExecutionPureFact::new));
+        // The caller may know the hidden pointer from an opening or a fold, and
+        // call it by names the body does not have, such as what was read there
+        // before a store. The free is of those too.
+        if let Some(name) = names.first() {
+            effects.extend(
+                spellings
+                    .iter()
+                    .filter(|hidden| {
+                        let known = &assumptions.equality_graph;
+                        known.aliased_pointers_on_line_of(hidden).next().is_some()
+                    })
+                    .map(|hidden| {
+                        let same = name.is_hidden_as(hidden);
+                        ExecutionPureFact::new(Proposition::ConditionIs(same, true))
+                    }),
+            );
+        }
+        possibly_freed.extend(
+            spellings
+                .iter()
+                .flat_map(|hidden| mutex_state.earlier_names_of(hidden, &allocation_assumptions))
+                .filter(|name| {
+                    !preserved_caller_resources.holds_byte_at(name, &allocation_assumptions)
+                        && !output_resources.holds_byte_at(name, &allocation_assumptions)
+                })
+                .map(|name| (name, bytes.clone())),
+        );
         // A pointer of the caller's that may be the block's is not used after
         // the call, unless what the caller still holds shows that it is live.
         if left_out {
@@ -13556,6 +13928,9 @@ fn apply_verified_heap_allocation_delta(
         }
         retired_allocations.push(retired);
         if continuity_is_undecided {
+            if may_be_back_unnamed && !names.is_empty() {
+                possibly_freed.push((base.clone(), bytes.clone()));
+            }
             // An undecided return admits a free, but does not assert one.
             memory = memory
                 .retire_contract_heap_allocation_claim(&base, bytes, &allocation_assumptions)
@@ -13634,6 +14009,7 @@ fn apply_verified_heap_allocation_delta(
         retired_allocations,
         retired_apart_from_views,
         continued_tokens,
+        continued_blocks,
     })
 }
 
@@ -13667,6 +14043,9 @@ struct VerifiedAllocationDelta {
     /// Those of them wholly inside `FunctionResourceTransfer::writes_apart_from_views`.
     retired_apart_from_views: BTreeSet<MemoryRange>,
     continued_tokens: Vec<(ResourceFact, ResourceFact)>,
+    /// The hidden pointers of returned resources whose blocks are, or may be,
+    /// ones the call consumed, with what those were called.
+    continued_blocks: Vec<(Variable, Address)>,
 }
 
 impl VerifiedAllocationDelta {
@@ -13677,6 +14056,7 @@ impl VerifiedAllocationDelta {
             retired_allocations: Vec::new(),
             retired_apart_from_views: BTreeSet::new(),
             continued_tokens: Vec::new(),
+            continued_blocks: Vec::new(),
         }
     }
 }
@@ -16955,7 +17335,9 @@ fn evaluate_contract_return_resource_context(
         let canonical = canonical_for_entry_borrows
             .get_mut(&checked.fact)
             .and_then(VecDeque::pop_front)
-            .unwrap_or_else(|| checked.fact.clone());
+            .unwrap_or_else(|| checked.fact.clone())
+            // The callee may have opened it, and closed it with other pointers.
+            .without_held_instance();
         entry_borrows
             .entry(borrowed_resource_key(requirement))
             .or_default()
@@ -18412,15 +18794,20 @@ fn bind_composite_witness_values(
                 })
             })
             .or_else(|| folding.and(state.path_link().proposed_witness(key, index).cloned()));
-        // A witness is named by the instance that introduces it: the
-        // definition, the witness position, the argument values, the held
-        // instance, the word's own value term, and the stretch of the path on
+        // A witness is named by the definition, the witness position, the
+        // argument values and the held instance, whose pointers stay the same
+        // until it is opened, or replaced by a new instance.
+        //
+        // Where the instance is not known, the name has the word's own value
+        // term, and the stretch of the path on
         // which no other owner could have replaced the resource. The word term survives
         // materializing the body's cells, which store that same symbolic
         // load, and changes when the word is stored, so every site that
         // instantiates the same body at the same word names the same pointer
         // while a later store names another.
-        let name = {
+        let name = if let Some(instance) = instance.flatten() {
+            earlier_names::witness_name(key, index, instance)
+        } else {
             use std::hash::{Hash, Hasher};
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
             key.hash(&mut hasher);

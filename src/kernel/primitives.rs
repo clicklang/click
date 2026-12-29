@@ -7201,6 +7201,11 @@ pub struct CompositeResourceDefinition {
     /// arguments are different instances. Computed when definitions are
     /// installed.
     pub(super) hides_pointer: bool,
+    /// Whether the body owns, at any depth, a named resource whose own body
+    /// hides a pointer and can own an allocation. A call does not open a named
+    /// resource, so it could not name the block it may free. Computed when
+    /// definitions are installed.
+    pub(super) nests_a_named_hidden_block: bool,
     /// Declared `authorized resource`: only these families take part in
     /// population accounting.
     pub(super) authorized: bool,
@@ -7230,6 +7235,10 @@ pub struct CompositeResourceDefinition {
     /// owns, so that nothing can change it while the instance is held folded.
     /// Computed with `footprint_reads_memory`.
     pub(super) footprint_reads_only_owned_cells: bool,
+    /// The same, taking a pointer the body hides as given: one held instance
+    /// keeps the pointers it hides. Nothing in such a body, at any depth, is a
+    /// `views`, so whatever it shows is memory the instance owns.
+    pub(super) held_footprint_is_fixed: bool,
     /// By argument position, whether owning a folded instance shows that
     /// pointer argument live or null. Computed when definitions are installed
     /// (`owned_footprint_reach`).

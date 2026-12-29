@@ -2018,6 +2018,9 @@ impl RangeOwners<'_> {
     }
 }
 
+/// A new instance, and the ones it may have been.
+pub(in crate::kernel) type RenewedInstance = (HeldInstance, Vec<HeldInstance>);
+
 impl ResourceContext {
     /// Install transferred guard custody using its exact authority key.
     /// The owning rule has consumed its supplier; this checks exclusivity
@@ -3477,6 +3480,146 @@ impl ResourceContext {
             .with_inserted(entry, before.with_instance_mark(mark));
         storage.materialized = std::sync::OnceLock::new();
         self.storage = std::sync::Arc::new(storage);
+    }
+
+    /// Makes each entry of `entries` an instance nothing is known about. A body
+    /// expanded before names the pointers of the instance it was.
+    /// Returns each owner's new instance with the one it was.
+    fn renew_instances_of(
+        &mut self,
+        entries: impl IntoIterator<Item = ResourceEntryId>,
+    ) -> Vec<RenewedInstance> {
+        let mut renewed = Vec::new();
+        for entry in entries {
+            crate::instrumentation::record_deterministic_work(1);
+            let occurrence = self.occurrence(entry);
+            if self
+                .storage
+                .expansions_by_support_occurrence
+                .get(&occurrence)
+                .is_some()
+            {
+                let context = std::mem::take(self);
+                *self = context.without_cached_supported_expansion_for_occurrence(occurrence);
+            }
+            let instance = HeldInstance::fresh();
+            if let Some(before) = self.fact(entry).owned_held_instance() {
+                renewed.push((instance, vec![before]));
+            }
+            self.set_instance_of_entry(entry, instance);
+        }
+        renewed
+    }
+
+    fn may_be_renewed(&self, entry: ResourceEntryId) -> bool {
+        let fact = self.fact(entry);
+        fact.instance_mark().hides_pointer
+            && (fact.is_view() || fact.owned_held_instance().is_some())
+    }
+
+    /// Where arms meet, an instance that `arm` does not hold may have been
+    /// replaced on the way. Persistent differences visit only what the arms
+    /// changed. Returns the renewed instances, each with those it may be: the
+    /// one it was here, and those of the same resource that only `arm` holds.
+    pub(in crate::kernel) fn meet_held_instances(&mut self, arm: &Self) -> Vec<RenewedInstance> {
+        let of_owners = arm
+            .storage
+            .index
+            .held_instances
+            .diff(&self.storage.index.held_instances)
+            .filter_map(|(_, before, here)| here.copied().filter(|_| before.is_none()));
+        let of_views = arm
+            .storage
+            .entry_by_occurrence
+            .diff(&self.storage.entry_by_occurrence)
+            .filter_map(|(_, before, here)| here.copied().filter(|_| before.is_none()))
+            .filter(|entry| self.fact(*entry).is_view());
+        let replaced: Vec<_> = of_owners
+            .chain(of_views)
+            .filter(|entry| self.may_be_renewed(*entry))
+            .collect();
+        if replaced.is_empty() {
+            return Vec::new();
+        }
+        let mut of_resource = BTreeMap::<Resource, Vec<HeldInstance>>::new();
+        let mut of_family = BTreeMap::<String, Vec<HeldInstance>>::new();
+        let only_in_arm = self
+            .storage
+            .index
+            .held_instances
+            .diff(&arm.storage.index.held_instances)
+            .filter_map(|(instance, before, there)| {
+                there
+                    .filter(|_| before.is_none())
+                    .map(|entry| (*instance, *entry))
+            });
+        for (instance, entry) in only_in_arm {
+            crate::instrumentation::record_deterministic_work(1);
+            let resource = arm.fact(entry).resource();
+            if let Resource::Composite { name, .. } = resource {
+                of_family
+                    .entry(name.to_string())
+                    .or_default()
+                    .push(instance);
+            }
+            of_resource
+                .entry(resource.clone())
+                .or_default()
+                .push(instance);
+        }
+        let mut renewed = self.renew_instances_of(replaced);
+        for (instance, earlier) in &mut renewed {
+            let entry = self.storage.index.held_instances.get(instance);
+            let resource = entry.map(|entry| self.fact(*entry).resource());
+            // The arm may hold it with arguments that are only known equal.
+            let there = resource.and_then(|resource| {
+                of_resource.get(resource).or_else(|| match resource {
+                    Resource::Composite { name, .. } => of_family.get(&name.to_string()),
+                    _ => None,
+                })
+            });
+            earlier.extend(there.into_iter().flatten());
+        }
+        renewed
+    }
+
+    /// At a loop's head, what the loop holds of the resources that hide a
+    /// pointer may be what an earlier pass put there: the instances that supply
+    /// `declared`, or every owner and what it shows when the loop declares
+    /// nothing. Returns each owner as it was and as it is now, and the renewed
+    /// instances with those they were.
+    pub(in crate::kernel) fn renew_instances_at_loop_head(
+        &mut self,
+        declared: Option<&Self>,
+    ) -> ([Vec<ResourceFact>; 2], Vec<RenewedInstance>) {
+        let entries: Vec<_> = match declared {
+            Some(declared) => {
+                let mut taken = TakenInstances::default();
+                declared
+                    .composite_entries()
+                    .into_iter()
+                    .map(|entry| declared.fact(entry).clone().without_held_instance())
+                    .filter(ResourceFact::is_own)
+                    .filter_map(|clause| {
+                        let held = self.take_held_instance(&clause, &mut taken)?;
+                        let instance = held.owned_held_instance()?;
+                        self.storage.index.held_instances.get(&instance).copied()
+                    })
+                    .collect()
+            }
+            None => self.composite_entries().into_iter().collect(),
+        };
+        let entries: Vec<_> = entries
+            .into_iter()
+            .filter(|entry| self.may_be_renewed(*entry))
+            .collect();
+        let owners = |context: &Self| {
+            let facts = entries.iter().map(|entry| context.fact(*entry));
+            facts.filter(|fact| fact.is_own()).cloned().collect()
+        };
+        let before = owners(self);
+        let renewed = self.renew_instances_of(entries.iter().copied());
+        ([before, owners(self)], renewed)
     }
 
     /// The instance held here that supplies `clause`, which names none itself.
@@ -16985,7 +17128,9 @@ impl ResourceFact {
         })
     }
 
-    fn without_held_instance(self) -> Self {
+    /// This fact without saying which instance it is, for one that another
+    /// owner had: a context gives it a new number when it takes it in.
+    pub(in crate::kernel) fn without_held_instance(self) -> Self {
         let mark = self.instance_mark();
         self.with_instance_mark(InstanceMark {
             identity: None,

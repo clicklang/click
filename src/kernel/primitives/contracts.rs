@@ -2757,6 +2757,7 @@ impl CompositeResourceDefinition {
             has_a_view: false,
             nests_a_view: false,
             hides_pointer: false,
+            nests_a_named_hidden_block: false,
             authorized: false,
             reaches_population: false,
             may_own_allocation: false,
@@ -2764,6 +2765,7 @@ impl CompositeResourceDefinition {
             owns_an_abstract_resource: false,
             footprint_reads_memory: true,
             footprint_reads_only_owned_cells: false,
+            held_footprint_is_fixed: false,
             shown_arguments: Vec::new(),
             facts_claim_liveness: false,
             contains,
@@ -3137,6 +3139,11 @@ impl CompositeResourceDefinition {
     /// an allocation, or an abstract resource a call moved one into.
     pub(crate) fn may_hide_a_block(&self) -> bool {
         self.may_own_allocation || self.owns_an_abstract_resource
+    }
+
+    /// Whether the body itself hides a pointer, and an instance can own a block.
+    pub(crate) fn hides_its_own_block(&self) -> bool {
+        self.may_own_allocation && !self.witnesses.is_empty()
     }
 
     pub fn is_thread_confined(&self) -> bool {

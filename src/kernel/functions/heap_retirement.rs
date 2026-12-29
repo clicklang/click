@@ -1,4 +1,5 @@
 //! Check the resources left behind when a heap block loses its identity.
+use super::given_up_folds::composite_definition;
 use super::*;
 
 enum Retirement<'a> {
@@ -152,6 +153,7 @@ struct RetiredBlock {
     /// The state the block was held in: a containment fact about a resource
     /// whose footprint is read from memory names the state it describes.
     described: StateDescription,
+    definitions: Option<Arc<[CompositeResourceDefinition]>>,
 }
 
 impl RetiredBlock {
@@ -172,7 +174,25 @@ impl RetiredBlock {
             )),
             settled: entry.owners_kept_outside_open_members(kept, assumptions),
             described: entry.description(),
+            definitions: entry.resource_definitions.clone(),
         })
+    }
+
+    /// Whether every view projected from `owner` is of memory it owns, where no
+    /// containment fact can say so because the owner hides a pointer.
+    fn projects_only_what_it_owns(&self, owner: &ResourceFact) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        let name = match owner.resource() {
+            Resource::Composite { name, .. } => name.as_str(),
+            Resource::Instance(instance) => instance.name(),
+            _ => return false,
+        };
+        self.definitions
+            .as_deref()
+            .and_then(|definitions| composite_definition(definitions, name))
+            .is_some_and(|definition| {
+                definition.hides_pointer && definition.held_footprint_is_fixed
+            })
     }
 
     /// Whether the partition separates kept memory from this block, asked of
@@ -186,6 +206,7 @@ impl RetiredBlock {
             block,
             settled,
             described,
+            ..
         } = self;
         let Resource::Memory(_) = resource.resource() else {
             return false;
@@ -209,11 +230,13 @@ impl RetiredBlock {
                 .owner_projecting_view(resource)
                 .is_some_and(|owner| {
                     owner.has_proven_positive_quantity(assumptions)
-                        && std::iter::once(owner.resource().clone())
-                            .chain(owner.resource().descriptions_in(described))
-                            .any(|owner| {
-                                assumptions.proves_resource_contains(&owner, resource.resource())
-                            })
+                        && (self.projects_only_what_it_owns(owner)
+                            || std::iter::once(owner.resource().clone())
+                                .chain(owner.resource().descriptions_in(described))
+                                .any(|owner| {
+                                    assumptions
+                                        .proves_resource_contains(&owner, resource.resource())
+                                }))
                 })
     }
 }

@@ -6354,6 +6354,14 @@ pub(super) fn prepare_loop_top_state(
     // head's models: the clause arguments are the ones at loop entry, and the
     // models are the fresh ones an arbitrary visit carries.
     let mut kept_with_frame = None;
+    let mut renewed = <[Vec<ResourceFact>; 2]>::default();
+    if resource_specs.is_empty() {
+        let mut resources = top_state.resources().clone();
+        let succeeding;
+        (renewed, succeeding) = resources.renew_instances_at_loop_head(None);
+        top_state = top_state.with_resource_context(resources);
+        top_state.succeed_instances(succeeding);
+    }
     if let Ok((declared, withheld)) = loop_declared_and_withheld_resources(
         &head_state,
         &ordinary_specs,
@@ -6361,8 +6369,14 @@ pub(super) fn prepare_loop_top_state(
         budget,
         false,
     )? {
+        let mut resources = top_state.resources().clone();
+        if !resource_specs.is_empty() {
+            let succeeding;
+            (renewed, succeeding) = resources.renew_instances_at_loop_head(Some(&declared));
+            top_state.succeed_instances(succeeding);
+        }
         let refreshed = with_owner_read_authority_rederived(
-            top_state.resources().clone(),
+            resources,
             declared.facts(),
             definitions,
             &top_state,
@@ -6371,6 +6385,36 @@ pub(super) fn prepare_loop_top_state(
         );
         top_state = top_state.with_resource_context(refreshed);
         kept_with_frame = Some(withheld);
+    }
+    // The caller's names for a block one of these hid may be of a block that
+    // an earlier pass gave up.
+    if !renewed[0].is_empty() && statement_may_end_a_block(body, environment) {
+        let contexts = assume_invariant_checks(
+            &top_state,
+            &entry_state,
+            invariant_checks,
+            &iterations,
+            assumptions,
+            &[],
+            &[],
+            budget,
+        )?;
+        let known: Vec<_> = contexts
+            .iter()
+            .map(|(facts, obligations, _)| {
+                assumptions_with_path_context(assumptions, facts, obligations)
+            })
+            .collect();
+        let left_behind = super::functions::hidden_blocks_left_behind(
+            renewed,
+            [&entry_state, &top_state],
+            definitions,
+            &known,
+            assumptions,
+        );
+        let head = top_state.clone();
+        top_state.note_possibly_freed(left_behind);
+        top_state.continue_held_since(&head);
     }
     // The body holds none of the resources outside the loop's declarations, so
     // a loop that declares nothing with a body, only memory and abstract
@@ -9303,6 +9347,62 @@ fn statement_may_make_a_block(
             statement_may_make_a_block(child, environment)
         }),
     }
+}
+
+/// Whether running `statement` can end an allocation: it frees, or calls a
+/// function not known to be given none.
+fn statement_may_end_a_block(
+    statement: &ProgramStatement,
+    environment: Option<&ExecutionEnvironment>,
+) -> bool {
+    crate::instrumentation::record_deterministic_work(1);
+    match statement {
+        ProgramStatement::Call {
+            function_name,
+            callee: None,
+            dispatch: crate::kernel::CallDispatch::Direct,
+            ..
+        }
+        | ProgramStatement::CallResult {
+            function_name,
+            callee: None,
+            dispatch: crate::kernel::CallDispatch::Direct,
+            ..
+        } => !environment.is_some_and(|environment| takes_no_block(environment, function_name)),
+        ProgramStatement::CallConstruct { .. }
+        | ProgramStatement::Call { .. }
+        | ProgramStatement::CallResult { .. }
+        | ProgramStatement::HeapFree { .. } => true,
+        _ => any_statement_child(statement, |child| {
+            statement_may_end_a_block(child, environment)
+        }),
+    }
+}
+
+/// Whether a call of `name` is given no block: its contract takes neither an
+/// allocation nor a resource that may hold one, except to look at.
+fn takes_no_block(environment: &ExecutionEnvironment, name: &str) -> bool {
+    environment.declares_no_function_contract()
+        && environment
+            .get_verified_function_rule(name)
+            .map(|rule| &rule.function)
+            .or_else(|| {
+                environment
+                    .get_external_function_rule(name)
+                    .map(|rule| &rule.function)
+            })
+            .is_some_and(|function| {
+                let interface = function.contract_interface();
+                !interface.resource_requires().iter().any(|clause| {
+                    !clause.is_view()
+                        && (clause.declared_name() == Some(ResourceFact::ALLOCATION_RESOURCE_NAME)
+                            || clause.may_hide_a_block(|family| {
+                                interface
+                                    .composite_resource_definition(family)
+                                    .is_none_or(CompositeResourceDefinition::may_hide_a_block)
+                            }))
+                })
+            })
 }
 
 /// Whether a call of `name` can leave no block with its caller: its contract
