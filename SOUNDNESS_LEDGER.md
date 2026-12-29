@@ -4621,3 +4621,4 @@ generated in resource bodies. Speed not measured.
 - 06:25 (real, 12-29): #8190 MERGED: all seven of today's in (37 of ours).
 - 06:25 (real, 12-29): option A strict (milder form unsafe: contrapositive). The 'or' gap of #7710 (known, on the page) stays; separate later.
 - 06:37 (real, 12-29): 481 5c6f76a5fc: lane 29 reviews OK, six refused, le 555 same, cost settled; le/fp rerun on the new hash.
+- 06:44 (real, 12-29): **#8196 OPEN: 478+482** (914f9e47aa on master, auto-merge; standing approval); lane 27 reruns 67. Crash fix 483 = 3aca6f282e: USER.
