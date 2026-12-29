@@ -2330,3 +2330,134 @@ fn loop_borrows_compare_only_completed_changes() {
         assert!(pair[2].2 <= 6 * pair[0].2 + 64, "pass cost: {samples:?}");
     }
 }
+
+/// Two elements in no known order are borrowed from the owner held before the
+/// call, by their stated separation. Neither other owners nor the separations
+/// of other elements of the same array are visited.
+#[test]
+fn unordered_elements_are_lent_without_reading_unrelated_owners_or_separations() {
+    let element = |index: u64| {
+        ResourceFact::own_memory(t::int32_literal_range(
+            Address::new("buffer".into(), t::scale_int32(t::int32_variable(index), 4)),
+            0,
+            1,
+        ))
+    };
+    let separate = |left: &ResourceFact, right: &ResourceFact| Proposition::ResourceSeparate {
+        left: Box::new(left.resource().clone()),
+        right: Box::new(right.resource().clone()),
+    };
+    let measure = |owners: u64, separations: u64| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut assumptions = PureFactContext::new();
+        let requirements = [element(82_000), element(82_001), element(82_002)];
+        for index in 82_000..82_003 {
+            let index = t::int32_variable(index);
+            for bound in [
+                t::root_condition::signed_less_equal(t::int32_literal(0), index.clone()),
+                t::root_condition::signed_less_equal(index, t::int32_literal(63)),
+            ] {
+                assumptions = assumptions.assume_condition_field(bound, true);
+            }
+        }
+        for (left, right) in [(0, 1), (0, 2), (1, 2)] {
+            assumptions =
+                assumptions.assume_proposition(separate(&requirements[left], &requirements[right]));
+        }
+        for index in 0..separations {
+            assumptions = assumptions
+                .assume_proposition(separate(&requirements[0], &element(83_000 + index)));
+        }
+        let owner = memory(0, 64, true);
+        let mut resources =
+            ResourceContext::new_with_equalities(&assumptions).unchecked_with_fact(owner.clone());
+        for index in 0..owners {
+            resources =
+                resources.unchecked_with_fact(ResourceFact::own_memory(t::int32_literal_range(
+                    Address::new(
+                        format!("other{index}").as_str().into(),
+                        AddressOffset::constant(0),
+                    ),
+                    0,
+                    4,
+                )));
+        }
+        resources.admit_memory_input(&assumptions);
+        let requirements = requirements.map(checked);
+        let (ledger, caller, callee) = participants();
+        let run = || {
+            plan_stable_view_transfer(
+                &resources,
+                &requirements,
+                &assumptions,
+                &ledger,
+                caller,
+                callee,
+            )
+        };
+        // Publish the lazily built indexes the input already owes.
+        run().expect("separate elements inside one owner");
+        let (plan, work) = crate::instrumentation::measure_deterministic_work(run);
+        let plan = plan.unwrap();
+        assert_eq!(plan.set_aside_owners.len(), 1);
+        assert_eq!(plan.set_aside_owners[0].fact(), &owner);
+        assert!(
+            !plan
+                .caller_resources_after_requirements
+                .satisfies_fact(&memory(0, 1, false), &assumptions)
+        );
+        work
+    };
+    let owners = [4, 32, 256].map(|count| measure(count, 0));
+    let separations = [4, 32, 256].map(|count| measure(0, count));
+    for curve in [owners, separations] {
+        assert!(curve[2] <= curve[0] + 32, "{owners:?} {separations:?}");
+    }
+}
+
+/// The pieces of one owner are read without visiting those of another.
+#[test]
+fn pieces_of_one_owner_ignore_other_split_owners() {
+    let costs = [4u32, 32, 256].map(|others| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let assumptions = PureFactContext::new();
+        let mut resources = ResourceContext::new_with_equalities(&assumptions);
+        let owner = |index: u32, start, end| {
+            ResourceFact::own_memory(t::int32_literal_range(
+                Address::new(
+                    format!("block{index}").as_str().into(),
+                    AddressOffset::constant(0),
+                ),
+                start,
+                end,
+            ))
+        };
+        for index in 0..=others {
+            resources = resources.unchecked_with_fact(owner(index, 0, 8));
+        }
+        let original = resources.occurrences_for_fact(&owner(0, 0, 8))[0];
+        let mut origins = MemorySplitOrigins::default();
+        for index in 0..=others {
+            let (next, _, next_origins) = resources
+                .reserve_owned_memory_fragments_with_origins(
+                    &owner(index, 3, 4),
+                    &assumptions,
+                    &origins,
+                )
+                .unwrap();
+            resources = next;
+            origins = next_origins;
+        }
+        let (pieces, work) = crate::instrumentation::measure_deterministic_work(|| {
+            origins.pieces_of(original).collect::<Vec<_>>()
+        });
+        assert_eq!(pieces.len(), 2);
+        assert!(
+            pieces
+                .iter()
+                .all(|piece| origins.origin_of(*piece) == original)
+        );
+        work
+    });
+    assert!(costs.iter().all(|cost| *cost == costs[0]), "{costs:?}");
+}

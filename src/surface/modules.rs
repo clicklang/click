@@ -578,6 +578,7 @@ fn merge_imports(
     own: &ClickFile,
 ) -> Result<ClickFile, ClickError> {
     let mut merged = ClickFile {
+        interface_callbacks: Default::default(),
         bounds: Default::default(),
         record_sizes: own.record_sizes.clone(),
         program_function_names: own.program_function_names.clone(),
@@ -627,6 +628,12 @@ fn merge_imports(
                 ))
                 .with_kind(ClickErrorKind::Type));
             }
+        }
+        for (caller, callees) in local.interface_callbacks.iter() {
+            std::sync::Arc::make_mut(&mut merged.interface_callbacks)
+                .entry(caller.clone())
+                .or_default()
+                .extend(callees.iter().cloned());
         }
         std::sync::Arc::make_mut(&mut merged.program_function_names).extend(
             local

@@ -237,16 +237,34 @@ pub fn is_rust_name(name: &str) -> bool {
     name.starts_with(PREFIX)
 }
 
-/// The compiler-provided destructor of a particular checked record type.
+/// The checked method invoked when dropping a particular Rust value.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub struct RustDestructor {
-    pub record: String,
+pub enum RustDestructor {
+    /// Generated drop glue for a record or an owned enum.
+    Glue(String),
+    /// The user-written Drop::drop, before field cleanup.
+    Drop(String),
 }
 
 impl RustDestructor {
+    /// The generic method named by this instance and its receiver arguments.
+    pub fn split_instance(&self) -> (Self, Vec<String>) {
+        let (base, arguments) = match self {
+            Self::Glue(receiver) | Self::Drop(receiver) => split_type_arguments(receiver),
+        };
+        let method = match self {
+            Self::Glue(_) => Self::Glue(base),
+            Self::Drop(_) => Self::Drop(base),
+        };
+        (method, arguments)
+    }
+
     /// Adapt the typed target to the shared named-function and contract tables.
     pub fn contract_name(&self) -> String {
-        format!("<{} as Destruct>::drop_glue", self.record)
+        match self {
+            Self::Glue(record) => format!("<{record} as Destruct>::drop_glue"),
+            Self::Drop(receiver) => format!("{receiver}_drop"),
+        }
     }
 }
 
@@ -346,20 +364,25 @@ pub fn library_type_base(base: &str) -> Option<&'static str> {
     library_type(&path.split("::").collect::<Vec<_>>())
 }
 
-/// A source argument substituted into a generic contract. A nested
-/// library type also occurs in logical positions such as Option<T>::Some.
+/// A source argument substituted into a generic contract. Logical fields
+/// need the short library spelling even inside a crate type like
+/// `choices::Tagged<Vec<Option<Box<T>>>>`.
 pub fn contract_type_argument(name: &str) -> Cow<'_, str> {
-    let (base, arguments) = split_type_arguments(name);
-    if !arguments.is_empty()
-        && let Some(short) = library_type_base(&base)
-    {
-        let arguments = arguments
-            .iter()
-            .map(|ty| contract_type_argument(ty))
-            .collect::<Vec<_>>();
-        return Cow::Owned(format!("{short}<{}>", arguments.join(", ")));
+    let (base, arguments) = match instance_type_arguments(name, "Box") {
+        Some(arguments) => ("Box".to_owned(), arguments),
+        None => split_type_arguments(name),
+    };
+    if arguments.is_empty() {
+        return display_rust_names(name);
     }
-    display_rust_names(name)
+    let base = library_type_base(&base)
+        .map(Cow::Borrowed)
+        .unwrap_or_else(|| display_rust_names(&base));
+    let arguments = arguments
+        .iter()
+        .map(|ty| contract_type_argument(ty))
+        .collect::<Vec<_>>();
+    Cow::Owned(format!("{base}<{}>", arguments.join(", ")))
 }
 
 /// The name a sidecar's path of segments denotes: a single segment is the
@@ -423,9 +446,7 @@ pub fn rust_display_name(name: &str) -> Option<String> {
         .strip_prefix('<')
         .and_then(|name| name.split_once(" as "))
     {
-        let target = RustDestructor {
-            record: type_display(record)?,
-        };
+        let target = RustDestructor::Glue(type_display(record)?);
         return Some(target.contract_name());
     }
     let (path, rest) = decode(name)?;
@@ -500,12 +521,15 @@ const OPERATOR_METHODS: [(&str, &str); 10] = [
 const SCALARS: [&str; 6] = ["i32", "u8", "u16", "u32", "usize", "bool"];
 
 /// The qualified form of the method of type `type_path` whose importer name
-/// continues with `suffix`: `_default`, or `_<method>_<argument>` for an
+/// continues with `suffix`: `_default`, `_drop`, or `_<method>_<argument>` for an
 /// operator trait. `None` for any other suffix.
 fn operator_method_display(type_path: &str, suffix: &str) -> Option<String> {
     let suffix = suffix.strip_prefix('_')?;
     if suffix == "default" {
         return Some(format!("<{type_path} as Default>::default"));
+    }
+    if suffix == "drop" {
+        return Some(format!("<{type_path} as Drop>::drop"));
     }
     OPERATOR_METHODS.iter().find_map(|(method, trait_name)| {
         let argument = suffix.strip_prefix(method)?.strip_prefix('_')?;
