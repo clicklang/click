@@ -5515,3 +5515,32 @@ fn a_pointer_distance_with_an_unsigned_offset_names_the_missing_requirement() {
     );
     verify_click_theorems(&proved).unwrap();
 }
+
+/// Nothing here says that `a + 1` lies in the object `a` points into: the
+/// contract is missing a statement, and the verifier has not failed.
+#[test]
+fn an_entry_clause_with_an_unstated_address_is_a_contract_error() {
+    let verify = |clauses: &str| {
+        let source = format!(
+            "resource off(q: int32*, k: int32) {{ owns q[k..k + 1]; }}\nverifying \"off.c\";\n\
+             int32 f(int32* a) {{ {clauses} ensures result == 0; }}"
+        );
+        verify_c_sources(&source, &[("off.c", "int f(int *a) { return 0; }")])
+    };
+    for clause in ["owns off(a + 1, 1);", "owns (a + 1)[1..2];"] {
+        let error = verify(clause).expect_err("`a + 1` may lie outside the object");
+        let report = error.report();
+        assert_eq!(
+            error.proof_refusal(),
+            Some(crate::surface::ProofRefusal::Contract),
+            "{report}"
+        );
+        assert_ne!(error.kind(), ClickErrorKind::Internal, "{report}");
+        assert!(
+            report.contains("pointer arithmetic left the pointed-to object"),
+            "{report}"
+        );
+        verify(&format!("requires viewable(a[0..3]); {clause}"))
+            .unwrap_or_else(|error| panic!("{}", error.report()));
+    }
+}

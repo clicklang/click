@@ -94,7 +94,77 @@ fn writing_an_instance_does_not_revisit_the_generic_proof() {
             instance(&source, 0, &block, &["u32".into()], &["x".into()])
         });
         assert!(work > 0);
-        let sample = (written.unwrap().len(), work);
+        let sample = (written.unwrap().0.len(), work);
         assert_eq!(sample, *baseline.get_or_insert(sample));
+    }
+}
+
+#[test]
+fn collection_cleanup_indexes_the_impl_heads_and_only_copies_the_guard() {
+    use crate::languages::rust::names::{path_name, push_type_argument};
+    let cleanup = path_name(&["guard", "Cleanup"]);
+    for n in [16, 64, 256] {
+        // A library instance can precede its implementation. Its copied
+        // contract must not visit the growing method proof per caller.
+        let input = format!(
+            "fn Vec::drop<T>(v: Vec<T>) {{
+                consumes Vec<T>(v);
+                requires forall (i: usize) {{ i < len(v) implies drop_ready<T>(get(v, i)) }};
+            }}
+            impl<T> Destruct for guard::Cleanup<T> {{
+                fn drop_glue(self) {{
+                    requires self != guard::Cleanup<T>::Pending;
+                }} by {{ {} }}
+            }}",
+            "step();".repeat(n)
+        );
+        let mut instances = Instances::new();
+        let mut implementations = BTreeSet::new();
+        for i in 0..n {
+            let parameter = format!("U{i}");
+            let mut element = cleanup.clone();
+            push_type_argument(&mut element, &parameter);
+            instances.insert(vec![element], vec!["v".into()]);
+            implementations.insert(vec![parameter]);
+        }
+        let functions = BTreeMap::from([(path_name(&["Vec", "drop"]), instances)]);
+        let methods = BTreeMap::from([(
+            ImplKey::Destructor(RustDestructor::Glue(cleanup.clone())),
+            implementations,
+        )]);
+        let (tokens, positions) = tokenizer::tokenize(&input, None).unwrap();
+        let size = tokens.len();
+        let mut callbacks = InterfaceCallbacks::new();
+        let (expanded, work) = crate::instrumentation::measure_deterministic_work(|| {
+            expand_generic_functions(tokens, positions, &functions, &methods, &mut callbacks)
+        });
+        assert_eq!(callbacks.len(), n);
+        for element in functions.values().next().unwrap().keys() {
+            let mut caller = path_name(&["Vec", "drop"]);
+            push_type_argument(&mut caller, &element[0]);
+            let callee = RustDestructor::Glue(element[0].clone()).contract_name();
+            assert_eq!(callbacks[&caller], BTreeSet::from([callee]));
+        }
+        let (tokens, positions, written) = expanded.unwrap();
+        assert_eq!(positions.len(), tokens.len());
+        let count = |name: &str| {
+            tokens
+                .iter()
+                .filter(|t| matches!(t, Token::Ident(word) if word == name))
+                .count()
+        };
+        assert_eq!(count("drop_ready"), 0);
+        assert_eq!(count("Pending"), 2 * n + 1);
+        assert_eq!(count("step"), n);
+        assert_eq!(written.len(), 2 * n);
+        assert!(
+            written
+                .iter()
+                .all(|&at| matches!(&tokens[at], Token::Ident(s) if s == "impl" || s == "fn"))
+        );
+        assert!(
+            work >= 16 * n && work <= 4 * (size + tokens.len()),
+            "n={n}, work={work}"
+        );
     }
 }

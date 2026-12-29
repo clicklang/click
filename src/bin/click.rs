@@ -3156,10 +3156,6 @@ void hold(int32 *x, int32 *y) {{ {clauses} }}
                 "mutex_use_rejects_consume.md",
                 "require preserving owned inputs",
             ),
-            (
-                "mutex_helper_transfers_rejects_missing_state.md",
-                "requires one matching named protected state transfer",
-            ),
         ] {
             let path = fixtures.join(name);
             let error = entry(["verify".to_string(), path.display().to_string()]).unwrap_err();

@@ -189,7 +189,7 @@ pub(super) fn lower(
     // The locals the body borrows, `_5 = &mut o`.
     // The locals a borrow names: a borrow is a statement's value, or a call's
     // argument, `f(&mut x)`.
-    let borrowed: BTreeSet<&MirLocalId> = mir
+    let mut borrowed: BTreeSet<&MirLocalId> = mir
         .blocks
         .iter()
         .flat_map(|block| {
@@ -214,6 +214,14 @@ pub(super) fn lower(
             _ => None,
         })
         .collect();
+    borrowed.extend(
+        mir.blocks
+            .iter()
+            .filter_map(|block| match &block.terminator {
+                T::DropValue { local, action, .. } if action.borrows_place() => Some(local),
+                _ => None,
+            }),
+    );
     // The kernel gives an address-taken parameter a private stack slot.
     // A direct datatype uses that same slot, including its initial value.
     for parameter in &f.parameters {
@@ -1803,10 +1811,7 @@ fn destructor_name(
     let r = cx.records.get(record).ok_or("unknown drop type")?;
     let name = match &r.destructor {
         Some(Destructor::Explicit(name)) => name.clone(),
-        Some(Destructor::Implicit) => RustDestructor {
-            record: record.to_owned(),
-        }
-        .contract_name(),
+        Some(Destructor::Implicit) => RustDestructor::Glue(record.to_owned()).contract_name(),
         None => return Ok(None),
     };
     if !cx.functions.contains_key(name.as_str()) {
@@ -1836,6 +1841,9 @@ fn value_drop(
 ) -> Result<ProgramStatement, String> {
     match action {
         ValueDrop::Nothing => Ok(program_skip()),
+        ValueDrop::Consume { function } => {
+            Ok(program_call(function.clone(), vec![cx.expr(place)?]))
+        }
         ValueDrop::Box {
             record, contents, ..
         } => {
@@ -1844,13 +1852,17 @@ fn value_drop(
         }
         ValueDrop::Abstract { value_type } => {
             let name = super::super::charon::boxed_type_name(value_type);
-            let function = super::super::standard_library::box_function(
+            let function = super::super::standard_library::owner_function(
                 super::super::standard_library::MEM_DROP,
                 &name,
             );
             Ok(program_call(function, vec![cx.expr(place)?]))
         }
-        ValueDrop::Enum { name, variants } => {
+        ValueDrop::Enum {
+            name,
+            destructor,
+            variants,
+        } => {
             let mut otherwise = program_skip();
             for (variant, fields) in variants.iter().rev() {
                 if fields.iter().all(ValueDrop::is_nothing) {
@@ -1872,7 +1884,23 @@ fn value_drop(
                 };
                 otherwise = crate::kernel::program_if(test, body, otherwise);
             }
-            Ok(otherwise)
+            // Rust calls Drop::drop(&mut place) before discriminating
+            // the value. The method may have changed the active variant.
+            if let Some(method) = destructor {
+                if matches!(place, E::EnumField { .. }) {
+                    return Err(
+                        "a nested enum with a custom Drop method requires an addressable payload"
+                            .into(),
+                    );
+                }
+                let address = cx.address(place)?;
+                Ok(program_seq(
+                    program_call(method.clone(), vec![address]),
+                    otherwise,
+                ))
+            } else {
+                Ok(otherwise)
+            }
         }
         ValueDrop::Destructor { .. } => Err("a record destructor needs a place".into()),
     }
@@ -1890,7 +1918,7 @@ fn box_drop(
     (owner, block, depth): (&LocalFunctionId, usize, u32),
 ) -> Result<ProgramStatement, String> {
     let free = program_call(
-        super::super::standard_library::box_function(
+        super::super::standard_library::owner_function(
             super::super::standard_library::BOX_DROP,
             record,
         ),
@@ -1898,7 +1926,9 @@ fn box_drop(
     );
     let drop = match contents {
         ValueDrop::Nothing => return Ok(free),
-        ValueDrop::Enum { .. } => return Err("an enum in a box needs a typed place".into()),
+        ValueDrop::Enum { .. } | ValueDrop::Consume { .. } => {
+            return Err("a boxed owner needs a typed place".into());
+        }
         ValueDrop::Destructor { record } => {
             let missing = "box contents' destructor missing from prepared Rust input";
             let name = destructor_name(cx, record, missing)?.ok_or(missing)?;
@@ -1908,7 +1938,7 @@ fn box_drop(
         // abstract drop, `mem::drop<T>(*b)`, which consumes what it owns,
         // `T(*b)`.
         ValueDrop::Abstract { value_type } => {
-            let function = super::super::standard_library::box_function(
+            let function = super::super::standard_library::owner_function(
                 super::super::standard_library::MEM_DROP,
                 record,
             );

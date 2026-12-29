@@ -39,6 +39,7 @@ pub mod fact_stability;
 mod fold_read_summary;
 mod functions;
 mod integer_exclusions;
+mod literal_bytes;
 pub use functions::call_supplier_selection;
 mod owned_footprint_reach;
 pub use owned_footprint_reach::strongly_connected_components;

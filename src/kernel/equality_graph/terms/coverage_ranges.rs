@@ -240,19 +240,19 @@ impl TermClasses {
     }
 
     /// File a coverage fact under the class of the bounds `origin` names.
-    /// False if it is already here or its start has no canonical spelling.
+    /// Nothing is filed if its start has no canonical spelling.
     pub(in crate::kernel::equality_graph) fn admit_coverage_range(
         &mut self,
         (origin, owner): (&crate::kernel::Address, u64),
         [start, end]: [Option<CanonicalPointer>; 2],
         order: u64,
         source: &Arc<dyn PointerFactSource>,
-    ) -> bool {
+    ) {
         let Some(start) = start else {
-            return false;
+            return;
         };
         if self.coverage_ranges.facts.contains_key(&order) {
-            return false;
+            return;
         }
         let length = end
             .filter(|end| end.representative == start.representative)
@@ -265,10 +265,6 @@ impl TermClasses {
             length,
         };
         self.file_coverage(class, &start.representative, order, filed);
-        // A union moves the lighter class, so its ranges count.
-        let class = self.root(class);
-        self.class_links.set_weight(class, self.weight(class) + 1);
-        true
     }
 
     /// Two blocks became one, `moved` at `delta` past `kept`. A range whose

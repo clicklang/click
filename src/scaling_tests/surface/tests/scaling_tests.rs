@@ -14281,179 +14281,49 @@ void f(struct node* p, int32* q, {}) {{
     }
 }
 
-/// A free after a loop asks each list beside the freed node whether it owns its
-/// published first node. A list's body is read once, however many fields it has.
-#[test]
-#[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: 6.5s serial"]
-fn a_free_beside_folded_lists_is_linear_in_their_published_cells() {
-    let work = |lists: usize, fields: usize| {
-        let c = format!(
-            "struct node {{ struct node *next; {} }};\nvoid dropn(struct node *n);\nvoid f(struct node *y, {}) {{ int i = 0; while (i < 2) {{ i = i + 1; }} dropn(y); }}\n",
-            pointers(fields, " ", |i| format!("int v{i};")),
-            pointers(lists, ", ", |i| format!("struct node *u{i}"))
-        );
-        let click = format!(
-            r#"verifying "probe.c";
-spec enum Links {{ Nil, Cons(Links) }}
-resource list_at(p: struct node*) {{
-    field model: Links;
-    match model {{
-        Links::Nil => {{ fact p == 0; }},
-        Links::Cons(rest_model) => {{
-            owns p->next;
-            {}
-            owns rest: list_at(p->next);
-            fact p != 0;
-            fact rest.model == rest_model;
-        }},
-    }}
-}}
-resource one(n: struct node*) {{ owns allocation(n, sizeof(struct node)); owns *n; fact n != 0; }}
-extern void dropn(struct node* n) {{ consumes one(n); }}
-void f(struct node* y, {}) {{
-    consumes one(y);
-    {}
-    ensures 0 == 0;
-}} by {{
-    step_until(loop(0).entry);
-    loop {{ invariant 0 <= i and i <= 2; decreases 2 - i; }}
-    step();
-    step_until(function.exit);
-    close();
-}}"#,
-            pointers(fields, " ", |i| format!("owns p->v{i};")),
-            pointers(lists, ", ", |i| format!("struct node* u{i}")),
-            pointers(lists, "\n    ", |i| format!(
-                "owns y{i}: list_at(u{i});\n    requires u{i} != 0;"
-            )),
-        );
-        verified_work_of(&c, &click, |name| name == "step")
+/// Work to verify `program` over one owned int beside `size` resources of
+/// `kind` that it does not name.
+fn work_beside_unrelated_resources(program: &str, kind: &str, size: usize) -> usize {
+    let (c_type, click_type) = match kind {
+        "cells" => ("int *", "int32*"),
+        "arrays" => ("int **", "int32**"),
+        _ => ("struct node *", "struct node*"),
     };
-    for works in [
-        [2, 4, 8].map(|size| work(size, 1)),
-        [2, 4, 8].map(|size| work(1, size)),
-    ] {
-        let [first, second, third] = works;
-        assert!(
-            first > 0 && third - second <= 3 * (second - first) + 64,
-            "{works:?}"
-        );
-    }
-}
-
-/// A call that frees a block asks the body of a kept owner whether it owns each
-/// published field and holds the allocation around it, by lookup.
-#[test]
-#[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: a debug verify per size"]
-fn a_call_freeing_beside_a_struct_owned_by_field_is_linear_in_its_blocks() {
-    let work = |blocks: usize| {
-        let c = format!(
-            "struct s {{ {} }};\nvoid drop(int *x);\nvoid f(struct s *p, int *q) {{ drop(q); }}\n",
-            pointers(blocks, " ", |i| format!("int *b{i};"))
-        );
-        let click = format!(
-            r#"verifying "probe.c";
-resource many(p: struct s*) {{
-    field v: int32;
-    owns allocation(p, sizeof(struct s));
-    {}
-}}
-resource blk(x: int32*) {{ field v: int32; owns allocation(x, 8); owns x[0..1]; }}
-extern void drop(int32* x) {{ consumes h: blk(x); }}
-void f(struct s* p, int32* q) {{
-    owns kept: many(p);
-    consumes gone: blk(q);
-    ensures 0 == 0;
-}} by {{
-    step(drop, {{ h: gone }});
-    step_until(function.exit);
-    close();
-}}"#,
-            pointers(blocks, "\n    ", |i| format!(
-                "owns p->b{i};\n    owns allocation(p->b{i}, 4);\n    owns p->b{i}[0];"
-            )),
-        );
-        verified_work_of(&c, &click, |name| name == "step")
-    };
-    let [first, second, third] = [4, 8, 16].map(work);
-    assert!(
-        first > 0 && third - second <= 3 * (second - first) + 64,
-        "{first} {second} {third}"
-    );
-}
-
-/// A call that frees a block given field by field joins the fields from the
-/// base, one lookup each.
-#[test]
-#[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: a debug verify per size"]
-fn a_call_freeing_a_struct_given_by_field_is_linear_in_its_fields() {
-    let work = |fields: usize| {
-        let c = format!(
-            "struct s {{ {} }};\nvoid drop(struct s *x);\nvoid f(struct s *p, struct s *q) {{ drop(q); }}\n",
-            pointers(fields, " ", |i| format!("int b{i};"))
-        );
-        let click = format!(
-            r#"verifying "probe.c";
-resource whole(p: struct s*) {{
-    field v: int32;
-    owns allocation(p, sizeof(struct s));
-    {}
-}}
-resource cell(p: struct s*) {{ field v: int32; owns p->b0; }}
-extern void drop(struct s* x) {{ consumes gone: whole(x); }}
-void f(struct s* p, struct s* q) {{
-    owns kept: cell(p);
-    consumes gone: whole(q);
-    ensures 0 == 0;
-}} by {{
-    step(drop, {{ gone: gone }});
-    step_until(function.exit);
-    close();
-}}"#,
-            pointers(fields, "\n    ", |i| format!("owns p->b{i};")),
-        );
-        verified_work_of(&c, &click, |name| name == "step")
-    };
-    let [first, second, third] = [4, 8, 16].map(work);
-    assert!(
-        first > 0 && third - second <= 3 * (second - first) + 64,
-        "{first} {second} {third}"
-    );
-}
-
-/// A loop's head keeps the cells its writes miss, one question per cell. Each
-/// must read the owners of that cell and of the write, not every other owned
-/// cell the loop leaves alone.
-#[test]
-fn a_loop_beside_unrelated_resources_grows_linearly_with_them() {
-    use crate::instrumentation::measure_deterministic_work;
-    let measure = |kind: &str, size: usize| {
-        let (c_type, click_type) = if kind == "cells" {
-            ("int *", "int32*")
-        } else {
-            ("struct node *", "struct node*")
+    let mut c_parameters = String::new();
+    let mut parameters = String::new();
+    let mut owned = String::new();
+    for index in 0..size {
+        c_parameters += &format!(", {c_type}p{index}");
+        parameters += &format!(", {click_type} p{index}");
+        owned += &match kind {
+            "cells" => format!("owns *p{index};\n"),
+            "arrays" => format!("owns arr(p{index});\n"),
+            _ => format!("owns x{index}: list_at(p{index});\n"),
         };
-        let mut c_parameters = String::new();
-        let mut parameters = String::new();
-        let mut owned = String::new();
-        for index in 0..size {
-            c_parameters += &format!(", {c_type}p{index}");
-            parameters += &format!(", {click_type} p{index}");
-            owned += &match kind {
-                "cells" => format!("owns *p{index};\n"),
-                _ => format!("owns x{index}: list_at(p{index});\n"),
-            };
-        }
-        let c_source = format!(
-            "struct node {{ struct node *next; int v; }};\n\
-             void f(int *a{c_parameters}) {{\n\
-             int i = 0;\n while (i < 3) {{ *a = i; i = i + 1; }}\n *a = 4;\n}}\n"
-        );
-        let source = format!(
-            r#"verifying "loop.c";
+    }
+    let (body, proof) = match program {
+        "call" => ("touch(a);\n touch(a);", "step(touch);\n    step(touch);"),
+        _ => (
+            "int i = 0;\n while (i < 3) { *a = i; i = i + 1; }\n *a = 4;",
+            "step();
+    step();
+    loop {
+        invariant 0 <= i;
+        invariant i <= 3;
+        owns *a;
+        decreases 3 - i;
+        initialize by close();
+        maintain by { step(); step(); close(); }
+    }
+    step();",
+        ),
+    };
+    let c_source = format!(
+        "struct node {{ struct node *next; int v; }};\nvoid touch(int *a);\n\
+         void f(int *a{c_parameters}) {{\n{body}\n}}\n"
+    );
+    let source = format!(
+        r#"verifying "unrelated.c";
 spec enum Links {{ Nil, Cons(Links) }}
 resource list_at(p: struct node*) {{
     field model: Links;
@@ -14467,93 +14337,88 @@ resource list_at(p: struct node*) {{
         }},
     }}
 }}
+resource arr(q: int32**) {{ owns *q; owns (*q)[0..2]; }}
+extern void touch(int32* a) {{ owns *a; }}
 void f(int32* a{parameters}) {{
     owns *a;
     {owned}
 }} by {{
-    step();
-    step();
-    loop {{
-        invariant 0 <= i;
-        invariant i <= 3;
-        owns *a;
-        decreases 3 - i;
-        initialize by close();
-        maintain by {{ step(); step(); close(); }}
-    }}
-    step();
+    {proof}
     step_until(function.exit);
     close();
 }}
 "#
-        );
-        let (result, work) =
-            measure_deterministic_work(|| verify_c_sources(&source, &[("loop.c", &c_source)]));
-        result.unwrap_or_else(|error| panic!("{kind} {size}: {}", error.message()));
-        work
-    };
+    );
+    let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+        verify_c_sources(&source, &[("unrelated.c", &c_source)])
+    });
+    result.unwrap_or_else(|error| panic!("{program}, {kind} {size}: {}", error.message()));
+    work
+}
+
+/// Adding twice as many resources of `kind` beside `program` adds about twice
+/// as much work.
+fn assert_linear_beside_unrelated_resources(program: &str, kind: &str, sizes: [usize; 4]) {
+    // The first size only warms what the session keeps.
+    let samples = sizes.map(|size| work_beside_unrelated_resources(program, kind, size));
+    let (first, second) = (samples[2] - samples[1], samples[3] - samples[2]);
+    assert!(
+        first > 0 && second * 10 <= first * 22,
+        "{program}, {kind}: {samples:?}"
+    );
+}
+
+/// A loop's head keeps the cells its writes miss, one question per cell. Each
+/// must read the owners of that cell and of the write, not every other owned
+/// cell the loop leaves alone.
+#[test]
+fn a_loop_beside_unrelated_resources_grows_linearly_with_them() {
     for kind in ["cells", "lists"] {
-        // The first size only warms what the session keeps.
-        let samples = [4, 16, 32, 64].map(|size| measure(kind, size));
-        // Twice as many more resources cost about twice as much more work.
-        let (first, second) = (samples[2] - samples[1], samples[3] - samples[2]);
-        assert!(
-            first > 0 && second * 10 <= first * 22,
-            "{kind}: {samples:?}"
-        );
+        assert_linear_beside_unrelated_resources("loop", kind, [4, 16, 32, 64]);
     }
 }
 
-/// A fold after a loop reads each cell of a quotient as a plain argument reads
-/// it, whatever else is held.
+/// Each folded `arr` states a partition of its own. A call or a loop asks
+/// about every cell it leaves alone, and each question must read the
+/// partitions of that cell and of the write, not every array's.
 #[test]
-fn a_fold_reads_a_quotient_of_a_kept_cell_beside_unrelated_resources() {
-    let works = [4, 16, 32].map(|count| {
-        let c = format!(
-            "int probe(int *p{}) {{ int i = 0; while (i < 3) {{ i = i + 1; p[0] = 5; }} return 0; }}\n",
-            pointers(count, "", |i| format!(", int *u{i}"))
+fn a_call_or_loop_beside_unrelated_arrays_grows_linearly_with_them() {
+    for program in ["call", "loop"] {
+        assert_linear_beside_unrelated_resources(program, "arrays", [4, 8, 16, 32]);
+    }
+}
+
+/// A call that writes at a symbolic place in one buffer keeps the cells of
+/// another that the caller views. No fact places the two buffers, and the
+/// call never asks about a kept cell.
+#[test]
+fn a_call_at_a_symbolic_place_ignores_the_cells_of_a_viewed_buffer() {
+    use crate::instrumentation::measure_deterministic_work;
+    let measure = |size: usize| {
+        let c_source = "void g(unsigned char *p);\n\
+             int f(unsigned char *p, unsigned char *q, int k) { g(p + (k + 14)); return 0; }\n";
+        let source = format!(
+            r#"verifying "call.c";
+extern void g(uint8* p) {{ consumes p[0..1]; produces uninitialized(p[0..1]); }}
+int32 f(uint8* p, uint8* q, int32 k) {{
+    consumes p[0..24];
+    views q[0..{size}];
+    requires 0 <= k and k <= 3;
+    ensures 0 == 0;
+}} by {{ step(); step_until(function.exit); close(); }}
+"#
         );
-        let click = format!(
-            r#"verifying "probe.c";
-abstract resource tok(k: int32);
-resource box(p: int32*) {{ owns *p; owns p[1..2]; owns tok(p[1] / 2); }}
-int32 probe(int32* p{}) {{
-    owns box(p);
-    {}
-}} by {{
-    step();
-    step();
-    unfold(box(p));
-    loop {{
-        decreases 3 - i;
-        invariant 0 <= i and i <= 3;
-        invariant p[1] == old(p[1]);
-    }}
-    fold(box(p));
-    step_until(function.exit);
-    close();
-}}"#,
-            pointers(count, "", |i| format!(", int32* u{i}")),
-            pointers(count, "\n    ", |i| format!("owns box(u{i});")),
-        );
-        use crate::instrumentation::{VerificationEvent, collect};
-        let (verified, events) = collect(|| verify_c_sources(&click, &[("probe.c", &c)]));
-        verified.unwrap_or_else(|error| panic!("{}\n{click}", error.message()));
-        let reads = events.iter().filter_map(|event| match event {
-            VerificationEvent::OperationFinished { name, work, .. }
-                if name == "resource argument: read of a cell" =>
-            {
-                Some(*work)
-            }
-            _ => None,
-        });
-        reads.max().expect("the fold reads the quotient's cell")
-    });
-    eprintln!("the read of a quotient's cell beside unrelated resources: {works:?}");
-    assert!(
-        works[0] > 0 && works[2] <= works[0] + works[0] / 8,
-        "{works:?}"
-    );
+        let (result, work) =
+            measure_deterministic_work(|| verify_c_sources(&source, &[("call.c", c_source)]));
+        result.unwrap_or_else(|error| panic!("{size}: {}", error.message()));
+        work
+    };
+    // The first size only warms what the session keeps.
+    let samples = [4, 8, 16, 32, 64].map(measure);
+    eprintln!("call beside viewed cells: {samples:?}");
+    // The call skips memory the caller still owns or views, so 56 more cells
+    // cost nothing. Asking the separation facts about each cost 5,000 units.
+    assert!(samples[4] <= samples[1] + 1_000, "{samples:?}");
 }
 
 /// The work of the steps of `f`, which gives `given` lists to one call while
@@ -14755,6 +14620,300 @@ fn a_freeing_loop_records_lists_for_what_it_carries() {
     assert!(
         kept.iter().all(|work| *work == kept[0]),
         "the record reads what the loop does not carry: {kept:?}"
+    );
+}
+
+/// A fold after a loop reads each cell of a quotient as a plain argument reads
+/// it, whatever else is held.
+#[test]
+fn a_fold_reads_a_quotient_of_a_kept_cell_beside_unrelated_resources() {
+    let works = [2, 16].map(|count| {
+        let c = format!(
+            "int probe(int *p{}) {{ int i = 0; while (i < 3) {{ i = i + 1; p[0] = 5; }} return 0; }}\n",
+            pointers(count, "", |i| format!(", int *u{i}"))
+        );
+        let click = format!(
+            r#"verifying "probe.c";
+abstract resource tok(k: int32);
+resource box(p: int32*) {{ owns *p; owns p[1..2]; owns tok(p[1] / 2); }}
+int32 probe(int32* p{}) {{
+    owns box(p);
+    {}
+}} by {{
+    step();
+    step();
+    unfold(box(p));
+    loop {{
+        decreases 3 - i;
+        invariant 0 <= i and i <= 3;
+        invariant p[1] == old(p[1]);
+    }}
+    fold(box(p));
+    step_until(function.exit);
+    close();
+}}"#,
+            pointers(count, "", |i| format!(", int32* u{i}")),
+            pointers(count, "\n    ", |i| format!("owns box(u{i});")),
+        );
+        use crate::instrumentation::{VerificationEvent, collect};
+        let (verified, events) = collect(|| verify_c_sources(&click, &[("probe.c", &c)]));
+        verified.unwrap_or_else(|error| panic!("{}\n{click}", error.message()));
+        let reads = events.iter().filter_map(|event| match event {
+            VerificationEvent::OperationFinished { name, work, .. }
+                if name == "resource argument: read of a cell" =>
+           {
+                Some(*work)
+            }
+            _ => None,
+        });
+        reads.max().expect("the fold reads the quotient's cell")
+    });
+    eprintln!("the read of a quotient's cell beside unrelated resources: {works:?}");
+    assert!(
+        works[0] > 0 && works[1] <= works[0] + works[0] / 16,
+        "{works:?}"
+    );
+}
+
+/// The work of the steps of `f`, which gives a list and `given` nodes to one
+/// call that gives the nodes back, while it holds `kept` other nodes.
+fn work_of_returning_nodes(given: usize, kept: usize, allocated: bool) -> usize {
+    use crate::instrumentation::{VerificationEvent, collect};
+
+    let each = |separator: &str, count: usize, item: &dyn Fn(usize) -> String| {
+        (0..count).map(item).collect::<Vec<_>>().join(separator)
+    };
+    let all = given + kept;
+    let c = format!(
+        "struct node {{ struct node *next; int32 v; }};\nvoid sort(struct node *p{});\nvoid f(struct node *p{}) {{ sort(p{}); }}\n",
+        each("", given, &|index| format!(", struct node *n{index}")),
+        each("", all, &|index| format!(", struct node *n{index}")),
+        each("", given, &|index| format!(", n{index}")),
+    );
+    let taken = each("\n", given, &|index| {
+        format!("    consumes allocation(n{index}, sizeof(struct node));\n    consumes *n{index};")
+    });
+    let returned = each("\n", given, &|index| format!("    produces one(n{index});"));
+    let held = each("\n", kept, &|index| {
+        format!("    owns one(n{});", given + index)
+    });
+    let source = format!(
+        r#"verifying "t.c";
+spec enum Links {{ Nil, Cons(Links) }}
+resource list_at(p: struct node*) {{
+    field model: Links;
+    match model {{
+        Links::Nil => {{ fact p == 0; }},
+        Links::Cons(rest_model) => {{
+            {}
+            owns *p;
+            owns rest: list_at(p->next);
+            fact p != 0;
+            fact rest.model == rest_model;
+        }},
+    }}
+}}
+resource one(n: struct node*) {{
+    owns allocation(n, sizeof(struct node));
+    owns *n;
+}}
+extern void sort(struct node* p{}) {{
+    consumes x: list_at(p);
+{taken}
+{returned}
+}}
+void f(struct node* p{}) {{
+    consumes x: list_at(p);
+{taken}
+{returned}
+{held}
+}} by {{
+    step(sort, {{ x: x }});
+    step_until(function.exit);
+    close();
+}}
+"#,
+        if allocated {
+            "owns allocation(p, sizeof(struct node));"
+        } else {
+            ""
+        },
+        each("", given, &|index| format!(", struct node* n{index}")),
+        each("", all, &|index| format!(", struct node* n{index}")),
+    );
+    let (verified, events) = collect(|| verify_c_sources(&source, &[("t.c", &c)]));
+    verified.unwrap_or_else(|error| panic!("{given} given, {kept} kept: {}", error.message()));
+    events
+        .iter()
+        .filter_map(|event| match event {
+            VerificationEvent::TacticFinished { tactic, work, .. }
+                if tactic.tactic_name == "step" =>
+            {
+                Some(*work)
+            }
+            _ => None,
+        })
+        .sum()
+}
+
+#[test]
+fn a_call_that_returns_nodes_beside_a_list_reads_only_what_it_is_given() {
+    // A list that owns no allocation cannot be freed, so the call records nothing.
+    let added = |given, kept| {
+        work_of_returning_nodes(given, kept, true) - work_of_returning_nodes(given, kept, false)
+    };
+    let given = [4, 16].map(|size| added(size, 0));
+    assert!(
+        given[0] > 0 && given[1] <= 5 * given[0],
+        "the record grows faster than the nodes the call returns: {given:?}"
+    );
+    let kept = [2, 16].map(|size| added(1, size));
+    assert!(
+        kept[1] <= 2 * kept[0],
+        "the record reads the nodes the call is not given: {kept:?}"
+    );
+}
+
+/// A free after a loop asks each list beside the freed node whether it owns its
+/// published first node. A list's body is read once, however many fields it has.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 6.5s serial"]
+fn a_free_beside_folded_lists_is_linear_in_their_published_cells() {
+    let work = |lists: usize, fields: usize| {
+        let c = format!(
+            "struct node {{ struct node *next; {} }};\nvoid dropn(struct node *n);\nvoid f(struct node *y, {}) {{ int i = 0; while (i < 2) {{ i = i + 1; }} dropn(y); }}\n",
+            pointers(fields, " ", |i| format!("int v{i};")),
+            pointers(lists, ", ", |i| format!("struct node *u{i}"))
+        );
+        let click = format!(
+            r#"verifying "probe.c";
+spec enum Links {{ Nil, Cons(Links) }}
+resource list_at(p: struct node*) {{
+    field model: Links;
+    match model {{
+        Links::Nil => {{ fact p == 0; }},
+        Links::Cons(rest_model) => {{
+            owns p->next;
+            {}
+            owns rest: list_at(p->next);
+            fact p != 0;
+            fact rest.model == rest_model;
+        }},
+    }}
+}}
+resource one(n: struct node*) {{ owns allocation(n, sizeof(struct node)); owns *n; fact n != 0; }}
+extern void dropn(struct node* n) {{ consumes one(n); }}
+void f(struct node* y, {}) {{
+    consumes one(y);
+    {}
+    ensures 0 == 0;
+}} by {{
+    step_until(loop(0).entry);
+    loop {{ invariant 0 <= i and i <= 2; decreases 2 - i; }}
+    step();
+    step_until(function.exit);
+    close();
+}}"#,
+            pointers(fields, " ", |i| format!("owns p->v{i};")),
+            pointers(lists, ", ", |i| format!("struct node* u{i}")),
+            pointers(lists, "\n    ", |i| format!(
+                "owns y{i}: list_at(u{i});\n    requires u{i} != 0;"
+            )),
+        );
+        verified_work_of(&c, &click, |name| name == "step")
+    };
+    for works in [
+        [2, 4, 8].map(|size| work(size, 1)),
+        [2, 4, 8].map(|size| work(1, size)),
+    ] {
+        let [first, second, third] = works;
+        assert!(
+            first > 0 && third - second <= 3 * (second - first) + 64,
+            "{works:?}"
+        );
+    }
+}
+
+/// A call that frees a block asks the body of a kept owner whether it owns each
+/// published field and holds the allocation around it, by lookup.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: a debug verify per size"]
+fn a_call_freeing_beside_a_struct_owned_by_field_is_linear_in_its_blocks() {
+    let work = |blocks: usize| {
+        let c = format!(
+            "struct s {{ {} }};\nvoid drop(int *x);\nvoid f(struct s *p, int *q) {{ drop(q); }}\n",
+            pointers(blocks, " ", |i| format!("int *b{i};"))
+        );
+        let click = format!(
+            r#"verifying "probe.c";
+resource many(p: struct s*) {{
+    field v: int32;
+    owns allocation(p, sizeof(struct s));
+    {}
+}}
+resource blk(x: int32*) {{ field v: int32; owns allocation(x, 8); owns x[0..1]; }}
+extern void drop(int32* x) {{ consumes h: blk(x); }}
+void f(struct s* p, int32* q) {{
+    owns kept: many(p);
+    consumes gone: blk(q);
+    ensures 0 == 0;
+}} by {{
+    step(drop, {{ h: gone }});
+    step_until(function.exit);
+    close();
+}}"#,
+            pointers(blocks, "\n    ", |i| format!(
+                "owns p->b{i};\n    owns allocation(p->b{i}, 4);\n    owns p->b{i}[0];"
+            )),
+        );
+        verified_work_of(&c, &click, |name| name == "step")
+    };
+    let [first, second, third] = [4, 8, 16].map(work);
+    assert!(
+        first > 0 && third - second <= 3 * (second - first) + 64,
+        "{first} {second} {third}"
+    );
+}
+
+/// A call that frees a block given field by field joins the fields from the
+/// base, one lookup each.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: a debug verify per size"]
+fn a_call_freeing_a_struct_given_by_field_is_linear_in_its_fields() {
+    let work = |fields: usize| {
+        let c = format!(
+            "struct s {{ {} }};\nvoid drop(struct s *x);\nvoid f(struct s *p, struct s *q) {{ drop(q); }}\n",
+            pointers(fields, " ", |i| format!("int b{i};"))
+        );
+        let click = format!(
+            r#"verifying "probe.c";
+resource whole(p: struct s*) {{
+    field v: int32;
+    owns allocation(p, sizeof(struct s));
+    {}
+}}
+resource cell(p: struct s*) {{ field v: int32; owns p->b0; }}
+extern void drop(struct s* x) {{ consumes gone: whole(x); }}
+void f(struct s* p, struct s* q) {{
+    owns kept: cell(p);
+    consumes gone: whole(q);
+    ensures 0 == 0;
+}} by {{
+    step(drop, {{ gone: gone }});
+    step_until(function.exit);
+    close();
+}}"#,
+            pointers(fields, "\n    ", |i| format!("owns p->b{i};")),
+        );
+        verified_work_of(&c, &click, |name| name == "step")
+    };
+    let [first, second, third] = [4, 8, 16].map(work);
+    assert!(
+        first > 0 && third - second <= 3 * (second - first) + 64,
+        "{first} {second} {third}"
     );
 }
 
