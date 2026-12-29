@@ -185,10 +185,7 @@ impl AssumedMutexProtocol {
         if state.resources.mutex_guard_at(self.mutex()).is_some() {
             return Err("mutex is already guarded".into());
         }
-        let fact = ResourceFact::own(Resource::MutexGuard(super::super::MutexIdentity {
-            epoch: Some(fresh_acquisition_epoch()?),
-            mutex: self.mutex().clone(),
-        }));
+        let fact = fresh_assumed_guard(self.mutex())?;
         let (memory, payload) =
             self.acquire_payload(state, definition, output, acquired_from, budget)?;
         let resources = state

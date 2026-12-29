@@ -2734,6 +2734,7 @@ mod rust_literals;
 mod rust_slice_functions;
 #[path = "../scaling_tests/surface/tests/scaling_tests.rs"]
 mod scaling_tests;
+mod shared_entry_reads;
 mod spelling_invariance_tests;
 #[path = "../scaling_tests/surface/tests/step_shape_scaling_tests.rs"]
 mod step_shape_scaling_tests;
@@ -3172,6 +3173,34 @@ fn mutex_use_resource_type_checks_its_dependent_argument() {
 }
 
 mod authority_conditional_release_tests;
+
+#[test]
+fn literal_call_length_map_keeps_partial_resource_maps_invalid() {
+    let source = r#"
+        resource Counter() { field value: int32; }
+        int32 convert() {
+            let n: uint64;
+            consumes first: Counter();
+            consumes second: Counter();
+            produces left: Counter();
+            produces right: Counter();
+        }
+        void caller() { owns c: Counter(); } by { CALL }
+    "#;
+    for (call, expected) in [
+        (
+            "step(convert, { n: 2u64, first: c });",
+            "call map omits `convert` binder `second`",
+        ),
+        (
+            "let { left: a } = step(convert, { n: 2u64 });",
+            "omits produced resource binder(s) `right`",
+        ),
+    ] {
+        let error = parser::parse(&source.replace("CALL", call)).expect_err(call);
+        assert!(error.message.contains(expected), "{call}: {error:?}");
+    }
+}
 
 #[test]
 fn step_output_patterns_reject_ambiguous_and_conflicting_bindings() {

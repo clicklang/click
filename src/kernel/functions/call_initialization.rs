@@ -207,18 +207,25 @@ fn representation_copy_initialization(
             bytes,
         }));
     }
-    if let Some(lost) = lost_object_a_copy_refills(
+    // The copy may reach past what was lost, to bytes its source leaves
+    // unwritten, so the rest of it is checked before the refill counts.
+    let lost = lost_object_a_copy_refills(
         memory,
         &state.memory_point(),
         destination,
         source,
         bytes,
         assumptions,
-    ) {
-        return Ok(Some(CallInitialization::Rewritten(lost)));
+    );
+    let ends_with_lost = lost
+        .as_ref()
+        .is_some_and(|(_, size)| bytes == Some(i64::from(*size)));
+    let refilled = lost.map(|(lost, _)| CallInitialization::Rewritten(lost));
+    if ends_with_lost {
+        return Ok(refilled);
     }
     if !raw_source.raw {
-        return Ok(None);
+        return Ok(refilled);
     }
     let source_view = raw_source.view.ok_or_else(refusal)?;
     if representation_copy_source_is_initialized(
@@ -227,7 +234,7 @@ fn representation_copy_initialization(
         source_view,
         assumptions,
     ) {
-        return Ok(None);
+        return Ok(refilled);
     }
     // No initialization can be lost when the entire destination is
     // already tracked as possibly unwritten and has no recorded writes.
@@ -238,7 +245,7 @@ fn representation_copy_initialization(
         .and_then(|input| input.fact.memory_own_range())
         && unwritten_output(environment, memory, range)
     {
-        return Ok(None);
+        return Ok(refilled);
     }
     if !destination.base.is_local_block() && !matches!(destination.base, AddressBase::Heap(_)) {
         return Err(refusal());
@@ -320,9 +327,10 @@ pub(super) fn copied_range_written(
 }
 
 /// The object a call lost at `destination` that a copy of `bytes` from `source`
-/// writes again. A borrower owes its caller no more than that: whether a read at
-/// the destination's type is valid is another question, so the destination still
-/// counts as unwritten here.
+/// writes again, and its size. A borrower owes its caller no more than that:
+/// whether a read at the destination's type is valid is another question, so the
+/// destination still counts as unwritten here. Bytes copied after the object are
+/// not asked about.
 pub(in crate::kernel) fn lost_object_a_copy_refills(
     memory: &SymbolicMemory,
     point: &crate::kernel::program_point::PathLink,
@@ -330,11 +338,11 @@ pub(in crate::kernel) fn lost_object_a_copy_refills(
     source: &Address,
     bytes: Option<i64>,
     assumptions: &PureFactContext,
-) -> Option<Address> {
+) -> Option<(Address, u32)> {
     let lost = assumptions.equality_graph.storage_address(destination);
     let size = memory.bytes_dropped_at(&lost)?;
     (i64::from(size) <= bytes? && every_value_is_written(memory, point, source, size, assumptions))
-        .then_some(lost)
+        .then_some((lost, size))
 }
 
 /// The source clause of a copy: whether it lets bytes be unwritten, and the
@@ -688,7 +696,9 @@ fn held_bytes_are_written(
             assumptions,
         )
     };
-    (state.memory().has_unwritten_objects() && one_clause_claims_written(state, range, assumptions))
+    // The clause that holds them is one lookup, asked before their other names.
+    (state.memory().may_hold_unwritten_storage()
+        && one_clause_claims_written(state, range, assumptions))
         || (check_range_initialization(
             state.memory(),
             &point,
@@ -2016,6 +2026,41 @@ pub(in crate::kernel) fn without_drops_written_again(
     memory.map(|memory| state.clone().with_memory(memory))
 }
 
+/// `head` with a written claim on each clause for an object of unknown size
+/// that `entry` shows written. Such an object has no byte count to record, so
+/// only its stored value says it was written, and a loop head forgets that.
+/// The end of each pass must show what the head's clauses claim.
+pub(in crate::kernel) fn with_opaque_objects_claimed_written(
+    head: ExecutionState,
+    entry: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> ExecutionState {
+    if entry.memory().holds_copied_unwritten() {
+        return head;
+    }
+    let written: Vec<_> = entry
+        .resources()
+        .facts()
+        .iter()
+        .filter_map(ResourceFact::memory_own_range)
+        .filter(|range| !range.claims_all_written())
+        .filter(|range| {
+            opaque_object_is_written(entry.memory(), &entry.memory_point(), range, assumptions)
+                == Some(true)
+                && padding_under_clause_is_written(entry, range, assumptions)
+        })
+        .map(|range| range.clone().claimed_written(true))
+        .collect();
+    if written.is_empty() {
+        return head;
+    }
+    let mut resources = head.resources().clone();
+    for range in &written {
+        resources = resources.with_claimed_written(range);
+    }
+    head.with_resource_context(resources)
+}
+
 /// Whether every byte the first state records as written still is in the
 /// second, by its record or by the clause that holds it.
 pub(in crate::kernel) fn loop_body_keeps_written_records(
@@ -2189,15 +2234,17 @@ fn may_hold_unwritten_storage(
             returned_by,
             assumptions,
         )
-        || super::unwritten_overlap::spellings_on_its_line(&start, assumptions)
-            .iter()
-            .skip(1)
-            .any(|alias| {
-                // The question above placed the objects of the range's block.
-                memory.written_block_may_be_uninitialized(alias, heap_width)
-                    || (alias.base != start.base
-                        && memory.written_storage_may_be_uninitialized(alias, heap_width))
-            })
+        // An equal pointer matters only where some storage may be unwritten.
+        || (memory.may_hold_unwritten_storage()
+            && super::unwritten_overlap::spellings_on_its_line(&start, assumptions)
+                .iter()
+                .skip(1)
+                .any(|alias| {
+                    // The question above placed the objects of the range's block.
+                    memory.written_block_may_be_uninitialized(alias, heap_width)
+                        || (alias.base != start.base
+                            && memory.written_storage_may_be_uninitialized(alias, heap_width))
+                }))
 }
 
 fn check_range_initialization(

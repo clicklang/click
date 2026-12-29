@@ -58,7 +58,7 @@ fn forwarded_projection_selects_the_entry_binding_beside_unrelated_views() {
 /// inserted first. Supplier selection must not open their bodies.
 #[test]
 fn folded_view_preparation_uses_the_indexed_owner() {
-    assert_folded_view_preparation_uses_the_indexed_owner(Vec::new());
+    assert_folded_view_preparation_uses_the_indexed_owner(Vec::new(), &["cell", "wide"]);
 }
 
 /// The caller also holds folded resources that may hold unwritten bytes.
@@ -71,10 +71,17 @@ fn folded_view_preparation_beside_unwritten_bodies_uses_the_indexed_owner() {
         crate::kernel::program_expression::int32_literal(1),
     )
     .with_uninitialized(true);
-    assert_folded_view_preparation_uses_the_indexed_owner(vec![ResourceSpec::owned_memory(spare)]);
+    // The owner's body is read once more, for its clauses' written bytes.
+    assert_folded_view_preparation_uses_the_indexed_owner(
+        vec![ResourceSpec::owned_memory(spare)],
+        &["cell", "wide", "wide"],
+    );
 }
 
-fn assert_folded_view_preparation_uses_the_indexed_owner(decoy_body: Vec<ResourceSpec>) {
+fn assert_folded_view_preparation_uses_the_indexed_owner(
+    decoy_body: Vec<ResourceSpec>,
+    bodies_lowered: &[&str],
+) {
     let cell = cell_definition(1, Vec::new());
     let wide = wide_definition(2);
     let decoy = CompositeResourceDefinition::new(
@@ -113,20 +120,36 @@ fn assert_folded_view_preparation_uses_the_indexed_owner(decoy_body: Vec<Resourc
             &[crate::kernel::test_terms::int32_pointer(pointer.clone())],
         )
         .expect("bind arguments");
-        let (transfer, work) = crate::instrumentation::measure_deterministic_work(|| {
-            prepare_function_resource_transfer(
-                &caller,
-                &callee,
-                &function,
-                &assumptions,
-                &mut ExecutionBudget::new(),
-                false,
-                ResourceTransitionPurpose::CallSite,
-            )
-            .expect("prepare call")
-            .expect("held wide range supplies the cell view")
+        let ((transfer, work), events) = crate::instrumentation::collect(|| {
+            crate::instrumentation::measure_deterministic_work(|| {
+                prepare_function_resource_transfer(
+                    &caller,
+                    &callee,
+                    &function,
+                    &assumptions,
+                    &mut ExecutionBudget::new(),
+                    false,
+                    ResourceTransitionPurpose::CallSite,
+                )
+                .expect("prepare call")
+                .expect("held wide range supplies the cell view")
+            })
         });
-
+        // The selected view and its distinct owner each need their body.
+        // Classification, emptiness, backing and partition installation
+        // must share those results even as the caller frame grows.
+        let lowered = events
+            .iter()
+            .filter_map(|event| match event {
+                crate::instrumentation::VerificationEvent::OperationFinished {
+                    name,
+                    function,
+                    ..
+                } if name == "composite child lowering" => Some(function.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(lowered, bodies_lowered);
         assert!(!caller.resources().facts_are_materialized());
         let plan = transfer.stable_view_plan.expect("one checked borrow");
         assert_eq!(plan.stable_views().len(), 1);

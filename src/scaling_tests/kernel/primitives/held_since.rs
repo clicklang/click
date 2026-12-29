@@ -446,3 +446,25 @@ fn a_part_of_a_held_resource_is_followed_until_its_body_is_written() {
     assert_logarithmic("following a part", &kept);
     assert_logarithmic("refusing a part", &lost);
 }
+
+/// A description made in the current memory is restated as since when its
+/// resource has been held, without visiting another resource.
+#[test]
+fn a_rewritten_description_is_restated_without_reading_other_resources() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let samples = SIZES.map(|beside| {
+        let held = holding(folded, beside);
+        let state = write(&held, 0).description();
+        let now = folded(1).with_moment(Some(ResourceMoment {
+            while_held: true,
+            ..state.moment_of(&folded(beside + 1), true)
+        }));
+        let since_entry = folded(1).with_moment(Some(state.moment_of(&folded(1), true)));
+        assert_ne!(now, since_entry);
+        let (restated, work) =
+            crate::instrumentation::measure_deterministic_work(|| now.restated_in(&state));
+        assert_eq!(restated, since_entry);
+        work
+    });
+    assert_logarithmic("restating a description", &samples);
+}

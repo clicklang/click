@@ -36,6 +36,7 @@ pub(in crate::languages::rust) fn parse_int_error() -> Enum {
         .collect();
     Enum {
         name: decl.ident.to_string(),
+        has_drop: false,
         generic: None,
         arguments: vec![],
         variants,

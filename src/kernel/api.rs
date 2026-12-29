@@ -68,6 +68,22 @@ impl MemoryAccessElementBound {
     }
 }
 
+/// Whether nothing outside the holder of `held`, a function at its entry
+/// `state`, can change the `width` bytes at `pointer`: `held` owns or views
+/// them, they are a constant of static storage, or they are in the function's
+/// own frame, as its copies of its arguments are.
+pub fn holds_unchanged(
+    state: &ExecutionState,
+    held: &ResourceContext,
+    pointer: &Address,
+    width: u32,
+    assumptions: &PureFactContext,
+) -> bool {
+    state.memory().is_permanent_constant_block(&pointer.base)
+        || SymbolicMemory::is_frame_storage(&pointer.base)
+        || held.permits_memory_read(pointer, width, assumptions)
+}
+
 pub fn memory_access_element_bound(
     memory: &SymbolicMemory,
     pointer: &Address,
@@ -2311,6 +2327,7 @@ fn abstract_execution_state_for_join_across_with_policy(
         .max()
         .unwrap_or(state.next_local_lifetime);
     let mut abstract_objects = Vec::new();
+    let mut possibly_new = Vec::new();
     let mut preserved_blocks = BTreeSet::new();
     let no_facts = PureFactContext::new();
     for sibling in sibling_states {
@@ -2443,6 +2460,14 @@ fn abstract_execution_state_for_join_across_with_policy(
                     let block = pointer.address().base.clone();
                     abstract_state.maybe_freed.insert(block, mark);
                 }
+                // Or the one an arm holds to a new block.
+                if let ProgramValue::Pointer(pointer) = &joined
+                    && sibling_states
+                        .iter()
+                        .any(|arm| arm.local_may_hold_a_new_block(name))
+                {
+                    possibly_new.push(pointer.address().clone());
+                }
                 joined.into()
             }
         };
@@ -2511,6 +2536,10 @@ fn abstract_execution_state_for_join_across_with_policy(
                 );
             abstract_state.set_memory(memory);
         }
+    }
+    if !possibly_new.is_empty() {
+        let memory = abstract_state.memory().clone();
+        abstract_state.set_memory(memory.with_returned_pointers(Vec::new(), possibly_new));
     }
     for (name, value, raw_byte, program_type) in abstract_objects {
         let cell = raw_byte.as_ref().unwrap_or(&value);
@@ -4417,17 +4446,28 @@ pub fn evaluate_checked_resource_value(
     Ok((path.value, path.obligations))
 }
 
-/// Freeze protocols before evaluating an independent contract's assumed guard
-/// inputs. This grants no resources and is not a call-site transfer operation.
+/// Freeze protocols before observing the bodies of assumed resources. The
+/// installed definitions include transitive authority in folded ingredients.
+/// This grants no resources and is not a call-site transfer operation.
 pub fn execution_state_with_assumed_mutex_inputs(mut state: ExecutionState) -> ExecutionState {
-    if state.resources.facts().iter().any(|fact| {
-        matches!(
-            fact.resource(),
-            Resource::MutexGuard(_) | Resource::MutexLive(_) | Resource::MutexUse(_)
-        )
-    }) {
-        state.preserves_mutex_protocols = true;
-    }
+    state.preserves_mutex_protocols |= state.resources.facts().iter().any(|fact| {
+        let name = match fact.resource() {
+            Resource::MutexGuard(_) | Resource::MutexLive(_) | Resource::MutexUse(_) => {
+                return true;
+            }
+            Resource::Composite { name, .. } => name.as_str(),
+            Resource::Instance(instance) => instance.name(),
+            _ => return false,
+        };
+        state
+            .resource_definitions
+            .as_ref()
+            .is_some_and(|definitions| {
+                definitions
+                    .binary_search_by(|body| body.name().cmp(name))
+                    .is_ok_and(|i| definitions[i].contains_mutex_authority)
+            })
+    });
     state
 }
 
@@ -4828,8 +4868,8 @@ pub fn execution_state_with_borrowed_contract_inputs(
                 super::mutexes::guard_transfers::root_use(
                     &mut rooted,
                     &fact,
-                    transfer.consumed.is_some(),
-                    transfer.produced.is_some(),
+                    transfer.consumed.map(|i| &function.resource_requires()[i]),
+                    transfer.produced.map(|i| &function.resource_ensures()[i]),
                 )
                 .map_err(|error| match fact.resource() {
                     Resource::MutexUse(usage) => error.into_runtime_error(&usage.mutex),
@@ -5034,7 +5074,7 @@ fn install_borrowed_contract_inputs(
                     &singleton,
                     &viewed,
                     function.composite_resource_definitions(),
-                    Some(&state.program_point()),
+                    super::functions::CompositeRead::State(&state),
                     assumptions,
                 )
                 .map_err(ContractEntryRefusal::into_runtime_error)?;

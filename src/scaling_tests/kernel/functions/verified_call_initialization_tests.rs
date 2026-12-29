@@ -517,12 +517,11 @@ fn borrowing_many_pieces_visits_each_once() {
         let _session = crate::kernel::VerificationSession::enter();
         let base = parameter_address(995_000);
         let literal = |value: i32| crate::kernel::test_terms::int32_literal(value as u32);
-        let range = |start: i32, end: i32| MemoryRange::new(base.clone(), &literal(start), &literal(end));
+        let range =
+            |start: i32, end: i32| MemoryRange::new(base.clone(), &literal(start), &literal(end));
         let pieces = (0..count)
             .map(|index| {
-                ResourceFact::own_memory(
-                    range(index, index + 1).claimed_written(index % 2 == 0),
-                )
+                ResourceFact::own_memory(range(index, index + 1).claimed_written(index % 2 == 0))
             })
             .collect::<Vec<_>>();
         let whole = ResourceFact::own_memory(range(0, count));
@@ -538,10 +537,17 @@ fn borrowing_many_pieces_visits_each_once() {
         let windows = borrowed.memory_range().unwrap().claimed_windows();
         let windows = windows.map(ResourceFact::own_memory).collect::<Vec<_>>();
         assert!((1..=4).contains(&windows.len()), "{windows:?}");
-        assert!(windows.iter().all(|window| pieces.iter().step_by(2).any(|piece| piece == window)));
+        assert!(
+            windows
+                .iter()
+                .all(|window| pieces.iter().step_by(2).any(|piece| piece == window))
+        );
         work / count as usize
     });
-    assert!(samples.iter().all(|&each| each <= samples[0] + 1), "{samples:?}");
+    assert!(
+        samples.iter().all(|&each| each <= samples[0] + 1),
+        "{samples:?}"
+    );
 }
 
 /// `p[0..12]` in three written pieces, the middle one held as `(p + i)[0..count]`
@@ -619,7 +625,8 @@ fn a_pass_answers_for_each_byte_it_leaves_unwritten() {
         let _session = crate::kernel::VerificationSession::enter();
         let base = parameter_address(990_000);
         let at = |index: u32| base.offset_by_bytes(index);
-        let whole = MemoryRange::new_with_element_width(base.clone(), &literal(0), &literal(count + 8), 1);
+        let whole =
+            MemoryRange::new_with_element_width(base.clone(), &literal(0), &literal(count + 8), 1);
         let head = (0..=count).fold(SymbolicMemory::new(), |memory, index| {
             memory.with_uninitialized_object(at(index), 1)
         });
@@ -641,14 +648,15 @@ fn a_pass_answers_for_each_byte_it_leaves_unwritten() {
         let (head, pass, more) = (state(head), state(pass), state(more));
         let assumptions = PureFactContext::new();
         let (answers, work) = crate::instrumentation::measure_deterministic_work(|| {
-            [&pass, &more]
-                .map(|end| new_marks_touch_only_folded_memory(&head, end, &assumptions))
+            [&pass, &more].map(|end| new_marks_touch_only_folded_memory(&head, end, &assumptions))
         });
         assert_eq!(answers, [true, false], "{count}");
         samples.push((count as usize, work));
     }
     assert!(
-        samples.iter().all(|(count, work)| *work <= count * 12 + 256),
+        samples
+            .iter()
+            .all(|(count, work)| *work <= count * 12 + 256),
         "{samples:?}"
     );
 }
@@ -1056,23 +1064,44 @@ fn forgetting_writes_in_unnamed_memory_visits_each_record_once() {
 #[test]
 fn keeping_held_writes_across_unnamed_memory_places_each_record_once() {
     let unnamed = [MemoryRange::unnamed_footprint()];
-    let work = |records: u32| {
+    let work = |records: u32, of_unknown_size: bool| {
         let _session = crate::kernel::VerificationSession::enter();
         let assumptions = PureFactContext::new();
-        let object = |index: u32| parameter_address(1_000_000 + u64::from(index));
+        let parameter = crate::kernel::TypeParameterName::intern("HeldWhole");
+        let whole = ProgramType::Parameter(parameter);
+        let width = if of_unknown_size {
+            parameter.cell_width()
+        } else {
+            4
+        };
+        let object = |index: u32| {
+            if of_unknown_size {
+                SymbolicMemory::local_pointer(format!("held_whole_{index}"))
+            } else {
+                parameter_address(1_000_000 + u64::from(index))
+            }
+        };
         let written = |memory: SymbolicMemory, index: u32| {
-            memory
-                .with_uninitialized_object(object(index), 4)
-                .with_initialized_object(&object(index), 4)
+            let object = object(index);
+            let memory = if of_unknown_size {
+                memory.with_declared_scalar_block(object.base.clone(), width, whole)
+            } else {
+                memory.with_uninitialized_object(object.clone(), width)
+            };
+            memory.with_initialized_object(&object, width)
         };
         let mut memory = (0..records).fold(SymbolicMemory::new(), written);
         let held = (0..=records).map(|index| {
-            ResourceFact::own_memory(MemoryRange::new_with_element_width(
-                object(index),
-                &KernelTerm::int32_literal(0),
-                &KernelTerm::int32_literal(1),
-                4,
-            ))
+            ResourceFact::own_memory(if of_unknown_size {
+                MemoryRange::access(object(index), whole)
+            } else {
+                MemoryRange::new_with_element_width(
+                    object(index),
+                    &KernelTerm::int32_literal(0),
+                    &KernelTerm::int32_literal(1),
+                    width,
+                )
+            })
         });
         let kept = super::call_kept_ownership(
             &ResourceContext::new().unchecked_with_facts(held.collect::<Vec<_>>()),
@@ -1091,21 +1120,23 @@ fn keeping_held_writes_across_unnamed_memory_places_each_record_once() {
         memory = written(memory, records + 1);
         let changed = forget(&mut memory);
         assert!(!first.0 && !again.0 && changed.0);
-        assert!(memory.has_initialized_bytes_under(&object(0), 4, &assumptions));
-        assert!(memory.has_initialized_bytes_under(&object(records), 4, &assumptions));
-        assert!(!memory.has_initialized_bytes_under(&object(records + 1), 4, &assumptions));
+        assert!(memory.has_initialized_bytes_under(&object(0), width, &assumptions));
+        assert!(memory.has_initialized_bytes_under(&object(records), width, &assumptions));
+        assert!(!memory.has_initialized_bytes_under(&object(records + 1), width, &assumptions));
         [first.1, again.1, changed.1]
     };
-    let small = work(8);
-    for records in [32, 128, 512] {
-        let [first, again, changed] = work(records);
-        assert!(
-            first <= small[0] * (records as usize / 8) + 64,
-            "{records}: {first}, {small:?}"
-        );
-        // One path of a balanced map, which grows by a level or two.
-        assert!(again <= small[1] + 64, "{records}: {again}, {small:?}");
-        assert!(changed <= small[2] + 64, "{records}: {changed}, {small:?}");
+    for of_unknown_size in [false, true] {
+        let small = work(8, of_unknown_size);
+        for records in [32, 128, 512] {
+            let [first, again, changed] = work(records, of_unknown_size);
+            assert!(
+                first <= small[0] * (records as usize / 8) + 64,
+                "{records}: {first}, {small:?}"
+            );
+            // One path of a balanced map, which grows by a level or two.
+            assert!(again <= small[1] + 64, "{records}: {again}, {small:?}");
+            assert!(changed <= small[2] + 64, "{records}: {changed}, {small:?}");
+        }
     }
 }
 
@@ -1199,7 +1230,10 @@ fn assembling_a_body_with_no_fact_ignores_what_else_is_held() {
         assert!(holds);
         work
     });
-    assert!(samples.iter().all(|work| *work <= samples[0] + 8), "{samples:?}");
+    assert!(
+        samples.iter().all(|work| *work <= samples[0] + 8),
+        "{samples:?}"
+    );
 }
 
 /// Marking the static objects a call took follows the ranges it took, not the
@@ -1545,7 +1579,7 @@ fn a_copy_over_lost_bytes_visits_only_its_own_source() {
         };
         assert_eq!(refills(size - 1), None);
         let (lost, work) = crate::instrumentation::measure_deterministic_work(|| refills(size));
-        assert_eq!(lost.as_ref(), Some(&destination));
+        assert_eq!(lost, Some((destination, size)));
         work
     };
     let beside = [8, 32, 128, 512].map(|lost| work(lost, 4));
@@ -1664,9 +1698,9 @@ fn forgetting_writes_named_by_an_index_visits_only_what_is_stated_from_its_point
             assumptions = assumptions.clone().assume_condition_field(
                 StoredConditionTerm::address_equal(
                     &name,
-                    &from.offset_by_int32_elements(
-                        crate::kernel::test_terms::view(&crate::kernel::test_terms::int32_var(Variable(at + 500_000))),
-                    ),
+                    &from.offset_by_int32_elements(crate::kernel::test_terms::view(
+                        &crate::kernel::test_terms::int32_var(Variable(at + 500_000)),
+                    )),
                 ),
                 true,
             );
@@ -1697,5 +1731,46 @@ fn forgetting_writes_named_by_an_index_visits_only_what_is_stated_from_its_point
     let samples = [16, 32, 64, 128].map(|related| work(related, 1));
     for pair in samples.windows(2) {
         assert!(pair[1] <= 2 * pair[0], "{samples:?}");
+    }
+}
+
+/// A clause taken by a `fold` is found under its own name, whatever other
+/// pointers equal it: with no storage they could name, and beside a local.
+#[test]
+fn a_fold_of_a_held_clause_ignores_equal_pointers() {
+    let literal = |value: i32| crate::kernel::test_terms::int32_literal(value as u32);
+    for beside_a_local in [false, true] {
+        let samples = [2u64, 16, 128].map(|aliases| {
+            let _session = crate::kernel::VerificationSession::enter();
+            let base = parameter_address(990_000);
+            let element =
+                MemoryRange::new(base.clone(), &literal(3), &literal(4)).claimed_written(true);
+            let mut memory = SymbolicMemory::new();
+            if beside_a_local {
+                memory = memory.with_block("local:t", 4);
+            }
+            let state = ExecutionState::new()
+                .with_resource_context(
+                    ResourceContext::new()
+                        .unchecked_with_facts([ResourceFact::own_memory(element.clone())]),
+                )
+                .with_memory(memory);
+            let assumptions = (0..aliases).fold(PureFactContext::new(), |facts, index| {
+                facts.assume_condition_field(
+                    StoredConditionTerm::address_equal(
+                        &parameter_address(1_000_000 + index),
+                        &base,
+                    ),
+                    true,
+                )
+            });
+            let (written, work) = crate::instrumentation::measure_deterministic_work(|| {
+                clause_can_be_folded_as_written(&state, &element, &[], &assumptions)
+            });
+            assert!(written);
+            work
+        });
+        assert_eq!(samples[0], samples[1], "{samples:?}");
+        assert_eq!(samples[1], samples[2], "{samples:?}");
     }
 }

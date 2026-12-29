@@ -140,6 +140,9 @@ fn intersecting_runs_under_a_parameter_is_linear_in_the_entries() {
     };
     let small = work(16);
     for elements in [64, 256, 1024] {
-        assert!(work(elements) <= small * (elements as usize / 16), "{small}");
+        assert!(
+            work(elements) <= small * (elements as usize / 16),
+            "{small}"
+        );
     }
 }

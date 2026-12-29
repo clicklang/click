@@ -455,6 +455,7 @@ mod iterated;
 pub use iterated::{IteratedGuard, IteratedMemory};
 pub(in crate::kernel) mod canonical_fact_set;
 mod composition_member_index;
+pub(in crate::kernel) use composition_member_index::OwnerLookup;
 mod memory_equality_index;
 pub(in crate::kernel) use memory_equality_index::{AddressCoordinate, MemoryFrames, ReadIntervals};
 mod sequence_values;
@@ -623,6 +624,9 @@ pub enum Producer {
     RuntimeResourceBinder,
     /// The unknown address a `return` of the function's own local leaves.
     EndedLocalAddress,
+    /// A binder of a contract clause, by the order they are met, where the
+    /// clause's reads are checked against the memory held at entry.
+    EntryReadBinder,
 }
 
 // Hash the number before the origin, as before the fields were reordered for
@@ -6758,6 +6762,15 @@ impl AggregateLayout {
         self.program_type
     }
 
+    /// Whether a field is not a number or `bool`: a pointer, or a union, array or
+    /// record, which may hold one.
+    pub(in crate::kernel) fn may_hold_a_pointer(&self) -> bool {
+        !self.unions.is_empty()
+            || self.fields.iter().any(|field| {
+                !field.program_type.is_numeric_scalar() && field.program_type != ProgramType::Bool
+            })
+    }
+
     pub fn record_type(&self) -> Option<ProgramType> {
         self.program_type.record_name().map(|_| self.program_type)
     }
@@ -7279,7 +7292,8 @@ pub struct CompositeResourceDefinition {
     /// A definition-level restriction on direct transfer to another thread.
     /// Computed when definitions are installed, including contained families.
     pub(super) thread_confined: bool,
-    /// Transitive mutex-authority ingredient marker; contract protocol effects are not modeled yet.
+    /// Whether this family owns mutex authority directly or through children.
+    /// Contract compilation projects transfer dependencies only along these paths.
     pub(super) contains_mutex_authority: bool,
     /// Whether the body has a `views` clause of its own. Computed when
     /// definitions are installed.
@@ -7629,6 +7643,8 @@ pub struct ExecutionEnvironment {
     /// out is taken from the one held instance its clause selects.
     pub(crate) selected_call_value_arguments:
         Option<std::sync::Arc<(String, Vec<(String, StoredProgramValue)>)>>,
+    /// Present only while the proof driver prepares one expandable call.
+    pub(crate) call_value_plan: Option<crate::kernel::search::call_values::CallValuePlan>,
     pub(super) functions: std::sync::Arc<BTreeMap<String, ProgramFunction>>,
     pub(super) function_contracts: std::sync::Arc<BTreeMap<String, FunctionContract>>,
     pub(super) reference_binding_rules:
@@ -7692,6 +7708,7 @@ impl std::fmt::Debug for ExecutionEnvironment {
                 "selected_call_value_arguments",
                 &self.selected_call_value_arguments,
             )
+            .field("call_value_plan", &self.call_value_plan)
             .field("functions", &self.functions)
             .field("function_contracts", &self.function_contracts)
             .field("reference_binding_rules", &self.reference_binding_rules)
@@ -7723,6 +7740,7 @@ impl PartialEq for ExecutionEnvironment {
             && self.selected_call_resource_arguments == other.selected_call_resource_arguments
             && self.selected_call_binders == other.selected_call_binders
             && self.selected_call_value_arguments == other.selected_call_value_arguments
+            && self.call_value_plan == other.call_value_plan
             && self.functions == other.functions
             && self.function_contracts == other.function_contracts
             && self.reference_binding_rules == other.reference_binding_rules
@@ -7968,6 +7986,15 @@ pub(super) enum CallInitialization {
         objects: Vec<(Address, Option<u32>, ObjectPadding)>,
         rest: Option<Box<CallInitialization>>,
     },
+}
+
+/// The bytes a call copied, by the contract it was applied under.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CopiedBytes {
+    pub(super) destination: Address,
+    pub(super) source: Address,
+    /// `None` when the count is not a constant.
+    pub(super) bytes: Option<i64>,
 }
 
 /// An exact byte span of a checked representation copy whose source may
@@ -9045,12 +9072,14 @@ impl RuntimeError {
     }
 
     /// Whether evaluating or admitting the declared entry resources identified a
-    /// violation of a contract rule.
+    /// violation of a contract rule, or a value the contract does not state
+    /// enough to evaluate.
     pub fn is_contract_entry_resource_error(&self) -> bool {
         self.missing_contract_read().is_some()
             || matches!(
                 self,
                 Self::InvalidContractResource(_)
+                    | Self::UnsuppliedResourceValue(_)
                     | Self::OverlappingOwnedMemoryResources { .. }
                     | Self::OverlappingContractInputView { .. }
             )
@@ -10392,6 +10421,10 @@ pub(super) struct HeapMemory {
     /// resource it returned about them. An allocation this function makes itself has a heap
     /// block of its own; see [`SymbolicMemory::is_new_heap_object`].
     pub(super) returned_allocations: HashedOrdSet<Address>,
+    /// Pointers a call returned that may be to a new block it was given, and the
+    /// records it returned that may hold one. Unlike a pointer in
+    /// `returned_allocations`, such a pointer may also be an older one.
+    pub(super) possibly_returned_arguments: HashedOrdSet<Address>,
     /// The effective types C stores gave heap cells
     /// (`design/effective-types.md`); see [`HeapEffectiveTypes`].
     pub(super) effective_types: HeapEffectiveTypes,
@@ -10419,6 +10452,10 @@ impl std::hash::Hash for HeapMemory {
             "returned_allocations".hash(state);
             self.returned_allocations.hash(state);
         }
+        if !self.possibly_returned_arguments.is_empty() {
+            "possibly_returned_arguments".hash(state);
+            self.possibly_returned_arguments.hash(state);
+        }
         if !self.pending_object_classes.is_empty() {
             "pending_object_classes".hash(state);
             self.pending_object_classes.hash(state);
@@ -10442,6 +10479,9 @@ impl std::hash::Hash for HeapMemory {
         if !self.sealed_allocations.is_empty() {
             "sealed_allocations".hash(state);
             self.sealed_allocations.hash(state);
+        }
+        if self.holds_copied_unwritten {
+            "holds_copied_unwritten".hash(state);
         }
     }
 }
@@ -10467,6 +10507,7 @@ impl HeapMemory {
             pending_reallocations,
             reallocating_blocks: _,
             returned_allocations: _,
+            possibly_returned_arguments: _,
             effective_types: _,
             sealed_allocations,
             holds_copied_unwritten: _,
@@ -10485,57 +10526,70 @@ impl HeapMemory {
     /// Equality of two heap states derived from `base`; see
     /// [`HashedOrdMap::eq_relative_to`].
     fn eq_relative_to(&self, other: &Self, base: &Self) -> bool {
-        self.live_allocations
-            .eq_relative_to(&other.live_allocations, &base.live_allocations)
-            && self.deallocated_allocations.eq_relative_to(
+        // Keep this exhaustive: two states the arena takes for one lose
+        // whatever sets them apart.
+        let Self {
+            live_allocations,
+            deallocated_allocations,
+            pending_allocations,
+            pending_object_classes,
+            uninitialized_allocations,
+            uninitialized_objects,
+            dropped_objects,
+            padded_objects,
+            initialized,
+            zeroed_allocations,
+            zeroed_prefix_allocations,
+            zeroed_pending_allocations,
+            pending_reallocations,
+            // An index of `pending_reallocations`.
+            reallocating_blocks: _,
+            returned_allocations,
+            possibly_returned_arguments,
+            effective_types,
+            sealed_allocations,
+            holds_copied_unwritten,
+        } = self;
+        live_allocations.eq_relative_to(&other.live_allocations, &base.live_allocations)
+            && deallocated_allocations.eq_relative_to(
                 &other.deallocated_allocations,
                 &base.deallocated_allocations,
             )
-            && self
-                .pending_allocations
+            && pending_allocations
                 .eq_relative_to(&other.pending_allocations, &base.pending_allocations)
-            && self
-                .pending_object_classes
+            && pending_object_classes
                 .eq_relative_to(&other.pending_object_classes, &base.pending_object_classes)
-            && self.uninitialized_allocations.eq_relative_to(
+            && uninitialized_allocations.eq_relative_to(
                 &other.uninitialized_allocations,
                 &base.uninitialized_allocations,
             )
-            && self
-                .uninitialized_objects
+            && uninitialized_objects
                 .eq_relative_to(&other.uninitialized_objects, &base.uninitialized_objects)
-            && self
-                .dropped_objects
-                .eq_relative_to(&other.dropped_objects, &base.dropped_objects)
-            && self
-                .padded_objects
-                .eq_relative_to(&other.padded_objects, &base.padded_objects)
-            && self
-                .initialized
-                .eq_relative_to(&other.initialized, &base.initialized)
-            && self
-                .zeroed_allocations
+            && dropped_objects.eq_relative_to(&other.dropped_objects, &base.dropped_objects)
+            && padded_objects.eq_relative_to(&other.padded_objects, &base.padded_objects)
+            && initialized.eq_relative_to(&other.initialized, &base.initialized)
+            && zeroed_allocations
                 .eq_relative_to(&other.zeroed_allocations, &base.zeroed_allocations)
-            && self.zeroed_prefix_allocations.eq_relative_to(
+            && zeroed_prefix_allocations.eq_relative_to(
                 &other.zeroed_prefix_allocations,
                 &base.zeroed_prefix_allocations,
             )
-            && self.zeroed_pending_allocations.eq_relative_to(
+            && zeroed_pending_allocations.eq_relative_to(
                 &other.zeroed_pending_allocations,
                 &base.zeroed_pending_allocations,
             )
-            && self
-                .pending_reallocations
+            && pending_reallocations
                 .eq_relative_to(&other.pending_reallocations, &base.pending_reallocations)
-            && self
-                .returned_allocations
+            && returned_allocations
                 .eq_relative_to(&other.returned_allocations, &base.returned_allocations)
-            && self
-                .effective_types
-                .eq_relative_to(&other.effective_types, &base.effective_types)
-            && self
-                .sealed_allocations
+            && possibly_returned_arguments.eq_relative_to(
+                &other.possibly_returned_arguments,
+                &base.possibly_returned_arguments,
+            )
+            && effective_types.eq_relative_to(&other.effective_types, &base.effective_types)
+            && sealed_allocations
                 .eq_relative_to(&other.sealed_allocations, &base.sealed_allocations)
+            && *holds_copied_unwritten == other.holds_copied_unwritten
     }
 
     /// Whether two heap states have the same allocation lifetime and shape.
@@ -11271,6 +11325,9 @@ pub enum MemoryDerivation {
         /// consumes `list(child)`. The call's write footprint is its
         /// `mutable_ranges`, inside this resource.
         resource_bound: Option<std::sync::Arc<Resource>>,
+        /// The bytes the call copied, when its contract says that a range it
+        /// wrote holds what another held before.
+        copied: Option<std::sync::Arc<CopiedBytes>>,
     },
     /// `base` with a run of seeded cells added: exactly the stores, in
     /// element order, of each slot the run held live when it was seeded
@@ -13211,6 +13268,9 @@ pub struct ResourceOccurrenceId {
 #[derive(Clone, Default)]
 pub(crate) struct MemorySplitOrigins {
     origins: PersistentMap<ResourceOccurrenceId, ResourceOccurrenceId>,
+    /// The same relation keyed by the original occurrence, so the pieces of
+    /// one owner are read without visiting another's.
+    pieces: PersistentMap<(ResourceOccurrenceId, ResourceOccurrenceId), ()>,
 }
 
 impl ResourceOccurrenceId {
@@ -13742,6 +13802,9 @@ pub(super) struct ResourceContextIndex {
     pub(super) owned_composites_by_pointer_argument: PersistentMap<Address, ResourceEntryIds>,
     pub(super) owned_composites_by_argument_block: PersistentMap<AddressBase, ResourceEntryIds>,
     pub(super) viewed_composites_by_argument_block: PersistentMap<AddressBase, ResourceEntryIds>,
+    /// Viewed folded composites and instances keyed by each C pointer argument
+    /// they name.
+    pub(super) viewed_folded_by_pointer_argument: PersistentMap<Address, ResourceEntryIds>,
     /// Owned unit heads with exactly one argument, a nominal heap pointer.
     /// The count for a typed family can cover its whole shape without
     /// enumerating the occurrences the caller kept.
@@ -18187,6 +18250,9 @@ pub(super) struct AtomicConnectionFacts {
     pub conditions: crate::persistent::PersistentSet<SharedIndexFact<Proposition>>,
     pub propositions: crate::persistent::PersistentSet<SharedIndexFact<Proposition>>,
     pub disjunctions: crate::persistent::PersistentSet<SharedIndexFact<Proposition>>,
+    /// Whether some fact filed here may equate two addresses; see
+    /// [`PureFactContext::may_relate_scalar_address`].
+    pub relates_addresses: bool,
 }
 
 /// The representation and deferral choices a context reasons under, one bit

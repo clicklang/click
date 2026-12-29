@@ -2992,3 +2992,45 @@ fn cast_leaf_comparison_rewrite_work_is_independent_of_unrelated_typed_replaceme
     );
     assert!(outputs.iter().all(|output| *output == outputs[0]));
 }
+
+/// Moving `a + i0 + i1 + ..` by `a == q` walks the additions once.
+#[test]
+fn moving_an_offset_pointer_is_linear_in_its_additions() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let from = Pointer::new(
+        Address::new(
+            AddressBase::ExternalArgument,
+            crate::kernel::test_terms::int32_var_offset(Variable(998_100), 1),
+        ),
+        ProgramType::UInt8.ptr(),
+    );
+    let to = Pointer::new(
+        Address::symbolic(Variable(998_101)),
+        ProgramType::UInt8.ptr(),
+    );
+    let samples = [16u64, 32, 64, 128].map(|additions| {
+        let offset = (0..additions).fold(from.address().offset.clone(), |offset, index| {
+            AddressOffset::add(
+                offset,
+                crate::kernel::test_terms::int32_var_offset(Variable(998_200 + index), 4),
+            )
+        });
+        let input = ProgramValue::Pointer(
+            from.clone()
+                .with_address(from.address().with_offset(offset)),
+        );
+        let (moved, work) = crate::instrumentation::measure_deterministic_work(|| {
+            TermRewrite::for_pointer_value_exact(&from, &to).value(&input)
+        });
+        let ProgramValue::Pointer(moved) = moved else {
+            panic!("a pointer rewrites to a pointer")
+        };
+        assert_eq!(moved.address().base, to.address().base);
+        work
+    });
+    assert!(samples[0] > 0);
+    assert!(
+        samples.windows(2).all(|pair| pair[1] <= pair[0] * 5 / 2),
+        "moving an offset pointer must be linear in its additions: {samples:?}"
+    );
+}
