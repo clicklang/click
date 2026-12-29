@@ -612,6 +612,7 @@ local libc++ copy, which is not included.
 | 506 | Internal error ("could not express the requirement for implicit proof search") for `views x[...]` beside a resource with an undecided hidden pointer; on master too | lane 20 (attack on #7710) | open: 20 reduces, checks against 465's fix |
 | 507 | Bounds known only through a fact (`requires n == 8; consumes p[0..n]`, `two(p + 1, q + 3)` with q == p) refused; master too without an earlier call | lane 19 (446 losses, group 3) | open: old gap in symbolic bounds, after 446 |
 | 508 | Loop: a local still pointing to the block of the pass before is read after that block is freed in the pass (i_prev, n_prev); accepted, master mostly too | lane 26 (421 replace loops) | open: check at the end of a pass beside 430's freed_local_read_next_pass, 60-100 lines, on 430+437 |
+| 509 | `fold` offers no way to name a new `let` witness (`{ q: a->k, t: t0 }` refused), so a correct fold after the word changed is refused with an internal error | lane 20 (from 12) | missing feature, not a hole: propose to the user, low priority |
 
 ## Large findings
 
@@ -4749,3 +4750,4 @@ generated in resource bodies. Speed not measured.
 - 13:54 (real, 12-29): design/ sweep clean for 484 and 485; texts updated. 444 rule 1 waits for 12's final hash.
 - 13:57 (real, 12-29): **#7710 2b81da9b3c REJECTED: new hole (bytes owned under an undecided condition beside a view; ASan-confirmed w/ extern) + mdtest two_returned_resources_may_borrow_one_input fails.** 14 repairs. 506 rest (threads, wording) = 20 after #7710.
 - 14:10 (real, 12-29): 430+437: raise-lower repaired in the change (facts stated after the marks; 11 files 0 failing), 26's wrong program refused, scaling linear in depth and cases; full audits + round running; hash to come.
+- 14:11 (real, 12-29): 12's fold error is cured by #7710 (regression test ordered). Row 509 = naming the witness in fold, feature.
