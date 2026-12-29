@@ -727,11 +727,8 @@ fn contested_step_work(names: usize, scopes: usize, script: &str) -> usize {
     let function = crate::languages::c::syntax::parse_function(&source).unwrap();
     let mut parser = Parser::new(script).unwrap();
     parser.reference_binding_function = Some("f".into());
-    parser.locals_by_function = BTreeMap::from([(
-        "f".to_owned(),
-        FunctionLocals::for_function(&function),
-    )])
-    .into();
+    parser.locals_by_function =
+        BTreeMap::from([("f".to_owned(), FunctionLocals::for_function(&function))]).into();
     let tokens = parser.tokens.len();
     let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
         while parser.peek().is_some() {
@@ -748,7 +745,9 @@ fn contested_step_work(names: usize, scopes: usize, script: &str) -> usize {
 #[test]
 fn contested_steps_are_read_once_for_each_meaning() {
     let step = "have s0.a == s0.b by { close(); }";
-    assert_linear(&[16, 32, 64].map(|count| contested_step_work(1, 1, &vec![step; count].join("\n"))));
+    assert_linear(
+        &[16, 32, 64].map(|count| contested_step_work(1, 1, &vec![step; count].join("\n"))),
+    );
     assert_linear(&[4, 8, 16].map(|depth| {
         let mut script = String::from("have s0.a == s0.b by { close(); }");
         for _ in 0..depth {
