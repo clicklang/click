@@ -5682,6 +5682,37 @@ int32 keep(int32* p) {
         );
     }
 
+    /// A `T` has no known size, so byte 8 of one is its byte offset, never
+    /// `&v + 1`, which Surface refuses. The value is named by a reference and
+    /// by a pointer held in a field.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    fn a_byte_of_a_generic_value_raises_as_its_offset() {
+        let path = crate::workspace_root()
+            .join("mdtests/cpp_a_byte_of_a_generic_value_is_named_by_its_offset.md");
+        let target = crate::inputs::load_target_inputs(&path, None).unwrap();
+        let records = capture(|| {
+            // `Box<T>::run`, by its exported name.
+            crate::surface::verify_project_functions(
+                &target.project,
+                &target.inputs.program_inputs(),
+                ["__cpp_q_X6_426f783c543e_I3_run".to_string()],
+            )
+            .unwrap();
+        });
+        let raised = records
+            .iter()
+            .map(|row| row.split('\t').collect::<Vec<_>>())
+            .collect::<Vec<_>>();
+        for pointer in ["byte_offset(&v, 8)", "byte_offset(this->q, 8)"] {
+            assert!(
+                raised.iter().any(|row| row[7].contains(pointer)),
+                "{pointer}: {raised:#?}"
+            );
+        }
+        assert!(raised.iter().all(|row| row[0] == "same"), "{raised:#?}");
+    }
+
     /// A pure theorem's array names an index added to a pointer that
     /// already has one, `bytes + prefix + suffix`, as written, and an
     /// element at an index only a function names, `xs + first(xs)`.
