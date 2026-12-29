@@ -5158,21 +5158,8 @@ impl Elaborator<'_> {
         // A constructor sees the declared type of a local, so it cannot
         // recover a widening that was omitted when binding the initializer.
         let mut term = self.native_operand(value, typing)?;
-        if let Some(ClickType::Program(target)) = click_type
-            && crate::kernel::MachineIntegerType::from_program_type(target.to_kernel_type())
-                .is_some()
-            && let Some(actual) = self
-                .infer_value_type(value, typing)
-                .ok()?
-                .and_then(|ty| ty.interface_type())
-            && actual.to_kernel_type() != target.to_kernel_type()
-            && crate::surface::validation::implicitly_converts(actual, *target)
-        {
-            term = SurfaceTerm::Cast {
-                operand: Box::new(term),
-                target_type: target.to_kernel_type(),
-                integer_mode: crate::kernel::IntegerCastMode::CConversion,
-            };
+        if let Some(ClickType::Program(target)) = click_type {
+            term = self.widened_to(term, value, *target, typing);
         }
         let declared = self
             .let_binding_type(click_type, value, typing)
@@ -5185,6 +5172,33 @@ impl Elaborator<'_> {
             },
             declared,
         ))
+    }
+
+    /// `term`, the elaborated `value`, at the integer type `target` where that
+    /// holds every value of its own type: the cast an author would write.
+    fn widened_to(
+        &self,
+        term: SurfaceTerm,
+        value: &SyntaxTerm,
+        target: InterfaceType,
+        typing: &TypingEnvironment<'_>,
+    ) -> SurfaceTerm {
+        if crate::kernel::MachineIntegerType::from_program_type(target.to_kernel_type()).is_some()
+            && let Some(actual) = self
+                .infer_value_type(value, typing)
+                .ok()
+                .flatten()
+                .and_then(|ty| ty.interface_type())
+            && actual.to_kernel_type() != target.to_kernel_type()
+            && crate::surface::validation::implicitly_converts(actual, target)
+        {
+            return SurfaceTerm::Cast {
+                operand: Box::new(term),
+                target_type: target.to_kernel_type(),
+                integer_mode: crate::kernel::IntegerCastMode::CConversion,
+            };
+        }
+        term
     }
 
     /// Whether lowering refuses a cast to `uint8 *` as a byte view: of an
@@ -6247,21 +6261,27 @@ impl Elaborator<'_> {
                             }
                             return None;
                         }
-                        // The null pointer constant has the parameter's
-                        // pointer type, as it does where the resource is owned.
-                        if matches!(argument, SyntaxTerm::IntegerLiteral(text) if text == "0")
-                            && let Some(ty) = self
-                                .definitions
-                                .resources
-                                .and_then(|resources| resources.get(name))
-                                .and_then(|definition| definition.parameters().get(index))
-                                .and_then(|parameter| parameter.click_type().interface_type())
-                            && crate::surface::lowering::argument_is_null_pointer_constant(argument, ty)
+                        // A literal has the parameter's type, as it does
+                        // where the resource is owned: an integer one, or
+                        // the pointer type of the null pointer constant.
+                        // Any other integer is widened to it.
+                        let parameter = self
+                            .definitions
+                            .resources
+                            .and_then(|resources| resources.get(name))
+                            .and_then(|definition| definition.parameters().get(index))
+                            .and_then(|parameter| parameter.click_type().interface_type());
+                        let Some(ty) = parameter else {
+                            return self.program_operand(argument, typing);
+                        };
+                        if crate::surface::lowering::argument_is_null_pointer_constant(argument, ty)
+                            || crate::surface::validation::literal_at(argument, ty).is_some()
                         {
                             let expression = crate::surface::lowering::resource_argument_to_typed_program_expression(argument, ty).ok()?;
                             return Some(SurfaceTerm::Program { expression });
                         }
-                        self.program_operand(argument, typing)
+                        let term = self.program_operand(argument, typing)?;
+                        Some(self.widened_to(term, argument, ty, typing))
                     })
                     .collect::<Option<Vec<_>>>()?,
             },

@@ -212,7 +212,10 @@ a `Seq<int64>`. A pure function's or predicate's argument and a pure
 function's result follow the same rule: `byte_plus_one(256)` with a `uint8`
 parameter is refused, and `byte_plus_one(256 as uint8)` passes `0`. The
 `bytes::` predicates measure ranges in `size_t`, so a C `int32` length is
-passed as `n as uint64`.
+passed as `n as uint64`. A resource's argument follows it too, wherever the
+resource is written: with `resource slot(k: int64)` and `i: int32`, `slot(i)` is
+`slot(i as int64)` and `slot(0)` is `slot(0i64)`
+(`mdtests/a_resource_argument_takes_its_parameters_integer_type.md`).
 
 ### Casts
 
