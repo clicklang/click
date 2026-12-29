@@ -571,7 +571,7 @@ local libc++ copy, which is not included.
 | 465 | 17 | memset(B + 8 + k, 0, 1) on a local array while a parameter is viewed: "internal error: Click could not express the requirement for implicit proof search" | not looked | diagnostic, old | open |
 | 466 | 7 | C++: `owns *this; requires &o == this; ensures this->value == v` doesn't verify for a generic class; it does for an ordinary one | not looked | refuses, old | open |
 | 467 | 7 | `click expand` fails on 32 correct generic C++ programs (22 before 460 too): writes `&(&o)->a`, which doesn't parse; `rewrite(p, (this as (int32 *)))` isn't an exact fact | raising | tooling, old | open; lane 7 sizes cause 1 |
-| 468 | 20 | NEW HOLE from the user's #8178: in a contract, `at(function.exit, s.b)` reads another member when a local of another struct type hides the global `s`; false contract verifies, true twin refused (I reproduced both on 6534df660e) | parser: only function_entry keeps the global's layout | yes: the function's own contract; no false caller found | lane 20 writes the fix (standing approval if small) |
+| 468 | 20 | HOLE, OLDER THAN #8178 (also on f77ae569a6 with a precondition that names no field): `at(function.exit, s.b)`, in a contract or proof step, reads another member when a local of another struct type hides the global `s`. #8178 only exposed it by fixing `requires` | the layout comes from the local although the name means the global at that point | yes: the function's own contract; no false caller found | lane 20: layout follows the object the name means at the point; standing approval if small |
 
 ## Large findings
 
@@ -4538,3 +4538,4 @@ generated in resource bodies. Speed not measured.
 - 03:04 (real, 12-29): CORRECTION: d891ccda60 = 430 + 437 on 6534df660e, WITHOUT 421. 437+430: 177 mdtests ok, 360 + 36 loop wrong refused, twins ok; gate, Clippy, wide run, audit pending. Plan: 430 and 437 land as ONE PR (430 alone accepts 2 of 36); lane 23's loop-walk commit goes on top.
 - 03:04 (real, 12-29): Rust enum: the 3 live failures also happen with its parser change taken out; passed on base 89046a7d9c, so a merge after it broke them; lane 27 runs master 6534df660e then bisects.
 - 03:08 (real, 12-29): row 468 confirmed by me on master 6534df660e.
+- 03:09 (real, 12-29): CORRECTION 468: not from #8178.
