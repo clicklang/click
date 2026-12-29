@@ -4860,3 +4860,4 @@ generated in resource bodies. Speed not measured.
 
 - 19:59 (real, 12-29): 13: 520's ~20 lines cure all 22, 0 false in 5 loop sets.
 - 20:04 (real, 12-29): Clippy fails on master 58c23e2643 itself (2 lints in scaling tests, #8210 and #8208): confirmed. 21: 319 with repair: 661 programs, 0 lost, rest running. 12: 26's repair doesn't cure the front-growing list; round on 58c23e2643.
+- 20:08 (real, 12-29): 7: 460+467 still needed on 58c23e2643; **new hash d121823378** (gate running) replaces 079a0dc759; 462 rechecking; 440 fbb42db43c: 11,538/11,540, 2 timeouts being rerun alone. ASKED THE USER: Clippy fix PR (scratch w-clip 0ebf19566f) + 475/476 headers second.
