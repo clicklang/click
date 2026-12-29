@@ -606,6 +606,7 @@ local libc++ copy, which is not included.
 | 500 | 20 | `put(p); drop(); p`: a call takes p's block into a resource that hides it, a second call may free it, p is still used | lane 29 looks | undefined use; no false value; old | after #7710 |
 | 501 | 27 | 31 raise-lower failures on master sorted: 9 differs (5 distance on one base; 1 same address, other origin; 2 member bounds dropped in the text; 1 local's address), 6 unlowered (2 locals, 2 bytes of a generic C++ value named one T too far, 2 base-class refs), 16 unraised (8 unnamed produced instances, 5 float results, 3 parameter reads) | printing/reading of goals | no soundness hole found by reading; not attacked | 27 attacks origin/bounds kinds, then fixes E and C locally: USER |
 | 502 | 27 | `ensures defined((&d->x)[1])` proves although the C read leaves the member (reference: `defined` follows the same rules as execution); also `defined(a->v[2])` for `int v[2]` | `defined` of a read checks the memory, not member bounds | false contract claim; no way found to use it for C; negation doesn't prove | USER decides: check bounds, or correct the reference; 27 measures |
+| 503 | 20 | `consumes k of r(x)` with only `1 <= k` known, or k in 0..1, doesn't count as possibly freeing x's block, even when r owns `allocation(x, 4)` openly | not looked | undefined use; no false value; old | lane 14 with the k = 1 repair, or own fix |
 
 ## Large findings
 
@@ -4686,3 +4687,4 @@ generated in resource bodies. Speed not measured.
 - 10:16 (real, 12-29): text pr-contract-errors for 5d97fdd877; lane 20 needs the user's typed word to push it. #7710 spellings on 19be ok; ca27453ca5 being tested (20).
 - 10:25 (real, 12-29): 27 attacked raise-lower kinds B/C: no UB or wrong result; 502 found.
 - 10:32 (real, 12-29): **46/95+427 FINAL = 3815c52e9e** (13, on master 5976a08b98; all checks clean incl. design/; second parent of the tip of claude/soundness-13-folded-initialization, NOT the tip): waits for the USER and lane 20's retest of two spots.
+- 10:41 (real, 12-29): **#7710 ca27453ca5 HELD** (20): `consumes k of c(x)`, k known 1, leaves x usable (master refuses); and 28 of 70 correct programs newly refused at the call, also for lends / unused pointers. Asked 14: refuse at the use instead? Spellings (88) clean otherwise.
