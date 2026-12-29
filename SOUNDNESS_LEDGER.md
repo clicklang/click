@@ -4870,3 +4870,4 @@ generated in resource bodies. Speed not measured.
 - 20:18 (real, 12-29): 19: bd6231b970 NOT final (gate: quadratic exit check, fixed). New a6b9ae4998 local on 58c23e2643; one assertion of an existing nightly test changes; one named loss (owned range beside a view overlapping for some values only; way round: state the bound). Clippy fix ready (scratch 0ebf19566f, tests pass), asked the user.
 
 - 20:19 (real, 12-29): 29: **#8210 Rust part: nothing false in 482 false crates (204 with a true twin that verifies), 0 lost** of 176 sidecars + 263 own; 8 gained. 23 does kernel/C++ part.
+- 20:31 (real, 12-29): **12: 430+437 = 5f2aed9254** on 58c23e2643, gate 11,562 ok; audits, design, wide sample running; witness fix 8266b95f28 local (+78/-7; compare with #7710 first). 26 rebases, 23 attacks.
