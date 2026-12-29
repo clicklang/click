@@ -4007,9 +4007,9 @@ impl MemoryRange {
         self
     }
 
-    /// Whether `other` is this range under another carrier: the same base,
-    /// bounds and holes, written from a pointer of another origin. What either
-    /// clause says of the bytes' values does not count.
+    /// Whether `other` is another clause over this same range: the same base,
+    /// bounds and holes, written from a pointer of another origin, saying
+    /// something else of the bytes' values (`uninitialized(...)`), or both.
     pub(in crate::kernel) fn differs_only_in_carrier(&self, other: &Self) -> bool {
         let mut restated = self.clone().with_carrier_of(other);
         restated.promises_no_value = other.promises_no_value;
