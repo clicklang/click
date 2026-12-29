@@ -4735,3 +4735,4 @@ generated in resource bodies. Speed not measured.
 - 13:10 (real, 12-29): 459 gap 2 prototype (17): 8bc9bea2cc + f5565681be, +373 correct of 6,800, 0 lost, 0 wrong; goes in with 446; 17 attacks the combination.
 - 13:10 (real, 12-29): **#7710 BLOCKED: any held views + call with a resource hiding a pointer = internal error (all 4 builds; master verifies).** 14 repairs, adds bystander sets. 506 fix local 902205fb61 (20, ~100 lines, on 5b08925049), unfinished.
 - 13:20 (real, 12-29): check-in done: master still 5976a08b98, no PR of ours besides #7710; user's #8199 open. Running: 12 13 14 19 21 23 26 27 3 7. Next check-in 17:20 UTC.
+- 13:25 (real, 12-29): **430+437 new = c25b6bd97b + 8792431653** (12 local, on 669b8d8543): nested, empty case, pointer known only through a field (70 wrong passed before, 50 now refused, 20 documented); checks running; raise-lower 44 asked.
