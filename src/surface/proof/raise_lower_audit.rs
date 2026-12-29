@@ -2422,6 +2422,17 @@ pass
         );
     }
 
+    /// Rewriting a copied word's pointer by its equality with `q` gives it
+    /// `q`'s address and keeps the word's provenance, which `q` does not name.
+    #[test]
+    fn a_loaded_pointer_at_a_parameter_address_keeps_its_read() {
+        let records = round_trip_records(
+            "a_struct_copy_keeps_no_other_pointer_in_a_word.md",
+            include_str!("../../../mdtests/a_struct_copy_keeps_no_other_pointer_in_a_word.md"),
+        );
+        assert_round_trips(&records, &["with_address("]);
+    }
+
     fn round_trip_field(name: &str, text: &str, field: usize) -> Vec<(String, String)> {
         round_trip_records(name, text)
             .into_iter()

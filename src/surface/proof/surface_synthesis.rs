@@ -7061,6 +7061,23 @@ fn address_equality_operand_type(
     }
 }
 
+/// Whether a rewrite put a parameter's address on a pointer that a memory read
+/// supplied: the parameter's name alone is another pointer.
+fn parameter_address_in_loaded_domain(value: &crate::kernel::SharedPointer) -> bool {
+    let value = value.node();
+    value.address != value.provenance
+        && value.address.export().is_ok_and(|address| {
+            matches!(
+                address.base,
+                AddressBase::ExternalArgument | AddressBase::ExternalObject(_)
+            )
+        })
+        && value
+            .provenance
+            .export()
+            .is_ok_and(|origin| matches!(origin.base, AddressBase::Load(_)))
+}
+
 fn raise_pointer_comparison(
     term: &crate::kernel::KernelTerm,
     inputs: SynthesisInputs<'_>,
@@ -7078,7 +7095,10 @@ fn raise_pointer_comparison(
                         name.into(),
                     )));
                 }
-                if shared_address || value.node().address.integer_address_root().is_some() {
+                if shared_address
+                    || value.node().address.integer_address_root().is_some()
+                    || parameter_address_in_loaded_domain(value)
+                {
                     return synthesize_pointer_equality_operand(
                         &value.export().ok()?,
                         inputs.parameter_binding,
@@ -16630,11 +16650,14 @@ fn synthesize_pointer_equality_operand(
             arguments: vec![source, address].into(),
         });
     }
-    // A binder or pure call can name the rewritten address of a pointer
-    // whose domain still comes from a complete memory read.
+    // A parameter, binder or pure call can name the rewritten address of a
+    // pointer whose domain still comes from a complete memory read.
     if matches!(
         value.address().base,
-        AddressBase::PureFunctionApplication(_) | AddressBase::Symbolic(_)
+        AddressBase::PureFunctionApplication(_)
+            | AddressBase::Symbolic(_)
+            | AddressBase::ExternalArgument
+            | AddressBase::ExternalObject(_)
     ) && value.shared().node().qualifiers.is_none()
         && let Some(origin) = value.complete_word_read_origin()
         && matches!(origin.displacement.view(), OffsetView::Constant(0))
