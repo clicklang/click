@@ -65,11 +65,11 @@ that says `uninitialized(...)`.
 ## Checks
 
 - The gate's test suite and Clippy pass, and so do the scaling tests outside the gate.
-- Nightly tests, by name: 243 Rust and example tests closest to the change. All pass but
+- Before the last merge with master, nightly tests by name: 243 Rust and example tests closest to the change. All pass but
   `charon_vector_loan_proofs_expand_and_replay`, which fails the same way on master 5976a08b98.
 - Every `design/` proof has the same verdict as on master.
 - The raise-lower audit over the whole repository (can each fact of a proof be written back as source)
-  fails 33 facts of 201,385, all of them failing on master too, which fails 34.
+  fails 37 facts of 201,944, all of them failing on master 9e5555f7cd too, which fails 38.
 - Not run: the rest of the nightly suite, and `click expand` on every proof.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)

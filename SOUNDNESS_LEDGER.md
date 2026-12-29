@@ -618,6 +618,7 @@ local libc++ copy, which is not included.
 | 512 | `2 of c(x)` whose body hides the right to free x's block is accepted beside `views` of x (one `c(x)` is refused); `n of` too on 2b81da9b3c (lane 20, on master) | - | OPEN, fix in #7710 (14) |
 | 513 | freed pointer read from a cell of a folded resource with a VISIBLE body stays usable when a store or an owning call comes between the read and the consuming call that frees it; refused without the store | lane 23, on master 5976a08b98 | open: 23 traces the cause; perhaps cured with #7710's tie repair |
 | 514 | the right to free under an undecided condition behind a hidden pointer isn't seen: the call is accepted beside a view of the block or a live mutex (needs an extern callee) | lane 20, on master and 42a22a37ea | open: with 512 in #7710 (one rule: an unopened right may free) |
+| 515 | raise-lower: after `fill(&s->data[i], ...)` with i not constant, `memory(s->data[i])` writes back as `s->data[(i * 4)]`; with a live view of `s->len` the step stops with an internal error ("could not express the requirement") | lane 3 (#8204's new tests show it; old master too) | open: spelling defect only (26 programs checked); 27 looks, first whether 501 E cures it |
 
 ## Large findings
 
@@ -4800,3 +4801,4 @@ generated in resource bodies. Speed not measured.
 - 16:55 (real, 12-29): 23: its field hole = 421, refused on 9e5555f7cd in all forms. 513 still open there. Design final: soundness-pr-texts/folded-values-design.md -> USER (with 500's design), build after #7710.
 - 16:57 (real, 12-29): 27: C 7ea08a21e2 READY for the user (610 moves = run-to-run noise: two base runs differ on 697; gate, design ok). Printer fixes b e f h1 local on soundness-27-small-printer-fixes (d4e2df1d1a e2c8e7b029 6162688317 59d70b5076, base 8270dcc63f), gate + audit running; h2 next on C.
 - 16:59 (real, 12-29): 19: index part = 24ac490847 (four commits on master 045d7bb565, +1,053/-39 incl. tests), nothing lost so far; round + attacks 17, 23 running; then USER. Rejoining: 4 of 23's 80 still lost.
+- 17:15 (real, 12-29): **46/95 PR opened** from 449c803ab6 (b08b4506b8 + master 045d7bb565). 3 on master 9e5555f7cd: 685/685 nightly picks, expansion, fact stability ok, 6 more correct; row 515 new.
