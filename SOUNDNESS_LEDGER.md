@@ -635,6 +635,7 @@ local libc++ copy, which is not included.
 | 529 | SEVERE, wrong value (old): two instances of a generic function without self inside a generic Rust impl get one name when only the method's own type arguments differ, and both calls use the types recorded last; a truncated value verifies | lane 29: `qualified_function_name_at` (languages/rust/charon.rs) omits the method's own type arguments; complete program: do not push | lane 29 fixes with 527 -> standing approval if small |
 | 530 | in a generic resource a C field named like the type parameter (`p->T`) is replaced by the type argument, and `<` ... `>>` in an expression pairs as a type list so a value named like a parameter is renamed: the resource says something else than it reads; no false `ensures` about C (every use misreads alike); correct ones refused too; old | lane 23: surface/parser/contract_bindings.rs | lane 23 fixes (a few lines) -> standing approval |
 | 531 | a freed pointer copied with memcpy into a pointer local or cell can be compared with null, tested, cast or subtracted from itself (docs say refused, copies count too); UB, no wrong value; on master | lane 3: only comparisons of two pointers ask recent_values_possibly_read (from reading) | lane 3 fixes after the a6b9ae4998 round |
+| 532 | REGRESSION OF OURS (#8207): a local struct memset before a loop whose body assigns it from a struct with unwritten padding; the padding byte read after the loop is accepted (5976a08b98 refuses); UB, no wrong value | lane 21 | goes into 13's 524+525 change; 21 tests whether b4cfee7e1e still accepts it |
 
 ## Large findings
 
@@ -4889,3 +4890,5 @@ generated in resource bodies. Speed not measured.
 - 21:03 (real, 12-29): 13 pushed b4cfee7e1e (branch tip f753b6e59f has notes: PR from b4cfee7e1e only); mutex, forall owners refused; C++/Rust: padding not reachable by the ways tried.
 - 21:04 (real, 12-29): 19 pushed a6b9ae4998; final hash = + one test commit; loss count 0 in 17's 2,244 (21 counts its sets).
 - 21:06 (real, 12-29): **14: #7710 REPAIRED = f32e451cf3** (source 2e7c540bc6; claude/soundness-14-private-merge): units, mdtests, Clippy ok; own sets nothing false beyond 518's 12 forms + 2 self-contradicting contracts. 20, 21, 23 attack first; 14 merges 58c23e2643 + page. Then NEW question to the user.
+
+- 21:09 (real, 12-29): 21: **319 (53ae4a7ae1): full 7,471: 0 lost, 4 gained**; conflicts with b4cfee7e1e in call_initialization.rs.
