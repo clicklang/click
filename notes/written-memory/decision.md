@@ -198,8 +198,7 @@ of a test. The costs above come from f0a66f9982's build.
 - Lane 20 rechecked this version: no false program accepted, no correct one newly lost. Of its 82 mutex
   programs, 17 verdicts changed. All 82 now match master, checked on one version before and
   one after the master this is based on.
-- Lane 21 cleared 58aa2b1fea and has still to recheck what changed since: the merges with master and the
-  two repairs below.
+- Lane 21 rechecked it too, the coordinator reports: no false program accepted, none lost.
 - The second repair below was attacked only with changed contracts of one Rust example. Lane 20 could not
   reach it from C++.
 

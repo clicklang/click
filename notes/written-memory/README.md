@@ -6,7 +6,9 @@ holds another pull request's commits. The change waits for the user to accept th
 
 `decision.md` and `invariant.md` describe a46e26b70e. The other files here are older.
 
-- `decision.md`: the one page to decide from.
+- `short.md`: the short page to decide from.
+- `decision.md`: the long version.
+- `pr.md`: the pull request text.
 - `invariant.md`: the rule for claiming written bytes, and every place that makes or keeps the
   claim, with its tests.
 - `details.md`: more behind the decision, including every checked-in proof that changes.
