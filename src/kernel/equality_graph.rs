@@ -1796,7 +1796,9 @@ impl EqualityGraph {
     /// is replaced at most once, by the one sum its class retains. A distance
     /// with a symbolic part is not looked for, so no index loses its bounds.
     fn constant_distance(&self, pointer: &Address, base: &Address) -> Option<i64> {
-        if pointer.base != base.base {
+        // One already written from `base` keeps its own index: a range cut at
+        // `p[2]` could not take back the `p[i]` that the call returns.
+        if pointer.base != base.base || pointer.offset_from_base(base).is_some() {
             return None;
         }
         let (pointer_part, pointer_step) = constant_part(&pointer.offset);

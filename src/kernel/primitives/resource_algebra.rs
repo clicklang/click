@@ -10672,11 +10672,7 @@ impl ResourceContext {
                 let range = seed.memory_own_range()?.clone().with_carrier_of(supplier);
                 unsupported_entry(&self, &ResourceFact::own_memory(range))
             };
-            let written = unsupported_entry(&self, seed);
-            // One lent under another name joins at constant edges only: in
-            // `p[3..n]` a cell is no longer placed by constants alone.
-            let renamed = written.is_none();
-            let Some(mut entry) = written.or_else(returned) else {
+            let Some(mut entry) = unsupported_entry(&self, seed).or_else(returned) else {
                 continue;
             };
             // What the entry holds, named over the object the supplier is.
@@ -10695,9 +10691,6 @@ impl ResourceContext {
                     self.abutting_constant_memory(entry, fact, assumptions)
                         .map(|joined| (joined, false))
                         .or_else(|| {
-                            if renamed {
-                                return None;
-                            }
                             self.abutting_symbolic_memory(entry, fact, kept_apart, assumptions)
                                 .map(|joined| (joined, true))
                         })
