@@ -4616,3 +4616,4 @@ generated in resource bodies. Speed not measured.
 - 06:19 (real, 12-29): #8189 merged. **446 works**: with 451 +406..430 correct, 18-20 lost, 0 false of 4,030; one soundness mdtest needs a new expected message (still refused): lane 19 rebases on current master (66bfaaba67's commit), then lane 23 attacks, then USER.
 - 06:21 (real, 12-29): lane 12: 421 alone loses only 2 kinds; 421+430+437: gate 11,480, 0 of 396 wrong; mutexes.rs conflict with #8186 passed to lane 26; both told of 481.
 - 06:22 (real, 12-29): CORRECTION lane 12: 421 loses 2 more real ones (ok_nobound_field_0/_k), and 704 other refused correct ones aren't yet compared with master; running.
+- 06:23 (real, 12-29): **481 FIX NOW = 5c6f76a5fc** (-3; e-graph lookup, no measurable cost; 4a9610473a superseded); full checks running. Option A of #7710 written, not compiled; milder on conditional inequalities: lane 14 must show 0 false.
