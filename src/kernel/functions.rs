@@ -8415,6 +8415,15 @@ fn prepare_verified_function_call<'a>(
         let mut bound = None;
         for input in &checked_transition_inputs {
             let selected = canonical.get(&input.fact).copied().unwrap_or(&input.fact);
+            // An owner held under another name supplies the same bytes with
+            // its own origin. The argument names that memory, so the bound
+            // keeps the range the argument spells.
+            let selected = match (selected.memory_own_range(), input.fact.memory_own_range()) {
+                (Some(owner), Some(argument)) if owner.differs_only_in_carrier(argument) => {
+                    &input.fact
+                }
+                _ => selected,
+            };
             if let ResourceFact::Own(resource, quantity) = selected {
                 if quantity.as_const() != Some(1) {
                     bound = None;

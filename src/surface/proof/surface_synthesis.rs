@@ -10330,12 +10330,26 @@ fn synthesize_resource_argument(
     {
         return Some(SyntaxTerm::ProgramExpression(binding));
     }
+    // The null pointer constant has the resource parameter's pointer type.
+    if arguments.pointer(index).is_some_and(|pointer| {
+        pointer.program_type().is_thin_pointer()
+            && pointer.is_null()
+            && pointer.provenance() == pointer.address()
+    }) {
+        return Some(SyntaxTerm::IntegerLiteral("0".into()));
+    }
     if let Some(pointer) = arguments.pointer(index)
         && let Some(result) = function_result_pointer_name(|result| {
             result.shared().same_source_payload(pointer.shared())
         })
     {
         return Some(result);
+    }
+    if let Some(member) = retained
+        .and_then(|value| value.value().pointer())
+        .and_then(|pointer| synthesize_member_array_pointer(pointer, parameter_binding, state))
+    {
+        return Some(member);
     }
     let written_argument = || {
         arguments.get(index).and_then(|argument| {
@@ -11853,6 +11867,38 @@ fn synthesize_member_array_range(
         }));
     }
     None
+}
+
+/// A pointer to a whole scalar array member of a struct the call names, as
+/// `p->data` decays to one: the member's bounds are the pointer's own, which
+/// a byte offset from `p` would not carry.
+fn synthesize_member_array_pointer(
+    pointer: &crate::kernel::Pointer,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+) -> Option<SyntaxTerm> {
+    let bounds = pointer.bounds()?;
+    if bounds.start() != pointer.address() {
+        return None;
+    }
+    let width = MachineOperandView::Shared(bounds.width()).word32_constant()?;
+    range_struct_owners(parameter_binding, state)
+        .into_iter()
+        .filter(|owner| owner.pointer.provenance() == pointer.provenance())
+        .find_map(|owner| {
+            let offset = pointer
+                .address()
+                .shared_element_index_from_base_with_width(&owner.pointer, 1)?
+                .operand_view()
+                .word32_constant()?;
+            let (name, field) = owner.layout.fields().iter().find(|(_, field)| {
+                field.offset_bytes() == offset
+                    && field.byte_width() == width
+                    && scalar_array_field_element_type(field)
+                        .is_some_and(|element| element.ptr() == pointer.program_type())
+            })?;
+            Some(scalar_array_member_place(&owner.base, name, field, field.offset()).1)
+        })
 }
 
 /// Name an offset in a scalar array member at the member's element stride.
@@ -14925,6 +14971,19 @@ fn synthesis_element_index(
         } if byte_width == i64::from(element_width) => Some(pointer_indices::SourceIndex::Shared(
             pointer_indices::source_index(&index, unsigned),
         )),
+        // A backward step no `int32` counts is written as an `int64` one.
+        OffsetView::Constant(bytes) if bytes < 0 => {
+            let steps = (bytes % i64::from(element_width) == 0)
+                .then(|| bytes / i64::from(element_width))?;
+            crate::kernel::SharedMachineIntegerTerm::from_shared(
+                MachineIntegerType::Int64,
+                crate::kernel::KernelTerm::written_machine_literal(
+                    MachineIntegerType::Int64,
+                    u128::from(steps as u64),
+                ),
+            )
+            .map(pointer_indices::SourceIndex::Shared)
+        }
         OffsetView::Constant(_) => pointer
             .shared_wide_element_index_from_base(base, element_width)
             .map(pointer_indices::SourceIndex::Shared),
