@@ -187,7 +187,9 @@ That commit also repairs a loss lane 20 found: four correct C++ programs, with o
 another that borrows an object's field and writes another local variable, were refused. The smallest
 of them and its variants verify again, and lane 20 confirmed all four.
 
-**Checked at a46e26b70e**, which includes master 175ea2e9f8. The costs above were measured on it too.
+**Checked at a46e26b70e**, which includes master 175ea2e9f8. All but Clippy, the
+`design/` proofs and that test's rerun ran on the commit before it, f0a66f9982, which differs by one line
+of a test. The costs above come from f0a66f9982's build.
 
 - The full suite passes, 11,518 tests, and so do the 567 scaling tests outside it. Clippy is clean, and
   the fact-stability audit finds no failure.
