@@ -298,11 +298,7 @@ This does not yet cover:
   as `p` after `fin(p)` under `consumes own(p)`, where `own` is abstract. Click
   cannot see that `own` holds the block. If the contract also takes
   `allocation(p, n)`, or `own` is defined with the allocation in its body, the
-  use is refused;
-- a pointer that a resource names only in an `or`, such as `x` after a call takes
-  a resource that hides the block at `q` and says `n != 1 or q == x`, when `n == 1`
-  is learned only after the call. Decided before the call, the use is refused.
-  Written `n == 1 implies q == x`, the call is refused until it is decided.
+  use is refused.
 
 Such a use is not refused, which is a known unsound gap. A cell read there is a
 new value that nothing ties to the freed block.

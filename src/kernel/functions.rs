@@ -12350,8 +12350,11 @@ struct HiddenPointerTies {
 
 struct UndecidedTie {
     fact: Proposition,
-    /// The condition, when what the fact says under it can tell which pointer
-    /// the hidden one is, and not only something else of it.
+    /// Whether the fact can tell which pointer the hidden one is once it is
+    /// decided, and not only something else of it.
+    compares: bool,
+    /// What the caller would have to decide, when that can be written without
+    /// the hidden pointer.
     condition: Option<Proposition>,
 }
 
@@ -12494,21 +12497,17 @@ impl HiddenPointerTies {
             }
             return;
         }
-        if holds && matches!(fact, Proposition::Or(..)) {
-            // A known gap: see `docs/concepts/undefined-behavior.md`.
-            return;
-        }
         let variables = crate::kernel::api::proposition_variables(fact);
-        let condition = compares_a_hidden_pointer(fact, caller).then(|| {
-            let hides = |side: &Proposition| {
-                crate::kernel::api::proposition_variables(side)
+        let compares = compares_a_hidden_pointer(fact, caller);
+        let condition = sides
+            .into_iter()
+            .map(|(side, _)| side)
+            .find(|side| {
+                !crate::kernel::api::proposition_variables(side)
                     .into_iter()
                     .any(is_hidden_pointer)
-            };
-            // The side the caller can decide.
-            let [(first, _), (second, _)] = sides;
-            (if hides(first) { second } else { first }).clone()
-        });
+            })
+            .cloned();
         let fact = if holds {
             fact.clone()
         } else {
@@ -12522,6 +12521,7 @@ impl HiddenPointerTies {
                     .or_default()
                     .push(UndecidedTie {
                         fact: fact.clone(),
+                        compares,
                         condition: condition.clone(),
                     });
             }
@@ -12531,13 +12531,14 @@ impl HiddenPointerTies {
     /// What the caller may still learn of a block after the call, given how
     /// each hidden pointer spells it, written with the caller's names. A hidden
     /// pointer the caller has no name for cannot be written once its resource
-    /// is gone: `Err` is the condition that may say which pointer it is, and
-    /// anything else said of it is of no use to the caller.
+    /// is gone: `Err` is for a fact that may say which pointer it is, with the
+    /// condition to decide, and anything else said of it is of no use to the
+    /// caller.
     fn undecided_about(
         &self,
         spellings: &[Address],
         name: Option<&Address>,
-    ) -> Result<Vec<Proposition>, Proposition> {
+    ) -> Result<Vec<Proposition>, Option<Proposition>> {
         let mut facts = Vec::new();
         for spelling in spellings {
             crate::instrumentation::record_deterministic_work(1);
@@ -12551,11 +12552,8 @@ impl HiddenPointerTies {
             for undecided in self.undecided.get(&variable).into_iter().flatten() {
                 match self.written_by_the_caller(undecided, variable, named.as_ref()) {
                     Some(fact) => facts.push(fact),
-                    None => {
-                        if let Some(condition) = &undecided.condition {
-                            return Err(condition.clone());
-                        }
-                    }
+                    None if undecided.compares => return Err(undecided.condition.clone()),
+                    None => {}
                 }
             }
         }
@@ -12935,12 +12933,15 @@ fn apply_verified_heap_allocation_delta(
         fact.allocation_size()
             .is_some_and(|(pointer, _)| hidden_pointer_block(pointer.address()).is_some())
     }) {
+        // The caller may know the pointer of the instance it hands over, from
+        // opening it or folding it.
+        let handed_over = input_resources.clone().supplied_by(mutex_state.resources());
         let projection_state = mutex_state
             .clone()
             .with_memory_of(entry_state)
-            .with_resource_context(input_resources.clone());
+            .with_resource_context(handed_over.clone());
         let (opened, facts) = expand_all_composite_resource_facts_and_propositions_at_state(
-            input_resources,
+            &handed_over,
             interface.composite_resource_definitions(),
             &projection_state,
             assumptions,
@@ -13294,7 +13295,7 @@ fn apply_verified_heap_allocation_delta(
                 .undecided_about(&spellings, names.first().map(|name| &name.address))
                 .map_err(|condition| {
                     VerifiedAllocationDeltaError::Runtime(RuntimeError::HiddenBlockNamedUnder {
-                        condition: Box::new(condition),
+                        condition: condition.map(Box::new),
                     })
                 })?
                 .into_iter()

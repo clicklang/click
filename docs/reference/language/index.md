@@ -3465,13 +3465,17 @@ for a resource whose body owns one that binds a witness, at any depth
 as a count, `3 of r(0)`, have no order: `unfold(r(0))` takes one out, whose
 witness is a new pointer (`mdtests/one_of_several_units_opens_and_closes.md`).
 
-A call that may free the block at a witness is refused when the body compares
-the witness with another pointer under a condition, as `fact n == 1 implies q == x`
-or `fact n == 1 implies q != x` does, and the facts do not decide the condition:
-after the call nothing could name the block
+A call that may free the block at a witness is refused while the body leaves open
+which pointer the witness is: when it compares the witness with another pointer
+under a condition, in an `or`, or with a choice, as `fact n == 1 implies q == x`,
+`fact q == x or q == y` and `fact q == (if n == 1 { x } else { y })` do, and the
+facts do not decide it. After the call nothing could name the block
 (`mdtests/a_call_may_not_free_a_hidden_block_named_only_under_a_condition.md`).
-Decide it first, as with a proof `if n == 1 { ... } else { ... }`
+Decide a condition first, as with a proof `if n == 1 { ... } else { ... }`
 (`mdtests/a_hidden_block_named_under_a_condition_may_be_freed_once_it_is_decided.md`).
+When it depends on the witness itself, unfold the resource, use a proof `if` on
+the witness, and fold it again
+(`mdtests/a_hidden_block_that_is_one_of_two_may_be_freed_once_it_is_known_which.md`).
 
 A `separate`, `contains`, or `viewable` proposition cannot name such a resource,
 by its arguments or by an instance name, nor a resource that owns or views one.
