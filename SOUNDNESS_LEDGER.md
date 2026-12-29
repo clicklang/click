@@ -4892,3 +4892,4 @@ generated in resource bodies. Speed not measured.
 - 21:06 (real, 12-29): **14: #7710 REPAIRED = f32e451cf3** (source 2e7c540bc6; claude/soundness-14-private-merge): units, mdtests, Clippy ok; own sets nothing false beyond 518's 12 forms + 2 self-contradicting contracts. 20, 21, 23 attack first; 14 merges 58c23e2643 + page. Then NEW question to the user.
 
 - 21:09 (real, 12-29): 21: **319 (53ae4a7ae1): full 7,471: 0 lost, 4 gained**; conflicts with b4cfee7e1e in call_initialization.rs.
+- 21:07 (real, 12-29): 12: witness fix 8266b95f28 is NOT covered by #7710 for joins (row 522) and maybe loops: stays candidate after 430+437 + 504, tested together with #7710; 5f2aed9254: small sets, scaling, Clippy ok; wide sample, audits running.
