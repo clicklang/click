@@ -195,7 +195,7 @@ of a test. The costs above come from f0a66f9982's build.
   the fact-stability audit finds no failure.
 - Of the 243 nightly tests I picked as closest to the change, 242 pass. The other,
   `charon_vector_loan_proofs_expand_and_replay`, fails on that master too, with the same error.
-- Lane 20 rechecked this version: no false program accepted, no correct one newly lost. Of its 83 mutex
+- Lane 20 rechecked this version: no false program accepted, no correct one newly lost. Of its 82 mutex
   programs, 17 verdicts changed. It traced four to master's own changes and has not checked the other 13.
 - Lane 21 cleared 58aa2b1fea and has still to recheck what changed since: the merges with master and the
   two repairs below.
@@ -221,8 +221,8 @@ of a test. The costs above come from f0a66f9982's build.
 | Lane 20, on 502182d6bb with its row 432 fix | 5,261 and 740 older ones | 0 |
 | Lane 20, random, on 028ce2bd57 | 720 | 0 |
 | Lane 20, random, on 58aa2b1fea | 720 | 0 |
-| Lane 20, C++ templates and C, on a46e26b70e, alone and with its row 432 fix | 1,170 | 0 |
-| Lane 20, changed contracts of a Rust enum's drop, on a46e26b70e | 13 | 0 |
+| Lane 20, C++ templates and C, on a46e26b70e, alone and with its row 432 fix | 1,170 and 40 older ones | 0 |
+| Lane 20, changed contracts of a Rust enum's drop, on a46e26b70e | 9 | 0 |
 | Lane 21, new C loops, on 58aa2b1fea | 847 | 0 |
 | Lane 20, on 028ce2bd57 with its row 432 fix | 2,810 | 0 |
 | Lane 21, generic C++ objects and loops, on 028ce2bd57 | part of 940 programs | 0 (13e667f89e: 112) |
