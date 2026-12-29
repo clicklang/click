@@ -4803,3 +4803,4 @@ generated in resource bodies. Speed not measured.
 - 16:59 (real, 12-29): 19: index part = 24ac490847 (four commits on master 045d7bb565, +1,053/-39 incl. tests), nothing lost so far; round + attacks 17, 23 running; then USER. Rejoining: 4 of 23's 80 still lost.
 - 17:15 (real, 12-29): **46/95 PR opened** from 449c803ab6 (b08b4506b8 + master 045d7bb565). 3 on master 9e5555f7cd: 685/685 nightly picks, expansion, fact stability ok, 6 more correct; row 515 new.
 - 17:16 (real, 12-29): **#8207 (46/95/427) OPEN with auto-merge.** 319 (4196f3c11c) merges cleanly onto 449c803ab6, 13 runs the full checks; goes in after #8207 (approved 12-26 with 3 lost programs).
+- 17:29 (real, 12-29): 21: **495 READY 8b0985feb6** on master 9e5555f7cd (all clean) -> USER next list. #8202 (user's own, checked call postconditions) merged, master = 7cbe033446; edits functions.rs; 23 asked to attack it.

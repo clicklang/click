@@ -72,7 +72,7 @@ A resource defined by a `match`, or under an `if` not known to hold, states noth
 
 In a loop, this pull request catches a setter whose freed pointer is read in the same pass. A copy taken before the loop is caught by the loop change on `claude/soundness-12-loops`; the two merge without conflicts.
 
-Tests: three mdtests (two programs that must be refused, one that swaps two owners and must verify) and the scaling test. The full gate passes: 11,491 tests, and the 5 that run separately. No existing test changes.
+Tests: three mdtests (two programs that must be refused, one that swaps two owners and must verify) and the scaling test. No existing test changes. Run on the merge with master `9e5555f7cd`: the full gate (11,495 tests, and the 5 that run separately), 645 nightly expansion, audit and diagnostic tests, the docs check, and the fact-stability and raise-lower audits. Every proof in `design/` gives the same result as before. Not run: the rest of the nightly suite.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
