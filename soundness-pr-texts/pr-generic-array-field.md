@@ -16,7 +16,7 @@ Design check
 
 An array field after the type-parameter field is still refused, as before.
 
-Test: mdtest `cpp_a_generic_object_owns_its_array_field.md`, which panics without the fix. `scripts/check.sh` (11,453 tests), 643 named nightly expansion, audit and diagnostic tests, and Clippy pass. The full nightly suite was not run.
+Test: mdtest `cpp_a_generic_object_owns_its_array_field.md`, which panics without the fix. On f77ae569a6, `scripts/check.sh` (11,478 tests), Clippy and the fact-stability audit pass, and so do 643 of 644 named nightly expansion, audit and diagnostic tests. The other one, `a_pointer_read_of_an_integer_cell_keeps_its_type_and_rewritten_domain`, fails the same way on that master without this change. The full nightly suite was not run.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
