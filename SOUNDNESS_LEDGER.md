@@ -4589,3 +4589,4 @@ generated in resource bodies. Speed not measured.
 - 05:15 (real, 12-29): 46/95+427 on f0a66f9982: suite 11,518, scaling, audit, all sets clean, 0 lost; lint fix a46e26b70e; design/ sweep + cost next. Nightly charon_vector_loan expansion fails on master since 11bbb1953e: lane 27 checks vs 470.
 - 05:15 (real, 12-29): lane 27: that nightly failure IS row 470 (#8173); its repair fixes 3 of 3; gate running -> USER.
 - 05:23 (real, 12-29): **481 FIX NOW = 4a9610473a** (…-returned-alias-2; e1fcf93459 superseded: asked per pair); cost over master linear in k (+4,218 units of 134,431 at 16 blocks); checks running.
+- 05:28 (real, 12-29): **468 READY = 1f07d087e3d46ab88607db426693b8782c0d4835** (+337/-46 src, gate 11,481, Clippy, corpus audits same as master, design/ 0 lost, 0 of 314 false, +47 true, 0 lost): USER item 8. 475: 45 probes, no false contract; lost proofs only. Lane 20 next: 475+476 draft.
