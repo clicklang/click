@@ -738,27 +738,6 @@ fn read_local_left_unheld<'a>(
     })
 }
 
-/// The pointer locals `body` reads by name. One walk.
-pub(super) fn pointers_read(
-    entry: &ExecutionState,
-    body: &ProgramStatement,
-) -> BTreeSet<BindingName> {
-    fn collect(statement: &ProgramStatement, read: &mut BTreeSet<BindingName>) {
-        crate::instrumentation::record_deterministic_work(1);
-        visit_direct_expressions(statement, IndirectCallees::Include, &mut |expression| {
-            collect_variable_names(expression, read);
-        });
-        for_each_statement_child(statement, |child| collect(child, read));
-    }
-    let mut read = BTreeSet::new();
-    collect(body, &mut read);
-    read.retain(|name| {
-        let value = entry.locals.get(name);
-        value.is_some_and(|value| value.pointer().is_some())
-    });
-    read
-}
-
 /// The overwritten locals of a loop's head that its passes leave freed.
 #[derive(Clone, Debug, Default)]
 pub struct LocalsLeftFreed(BTreeMap<AddressBase, FreedMark>);

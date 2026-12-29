@@ -6,7 +6,7 @@ use super::prelude::*;
 pub use overwritten_locals::LocalsLeftFreed;
 pub(super) use overwritten_locals::{FreedMark, local_freed_mark};
 use overwritten_locals::{
-    freed_local_read_next_pass, pointers_overwritten_before_read, pointers_read, settle_marks,
+    freed_local_read_next_pass, pointers_overwritten_before_read, settle_marks,
     with_equal_pointers_freed,
 };
 
@@ -5955,9 +5955,10 @@ pub(super) fn prepare_loop_top_state(
     )?;
     let include_mutable_summaries = statement_may_write_memory(entry_state, body);
     // The locals whose address a body that writes memory may write through,
-    // found once for the write set below and the head's havoc.
-    let escaped = if include_mutable_summaries {
-        address_escaped_locals(entry_state, body, assumptions)
+    // found once for the write set below and the head's havoc; and the pointer
+    // locals it reads by name. A body that writes no memory frees nothing.
+    let (escaped, read) = if include_mutable_summaries {
+        locals_escaped_and_read(entry_state, body, assumptions)
     } else {
         Default::default()
     };
@@ -6497,7 +6498,6 @@ pub(super) fn prepare_loop_top_state(
     }
     let mut guard_state = guard_state;
     guard_state.share_held_since_of(&top_state);
-    let read = pointers_read(&entry_state, body);
     Ok(LoopHead {
         top: top_state,
         body: body_state,
@@ -9591,14 +9591,19 @@ fn run_slots_clear_of_loop_summaries(
 /// Locals whose storage may be reached by a pointer held at loop entry, or
 /// by an address `body` can use: one an integer local holds, or one that
 /// `assumptions` equate with a pointer local.
-/// Interior pointers name their containing aggregate or array as well.
-pub(super) fn address_escaped_locals(
+/// Interior pointers name their containing aggregate or array as well. Also the
+/// pointer locals `body` names, found in the same walk.
+pub(super) fn locals_escaped_and_read(
     state: &ExecutionState,
     body: &ProgramStatement,
     assumptions: &PureFactContext,
-) -> BTreeSet<BindingName> {
-    let mut escaped = BTreeSet::new();
-    collect_address_taken_locals(body, &mut escaped);
+) -> (BTreeSet<BindingName>, BTreeSet<BindingName>) {
+    let (mut escaped, mut read) = Default::default();
+    collect_locals_escaped_and_read(body, &mut escaped, &mut read);
+    read.retain(|name| {
+        let value = state.locals.get(name);
+        value.is_some_and(|value| value.pointer().is_some())
+    });
 
     let record_address = |pointer: &Address, escaped: &mut BTreeSet<BindingName>| {
         if let Some(name) = state.locals.name_for_slot(pointer) {
@@ -9669,7 +9674,7 @@ pub(super) fn address_escaped_locals(
             record_address(&slot, &mut escaped);
         }
     }
-    escaped
+    (escaped, read)
 }
 
 /// Locals whose value `statement` may use as an address to write: the ones it
@@ -9864,12 +9869,20 @@ pub(super) fn visit_direct_expressions<'a>(
     }
 }
 
-pub(crate) fn collect_address_taken_locals(
+/// The locals whose address `statement` may take, and those it names. One walk.
+fn collect_locals_escaped_and_read(
     statement: &ProgramStatement,
-    names: &mut BTreeSet<BindingName>,
+    escaped: &mut BTreeSet<BindingName>,
+    read: &mut BTreeSet<BindingName>,
 ) {
-    for_each_statement_expression(statement, IndirectCallees::Skip, &mut |expression| {
-        collect_address_taken_in_expression(expression, names);
+    visit_direct_expressions(statement, IndirectCallees::Skip, &mut |expression| {
+        collect_address_taken_in_expression(expression, escaped);
+    });
+    visit_direct_expressions(statement, IndirectCallees::Include, &mut |expression| {
+        collect_variable_names(expression, read);
+    });
+    for_each_statement_child(statement, |child| {
+        collect_locals_escaped_and_read(child, escaped, read);
     });
 }
 
