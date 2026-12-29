@@ -29231,6 +29231,26 @@ fn returned_branch_closers_replay_from_retained_decisions() {
     }
 }
 
+/// `(B + 8) + k` in a local array adds twice. Expansion states the store's
+/// separation from the view with both additions, which the replay needs.
+#[test]
+fn a_store_after_two_additions_to_a_local_array_expands_without_search() {
+    let (source, c_sources) = mdtest_sources(
+        "mdtests/a_write_through_a_pointer_into_a_local_array_is_apart_from_a_view.md",
+    );
+    let sources = crate::source::source_refs(&c_sources);
+    let expanded = expand_function_proof_source(&source, &sources, "store").unwrap();
+    assert!(
+        expanded.contains("requires separate(memory((((B + 8 + k)"),
+        "{expanded}"
+    );
+    without_implicit_solve_for_claim(
+        &crate::surface::claim_labels::claim(&expanded, &sources, "ensures result == 0 by {"),
+        || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+    )
+    .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+}
+
 /// A parameter's `Integer` type is not a written annotation. Expansion
 /// prints an argument as the proof wrote it, so a second expansion gives the
 /// same text.
