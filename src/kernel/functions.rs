@@ -13434,7 +13434,7 @@ fn apply_verified_heap_allocation_delta(
                 &allocation_assumptions,
             )
         });
-        blocks.contain(base, bytes, &allocation_assumptions)
+        blocks.contain(base, Some(bytes), &allocation_assumptions)
     };
 
     for &(fact, pointer, ref bytes) in &input_allocations {
