@@ -4720,3 +4720,4 @@ generated in resource bodies. Speed not measured.
 - 12:11 (real, 12-29): 14: full run on 5b08925049 continues (gate; 9 of 35 sets). Row 506 added.
 - 12:13 (real, 12-29): **#7710 HELD again: loses correct programs (any views held + call freeing a hidden block, after unfold+fold: 506's internal error; master verifies)**. 465 does not cure 506. 14 + 20 make one joint proposal.
 - 12:16 (real, 12-29): 430+437: nested loss understood + repaired (reads inner resources); gap in 437 (contract keeps pointer, not the case; master too) being closed in the same change, losses measured. 669b8d8543 will be superseded.
+- 12:17 (real, 12-29): **421: second case weaker than master** (nested replace loop, s from the pass before): master refused by accident, correct twin too. In page + PR text. 421 back in the question. 26's repair drafted on 669b8d8543.
