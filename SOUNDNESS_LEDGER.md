@@ -4746,3 +4746,4 @@ generated in resource bodies. Speed not measured.
 - 13:38 (real, 12-29): 501 E + 497 + 470 together clean (raise-lower 33->29). **502 docs READY d047ed163a** (27 local; pr-defined-of-a-read). C: clean version ordered (0 losses).
 - 13:41 (real, 12-29): 498 a4ede11677 (+108/-101): 76 wrong -> 2, 0 lost; gate 1 timeout = a_call_or_loop_beside_unrelated_arrays_grows_linearly_with_them (~22 s of 30; from #8157, test-level fix asked). Repeat on 12's new base. 490 raise-lower asked.
 - 13:50 (real, 12-29): **430+437 = ccf7284c4b** (12 local; witness loss repaired; 20 of 70 field-only wrong ones left, documented); full checks restarted.
+- 13:54 (real, 12-29): design/ sweep clean for 484 and 485; texts updated. 444 rule 1 waits for 12's final hash.

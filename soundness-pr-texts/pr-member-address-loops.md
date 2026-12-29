@@ -12,7 +12,7 @@ The only way round was `invariant s == old(s);`. `&s->data[i]`, `&a[i]` and `&s-
 
 **One proof in the repo stops verifying:** `a_parent_word_frames_across_a_child_store_in_a_loop`. Two of its `deduce` steps relied on the loop having forgotten a pointer. **Way round:** name one more premise, `at(before_store, gparent->rb_left == parent)`. The first commit does that; the new proof also passes on master, and expands to one that verifies. The old proof is kept, unchanged, on a loop that also takes the pointer's own address. One raising test (`a_rewritten_word_through_a_loaded_address_keeps_its_version`) needs a pointer the loop forgot, so it now reads that loop; its assertions are the same.
 
-No other file of the 8,093 in the repo and its examples changes verdict. That was measured before the change moved to current master; the gate below repeats it for the mdtests.
+No other mdtest or example changes verdict (8,093 files). That was measured before the change moved to current master; the gate below repeats it for the mdtests. Nor does any proof in `design/` that verifies on its own (164 files), nor the Rust Adler-32 project there, assembled by its script.
 
 ## How it works
 
@@ -31,7 +31,7 @@ Of the wrong ones where `s` is changed through a pointer taken before the loop, 
 
 ## Which were not tried
 
-Rust sources: Charon isn't installed where this ran, so `&mut` of a reference is untested. A C++ reference to a pointer can't be written: the C++ front end refuses it. A wrong program that gives `&p` to a call which changes the pointer `p` is refused, but by an older check on what a pointer points to, so it says nothing about this change; the same call on an integer index is refused for the right reason.
+New Rust programs: Charon isn't installed where this ran, so `&mut` of a reference is untested. The captured Rust proofs in the repo verify as before. A C++ reference to a pointer can't be written: the C++ front end refuses it. A wrong program that gives `&p` to a call which changes the pointer `p` is refused, but by an older check on what a pointer points to, so it says nothing about this change; the same call on an integer index is refused for the right reason.
 
 ## Design check
 

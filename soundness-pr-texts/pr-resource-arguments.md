@@ -11,7 +11,7 @@ Now `slot(0)` is `slot(0i64)` and `slot(i)` is `slot(i as int64)`, in contracts,
 
 ## What it costs
 
-**Correct programs newly refused:** none found. No file in the repo changes verdict (8,093 files).
+**Correct programs newly refused:** none found. No mdtest or example changes verdict (8,093 files). Nor does any proof in `design/` that verifies on its own (164 files), nor the Rust Adler-32 project there, assembled by its script.
 
 **Newly refused, and wrong before:** a literal the parameter's type doesn't hold. For `size(k: uint64)`, master read `size(-18446744073709551615)` as `size(1)`.
 
@@ -32,7 +32,7 @@ Six C++ programs (two correct, four wrong) give the same results. Expanding six 
 
 ## Which were not tried
 
-Rust sources, and `float` parameters. A constructor or `fold` field's value (`{ s: i }`) is unchanged: it must already have the field's type.
+New Rust programs (the captured Rust proofs in the repo verify as before), and `float` parameters. A constructor or `fold` field's value (`{ s: i }`) is unchanged: it must already have the field's type.
 
 ## Design check
 
