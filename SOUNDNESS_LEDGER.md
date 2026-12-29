@@ -4766,3 +4766,4 @@ generated in resource bodies. Speed not measured.
 - 15:07 (real, 12-29): 421 row 15 = same limit as master without field; row 14 partly a real new limit (26 has the clue). 21's generator: claude/soundness-21-correct-heap-programs 36e88f266f.
 - 15:11 (real, 12-29): **USER: "Ok"** to: merge items 1-11 with listed costs, each once tests pass on latest master (item 2 only once 20's rerun is clean); 23 may push 484/485 to two new branches; 20 builds 475+476 option A.
 - 15:17 (real, 12-29): **#8200 (421) and #8201 (483) OPEN with auto-merge.** Pushes for 470, 479, 484, 485, 491+493+496, 497, 465, test split asked of 27 21 23 20 17 7. User asked about #7710; answered.
+- 15:17 (real, 12-29): 26: held loop repair cures 0 of 28 malloc loops (extending it), row 13 cure cures A only without own field (5 of 10), B none; way round confirmed on all replace loops.
