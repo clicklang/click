@@ -12207,21 +12207,37 @@ fn allocation_continuity(
     }
 }
 
+/// The call saying that these two allocations are different ones, in either order.
+fn statements_apart(consumed: &Pointer, returned: &Pointer) -> [Proposition; 2] {
+    [(returned, consumed), (consumed, returned)].map(|(left, right)| {
+        Proposition::condition_is(StoredConditionTerm::pointer_equal(left, right), false)
+    })
+}
+
 /// Whether the call says that these two allocations are different ones, as
-/// `ensures result != p` does: one lookup of the stated fact in either order.
+/// `ensures result != p` does, under these names: one lookup of the stated fact
+/// in either order.
 fn allocations_stated_apart(
     consumed: &Pointer,
     returned: &Pointer,
     assumptions: &PureFactContext,
 ) -> bool {
-    [(returned, consumed), (consumed, returned)]
-        .into_iter()
-        .any(|(left, right)| {
-            assumptions.contains_assumed_exact(&Proposition::condition_is(
-                StoredConditionTerm::pointer_equal(left, right),
-                false,
-            ))
-        })
+    statements_apart(consumed, returned)
+        .iter()
+        .any(|apart| assumptions.contains_assumed_exact(apart))
+}
+
+/// `allocations_stated_apart`, also where the call says it of a pointer known to
+/// be equal, as `ensures result != q` does under `p == q`.
+fn allocations_known_apart(
+    consumed: &Pointer,
+    returned: &Pointer,
+    assumptions: &PureFactContext,
+) -> bool {
+    allocations_stated_apart(consumed, returned, assumptions)
+        || statements_apart(consumed, returned)
+            .iter()
+            .any(|apart| required_obligation_is_exactly_discharged(assumptions, apart))
 }
 
 #[cfg(test)]
@@ -12636,7 +12652,7 @@ fn apply_verified_heap_allocation_delta(
                     AllocationContinuity::Distinct => {}
                     AllocationContinuity::Undecided(_) => {
                         let is_another = || {
-                            allocations_stated_apart(
+                            allocations_known_apart(
                                 pointer,
                                 output_pointer,
                                 &allocation_assumptions,
@@ -12644,8 +12660,9 @@ fn apply_verified_heap_allocation_delta(
                                 .get_or_init(|| continues(output_pointer, output_bytes))
                                 .is_some()
                         };
-                        continuity_is_undecided |=
-                            !kept && (!is_another() || may_be_kept_inside(pointer));
+                        // One undecided allocation settles it for the rest.
+                        continuity_is_undecided = continuity_is_undecided
+                            || !kept && (!is_another() || may_be_kept_inside(pointer));
                     }
                     AllocationContinuity::Inconsistent => {
                         return Err(VerifiedAllocationDeltaError::InconsistentReturnedAllocation);
