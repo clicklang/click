@@ -2,6 +2,12 @@ import click::rust::vec;
 
 verifying "slot.rs";
 
+// Every index in a one-element row or batch is zero.
+theorem singleton_index(i: uint64) {
+    requires i < 1u64;
+    ensures i == 0u64;
+}
+
 impl<T> Drop for composable_drop::Cleanup<T> {
     fn drop(&mut self) {
         requires *self != composable_drop::Cleanup<T>::Pending;
@@ -95,8 +101,7 @@ fn composable_drop::singleton<T>(x: composable_drop::Cleanup<T>) {
     have forall (j: usize) { j < vec::len(a) implies vec::get(a, j) != composable_drop::Cleanup<T>::Pending } by {
         intro() {
             intro() {
-                have j < 1u64;
-                have j == 0u64;
+                apply(singleton_index(j));
                 have vec::get(a, j) == x;
                 close();
             }
@@ -173,8 +178,7 @@ fn composable_drop::occupied<T>(x: composable_drop::Cleanup<T>) {
     } } by {
         intro() {
             intro() {
-                have j < 1u64;
-                have j == 0u64;
+                apply(singleton_index(j));
                 have vec::get(a, j) == Option<composable_drop::Cleanup<T>>::Some(x);
                 rewrite(vec::get(a, j), Option<composable_drop::Cleanup<T>>::Some(x));
                 match x {
@@ -233,8 +237,7 @@ fn composable_drop::recover_slot<T>(x: Option<composable_drop::Cleanup<T>>) -> O
     } } by {
         intro() {
             intro() {
-                have j < 1u64;
-                have j == 0u64;
+                apply(singleton_index(j));
                 have vec::get(a, j) == Option<composable_drop::Cleanup<T>>::None;
                 close();
             }
@@ -290,14 +293,13 @@ fn composable_drop::packed_row<T>(x: composable_drop::Cleanup<T>) {
     } } by {
         intro() {
             intro() {
-                have j < 1u64;
-                have j == 0u64;
+                apply(singleton_index(j));
                 have vec::get(a, j) == Option<Vec<composable_drop::Cleanup<T>>>::Some(at(packed, row));
                 intro() {
                     have vec::len(at(packed, row)) == 1u64;
                     rewrite(vec::get(a, j), Option<Vec<composable_drop::Cleanup<T>>>::Some(at(packed, row)));
                     if k < vec::len(at(packed, row)) {
-                        have k == 0u64;
+                        apply(singleton_index(k));
                         have vec::get(at(packed, row), k) == x;
                         match x {
                             composable_drop::Cleanup::Value(b) => {
@@ -357,8 +359,7 @@ fn composable_drop::recover_row<T>(x: Option<Vec<composable_drop::Cleanup<T>>>) 
     } } } by {
         intro() {
             intro() {
-                have j < 1u64;
-                have j == 0u64;
+                apply(singleton_index(j));
                 have vec::get(a, j) == Option<Vec<composable_drop::Cleanup<T>>>::None;
                 intro() { close(); }
             }

@@ -3510,7 +3510,7 @@ option. Even `Pending` can move out this way. The vector is empty at
 scope exit.
 
 For `Vec<Option<Cleanup<U>>>`,
-[`optional_batch`](https://github.com/clicklang/click/blob/master/design/charon-trial/composable-drop/slot.click#L136-L143)
+[`optional_batch`](https://github.com/clicklang/click/blob/master/design/charon-trial/composable-drop/slot.click#L141-L148)
 uses the same bound on `j` and matches `vec::get(a, j)`. The arms are
 `Option::None => true` and
 `Option::Some(x) => (x != composable_drop::Cleanup<U>::Pending)`.
@@ -3527,7 +3527,7 @@ one for an `Item`.
 
 Each nested vector contributes its own live indices. For
 `Vec<Option<Vec<Cleanup<V>>>>`,
-[`nested_batch`](https://github.com/clicklang/click/blob/master/design/charon-trial/composable-drop/slot.click#L246-L257)
+[`nested_batch`](https://github.com/clicklang/click/blob/master/design/charon-trial/composable-drop/slot.click#L251-L260)
 requires the following condition.
 
 ```click
