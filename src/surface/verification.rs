@@ -4344,8 +4344,15 @@ impl parser::FunctionLocals {
                 })
                 .or_insert(Some(ty));
         }
+        let hidden_objects = function
+            .global_declarations()
+            .named_declarations()
+            .filter(|(name, _)| types.contains_key(*name))
+            .map(|(name, declaration)| (name.to_owned(), declaration))
+            .collect::<BTreeMap<_, _>>();
         Self {
             execution_name: Some(function.name().to_string()),
+            hidden_objects: hidden_objects.into(),
             types: types
                 .into_iter()
                 .filter_map(|(name, ty)| Some((name, ty?)))
