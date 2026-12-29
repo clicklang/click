@@ -603,7 +603,7 @@ local libc++ copy, which is not included.
 | 497 | 29, 27 | `defined(q - r)` with literal offsets farther apart than ptrdiff_t holds can't be lowered (internal error); a rewrite reaches it since #8183, so the raise-lower audit fails on master in pointers_in_one_allocation_can_be_too_far_apart_to_subtract.md | older gap in eval/operators.rs, spec/operation_defined.rs | refused, tooling; no soundness hole | 27: fix local (claude/soundness-27-far-distance), checks running: USER |
 | 498 | 7 | a block whose size is stored in the resource's own `match` value (`O::Yes(v) => owns allocation(p, v * 4)`) is not recorded as handed over by a call, so the old pointer stays usable | OLD (master); read_fold skips a block whose size it cannot read, though the address was readable; also size kept in the block (p->cap) | undefined use; accepted with 421, 490, 430+437 | lane 7: 30-50 lines, on top of 490 + 430+437 |
 | 499 | 20 | links between a hidden pointer and a caller's pointer written with `exists`, `forall`, a `function` or an `if` count are never noticed, so a block a call may free stays usable (`fact q == idp(x)`) | not looked | undefined use; no false value; old | after #7710 |
-| 500 | 20 | `put(p); drop(); p`: a call takes p's block into a resource that hides it, a second call may free it, p is still used | not looked | undefined use; no false value; old | after #7710 |
+| 500 | 20 | `put(p); drop(); p`: a call takes p's block into a resource that hides it, a second call may free it, p is still used | lane 29 looks | undefined use; no false value; old | after #7710 |
 
 ## Large findings
 
@@ -4667,3 +4667,4 @@ generated in resource bodies. Speed not measured.
 - 09:02 (real, 12-29): 494 CLOSED by 490 + 430+437 together (trial 3e340835a3: 0/4 wrong, 0/32, twins fine). 490 = 52a4ea0932 on cb9f3ec0e8. Landing order: 421, 490, 430+437 (with 494's pairs).
 - 09:07 (real, 12-29): **#7710 010dad06b0 MUST NOT LAND**: option A (e36a9ac08f) accepts uses master refuses (contrapositive, not(and), if-valued link, undecided or). Lane 14 repairs: never weaker than master. Counts clean: 0/3,968.
 - 09:29 (real, 12-29): 446 merged with master (229516b76a) passes gate, Clippy, 7,000 programs (+412, -18, 0/4,030), design/. Now merging #8198. 459's first half: tiny change on top, prototype (19). #7710 = 19be0a829d (repair), run restarted; lane 14 asked: plain `or` vs master, general rule?
+- 09:34 (real, 12-29): **489 READY = f2e2c7f97f** (29 local, on 5976a08b98; gate, Clippy, audits, design/ ok; 0 lost): standing approval, needs the typed push. 29 -> 500.
