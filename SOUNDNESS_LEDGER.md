@@ -4526,3 +4526,4 @@ generated in resource bodies. Speed not measured.
 - 02:31 (real, 12-29): **#7710 candidate 53984a3305 (claude/soundness-14-private-merge)**: gate 11,489, Clippy, scaling 2,577, audit ok; lane 20 reruns 1,500; then merge master with #8179/#8180, one full run. DECISION for USER: fact 'n == 1 implies q == x' can't be written after a call that frees: A = refuse until settled (0 of 9,711 + 6,373 changed), B = land with the gap, C = new syntax. Recommend A. 458 waits for #8179/#8180 to merge; tell lane 14.
 - 02:32 (real, 12-29): lane 29's new C comparison generator: 623 programs on 53e7d4c546, 8 compiler runs each, no wrong value.
 - 02:36 (real, 12-29): MERGED #8180 (435; 27 of ours). When #8179 merges tell lanes 12, 14, 17, 29, 7. 464 draft by lane 17 (recent_values_possibly_read).
+- 02:39 (real, 12-29): MERGED #8179 (item 20; 28 of ours), user's #8178. MASTER 6534df660e settled; lanes 12, 14, 17, 29, 7, 26, 23, 13 told.
