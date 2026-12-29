@@ -15218,3 +15218,139 @@ fn a_call_that_returns_nodes_beside_a_list_reads_only_what_it_is_given() {
         "the record reads the nodes the call is not given: {kept:?}"
     );
 }
+
+/// The work of the `loop` tactic over a loop that reads `carried`
+/// pointers and replaces one block on every pass, while it carries the blocks
+/// of those pointers and the function holds `kept` others.
+fn work_of_a_loop_that_replaces_a_block(carried: usize, kept: usize) -> usize {
+    let all = carried + kept;
+    let c = format!(
+        "int *mk(void);\nvoid drop(int *n);\nint f(int *d, int k, {}) {{ int u = 0; while (k > 0) {{ {} drop(d); d = mk(); k = k - 1; }} drop(d); return u; }}\n",
+        pointers(all, ", ", |i| format!("int *p{i}")),
+        pointers(carried, " ", |i| format!("u = p{i} == 0;")),
+    );
+    let owns = |to| pointers(to, "\n", |i| format!("    owns x{i}: blk(p{i});"));
+    let source = format!(
+        r#"verifying "probe.c";
+resource blk(q: int32*) {{ field v: int32; owns q[0..1]; owns allocation(q, 4); fact q != 0; }}
+extern int32* mk() {{ produces h: blk(result); }}
+extern void drop(int32* n) {{ consumes h: blk(n); }}
+int32 f(int32* d, int32 k, {}) {{
+{}
+    consumes w: blk(d);
+    ensures 0 == 0;
+}} by {{
+    step_until(loop(0).entry);
+    loop {{
+        decreases k;
+        owns w: blk(d);
+{}
+        maintain by {{ {} step(drop, {{ h: w }}); let {{ h: made }} = step(mk, {{}}); step(); step(); }}
+    }}
+    step(drop, {{ h: w }});
+    step_until(function.exit);
+    close();
+}}
+"#,
+        pointers(all, ", ", |i| format!("int32* p{i}")),
+        owns(all),
+        owns(carried),
+        pointers(carried, " ", |_| "step();".to_owned()),
+    );
+    verified_work_of(&c, &source, |name| name == "loop")
+}
+
+/// A pass that replaces a block asks each pointer the body reads whether the
+/// loop still holds its block, by one lookup.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: a debug verify per size"]
+fn a_loop_that_replaces_a_block_costs_what_it_carries_and_reads() {
+    let carried = [4, 8, 16].map(|size| work_of_a_loop_that_replaces_a_block(size, 0));
+    let [first, second, third] = carried;
+    assert!(
+        first > 0 && third - second <= 3 * (second - first) + 64,
+        "the check grows faster than what the loop carries: {carried:?}"
+    );
+    let kept = [4, 8, 16].map(|size| work_of_a_loop_that_replaces_a_block(1, size));
+    let [first, second, third] = kept;
+    assert!(
+        third - second <= 3 * (second - first) + 64,
+        "the check grows with what the loop does not carry: {kept:?}"
+    );
+}
+
+/// The work of finding the blocks that one call may have replaced in the `lent`
+/// holders it borrows, each owning the block its cell points to, while the
+/// caller holds `kept` others.
+fn work_of_lending_holders(lent: usize, kept: usize) -> usize {
+    use crate::instrumentation::{VerificationEvent, collect};
+
+    let all = lent + kept;
+    let c = format!(
+        "struct box {{ int *cell; }};\nvoid touch({});\nvoid f({}) {{ touch({}); }}\n",
+        pointers(lent, ", ", |i| format!("struct box *b{i}")),
+        pointers(all, ", ", |i| format!("struct box *b{i}")),
+        pointers(lent, ", ", |i| format!("b{i}")),
+    );
+    let owns = |count| pointers(count, "\n", |i| format!("    owns x{i}: holder(b{i});"));
+    let parameters = |count| pointers(count, ", ", |i| format!("struct box* b{i}"));
+    let source = format!(
+        r#"verifying "probe.c";
+resource blk(q: int32*) {{ field v: int32; owns q[0..1]; owns allocation(q, 4); fact q != 0; }}
+resource holder(b: struct box*) {{
+    field w: int32;
+    owns b->cell;
+    owns in: blk(b->cell);
+    fact in.v == w;
+}}
+extern void touch({}) {{
+{}
+}}
+void f({}) {{
+{}
+}} by {{
+    step(touch, {{ {} }});
+    step_until(function.exit);
+    close();
+}}
+"#,
+        parameters(lent),
+        owns(lent),
+        parameters(all),
+        owns(all),
+        pointers(lent, ", ", |i| format!("x{i}: x{i}")),
+    );
+    let (verified, events) = collect(|| verify_c_sources(&source, &[("probe.c", &c)]));
+    verified.unwrap_or_else(|error| panic!("{lent} lent, {kept} kept: {}", error.message()));
+    events
+        .iter()
+        .filter_map(|event| match event {
+            VerificationEvent::OperationFinished { name, work, .. }
+                if name == "verified call replaced blocks" =>
+            {
+                Some(*work)
+            }
+            _ => None,
+        })
+        .sum()
+}
+
+/// Finding the blocks a call may have replaced costs in line with the holders
+/// it borrows, and nothing for those the caller keeps.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: a debug verify per size"]
+fn a_call_that_borrows_holders_costs_what_it_borrows() {
+    let lent = [2, 4, 8, 16].map(|size| work_of_lending_holders(size, 0));
+    let [_, first, second, third] = lent;
+    assert!(
+        first > 0 && third - second <= 3 * (second - first) + 64,
+        "the check grows faster than what the call borrows: {lent:?}"
+    );
+    let kept = [2, 4, 8, 16].map(|size| work_of_lending_holders(1, size));
+    assert!(
+        kept[0] > 0 && kept[3] <= kept[0] + 64,
+        "the check grows with what the caller keeps: {kept:?}"
+    );
+}
