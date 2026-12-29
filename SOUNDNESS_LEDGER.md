@@ -4565,3 +4565,4 @@ generated in resource bodies. Speed not measured.
 - 03:56 (real, 12-29): 469 fixed locally 8c0dea5ac1 (one line; no source form needed), checks running. Second compiler generator running (nested loops, structs through two calls), no wrong value in trials.
 - 03:57 (real, 12-29): 430's last commit 9edec071df (lane 23, claude/soundness-23-loop-replaced-block, on d891ccda60; contains early 421): lane 3's speed test passes; goes into lane 12's merge with 9bc86f110f. 444 rule 1 gate running.
 - 04:06 (real, 12-29): OPENED 425 follow-ups (d41824d187 + master; branch open-one-of-a-count; approved 00:50).
+- 04:14 (real, 12-29): 430+437 on d891ccda60: design/ sweep 0 lost; wrong with unshown size: master accepts 396 of 396, ours 0; correct lost only the two `fact 4 <= n` ones (421's). Three-way trial (421 9bc86f110f + 430 9edec071df + 437) next.
