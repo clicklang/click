@@ -24354,7 +24354,7 @@ fn evaluate_function_declared_resource_spec(
                 },
             )
         } else {
-            value
+            value.widened_resource_argument(*parameter_type)
         };
         // A 64-bit `allocation` byte count is a `uint64` size (D4).
         let accepts_allocation_size = name == ResourceFact::ALLOCATION_RESOURCE_NAME
