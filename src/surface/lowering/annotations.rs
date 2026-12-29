@@ -7747,8 +7747,8 @@ impl AnnotationLowerer<'_> {
                 .is_some_and(|name| self.program_parameter_types.contains_key(name))
     }
 
-    /// The address of the scalar global `name` means at an earlier point,
-    /// where a local hides it now: `&name` would be the local's.
+    /// The address of the global `name` means at an earlier point, where a
+    /// local hides it now: `&name` would be the local's.
     fn hidden_global_address(
         &self,
         name: &crate::kernel::BindingName,
@@ -7766,7 +7766,18 @@ impl AnnotationLowerer<'_> {
             .reference_state
             .as_ref()
             .unwrap_or(self.entry_state);
-        let value_type = there.global_object_type(name)?;
+        let Some(value_type) = there.global_object_type(name) else {
+            // A struct or an array has no scalar cell: its address is the
+            // place that state gives the name.
+            return there
+                .locals()
+                .array_object_address(name)
+                .or_else(|| crate::kernel::recorded_local_address(there, name))
+                .filter(|address| {
+                    matches!(address, ProgramValue::Pointer(pointer)
+                        if pointer.address().base.is_static_storage_block())
+                });
+        };
         let pointer = there.locals().global_object_pointer(name)?;
         Some(ProgramValue::typed_pointer(
             pointer.clone(),
