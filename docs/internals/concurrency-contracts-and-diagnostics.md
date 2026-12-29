@@ -124,24 +124,24 @@ unlocking, hiding the owner inside a resource, or removing its visible atom does
 not release the reservation. Failure reports `Requires separate(...)` using the
 attempted write and reserved byte ranges. No new surface predicate is added.
 
-The reservation index selects overlapping concrete byte intervals, including
-multiple mutexes inside one object. Ambiguous symbolic footprints require
-separation evidence. Checked runtime mutex calls bypass the ordinary-write gate
-but still respect stable storage borrows and forget old representation values.
+`MutexStorageIndex` records addresses and byte lengths. It indexes concrete
+intervals within a block and possible aliases by provenance. A reservation
+grants no ownership and creates no initialization or acquisition identity.
+Checked runtime mutex calls bypass the ordinary-write gate but still respect
+stable storage borrows and forget old representation values.
 
-Independent preserving contracts now derive the same storage dependencies from
-owned `mutex_live` and `mutex_guard` inputs, including folded resources, named
-children, and matched bodies. The derivation uses the existing resource-definition
-footprint traversal once at entry. The resulting indexed reservation stays with
-the checked C state across assignments, folding, calls, and loop joins; it does
-not grant a live owner, a guard, or permission to change the protocol.
+At independent contract entry, Click projects two sets of ranges from the
+owned inputs, including folded resources, named children, and matched bodies.
+The ranges for `mutex_live`, `mutex_use`, and `mutex_guard` constrain allocation
+retirement. The guard ranges alone constrain acquisition. When a helper
+consumes a guard, its receipt tracks that range until release. Releasing it
+allows another acquisition while the input's retirement constraint remains.
 
-An undecided match reserves the union of its possible mutex footprints. Recursive
-or unresolved descriptions conservatively reserve an unnamed footprint, so
-external writes remain blocked when Click cannot name the storage dependency.
-Fresh automatic objects are independent of these pre-existing inputs. Known
-footprints permit adjacent payload writes and separated allocation retirement;
-missing evidence reports `Requires separate(...)`. No surface syntax is added.
+An undecided match reserves the union of its possible mutex footprints.
+An unnamed input range blocks retirement. An unnamed guard range blocks
+acquisition except on fresh automatic storage. Ordinary writes in the body
+still require ownership, which the mutex initializer has already consumed
+or excluded for its representation bytes.
 
 Preserving contracts keep the entry acquisition or initialization intact.
 The runtime may return a lifetime. Synchronous helpers may borrow a use
