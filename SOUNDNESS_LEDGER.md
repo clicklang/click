@@ -615,6 +615,7 @@ local libc++ copy, which is not included.
 | 509 | `fold` offers no way to name a new `let` witness (`{ q: a->k, t: t0 }` refused), so a correct fold after the word changed is refused with an internal error | lane 20 (from 12) | missing feature, not a hole: propose to the user, low priority |
 | 510 | `click expand` writes a proof that doesn't parse ("algebraic datatype arguments must be value types"): charon_stack_transport_repairs, charon_vector_loan_proofs; on master | lane 3 | expansion defect, open: 3 looks, first against 470 |
 | 511 | `click expand` of adler_resumed::resumed writes a string literal where a contract expression is expected; on master | lane 3 | expansion defect, open: 3 looks |
+| 512 | `2 of c(x)` whose body hides the right to free x's block is accepted beside `views` of x (one `c(x)` is refused); `n of` too on 2b81da9b3c (lane 20, on master) | - | OPEN, fix in #7710 (14) |
 
 ## Large findings
 
@@ -4778,3 +4779,4 @@ generated in resource bodies. Speed not measured.
 - 15:51 (real, 12-29): **#7710 candidate 42a22a37ea PUSHED** (private-merge, contains 5976a08b98; all mdtests pass; unit, matrix, 35 sets running). 20, 21, 23 attack; 3 audits; 13 trial merge.
 - 15:54 (real, 12-29): **#8204 (485) MERGED.**
 - 15:56 (real, 12-29): 20: **55a0689017 CLEARED** (3,419 false claims all refused, 26 by-hand false refused, usual sets same as master). Item 2 waits only for #8200 + 13's merge/rerun. 20 then attacks 42a22a37ea; 20's push of 5d97fdd877 needs the user's word there.
+- 15:59 (real, 12-29): row 512 (counted units hiding a free right skip the check), to be fixed in #7710 on top of 42a22a37ea; next hash after the first reports.
