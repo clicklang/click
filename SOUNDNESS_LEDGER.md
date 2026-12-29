@@ -4738,3 +4738,4 @@ generated in resource bodies. Speed not measured.
 - 13:25 (real, 12-29): **430+437 new = c25b6bd97b + 8792431653** (12 local, on 669b8d8543): nested, empty case, pointer known only through a field (70 wrong passed before, 50 now refused, 20 documented); checks running; raise-lower 44 asked.
 - 13:25 (real, 12-29): correction (12): 45 of 70 refused, 25 accepted (20 unknown case, 5 witness); documented.
 - 13:27 (real, 12-29): 46/95: raise-lower cause fixed in held_since.rs, full round running; new hash comes (3815c52e9e not final).
+- 13:27 (real, 12-29): 46/95 repair = 55a0689017 (13 local), full round running; pr.md holds no complete false program: ok as is.
