@@ -10882,6 +10882,32 @@ pub(super) fn synthesize_surface_resource_subject(
             if let Some(subject) = recorded_proof_resource() {
                 return Some(subject);
             }
+            // One no binder names is spelled by the call that handed it
+            // back: as it is now, else as that call left it.
+            if let Some((region, name)) = handed_back_by_call(instance) {
+                let subject = ResourceSubject::RegionResource { region, name };
+                if state
+                    .resource_instance_at_path(identity, &[])
+                    .is_some_and(|held| held.is_same_value(instance))
+                {
+                    return Some(subject);
+                }
+                let left_at = SYNTHESIS_RECORDED_POINTS.with(|slot| {
+                    let points = slot.borrow();
+                    let (selector, left) = points
+                        .as_ref()?
+                        .minted_point(instance.introduction()?.mint_id?)?;
+                    left.resource_instance_at_path(identity, &[])
+                        .is_some_and(|held| held.is_same_value(instance))
+                        .then_some(selector)
+                });
+                if let Some(selector) = left_at {
+                    return Some(ResourceSubject::At {
+                        selector,
+                        resource: Box::new(subject),
+                    });
+                }
+            }
             crate::surface::proof::raise_lower_audit::note_reason(|| {
                 "resource instance: no binder in the proof scope names it".to_string()
             });
@@ -18719,6 +18745,15 @@ fn scalar_model_field_variable(
     crate::kernel::proof::term_rewrite::program_declaration_variable(value)
 }
 
+/// The call and contract name of `instance` where the mint that introduced
+/// it is one a call handed back: keyed lookups.
+fn handed_back_by_call(
+    instance: &crate::kernel::ResourceInstance,
+) -> Option<(CodeRegionRef, String)> {
+    let mint = instance.introduction()?.mint_id?;
+    SYNTHESIS_RECORDED_POINTS.with(|slot| slot.borrow().as_ref()?.handed_back_resource(mint))
+}
+
 /// The spelling of a model-field value by the mint that introduced it. While
 /// the state being read holds the instance that very mint introduced, the
 /// value is that instance's field, `o.f`. Otherwise it is `old(o.f)` for a
@@ -18773,10 +18808,28 @@ fn spell_minted_model_field(
                     .map(std::sync::Arc::from);
             }
         });
+        // One no binder names, which a call handed back, is spelled by the
+        // call's name for it.
+        let by_call = holder
+            .owner
+            .is_none()
+            .then(|| handed_back_by_call(instance))
+            .flatten()
+            .map(|(region, name)| SyntaxTerm::RegionResource { region, name });
+        if let Some(named) = &by_call {
+            holder.owner = Some(std::sync::Arc::from(
+                crate::surface::diagnostics::describe_contract_expression(named),
+            ));
+        }
         // A field the instance no longer holds this value in was assigned
         // since; the value is then spelled where it was minted.
         if let Some(field) = field_at(&holder, instance) {
-            return Some(field);
+            return Some(match (by_call, field) {
+                (Some(named), SyntaxTerm::ResourceField(access)) => {
+                    SyntaxTerm::call_field(named, access.field)
+                }
+                (_, field) => field,
+            });
         }
     }
     // A value its binder named before a later binding replaced it is spelled
@@ -18876,18 +18929,29 @@ fn spell_model_field_at_mint(
                 let binder = points
                     .as_ref()
                     .and_then(|points| points.scope_binder_at(&selector, origin.identity));
-                // No binder names the view a reference binding produced; the
-                // call names it by its parameter, `call(f, k).parameter(s)`.
-                let view = binder
+                // An instance no binder names is named by its call: a view a
+                // reference binding produced by its parameter,
+                // `call(f, k).parameter(s)`, and a resource the call handed
+                // back by the contract's name for it, `call(f, k).resource(c)`.
+                let by_call = binder
                     .is_none()
-                    .then(|| points.as_ref()?.view_parameter(origin.identity))
+                    .then(|| {
+                        let points = points.as_ref()?;
+                        points
+                            .view_parameter(origin.identity)
+                            .map(|(region, name)| SyntaxTerm::RegionParameter { region, name })
+                            .or_else(|| {
+                                points.handed_back_resource(mint_id).map(|(region, name)| {
+                                    SyntaxTerm::RegionResource { region, name }
+                                })
+                            })
+                    })
                     .flatten();
-                let owner = match (&binder, &view) {
+                let owner = match (&binder, &by_call) {
                     (Some(owner), _) => owner.to_string(),
-                    (None, Some((region, name))) => format!(
-                        "{}.parameter({name})",
-                        crate::surface::diagnostics::describe_code_region_ref(region)
-                    ),
+                    (None, Some(named)) => {
+                        crate::surface::diagnostics::describe_contract_expression(named)
+                    }
                     (None, None) => {
                         return refuse(format!(
                             "model field: no proof binder names its instance at `{described}`, where its {minted_by:?} mint is named"
@@ -18914,13 +18978,10 @@ fn spell_model_field_at_mint(
                         "model field: the instance `at({described}, ...)` reads, where its {minted_by:?} mint is named, holds another value"
                     ));
                 };
-                let field = match (view, field) {
+                let field = match (by_call, field) {
                     // As the parser reads `R.parameter(s).field`.
-                    (Some((region, name)), SyntaxTerm::ResourceField(access)) => {
-                        SyntaxTerm::call_field(
-                            SyntaxTerm::RegionParameter { region, name },
-                            access.field,
-                        )
+                    (Some(named), SyntaxTerm::ResourceField(access)) => {
+                        SyntaxTerm::call_field(named, access.field)
                     }
                     (_, field) => field,
                 };

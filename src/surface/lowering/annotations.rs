@@ -186,7 +186,8 @@ fn fixed_measure_state(expression: &SyntaxTerm) -> Option<FixedMeasureState> {
         SyntaxTerm::Resource(_) => None,
         SyntaxTerm::RegionResult(_)
         | SyntaxTerm::RegionAllocation(_)
-        | SyntaxTerm::RegionParameter { .. } => None,
+        | SyntaxTerm::RegionParameter { .. }
+        | SyntaxTerm::RegionResource { .. } => None,
         SyntaxTerm::Lambda { body, .. } => fixed_measure_state(body),
         SyntaxTerm::Apply {
             function,
@@ -9855,28 +9856,61 @@ pub(super) fn region_result_field_load(
     Ok((read, exit))
 }
 
-/// The model field a read of the view a call's reference parameter binds
-/// names, `call(f, k).parameter(s).field`: the field of the instance the
-/// binding produced, read in the state in scope as a binder's field is.
-/// `None` when `name` is no reference parameter the call binds, for the
-/// by-value reading. Each step is one keyed lookup, and the field one
-/// lookup by name in the instance's schema.
-pub(super) fn resolve_region_view_read(
+/// The call region, contract name and fields of `expression` when it reads
+/// through `R.resource(name)`: a chain of fields rooted there.
+pub(in crate::surface) fn region_resource_read(
+    expression: &SyntaxTerm,
+) -> Option<(&CodeRegionRef, &str, Vec<&str>)> {
+    let mut fields = Vec::new();
+    let mut current = expression;
+    while let SyntaxTerm::Field { base, field, .. } = current {
+        fields.push(field.as_str());
+        current = base;
+    }
+    let SyntaxTerm::RegionResource { region, name } = current else {
+        return None;
+    };
+    fields.reverse();
+    Some((region, name, fields))
+}
+
+/// The model field `expression` reads of an instance a call's region names:
+/// `R.resource(name).field`, a resource the call hands back, or
+/// `R.parameter(s).field`, the view a reference parameter binds. The field
+/// is read in the state in scope as a binder's field is. `None` when
+/// `expression` is no such read, or `s` is no reference parameter the call
+/// binds, for the by-value reading. Each step is one keyed lookup, and the
+/// field one lookup by name in the instance's schema.
+pub(super) fn resolve_region_instance_read(
     retained_states: Option<&RecordedStates>,
-    region: &CodeRegionRef,
-    name: &str,
-    accesses: &[RegionParameterAccess<'_>],
+    expression: &SyntaxTerm,
 ) -> Option<Result<crate::surface::ResourceFieldAccess, String>> {
-    let instance = match retained_states?.region_view(region, name)? {
+    let (instance, spelled, field) =
+        if let Some((region, name, fields)) = region_resource_read(expression) {
+            let spelled = format!(
+                "{}.resource({name})",
+                diagnostics::describe_code_region_ref(region)
+            );
+            let states = retained_states?;
+            let [field] = fields[..] else {
+                return Some(Err(format!("read one model field of `{spelled}`")));
+            };
+            (states.region_resource(region, name), spelled, field)
+        } else {
+            let (region, name, accesses) = region_parameter_read(expression)?;
+            let instance = retained_states?.region_view(region, name)?;
+            let spelled = format!(
+                "{}.parameter({name})",
+                diagnostics::describe_code_region_ref(region)
+            );
+            let [RegionParameterAccess::Field(field)] = accesses[..] else {
+                return Some(Err(format!("read one model field of `{spelled}`")));
+            };
+            (instance, spelled, field)
+        };
+    let instance = match instance {
         Ok(instance) => instance,
         Err(message) => return Some(Err(message)),
-    };
-    let spelled = format!(
-        "{}.parameter({name})",
-        diagnostics::describe_code_region_ref(region)
-    );
-    let [RegionParameterAccess::Field(field)] = accesses else {
-        return Some(Err(format!("read one model field of `{spelled}`")));
     };
     let Some((field_index, (_, field_type))) = instance
         .schema()

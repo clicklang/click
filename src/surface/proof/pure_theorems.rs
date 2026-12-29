@@ -2832,7 +2832,8 @@ fn click_function_applications_with(
             SyntaxTerm::Resource(_) => {}
             SyntaxTerm::RegionResult(_)
             | SyntaxTerm::RegionAllocation(_)
-            | SyntaxTerm::RegionParameter { .. } => {}
+            | SyntaxTerm::RegionParameter { .. }
+            | SyntaxTerm::RegionResource { .. } => {}
             SyntaxTerm::Lambda { .. } => {}
             SyntaxTerm::Apply {
                 function,

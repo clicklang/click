@@ -4276,6 +4276,7 @@ impl Elaborator<'_> {
         // result is an access path lowering reads from the execution, and
         // is not typed here yet.
         if region_parameter_read(&term).is_none()
+            && region_resource_read(&term).is_none()
             && region_result_read(&term).is_none()
             && let SyntaxTerm::Field {
                 base,
@@ -4893,7 +4894,7 @@ impl Elaborator<'_> {
             root = base;
         }
         match root {
-            SyntaxTerm::RegionParameter { .. } => return None,
+            SyntaxTerm::RegionParameter { .. } | SyntaxTerm::RegionResource { .. } => return None,
             SyntaxTerm::RegionResult(_) if self.retained_states.is_none() => return None,
             _ => {}
         }
@@ -5298,12 +5299,10 @@ impl Elaborator<'_> {
         {
             operand = inner;
         }
-        region_parameter_read(operand).is_some_and(|(region, name, accesses)| {
-            matches!(
-                resolve_region_view_read(self.retained_states, region, name, &accesses),
-                Some(Ok(access)) if matches!(access.click_type, Some(ClickType::Algebraic(_)))
-            )
-        })
+        matches!(
+            resolve_region_instance_read(self.retained_states, operand),
+            Some(Ok(access)) if matches!(access.click_type, Some(ClickType::Algebraic(_)))
+        )
     }
 
     /// The type of the field a read through a call's by-value parameter
@@ -5320,14 +5319,13 @@ impl Elaborator<'_> {
         {
             operand = inner;
         }
-        let (region, name, accesses) = region_parameter_read(operand)?;
-        if let Some(view) = resolve_region_view_read(self.retained_states, region, name, &accesses)
-        {
+        if let Some(view) = resolve_region_instance_read(self.retained_states, operand) {
             return match view.ok()?.click_type? {
                 ClickType::Program(field_type) => Some(field_type.to_kernel_type()),
                 _ => None,
             };
         }
+        let (region, name, accesses) = region_parameter_read(operand)?;
         match resolve_region_parameter_read(self.retained_states, region, name, &accesses).ok()? {
             ProgramExpression::TypedLoad { value_type, .. } => Some(value_type),
             _ => None,
@@ -5369,8 +5367,7 @@ impl Elaborator<'_> {
                     })
             }
             Ok(None) => {
-                let (region, name, accesses) = region_parameter_read(term)?;
-                match resolve_region_view_read(self.retained_states, region, name, &accesses) {
+                match resolve_region_instance_read(self.retained_states, term) {
                     // An algebraic field is read where its comparison is
                     // algebraic, below.
                     Some(view) => view.and_then(|access| match access.click_type {
@@ -5383,6 +5380,7 @@ impl Elaborator<'_> {
                     // The copy lives only while the call runs, as lowering
                     // refuses a read of it elsewhere.
                     None => {
+                        let (region, name, accesses) = region_parameter_read(term)?;
                         resolve_region_parameter_read(self.retained_states, region, name, &accesses)
                             .and_then(|expression| {
                                 let states = self.retained_states.expect("checked above");
@@ -5449,6 +5447,7 @@ impl Elaborator<'_> {
             return false;
         };
         region_parameter_read(term).is_none()
+            && region_resource_read(term).is_none()
             && region_result_read(term).is_none()
             && !contract_expression_has_explicit_program_result_reference(base)
             && !matches!(
@@ -6157,6 +6156,20 @@ impl Elaborator<'_> {
                 _ => Some("authority requires a checked resource type".to_string()),
             };
         }
+        if let ResourceSubject::At { resource, .. } = subject
+            && matches!(**resource, ResourceSubject::RegionResource { .. })
+        {
+            return self.surface_resource_refusal(resource, typing);
+        }
+        if let ResourceSubject::RegionResource { region, name } = subject {
+            return match self.retained_states {
+                Some(states) => states.region_resource(region, name).err(),
+                None => Some(format!(
+                    "`{}` names a call of a function body being executed",
+                    crate::surface::diagnostics::describe_resource_subject(subject)
+                )),
+            };
+        }
         if let ResourceSubject::Memory(segment) = subject {
             return self.untyped_segment_refusal(&self.typed_segment(segment, typing));
         }
@@ -6207,6 +6220,17 @@ impl Elaborator<'_> {
                 at: at.clone(),
             },
             ResourceSubject::Footprint(region) => R::Footprint(region.clone()),
+            // The instance itself, under the call's name for it. One the call
+            // does not hand back is refused by `resource_subject_refusal`.
+            ResourceSubject::RegionResource { region, name } => R::Instance {
+                name: crate::surface::diagnostics::describe_resource_subject(subject),
+                identity: self
+                    .retained_states?
+                    .region_resource(region, name)
+                    .ok()?
+                    .identity(),
+                at: None,
+            },
             ResourceSubject::ParameterObject { region, name } => R::ParameterObject {
                 region: region.clone(),
                 name: name.clone(),
@@ -6841,12 +6865,9 @@ impl Elaborator<'_> {
             };
             return SurfaceTerm::AlgebraicResourceField { access };
         }
-        // An algebraic model field of the view a call's reference parameter
-        // binds, as a binder's field is read.
-        if let Some((region, name, accesses)) = region_parameter_read(&term)
-            && let Some(view) =
-                resolve_region_view_read(self.retained_states, region, name, &accesses)
-        {
+        // An algebraic model field of an instance a call's region names, as a
+        // binder's field is read.
+        if let Some(view) = resolve_region_instance_read(self.retained_states, &term) {
             return match view {
                 Ok(access) if matches!(access.click_type, Some(ClickType::Algebraic(_))) => {
                     SurfaceTerm::AlgebraicResourceField { access }
