@@ -2385,6 +2385,18 @@ pass
         );
     }
 
+    /// Rewriting `q` to `&i` in `q != 0` compares a local with null, which
+    /// its written form decides, so the goal is that truth value.
+    #[test]
+    fn a_null_test_rewritten_to_a_local_address_round_trips() {
+        let records = round_trip_records(
+            "a_fold_may_hide_the_address_of_an_unaddressed_local.md",
+            include_str!("../../../mdtests/a_fold_may_hide_the_address_of_an_unaddressed_local.md"),
+        );
+        assert_round_trips(&records, &[]);
+        assert!(!records.is_empty());
+    }
+
     /// A `const Shape&` that refers to a `Square` holds the object's address
     /// at the base type, so the object's own address is cast to it.
     #[test]

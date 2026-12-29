@@ -1602,6 +1602,24 @@ fn rewrite_atomic_by_word_equality(
     Ok(result)
 }
 
+/// A rewritten comparison of two addresses whose written forms decide it is
+/// that truth value, as lowering builds it: `q == 0` rewritten by `q == &i`
+/// is `false`. Any other proposition is unchanged.
+fn decided_address_test(rewritten: Proposition) -> Proposition {
+    if let Proposition::ConditionIs(condition, truth) = &rewritten
+        && let Some(addresses) = condition.operand_view().pointer_addresses()
+    {
+        let root = KernelTerm::address_equal(addresses);
+        if matches!(root.node(), KernelTermNode::BoolLiteral(_)) {
+            return Proposition::condition_is(
+                StoredConditionTerm::from_root(root).expect("address equality is Boolean"),
+                *truth,
+            );
+        }
+    }
+    rewritten
+}
+
 /// Whether an address is written as an ordinary object pointer.
 fn is_object_pointer_address(address: &Address) -> bool {
     address != &Address::null()
@@ -1748,7 +1766,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 ));
             }
             if rewritten != *goal {
-                return Ok(rewritten);
+                return Ok(decided_address_test(rewritten));
             }
             if left.bounds().is_some()
                 && let Proposition::ConditionIs(condition, _) = goal
