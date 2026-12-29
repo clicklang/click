@@ -101,11 +101,13 @@ fn writing_an_instance_does_not_revisit_the_generic_proof() {
 
 #[test]
 fn collection_cleanup_indexes_the_impl_heads_and_only_copies_the_guard() {
-    use crate::languages::rust::names::{path_name, push_type_argument};
+    use crate::languages::rust::names::{path_name, push_type_argument, vec_type_name};
     let cleanup = path_name(&["guard", "Cleanup"]);
     for n in [16, 64, 256] {
         // A library instance can precede its implementation. Its copied
         // contract must not visit the growing method proof per caller.
+        // Each outer collection selects the inner rule by its owner type
+        // among n unrelated rules, independent of the declaration order.
         let input = format!(
             "fn Vec::drop<T>(v: Vec<T>) {{
                 consumes Vec<T>(v);
@@ -120,11 +122,14 @@ fn collection_cleanup_indexes_the_impl_heads_and_only_copies_the_guard() {
         );
         let mut instances = Instances::new();
         let mut implementations = BTreeSet::new();
+        let mut elements = Vec::new();
         for i in 0..n {
             let parameter = format!("U{i}");
             let mut element = cleanup.clone();
             push_type_argument(&mut element, &parameter);
-            instances.insert(vec![element], vec!["v".into()]);
+            instances.insert(vec![vec_type_name(&element)], vec!["v".into()]);
+            instances.insert(vec![element.clone()], vec!["v".into()]);
+            elements.push(element);
             implementations.insert(vec![parameter]);
         }
         let functions = BTreeMap::from([(path_name(&["Vec", "drop"]), instances)]);
@@ -145,12 +150,15 @@ fn collection_cleanup_indexes_the_impl_heads_and_only_copies_the_guard() {
                 &mut callbacks,
             )
         });
-        assert_eq!(callbacks.len(), n);
-        for element in functions.values().next().unwrap().keys() {
+        assert_eq!(callbacks.len(), 2 * n);
+        for element in elements {
             let mut caller = path_name(&["Vec", "drop"]);
-            push_type_argument(&mut caller, &element[0]);
-            let callee = RustDestructor::Glue(element[0].clone()).contract_name();
+            let mut outer = caller.clone();
+            push_type_argument(&mut caller, &element);
+            push_type_argument(&mut outer, &vec_type_name(&element));
+            let callee = RustDestructor::Glue(element).contract_name();
             assert_eq!(callbacks[&caller], BTreeSet::from([callee]));
+            assert_eq!(callbacks[&outer], BTreeSet::from([caller]));
         }
         let (tokens, positions, written) = expanded.unwrap();
         assert_eq!(positions.len(), tokens.len());
@@ -161,9 +169,10 @@ fn collection_cleanup_indexes_the_impl_heads_and_only_copies_the_guard() {
                 .count()
         };
         assert_eq!(count("drop_ready"), 0);
-        assert_eq!(count("Pending"), 2 * n + 1);
+        assert_eq!(count("Pending"), 3 * n + 1);
+        assert_eq!(count("forall"), 3 * n);
         assert_eq!(count("step"), n);
-        assert_eq!(written.len(), 2 * n);
+        assert_eq!(written.len(), 3 * n);
         assert!(
             written
                 .iter()
@@ -184,14 +193,22 @@ fn nested_element_cleanup_visits_shared_unguarded_payloads_once() {
     };
 
     for n in [16, 64, 256] {
-        for guarded in [false, true] {
+        for (guarded, nested_vectors) in [(false, false), (true, false), (false, true)] {
             // The guarded chain writes one match per layer. In the other
             // chain both fields share the same unguarded child, which
-            // needs just one callback and no match at any depth.
+            // needs just one callback and no match at any depth. Interleave
+            // collections to check reuse across separate library instances.
             let mut enums = BTreeMap::new();
+            let mut instances = Instances::new();
             let mut element = String::from("Flag");
             for i in 0..n {
-                let child = Type::Enum { name: element };
+                let mut child = Type::Enum { name: element };
+                if nested_vectors {
+                    instances.insert(vec![child.resource_type_name().unwrap()], vec!["v".into()]);
+                    child = Type::Vec {
+                        element: Box::new(child),
+                    };
+                }
                 element = format!("Layer{i}");
                 enums.insert(
                     element.clone(),
@@ -217,12 +234,15 @@ fn nested_element_cleanup_visits_shared_unguarded_payloads_once() {
                 "ensures true;"
             };
             let input = format!(
-                "fn Vec::drop<T>(v: Vec<T>) {{ requires drop_ready<T>(get(v)); }}
+                "fn Vec::drop<T>(v: Vec<T>) {{
+                    consumes Vec<T>(v);
+                    requires forall (i: usize) {{ i < len(v) implies drop_ready<T>(get(v, i)) }};
+                 }}
                  impl Destruct for Flag {{ fn drop_glue(self) {{ {clause} }} }}"
             );
             let (tokens, positions) = tokenizer::tokenize(&input, None).unwrap();
             let mut caller = names::path_name(&["Vec", "drop"]);
-            let instances = Instances::from([(vec![element.clone()], vec!["v".into()])]);
+            instances.insert(vec![element.clone()], vec!["v".into()]);
             let functions = BTreeMap::from([(caller.clone(), instances)]);
             names::push_type_argument(&mut caller, &element);
             let mut callbacks = InterfaceCallbacks::new();
@@ -242,9 +262,21 @@ fn nested_element_cleanup_visits_shared_unguarded_payloads_once() {
                 .filter(|t| matches!(t, Token::Ident(word) if word == "match"))
                 .count();
             assert_eq!(matches, if guarded { n } else { 0 });
-            let callee = RustDestructor::Glue("Flag".into()).contract_name();
+            let callee = if nested_vectors {
+                assert_eq!(callbacks.len(), n + 1);
+                let mut inner = names::path_name(&["Vec", "drop"]);
+                names::push_type_argument(&mut inner, &format!("Layer{}", n - 2));
+                inner
+            } else {
+                RustDestructor::Glue("Flag".into()).contract_name()
+            };
             assert_eq!(callbacks[&caller], BTreeSet::from([callee]));
-            assert!((n..=8 * n + 128).contains(&work), "n={n}, work={work}");
+            let upper = if nested_vectors {
+                4 * tokens.len()
+            } else {
+                8 * n + 128
+            };
+            assert!((n..=upper).contains(&work), "n={n}, work={work}");
         }
     }
 }

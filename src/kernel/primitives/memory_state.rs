@@ -13316,8 +13316,7 @@ impl ExecutionState {
     }
 
     /// A state that stands at no state, for evaluating something that reads
-    /// no memory, such as a state-independent fact or an argument-direct
-    /// body. It has bindings but no memory or point; reading either is a
+    /// no memory, such as a state-independent fact. It has bindings but no memory or point; reading either is a
     /// defect.
     pub(crate) fn stateless() -> Self {
         Self::default()

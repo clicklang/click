@@ -151,6 +151,7 @@ fn assert_folded_view_preparation_uses_the_indexed_owner(
             .collect::<Vec<_>>();
         assert_eq!(lowered, bodies_lowered);
         assert!(!caller.resources().facts_are_materialized());
+        assert_eq!(transfer.input_allocations, AllocationCheck::Done);
         let plan = transfer.stable_view_plan.expect("one checked borrow");
         assert_eq!(plan.stable_views().len(), 1);
         let tail = crate::kernel::test_terms::int32_literal_range(pointer, 1u32, 2u32);
@@ -237,6 +238,7 @@ fn preparing_a_reserved_fold_leaves_unrelated_caller_heads_unmaterialized() {
             .expect("caller supplies the exact declared fold")
         });
         assert!(!caller.resources().facts_are_materialized());
+        assert_eq!(transfer.input_allocations, AllocationCheck::Done);
         assert!(
             transfer
                 .callee_resources

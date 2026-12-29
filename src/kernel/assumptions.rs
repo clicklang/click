@@ -9365,11 +9365,22 @@ impl PureFactContext {
     /// consequent is already stated. This query never selects a disjunction arm, instantiates a
     /// universal, or invents an existential witness.
     pub fn states_required_goal(&self, goal: &Proposition) -> bool {
+        self.states_goal_with_index_policy(goal, true)
+    }
+
+    /// Exit guards retain the stated-goal rule for binders and connectives.
+    /// A condition or predicate miss alone must not force the deferred index.
+    pub(in crate::kernel) fn states_exit_guard(&self, goal: &Proposition) -> bool {
+        self.states_goal_with_index_policy(goal, false)
+    }
+
+    fn states_goal_with_index_policy(&self, goal: &Proposition, index_atoms: bool) -> bool {
         if let Proposition::And(left, right) = goal {
-            return self.states_required_goal(left) && self.states_required_goal(right);
+            return self.states_goal_with_index_policy(left, index_atoms)
+                && self.states_goal_with_index_policy(right, index_atoms);
         }
         if let Proposition::Implies(_, consequent) = goal
-            && self.states_required_goal(consequent)
+            && self.states_goal_with_index_policy(consequent, index_atoms)
         {
             // A proved conclusion also proves any guarded version of it.
             // This is needed when lowering has already discharged a generated
@@ -9388,7 +9399,15 @@ impl PureFactContext {
         // search and does not apply to memory-loadable/resource predicates.
         let canonical = crate::kernel::canonical_condition_fact(goal);
         if canonical != *goal {
-            return self.states_required_goal(&canonical);
+            return self.states_goal_with_index_policy(&canonical, index_atoms);
+        }
+        if !index_atoms
+            && matches!(
+                goal,
+                Proposition::ConditionIs(..) | Proposition::Predicate { .. }
+            )
+        {
+            return false;
         }
         if let Some(key) = crate::kernel::proof::proposition_identity_key(goal)
             && let Some(bucket) = self
@@ -12306,6 +12325,7 @@ mod stated_requirement_tests {
         let renamed = requirement(200, "goal");
         let context = PureFactContext::new().assume_proposition(fact);
         assert!(context.states_required_goal(&renamed));
+        assert!(context.states_exit_guard(&renamed));
         assert!(
             !context
                 .restricted_to_facts(&[], &[])

@@ -1714,6 +1714,12 @@ impl ConstructedReturnBodies {
         body
     }
 
+    pub(super) fn has_open_body(&self, source: ResourceOccurrenceId) -> bool {
+        self.0
+            .get(&source)
+            .is_some_and(|body| body.folded.is_empty())
+    }
+
     #[cfg(test)]
     pub(super) fn get(&self, source: ResourceOccurrenceId) -> Option<&ConstructedReturnBody> {
         self.0.get(&source)
