@@ -628,7 +628,7 @@ local libc++ copy, which is not included.
 | 522 | same after pthread_create(worker, b) + join, worker's contract `owns bx(b)` may replace the block (hidden form tried); on master | lane 14 | CURED by lane 12's 430+437 (bbd1dfbbf0 local: 4 of 4 refused, 4 of 4 correct verify) |
 | 523 | a pointer local that only one branch arm set to p, compared after the arms join and p is freed, is accepted (UB; no wrong value found); on master 5976a08b98, no loop/call/resource needed; also a call result that is one of two values | at a join the local gets a fresh value and nothing records the arms' values | lane 26: record per joined pointer local which arm values it came from (100-150 lines guess); 508 needs it too |
 | 524 | a struct's padding byte is read after a call that may have left it unwritten, accepted when the struct went to the call inside a folded resource and is read before the unfold; UB, no wrong value proved; one form on master since before, the memset form opened between 9e5555f7cd and 66031a8638 (likely #8207, OURS) | lane 21 | cause: #8207's memset line widened it; a call returning a folded resource doesn't mark the padding of structs inside; lane 13's fix +157/-19 in 7 files building -> USER (over 150 lines, loses padding reads of a zeroed struct held folded) |
-| 525 | REGRESSION OF OURS (#8207): `memset(a, 0, sizeof *a)` then a loop with `owns *a` whose body folds, calls, unfolds is refused ('leaves memory uninitialized that was initialized at the loop head') | lane 13 | 21's loop-head repair (split off 319) to be tried alone; lands first |
+| 525 | REGRESSION OF OURS (#8207): `memset(a, 0, sizeof *a)` then a loop with `owns *a` whose body folds, calls, unfolds is refused ('leaves memory uninitialized that was initialized at the loop head') | lane 13 | no fold needed: any padded struct memset before a loop that lends it; 21's repair does NOT cure it; `loop_body_loses_written_padding`: the head must start with that padding not known written when a pass may lose it; lane 13 |
 
 ## Large findings
 
@@ -4859,3 +4859,4 @@ generated in resource bodies. Speed not measured.
 - 19:56 (real, 12-29): 27: 516 fixed, stack re-split (hashes above replace 9787187724, 056ecb6cce); gates queued one at a time.
 
 - 19:59 (real, 12-29): 13: 520's ~20 lines cure all 22, 0 false in 5 loop sets.
+- 20:04 (real, 12-29): Clippy fails on master 58c23e2643 itself (2 lints in scaling tests, #8210 and #8208): confirmed. 21: 319 with repair: 661 programs, 0 lost, rest running. 12: 26's repair doesn't cure the front-growing list; round on 58c23e2643.
