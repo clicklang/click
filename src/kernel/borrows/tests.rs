@@ -4076,10 +4076,16 @@ fn joint_planner_lends_the_pieces_an_owned_part_leaves() {
     // `[i..e]` may reach into the owned `[k..m]`: nothing says where `i` is.
     let unplaced = range(inner, end.clone(), false);
     let whole = range(zero(), end, false);
+    // So the call needs the two stated separate.
     for view in [unplaced, whole] {
         assert_eq!(
             plan(&[before.clone(), view.clone()]),
-            Err(StableViewPlanError::ConflictingRequirement(view))
+            Err(StableViewPlanError::UnestablishedLentSeparation(Box::new(
+                Proposition::ResourceSeparate {
+                    left: Box::new(taken.resource().clone()),
+                    right: Box::new(view.resource().clone()),
+                }
+            )))
         );
     }
 }

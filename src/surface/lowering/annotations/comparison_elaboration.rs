@@ -6247,6 +6247,20 @@ impl Elaborator<'_> {
                             }
                             return None;
                         }
+                        // The null pointer constant has the parameter's
+                        // pointer type, as it does where the resource is owned.
+                        if matches!(argument, SyntaxTerm::IntegerLiteral(text) if text == "0")
+                            && let Some(ty) = self
+                                .definitions
+                                .resources
+                                .and_then(|resources| resources.get(name))
+                                .and_then(|definition| definition.parameters().get(index))
+                                .and_then(|parameter| parameter.click_type().interface_type())
+                            && crate::surface::lowering::argument_is_null_pointer_constant(argument, ty)
+                        {
+                            let expression = crate::surface::lowering::resource_argument_to_typed_program_expression(argument, ty).ok()?;
+                            return Some(SurfaceTerm::Program { expression });
+                        }
                         self.program_operand(argument, typing)
                     })
                     .collect::<Option<Vec<_>>>()?,

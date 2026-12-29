@@ -354,11 +354,11 @@ impl std::fmt::Debug for StatementNames {
     }
 }
 
-/// Compared by [`FunctionLocals::keep_common_statement_names`]: two functions
-/// with equal locals can still declare them at different statements.
+/// The names of one definition are equal only to themselves: two definitions
+/// with the same locals can declare them at different statements.
 impl PartialEq for StatementNames {
-    fn eq(&self, _: &Self) -> bool {
-        true
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
     }
 }
 
@@ -373,10 +373,6 @@ impl StatementNames {
             layout,
             local_types,
         }))
-    }
-
-    fn is_same(&self, other: &Self) -> bool {
-        std::sync::Arc::ptr_eq(&self.0, &other.0)
     }
 
     /// The statement `point` belongs to, and which of its scopes it is in.
@@ -422,14 +418,22 @@ impl StatementNames {
 }
 
 impl FunctionLocals {
-    /// Drop the statement names where `other`, a definition with the same
-    /// spelling and locals, may declare them elsewhere.
-    pub(in crate::surface) fn keep_common_statement_names(&mut self, other: &Self) {
-        let common = (self.statement_names.as_ref())
-            .zip(other.statement_names.as_ref())
-            .is_some_and(|(names, other)| names.is_same(other));
-        if !common {
-            self.statement_names = None;
+    /// What two definitions with one source spelling both say of their
+    /// locals: nothing where the locals differ, and otherwise all but the
+    /// statements that declare them.
+    pub(in crate::surface) fn common_with(&self, other: &Self) -> Self {
+        if self == other {
+            return self.clone();
+        }
+        let without_statements = |locals: &Self| Self {
+            statement_names: None,
+            ..locals.clone()
+        };
+        let common = without_statements(self);
+        if common == without_statements(other) {
+            common
+        } else {
+            Self::default()
         }
     }
 }
