@@ -196,7 +196,8 @@ of a test. The costs above come from f0a66f9982's build.
 - Of the 243 nightly tests I picked as closest to the change, 242 pass. The other,
   `charon_vector_loan_proofs_expand_and_replay`, fails on that master too, with the same error.
 - Lane 20 rechecked this version: no false program accepted, no correct one newly lost. Of its 82 mutex
-  programs, 17 verdicts changed. It traced four to master's own changes and has not checked the other 13.
+  programs, 17 verdicts changed. All 82 now match master, checked on one version before and
+  one after the master this is based on.
 - Lane 21 cleared 58aa2b1fea and has still to recheck what changed since: the merges with master and the
   two repairs below.
 - The second repair below was attacked only with changed contracts of one Rust example. Lane 20 could not
