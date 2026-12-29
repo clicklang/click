@@ -642,6 +642,7 @@ local libc++ copy, which is not included.
 | 536 | block tied to a saved pointer only by a fact on the resource's hidden pointer; after a call consumes the resource the pointer still compares with null; UB, no loop needed | lane 26 | 8266b95f28 does NOT cover it (12 ran it); 26 reuses two existing functions |
 | 537 | Rust `extern fn` taking a Box/Vec by value without a clause: the caller keeps it (documented: extern keeps written clauses, trusted); since #8210 the same text consumes in a verified fn | lane 29 | DESIGN question for the user: same default for extern, or refuse silence |
 | 538 | importing an interface that takes Box<u64> can fail with 'conflicting declarations of resource' (refusal; older when both wrote the clause, now also by #8210's default) | lane 29 | → USER list, size unknown |
+| 539 | plain folded box, saved `b->p`, a call that takes only an unrelated abstract resource, free, then the saved pointer still usable (Click forgets the kept box's cells across the call); UB, very ordinary shape, on master | lane 23 | lane 17 sizes a fix, ahead of 533 |
 
 ## Large findings
 
@@ -4946,3 +4947,5 @@ generated in resource bodies. Speed not measured.
 
 - 23:14 (real, 12-29): 12 pushed b7419973a4 to claude/soundness-12-loops; round running.
 - 23:16 (real, 12-29): **19: a6b9ae4998 must not land** (broke 5 checked-in proofs, several names for one array); **446 index part = e5aa9c014d**: 2,840 new programs 0 false, 0 lost, 240 gained; its full round running; 17 and 3 repeat short sets.
+
+- 23:27 (real, 12-29): **USER: "Yes to all"** (~23:20: merge 475+476; Clippy PR; box tests PR; block headers second). Opened **PR #8212** (Clippy, c14102fcf7). 29's push of the box tests 6e295fded9 refused by its permission check (needs typed yes there). 23: 530 ready 40c3811681, merged = 8daa78340e, design sweep running, then PR (standing approval). 21: 319 gate: one mdtest message differs, repairing; #7710 f32e451cf3 everyday 1,357: 0 lost.
