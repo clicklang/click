@@ -4509,3 +4509,4 @@ generated in resource bodies. Speed not measured.
 - 01:08 (real, 12-29): MERGED #8175 (455 docs; 24 of ours).
 - 01:10 (real, 12-29): lane 3: 46/95 (58aa2b1fea) SCANS on an indexed fold: saved_iterated_base_... 342/396/504, master 258 flat: MUST be fixed first (lane 13 told). 430: preserve_body_steps... 17.5 per statement vs limit 16 (master 16): lane 23 to remove the extra walk. No limits raised.
 - 01:11 (real, 12-29): MERGED #8176 (item 25; 25 of ours). No PR of ours open except #7710.
+- 01:20 (real, 12-29): 421 fix 4fa8044beb, full round started; known loss: 64-bit size written cap * 4 in a fold with a field (way round cap * 4u64); then master merge = final hash for lanes 7, 12.
