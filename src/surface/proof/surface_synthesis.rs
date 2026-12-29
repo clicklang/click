@@ -15173,6 +15173,10 @@ fn synthesize_element_additions(
         match offset.view() {
             OffsetView::Add(left, right) => offsets.extend([right, left]),
             OffsetView::Constant(0) => {}
+            // No element to count: a constant is a byte displacement.
+            OffsetView::Constant(bytes) if width == 0 => {
+                expression = synthesize_byte_offset(expression, u32::try_from(bytes).ok()?)?;
+            }
             _ => {
                 let address = origin.with_offset(offset.clone());
                 let index = synthesis_element_index(&address, &origin, width)?;
@@ -15291,8 +15295,27 @@ fn parameter_element_size(parameter: &ImportedParameter) -> Option<crate::kernel
     if element.record_name().is_some() {
         return parameter.struct_layout().map(|layout| layout.size());
     }
+    if has_unknown_step(element) {
+        return Some(crate::kernel::LayoutSize::Bytes(0));
+    }
     let width = element.byte_width();
     (width != 0).then_some(crate::kernel::LayoutSize::Bytes(width))
+}
+
+/// Whether only `sizeof` names `pointee`'s size, as for a type parameter. Its
+/// cell width is the model's, not a step: Surface refuses `p + 1` through such
+/// a pointer, so a position inside the value is a byte offset.
+fn has_unknown_step(pointee: ProgramType) -> bool {
+    matches!(pointee, ProgramType::Parameter(parameter) if parameter.has_abstract_size())
+}
+
+/// The bytes one element of `pointer_type` steps by, or zero where Surface has
+/// no step for it.
+fn pointee_step(pointer_type: ProgramType) -> Option<u32> {
+    if pointer_type.pointee_type().is_some_and(has_unknown_step) {
+        return Some(0);
+    }
+    pointer_type.pointee_width()
 }
 
 /// A pointer into a parameter's object, `p + k`, at the parameter's element
@@ -15684,6 +15707,7 @@ fn local_element_name(
     let element_width = match slice_element {
         Some(element) => element.byte_width(),
         None => match base.program_type().pointee_type() {
+            Some(pointee) if has_unknown_step(pointee) => 0,
             Some(pointee) => pointee.byte_width(),
             // A `void *` local has no element stride; it names exactly its
             // own value.
@@ -18011,7 +18035,7 @@ fn synthesize_surface_pointer_expression_routes(
         if matches!(read.displacement.view(), OffsetView::Constant(0)) {
             return Some(base);
         }
-        let width = value_type.pointee_width()?;
+        let width = pointee_step(value_type)?;
         return synthesize_element_additions(
             base,
             pointer,
@@ -18029,7 +18053,7 @@ fn synthesize_surface_pointer_expression_routes(
         }
         let origin = pointer.with_offset(AddressOffset::constant(0));
         if matches!(pointer.offset.view(), OffsetView::Add(..)) {
-            let width = spelled_type.pointee_width()?;
+            let width = pointee_step(spelled_type)?;
             return synthesize_element_additions(
                 base,
                 pointer,
@@ -18040,7 +18064,7 @@ fn synthesize_surface_pointer_expression_routes(
             );
         }
         // Element arithmetic at the declaration's pointee width.
-        if let Some(width) = spelled_type.pointee_width().filter(|width| *width != 0)
+        if let Some(width) = pointee_step(spelled_type).filter(|width| *width != 0)
             && let Some(index) = synthesis_element_index(pointer, &origin, width)
         {
             let index = raise_pointer_index(&index, &pointer.offset)?;
