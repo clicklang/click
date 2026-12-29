@@ -4629,3 +4629,4 @@ generated in resource bodies. Speed not measured.
 - 06:55 (real, 12-29): #8196 in merge queue. **#8197 OPEN: 463** (fee5f27a5d + master), auto-merge HELD until lane 17 confirms the combination with #8193.
 - 06:58 (real, 12-29): 465 wider: any write through local array ptr + const + index while something is viewed; the generated goal's form is at fault; lane 17 fixes (small) -> USER. 459 confirmed, no workaround; lane 17 finds which cause.
 - 07:03 (real, 12-29): #8196 MERGED (38 of ours). Next 481.
+- 07:14 (real, 12-29): 475/476 RECOMMENDATION CHANGED (lane 20): option A alone (bare name reads the right object; 250-350 lines, fixes both; 265 of 335 expansions fail on master). B + full 476 same size. ASK USER. 491 cause: wrong error class; lane 20 prepares. 481: gate, Clippy, scaling, audit ok; w-481 merged on 88fd73790f, Clippy ok; waits design sweep, le/fp (29), 1,080 (7).
