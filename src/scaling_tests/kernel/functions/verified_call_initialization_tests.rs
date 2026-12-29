@@ -1064,23 +1064,44 @@ fn forgetting_writes_in_unnamed_memory_visits_each_record_once() {
 #[test]
 fn keeping_held_writes_across_unnamed_memory_places_each_record_once() {
     let unnamed = [MemoryRange::unnamed_footprint()];
-    let work = |records: u32| {
+    let work = |records: u32, of_unknown_size: bool| {
         let _session = crate::kernel::VerificationSession::enter();
         let assumptions = PureFactContext::new();
-        let object = |index: u32| parameter_address(1_000_000 + u64::from(index));
+        let parameter = crate::kernel::TypeParameterName::intern("HeldWhole");
+        let whole = ProgramType::Parameter(parameter);
+        let width = if of_unknown_size {
+            parameter.cell_width()
+        } else {
+            4
+        };
+        let object = |index: u32| {
+            if of_unknown_size {
+                SymbolicMemory::local_pointer(&format!("held_whole_{index}"))
+            } else {
+                parameter_address(1_000_000 + u64::from(index))
+            }
+        };
         let written = |memory: SymbolicMemory, index: u32| {
-            memory
-                .with_uninitialized_object(object(index), 4)
-                .with_initialized_object(&object(index), 4)
+            let object = object(index);
+            let memory = if of_unknown_size {
+                memory.with_declared_scalar_block(object.base.clone(), width, whole)
+            } else {
+                memory.with_uninitialized_object(object.clone(), width)
+            };
+            memory.with_initialized_object(&object, width)
         };
         let mut memory = (0..records).fold(SymbolicMemory::new(), written);
         let held = (0..=records).map(|index| {
-            ResourceFact::own_memory(MemoryRange::new_with_element_width(
-                object(index),
-                &KernelTerm::int32_literal(0),
-                &KernelTerm::int32_literal(1),
-                4,
-            ))
+            ResourceFact::own_memory(if of_unknown_size {
+                MemoryRange::access(object(index), whole)
+            } else {
+                MemoryRange::new_with_element_width(
+                    object(index),
+                    &KernelTerm::int32_literal(0),
+                    &KernelTerm::int32_literal(1),
+                    width,
+                )
+            })
         });
         let kept = super::call_kept_ownership(
             &ResourceContext::new().unchecked_with_facts(held.collect::<Vec<_>>()),
@@ -1099,21 +1120,23 @@ fn keeping_held_writes_across_unnamed_memory_places_each_record_once() {
         memory = written(memory, records + 1);
         let changed = forget(&mut memory);
         assert!(!first.0 && !again.0 && changed.0);
-        assert!(memory.has_initialized_bytes_under(&object(0), 4, &assumptions));
-        assert!(memory.has_initialized_bytes_under(&object(records), 4, &assumptions));
-        assert!(!memory.has_initialized_bytes_under(&object(records + 1), 4, &assumptions));
+        assert!(memory.has_initialized_bytes_under(&object(0), width, &assumptions));
+        assert!(memory.has_initialized_bytes_under(&object(records), width, &assumptions));
+        assert!(!memory.has_initialized_bytes_under(&object(records + 1), width, &assumptions));
         [first.1, again.1, changed.1]
     };
-    let small = work(8);
-    for records in [32, 128, 512] {
-        let [first, again, changed] = work(records);
-        assert!(
-            first <= small[0] * (records as usize / 8) + 64,
-            "{records}: {first}, {small:?}"
-        );
-        // One path of a balanced map, which grows by a level or two.
-        assert!(again <= small[1] + 64, "{records}: {again}, {small:?}");
-        assert!(changed <= small[2] + 64, "{records}: {changed}, {small:?}");
+    for of_unknown_size in [false, true] {
+        let small = work(8, of_unknown_size);
+        for records in [32, 128, 512] {
+            let [first, again, changed] = work(records, of_unknown_size);
+            assert!(
+                first <= small[0] * (records as usize / 8) + 64,
+                "{records}: {first}, {small:?}"
+            );
+            // One path of a balanced map, which grows by a level or two.
+            assert!(again <= small[1] + 64, "{records}: {again}, {small:?}");
+            assert!(changed <= small[2] + 64, "{records}: {changed}, {small:?}");
+        }
     }
 }
 

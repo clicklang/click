@@ -6338,17 +6338,16 @@ impl SymbolicMemory {
                         &outside
                     }
                 };
+                let recorded = |at: &Address, bytes: u32| self.recorded_extent(at, bytes);
                 let (mut runs, mut bits) =
-                    self.cells.unheld_written(&self.heap.initialized, holding);
+                    self.cells
+                        .unheld_written(&self.heap.initialized, holding, recorded);
                 let stays = |at: &Address, bytes: u32| {
                     crate::instrumentation::record_deterministic_work(1);
-                    is_kept(at, bytes)
+                    let extent = recorded(at, bytes);
+                    kept.is_some_and(|kept| kept.member_holding(at, extent, assumptions).is_some())
                         || assumptions
-                            .readable_member_holding_access(
-                                lent,
-                                at,
-                                crate::kernel::AccessExtent::Bytes(bytes),
-                            )
+                            .readable_member_holding_access(lent, at, extent)
                             .is_some()
                 };
                 runs.retain(|(at, bytes)| !stays(at, *bytes));
@@ -12438,6 +12437,23 @@ impl SymbolicMemory {
         }
     }
 
+    /// What a written record of `bytes` at `at` stands for: those bytes, or
+    /// the whole value of a type of unknown size, which no byte count covers.
+    fn recorded_extent(&self, at: &Address, bytes: u32) -> crate::kernel::AccessExtent {
+        let declared = self
+            .blocks
+            .get(&at.base)
+            .and_then(|block| block.declared_scalar_type);
+        match declared {
+            Some(ty @ ProgramType::Parameter(parameter))
+                if bytes == parameter.cell_width() && self.declares_whole_value(at, ty) =>
+            {
+                crate::kernel::AccessExtent::of_type(ty)
+            }
+            _ => crate::kernel::AccessExtent::Bytes(bytes),
+        }
+    }
+
     /// Whether `at` is in a block declared for one value of a type of unknown
     /// size.
     pub(in crate::kernel) fn is_in_whole_value_block(&self, at: &Address) -> bool {
@@ -17672,6 +17688,39 @@ mod cell_label_tests {
             crate::kernel::KernelTermExport::machine_export_count(),
             exports
         );
+    }
+
+    /// A call that takes memory no clause names leaves a value of unknown size
+    /// written where a clause of its own lends all of it, and only there.
+    #[test]
+    fn a_lent_value_of_unknown_size_stays_written_beside_an_unnamed_footprint() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let parameter = crate::kernel::TypeParameterName::intern("LentWhole");
+        let ty = ProgramType::Parameter(parameter);
+        let width = parameter.cell_width();
+        let slot = SymbolicMemory::local_pointer("lent_whole");
+        let written = SymbolicMemory::new()
+            .with_declared_scalar_block(slot.base.clone(), width, ty)
+            .with_initialized_object(&slot, width);
+        let unnamed = [MemoryRange::unnamed_footprint()];
+        let assumptions = PureFactContext::new();
+        let first_bytes = MemoryRange::new_with_element_width(
+            slot.clone(),
+            &KernelTerm::int32_literal(0),
+            &KernelTerm::int32_literal(width),
+            1,
+        );
+        for (lent, stays) in [
+            (Some(MemoryRange::access(slot.clone(), ty)), true),
+            (Some(first_bytes), false),
+            (None, false),
+        ] {
+            let lent =
+                ResourceContext::new().unchecked_with_facts(lent.map(ResourceFact::own_memory));
+            let mut memory = written.clone();
+            memory.drop_written_records(unnamed.iter(), &lent, None, &assumptions);
+            assert_eq!(memory.holds_whole_value(&slot), stays, "{lent:?}");
+        }
     }
 
     #[test]

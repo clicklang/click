@@ -1965,11 +1965,13 @@ impl CellStore {
     /// The entries of `written` that nothing `kept` holds covers by its written
     /// address, with the bytes of each: whole runs, then partly written bytes.
     /// Costs what changed since this store's lineage last asked, and the
-    /// entries returned.
+    /// entries returned. `extent_of` says what a run of bytes stands for, by
+    /// its block's declaration.
     pub(super) fn unheld_written(
         &self,
         written: &super::initialized_bytes::InitializedBytes,
         kept: &super::memory_state::CallKeptOwnership,
+        extent_of: impl Fn(&Address, u32) -> crate::kernel::AccessExtent,
     ) -> (Vec<(Address, u32)>, Vec<Address>) {
         let generation = super::memory_state::never_address_taken_generation();
         let resources = kept.residual();
@@ -2015,8 +2017,7 @@ impl CellStore {
             crate::instrumentation::record_deterministic_work(1);
             match length.filter(|_| !super::block_is_never_address_taken_local(&key.base)) {
                 Some(length) => {
-                    let extent = crate::kernel::AccessExtent::Bytes(length);
-                    let holder = kept.structural_holder(&key, extent);
+                    let holder = kept.structural_holder(&key, extent_of(&key, length));
                     entries.file(key, holder);
                 }
                 None => entries.remove(&key),
