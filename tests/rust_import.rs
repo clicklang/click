@@ -8543,6 +8543,18 @@ fn charon_collection_drop_cannot_hide_recursive_cleanup() {
         let report =
             String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
         if body.is_empty() {
+            // Expanding this claim writes its proof inside the clause block.
+            // The vector still sees an unconditional consuming contract.
+            let prepared = p.prepared().unwrap();
+            verify_and_replay_rust_contract(PROOF, &prepared, "fn drop_glue(self) { ‸ensures true");
+            // The returned option's inferred ownership is the only claim.
+            // Its proof goes after the contract, never on the return arrow.
+            verify_and_replay_rust_contract_at(
+                PROOF,
+                &prepared,
+                "-> Option<Item> {‸}",
+                "-> Option<Item> {} ‸by {",
+            );
             // Returning a bare enum inside an option must preserve the same
             // payload schema as the vector. The remaining elements use the
             // consuming method even when it has no explicit preconditions.
