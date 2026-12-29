@@ -611,6 +611,7 @@ local libc++ copy, which is not included.
 | 505 | 29 | a call puts p's block directly behind a mutex (`owns access: mutex_use(...)`); a later correct `p == r` is refused as freed | mutex rights not counted as possible holder | the contract is the same for a function that just frees the block, so refusing is sound | CLOSED: intended; docs sentence with 500 |
 | 506 | Internal error ("could not express the requirement for implicit proof search") for `views x[...]` beside a resource with an undecided hidden pointer; on master too | lane 20 (attack on #7710) | open: 20 reduces, checks against 465's fix |
 | 507 | Bounds known only through a fact (`requires n == 8; consumes p[0..n]`, `two(p + 1, q + 3)` with q == p) refused; master too without an earlier call | lane 19 (446 losses, group 3) | open: old gap in symbolic bounds, after 446 |
+| 508 | Loop: a local still pointing to the block of the pass before is read after that block is freed in the pass (i_prev, n_prev); accepted, master mostly too | lane 26 (421 replace loops) | open: check at the end of a pass beside 430's freed_local_read_next_pass, 60-100 lines, on 430+437 |
 
 ## Large findings
 
@@ -4741,3 +4742,4 @@ generated in resource bodies. Speed not measured.
 - 13:27 (real, 12-29): 46/95 repair = 55a0689017 (13 local), full round running; pr.md holds no complete false program: ok as is.
 - 13:28 (real, 12-29): **#7710 = 2b81da9b3c** (views loss repaired, 14/14; safe part of 506 included; new loss: resource owning only part of hidden block, lent beside a view, no proof way round). Full run + 20's attack running; bystander sets asked.
 - 13:30 (real, 12-29): 443 narrow gate ok, sets running. **Replace-loop repair HELD (3 of 12 wrong pass: i_prev, n_prev, n_pass); way round + 430 is as good.** Needs local=resource block equality across passes.
+- 13:31 (real, 12-29): row 508 added.
