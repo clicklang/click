@@ -12285,7 +12285,8 @@ fn allocation_continuity(
 }
 
 /// Whether the call says that these two allocations are different ones, as
-/// `ensures result != p` does: one lookup of the stated fact in either order.
+/// `ensures result != p` does, under these names: one lookup of the stated fact
+/// in either order.
 fn allocations_stated_apart(
     consumed: &Pointer,
     returned: &Pointer,
@@ -12299,6 +12300,20 @@ fn allocations_stated_apart(
                 false,
             ))
         })
+}
+
+/// `allocations_stated_apart`, also where the call says it of a pointer known to
+/// be equal, as `ensures result != q` does under `p == q`. The equality classes
+/// of the two pointers answer it, so no other fact is read.
+fn allocations_known_apart(
+    consumed: &Pointer,
+    returned: &Pointer,
+    assumptions: &PureFactContext,
+) -> bool {
+    allocations_stated_apart(consumed, returned, assumptions)
+        || assumptions.decide_boolean_operand(
+            StoredConditionTerm::pointer_equal(returned, consumed).producer_view(),
+        ) == Some(false)
 }
 
 #[cfg(test)]
@@ -12713,7 +12728,7 @@ fn apply_verified_heap_allocation_delta(
                     AllocationContinuity::Distinct => {}
                     AllocationContinuity::Undecided(_) => {
                         let is_another = || {
-                            allocations_stated_apart(
+                            allocations_known_apart(
                                 pointer,
                                 output_pointer,
                                 &allocation_assumptions,
@@ -12721,8 +12736,9 @@ fn apply_verified_heap_allocation_delta(
                                 .get_or_init(|| continues(output_pointer, output_bytes))
                                 .is_some()
                         };
-                        continuity_is_undecided |=
-                            !kept && (!is_another() || may_be_kept_inside(pointer));
+                        // One undecided allocation settles it for the rest.
+                        continuity_is_undecided = continuity_is_undecided
+                            || !kept && (!is_another() || may_be_kept_inside(pointer));
                     }
                     AllocationContinuity::Inconsistent => {
                         return Err(VerifiedAllocationDeltaError::InconsistentReturnedAllocation);
