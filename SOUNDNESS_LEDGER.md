@@ -4743,3 +4743,4 @@ generated in resource bodies. Speed not measured.
 - 13:28 (real, 12-29): **#7710 = 2b81da9b3c** (views loss repaired, 14/14; safe part of 506 included; new loss: resource owning only part of hidden block, lent beside a view, no proof way round). Full run + 20's attack running; bystander sets asked.
 - 13:30 (real, 12-29): 443 narrow gate ok, sets running. **Replace-loop repair HELD (3 of 12 wrong pass: i_prev, n_prev, n_pass); way round + 430 is as good.** Needs local=resource block equality across passes.
 - 13:31 (real, 12-29): row 508 added.
+- 13:38 (real, 12-29): 501 E + 497 + 470 together clean (raise-lower 33->29). **502 docs READY d047ed163a** (27 local; pr-defined-of-a-read). C: clean version ordered (0 losses).
