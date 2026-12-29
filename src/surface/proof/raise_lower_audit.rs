@@ -1183,8 +1183,10 @@ pass
     #[test]
     fn a_rewritten_word_through_a_loaded_address_keeps_its_version() {
         let records = round_trip_records(
-            "a_parent_word_frames_across_a_child_store_in_a_loop.md",
-            include_str!("../../../mdtests/a_parent_word_frames_across_a_child_store_in_a_loop.md"),
+            "a_parent_word_frames_when_the_loop_addresses_its_pointer.md",
+            include_str!(
+                "../../../mdtests/a_parent_word_frames_when_the_loop_addresses_its_pointer.md"
+            ),
         );
         let comparison = records.iter().find(|row| {
             row[1] == "goal"
