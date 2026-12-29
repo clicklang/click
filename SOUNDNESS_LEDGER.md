@@ -4612,3 +4612,4 @@ generated in resource bodies. Speed not measured.
 - 06:06 (real, 12-29): 421 7aebce817e HOLD: 77 wrong programs accepted again = row 481's cause (exact lookup); lane 26 merges 4a9610473a and reruns.
 - 06:10 (real, 12-29): #8190 examples 1/2 hung while LISTING tests (click_verifier --list), before any example: runner trouble; re-run once; local examples run too.
 - 06:13 (real, 12-29): #8193 merged. #8185 attacked (lane 27, live Charon): only row 478's hole (12 of 146 false, all it; #8185 widens its reach to Vec<Option<..>>); lane 3 told.
+- 06:13 (real, 12-29): **460+467 READY = 079a0dc759** (lane 7 local; all checks), waits for typed push. 462 = 3d901c3dc6, gate running.
