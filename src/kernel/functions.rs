@@ -920,9 +920,13 @@ fn rejoin_borrowed_memory(
         .stable_view_plan
         .as_ref()
         .map_or(&[][..], |plan| &plan.set_aside_owners);
-    if !set_aside.is_empty() && !boundary.is_framed() {
+    let mut unchecked = set_aside
+        .iter()
+        .filter(|owner| !owner.backs_a_view())
+        .peekable();
+    if unchecked.peek().is_some() && !boundary.is_framed() {
         let protected = ResourceContext::new_with_equalities(assumptions)
-            .unchecked_with_facts(set_aside.iter().map(|owner| owner.fact().clone()));
+            .unchecked_with_facts(unchecked.map(|owner| owner.fact().clone()));
         boundary.admit(&protected, false, &resources, assumptions)?;
     }
     let mut separate = None;
@@ -931,7 +935,16 @@ fn rejoin_borrowed_memory(
             .restore(resources.clone(), assumptions)
             .map_err(resource_context_runtime_error)?
         {
-            separate.get_or_insert(std::mem::replace(&mut resources, restored));
+            let returned = std::mem::replace(&mut resources, restored);
+            // With the owner a borrow restored, the returned pieces are held
+            // twice, so that state is no partition to record.
+            if !owner.backs_a_view() {
+                separate.get_or_insert(returned);
+            }
+        } else if owner.backs_a_view() {
+            return Err(RuntimeError::FunctionContract(
+                "memory borrowed beside a view of the same owner did not come back".to_string(),
+            ));
         }
     }
     let seeds = transfer
