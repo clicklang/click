@@ -4355,8 +4355,20 @@ fn pointer_offset_by_elements_paths(
     // been materialized in the byte map yet. Let that explicit memory range
     // extend the concrete materialization bound; it is still only consulted
     // when the result (including a range endpoint) is provably in the range.
-    let membership =
-        held_range_membership(state, assumptions, &facts, &pointer, &checked, byte_width);
+    // The range an access there would use is asked first: one lookup, also when
+    // the range is written over an equal pointer. Under the pointer's own name
+    // a call may have given back only a part of the object.
+    let membership = if displaces
+        && state.resources().permits_designated_pointer_position(
+            &checked,
+            &pointer,
+            value.access_provenance(),
+            assumptions,
+        ) {
+        HeldRangeMembership::Inside
+    } else {
+        held_range_membership(state, assumptions, &facts, &pointer, &checked, byte_width)
+    };
     if !matches!(membership, HeldRangeMembership::Inside) {
         let Some(bounds) = address_base_bounds(state, &checked, byte_width, assumptions) else {
             return Vec::new();

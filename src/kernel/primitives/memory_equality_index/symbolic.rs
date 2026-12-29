@@ -113,6 +113,19 @@ impl RelativeIntervals {
     }
 }
 
+/// The class of a displaced base's undisplaced address, and the displacement:
+/// `(a + 2)[0..2]` is also a span of `a`. Registered like the other endpoints,
+/// before any entry is filed.
+#[derive(Clone, Copy)]
+pub(super) struct UndisplacedClass(RegisteredAddress, i128);
+impl UndisplacedClass {
+    pub(super) fn register(range: &MemoryRange, graph: &EqualityGraph) -> Option<Self> {
+        RangeSupports::constant_span(range)?;
+        let (root, displacement) = undisplaced_in(graph, range.base());
+        (displacement != 0).then(|| Self(graph.register_address(&root), displacement))
+    }
+}
+
 /// The address term and distance of each symbolic edge of one owned range. Like its
 /// other endpoints they are registered before any entry is filed, so a class
 /// merge they cause is one the filed entries follow.
@@ -120,6 +133,9 @@ impl RelativeIntervals {
 pub(super) struct EdgeClasses {
     start: Option<(RegisteredAddress, i128)>,
     end: Option<(RegisteredAddress, i128)>,
+    /// The constant edge of a range whose other edge is symbolic, from the
+    /// undisplaced base: whether it is the start, and its distance.
+    one_sided: Option<(bool, RegisteredAddress, i128)>,
 }
 impl EdgeClasses {
     pub(super) fn register(range: &MemoryRange, graph: &EqualityGraph) -> Self {
@@ -131,7 +147,24 @@ impl EdgeClasses {
             Some((graph.register_address(&root), distance))
         };
         let [start, end] = range.symbolic_bounds();
+        let one_sided = (start != end && !range.has_wide_bounds())
+            .then(|| {
+                let bound = if start {
+                    range.signed_constant_end()
+                } else {
+                    range.signed_constant_start()
+                }?;
+                let bytes = i128::from(bound) * i128::from(range.element_width());
+                let (root, displacement) = undisplaced_in(graph, range.base());
+                Some((
+                    !start,
+                    graph.register_address(&root),
+                    displacement.checked_add(bytes)?,
+                ))
+            })
+            .flatten();
         Self {
+            one_sided,
             start: class(range.start_pointer(), start),
             end: end.then(|| class(range.end_pointer(), end)).flatten(),
         }
@@ -270,6 +303,9 @@ impl ObjectSuppliers {
 pub(super) struct RangeSupports {
     owned_relative: RelativeIntervals,
     viewed_relative: RelativeIntervals,
+    // The same spans of displaced bases, from the undisplaced address.
+    owned_undisplaced: RelativeIntervals,
+    viewed_undisplaced: RelativeIntervals,
     footprints: Suppliers,
     owned_footprints: Suppliers,
     bases: Suppliers,
@@ -284,6 +320,9 @@ pub(super) struct RangeSupports {
     object_classes: PersistentMap<Address, RegisteredAddress>,
     owned_start_edges: OwnedEdges,
     owned_end_edges: OwnedEdges,
+    // `a[3..n]` by its start and `a[i..5]` by its end.
+    one_sided_starts: OwnedEdges,
+    one_sided_ends: OwnedEdges,
 }
 impl RangeSupports {
     pub(super) fn register(&mut self, range: &MemoryRange, graph: &EqualityGraph) -> RangeClasses {
@@ -306,9 +345,17 @@ impl RangeSupports {
         classes: EdgeClasses,
         graph: &EqualityGraph,
     ) {
+        let one_sided = |start| {
+            classes
+                .one_sided
+                .filter(|(is_start, ..)| *is_start == start)
+                .map(|(_, address, distance)| (address, distance))
+        };
         for (edges, class) in [
             (&mut self.owned_start_edges, classes.start),
             (&mut self.owned_end_edges, classes.end),
+            (&mut self.one_sided_starts, one_sided(true)),
+            (&mut self.one_sided_ends, one_sided(false)),
         ] {
             if !insert {
                 edges.remove(entry, graph);
@@ -327,6 +374,7 @@ impl RangeSupports {
         fact: &ResourceFact,
         graph: &EqualityGraph,
         classes: RangeClasses,
+        undisplaced: Option<UndisplacedClass>,
     ) {
         let Some(range) = fact.memory_range() else {
             return;
@@ -354,6 +402,25 @@ impl RangeSupports {
             }
         }
         if let Some((start, end)) = span {
+            let (root, bytes) = undisplaced.map_or((base, 0), |UndisplacedClass(root, bytes)| {
+                (graph.address_class(root), bytes)
+            });
+            let from_root = |edge: &AddressCoordinate| {
+                edge.offset()
+                    .checked_add(&AffineOffset::constant(bytes))
+                    .map(AddressCoordinate::new)
+            };
+            // A removal finds the class its entry was filed under, if any.
+            if (undisplaced.is_some() || !insert)
+                && let (Some(start), Some(end)) = (from_root(&start), from_root(&end))
+            {
+                let intervals = if fact.is_own() {
+                    &mut self.owned_undisplaced
+                } else {
+                    &mut self.viewed_undisplaced
+                };
+                intervals.update(entry, insert, root, start, end, graph);
+            }
             let intervals = if fact.is_own() {
                 &mut self.owned_relative
             } else {
@@ -391,9 +458,25 @@ impl RangeSupports {
         range: &MemoryRange,
         owned: bool,
         query: &super::PreparedQuery,
+        graph: &EqualityGraph,
     ) -> Option<Box<dyn Iterator<Item = ResourceEntryId>>> {
         let (start, end) = Self::constant_span(range)?;
-        self.relative_byte_entries(query.class(range.base())?, start, end, owned)
+        // A displaced base is also looked up from its undisplaced address.
+        let (root, bytes) = undisplaced_in(graph, range.base());
+        let from_root = Some(bytes).filter(|bytes| *bytes != 0).and_then(|bytes| {
+            let bytes = AffineOffset::constant(bytes);
+            let start = AddressCoordinate::new(start.offset().checked_add(&bytes)?);
+            let end = AddressCoordinate::new(end.offset().checked_add(&bytes)?);
+            let class = graph.address_class(graph.register_address(&root));
+            self.relative_byte_entries(class, start, end, owned)
+        });
+        let from_base = query
+            .class(range.base())
+            .and_then(|class| self.relative_byte_entries(class, start, end, owned));
+        match (from_base, from_root) {
+            (Some(base), Some(root)) => Some(Box::new(base.chain(root))),
+            (base, root) => base.or(root),
+        }
     }
     pub(super) fn relative_byte_entries(
         &self,
@@ -403,11 +486,17 @@ impl RangeSupports {
         owned: bool,
     ) -> Option<Box<dyn Iterator<Item = ResourceEntryId>>> {
         let mut streams = Vec::new();
-        if let Some(intervals) = self.owned_relative.classes.get(&class) {
-            streams.push(intervals.covering(&start, &end));
-        }
-        if !owned && let Some(intervals) = self.viewed_relative.classes.get(&class) {
-            streams.push(intervals.covering(&start, &end));
+        for (relative, views) in [
+            (&self.owned_relative, false),
+            (&self.owned_undisplaced, false),
+            (&self.viewed_relative, true),
+            (&self.viewed_undisplaced, true),
+        ] {
+            if !(views && owned)
+                && let Some(intervals) = relative.classes.get(&class)
+            {
+                streams.push(intervals.covering(&start, &end));
+            }
         }
         (!streams.is_empty()).then(|| {
             Box::new(streams.into_iter().flatten()) as Box<dyn Iterator<Item = ResourceEntryId>>
@@ -512,6 +601,60 @@ impl RangeSupports {
                 .nearest(graph.address_class(address), end, false)
         })
     }
+    /// The owner whose one constant edge is nearest to `bytes` bytes at
+    /// `pointer`, on the side it can hold them from, when the facts show that
+    /// its symbolic edge reaches past them: `a[3..n]` for `a[4]` with `5 <= n`.
+    /// Two ordered lookups and at most one decision for each; the caller
+    /// checks what is selected.
+    pub(super) fn one_sided_owner(
+        &self,
+        pointer: &Address,
+        bytes: i128,
+        graph: &EqualityGraph,
+        facts: &PersistentMap<ResourceEntryId, ResourceFact>,
+        assumptions: &PureFactContext,
+    ) -> Option<ResourceEntryId> {
+        if self.one_sided_starts.entries.is_empty() && self.one_sided_ends.entries.is_empty() {
+            return None;
+        }
+        let (root, start) = undisplaced_in(graph, pointer);
+        let class = graph.address_class(graph.register_address(&root));
+        let end = start.checked_add(bytes)?;
+        let covers = |entry: &ResourceEntryId| {
+            let range = facts.get(entry)?.memory_range()?;
+            let (_, base) = undisplaced_in(graph, range.base());
+            let width = i128::from(range.element_width());
+            let index = |bytes: i128| {
+                i32::try_from(bytes.div_euclid(width))
+                    .ok()
+                    .map(|index| KernelTerm::int32_literal(index as u32))
+            };
+            let at_most = |low: MachineOperandView<'_>, high: MachineOperandView<'_>| {
+                let reaches = StoredConditionTerm::word32_compare_views(
+                    MachineIntegerType::Int32,
+                    CompareRelation::LessEqual,
+                    [low, high],
+                );
+                assumptions.decide_boolean_operand(reaches.producer_view()) == Some(true)
+            };
+            let [symbolic_start, _] = range.symbolic_bounds();
+            Some(if symbolic_start {
+                let first = index(start.checked_sub(base)?)?;
+                at_most(range.start_operand(), MachineOperandView::Shared(&first))
+            } else {
+                let past = end.checked_sub(base)?.checked_add(width - 1)?;
+                let past = index(past)?;
+                at_most(MachineOperandView::Shared(&past), range.end_operand())
+            })
+        };
+        [
+            self.one_sided_starts.nearest(class, start, true),
+            self.one_sided_ends.nearest(class, end, false),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|entry| covers(entry) == Some(true))
+    }
     pub(super) fn object_supplier(&self, class: u64) -> Option<ResourceEntryId> {
         // Known nonempty footprints need no candidate search. Unknown symbolic
         // footprints are eligible only when uniquely selected; the consumer
@@ -525,8 +668,12 @@ impl RangeSupports {
     pub(super) fn merge(&mut self, moved: u64, kept: u64) {
         self.owned_relative.merge(moved, kept);
         self.viewed_relative.merge(moved, kept);
+        self.owned_undisplaced.merge(moved, kept);
+        self.viewed_undisplaced.merge(moved, kept);
         self.nonempty_objects.merge(moved, kept);
         self.symbolic_objects.merge(moved, kept);
+        self.one_sided_starts.merge(moved, kept);
+        self.one_sided_ends.merge(moved, kept);
         self.read_starts.merge(moved, kept);
         self.owned_starts.merge(moved, kept);
         self.bases.merge(moved, kept);
