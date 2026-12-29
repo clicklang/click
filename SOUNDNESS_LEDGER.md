@@ -621,6 +621,7 @@ local libc++ copy, which is not included.
 | 515 | raise-lower: after `fill(&s->data[i], ...)` with i not constant, `memory(s->data[i])` writes back as `s->data[(i * 4)]`; with a live view of `s->len` the step stops with an internal error ("could not express the requirement") | lane 3 (#8204's new tests show it; old master too) | FIXED locally by 27 (soundness-27-member-array-step on 9e5555f7cd, ~60 lines surface_synthesis.rs: cast the base to the element type; also cures 1-, 2-, 8-byte arrays); gate + audit queued -> USER |
 | 516 | FALSE REFUSAL: padding before the array (int, long[4]) + variable index + a second memory clause: refused as not initialized; verifies with a constant index or one clause | lane 27 | open: cause being sought |
 | 517 | FALSE REFUSAL (old): ANY uint64/uint32/int64 index into an array inside a struct is refused, reads too, even after `if (i < 4)` or in a bounded loop; int32/uint8 and plain arrays work | `subobject_bounds_guards` (kernel/eval/operators.rs) wants the byte offset as int32; fall back to `subobject_position_guards` (~4 lines), local struct needs `address_base_bounds` too; write under `owns *s` = own cause, unknown | lane 27 commits locally, 23 attacks -> USER |
+| 518 | on master and #7710: a visible owned piece beside a call taking a hidden, only partly owned block with its free right is accepted (refused when the pointer is visible); a verified callee can't free it, no false claim found | lane 14 | listed; 20 and 23 try it with 14's next hash |
 
 ## Large findings
 
@@ -4820,3 +4821,5 @@ generated in resource bodies. Speed not measured.
 - 18:20 (real, 12-29): 1: 330 CORRECTION: FIVE existing tests + 1 helper changed (also void_pointer_spec_addition/_subtraction gain `requires defined(...)`); correct 1,048 of 1,132 (master 1,100). Merged with 66031a8638 = af3f50a69a local, gate running.
 - 18:35 (real, 12-29): 20: 475+476 = e03da30ce3 local on 66031a8638: gate 11,536 ok, +619/-14 in 24 files; full audits running; one step reading many clashing names stays quadratic (bounded by contested declarations; 4x per doubling, scaling test). Design/ sweep only by keyword: ask for the real one. Master moved to aaca432d5a.
 - 18:35 (real, 12-29): master = **aaca432d5a** = user's #8208 (`R.resource(name)` for a handed-back resource; raise-lower 33 -> 25): cures 27's cause a; told 27, 14.
+
+- 18:38 (real, 12-29): 14: hand-over mark alone let 2 false programs through (also 42a22a37ea) -> built mark-at-free with 'succeeds' links after all; ~140 own programs right; losses: loop needs invariant `b->p == x`; `x[0]` after a branch/unrelated free (unfold/fold after the call). Next mutex/realloc/break/nesting, all checks, hash.
