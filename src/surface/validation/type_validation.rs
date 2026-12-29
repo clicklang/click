@@ -3676,6 +3676,21 @@ pub(in crate::surface) fn literal_fits(
     argument: &SyntaxTerm,
     expected: InterfaceType,
 ) -> Option<bool> {
+    literal_value(argument, expected).map(|value| value.is_some())
+}
+
+/// The value of an integer literal that the integer type `expected` holds.
+pub(in crate::surface) fn literal_at(
+    argument: &SyntaxTerm,
+    expected: InterfaceType,
+) -> Option<crate::kernel::MachineIntegerConstant> {
+    literal_value(argument, expected).flatten()
+}
+
+fn literal_value(
+    argument: &SyntaxTerm,
+    expected: InterfaceType,
+) -> Option<Option<crate::kernel::MachineIntegerConstant>> {
     let text = match argument {
         SyntaxTerm::IntegerLiteral(text) => text.clone(),
         SyntaxTerm::Negate(inner) => match inner.as_ref() {
@@ -3685,7 +3700,9 @@ pub(in crate::surface) fn literal_fits(
         _ => return None,
     };
     let ty = crate::kernel::MachineIntegerType::from_program_type(expected.to_kernel_type())?;
-    Some(crate::kernel::MachineIntegerConstant::parse_decimal(ty, &text).is_some())
+    Some(crate::kernel::MachineIntegerConstant::parse_decimal(
+        ty, &text,
+    ))
 }
 
 pub(in crate::surface) fn click_types_compatible(
@@ -3745,7 +3762,9 @@ pub(in crate::surface) fn click_types_compatible(
 /// Whether `actual` may be passed for parameter `index` of resource `name`.
 /// A resource argument follows the predicate rule,
 /// [`click_argument_types_compatible`]: a character pointer is passed as
-/// `uint8` bytes, so `cstr_at(s, n)` takes a C `char *s`.
+/// `uint8` bytes, so `cstr_at(s, n)` takes a C `char *s`. An integer converts
+/// only where the parameter's type holds its every value
+/// ([`implicitly_converts`]), and a literal where it holds the literal.
 fn check_resource_argument_type(
     name: &str,
     index: usize,
@@ -3754,8 +3773,19 @@ fn check_resource_argument_type(
     actual: InterfaceType,
     context: &str,
 ) -> Result<(), ClickError> {
+    // `allocation`'s size also takes a literal only its `uint64` form holds.
+    if literal_fits(argument, expected) == Some(false)
+        && name != ResourceFact::ALLOCATION_RESOURCE_NAME
+    {
+        return Err(ClickError::new(format!(
+            "resource `{name}` argument {index}: `{}` is not a value of {} in {context}",
+            crate::surface::diagnostics::describe_contract_expression(argument),
+            describe_interface_type(expected)
+        )));
+    }
     if resource_types_compatible(name, index, actual, expected)
         || crate::surface::lowering::argument_is_null_pointer_constant(argument, expected)
+        || literal_fits(argument, expected) == Some(true)
     {
         return Ok(());
     }
@@ -3769,9 +3799,10 @@ fn check_resource_argument_type(
         )
     } else {
         format!(
-            "resource `{name}` argument {index} expects {}, got {} in {context}",
+            "resource `{name}` argument {index} expects {}, got {} in {context}{}",
             describe_interface_type(expected),
-            describe_interface_type(actual)
+            describe_interface_type(actual),
+            super::algebraic_types::written_conversion_hint(actual, expected)
         )
     };
     Err(ClickError::new(message))
@@ -3797,6 +3828,12 @@ fn resource_types_compatible(
         && expected == InterfaceType::Opaque.ptr()
     {
         return actual.is_object_pointer() || actual.array_length().is_some();
+    }
+    let integer = |ty: InterfaceType| {
+        crate::kernel::MachineIntegerType::from_program_type(ty.to_kernel_type()).is_some()
+    };
+    if name != ResourceFact::ALLOCATION_RESOURCE_NAME && integer(actual) && integer(expected) {
+        return implicitly_converts(actual, expected);
     }
     click_argument_types_compatible(actual, expected)
 }
