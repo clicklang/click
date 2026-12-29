@@ -627,6 +627,7 @@ local libc++ copy, which is not included.
 | 521 | after `lock; x = b->p; unlock;` the old x can still be compared with null though another thread may have freed the block (mutex protects its owner); visible or hidden pointer; on master | lane 14 | own small change after 430+437: ~15 lines in kernel/pthread.rs unlock step (estimate); loops with lock/unlock = main risk of losses |
 | 522 | same after pthread_create(worker, b) + join, worker's contract `owns bx(b)` may replace the block (hidden form tried); on master | lane 14 | CURED by lane 12's 430+437 (bbd1dfbbf0 local: 4 of 4 refused, 4 of 4 correct verify) |
 | 523 | a pointer local that only one branch arm set to p, compared after the arms join and p is freed, is accepted (UB; no wrong value found); on master 5976a08b98, no loop/call/resource needed; also a call result that is one of two values | at a join the local gets a fresh value and nothing records the arms' values | lane 26: record per joined pointer local which arm values it came from (100-150 lines guess); 508 needs it too |
+| 524 | a struct's padding byte is read after a call that may have left it unwritten, accepted when the struct went to the call inside a folded resource and is read before the unfold; UB, no wrong value proved; one form on master since before, the memset form opened between 9e5555f7cd and 66031a8638 (likely #8207, OURS) | lane 21 | TOP: lane 13 bisects, sizes, fixes |
 
 ## Large findings
 
@@ -4850,3 +4851,5 @@ generated in resource bodies. Speed not measured.
 - 19:41 (real, 12-29): 26: repair + 508 ported onto 916025c86e (~820 lines): 30/30 wrong loops refused, 3 correct lost, comparison running; 508 not closed until 523's join record exists.
 - 19:39 (real, 12-29): master = **58c23e2643** = user's #8210 (generic contracts by declaration, +5,970/-2,104, 79 files). Attack: 29 (Rust), 23 (kernel symbolic reads, C++/Click generics). 7 rechecks 460/467/462 on it.
 - 19:41 (real, 12-29): 12: 916025c86e NOT final: hole in own loop rule (field-less list whose block sits under an if, freed and replaced each pass: exit took it for untouched; as master) fixed + 2 mdtests; aaca432d5a merged; uninitialized(...) ok; R.resource(name) ok; front-growing list needs a one-pass loop: rare. Checks running.
+
+- 19:47 (real, 12-29): 21: 319 repair gives back 32/32 + 27 variants, 0 of 18 false; 7,471 running, uncommitted.
