@@ -6215,7 +6215,8 @@ pub(super) fn prepare_loop_top_state(
         },
     );
     let has_a_new_block = entry_state.memory().has_a_new_block();
-    let moved = new_blocks_moved::new_blocks_moved(body, entry_state, &escaped);
+    let moved =
+        new_blocks_moved::new_blocks_moved(body, entry_state, &escaped, assumptions, budget)?;
     let mut top_state = havoc_loop_modified_locals(
         &havoc_entry,
         body,
@@ -6225,9 +6226,12 @@ pub(super) fn prepare_loop_top_state(
         loop_havoc_ranges.as_deref(),
         kept,
         LoopNewBlocks {
-            unnamed: may_leave_a_block || moved.stored,
+            unnamed: may_leave_a_block || moved.stored || !moved.parts.is_empty(),
             stored: may_leave_a_block
-                || has_a_new_block && statement_may_store_a_pointer(body, entry_state, &escaped),
+                || moved.stored
+                || has_a_new_block
+                    && statement_may_store_a_pointer(body, entry_state, &escaped, false),
+            parts: moved.parts,
             assigned: Vec::new(),
         },
         &moved.assigned,
@@ -9583,14 +9587,18 @@ fn returns_no_block(environment: &ExecutionEnvironment, name: &str) -> bool {
 }
 
 /// Whether running `statement` can write any pointer but null to memory, whole
-/// or by bytes. A call may, whatever it is given.
+/// or by bytes, or `in_parts` by integers of any width. A call may, whatever it
+/// is given.
 fn statement_may_store_a_pointer(
     statement: &ProgramStatement,
     entry_state: &ExecutionState,
     escaped: &BTreeSet<BindingName>,
+    in_parts: bool,
 ) -> bool {
     let may_hold = |stored: Option<ProgramType>| {
-        stored.is_none_or(|ty| ty.is_pointer() || !matches!(ty.checked_byte_width(), Some(2 | 4)))
+        in_parts
+            || stored
+                .is_none_or(|ty| ty.is_pointer() || !matches!(ty.checked_byte_width(), Some(2 | 4)))
     };
     match statement {
         ProgramStatement::Store { value, .. }
@@ -9630,7 +9638,7 @@ fn statement_may_store_a_pointer(
         | ProgramStatement::Call { .. }
         | ProgramStatement::CallResult { .. } => true,
         _ => any_statement_child(statement, |child| {
-            statement_may_store_a_pointer(child, entry_state, escaped)
+            statement_may_store_a_pointer(child, entry_state, escaped, in_parts)
         }),
     }
 }

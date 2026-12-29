@@ -1,10 +1,18 @@
 //! Specialize a library's `drop_ready<T>(value)` from the checked
-//! consuming destructor for T. Index the impl heads visited by generic
-//! expansion so that order does not matter. Never read a method's proof.
+//! consuming destructors reached through T. Index the impl heads visited
+//! by generic expansion so that order does not matter. Keep only the
+//! contract for each method, including after proof expansion.
 
+use super::rust_generic_functions::instance_contract;
 use super::rust_trait_objects::{Spanned, error_at, is_ident, matching, split_clauses};
-use super::rust_type_resources::{signature_type, type_at};
+use super::rust_type_resources::{signature_type, type_at, variant_pattern};
 use super::*;
+use crate::languages::rust::{
+    EnumInstances,
+    names::{RustDestructor, display_rust_names},
+    schema,
+};
+use std::borrow::Cow;
 
 /// Positions in the expanded source. A generic impl contributes both
 /// its original head and each instantiated head.
@@ -21,6 +29,7 @@ impl DropContracts {
         self,
         source: Vec<Spanned>,
         written: BTreeSet<usize>,
+        enums: &EnumInstances,
         callbacks: &mut InterfaceCallbacks,
     ) -> Result<(Vec<Spanned>, BTreeSet<usize>), ClickError> {
         if self.requests.is_empty() {
@@ -37,8 +46,8 @@ impl DropContracts {
             }
         }
 
-        // Only the replacements borrow the source. Move all other tokens
-        // once and transport the generic pass's instance locations.
+        // Finish all reads from the source before moving the surviving
+        // tokens and transporting the generic pass's instance locations.
         let mut edits = Vec::with_capacity(self.requests.len());
         for (at, caller) in self.requests {
             let position = &source[at].1;
@@ -64,21 +73,31 @@ impl DropContracts {
                 return Err(invalid());
             }
             let close = matching(&source, end).ok_or_else(invalid)?;
-            let method = methods.get(&owner).ok_or_else(|| {
-                let name = crate::languages::rust::names::display_rust_names(&owner);
-                error_at(
+            let mut guards = ElementGuards {
+                enums,
+                methods: &methods,
+                position,
+                callbacks: BTreeSet::new(),
+                unconditional: BTreeSet::new(),
+            };
+            let mut guard = Vec::new();
+            guards.write(&owner, &source[end + 1..close], 0, &mut guard)?;
+            if guards.callbacks.is_empty() {
+                return Err(error_at(
                     position,
-                    format!("missing consuming Destruct contract for `{name}`"),
-                )
-            })?;
-            let value = &source[end + 1..close];
-            let guard = value_guard(&source[*method..], &owner, value, position)?;
-            // The contract names both the proof obligation and the body
-            // that can run. Keep them together even for a trivial guard.
+                    format!(
+                        "no consuming destructor in collection element `{}`",
+                        display_rust_names(&owner)
+                    ),
+                ));
+            }
+            if guard.is_empty() {
+                guard.push((Token::Ident("true".into()), position.clone()));
+            }
             callbacks
                 .entry(caller)
                 .or_default()
-                .insert(crate::languages::rust::names::RustDestructor::Glue(owner).contract_name());
+                .extend(guards.callbacks);
             edits.push((at, close, guard));
         }
 
@@ -103,7 +122,125 @@ impl DropContracts {
     }
 }
 
-fn destructor(source: &[Spanned], at: usize, instance: bool) -> Option<(String, usize)> {
+/// A cleanup query chooses the checked body at the first Drop on each
+/// ownership path. Match the imported constructors above it, with the same
+/// payload types used to derive the enum's type resource. A trivial guard
+/// still contributes its callback to termination and assumption reporting.
+struct ElementGuards<'a> {
+    enums: &'a EnumInstances,
+    methods: &'a BTreeMap<String, Cow<'a, [Spanned]>>,
+    position: &'a SourcePosition,
+    callbacks: BTreeSet<String>,
+    unconditional: BTreeSet<String>,
+}
+
+impl ElementGuards<'_> {
+    /// Append to one buffer across all depths. An empty result denotes true.
+    /// Repeated unguarded subtrees need no second traversal. A guarded one
+    /// must mention each of its distinct projections in the output.
+    fn write(
+        &mut self,
+        owner: &str,
+        value: &[Spanned],
+        depth: usize,
+        out: &mut Vec<Spanned>,
+    ) -> Result<(), ClickError> {
+        crate::instrumentation::record_deterministic_work(1);
+        if self.unconditional.contains(owner) {
+            return Ok(());
+        }
+        let position = self.position;
+        let start = out.len();
+        if let Some(instance) = self.enums.get(owner)
+            && !instance.declaration.has_drop
+        {
+            self.write_match(&instance.declaration, value, depth, out)?;
+        } else {
+            let method = self.methods.get(owner).ok_or_else(|| {
+                let name = display_rust_names(owner);
+                error_at(
+                    position,
+                    format!("missing consuming Destruct contract for `{name}`"),
+                )
+            })?;
+            out.extend(value_guard(method, owner, value, position)?);
+            self.callbacks
+                .insert(RustDestructor::Glue(owner.to_owned()).contract_name());
+        }
+        if out.len() == start {
+            self.unconditional.insert(owner.to_owned());
+        }
+        Ok(())
+    }
+
+    fn write_match(
+        &mut self,
+        declaration: &schema::Enum,
+        value: &[Spanned],
+        depth: usize,
+        out: &mut Vec<Spanned>,
+    ) -> Result<(), ClickError> {
+        let position = self.position;
+        let start = out.len();
+        let token = |t| (t, position.clone());
+        let word = |s: &str| token(Token::Ident(s.into()));
+        let mut conditional = false;
+        out.push(token(Token::LParen));
+        out.push(word("match"));
+        out.extend_from_slice(value);
+        out.push(token(Token::LBrace));
+        for variant in &declaration.variants {
+            crate::instrumentation::record_deterministic_work(1 + variant.fields.len());
+            let bindings = (0..variant.fields.len())
+                .map(|field| format!("payload{depth}_{field}"))
+                .collect::<Vec<_>>();
+            out.extend(
+                variant_pattern(declaration, variant, &bindings)
+                    .into_iter()
+                    .map(token),
+            );
+            out.push(token(Token::FatArrow));
+            // A match arm is a value. Group the whole conjunction so the
+            // Rust parser reads it as one Boolean expression.
+            out.push(token(Token::LParen));
+            let arm = out.len();
+            for (field, binding) in variant.fields.iter().zip(&bindings) {
+                let schema::Type::Enum { name } = field else {
+                    continue;
+                };
+                let before = out.len();
+                if before != arm {
+                    out.push(word("and"));
+                }
+                let child = out.len();
+                self.write(name, &[word(binding)], depth + 1, out)?;
+                if out.len() == child {
+                    out.truncate(before);
+                }
+            }
+            if out.len() == arm {
+                out.push(word("true"));
+            } else {
+                conditional = true;
+            }
+            out.push(token(Token::RParen));
+            out.push(token(Token::Comma));
+        }
+        if conditional {
+            out.push(token(Token::RBrace));
+            out.push(token(Token::RParen));
+        } else {
+            out.truncate(start);
+        }
+        Ok(())
+    }
+}
+
+fn destructor(
+    source: &[Spanned],
+    at: usize,
+    instance: bool,
+) -> Option<(String, Cow<'_, [Spanned]>)> {
     let mut head = at + 1;
     if matches!(source.get(head), Some((Token::LessThan, _))) {
         head = matching(source, head)? + 1;
@@ -119,7 +256,16 @@ fn destructor(source: &[Spanned], at: usize, instance: bool) -> Option<(String, 
     // The generic pass writes each instance as an extern method.
     let method = open + 1;
     let external = instance && is_ident(source.get(method), "extern");
-    Some((name, method + usize::from(external)))
+    let method = source.get(method + usize::from(external)..)?;
+    // An expanded claim can have its own proof inside the clause block.
+    // Remove it once for all projections, leaving the original for checking.
+    // Other signatures are diagnosed by value_guard only if requested.
+    let contract = if matches!(method.get(5), Some((Token::LBrace, _))) {
+        instance_contract(&method[..=matching(method, 5)?])
+    } else {
+        Cow::Borrowed(method)
+    };
+    Some((name, contract))
 }
 
 /// A container supplies exactly the selected owner's resource. Each
@@ -162,12 +308,15 @@ fn value_guard(
         if !is_ident(clause.first(), "requires") {
             return Err(refuse());
         }
+        if clause.len() == 2 && is_ident(clause.get(1), "true") {
+            continue;
+        }
         if !result.is_empty() {
             result.push((Token::Ident("and".into()), position.clone()));
         }
         let guard = &clause[1..];
         match guard {
-            [(Token::Ident(word), _)] if matches!(word.as_str(), "true" | "false") => {
+            [(Token::Ident(word), _)] if word == "false" => {
                 result.extend_from_slice(guard);
             }
             [
@@ -193,9 +342,6 @@ fn value_guard(
             }
             _ => return Err(refuse()),
         }
-    }
-    if result.is_empty() {
-        result.push((Token::Ident("true".into()), position.clone()));
     }
     Ok(result)
 }

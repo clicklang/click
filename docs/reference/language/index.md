@@ -956,8 +956,10 @@ including loop proofs, retain their own proof blocks.
 When two or more claims omit their proofs and no grouped proof is written,
 they share one omitted grouped proof, the implicit tail, so the default form
 also executes the function once. `click expand` at the contract's closing `}`
-writes that grouped proof out. A single claim without a proof has its own
-implicit tail, which is the same proof.
+writes that grouped proof out. If only one written clause remains to
+prove, expand its implicit tail at that clause. A resource inferred from a
+Rust signature has no written clause. Expand its proof at the contract's
+closing `}` even when it is the only claim.
 
 For contracts that need only ordinary execution, loop checks, and closing,
 omit the grouped proof. The implicit tail applies no theorems and folds only

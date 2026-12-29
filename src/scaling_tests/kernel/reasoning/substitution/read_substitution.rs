@@ -232,7 +232,8 @@ fn exact_pointer_read_substitution_keeps_its_point_after_a_disjoint_store() {
             .with_block(cell.base.clone(), 32)
             .with_block(other.base.clone(), 4),
     );
-    let target = cell.with_offset(scaled_int32_root(replacement.clone(), 8));
+    // A substituted literal index folds to the displacement `cell[1]` lowers to.
+    let target = cell.with_offset(AddressOffset::constant(8));
     let wrote_target = state.clone().with_memory(
         state
             .memory()

@@ -4007,6 +4007,15 @@ impl MemoryRange {
         self
     }
 
+    /// Whether `other` is this range under another carrier: the same base,
+    /// bounds and holes, written from a pointer of another origin. What either
+    /// clause says of the bytes' values does not count.
+    pub(in crate::kernel) fn differs_only_in_carrier(&self, other: &Self) -> bool {
+        let mut restated = self.clone().with_carrier_of(other);
+        restated.promises_no_value = other.promises_no_value;
+        self != other && restated == *other
+    }
+
     pub(in crate::kernel) fn access_provenance(&self) -> (&Address, Option<&Address>) {
         (&self.provenance, self.carrier.opaque_owner())
     }
@@ -5120,6 +5129,13 @@ impl ExecutionValue {
         };
         if let Some(value) = self.signed_range_constant() {
             return Some(KernelTerm::machine_word(T::UInt64, u128::from(value as u64)).into());
+        }
+        // A `uint32` constant bound is its `uint64` value too, as the written
+        // conversion of a literal is.
+        if source == T::UInt32
+            && let Some(bits) = operand.written_input_view().written_word32()
+        {
+            return Some(KernelTerm::machine_word(T::UInt64, u128::from(bits)).into());
         }
         let input = match self.shared() {
             Some(root) => root.clone(),
@@ -6390,6 +6406,43 @@ mod predicate_unfolding_clause_tests {
             .map(|marked| marked.identity.map(PredicateUnfolding::clause))
             .collect::<Vec<_>>();
         assert_eq!(identities, vec![None, Some(PredicateClause::Ensure(1))]);
+    }
+}
+
+#[cfg(test)]
+mod carrier_difference_tests {
+    use super::*;
+    use crate::kernel::{KernelTerm, VerificationSession};
+
+    // A call's footprint takes the argument's spelling when the owner holds
+    // the same bytes under another name, whichever of them says
+    // `uninitialized(...)`.
+    #[test]
+    fn a_clause_about_values_is_not_another_range() {
+        let _session = VerificationSession::enter();
+        let base = Address::symbolic(Variable(10993720));
+        let argument = MemoryRange::new_with_element_width(
+            base.clone(),
+            &KernelTerm::int32_literal(0),
+            &KernelTerm::int32_literal(1),
+            4,
+        );
+        let mut owner = argument.clone();
+        owner.provenance = Address::symbolic(Variable(10993721));
+        for uninitialized in [false, true] {
+            owner.promises_no_value = uninitialized;
+            assert!(owner.differs_only_in_carrier(&argument));
+            assert!(argument.differs_only_in_carrier(&owner));
+        }
+        assert!(!argument.differs_only_in_carrier(&argument.clone()));
+        let mut longer = MemoryRange::new_with_element_width(
+            base,
+            &KernelTerm::int32_literal(0),
+            &KernelTerm::int32_literal(2),
+            4,
+        );
+        longer.provenance = owner.provenance.clone();
+        assert!(!longer.differs_only_in_carrier(&argument));
     }
 }
 
