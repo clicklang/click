@@ -4480,3 +4480,4 @@ generated in resource bodies. Speed not measured.
 - 00:14 (real, 12-29): Rust enum fix: HALF OF IT is in the user's #8173 (merged); rest = ~10 lines + tests + rust.md, on d1803b95f6, rerunning (lane 27); e94c609dcc superseded; tell the user. 46/95 merged with master locally d17f37886e, first round running; waits for #8165, #8174.
 - 00:17 (real, 12-29): MERGED #8165 (item 26; 22 of ours). #8174 still queued; then tell lanes 13, 23, 26, 3 master is settled.
 - 00:18 (real, 12-29): lane 20 on 58aa2b1fea: 0 of 720 false, 362 of 720 correct (+5, 0 lost); found 456.
+- 00:18 (real, 12-29): MERGED #8174 (item 21, byte copies; 23 of ours). MASTER SETTLED f77ae569a6; only #7710 open. Told lanes 13, 26, 23, 3, 14. Item 20/9/10/25/435 wait on typed permissions.
