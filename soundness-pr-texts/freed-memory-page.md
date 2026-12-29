@@ -36,6 +36,7 @@ All use a resource with a field. The first two causes explain all 87 random prog
 | 9 | A block handed over partly under another name for the same pointer | Found by hand | Yes, but unusual | Hand it over under one name |
 | 10 | The caller only has a view of something (`views *q`, or a C++ reference) and reads it after a call frees another block | 10 found by session 21 from C++ | Yes | `requires separate(memory(*p), memory(*q))`. `p != q` isn't enough. With `owns *q` nothing is lost |
 | 11 | The caller keeps a resource whose body is under a condition, such as `if o != 0 { ... }`, with a view inside | 1 found by session 21 | Yes | State the condition: `requires &r != 0` |
+| 12 | A loop stores a new block on each pass through a call whose contract says `ensures o->p == q` | 6 found by session 21 (11 of its 12 wrong ones are refused now too) | Yes, a common shape | Say it through the field: `ensures g.q == q`. Without a field, master refuses it too |
 
 *Cause 1.* Click can't see that `o[0]` is outside the folded block:
 
