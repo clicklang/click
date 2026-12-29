@@ -4899,3 +4899,4 @@ generated in resource bodies. Speed not measured.
 - 21:15 (real, 12-29): 21: b4cfee7e1e refuses 36 of 44 false, accepts 8: (1) loop with memcpy of a struct into a folded owner, (2) row 532's local assignment; 13 has both. 21 builds #7710 f32e451cf3 now, 319's gate after it.
 - 21:20 (real, 12-29): 27: gates ok for printers+h2 a88abd52b1, 515 54988ba389, C 26e219aa42. **Stack re-hashed 89964c7aff (overflow) / fefd063e4a (517) / 9b1b584903 (516)**: one mdtest's expected line changed (a_struct_array_index_does_not_wrap_into_bounds: user must see it; sibling asked), gate rerun queued; 23 held until then.
 - 21:21 (real, 12-29): 3: a6b9ae4998 nightly 687/687; imports ~90 min left; then #7710's round (the attacks by 20/21/23 run first). 531 in progress.
+- 21:21 (real, 12-29): 27: stack now 6b6dbc9798 / bc2a63c3d2 / cc4ebdf512 (sibling test added; no code change; supersedes 89964c7aff, fefd063e4a, 9b1b584903); gate, base timing, audits running.
