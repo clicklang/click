@@ -1,0 +1,3 @@
+(for docs/concepts/undefined-behavior.md, after 417's line; lane 29 commit cecff14f41, unpushed; only on the user's yes)
+- a pointer whose block a call may have freed through an abstract resource, such as `p` after `fin(p)` under `consumes own(p)`, where `own` is abstract. Click cannot see that `own` holds the block. If the contract also takes `allocation(p, n)`, or `own` is defined with the allocation in its body, the use is refused.
+Sentences after the list become: "Such a use is not refused, which is a known unsound gap. A cell read there is a new value that nothing ties to the freed block."

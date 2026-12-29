@@ -4591,3 +4591,4 @@ generated in resource bodies. Speed not measured.
 - 05:23 (real, 12-29): **481 FIX NOW = 4a9610473a** (…-returned-alias-2; e1fcf93459 superseded: asked per pair); cost over master linear in k (+4,218 units of 134,431 at 16 blocks); checks running.
 - 05:28 (real, 12-29): **468 READY = 1f07d087e3d46ab88607db426693b8782c0d4835** (+337/-46 src, gate 11,481, Clippy, corpus audits same as master, design/ 0 lost, 0 of 314 false, +47 true, 0 lost): USER item 8. 475: 45 probes, no false contract; lost proofs only. Lane 20 next: 475+476 draft.
 - 05:36 (real, 12-29): 472 b670022e5e gate passed 11,479; audits being read. 473 gate running.
+- 05:37 (real, 12-29): **472 READY = b670022e5e** (gate, Clippy, audits as master; no nightly): USER item 1. 480 docs text saved; I confirmed the gap and the way round.
