@@ -4769,3 +4769,4 @@ generated in resource bodies. Speed not measured.
 - 15:17 (real, 12-29): 26: held loop repair cures 0 of 28 malloc loops (extending it), row 13 cure cures A only without own field (5 of 10), B none; way round confirmed on all replace loops.
 - 15:19 (real, 12-29): **#8203 (465) OPEN.** 446 92a9172ee2 NOT ready: 17's attack: 0 false, +1,802, 13 lost incl. ordinary single-name (split at symbolic i, a[5] after); 19 repairs first.
 - 15:27 (real, 12-29): **#8204 (485), #8205 (484) OPEN.** #8201 in the queue. master = 8270dcc63f (#8199). 21 waits for the user's word for 479.
+- 15:28 (real, 12-29): **User typed in 21: "Yes let's get 7710 theough"** (reported by 21) = #7710 TOP PRIORITY; not leave to merge with a known hole, not an answer on 479. 14, 20, 21 told; order: 14's next hash, 20 attack, 21 everyday sets before 430+437.
