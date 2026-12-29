@@ -16,5 +16,5 @@ void f(uint8* p, uint64 n) {
 ```
 
 ```expect
-fail: separate(memory(p[0u64..n]), memory((((p + 1) as Pointer) as (uint8 *))[0u64..n]))
+fail: A required resource overlaps a live borrow
 ```

@@ -1602,6 +1602,41 @@ fn rewrite_atomic_by_word_equality(
     Ok(result)
 }
 
+/// Whether an address is written as an ordinary object pointer.
+fn is_object_pointer_address(address: &Address) -> bool {
+    address != &Address::null()
+        && match &address.base {
+            AddressBase::Load(load) => load
+                .point()
+                .seen_memory()
+                .memory()
+                .known_retained_value(load.cell())
+                .is_some_and(|value| value.program_type().is_object_pointer()),
+            AddressBase::PureFunctionApplication(application) => {
+                // A source-level pointer-returning call is an ordinary
+                // pointer operand. Internal address encodings have
+                // their own comparison forms.
+                !application.name().starts_with('$')
+            }
+            AddressBase::Concrete(_)
+            | AddressBase::ExternalArgument
+            | AddressBase::ExternalObject(_)
+            | AddressBase::Heap(_)
+            | AddressBase::AutomaticLocal { .. }
+            | AddressBase::StaticObject { .. } => true,
+            _ => false,
+        }
+}
+
+/// Whether a rewrite puts the operands of an address comparison within one
+/// object in two objects. `p - 1 == p + 7` compares addresses, but `q == p + 7`
+/// compares pointers, so the rewritten claim is on the two address words.
+pub(super) fn rewrite_leaves_object(before: [&Address; 2], after: [&Address; 2]) -> bool {
+    before[0].object_identity() == before[1].object_identity()
+        && after[0].object_identity() != after[1].object_identity()
+        && after.into_iter().all(is_object_pointer_address)
+}
+
 fn rewrite_address_goal(
     [left, right]: [SharedAddress; 2],
     polarity: bool,
@@ -1613,32 +1648,11 @@ fn rewrite_address_goal(
     let right = rewrite(right_point).ok_or(POINTER_REWRITE_REFUSAL)?;
     // Once both operands are written as ordinary object pointers, the
     // comparison lowers as a numeric pointer comparison. Preserve the
-    // address-only meaning of the original null test.
-    if (left_point == &Address::null() || right_point == &Address::null())
-        && [&left, &right].into_iter().all(|address| {
-            address != &Address::null()
-                && match &address.base {
-                    AddressBase::Load(load) => load
-                        .point()
-                        .seen_memory()
-                        .memory()
-                        .known_retained_value(load.cell())
-                        .is_some_and(|value| value.program_type().is_object_pointer()),
-                    AddressBase::PureFunctionApplication(application) => {
-                        // A source-level pointer-returning call is an ordinary
-                        // pointer operand. Internal address encodings have
-                        // their own comparison forms.
-                        !application.name().starts_with('$')
-                    }
-                    AddressBase::Concrete(_)
-                    | AddressBase::ExternalArgument
-                    | AddressBase::ExternalObject(_)
-                    | AddressBase::Heap(_)
-                    | AddressBase::AutomaticLocal { .. }
-                    | AddressBase::StaticObject { .. } => true,
-                    _ => false,
-                }
-        })
+    // address-only meaning of the original null test, or of a comparison
+    // within one object whose operands the rewrite puts in two.
+    let null_test = left_point == &Address::null() || right_point == &Address::null();
+    if (null_test && [&left, &right].into_iter().all(is_object_pointer_address))
+        || rewrite_leaves_object([left_point, right_point], [&left, &right])
     {
         return Ok(Proposition::condition_is(
             StoredConditionTerm::numeric_pointer_address_equal(&left, &right),
@@ -2398,7 +2412,21 @@ fn rewrite_atomic_proposition_by_exact_equality(
         if range.has_wide_bounds() && !full_width_equality {
             bound.clone()
         } else {
-            rewrite_stored_word(bound, range.bound_format(), operands.0, operands.1)
+            let observed = range.bound_format();
+            let rewritten = rewrite_stored_word(bound, observed, source, replacement);
+            // A `uint32` value written as an `int32` bound is a conversion.
+            if crate::kernel::is_sign_cast32(format, observed)
+                && bound.operand_root() != rewritten.operand_root()
+                && rewritten.operand_root() == &replacement_word(replacement, observed)
+            {
+                return StoredMachineTerm::from_root(
+                    replacement
+                        .with_machine_observation_type(format)
+                        .checking_machine_cast_preserving_sign_pairs(format, observed),
+                )
+                .expect("converted range bound");
+            }
+            rewritten
         }
     };
     let rewrite_resource_leaf = |resource: &Resource| match resource {
