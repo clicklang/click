@@ -4377,7 +4377,20 @@ fn pointer_offset_by_elements_paths(
         // with no range that resolves the result owes nothing here; the
         // access through the pointer is what is refused then. Displacing by
         // zero is left alone, as for null.
-        if displaces && !state.memory().has_block(&checked.base) {
+        // The ranges surveyed are those under the pointer's own name. One that
+        // a call gave back under it covers a part of the object, and an equal
+        // pointer may hold the rest, so what those ranges leave out is asked
+        // of the range that an access there would use.
+        let held_by_another_name = matches!(
+            membership,
+            HeldRangeMembership::Outside | HeldRangeMembership::Undecided(_)
+        ) && state.resources().permits_designated_pointer_position(
+            &checked,
+            &pointer,
+            value.access_provenance(),
+            assumptions,
+        );
+        if displaces && !held_by_another_name && !state.memory().has_block(&checked.base) {
             match membership {
                 HeldRangeMembership::Inside => {
                     unreachable!("a contained pointer owes no formation guard")
