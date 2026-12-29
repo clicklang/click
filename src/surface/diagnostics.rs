@@ -2148,6 +2148,17 @@ pub(super) fn describe_runtime_error(
             "resource would remain usable after its allocation is freed: `{}`",
             render_resource_fact_diagnostic(resource, parameter_binding)
         ),
+        crate::kernel::RuntimeError::HiddenBlockNamedUnder { condition } => {
+            use crate::surface::proof_diagnostics::render::{MemoryStateLabels, render_proposition_labeled};
+            let mut labels = MemoryStateLabels::naming(parameter_binding);
+            let condition = render_proposition_labeled(condition, &mut labels);
+            format!(
+                "the call may free a block that a resource hides, and what the resource says of its \
+                 pointer depends on `{condition}`, which is not decided here; decide it before the \
+                 call, as with a proof `if`{}",
+                labels.trace_legend()
+            )
+        }
         crate::kernel::RuntimeError::DuplicateResource { resource } => format!(
             "duplicate resource fact `{}`",
             render_resource_fact_diagnostic(resource, parameter_binding)
