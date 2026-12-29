@@ -4747,3 +4747,4 @@ generated in resource bodies. Speed not measured.
 - 13:41 (real, 12-29): 498 a4ede11677 (+108/-101): 76 wrong -> 2, 0 lost; gate 1 timeout = a_call_or_loop_beside_unrelated_arrays_grows_linearly_with_them (~22 s of 30; from #8157, test-level fix asked). Repeat on 12's new base. 490 raise-lower asked.
 - 13:50 (real, 12-29): **430+437 = ccf7284c4b** (12 local; witness loss repaired; 20 of 70 field-only wrong ones left, documented); full checks restarted.
 - 13:54 (real, 12-29): design/ sweep clean for 484 and 485; texts updated. 444 rule 1 waits for 12's final hash.
+- 13:57 (real, 12-29): **#7710 2b81da9b3c REJECTED: new hole (bytes owned under an undecided condition beside a view; ASan-confirmed w/ extern) + mdtest two_returned_resources_may_borrow_one_input fails.** 14 repairs. 506 rest (threads, wording) = 20 after #7710.
