@@ -917,7 +917,7 @@ fn rejoin_borrowed_memory(
     caller: &ResourceContext,
     transfer: &FunctionResourceTransfer,
     recovered: Vec<ResourceFact>,
-    produced: &[ResourceFact],
+    produced: Vec<ResourceFact>,
     boundary: &EscrowRecoveryBoundary,
     assumptions: &PureFactContext,
 ) -> Result<(ResourceContext, Option<ResourceContext>), RuntimeError> {
@@ -963,9 +963,40 @@ fn rejoin_borrowed_memory(
         return Ok((resources, separate));
     }
     let suppliers = consumed_memory_suppliers(caller, transfer, assumptions);
+    // Each range the call consumed, with the caller's range that supplied it.
+    let taken = taken_memory(caller, transfer)
+        .filter(|(checked, _)| checked.role == ResourceTransferRole::Consume)
+        .filter_map(|(checked, supplier)| Some((checked.fact.memory_own_range()?, supplier)))
+        .collect::<BTreeMap<_, _>>();
+    let produced = produced
+        .into_iter()
+        .map(|fact| {
+            let taken_from = fact
+                .memory_own_range()
+                .and_then(|range| taken.get(range))
+                .map(|range| (*range).clone());
+            (fact, taken_from)
+        })
+        .collect::<Vec<_>>();
     let (resources, joined) =
-        resources.rejoined_memory_around(&seeds, produced, &suppliers, assumptions);
+        resources.rejoined_memory_around(&seeds, &produced, &suppliers, assumptions);
     Ok((resources, separate.or(joined)))
+}
+
+/// Each owned range this call took, with the caller's range that supplied it.
+fn taken_memory<'a>(
+    caller: &'a ResourceContext,
+    transfer: &'a FunctionResourceTransfer,
+) -> impl Iterator<Item = (&'a CheckedResourceFact, &'a MemoryRange)> {
+    transfer.stable_view_plan.iter().flat_map(|plan| {
+        plan.transferred_ownership
+            .iter()
+            .zip(&plan.transferred_ownership_sources)
+            .filter_map(|(checked, source)| {
+                let supplier = caller.owned_fact_for_occurrence((*source)?)?;
+                Some((checked, supplier.memory_own_range()?))
+            })
+    })
 }
 
 /// The caller's ranges this call took memory from over another base, by the
@@ -978,22 +1009,9 @@ fn consumed_memory_suppliers(
     transfer: &FunctionResourceTransfer,
     assumptions: &PureFactContext,
 ) -> BTreeMap<Address, (Address, MemoryRange)> {
-    let Some(plan) = &transfer.stable_view_plan else {
-        return BTreeMap::new();
-    };
     let mut suppliers = BTreeMap::new();
-    for (checked, source) in plan
-        .transferred_ownership
-        .iter()
-        .zip(&plan.transferred_ownership_sources)
-    {
+    for (checked, supplier) in taken_memory(caller, transfer) {
         let Some(range) = checked.fact.memory_own_range() else {
-            continue;
-        };
-        let Some(supplier) = source
-            .and_then(|source| caller.owned_fact_for_occurrence(source))
-            .and_then(ResourceFact::memory_own_range)
-        else {
             continue;
         };
         let named = range.base().object_base();
@@ -1073,7 +1091,7 @@ fn recover_candidate_stable_view_resources(
             caller_state.resources(),
             transfer,
             Vec::new(),
-            &produced,
+            produced,
             &escrow_boundary,
             assumptions,
         )?;
@@ -1114,7 +1132,7 @@ fn recover_candidate_stable_view_resources(
             caller_state.resources(),
             transfer,
             Vec::new(),
-            &produced,
+            produced,
             &escrow_boundary,
             assumptions,
         )?;
@@ -1427,7 +1445,7 @@ fn recover_candidate_stable_view_resources(
         caller_state.resources(),
         transfer,
         returned_memory,
-        &produced,
+        produced,
         &escrow_boundary,
         assumptions,
     )?;
@@ -6077,6 +6095,8 @@ fn execute_verified_function_applications_with_suspension(
             None => assumptions_with_path_context(&effective_assumptions, &facts, &[]),
         });
         let return_assumptions = postconditions.as_ref().unwrap_or(&effective_assumptions);
+        let produced = produced_memory(&output_resources, &transfer);
+        let gives_memory = !produced.is_empty();
         let (
             return_resources,
             return_ledger,
@@ -6089,7 +6109,7 @@ fn execute_verified_function_applications_with_suspension(
             &post_state,
             &transfer,
             return_resources,
-            produced_memory(&output_resources, &transfer),
+            produced,
             escrow_boundary,
             &effective_assumptions,
             return_assumptions,
@@ -6105,6 +6125,7 @@ fn execute_verified_function_applications_with_suspension(
                 continue;
             }
         };
+        let partition = separate.clone().filter(|_| gives_memory);
         facts.extend(joined_partition_facts(
             caller_state,
             separate,
@@ -6126,9 +6147,11 @@ fn execute_verified_function_applications_with_suspension(
             &effective_assumptions,
         );
         // What the caller holds beside the unwritten ranges the call returned.
-        return_state
-            .resources
-            .retake_unwritten_holdings(caller_state.resources(), post_state.resources());
+        return_state.resources.retake_unwritten_holdings(
+            caller_state.resources(),
+            post_state.resources(),
+            partition.as_ref(),
+        );
         return_state.borrow_ledger = return_ledger;
         return_state.borrow_participant = return_participant;
         return_state = return_state.with_borrow_bindings(return_view_bindings);
@@ -15905,9 +15928,7 @@ fn initialize_produced_memory(
         let storage_address = |at: &Address| assumptions.equality_graph.storage_address(at);
         let start = storage_address(&range.start_pointer());
         if segment.is_uninitialized() {
-            let effect = byte_span
-                .is_none()
-                .then(|| intern_derivation_base(&mut memory));
+            let effect = intern_derivation_base(&mut memory);
             // The evidence may sit under any address stated equal to it.
             let span = byte_span.unwrap_or(SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN);
             let spellings = unwritten_overlap::spellings_on_its_line(&start, assumptions);
@@ -15959,10 +15980,9 @@ fn initialize_produced_memory(
             memory = memory.with_dropped_object(start, span, dropped);
             // The call's effect wrote these bytes; leaving them unwritten
             // changes the value of no others.
-            if let Some(base) = effect
-                && !memory.same_storage_roots(base.memory())
-            {
-                record_memory_derivation(&mut memory, MemoryDerivation::CellsForgotten { base });
+            if !memory.same_storage_roots(effect.memory()) {
+                let forgotten = MemoryDerivation::CellsForgotten { base: effect };
+                record_memory_derivation(&mut memory, forgotten);
             }
             continue;
         }

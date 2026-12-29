@@ -266,7 +266,7 @@ fn a_returned_element_rejoins_its_array_without_scanning_other_owners() {
             crate::instrumentation::measure_deterministic_work(|| {
                 resources.rejoined_memory_around(
                     &[],
-                    std::slice::from_ref(&element),
+                    &[(element.clone(), supplier.memory_own_range().cloned())],
                     &suppliers,
                     &facts,
                 )
