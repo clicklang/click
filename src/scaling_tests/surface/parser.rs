@@ -666,3 +666,44 @@ fn completing_generic_instances_does_not_scan_the_functions_for_each() {
         assert_eq!(work, unrelated + 1 + count);
     }
 }
+
+/// A function whose blocks each hide the global `s` with a local of another
+/// struct, and the statements before and inside each block.
+#[test]
+fn contested_names_build_once_and_resolve_by_statement() {
+    let samples = [8, 32, 128].map(|count| {
+        let mut source = String::from(
+            "struct pair { int a; int b; }; struct rev { int b; int a; };\nstruct pair s;\nint f(void) { int u;",
+        );
+        for _ in 0..count {
+            source.push_str("u = 1; { struct rev s; s.a = 1; s.b = 2; }");
+        }
+        source.push_str("return u; }");
+        let function = crate::languages::c::syntax::parse_function(&source).unwrap();
+        let (locals, build) = crate::instrumentation::measure_deterministic_work(|| {
+            FunctionLocals::for_function(&function)
+        });
+        let names = locals.statement_names.as_ref().unwrap();
+        let point = |path: Vec<usize>| ProgramPointRef {
+            region: CodeRegionRef::Path(path.into_iter().map(SourcePathStep::Statement).collect()),
+            kind: ProgramPointKind::Entry,
+        };
+        let (_, resolve) = crate::instrumentation::measure_deterministic_work(|| {
+            for block in 0..count {
+                for (path, local) in [
+                    (vec![2 * block + 1], false),
+                    (vec![2 * block + 2, 1], true),
+                ] {
+                    let (region, scope) = names.statement(&point(path)).unwrap();
+                    let meaning = names.local(region, scope, "s").unwrap();
+                    assert_eq!(meaning.is_some(), local);
+                }
+            }
+        });
+        (count, build, resolve)
+    });
+    for (count, build, resolve) in samples {
+        assert!(build <= 64 * count, "{samples:?}");
+        assert!(resolve <= 16 * count, "{samples:?}");
+    }
+}
