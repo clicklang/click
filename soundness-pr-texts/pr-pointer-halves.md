@@ -41,9 +41,11 @@ If that leaves out the cell that is compared, the loop is passed.
 - **After the loop:** the look-back through recent stores treats an integer of any width like a single byte, unless it's a constant or a parameter.
 - **Passing a loop:** the look-back also passes a loop whose stated writes are shown to miss the cell.
 
-## Which were not tried
+**C++:** eight small programs were tried. The front end refuses the ways to copy a pointer in halves, so C++ had no wrong program here, but a loop such as `g[j] = h[j]` is refused as in C, with the same way round.
 
-- C++ and Rust.
+## Not tried
+
+- Rust.
 - A changing index into a local array, which could be listed as the whole array.
 
 ## Design check

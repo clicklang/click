@@ -4539,3 +4539,4 @@ generated in resource bodies. Speed not measured.
 - 03:04 (real, 12-29): Rust enum: the 3 live failures also happen with its parser change taken out; passed on base 89046a7d9c, so a merge after it broke them; lane 27 runs master 6534df660e then bisects.
 - 03:08 (real, 12-29): row 468 confirmed by me on master 6534df660e.
 - 03:09 (real, 12-29): CORRECTION 468: not from #8178.
+- 03:14 (real, 12-29): 436 on C++: 8 programs, no wrong one possible, same loss (g[j] = h[j]) and way round. 430 commit local, tests compiling.
