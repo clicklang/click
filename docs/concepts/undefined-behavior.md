@@ -223,6 +223,12 @@ A call that takes the blocks at `x` and `y` and says that the one it gives back
 is `y` has not given back the one at `x`
 (`mdtests/a_block_is_not_usable_after_a_call_stores_the_other_one_it_took.md`,
 `mdtests/a_block_stays_usable_while_a_call_may_have_stored_it.md`).
+What the given and returned resources state in their bodies counts here, so
+`ensures g.q == q` is enough where the body of `g` says `fact o->p == q`
+(`mdtests/a_block_is_not_usable_after_a_setter_replaces_it.md`,
+`mdtests/a_block_is_not_usable_after_a_call_replaces_it_in_a_nested_resource.md`,
+`mdtests/a_block_stays_usable_after_a_call_swaps_two_owners.md`). A body that is
+a `match`, or is under an `if` not known to hold, states nothing.
 A block that a returned list or other resource defined by a `match` or an `if`
 could own at its own parameter is not counted as freed, as when a push says
 `ensures result == n` and gives back `list_at(result)`

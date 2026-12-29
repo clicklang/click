@@ -10762,7 +10762,9 @@ fn instance_body_with_children(
             let evaluation_assumptions = assumptions
                 .clone()
                 .allow_symbolic_contract_loads()
-                .prefer_symbolic_external_loads();
+                .prefer_symbolic_external_loads()
+                .assume_entry_clause_spans()
+                .assume_held_resource_domains();
             facts.extend(lowered_body_facts(
                 &evaluation,
                 &definition.contains,
@@ -12597,6 +12599,8 @@ mod given_up_folds;
 pub(in crate::kernel) use given_up_folds::{
     AllocationsByAddress, allocations_given_up, blocks_left_unowned, blocks_of_given_up_folds,
 };
+mod stated_by_folds;
+use stated_by_folds::facts_stated_by_folds;
 mod heap_retirement;
 pub(in crate::kernel) use heap_retirement::{
     caller_resource_left_stale_by_retirement, heap_retirement_refusal,
@@ -12996,6 +13000,40 @@ fn apply_verified_heap_allocation_delta(
             )
         })
     };
+    // What the resources the call took and gives back state in their bodies,
+    // such as `fact o->p == q`, which ties the cell a block is found in to the
+    // value the contract speaks of. Read once per call, only when a block would
+    // otherwise be undecided, and used only to show it is another one. Kept with
+    // the blocks the call took, filed by the addresses these facts give them.
+    let stated_by_bodies = std::cell::OnceCell::new();
+    let stated_by_bodies = || -> Option<&(PureFactContext, AllocationsByAddress)> {
+        stated_by_bodies
+            .get_or_init(|| {
+                let definitions = interface.composite_resource_definitions();
+                let given_at = mutex_state.clone().with_memory_of(entry_state);
+                let mut facts =
+                    facts_stated_by_folds(input_resources, definitions, &given_at, assumptions);
+                facts.extend(facts_stated_by_folds(
+                    output_resources,
+                    definitions,
+                    output_state,
+                    assumptions,
+                ));
+                (!facts.is_empty()).then(|| {
+                    let stated = facts
+                        .into_iter()
+                        .fold(allocation_assumptions.clone(), |assumptions, fact| {
+                            assumptions.assume_proposition(fact)
+                        });
+                    let taken = input_allocations
+                        .iter()
+                        .map(|(_, pointer, bytes)| ((*pointer).clone(), bytes.clone()));
+                    let taken = AllocationsByAddress::new(taken, &stated);
+                    (stated, taken)
+                })
+            })
+            .as_ref()
+    };
 
     let body_of_kept = |owner: &ResourceFact| {
         let body = held_owner_memory(
@@ -13105,6 +13143,20 @@ fn apply_verified_heap_allocation_delta(
                             ) || continued
                                 .get_or_init(|| continues(output_pointer, output_bytes))
                                 .is_some()
+                                || stated_by_bodies().is_some_and(|(stated, taken)| {
+                                    // They may instead show that it is this very block.
+                                    !matches!(
+                                        allocation_continuity(
+                                            &base,
+                                            bytes,
+                                            output_base,
+                                            output_bytes,
+                                            stated,
+                                        ),
+                                        AllocationContinuity::Same
+                                    ) && (allocations_known_apart(pointer, output_pointer, stated)
+                                        || taken.contain(output_base, output_bytes, stated))
+                                })
                         };
                         // One undecided allocation settles it for the rest.
                         continuity_is_undecided = continuity_is_undecided

@@ -536,3 +536,130 @@ fn a_free_visits_only_the_sealed_blocks_it_may_be() {
         assert!(pair[1] <= pair[0] * 5, "{unknown:?}");
     }
 }
+
+/// A call takes the blocks at `x` and `y` and gives back a resource whose body
+/// alone says that its block is `y`. Reading that body retires the block at
+/// `x`, and its cost does not grow with the resources of the same family the
+/// caller keeps, or with the facts it holds about other pointers.
+#[test]
+fn a_returned_bodys_fact_settles_which_block_is_freed_at_a_bounded_cost() {
+    use crate::kernel::program_expression::{int32_literal, variable};
+
+    let named = |facts| {
+        program_function(
+            ProgramType::Void,
+            "unused",
+            vec![],
+            program_return(program_void_value()),
+        )
+        .with_composite_resource_definitions(vec![CompositeResourceDefinition::new(
+            "named_block",
+            vec![
+                program_parameter("p", ProgramType::Int32.ptr()),
+                program_parameter("q", ProgramType::Int32.ptr()),
+            ],
+            None,
+            false,
+            vec![
+                ResourceSpec::owned_memory(MemorySegment::new(
+                    variable("p"),
+                    int32_literal(0),
+                    int32_literal(1),
+                )),
+                ResourceSpec::token(
+                    ResourceAccessMode::Own,
+                    ResourceFact::ALLOCATION_RESOURCE_NAME.into(),
+                    vec![variable("p"), int32_literal(4)],
+                    vec![ProgramType::Int32.ptr(), ProgramType::Int32],
+                ),
+            ],
+            facts,
+        )])
+    };
+    let stating = named(vec![SpecProposition::Comparison {
+        left: SpecExpression::ProgramExpression(variable("p")),
+        operator: ComparisonOperator::Equal,
+        right: SpecExpression::ProgramExpression(variable("q")),
+    }]);
+    let silent = named(vec![]);
+    // The allocations are distinct heap blocks; the other pointers may be any.
+    let (x, y, result) = (0, 1, 1_001);
+    let block = |id: u64| {
+        if id < 1_000 {
+            Address::new(AddressBase::Heap(935_000 + id), AddressOffset::constant(0))
+        } else {
+            Address::new(
+                AddressBase::Symbolic(Variable(935_000 + id)),
+                AddressOffset::constant(0),
+            )
+        }
+    };
+    let bytes = size_terms::int32_literal(4);
+    let allocation =
+        |id| ResourceFact::own_allocation(block(id), size_terms::stored(bytes.clone()));
+    let named_block = |id, name| {
+        ResourceFact::own_composite(
+            "named_block".into(),
+            vec![
+                size_terms::int32_pointer(block(id)),
+                size_terms::int32_pointer(block(name)),
+            ],
+        )
+    };
+    let input = ResourceContext::new()
+        .unchecked_with_fact(allocation(x))
+        .unchecked_with_fact(allocation(y));
+    let output = ResourceContext::new().unchecked_with_fact(named_block(result, y));
+    let mut samples = Vec::new();
+    for size in [16, 64, 256] {
+        let mut memory = SymbolicMemory::new();
+        for id in [x, y] {
+            memory = memory
+                .with_heap_allocation_claim(
+                    block(id),
+                    size_terms::int32_allocation_size(bytes.clone()),
+                )
+                .expect("a fresh live object");
+        }
+        let mut kept = ResourceContext::new();
+        let mut assumptions = PureFactContext::new();
+        for id in (10..).take(size) {
+            kept = kept.unchecked_with_fact(named_block(id, 2_000 + id));
+            assumptions = assumptions.assume_proposition(Proposition::condition_is(
+                StoredConditionTerm::address_equal(&block(id), &block(2_000 + id)),
+                true,
+            ));
+        }
+        let state = ExecutionState::new().with_memory(memory);
+        let freed = |function: &ProgramFunction| {
+            let (delta, work) = crate::instrumentation::measure_deterministic_work(|| {
+                apply_verified_heap_allocation_delta(
+                    &state,
+                    &input,
+                    &[],
+                    &kept,
+                    false,
+                    &output,
+                    function.contract_interface(),
+                    &assumptions,
+                    &state,
+                    &state,
+                )
+            });
+            let memory = delta.expect("the call's effect on its blocks").memory;
+            let freed = memory.is_deallocated_heap_address(&block(x), &assumptions);
+            (freed, work)
+        };
+        let (is_freed, unread) = freed(&silent);
+        assert!(!is_freed, "nothing says which block came back");
+        let (is_freed, work) = freed(&stating);
+        assert!(is_freed, "the body says that the block at y came back");
+        samples.push((size, unread, work));
+    }
+    assert!(
+        samples
+            .windows(2)
+            .all(|pair| pair[1].2 - pair[1].1 <= 2 * (pair[0].2 - pair[0].1)),
+        "reading the returned body grows with what the caller keeps: {samples:?}"
+    );
+}
