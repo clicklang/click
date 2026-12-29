@@ -13,6 +13,26 @@ pub enum Cell {
     Plain(Bit),
     Spare(Bit),
     Nested(Slot<u32>),
+    Empty,
+}
+
+pub enum Job {
+    Ready(u32),
+    Pending,
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        if let Job::Pending = self {
+            panic!("pending job")
+        }
+    }
+}
+
+/// A field with its own destructor.
+pub enum Entry {
+    Queued(Job, u32),
+    Done,
 }
 
 pub struct Tagged {
@@ -54,4 +74,12 @@ pub fn tagged(bit: Bit, tag: u32) -> Option<Tagged> {
 
 pub fn keep(v: Vec<u32>) -> Option<Vec<u32>> {
     Some(v)
+}
+
+pub fn empty() -> Cell {
+    Cell::Empty
+}
+
+pub fn finish(v: Vec<Entry>) {
+    drop(v);
 }

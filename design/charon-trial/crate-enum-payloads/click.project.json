@@ -18,7 +18,9 @@
           "crate_enum_payloads::nested",
           "crate_enum_payloads::fill",
           "crate_enum_payloads::tagged",
-          "crate_enum_payloads::keep"
+          "crate_enum_payloads::keep",
+          "crate_enum_payloads::empty",
+          "crate_enum_payloads::finish"
         ],
         "files": [
           "slot.rs"

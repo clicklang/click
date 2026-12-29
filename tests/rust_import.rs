@@ -8217,6 +8217,11 @@ fn charon_crate_enum_payloads_are_written_with_their_type() {
             "Tagged(crate_enum_payloads::Bit::Zero, tag)",
         ),
         ("Vec<u32>>::Some(v)", "Vec<u32>>::None"),
+        (
+            "result == crate_enum_payloads::Cell::Empty",
+            "result != crate_enum_payloads::Cell::Empty",
+        ),
+        ("(job != crate_enum_payloads::Job::Pending)", "true"),
     ] {
         assert_eq!(source.matches(before).count(), 1, "{before}");
         let at = source.find(before).unwrap();
@@ -8231,7 +8236,13 @@ fn charon_crate_enum_payloads_are_written_with_their_type() {
         let report = verify_rust_proof_after(&invalid, &prepared, head)
             .expect_err(after)
             .report();
-        assert!(report.contains("unclosed goal"), "{after}: {report}");
+        // Dropping the vector asks for what the last clause no longer says.
+        let refusal = if after == "true" {
+            "precondition clause"
+        } else {
+            "unclosed goal"
+        };
+        assert!(report.contains(refusal), "{after}: {report}");
     }
 }
 
@@ -8245,6 +8256,7 @@ fn charon_crate_enum_payload_proofs_expand_and_replay() {
         source,
         &[
             "wrap", "clear", "checked", "twice", "plain", "nested", "fill", "tagged", "keep",
+            "empty", "finish",
         ],
     );
     // A `have` prints the payload type that its author left out.

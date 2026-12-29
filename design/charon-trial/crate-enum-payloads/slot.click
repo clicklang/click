@@ -42,3 +42,29 @@ fn crate_enum_payloads::tagged(bit: crate_enum_payloads::Bit, tag: u32) -> Optio
 fn crate_enum_payloads::keep(v: Vec<u32>) -> Option<Vec<u32>> {
     ensures result == Option<Vec<u32>>::Some(v);
 }
+
+// The other variants hold crate enums, which this comparison must type.
+fn crate_enum_payloads::empty() -> crate_enum_payloads::Cell {
+    ensures result == crate_enum_payloads::Cell::Empty;
+}
+
+impl Drop for crate_enum_payloads::Job {
+    fn drop(&mut self) {
+        requires *self != crate_enum_payloads::Job::Pending;
+        ensures *self == old(*self);
+    }
+}
+
+impl Destruct for crate_enum_payloads::Job {
+    fn drop_glue(self) {
+        requires self != crate_enum_payloads::Job::Pending;
+        ensures true;
+    }
+}
+
+fn crate_enum_payloads::finish(v: Vec<crate_enum_payloads::Entry>) {
+    requires forall (j: usize) { j < vec::len(v) implies match vec::get(v, j) {
+        crate_enum_payloads::Entry::Queued(job, n) => (job != crate_enum_payloads::Job::Pending),
+        crate_enum_payloads::Entry::Done => true,
+    } };
+}
