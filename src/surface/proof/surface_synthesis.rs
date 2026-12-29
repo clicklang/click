@@ -3194,10 +3194,14 @@ fn synthesize_zero_based_loadable_segment(
             })
         });
     let Some(semantic_base) = semantic_base else {
-        // The pointer can come from a resource field or an earlier point
-        // while the range is viewable in the enclosing proposition's memory.
+        // The pointer can come from a resource field, a call's result or an
+        // earlier point while the range is viewable in the enclosing
+        // proposition's memory.
         if let Some(
-            base @ (SyntaxTerm::ResourceField(_) | SyntaxTerm::Old(_) | SyntaxTerm::At { .. }),
+            base @ (SyntaxTerm::ResourceField(_)
+            | SyntaxTerm::RegionResult(_)
+            | SyntaxTerm::Old(_)
+            | SyntaxTerm::At { .. }),
         ) =
             synthesize_surface_pointer_expression(base, parameter_binding, state, bound_variables)
         {

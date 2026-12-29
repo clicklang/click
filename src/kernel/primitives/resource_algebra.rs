@@ -10720,7 +10720,6 @@ impl ResourceContext {
                     .restore_cached_support_expansions(expansions);
             }
             let restated = supplier
-                .filter(|_| holds_produced.contains(&entry))
                 .zip(self.fact(entry).memory_own_range())
                 .filter(|(supplier, range)| {
                     // A piece that met nothing keeps the name it came back with.
@@ -10731,9 +10730,11 @@ impl ResourceContext {
                 let mut supported = Vec::new();
                 let mut expansions = Vec::new();
                 if self.collect_removed_support(entry, &mut supported, &mut expansions) {
-                    holds_produced.remove(&entry);
+                    let was_produced = holds_produced.remove(&entry);
                     self.remove_entry(entry);
-                    holds_produced.insert(self.storage.next_entry_id);
+                    if was_produced {
+                        holds_produced.insert(self.storage.next_entry_id);
+                    }
                     self.insert_fact(ResourceFact::own_memory(restated));
                     self = self
                         .restore_supported_projection_pairs(supported)
@@ -14983,6 +14984,22 @@ fn whole_element(array: &MemoryRange, address: Address) -> MemoryRange {
         RangeIndexKind::Int32,
     )
     .with_carrier_of(array)
+}
+
+/// Whether both ranges cover the first element of one of them. Covering its
+/// own first element is what makes a range nonempty, so the two then share
+/// that element. This words a refusal; it does not decide one.
+pub(in crate::kernel) fn memory_ranges_share_a_first_element(
+    left: &MemoryRange,
+    right: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> bool {
+    [left, right].into_iter().any(|range| {
+        let first = whole_element(range, range.start_pointer());
+        [left, right]
+            .into_iter()
+            .all(|range| memory_range_covers(range, &first, assumptions))
+    })
 }
 
 /// What is left of an array without a window of one element: the elements
