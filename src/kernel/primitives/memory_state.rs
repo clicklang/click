@@ -6138,6 +6138,12 @@ impl SymbolicMemory {
         }
     }
 
+    /// Whether a clause left everything from `pointer` on unwritten, to an end
+    /// that is not a constant.
+    pub(in crate::kernel) fn is_unwritten_to_an_unknown_end(&self, pointer: &Address) -> bool {
+        self.heap.uninitialized_objects.get(pointer) == Some(&Self::UNBOUNDED_UNWRITTEN_SPAN)
+    }
+
     /// Empties the marker at `pointer`: every byte it stood for was written.
     /// No stored value changes, so every load reads what it read before. The
     /// empty marker stays, so that writes and dropped cells go on being
