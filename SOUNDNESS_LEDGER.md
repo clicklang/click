@@ -597,6 +597,7 @@ local libc++ copy, which is not included.
 | 491 | 20 | a contract with both `owns mutex_use(&c->mu, contents(c))` and `owns mutex_use(&c->mu)` ends in an internal error ("declared twice") | not looked | no, diagnostic | lane 20 notes the cause: USER |
 | 492 | 26/12 | SAME AS 442 (withdrawn) | - | - | see 442 |
 | 493 | 20 | two `mutex_use` clauses for one mutex with different contents (or the plain one first) end in "internal error: could not establish stable authority ..." | not recognised as duplicates | diagnostic; refused | 20-30 lines + tests, contract entry only (permission can be shared elsewhere); after 491 |
+| 494 | 7 | after a loop that replaces a block, with `invariant i == 1 implies r != p`, the old `p` may still be used | the exit doesn't conclude `r != p` from the implication | undefined use; no wrong value; old | lane 7 looks after 490 |
 
 ## Large findings
 
@@ -4646,3 +4647,4 @@ generated in resource bodies. Speed not measured.
 - 07:54 (real, 12-29): 491 = 69660b533c now (test prose only); text pr-duplicate-clause.
 - 07:58 (real, 12-29): **#8198 OPEN: 481** (5c6f76a5fc + 88fd73790f, auto-merge). #7710 option A = e36a9ac08f (14 local): one NEW loss not on the page: resource whose only link is `n == 1 implies q != x`: USER.
 - 07:59 (real, 12-29): #8197 MERGED (39 of ours).
+- 08:06 (real, 12-29): 490 fix works (7, +75/-16 on 36494e76de): 72 -> 0 of 360 wrong, 0 lost so far; size-unreadable shapes: 430+437 closes one, the other open. Lands after 421.
