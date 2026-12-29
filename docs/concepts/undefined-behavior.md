@@ -248,6 +248,17 @@ the read and the block. A store counts as leaving the cell alone when the functi
 holds the cell apart from the bytes written
 (`mdtests/a_freed_pointer_in_a_viewed_field_is_refused_after_a_store.md`).
 
+A cell of a resource still held folded is tied to the block by the resource's own
+`fact`s as well: under `fact q->next == t`, `q->next` is refused once the block at
+`t` is freed, by this function or one it calls
+(`mdtests/a_pointer_a_folded_fact_ties_to_a_freed_block_is_refused.md`,
+`mdtests/a_pointer_a_folded_fact_ties_to_another_block_stays_usable.md`,
+`mdtests/a_pointer_a_returned_fact_ties_to_a_freed_block_is_refused.md`). In a
+resource defined by a `match`, only the facts of a case the function's premises
+decide are read
+(`mdtests/a_pointer_a_decided_case_ties_to_a_freed_block_is_refused.md`). The
+facts are read for this check only: a proof that needs one unfolds the resource.
+
 A list or other resource defined by a `match` or an `if` has no definite block,
 since it may be empty. When a call takes one, or a loop that frees
 something declares one, the block it could own at the resource's own parameter
@@ -288,11 +299,11 @@ This does not yet cover:
 - a cell read after a store into the same array, such as `a[i]` after `a[0] = r`;
 - an owned cell read after a loop that neither declares its resources nor states
   the cell's value. `invariant b->p == p` keeps the value, and the use is refused;
-- a cell whose value only a folded resource's own `fact` states, such as
-  `fact q->next == t` when `t` is freed. Unfold the resource, and any resource
-  inside it that owns the cell, after the last call before the block is freed, and
-  the use is refused. Unfolding only for an earlier read, or stating `q->next` in
-  the contract, is not always enough;
+- a pointer read from a cell of a folded resource and used after the resource was
+  given away, when only the resource's own `fact` says what the cell holds.
+  Unfold the resource, and any resource inside it that owns the cell, again just
+  before giving it away, and the use is refused. Unfolding it only for the read
+  is not enough when a call comes in between;
 - a cell a call may write, when its contract does not state the cell's new
   value, such as `b->p` after a call that takes `*(b->p)`, its allocation and
   `owns b->p`. With `views b->p`, or `ensures b->p == old(b->p)`, the use is

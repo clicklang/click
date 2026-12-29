@@ -23036,6 +23036,18 @@ fn lowered_body_facts<'a>(
     facts: Vec<&'a SpecProposition>,
     evaluation_assumptions: &'a PureFactContext,
 ) -> impl Iterator<Item = Proposition> + 'a {
+    lowered_body_facts_with_reads(evaluation, contains, facts, evaluation_assumptions)
+        .filter_map(|(reads, fact)| reads.is_empty().then_some(fact))
+}
+
+/// [`lowered_body_facts`], each with the certified equations that name its
+/// reads after an earlier point of the path, such as before a `free`.
+fn lowered_body_facts_with_reads<'a>(
+    evaluation: &'a ExecutionState,
+    contains: &'a [ResourceSpec],
+    facts: Vec<&'a SpecProposition>,
+    evaluation_assumptions: &'a PureFactContext,
+) -> impl Iterator<Item = (Vec<Proposition>, Proposition)> + 'a {
     let mut budget = ExecutionBudget::beside_live_state();
     let prepared = std::cell::OnceCell::new();
     facts.into_iter().filter_map(move |fact| {
@@ -23056,7 +23068,15 @@ fn lowered_body_facts<'a>(
             let [path] = paths.as_slice() else {
                 return None;
             };
-            (path.facts.is_empty() && path.obligations.is_empty()).then(|| path.proposition.clone())
+            (path.obligations.is_empty()
+                && path
+                    .facts
+                    .iter()
+                    .all(|fact| fact.certified && fact.logical_read_equation))
+            .then(|| {
+                let reads = path.facts.iter().map(|fact| fact.proposition().clone());
+                (reads.collect::<Vec<_>>(), path.proposition.clone())
+            })
         };
         // Direct scalar comparisons need no owned cells. In particular,
         // checking a null guard must not evaluate every memory clause.
@@ -23074,9 +23094,11 @@ fn lowered_body_facts<'a>(
             }
             _ => false,
         };
-        if direct && let Some(proposition) = lower(evaluation, evaluation_assumptions, &mut budget)
+        if direct
+            && let Some(lowered) = lower(evaluation, evaluation_assumptions, &mut budget)
+            && lowered.0.is_empty()
         {
-            return Some(proposition);
+            return Some(lowered);
         }
         let (body_state, body_assumptions) = prepared
             .get_or_init(|| {
@@ -23237,22 +23259,7 @@ fn decided_instance_arm_facts(
     else {
         return Vec::new();
     };
-    let Some(body) = definition.matched.as_ref() else {
-        return Vec::new();
-    };
-    let Some(crate::kernel::ResourceFieldValue::Algebraic(model)) =
-        instance.fields().get(body.field_index)
-    else {
-        return Vec::new();
-    };
-    let Some(selection) = select_resource_model_arm(model, assumptions) else {
-        return Vec::new();
-    };
-    let Some(arm) = body
-        .arms
-        .iter()
-        .find(|arm| arm.variant == selection.variant())
-    else {
+    let Some(arm) = decided_instance_arm(instance, definition, assumptions) else {
         return Vec::new();
     };
     let Ok(evaluation) = instance_body_evaluation(state, instance, definition) else {
@@ -23263,6 +23270,98 @@ fn decided_instance_arm_facts(
         .allow_symbolic_contract_loads()
         .prefer_symbolic_external_loads();
     arm_binding_free_facts(&evaluation, arm, &evaluation_assumptions).collect()
+}
+
+/// The arm of a matched body that `assumptions` decide for `instance`.
+fn decided_instance_arm<'a>(
+    instance: &ResourceInstance,
+    definition: &'a CompositeResourceDefinition,
+    assumptions: &PureFactContext,
+) -> Option<&'a ResourceMatchArm> {
+    let body = definition.matched.as_ref()?;
+    let Some(crate::kernel::ResourceFieldValue::Algebraic(model)) =
+        instance.fields().get(body.field_index)
+    else {
+        return None;
+    };
+    let selection = select_resource_model_arm(model, assumptions)?;
+    body.arms
+        .iter()
+        .find(|arm| arm.variant == selection.variant())
+}
+
+/// What the folded `instance` states about its own cells, for a check that asks
+/// about one of them. A frontier publishes none of this for a body without a
+/// `match`, and it stays out of the proof's facts here too.
+///
+/// Cost is the clauses of this one body, or of its decided arm.
+pub(in crate::kernel) fn folded_instance_facts(
+    instance: &ResourceInstance,
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Vec<Proposition> {
+    let definitions = state.resource_definitions.as_deref().unwrap_or_default();
+    let Some(definition) = resource_definition(definitions, instance.name()) else {
+        return Vec::new();
+    };
+    let (contains, facts) = if definition.matched.is_some() {
+        let Some(arm) = decided_instance_arm(instance, definition, assumptions) else {
+            return Vec::new();
+        };
+        let bound = arm.bindings.iter().cloned().collect::<BTreeSet<_>>();
+        let facts = arm
+            .facts
+            .iter()
+            .filter(|fact| !cell_comparison_mentions_any_name(fact, &bound))
+            .collect::<Vec<_>>();
+        (&arm.contains, facts)
+    } else {
+        if !definition.witnesses.is_empty()
+            || definition.condition.is_some()
+                && instance_body_guard_case(state, instance, definition, assumptions) != Some(true)
+        {
+            return Vec::new();
+        }
+        (&definition.contains, definition.facts.iter().collect())
+    };
+    let Ok(evaluation) = instance_body_evaluation(state, instance, definition) else {
+        return Vec::new();
+    };
+    let assumptions = assumptions
+        .clone()
+        .allow_symbolic_contract_loads()
+        .prefer_symbolic_external_loads();
+    lowered_body_facts_with_reads(&evaluation, contains, facts, &assumptions)
+        .flat_map(|(reads, fact)| reads.into_iter().chain([fact]))
+        .collect()
+}
+
+/// [`spec_proposition_mentions_any_name`], following a read or an address to
+/// its base instead of answering `true` for it.
+fn cell_comparison_mentions_any_name(fact: &SpecProposition, names: &BTreeSet<String>) -> bool {
+    fn mentions(expression: &SpecExpression, names: &BTreeSet<String>) -> bool {
+        match expression {
+            SpecExpression::Value(_) => false,
+            SpecExpression::ProgramExpression(expression) => names
+                .iter()
+                .any(|name| program_expression_mentions_variable(expression, &name.into())),
+            SpecExpression::ResourceField { projection, .. } => {
+                projection.field_index == ResourceFieldProjection::WITNESS
+                    || !projection.children.is_empty()
+            }
+            SpecExpression::MemoryLoad { pointer, .. }
+            | SpecExpression::Subobject { pointer, .. }
+            | SpecExpression::PointerCoercion(pointer, _) => mentions(pointer, names),
+            SpecExpression::PointerOffset {
+                pointer, elements, ..
+            } => mentions(pointer, names) || mentions(elements, names),
+            _ => true,
+        }
+    }
+    let SpecProposition::Comparison { left, right, .. } = fact else {
+        return true;
+    };
+    mentions(left, names) || mentions(right, names)
 }
 
 /// Whether a resource body fact is a comparison of C expressions in which one
