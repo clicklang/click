@@ -4754,3 +4754,4 @@ generated in resource bodies. Speed not measured.
 - 14:12 (real, 12-29): 26 advises AGAINST row 13's cure in 421 (would accept 3 wrong ones that 421 refuses; needs 430): stays page row; cure on 12's final hash. 443 narrow: gate, 7,000 random, design, fact stability clean.
 - 14:18 (real, 12-29): 440 (4e483e1106 on 3815c52e9e): gate ok except the slow #8157 test; repeats on 13's new hash.
 - 14:37 (real, 12-29): **446 final = 92a9172ee2** (19 local + 17's three commits, on 5976a08b98): +2,051 correct, 0 of 5,903 wrong, 7 lost (5 = row 507); quadratic cost found by scaling test and removed; full round + attacks by 17 and 23 running.
+- 14:43 (real, 12-29): **443 narrow READY 29f697f417** (26, 2 commits on a1df1bc66d; 0 lost, all clean; text pr-folded-owner-facts); maybe STANDING APPROVAL if <150 lines; after 421. 430 loses 1 of 1,477 list programs (invariant a[0]==p).
