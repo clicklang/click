@@ -2441,9 +2441,16 @@ fn views_can_be_cut_apart(
             None => unions.push(range),
         }
     }
+    let Some(last) = unions.len().checked_sub(1) else {
+        return true;
+    };
+    // An owner nothing was taken from still covers its first view.
+    if last == 0 && residual.owned_fact_for_occurrence(origin).is_some() {
+        return true;
+    }
     let mut residual = residual.clone();
     let mut split_origins = split_origins.clone();
-    unions.into_iter().all(|union| {
+    unions.into_iter().enumerate().all(|(index, union)| {
         let selected = ResourceFact::own_memory(union);
         let Some((support, _)) = residual
             .directly_supporting_owned_entry(&selected, assumptions)
@@ -2451,6 +2458,9 @@ fn views_can_be_cut_apart(
         else {
             return false;
         };
+        if index == last {
+            return true;
+        }
         match residual.clone().without_selected_fact_with_origins(
             support,
             &selected,
