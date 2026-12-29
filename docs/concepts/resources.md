@@ -2120,6 +2120,11 @@ void unordered(int32 *a, int32 i, int32 j, int32 n) {
 }
 ```
 
+An element the call only `views` must be separate from each one it `owns`, in
+the same way. Two viewed elements may be one cell and need no such fact. When
+the call returns a resource that keeps a view of an element, the element's
+position among the owned ones must be known.
+
 The array comes back whole after the call. This applies to elements the call
 gives back. A call that keeps one element with `consumes` cuts the array
 around it, and every other element must then be in a known piece.
