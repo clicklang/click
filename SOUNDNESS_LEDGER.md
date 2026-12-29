@@ -4564,3 +4564,4 @@ generated in resource bodies. Speed not measured.
 - 03:54 (real, 12-29): 421 candidate 9bc86f110f: le 373 of 375. 460 now c9633a08d5 on 6534df660e, 467 = 079a0dc759 on top; gate on both running.
 - 03:56 (real, 12-29): 469 fixed locally 8c0dea5ac1 (one line; no source form needed), checks running. Second compiler generator running (nested loops, structs through two calls), no wrong value in trials.
 - 03:57 (real, 12-29): 430's last commit 9edec071df (lane 23, claude/soundness-23-loop-replaced-block, on d891ccda60; contains early 421): lane 3's speed test passes; goes into lane 12's merge with 9bc86f110f. 444 rule 1 gate running.
+- 04:06 (real, 12-29): OPENED 425 follow-ups (d41824d187 + master; branch open-one-of-a-count; approved 00:50).
