@@ -589,6 +589,7 @@ local libc++ copy, which is not included.
 | 483 | 3 | crash (old): a call that keeps a folded resource whose bytes are displaced from its argument: "a state at no state has no memory or point"; 15 correct programs | not looked | no, crash | fixed by lane 3 as a separate commit: USER |
 | 484 | 23 | a bare `0` for an int64 resource parameter is refused, in a contract as an internal error; `(0 : int64)` works | not looked | no, diagnostic/conversion | lane 23 reduces: USER |
 | 485 | 23 | `fill(&s->data[0], 5)` in a loop with `owns *s` refused ("pointer arithmetic left the pointed-to object"); `s->data` works | not looked | no, correct program refused | lane 23 sizes: USER |
+| 486 | 7 | 10 programs that compare an old pointer with a variable that got a new block inside a branch are accepted (on 421's build) | left-over of 423? | lane 7 checks on current master, and for wrong values | open |
 
 ## Large findings
 
@@ -4605,3 +4606,4 @@ generated in resource bodies. Speed not measured.
 - 05:57 (real, 12-29): lane 29 read 481's diff, nothing wrong; fp/le running.
 - 05:59 (real, 12-29): **470 READY = d49b789312** (lane 27 local, printing.rs +30; text pr-expansion-names.md): USER. Lane 27 -> #8185; lane 23 -> #8186, 484, 485.
 - 06:02 (real, 12-29): #8187, #8192 MERGED. 319 rebased on a46e26b70e = 4196f3c11c (local lane 21), gate running; lane 21 rechecked lane 13's last two changes: 0 of 15 false.
+- 06:04 (real, 12-29): 421 7aebce817e PASSED lane 7: fp 0/1,740 false, 1,072/1,072; le 373/375; 0/320 aimed; 6,088 older same.
