@@ -968,14 +968,16 @@ fn rejoin_borrowed_memory(
     Ok((resources, separate.or(joined)))
 }
 
-/// The caller's ranges this call consumed memory from over another base, by
-/// the object the call named it over. At most one entry per consumed input; a
+/// The caller's ranges this call took memory from over another base, by the
+/// object the call named it over, each with the place in the caller's object
+/// where that object starts. That is the same place, or a constant distance
+/// into it: a call given `d + 1` with `d == a + 1` took from `a`. At most one entry per owned input; a
 /// range held under another name goes before one held over another base.
 fn consumed_memory_suppliers(
     caller: &ResourceContext,
     transfer: &FunctionResourceTransfer,
     assumptions: &PureFactContext,
-) -> BTreeMap<Address, MemoryRange> {
+) -> BTreeMap<Address, (Address, MemoryRange)> {
     let Some(plan) = &transfer.stable_view_plan else {
         return BTreeMap::new();
     };
@@ -984,7 +986,6 @@ fn consumed_memory_suppliers(
         .transferred_ownership
         .iter()
         .zip(&plan.transferred_ownership_sources)
-        .filter(|(checked, _)| checked.role == ResourceTransferRole::Consume)
     {
         let Some(range) = checked.fact.memory_own_range() else {
             continue;
@@ -999,10 +1000,22 @@ fn consumed_memory_suppliers(
         let object = supplier.base().object_base();
         if named == object {
             if range.base() != supplier.base() {
-                suppliers.entry(named).or_insert_with(|| supplier.clone());
+                suppliers
+                    .entry(named)
+                    .or_insert_with(|| (object, supplier.clone()));
             }
         } else if assumptions.pointers_known_equal(&named, &object) {
-            suppliers.insert(named, supplier.clone());
+            suppliers.insert(named, (object, supplier.clone()));
+        } else if let Some(start) = assumptions
+            .equality_graph
+            .pointer_at_base(&named, &object)
+            .filter(|start| {
+                start
+                    .offset_from_base(&object)
+                    .is_some_and(|by| by.as_const().is_some())
+            })
+        {
+            suppliers.insert(named, (start, supplier.clone()));
         }
     }
     suppliers

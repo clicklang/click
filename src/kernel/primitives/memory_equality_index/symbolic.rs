@@ -113,6 +113,57 @@ impl RelativeIntervals {
     }
 }
 
+/// `base` without its constant displacement, and that displacement in bytes.
+/// Any that would overflow stays in the address.
+pub(super) fn undisplaced(base: &Address) -> (Address, i128) {
+    let mut root = base.clone();
+    let mut displacement = 0_i128;
+    loop {
+        let (prefix, bytes) = match root.offset.view() {
+            OffsetView::Add(left, right) => match (left.as_const(), right.as_const()) {
+                (_, Some(bytes)) => (left.clone(), bytes),
+                (Some(bytes), None) => (right.clone(), bytes),
+                (None, None) => break,
+            },
+            OffsetView::Constant(bytes) if bytes != 0 => (AddressOffset::constant(0), bytes),
+            _ => break,
+        };
+        let Some(total) = displacement.checked_add(i128::from(bytes)) else {
+            break;
+        };
+        root.set_offset(prefix);
+        displacement = total;
+    }
+    (root, displacement)
+}
+
+/// [`undisplaced`], through the one sum the address left over is registered as
+/// equal to: with `e == a + 1`, `e + 2` is three elements into `a`.
+pub(super) fn undisplaced_in(graph: &EqualityGraph, base: &Address) -> (Address, i128) {
+    let (root, displacement) = undisplaced(base);
+    let term = graph.register_address(&root);
+    graph
+        .additive_address_for_term(&root, term)
+        .and_then(|sum| {
+            let (root, bytes) = undisplaced(&sum);
+            Some((root, displacement.checked_add(bytes)?))
+        })
+        .unwrap_or((root, displacement))
+}
+
+/// The class of a displaced base's undisplaced address, and the displacement:
+/// `(a + 2)[0..2]` is also a span of `a`. Registered like the other endpoints,
+/// before any entry is filed.
+#[derive(Clone, Copy)]
+pub(super) struct UndisplacedClass(RegisteredAddress, i128);
+impl UndisplacedClass {
+    pub(super) fn register(range: &MemoryRange, graph: &EqualityGraph) -> Option<Self> {
+        RangeSupports::constant_span(range)?;
+        let (root, displacement) = undisplaced_in(graph, range.base());
+        (displacement != 0).then(|| Self(graph.register_address(&root), displacement))
+    }
+}
+
 /// The address term and distance of each symbolic edge of one owned range. Like its
 /// other endpoints they are registered before any entry is filed, so a class
 /// merge they cause is one the filed entries follow.
@@ -270,6 +321,9 @@ impl ObjectSuppliers {
 pub(super) struct RangeSupports {
     owned_relative: RelativeIntervals,
     viewed_relative: RelativeIntervals,
+    // The same spans of displaced bases, from the undisplaced address.
+    owned_undisplaced: RelativeIntervals,
+    viewed_undisplaced: RelativeIntervals,
     footprints: Suppliers,
     owned_footprints: Suppliers,
     bases: Suppliers,
@@ -327,6 +381,7 @@ impl RangeSupports {
         fact: &ResourceFact,
         graph: &EqualityGraph,
         classes: RangeClasses,
+        undisplaced: Option<UndisplacedClass>,
     ) {
         let Some(range) = fact.memory_range() else {
             return;
@@ -354,6 +409,25 @@ impl RangeSupports {
             }
         }
         if let Some((start, end)) = span {
+            let (root, bytes) = undisplaced.map_or((base, 0), |UndisplacedClass(root, bytes)| {
+                (graph.address_class(root), bytes)
+            });
+            let from_root = |edge: &AddressCoordinate| {
+                edge.offset()
+                    .checked_add(&AffineOffset::constant(bytes))
+                    .map(AddressCoordinate::new)
+            };
+            // A removal finds the class its entry was filed under, if any.
+            if (undisplaced.is_some() || !insert)
+                && let (Some(start), Some(end)) = (from_root(&start), from_root(&end))
+            {
+                let intervals = if fact.is_own() {
+                    &mut self.owned_undisplaced
+                } else {
+                    &mut self.viewed_undisplaced
+                };
+                intervals.update(entry, insert, root, start, end, graph);
+            }
             let intervals = if fact.is_own() {
                 &mut self.owned_relative
             } else {
@@ -391,9 +465,25 @@ impl RangeSupports {
         range: &MemoryRange,
         owned: bool,
         query: &super::PreparedQuery,
+        graph: &EqualityGraph,
     ) -> Option<Box<dyn Iterator<Item = ResourceEntryId>>> {
         let (start, end) = Self::constant_span(range)?;
-        self.relative_byte_entries(query.class(range.base())?, start, end, owned)
+        // A displaced base is also looked up from its undisplaced address.
+        let (root, bytes) = undisplaced_in(graph, range.base());
+        let from_root = Some(bytes).filter(|bytes| *bytes != 0).and_then(|bytes| {
+            let bytes = AffineOffset::constant(bytes);
+            let start = AddressCoordinate::new(start.offset().checked_add(&bytes)?);
+            let end = AddressCoordinate::new(end.offset().checked_add(&bytes)?);
+            let class = graph.address_class(graph.register_address(&root));
+            self.relative_byte_entries(class, start, end, owned)
+        });
+        let from_base = query
+            .class(range.base())
+            .and_then(|class| self.relative_byte_entries(class, start, end, owned));
+        match (from_base, from_root) {
+            (Some(base), Some(root)) => Some(Box::new(base.chain(root))),
+            (base, root) => base.or(root),
+        }
     }
     pub(super) fn relative_byte_entries(
         &self,
@@ -403,11 +493,17 @@ impl RangeSupports {
         owned: bool,
     ) -> Option<Box<dyn Iterator<Item = ResourceEntryId>>> {
         let mut streams = Vec::new();
-        if let Some(intervals) = self.owned_relative.classes.get(&class) {
-            streams.push(intervals.covering(&start, &end));
-        }
-        if !owned && let Some(intervals) = self.viewed_relative.classes.get(&class) {
-            streams.push(intervals.covering(&start, &end));
+        for (relative, views) in [
+            (&self.owned_relative, false),
+            (&self.owned_undisplaced, false),
+            (&self.viewed_relative, true),
+            (&self.viewed_undisplaced, true),
+        ] {
+            if !(views && owned)
+                && let Some(intervals) = relative.classes.get(&class)
+            {
+                streams.push(intervals.covering(&start, &end));
+            }
         }
         (!streams.is_empty()).then(|| {
             Box::new(streams.into_iter().flatten()) as Box<dyn Iterator<Item = ResourceEntryId>>
@@ -525,6 +621,8 @@ impl RangeSupports {
     pub(super) fn merge(&mut self, moved: u64, kept: u64) {
         self.owned_relative.merge(moved, kept);
         self.viewed_relative.merge(moved, kept);
+        self.owned_undisplaced.merge(moved, kept);
+        self.viewed_undisplaced.merge(moved, kept);
         self.nonempty_objects.merge(moved, kept);
         self.symbolic_objects.merge(moved, kept);
         self.read_starts.merge(moved, kept);

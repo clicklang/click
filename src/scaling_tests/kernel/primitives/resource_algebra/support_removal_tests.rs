@@ -247,7 +247,10 @@ fn a_returned_element_rejoins_its_array_without_scanning_other_owners() {
         let supplier = own(base.clone(), t::int32_literal(0), length.clone());
         let suppliers = BTreeMap::from([(
             named.clone(),
-            supplier.memory_own_range().expect("a range").clone(),
+            (
+                base.clone(),
+                supplier.memory_own_range().expect("a range").clone(),
+            ),
         )]);
         let element = own(
             named.offset_by_elements(t::view(&index), 4),

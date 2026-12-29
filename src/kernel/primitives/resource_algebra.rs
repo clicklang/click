@@ -10627,9 +10627,10 @@ impl ResourceContext {
     /// Its members say which bytes the call was lent and which it was not.
     /// Constant bounds say so themselves, but a symbolic edge need not.
     ///
-    /// `suppliers` gives, by the object a consumed piece was named over, the
-    /// caller's range it was taken from. A returned piece that meets nothing
-    /// under its own name is joined under that range's, and produced memory is
+    /// `suppliers` gives, by the object a piece the call took was named over,
+    /// where in the caller's object that object starts and the caller's range
+    /// the piece was taken from. A returned piece that meets nothing
+    /// under its own name is joined under that range's, and what it joins is
     /// left over that range's base: a call given `a[1..5]` as `a + 1` gives
     /// back `a[1..5]`, not `(a + 1)[0..4]`.
     ///
@@ -10640,7 +10641,7 @@ impl ResourceContext {
         mut self,
         seeds: &[ResourceFact],
         produced: &[ResourceFact],
-        suppliers: &BTreeMap<Address, MemoryRange>,
+        suppliers: &BTreeMap<Address, (Address, MemoryRange)>,
         assumptions: &PureFactContext,
     ) -> (Self, Option<Self>) {
         let unsupported_entry = |context: &Self, seed: &ResourceFact| {
@@ -10661,17 +10662,28 @@ impl ResourceContext {
             if seed.memory_own_range().is_none() {
                 continue;
             }
-            let Some(mut entry) = unsupported_entry(&self, seed) else {
-                continue;
-            };
             let supplier = seed
                 .memory_own_range()
                 .and_then(|range| suppliers.get(&range.base().object_base()));
+            // A lent piece comes back in the object it was taken from, though
+            // the call's clause names it in another.
+            let returned = || {
+                let (_, supplier) = supplier?;
+                let range = seed.memory_own_range()?.clone().with_carrier_of(supplier);
+                unsupported_entry(&self, &ResourceFact::own_memory(range))
+            };
+            let written = unsupported_entry(&self, seed);
+            // One lent under another name joins at constant edges only: in
+            // `p[3..n]` a cell is no longer placed by constants alone.
+            let renamed = written.is_none();
+            let Some(mut entry) = written.or_else(returned) else {
+                continue;
+            };
             // What the entry holds, named over the object the supplier is.
             let supplied = |fact: &ResourceFact| {
-                let (range, supplier) = (fact.memory_own_range()?, supplier?);
+                let (range, (start, supplier)) = (fact.memory_own_range()?, supplier?);
                 (range.base().object_base() != supplier.base().object_base())
-                    .then(|| range_over_supplier(range, supplier))?
+                    .then(|| range_over_supplier(range, start, supplier))?
                     .map(ResourceFact::own_memory)
             };
             let mut joined_any = false;
@@ -10683,6 +10695,9 @@ impl ResourceContext {
                     self.abutting_constant_memory(entry, fact, assumptions)
                         .map(|joined| (joined, false))
                         .or_else(|| {
+                            if renamed {
+                                return None;
+                            }
                             self.abutting_symbolic_memory(entry, fact, kept_apart, assumptions)
                                 .map(|joined| (joined, true))
                         })
@@ -10720,20 +10735,23 @@ impl ResourceContext {
                     .restore_cached_support_expansions(expansions);
             }
             let restated = supplier
-                .filter(|_| holds_produced.contains(&entry))
                 .zip(self.fact(entry).memory_own_range())
-                .filter(|(supplier, range)| {
+                .filter(|((_, supplier), range)| {
                     // A piece that met nothing keeps the name it came back with.
                     joined_any || range.base().object_base() == supplier.base().object_base()
                 })
-                .and_then(|(supplier, range)| range_as_supplied(range, supplier, assumptions));
+                .and_then(|((start, supplier), range)| {
+                    range_as_supplied(range, start, supplier, assumptions)
+                });
             if let Some(restated) = restated {
                 let mut supported = Vec::new();
                 let mut expansions = Vec::new();
                 if self.collect_removed_support(entry, &mut supported, &mut expansions) {
-                    holds_produced.remove(&entry);
+                    let was_produced = holds_produced.remove(&entry);
                     self.remove_entry(entry);
-                    holds_produced.insert(self.storage.next_entry_id);
+                    if was_produced {
+                        holds_produced.insert(self.storage.next_entry_id);
+                    }
                     self.insert_fact(ResourceFact::own_memory(restated));
                     self = self
                         .restore_supported_projection_pairs(supported)
@@ -17488,14 +17506,18 @@ pub(in crate::kernel) fn int32_range_fits_one_span(
 }
 
 /// `range` named over the object `supplier` is. The caller has shown that the
-/// two objects start at one place, and `range` was taken from `supplier`.
-fn range_over_supplier(range: &MemoryRange, supplier: &MemoryRange) -> Option<MemoryRange> {
+/// object `range` is named over starts at `start`, a constant distance into the
+/// other, and `range` was taken from `supplier`.
+fn range_over_supplier(
+    range: &MemoryRange,
+    start: &Address,
+    supplier: &MemoryRange,
+) -> Option<MemoryRange> {
     let displacement = range.base().offset_from_base(&range.base().object_base())?;
-    let object = supplier.base().object_base();
-    let offset = AddressOffset::add(object.offset.clone(), displacement);
+    let offset = AddressOffset::add(start.offset.clone(), displacement);
     Some(
         range
-            .with_base(object.with_offset(offset))
+            .with_base(start.with_offset(offset))
             .with_carrier_of(supplier),
     )
 }
@@ -17504,6 +17526,7 @@ fn range_over_supplier(range: &MemoryRange, supplier: &MemoryRange) -> Option<Me
 /// written over. `None` when it already is, or would start below that base.
 fn range_as_supplied(
     range: &MemoryRange,
+    start: &Address,
     supplier: &MemoryRange,
     assumptions: &PureFactContext,
 ) -> Option<MemoryRange> {
@@ -17515,7 +17538,7 @@ fn range_as_supplied(
         return None;
     }
     let renamed = (range.base().object_base() != supplier.base().object_base())
-        .then(|| range_over_supplier(range, supplier));
+        .then(|| range_over_supplier(range, start, supplier));
     let named = match &renamed {
         Some(renamed) => renamed.as_ref()?,
         None => range,
