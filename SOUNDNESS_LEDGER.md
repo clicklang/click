@@ -598,7 +598,8 @@ local libc++ copy, which is not included.
 | 492 | 26/12 | SAME AS 442 (withdrawn) | - | - | see 442 |
 | 493 | 20 | two `mutex_use` clauses for one mutex with different contents (or the plain one first) end in "internal error: could not establish stable authority ..." | not recognised as duplicates | diagnostic; refused | 20-30 lines + tests, contract entry only (permission can be shared elsewhere); after 491 |
 | 494 | 7 | after a loop that replaces a block, with `invariant i == 1 implies r != p`, the old `p` may still be used | the exit doesn't conclude `r != p` from the implication | undefined use; no wrong value; old | one-case form closed by 430+437, match form needs 490 too (lane 7 tests both together) |
-| 495 | 21 | a setter/`reset` that frees the held block and stores a new one: the caller's copy of the old pointer may still be used when the new value is stated only through the resource's field; an inequality between the old and new field doesn't help (one on the cell itself does, with 421) | not looked | undefined use; no wrong value; old, documented gap | lane 21 looks for the cause |
+| 495 | 21 | a setter/`reset` that frees the held block and stores a new one: the caller's copy of the old pointer may still be used when the new value is stated only through the resource's field; an inequality between the old and new field doesn't help (one on the cell itself does, with 421) | the call opens given and returned resources only for what they own and drops their facts, so old and new field values are not tied to the cell; plain resources too | undefined use; no wrong value; old, documented gap | lane 21 builds it on cb9f3ec0e8 (40-70 lines guessed) |
+| 496 | 21 | "internal error: Click did not classify this verifier failure" for (a) a body that owns through its own field, (b) an `extern` contract for a function the source defines | wrong label | diagnostic; refused | lane 20 with 493: USER |
 
 ## Large findings
 
