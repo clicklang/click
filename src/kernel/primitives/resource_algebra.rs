@@ -412,7 +412,7 @@ fn extend_related_memory_base_roots(
 /// A constant translation of exactly one unregistered int32 scalar atom.
 /// Loads, sums of atoms, and native/wide expressions stay open. In particular
 /// a registered load variable is not an independent address parameter.
-fn memory_base_variable(base: &Address) -> Option<Variable> {
+pub(in crate::kernel) fn memory_base_variable(base: &Address) -> Option<Variable> {
     let mut variable = None;
     let mut pending = vec![&base.offset];
     while let Some(offset) = pending.pop() {
@@ -435,10 +435,61 @@ fn memory_base_variable(base: &Address) -> Option<Variable> {
     variable
 }
 
-fn owned_range_base_variable(range: &MemoryRange) -> Option<Variable> {
+pub(super) fn owned_range_base_variable(range: &MemoryRange) -> Option<Variable> {
     range.signed_constant_start()?;
     range.signed_constant_end()?;
     memory_base_variable(range.base())
+}
+
+/// The scalar `at` is a constant distance from, when no fact held can relate
+/// it to another. An owned range based at a different scalar then cannot hold
+/// `at` (see [`ResourceContext::owned_memory_candidates_at`]). A question
+/// that reads no facts passes `None`.
+fn unrelated_base_variable(
+    at: &Address,
+    assumptions: Option<&PureFactContext>,
+) -> Option<Variable> {
+    let variable = memory_base_variable(at)?;
+    assumptions
+        .is_none_or(|assumptions| !assumptions.may_relate_scalar_address(variable))
+        .then_some(variable)
+}
+
+/// Where the owned ranges that can hold the access at `at` are listed.
+pub(in crate::kernel) fn owners_of_address(
+    at: &Address,
+    assumptions: Option<&PureFactContext>,
+) -> OwnerLookup {
+    match unrelated_base_variable(at, assumptions) {
+        Some(variable) => OwnerLookup::Variable(at.base.clone(), variable),
+        None => OwnerLookup::Block(at.base.clone()),
+    }
+}
+
+/// Where the owned ranges that can hold `range` are listed. Symbolic bounds
+/// may cancel against another base, so they ask the whole block.
+pub(in crate::kernel) fn owners_of_range(
+    range: &MemoryRange,
+    assumptions: Option<&PureFactContext>,
+) -> OwnerLookup {
+    if range.signed_constant_start().is_none() || range.signed_constant_end().is_none() {
+        return OwnerLookup::Block(range.base().base.clone());
+    }
+    owners_of_address(range.base(), assumptions)
+}
+
+/// Where `ResourceContext::proves_owned_memory_ranges_separate_by` looks for
+/// the owner of a range at `base`.
+pub(in crate::kernel) fn owners_at_related_roots(
+    base: &Address,
+    assumptions: &PureFactContext,
+) -> OwnerLookup {
+    let roots = related_pointer_roots(base, assumptions);
+    if roots.iter().any(|(_, atom)| atom.is_none()) {
+        OwnerLookup::Block(base.base.clone())
+    } else {
+        OwnerLookup::Roots(roots)
+    }
 }
 
 /// Exact byte coordinates relative to the base, for ordered neighbour probes
@@ -683,6 +734,19 @@ impl ResourceContextIndex {
                 result.viewed_composites_by_argument_block = insert_resource_index_entry(
                     &result.viewed_composites_by_argument_block,
                     pointer.base.clone(),
+                    entry,
+                );
+            }
+        }
+        if let ResourceFact::View(
+            Resource::Composite { arguments, .. }
+            | Resource::Instance(ResourceInstance { arguments, .. }),
+        ) = fact
+        {
+            for pointer in algebraic_pointer_arguments(arguments) {
+                result.viewed_folded_by_pointer_argument = insert_resource_index_entry(
+                    &result.viewed_folded_by_pointer_argument,
+                    pointer.clone(),
                     entry,
                 );
             }
@@ -1072,6 +1136,19 @@ impl ResourceContextIndex {
                 result.viewed_composites_by_argument_block = remove_resource_index_entry(
                     &result.viewed_composites_by_argument_block,
                     &pointer.base,
+                    entry,
+                );
+            }
+        }
+        if let ResourceFact::View(
+            Resource::Composite { arguments, .. }
+            | Resource::Instance(ResourceInstance { arguments, .. }),
+        ) = fact
+        {
+            for pointer in algebraic_pointer_arguments(arguments) {
+                result.viewed_folded_by_pointer_argument = remove_resource_index_entry(
+                    &result.viewed_folded_by_pointer_argument,
+                    pointer,
                     entry,
                 );
             }
@@ -1836,6 +1913,32 @@ impl MemorySplitOrigins {
         crate::instrumentation::record_deterministic_work(1);
         self.origins.get(&occurrence).copied().unwrap_or(occurrence)
     }
+
+    /// The live pieces `original` was split into, in occurrence order.
+    pub(crate) fn pieces_of(
+        &self,
+        original: ResourceOccurrenceId,
+    ) -> impl Iterator<Item = ResourceOccurrenceId> + '_ {
+        let mut last = (original, ResourceOccurrenceId::default());
+        std::iter::from_fn(move || {
+            crate::instrumentation::record_deterministic_work(1);
+            let (&key, ()) = self.pieces.get_greater_than(&last)?;
+            last = key;
+            (key.0 == original).then_some(key.1)
+        })
+    }
+
+    fn insert(&mut self, piece: ResourceOccurrenceId, original: ResourceOccurrenceId) {
+        self.origins.insert(piece, original);
+        self.pieces.insert((original, piece), ());
+    }
+
+    fn remove(&mut self, piece: ResourceOccurrenceId) {
+        if let Some(original) = self.origins.get(&piece).copied() {
+            self.origins.remove(&piece);
+            self.pieces.remove(&(original, piece));
+        }
+    }
 }
 
 /// Whether the resources held permit a read, and the entry that does.
@@ -2454,6 +2557,20 @@ impl ResourceContext {
             .map(|(occurrence, _, new)| {
                 crate::instrumentation::record_deterministic_work(1);
                 (*occurrence, new.is_some())
+            })
+            .collect()
+    }
+
+    /// The facts held here at an occurrence `before` does not hold. Persistent
+    /// differences visit only the changed entries.
+    pub(in crate::kernel) fn facts_added_since(&self, before: &Self) -> Vec<&ResourceFact> {
+        before
+            .storage
+            .entry_by_occurrence
+            .diff(&self.storage.entry_by_occurrence)
+            .filter_map(|(_, _, new)| {
+                crate::instrumentation::record_deterministic_work(1);
+                new.map(|entry| self.fact(*entry))
             })
             .collect()
     }
@@ -3915,6 +4032,29 @@ impl ResourceContext {
             return None;
         }
         Some(self.fact(*entries.iter().next().expect("one indexed owner")))
+    }
+
+    /// The first `limit` folded resources of each kind held or viewed here,
+    /// that name exactly this pointer as an argument.
+    pub(in crate::kernel) fn first_folded_with_pointer_argument<'a>(
+        &'a self,
+        pointer: &Address,
+        limit: usize,
+    ) -> impl Iterator<Item = &'a ResourceFact> + 'a {
+        let index = &self.storage.index;
+        [
+            &index.owned_instances_by_pointer_argument,
+            &index.owned_composites_by_pointer_argument,
+            &index.viewed_folded_by_pointer_argument,
+        ]
+        .map(|entries| entries.get(pointer))
+        .into_iter()
+        .flatten()
+        .flat_map(move |entries| entries.iter().take(limit))
+        .map(|entry| {
+            crate::instrumentation::record_deterministic_work(1);
+            self.fact(*entry)
+        })
     }
 
     /// Select a sole folded owner with a pointer argument in the block.
@@ -6656,38 +6796,10 @@ impl ResourceContext {
                 .inspect(|_| crate::instrumentation::record_deterministic_work(1))
                 .collect()
         };
-        let Some(variable) = memory_base_variable(at) else {
+        let Some(variable) = unrelated_base_variable(at, Some(assumptions)) else {
             return full_block();
         };
-        // Any scalar condition already makes this candidate set conservative.
-        // Read the maintained existence witness, without enumerating its facts.
-        if assumptions.has_condition_variable(variable) {
-            return full_block();
-        }
-        let key = AtomicConnectionKey::Variable(variable);
-        let (mut facts, _) = assumptions.atomic_facts_connected_to(&key, true);
-        // Authority, read permissions, and subobject coverage do not equate
-        // scalar addresses. Keep other propositions conservatively, including
-        // model equalities whose projections may expose a pointer equality.
-        let related = facts.any(|fact| {
-            crate::instrumentation::record_deterministic_work(1);
-            match fact {
-                AtomicConnectedFact::Condition(..) => true,
-                AtomicConnectedFact::Proposition(Proposition::Predicate { name, .. })
-                    if name.starts_with(crate::kernel::SUBOBJECT_COVERS_PREDICATE_PREFIX) =>
-                {
-                    false
-                }
-                AtomicConnectedFact::Proposition(proposition) => !matches!(
-                    proposition,
-                    Proposition::ResourceComposition(_)
-                        | Proposition::MemoryLoadable { .. }
-                        | Proposition::MemoryCanStore { .. }
-                        | Proposition::MemoryReadDefined { .. }
-                ),
-            }
-        });
-        if at.base != *block || related {
+        if at.base != *block {
             return full_block();
         }
         crate::instrumentation::record_deterministic_work(2);
@@ -9995,7 +10107,7 @@ impl ResourceContext {
             return false;
         }
         crate::instrumentation::record_deterministic_work(1);
-        origins.origins.remove(&occurrence);
+        origins.remove(occurrence);
         self.remove_entry_only_preparing_footprint(entry, false);
         true
     }
@@ -10569,6 +10681,29 @@ impl ResourceContext {
         (self, separate)
     }
 
+    /// Takes the exactly described pieces a call was lent from one owner it
+    /// set aside, before that owner is restored whole. `None` when a piece did
+    /// not come back, or carries a borrow the join would retire.
+    pub(crate) fn without_returned_memory_pieces(
+        mut self,
+        pieces: &[ResourceFact],
+    ) -> Option<Self> {
+        for piece in pieces {
+            crate::instrumentation::record_deterministic_work(1);
+            let entry = self.storage.index.exact.get(piece).and_then(|entries| {
+                entries
+                    .iter()
+                    .copied()
+                    .find(|entry| self.storage.supported_by.get(entry).is_none())
+            })?;
+            if !self.collect_removed_support(entry, &mut Vec::new(), &mut Vec::new()) {
+                return None;
+            }
+            self.remove_entry(entry);
+        }
+        Some(self)
+    }
+
     /// The piece that ends where `entry` starts, or starts where it ends, by
     /// its symbolic edge: a call on `a + i` splits `a[0..n]` into `a[0..i]`,
     /// the lent `(a + i)[0..1]` and `a[i + 1..n]`. Two selections of a fixed
@@ -10929,7 +11064,7 @@ impl ResourceContext {
                     return true;
                 }
                 if let Some(origins) = origins.as_deref_mut() {
-                    origins.origins.remove(&self.occurrence(entry));
+                    origins.remove(self.occurrence(entry));
                 }
                 self.remove_entry(entry);
                 return true;
@@ -10946,7 +11081,7 @@ impl ResourceContext {
                         .map(|origins| origins.origin_of(occurrence))
                 });
                 if let Some(origins) = origins.as_deref_mut() {
-                    origins.origins.remove(&occurrence);
+                    origins.remove(occurrence);
                 }
                 self.remove_entry(entry);
                 for residual in residual {
@@ -10962,7 +11097,7 @@ impl ResourceContext {
                             None,
                             Some(occurrence),
                         );
-                        origins.origins.insert(occurrence, original);
+                        origins.insert(occurrence, original);
                     } else {
                         self.insert_fact(residual);
                     }
@@ -16683,6 +16818,16 @@ impl ResourceFact {
             }
             Self::Own(_, _) => None,
             Self::View(resource) => Some(Self::View(resource.clone())),
+        }
+    }
+
+    /// What a view of a body shows of this child. A child held no times, or
+    /// an unknown number, shows nothing.
+    pub fn shown_in_viewed_body(&self, assumptions: &PureFactContext) -> Option<Self> {
+        match self {
+            Self::View(_) => Some(self.clone()),
+            Self::Own(resource, quantity) => stored_quantity_is_positive(quantity, assumptions)
+                .then(|| Self::View(resource.clone())),
         }
     }
 

@@ -1674,6 +1674,103 @@ pub(super) struct PreparedCallOutcomeSplit {
     pub(super) transitions: Vec<crate::surface::CertifiedStatementTransition>,
 }
 
+/// The loop or `if` region a `try` at `statement_index` starts with, through
+/// any directly nested `try`. The work is the depth of those `try` headers.
+pub(super) fn region_starting_try_body(
+    layout: &crate::surface::lowering::SourceExecutionLayout,
+    mut statement_index: usize,
+) -> Option<usize> {
+    let mut entered = false;
+    loop {
+        match layout.statement(statement_index)?.kind {
+            SourceStatementKind::Try {
+                try_statement_index,
+                ..
+            } => {
+                statement_index = try_statement_index;
+                entered = true;
+            }
+            SourceStatementKind::Loop { .. } | SourceStatementKind::If { .. } => {
+                return entered.then_some(statement_index);
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// Moves a frontier at a `try` whose body starts with a loop or an `if` to
+/// that statement.
+/// Entering a `try` runs no statement: this only records its handler, as a
+/// step onto the body's first statement does.
+pub(super) fn enter_try_starting_with_region(
+    execution: &mut ExecutionProofState,
+    proof_context: &ExecutionProofContext<'_>,
+    tactic_name: &str,
+) -> Result<(), ClickError> {
+    let layout = &proof_context.constants.source_layout;
+    let mut statement_index = execution.core.frontier.next_statement_index;
+    if execution.core.frontier.is_at_function_exit()
+        || execution.core.frontier.is_at_region_boundary()
+        || region_starting_try_body(layout, statement_index).is_none()
+    {
+        return Ok(());
+    }
+    execution
+        .core
+        .enter_leading_tries(proof_context.function)
+        .map_err(ClickError::new)?;
+    let (execution_start_state, current_state, mut statement, mut remaining) =
+        next_top_level_statement_from_frontier_position(
+            execution.view(),
+            &execution.core.state,
+            proof_context.function,
+            proof_context.arguments,
+            proof_context.claim_label.printed(),
+            proof_context.tactic_index,
+            tactic_name,
+        )?;
+    while let Some((try_body, entry, handler)) = exceptional_region(&statement) {
+        let Some(SourceStatementKind::Try {
+            try_statement_index,
+            handler_statement_index,
+            after_try_statement_index,
+            ..
+        }) = layout.statement(statement_index).map(|region| region.kind)
+        else {
+            break;
+        };
+        execution
+            .core
+            .frontier
+            .continuations
+            .push(ProofExecutionContinuation {
+                loop_control: None,
+                remaining: remaining.map(Arc::new),
+                next_statement_index: after_try_statement_index,
+                switch_exit: None,
+                exceptional: Some(ExceptionalContinuation {
+                    entry,
+                    handler,
+                    handler_first_index: handler_statement_index,
+                }),
+            });
+        statement_index = try_statement_index;
+        execution.core.frontier.position = FrontierPosition::StatementEntry {
+            remaining: Arc::new(try_body.clone()),
+        };
+        (statement, remaining) = split_next_source_operation(try_body).map_err(|message| {
+            ClickError::new(format!(
+                "`{}` tactic {}: `{tactic_name}` failed: {message}",
+                proof_context.claim_label, proof_context.tactic_index
+            ))
+        })?;
+    }
+    execution.core.frontier.next_statement_index = statement_index;
+    execution.core.frontier.execution_start_state = Some(execution_start_state);
+    execution.core.state = current_state.into();
+    Ok(())
+}
+
 /// Descend through transparent try/catch syntax when necessary, then certify
 /// the direct call at its frontier without mutating the caller's proof state.
 /// It also accepts a frontier that `step()` has already entered, provided the
@@ -2233,6 +2330,21 @@ fn execute_step_from_frontier_position_selecting_path(
     let checked_call_events = execution.core.checked_call_events();
     let _checked_call_event_scope = CheckedCallEventScope::start(&checked_call_events);
 
+    // A step at a `try` that starts with an `if` runs that whole `if`, so
+    // only a loop is entered here; `branch` enters the `if` itself.
+    if region_starting_try_body(
+        &proof_context.constants.source_layout,
+        execution.core.frontier.next_statement_index,
+    )
+    .is_some_and(|region| {
+        proof_context
+            .constants
+            .source_layout
+            .statement(region)
+            .is_some_and(|region| matches!(region.kind, SourceStatementKind::Loop { .. }))
+    }) {
+        enter_try_starting_with_region(execution, proof_context, tactic_name)?;
+    }
     let state: &mut ExecutionState = &mut execution.core.state;
 
     let mut statement_index = execution.core.frontier.next_statement_index;
