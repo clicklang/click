@@ -4786,3 +4786,4 @@ generated in resource bodies. Speed not measured.
 - 16:12 (real, 12-29): **#8200 (421) MERGED; master = 9e5555f7cd.** 13 merges it into 55a0689017; 7 prepares 490; 21 merges into 495; 12 told.
 - 16:12 (real, 12-29): 7: 490 on master = d45601e1e7 (replaces 52a4ea0932), gate running, branch claude/soundness-07-returned-match once the user types there.
 - 16:16 (real, 12-29): 12: 430+437 being merged with 9e5555f7cd (one conflict, loops.rs with 485); candidate push after gate; *_prev loops stay a gap until 508.
+- 16:17 (real, 12-29): 21 on 42a22a37ea: 13 of 221 everyday callers lost (all hide a pointer; 0 of 42 plain): A free of a separate block 8 (way round), E value read then a call taking another owner 3 (none), C loop lend 2 (invariant); mutex kind repaired. A and E must be repaired before the user.
