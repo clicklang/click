@@ -12,7 +12,7 @@ Design check
 - Fact-stable: reads no facts; the term depends only on the written type. `scripts/audit.sh fact-stability`: 0 failing, records unchanged
 - Failure: unchanged; a false claim is an unclosed goal
 
-Tests, on master f77ae569a6: the gate, Clippy, and the 119 Rust enum, option, result, variant, generic, drop and vector tests with live Charon, ignored ones included. Not run: the nightly suite, and the expansion and raise-lower audits over the whole corpus.
+Tests, on master f52c89c422: the gate, Clippy, the fact-stability audit (0 failing of 1,022,315), and the 119 Rust enum, option, result, variant, generic, drop and vector tests with live Charon, ignored ones included. The full live Charon suite was run on the same change over master f77ae569a6: 364 passed and 3 failed, and those 3 fail the same way without this change. Not run: the nightly suite, and the expansion and raise-lower audits over the whole corpus.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
