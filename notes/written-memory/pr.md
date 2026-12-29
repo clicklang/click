@@ -32,7 +32,7 @@ int32 get(int32* p) { owns box(p); ensures result == old(*p); ensures *p == old(
   design proofs and one cJSON proof. Eight more mdtests change for other reasons. One of them changes
   its C, and its old program is kept as a new test. No C under `examples/`, `design/` or
   `integrations/` changes.
-- **Tests.** 222 new mdtests, most of them pairs: one program that must be refused and one that must
+- **Tests.** 223 new mdtests, most of them pairs: one program that must be refused and one that must
   verify.
 
 ## Correct programs newly refused
@@ -72,7 +72,7 @@ that says `uninitialized(...)`.
 
 - The gate's test suite and Clippy pass, and so do the scaling tests outside the gate.
 - Nightly tests, by name: 243 Rust and example tests closest to the change. All pass but
-  `charon_vector_loan_proofs_expand_and_replay`, which fails the same way on master 175ea2e9f8.
+  `charon_vector_loan_proofs_expand_and_replay`, which fails the same way on master 5976a08b98.
 - Every `design/` proof has the same verdict as on master.
 - Not run: the rest of the nightly suite, and `click expand` on every proof.
 

@@ -1,6 +1,6 @@
 # Should `owns` in a resource body mean written bytes?
 
-Rows 46, 95 and 427. Commit a46e26b70e. The long version is `decision.md`.
+Rows 46, 95 and 427. Commit 3815c52e9e, on master 5976a08b98. The long version is `decision.md`.
 
 ## What it closes
 
@@ -81,10 +81,11 @@ verify rise from 369 to 1,144 of 1,500, and from 72 to 627 of 645.
 | Finishing a proof that folds one of many cells | +42% of a small step |
 | Unfold and fold beside a folded resource that says `uninitialized(...)` | a fixed 25,000 units, against 1,300; a small loop costs about 500,000 |
 
-Verifier source: +5,972 / -612 lines. 222 new mdtests.
+Verifier source: +6,014 / -614 lines. 223 new mdtests.
 
 ## How far to trust it
 
-The full suite, Clippy and the fact-stability audit pass. Lanes 20 and 21 attacked this commit last
-and got no false program accepted. But "no false proof found" has been wrong seventeen times on this
+The full suite, Clippy and the fact-stability audit pass. Lanes 20 and 21 attacked
+a46e26b70e last, this version before two merges with master and one small fix they needed, and got no
+false program accepted. But "no false proof found" has been wrong seventeen times on this
 branch, most recently on 28 December. Rust loops and generic values are the least tested part.

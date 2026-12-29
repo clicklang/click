@@ -99,7 +99,7 @@ No `ensures` was removed.
 Eight more mdtests change without it. Four are still refused, with a new message. Four have proof
 steps added or removed, and one of those changes its C: it used `memset` to leave padding
 unwritten, and a call now does that. The old program is kept as a new test. All 41 mdtests together
-are +61 / -57 lines, and there are 222 new ones.
+are +61 / -57 lines, and there are 223 new ones.
 
 No C under `examples/`, `design/` or `integrations/` changes. The largest kind of edit is a vector's spare room:
 
@@ -126,7 +126,7 @@ caller shows every source byte written.
 
 | | Lines |
 |---|---|
-| Verifier source, without its test files (50 files) | +5,972 / -612 |
+| Verifier source, without its test files (50 files) | +6,014 / -614 |
 | Rust test files (14 files) | +1,159 / -30 |
 | Documentation | +32 / -6 |
 
@@ -187,22 +187,22 @@ That commit also repairs a loss lane 20 found: four correct C++ programs, with o
 another that borrows an object's field and writes another local variable, were refused. The smallest
 of them and its variants verify again, and lane 20 confirmed all four.
 
-**Checked at a46e26b70e**, which includes master 175ea2e9f8. All but Clippy, the
-`design/` proofs and that test's rerun ran on the commit before it, f0a66f9982, which differs by one line
-of a test. The costs above come from f0a66f9982's build.
+**Checked at 3815c52e9e**, which includes master 5976a08b98. All checks below ran on it. The costs above
+come from an earlier version, and measuring them again changed none of them.
 
-- The full suite passes, 11,518 tests, and so do the 567 scaling tests outside it. Clippy is clean, and
+- The full suite passes, 11,529 tests, and so do the 567 scaling tests outside it. Clippy is clean, and
   the fact-stability audit finds no failure.
 - Of the 243 nightly tests I picked as closest to the change, 242 pass. The other,
   `charon_vector_loan_proofs_expand_and_replay`, fails on that master too, with the same error.
-- Lane 20 rechecked this version: no false program accepted, no correct one newly lost. Of its 82 mutex
+- Lane 20 rechecked a46e26b70e, before two merges with master and a small fix they needed: no false program accepted, no correct one newly lost. Of its 82 mutex
   programs, 17 verdicts changed. All 82 now match master, checked on one version before and
   one after the master this is based on.
 - Lane 21 rechecked it too, the coordinator reports: no false program accepted, none lost.
 - The second repair below was attacked only with changed contracts of one Rust example. Lane 20 could not
   reach it from C++.
 
-**Two repairs since 58aa2b1fea**, both to faults of this branch only.
+**Two repairs since 58aa2b1fea**, both to faults of this branch only. The merge needed one more: master's
+new test for "the same memory under another name" skipped memory held as `uninitialized(...)`.
 
 - Folding one element of an array looked through every equal pointer held. Lane 3 found it. The work is
   now flat, except when nothing shows the element written.
@@ -228,7 +228,7 @@ of a test. The costs above come from f0a66f9982's build.
 | Lane 21, generic C++ objects and loops, on 028ce2bd57 | part of 940 programs | 0 (13e667f89e: 112) |
 | Lane 21, older C and C++ sets, on 028ce2bd57 | part of about 1,140 programs | 0 through this rule. Constructor contracts still let some through; that is row 448, fixed separately |
 | Mine, on 502182d6bb | 8,155 | 0 |
-| Mine, the same sets on a46e26b70e and the versions before it | 6,690 | 0 |
+| Mine, the same sets on 3815c52e9e and the versions before it | 6,690 | 0 |
 | Mine, generic C++ objects and loops, on 58aa2b1fea | 982 | 0 (13e667f89e: at least 156) |
 | Mine, aimed at the lost mark, on 58aa2b1fea | 512 | 0 |
 
@@ -244,8 +244,7 @@ written by hand.
 **Still open**
 
 - **Order of landing:** the lock rule (rows 380 and 381), row 425 and the freed-pointer fix are on
-  master and in this version. This can go next, then lane 20's row 432. Master after 175ea2e9f8 has a
-  known fault, row 481, whose fix is in checks, so I merge again only once that is in.
+  master and in this version. This can go next, then lane 20's row 432. The fix for row 481 is in too.
 - The new rule adds one pass over the memory a loop holds, each time a loop starts. The work counter
   does not see it. Loops on master already make two such passes.
 - Not run: the rest of the nightly suite, and `click expand` on every proof.
