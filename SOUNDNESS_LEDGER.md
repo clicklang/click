@@ -4730,3 +4730,4 @@ generated in resource bodies. Speed not measured.
 - 12:47 (real, 12-29): all-in 6 speed ok (+0.71% units, +0.29% unchanged files; gate no slowdown). **RAISE-LOWER NOT CLEAN: 44 new from 669b8d8543 (12 repairs), 2 new from 46/95 (13 repairs; item 2 outstanding)**; 421 none. Fact stability 0 failing.
 - 12:48 (real, 12-29): 421 row 13 confirmed (26); ~30-line cure as trial on a1df1bc66d; decide after 21's hunt (one new candidate + round, or as is). 669b8d8543 ACCEPTS a wrong one master refuses (o->p kept, case not): 12's new rule must cover.
 - 12:50 (real, 12-29): 506 sized by 20: skip the freeing goal for hidden pointers when what's held proves it (~30+15 lines); written locally on top of #7710; 14 has two repairs for the unfold/refold form. USER after #7710.
+- 12:56 (real, 12-29): **485 READY 057774c3fa + 93886b7163** (23 local, on 6b8974c502); text pr-member-address-loops; 485 x 430 same function in loops.rs. design/ not swept: do it before the PR.
