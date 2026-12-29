@@ -281,6 +281,7 @@ pub(super) fn checked_access_mode_refinement_adapter(
         &callee,
         &transfer,
         returned,
+        Vec::new(),
         escrow_boundary,
         assumptions,
         assumptions,
