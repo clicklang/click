@@ -282,6 +282,22 @@ To keep using a pointer saved from a cell of the resource, state in the callee's
 contract that the cell is unchanged, as `ensures h.c == old(h.c)` does for a field
 that holds it
 (`mdtests/a_pointer_stays_usable_after_a_call_that_keeps_the_block_in_its_cell.md`).
+The field may be stated by a resource inside it
+(`mdtests/a_pointer_stays_usable_after_a_call_that_keeps_a_block_in_a_nested_resource.md`).
+
+If the block is owned only in some cases of a `match`, or under an `if`, the cell is
+not enough: the callee may free the block and give back a case that owns nothing
+(`mdtests/a_pointer_is_not_usable_after_a_call_that_keeps_its_cell_but_not_the_case.md`,
+`mdtests/a_pointer_is_not_usable_after_a_call_that_may_change_whether_its_block_is_owned.md`).
+State that the case is kept too, as `ensures h.mode == old(h.mode)` does, or what the
+`if` reads
+(`mdtests/a_pointer_stays_usable_after_a_call_that_keeps_a_block_whose_size_has_no_stated_bound.md`,
+`mdtests/a_pointer_stays_usable_after_a_call_that_keeps_what_decides_whether_its_block_is_owned.md`).
+No line is needed when every case left owns the block, given that its pointer is not
+null: a list whose empty case says `p == 0` is one
+(`mdtests/a_pointer_stays_usable_after_a_call_when_every_case_left_owns_the_block.md`).
+The same holds for loops and their invariants
+(`mdtests/a_pointer_is_not_usable_after_a_loop_that_keeps_its_cell_but_not_the_case.md`).
 
 A loop is held to more. When a pass may free a block it did not make itself, every
 block that the resources the loop took could own counts as freed, unless a
@@ -293,7 +309,10 @@ local that the next pass may read, and it covers blocks reached through a cell
 `mdtests/a_pointer_is_not_usable_after_a_loop_empties_the_box_of_its_list.md`,
 `mdtests/a_pointer_to_a_list_is_not_usable_after_a_loop_frees_it.md`). An invariant
 such as `c == p`, or `h.c == old(h.c)` for a pointer kept in a field, says that a
-block is still held. Blocks the loop did not take, or made itself, stay as they
+block is still held. A cell that the loop only views, as with `views a[0..1]`, needs
+none: no pass can change it
+(`mdtests/a_pointer_to_a_list_stays_usable_after_a_loop_that_only_views_its_cell.md`).
+Blocks the loop did not take, or made itself, stay as they
 were
 (`mdtests/a_pointer_stays_usable_beside_a_loop_that_replaces_another_block.md`,
 `mdtests/a_pointer_stays_usable_beside_a_loop_that_drops_the_blocks_it_makes.md`,
@@ -305,12 +324,22 @@ them may have freed counts as freed
 
 This does not yet cover:
 
+- a pointer known only as the field of a resource, such as `s` after
+  `ensures result == h.q`, when the call may free its block and the caller does not
+  know in which case of a `match`, or under what `if`, the resource was, or the
+  resource owns memory through a witness (`let t: … where`). Otherwise the use is refused
+  (`mdtests/a_pointer_a_call_returned_is_not_usable_after_another_replaces_its_block.md`);
+- a local that a pass copied from a cell for the next pass to use, when a call in
+  the next pass frees the block. Where a pass begins, nothing says which block the
+  local points to;
 - a cell read after a store into the same array, such as `a[i]` after `a[0] = r`;
 - an owned cell read after a loop that neither declares its resources nor states
   the cell's value. `invariant b->p == p` keeps the value, and the use is refused;
 - a cell whose value only a folded resource's own `fact` states, such as
-  `fact q->next == t` when `t` is freed. Unfold the resource while it is held, or
-  state `q->next` in the contract, and the use is refused;
+  `fact q->next == t` when `t` is freed. Unfold the resource, and any resource
+  inside it that owns the cell, after the last call before the block is freed, and
+  the use is refused. Unfolding only for an earlier read, or stating `q->next` in
+  the contract, is not always enough;
 - a cell a call may write, when its contract does not state the cell's new
   value, such as `b->p` after a call that takes `*(b->p)`, its allocation and
   `owns b->p`. With `views b->p`, or `ensures b->p == old(b->p)`, the use is

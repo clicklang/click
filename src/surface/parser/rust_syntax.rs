@@ -445,6 +445,7 @@ impl Parser {
         if self.peek_ident() == Some("for") {
             self.position += 1;
             destruct = impl_path == ["Destruct"];
+            let drops = impl_path == ["Drop"];
             if suffix.is_none() && impl_path.len() > 1 {
                 impl_trait = Some(trait_instance_name(&impl_path, &instance));
             }
@@ -456,6 +457,20 @@ impl Parser {
                 // Drop and Destruct bind their parameters on the receiver,
                 // not on the trait. A caller can use a different binder.
                 self.bind_rust_instance_arguments(for_arguments.clone());
+            }
+            // Rust itself writes `Drop` for every type of a generic one. An
+            // instance has no body of its own to check a contract against.
+            if !written
+                && (destruct || drops)
+                && !for_arguments
+                    .iter()
+                    .all(|argument| self.rust_abstract_type_parameters.contains(argument))
+            {
+                return Err(self.error(
+                    "a generic type's destructor is written once, \
+                     `impl<T> Drop for crate_name::Cell<T>`; an instance's destructor \
+                     has that contract at its types",
+                ));
             }
             if !for_arguments.is_empty() {
                 for_instance = Some(trait_instance_name(&impl_path, &for_arguments));

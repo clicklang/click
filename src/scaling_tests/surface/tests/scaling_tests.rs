@@ -15354,3 +15354,119 @@ fn a_call_that_borrows_holders_costs_what_it_borrows() {
         "the check grows with what the caller keeps: {kept:?}"
     );
 }
+
+/// The work of finding which blocks one call may have replaced in `holders`
+/// holders of `alike` resources each, all at the pointer in the holder's cell.
+/// Each may own the block there, in any of `full` cases, or nothing, and is
+/// wrapped in `depth` more resources. The call keeps cells and cases if `keeps`.
+fn work_of_lending_resources_with_cases(
+    [holders, alike, depth, full]: [usize; 4],
+    keeps: bool,
+) -> usize {
+    use crate::instrumentation::{VerificationEvent, collect};
+
+    let c = format!(
+        "struct box {{ int *cell; }};\nvoid touch({0});\nvoid f({0}) {{ touch({1}); }}\n",
+        pointers(holders, ", ", |i| format!("struct box *b{i}")),
+        pointers(holders, ", ", |i| format!("b{i}")),
+    );
+    let owns = pointers(holders, "\n", |i| format!("    owns x{i}: holder(b{i});"));
+    let kept = pointers(if keeps { holders } else { 0 }, "\n", |i| {
+        let cases = pointers(alike, "\n", |j| {
+            format!("    ensures x{i}.m{j} == old(x{i}.m{j});")
+        });
+        format!("    ensures x{i}.c == old(x{i}.c);\n{cases}")
+    });
+    let source = format!(
+        r#"verifying "probe.c";
+spec enum Mode {{ Empty, {modes} }}
+resource blk0(q: int32*) {{
+    field m: Mode;
+    match m {{
+        Mode::Empty => {{ }},
+{arms}
+    }}
+}}
+{wrappers}
+resource holder(b: struct box*) {{
+    field c: int32*;
+{fields}
+    owns b->cell;
+    fact b->cell == c;
+{inner}
+}}
+extern void touch({parameters}) {{
+{owns}
+{kept}
+}}
+void f({parameters}) {{
+{owns}
+}} by {{
+    step(touch, {{ {given} }});
+    step_until(function.exit);
+    close();
+}}
+"#,
+        modes = pointers(full, ", ", |a| format!("Full{a}")),
+        arms = pointers(full, "\n", |a| {
+            format!("        Mode::Full{a} => {{ owns q[0..1]; owns allocation(q, 4); }},")
+        }),
+        wrappers = pointers(depth, "\n", |d| {
+            format!(
+                "resource blk{}(q: int32*) {{ field m: Mode; owns inner: blk{d}(q); fact inner.m == m; }}",
+                d + 1
+            )
+        }),
+        fields = pointers(alike, "\n", |j| format!("    field m{j}: Mode;")),
+        inner = pointers(alike, "\n", |j| {
+            format!("    owns in{j}: blk{depth}(b->cell);\n    fact in{j}.m == m{j};")
+        }),
+        parameters = pointers(holders, ", ", |i| format!("struct box* b{i}")),
+        given = pointers(holders, ", ", |i| format!("x{i}: x{i}")),
+    );
+    let (verified, events) = collect(|| verify_c_sources(&source, &[("probe.c", &c)]));
+    verified.unwrap_or_else(|error| {
+        panic!(
+            "{holders} of {alike}, {depth} deep, {full} cases: {}",
+            error.message()
+        )
+    });
+    events
+        .iter()
+        .filter_map(|event| match event {
+            VerificationEvent::OperationFinished { name, work, .. }
+                if name == "verified call replaced blocks" =>
+            {
+                Some(*work)
+            }
+            _ => None,
+        })
+        .sum()
+}
+
+/// Finding whether a call kept the case that owns each block costs in line with
+/// the resources it borrows, also when they are all at one pointer, nested, or
+/// have many cases, and when it kept none.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: a debug verify per size"]
+fn a_call_that_borrows_resources_with_cases_costs_what_it_borrows() {
+    let sizes = |shape: fn(usize) -> [usize; 4], keeps| {
+        [4, 8, 16].map(|size| work_of_lending_resources_with_cases(shape(size), keeps))
+    };
+    let apart = sizes(|size| [size, 1, 0, 1], true);
+    let alike = sizes(|size| [1, size, 0, 1], true);
+    let deep = sizes(|size| [1, 1, size, 1], true);
+    let cases = sizes(|size| [1, 1, 0, size], true);
+    let lost = sizes(|size| [size, 1, 0, 1], false);
+    let deep_lost = sizes(|size| [1, 1, size, 1], false);
+    let cases_lost = sizes(|size| [1, 1, 0, size], false);
+    for work in [apart, alike, deep, cases, lost, deep_lost, cases_lost] {
+        println!("{work:?}");
+        let [first, second, third] = work;
+        assert!(
+            first > 0 && third - second <= 3 * (second - first) + 64,
+            "the check grows faster than what the call borrows: {work:?}"
+        );
+    }
+}

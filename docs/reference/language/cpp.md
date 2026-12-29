@@ -1562,6 +1562,8 @@ reference or through `this`, is checked against the contract of the method
 the receiver's static type names, whichever override the dynamic type
 selects. Declare a pure virtual method's contract in an imported
 `.interface.click` file, for example `int Shape::area(int scale) const { ... }`.
+A sidecar can state it only as `extern`, since the method has no body to verify
+(`mdtests/cpp_a_pure_virtual_method_has_no_body_to_verify.md`).
 Each override inherits the interface of the method it overrides, as a Rust
 trait implementation does
 ([Rust reference](../rust.md#trait-method-interfaces)): the interface's

@@ -1,6 +1,6 @@
 # A pointer stays usable after a call that keeps a block whose size has no stated bound
 
-`op` says that the cell is unchanged, so the holder still owns the array `p` points
+`op` says that the cell and the array's case are unchanged, so the holder still owns the array `p` points
 to, though the array's body does not say that `n * 8` is in range.
 
 ```c filename=t.c
@@ -41,6 +41,7 @@ resource holder(b: struct box*, n: int32) {
 extern void op(struct box* b, int32 n) {
     owns h: holder(b, n);
     ensures h.c == old(h.c);
+    ensures h.mode == old(h.mode);
 }
 
 int32 f(struct box* b, int32 n) {

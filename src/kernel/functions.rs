@@ -5683,6 +5683,7 @@ fn execute_verified_function_applications_with_suspension(
         }
         let post_contract_state =
             with_bound_contract_interface_argument_views(&post_state, interface, &argument_values);
+        let before_bodies = facts.clone();
         let returned_body_state = post_contract_state.clone();
         let post_contract_state = match checked_contract_control_read_state(
             &post_contract_state,
@@ -5804,7 +5805,7 @@ fn execute_verified_function_applications_with_suspension(
                     transfer.consumed_inputs.iter().map(|input| &input.fact),
                     output_resources.facts(),
                 );
-                let blocks = blocks_of_folds(
+                let blocks = blocks_by_case(
                     lent.iter().copied(),
                     definitions,
                     &entry_state,
@@ -5816,12 +5817,18 @@ fn execute_verified_function_applications_with_suspension(
                 let returned = output_resources.facts();
                 let known =
                     assumptions_with_path_context(&effective_assumptions, &facts, &obligations);
-                let known = with_fold_facts(known, lent, definitions, &entry_state);
+                let known = with_fold_facts(known, lent.iter().copied(), definitions, &entry_state);
                 let known = with_fold_facts(known, returned, definitions, &post_state);
                 let unshown =
-                    blocks_not_shown_held(blocks, returned, definitions, &post_state, &known);
-                post_state.note_possibly_freed(unshown);
+                    blocks_not_shown_held(blocks, returned, definitions, &post_state, None, &known);
+                post_state.note_possibly_freed(at_equal_fields(unshown, lent, &known));
             },
+        );
+        describe_after_marks(
+            &mut facts,
+            &before_bodies,
+            &returned_body_state,
+            &post_state,
         );
         // The applicable interfaces share the result and post-call point,
         // but bind their own argument names against the original entry state.
@@ -10306,8 +10313,9 @@ pub(in crate::kernel) fn argument_direct_composite_ranges(
     expand_composites_for_frame(
         &ResourceContext::new_with_equalities(&assumptions).unchecked_with_fact(fact.clone()),
         definitions,
-        // The body reads no state, so it is opened at none.
-        None,
+        // The body reads no state. Pointer arithmetic still asks the memory
+        // about its block, and an empty one knows none.
+        &ProgramPoint::starting_at(&SymbolicMemory::new()),
         &assumptions,
     )
     .map(|expanded| owned_memory_ranges_of(&expanded))
@@ -10317,12 +10325,11 @@ pub(in crate::kernel) fn argument_direct_composite_ranges(
 /// Expose ordinary bodies with their existing access, leaving counted heads opaque,
 /// including heads nested inside an ordinary wrapper. This expansion is for
 /// custody and framing, not for a checked opening of a population body.
-/// `at` is the point the bodies are opened at, or none for bodies that read
-/// no state.
+/// `at` is the point the bodies are opened at.
 fn expand_composites_for_frame(
     context: &ResourceContext,
     definitions: &[CompositeResourceDefinition],
-    at: Option<&ProgramPoint>,
+    at: &ProgramPoint,
     assumptions: &PureFactContext,
 ) -> Option<ResourceContext> {
     enum Visit {
@@ -10693,7 +10700,7 @@ fn evaluated_plain_body(
         expand_composites_for_frame(
             &body_resources,
             definitions,
-            Some(&evaluation.program_point()),
+            &evaluation.program_point(),
             assumptions,
         )?
     } else {
@@ -10774,8 +10781,8 @@ fn instance_body_with_children(
     instance_body_and_matched_children(fact, definitions, state, assumptions, facts, unread).0
 }
 
-/// [`instance_body_with_children`], and beside it the named children with cases
-/// that those bodies own, at the arguments their cells give.
+/// [`instance_body_with_children`], and beside it the resources met whose bodies
+/// have cases or witnesses, at the arguments the cells around them give.
 fn instance_body_and_matched_children(
     fact: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
@@ -10795,12 +10802,11 @@ fn instance_body_and_matched_children(
         let Some(definition) = resource_definition(definitions, instance.name()) else {
             continue;
         };
-        if definition.matched.is_some() {
+        if definition.matched.is_some() || !definition.witnesses.is_empty() {
             matched.push(fact);
             continue;
         }
-        if !definition.witnesses.is_empty()
-            || !inside.insert(definition.name())
+        if !inside.insert(definition.name())
             || definition.condition.is_some()
                 && instance_body_guard_case(state, instance, definition, assumptions) != Some(true)
         {
@@ -10818,7 +10824,9 @@ fn instance_body_and_matched_children(
             let evaluation_assumptions = assumptions
                 .clone()
                 .allow_symbolic_contract_loads()
-                .prefer_symbolic_external_loads();
+                .prefer_symbolic_external_loads()
+                .assume_entry_clause_spans()
+                .assume_held_resource_domains();
             facts.extend(lowered_body_facts(
                 &evaluation,
                 &definition.contains,
@@ -12651,9 +12659,9 @@ mod allocation_continuity_tests;
 
 mod given_up_folds;
 pub(in crate::kernel) use given_up_folds::{
-    AllocationsByAddress, allocations_given_up, blocks_held, blocks_left_unowned,
-    blocks_not_shown_held, blocks_of_folds, folds_given_back, owns_only_definite_blocks,
-    with_fold_facts,
+    AllocationsByAddress, KeptByLoop, allocations_given_up, at_equal_fields, blocks_by_case,
+    blocks_held, blocks_left_unowned, blocks_not_shown_held, blocks_of_folds, describe_after_marks,
+    folds_given_back, owns_only_definite_blocks, with_fold_facts,
 };
 mod heap_retirement;
 pub(in crate::kernel) use heap_retirement::{
@@ -14132,7 +14140,7 @@ pub(super) fn checked_one_level_frontier(
         &singleton,
         head,
         definitions,
-        Some(&caller_state.program_point()),
+        &caller_state.program_point(),
         assumptions,
     )?;
     Some((children, written))
@@ -15676,7 +15684,7 @@ fn prepare_contract_resource_transfer_unexplained(
                             &singleton,
                             owned,
                             interface.composite_resource_definitions(),
-                            Some(&caller_state.program_point()),
+                            &caller_state.program_point(),
                             assumptions,
                         )
                         .map(|(_, children, written)| (children, written))
@@ -20059,14 +20067,8 @@ pub(super) fn expand_composite_resource_fact(
     at: &ProgramPoint,
     assumptions: &PureFactContext,
 ) -> Option<ResourceContext> {
-    expand_composite_resource_fact_with_children(
-        context,
-        composite,
-        definitions,
-        Some(at),
-        assumptions,
-    )
-    .map(|(expanded, _, _)| expanded)
+    expand_composite_resource_fact_with_children(context, composite, definitions, at, assumptions)
+        .map(|(expanded, _, _)| expanded)
 }
 
 /// The kernel's own one-level expansion of a viewed composite, packaged as
@@ -20088,13 +20090,8 @@ pub fn checked_composite_projection_evidence(
         .ok()?;
     #[cfg(test)]
     head.observe_composite_context();
-    let (_, children, _) = expand_composite_resource_fact_with_children(
-        &head,
-        viewed,
-        definitions,
-        Some(at),
-        assumptions,
-    )?;
+    let (_, children, _) =
+        expand_composite_resource_fact_with_children(&head, viewed, definitions, at, assumptions)?;
     CompositeProjectionEvidence::from_checked_expansion(viewed.clone(), children)
 }
 
@@ -20102,7 +20099,7 @@ pub(super) fn expand_composite_resource_fact_with_children(
     context: &ResourceContext,
     composite: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
-    at: Option<&ProgramPoint>,
+    at: &ProgramPoint,
     assumptions: &PureFactContext,
 ) -> Option<(ResourceContext, Vec<ResourceFact>, Vec<ResourceFact>)> {
     checked_expand_composite_resource_fact_with_children(
@@ -20119,16 +20116,14 @@ pub(super) fn expand_composite_resource_fact_with_children(
 /// resource also needs the identities that its protocol ingredients denote.
 #[derive(Clone, Copy)]
 pub(super) enum CompositeRead<'a> {
-    Point(Option<&'a ProgramPoint>),
+    Point(&'a ProgramPoint),
     State(&'a ExecutionState),
 }
 
 impl CompositeRead<'_> {
     fn evaluation(self) -> ExecutionState {
         match self {
-            Self::Point(point) => {
-                point.map_or_else(ExecutionState::stateless, ExecutionState::at_point)
-            }
+            Self::Point(point) => ExecutionState::at_point(point),
             Self::State(source) => ExecutionState::at_resource_state(source),
         }
     }
@@ -20219,7 +20214,7 @@ fn construct_composite_resource_body(
         assumptions,
         selected,
         return_admission,
-        CompositeBodySource::Held(CompositeRead::Point(Some(at))),
+        CompositeBodySource::Held(CompositeRead::Point(at)),
     )
     .ok()
 }
@@ -20700,7 +20695,7 @@ pub(super) fn expand_all_composite_resource_facts_with_composites(
     checked_expand_all_composite_resource_facts_with_composites(
         context,
         definitions,
-        CompositeRead::Point(Some(at)),
+        CompositeRead::Point(at),
         assumptions,
         None,
     )
@@ -21225,7 +21220,7 @@ fn consume_returned_resource_unit(
             &singleton,
             required,
             interface.composite_resource_definitions(),
-            Some(&state.program_point()),
+            &state.program_point(),
             &assumptions.clone().owe_clause_places(),
         )?;
         if !unit && written_children.iter().any(ResourceFact::is_own) {
@@ -21352,7 +21347,7 @@ fn resource_context_satisfies_definitional_fact(
     let Some((required, assembled)) = expand_composite_resource_context(
         &required_context,
         definitions,
-        CompositeRead::Point(Some(at)),
+        CompositeRead::Point(at),
         &assumptions.clone().owe_clause_places(),
     )
     .ok() else {
@@ -23426,7 +23421,7 @@ fn resource_clause_supply_with_fact(
             &expansion_context,
             &composite,
             definitions,
-            Some(&at),
+            &at,
             assumptions,
         ) else {
             continue;
@@ -24966,7 +24961,7 @@ fn evaluate_function_declared_resource_spec(
                 },
             )
         } else {
-            value
+            value.widened_resource_argument(*parameter_type)
         };
         // A 64-bit `allocation` byte count is a `uint64` size (D4).
         let accepts_allocation_size = name == ResourceFact::ALLOCATION_RESOURCE_NAME

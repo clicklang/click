@@ -1746,7 +1746,7 @@ fn blocks_not_held_since_entry(
     state: &ExecutionState,
     assumptions: &PureFactContext,
 ) -> Vec<(Address, AllocationSize)> {
-    let blocks = super::functions::blocks_of_folds(
+    let blocks = super::functions::blocks_by_case(
         given.iter().copied(),
         definitions,
         &head.entry,
@@ -1756,10 +1756,23 @@ fn blocks_not_held_since_entry(
         return Vec::new();
     }
     // A body's own equation may say that a cell holds what it held at entry.
-    let known =
-        super::functions::with_fold_facts(assumptions.clone(), given, definitions, &head.entry);
+    let known = super::functions::with_fold_facts(
+        assumptions.clone(),
+        given.iter().copied(),
+        definitions,
+        &head.entry,
+    );
     let known = super::functions::with_fold_facts(known, held.iter().copied(), definitions, state);
-    super::functions::blocks_not_shown_held(blocks, held, definitions, state, &known)
+    let kept = super::functions::KeptByLoop::between(&head.entry, &head.top);
+    let lost = super::functions::blocks_not_shown_held(
+        blocks,
+        held,
+        definitions,
+        state,
+        kept.as_ref(),
+        &known,
+    );
+    super::functions::at_equal_fields(lost, given, &known)
 }
 
 /// Joins every way out of one loop into the single successor path the
@@ -3764,10 +3777,6 @@ fn loop_exit_residual_difference(
         witness = witness.with_resource_context(resources.unchecked_with_fact(held_fact.clone()));
         seated = seated.with_resource_context(exit_resources.unchecked_with_fact(held_fact));
     }
-    // The successor takes every exit's record of the pointers calls returned.
-    witness
-        .memory_mut()
-        .take_returned_pointers_of(seated.memory());
     for name in uninitialized {
         // This exit's own binding, initialized or not, is what the successor
         // left without a value.
@@ -3790,6 +3799,12 @@ fn loop_exit_residual_difference(
             false,
         );
     }
+    // The successor takes every exit's record of the pointers calls returned.
+    // Restoring a local above may have added to it, by storing a new block's
+    // pointer.
+    witness
+        .memory_mut()
+        .take_returned_pointers_of(seated.memory());
     if bookkeeping {
         witness.next_local_frame = seated.next_local_frame;
         witness.next_local_lifetime = seated.next_local_lifetime;
@@ -6784,7 +6799,7 @@ fn with_owner_read_authority_rederived(
                     .unchecked_with_fact(owner.clone()),
                 owner,
                 definitions,
-                Some(&head.program_point()),
+                &head.program_point(),
                 assumptions,
             )
             .map(|(_, children, _)| {
@@ -9606,8 +9621,14 @@ pub(super) fn locals_escaped_and_read(
     body: &ProgramStatement,
     assumptions: &PureFactContext,
 ) -> (BTreeSet<BindingName>, BTreeSet<BindingName>) {
-    let (mut escaped, mut read) = Default::default();
-    collect_locals_escaped_and_read(body, &mut escaped, &mut read);
+    let (mut escaped, mut loaded, mut read) = Default::default();
+    collect_locals_escaped_and_read(body, &mut escaped, &mut loaded, &mut read);
+    escaped.extend(loaded.into_iter().filter(|name| {
+        !matches!(
+            state.locals.binding(name),
+            Some(LocalBinding::Object { .. } | LocalBinding::UninitializedObject { .. })
+        )
+    }));
     read.retain(|name| {
         let value = state.locals.get(name);
         value.is_some_and(|value| value.pointer().is_some())
@@ -9877,38 +9898,75 @@ pub(super) fn visit_direct_expressions<'a>(
     }
 }
 
-/// The locals whose address `statement` may take, and those it names. One walk.
+/// The variables an address in `statement` may expose, and those it names. One
+/// walk. `direct` holds those whose own storage an `&` names. `loaded` holds
+/// those an `&` names only beneath a load: `&s->field` is computed from the value
+/// of a pointer `s` and exposes no storage of `s`, but an aggregate or array named
+/// there stands for its own address, so the caller decides by the kind of binding.
 fn collect_locals_escaped_and_read(
     statement: &ProgramStatement,
-    escaped: &mut BTreeSet<BindingName>,
+    direct: &mut BTreeSet<BindingName>,
+    loaded: &mut BTreeSet<BindingName>,
     read: &mut BTreeSet<BindingName>,
 ) {
     visit_direct_expressions(statement, IndirectCallees::Skip, &mut |expression| {
-        collect_address_taken_in_expression(expression, escaped);
+        collect_address_taken_in_expression(expression, AddressPosition::Value, direct, loaded);
     });
     visit_direct_expressions(statement, IndirectCallees::Include, &mut |expression| {
         collect_variable_names(expression, read);
     });
     for_each_statement_child(statement, |child| {
-        collect_locals_escaped_and_read(child, escaped, read);
+        collect_locals_escaped_and_read(child, direct, loaded, read);
     });
 }
 
-pub(super) fn collect_address_taken_in_expression(
+#[derive(Clone, Copy)]
+enum AddressPosition {
+    /// Outside every `&`.
+    Value,
+    /// In the operand of an `&`.
+    Operand,
+    /// In the operand of an `&`, beneath a load.
+    Loaded,
+}
+
+fn collect_address_taken_in_expression(
     expression: &ProgramExpression,
-    names: &mut BTreeSet<BindingName>,
+    position: AddressPosition,
+    direct: &mut BTreeSet<BindingName>,
+    loaded: &mut BTreeSet<BindingName>,
 ) {
-    match expression {
-        // `&target`: any local reachable in the target may have its address
-        // escape, so conservatively record every variable it mentions.
-        ProgramExpression::AddressOf(target)
-        | ProgramExpression::CheckedObjectAddress(_, target) => {
-            collect_variable_names(target, names)
-        }
-        _ => crate::kernel::program_expression::for_each_child(expression, |child| {
-            collect_address_taken_in_expression(child, names)
-        }),
+    if !matches!(position, AddressPosition::Value) {
+        crate::instrumentation::record_deterministic_work(1);
     }
+    let position = match expression {
+        ProgramExpression::Variable(name) => {
+            match position {
+                AddressPosition::Value => {}
+                AddressPosition::Operand => {
+                    direct.insert(name.clone());
+                }
+                AddressPosition::Loaded => {
+                    loaded.insert(name.clone());
+                }
+            }
+            return;
+        }
+        ProgramExpression::AddressOf(_) | ProgramExpression::CheckedObjectAddress(..) => {
+            AddressPosition::Operand
+        }
+        ProgramExpression::Load(_)
+        | ProgramExpression::TypedLoad { .. }
+        | ProgramExpression::Index(..)
+            if matches!(position, AddressPosition::Operand) =>
+        {
+            AddressPosition::Loaded
+        }
+        _ => position,
+    };
+    crate::kernel::program_expression::for_each_child(expression, |child| {
+        collect_address_taken_in_expression(child, position, direct, loaded)
+    });
 }
 
 pub(super) use crate::kernel::program_expression::collect_variables as collect_variable_names;

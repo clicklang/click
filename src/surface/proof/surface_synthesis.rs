@@ -1550,6 +1550,20 @@ fn synthesize_local_array_element_address(
         .try_into()
         .ok()?;
     let width = element_type.byte_width();
+    // `(array + a) + b` keeps both additions. `&array[a + b]` lowers to one.
+    if matches!(slot.offset.view(), OffsetView::Constant(0))
+        && matches!(address.offset.view(), OffsetView::Add(..))
+    {
+        return named_element_pointer(
+            address,
+            slot,
+            width,
+            ProgramExpression::Variable(surface_local_name(name)),
+            parameter_binding,
+            state,
+            bound_variables,
+        );
+    }
     let index = if address.base.is_static_storage_block() {
         synthesis_element_index(address, slot, width)?
     } else {
@@ -3194,10 +3208,14 @@ fn synthesize_zero_based_loadable_segment(
             })
         });
     let Some(semantic_base) = semantic_base else {
-        // The pointer can come from a resource field or an earlier point
-        // while the range is viewable in the enclosing proposition's memory.
+        // The pointer can come from a resource field, a call's result or an
+        // earlier point while the range is viewable in the enclosing
+        // proposition's memory.
         if let Some(
-            base @ (SyntaxTerm::ResourceField(_) | SyntaxTerm::Old(_) | SyntaxTerm::At { .. }),
+            base @ (SyntaxTerm::ResourceField(_)
+            | SyntaxTerm::RegionResult(_)
+            | SyntaxTerm::Old(_)
+            | SyntaxTerm::At { .. }),
         ) =
             synthesize_surface_pointer_expression(base, parameter_binding, state, bound_variables)
         {
@@ -15420,9 +15438,12 @@ fn named_element_pointer(
     };
     // Keep separately applied pointer additions separate from arithmetic
     // inside one index. Folding this sum changes the stored offset tree.
+    // From a base at offset zero, the first addition leaves no sum of its own.
     let nested_addition = matches!(
         pointer.offset.view(),
-        OffsetView::Add(inner, _) if inner != &base.offset && matches!(inner.view(), OffsetView::Add(..))
+        OffsetView::Add(inner, _) if inner != &base.offset
+            && (matches!(inner.view(), OffsetView::Add(..))
+                || matches!(base.offset.view(), OffsetView::Constant(0)))
     );
     let index = (!nested_addition)
         .then(|| synthesis_element_index(pointer, base, element_width))
