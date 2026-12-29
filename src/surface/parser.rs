@@ -321,6 +321,10 @@ pub(in crate::surface) struct FunctionLocals {
     pub(in crate::surface) execution_name: Option<String>,
     /// The declared type, when all declarations with this spelling agree.
     pub(in crate::surface) types: std::sync::Arc<BTreeMap<String, InterfaceType>>,
+    /// The file-scope declarations of the names above that a local hides
+    /// from its own declaration on. A name read as it stood at the function's
+    /// entry has this type.
+    pub(in crate::surface) hidden_objects: std::sync::Arc<BTreeMap<String, StorageDeclaration>>,
     /// The locals of reference type, which a proof names by their referent
     /// as it names a reference parameter.
     pub(in crate::surface) references: std::sync::Arc<BTreeSet<String>>,
@@ -1497,6 +1501,10 @@ struct Parser {
     /// Inside one, a resource instance name whose block has ended names
     /// the instance the point's scope binds it to.
     at_depth: usize,
+    /// Whether a name is read as it stands at the function's entry, where no
+    /// local hides a file-scope object: in a contract clause and in
+    /// `old(...)`, but not in a proof tactic or at a point of the body.
+    names_at_entry: std::cell::Cell<bool>,
     /// Instances introduced by `let { slot: name } = unfold(parent)`. The slot's
     /// resource is declared by the parent's matched arm, which may not be
     /// parsed yet, so the recorded family is the parent's and every family
@@ -2724,6 +2732,7 @@ impl Parser {
             deferred_types: false,
             has_thread_contracts: false,
             at_depth: 0,
+            names_at_entry: std::cell::Cell::new(true),
             child_slot_identities: BTreeSet::new(),
             in_resource_definition: false,
             declared_resource_fields: BTreeMap::new(),
@@ -4352,9 +4361,7 @@ impl Parser {
         let lowered = match &expression {
             ProgramExpression::Variable(crate::kernel::BindingName::Named(name))
                 if let Some(row) = self
-                    .names
-                    .object_declarations
-                    .get(name)
+                    .object_declaration(name)
                     .and_then(|array| array.array_element_type()) =>
             {
                 crate::kernel::program_expression::cast(expression.clone(), row.ptr())
@@ -8872,15 +8879,11 @@ impl Parser {
             self.position += 2;
             let selector = self.parse_program_point_selector()?;
             self.expect(Token::Comma)?;
-            let at_function_entry = matches!(
-                selector,
-                ProgramPointSelector::ProgramPoint(ProgramPointRef {
-                    region: CodeRegionRef::Function,
-                    kind: ProgramPointKind::Entry,
-                })
-            );
+            let at_function_entry = selector.is_function_entry();
             self.at_depth += 1;
-            let resource = self.parse_resource_subject_in_state(at_function_entry);
+            let resource = self.with_names_at_entry(at_function_entry, |parser| {
+                parser.parse_resource_subject_in_state(at_function_entry)
+            });
             self.at_depth -= 1;
             let resource = resource?;
             self.expect(Token::RParen)?;
@@ -10124,7 +10127,9 @@ impl Parser {
                 self.expect(Token::Comma)?;
                 selector
             };
-            let proposition = self.parse_grouped_argument(Self::parse_reveal_application)?;
+            let proposition = self.with_names_at_entry(selector.is_function_entry(), |parser| {
+                parser.parse_grouped_argument(Self::parse_reveal_application)
+            })?;
             self.expect(Token::RParen)?;
             return Ok(SyntaxProposition::At {
                 selector,
@@ -10729,7 +10734,10 @@ impl Parser {
             let proposition_at_program_point =
                 self.parse_program_point_selector().and_then(|selector| {
                     self.expect(Token::Comma)?;
-                    let proposition = self.parse_proposition()?;
+                    let proposition = self.with_names_at_entry(
+                        selector.is_function_entry(),
+                        Self::parse_proposition,
+                    )?;
                     self.expect(Token::RParen)?;
                     Ok(SyntaxProposition::At {
                         selector,
@@ -12097,7 +12105,7 @@ impl Parser {
             )));
         }
         self.proof_nesting += 1;
-        let result = self.parse_proof_tactic_inner();
+        let result = self.with_names_at_entry(false, Self::parse_proof_tactic_inner);
         self.proof_nesting -= 1;
         result
     }
@@ -14508,7 +14516,8 @@ impl Parser {
     fn parse_contract_segment(&mut self) -> Result<ContractSegment, ClickError> {
         if self.peek_ident() == Some("old") && self.peek_next() == Some(&Token::LParen) {
             self.position += 2;
-            let mut segment = self.parse_current_contract_segment()?;
+            let mut segment =
+                self.with_names_at_entry(true, Self::parse_current_contract_segment)?;
             segment.state = ContractSegmentState::Old;
             self.expect(Token::RParen)?;
             return Ok(segment);
@@ -14706,10 +14715,7 @@ impl Parser {
             SyntaxTerm::Binding(name)
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),
-            )) => {
-                self.names.object_declarations.contains_key(name)
-                    || self.qualified_object(name).is_some()
-            }
+            )) => self.object_declaration(name).is_some() || self.qualified_object(name).is_some(),
             _ => false,
         };
         let mut dereferences_pointer = !names_aggregate_object;
@@ -15294,7 +15300,7 @@ impl Parser {
             } else if let Some(name) = name.named() {
                 if !self.names.program_parameter_types.contains_key(name)
                     && let Some(StorageDeclaration::Complete(ProgramType::Struct(id))) =
-                        self.names.object_declarations.get(name)
+                        self.object_declaration(name)
                 {
                     Some((
                         id.name(),
@@ -15998,6 +16004,24 @@ impl Parser {
             .map(Some)
     }
 
+    /// The declared type of the object `binding` names.
+    fn declared_object_type(&self, binding: &crate::kernel::BindingName) -> Option<InterfaceType> {
+        if let crate::kernel::BindingName::Named(name) = binding
+            && let Some(ty) = self.named_operand_type(name)
+        {
+            return Some(ty);
+        }
+        if self.binding_is_aggregate(binding) {
+            return Some(InterfaceType::struct_type(
+                self.binding_struct_name(binding)?,
+            ));
+        }
+        self.local_bindings
+            .info(binding)?
+            .ty
+            .map(InterfaceType::from)
+    }
+
     /// Finds the struct layout reached by a contract expression, retaining
     /// the layout through an entry-state or recorded-state wrapper. The
     /// pointer value may come from another state while a later field load
@@ -16036,9 +16060,7 @@ impl Parser {
                 .declarations
                 .get(id)
                 .is_some_and(|info| info.aggregate()),
-            crate::kernel::BindingName::Named(name) => {
-                self.names.object_declarations.contains_key(name)
-            }
+            crate::kernel::BindingName::Named(name) => self.object_declaration(name).is_some(),
         }
     }
 
@@ -16421,15 +16443,56 @@ impl Parser {
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),
             )) => self
-                .names
-                .object_declarations
-                .get(name)
-                .copied()
+                .object_declaration(name)
                 .or_else(|| self.qualified_object(name).map(|object| object.declaration))?,
             SyntaxTerm::QualifiedC { name, .. } => self.qualified_object(name)?.declaration,
             _ => return None,
         };
         declaration.array_element_type().map(|_| declaration)
+    }
+
+    /// The declaration of the record or array `name` means here.
+    fn object_declaration(&self, name: &str) -> Option<StorageDeclaration> {
+        match self.hidden_object(name) {
+            Some(StorageDeclaration::Complete(ty)) if !ty.is_aggregate() => None,
+            Some(hidden) => Some(hidden),
+            None => self.names.object_declarations.get(name).copied(),
+        }
+    }
+
+    /// The file-scope object `name` means at the function's entry, where a
+    /// local of the body hides it later.
+    fn hidden_object(&self, name: &str) -> Option<StorageDeclaration> {
+        if !self.names_at_entry.get() || self.names.program_parameter_types.contains_key(name) {
+            return None;
+        }
+        self.locals_by_function
+            .get(self.reference_binding_function.as_ref()?)?
+            .hidden_objects
+            .get(name)
+            .copied()
+    }
+
+    /// Parse with [`Self::names_at_entry`] set to `at_entry`.
+    fn with_names_at_entry<R>(&mut self, at_entry: bool, parse: impl FnOnce(&mut Self) -> R) -> R {
+        let outer = self.names_at_entry.replace(at_entry);
+        let parsed = parse(self);
+        self.names_at_entry.set(outer);
+        parsed
+    }
+
+    /// Ask `query` about the operand of `wrapper`, whose names mean what
+    /// they do at the state it selects.
+    fn in_operand_scope<R>(&self, wrapper: &SyntaxTerm, query: impl FnOnce(&Self) -> R) -> R {
+        let at_entry = match wrapper {
+            SyntaxTerm::Old(_) => true,
+            SyntaxTerm::At { selector, .. } => selector.is_function_entry(),
+            _ => self.names_at_entry.get(),
+        };
+        let outer = self.names_at_entry.replace(at_entry);
+        let answer = query(self);
+        self.names_at_entry.set(outer);
+        answer
     }
 
     fn named_struct(&self, name: &str) -> Option<&str> {
@@ -16440,9 +16503,7 @@ impl Parser {
                 .unwrap_or(ty)
                 .struct_name();
         }
-        self.names
-            .object_declarations
-            .get(name)
+        self.object_declaration(name)
             .and_then(|d| d.struct_name())
             .or_else(|| self.qualified_object(name)?.struct_name())
     }
@@ -16476,9 +16537,15 @@ impl Parser {
             | SyntaxTerm::Exact(inner)
             | SyntaxTerm::At {
                 expression: inner, ..
-            } => self.contract_place_type(inner),
+            } => self.in_operand_scope(expression, |parser| parser.contract_place_type(inner)),
             SyntaxTerm::Call { name, arguments } if self.verifies_rust() => {
                 self.rust_call_value_type(name, arguments)
+            }
+            // `&name` points to the object `name` declares.
+            SyntaxTerm::ProgramExpression(ProgramExpression::AddressOf(target))
+                if let ProgramExpression::Variable(binding) = target.as_ref() =>
+            {
+                Some(self.declared_object_type(binding)?.ptr())
             }
             // `p + i` and `p - i` point where `p` does, to the same record.
             SyntaxTerm::Add(pointer, index) | SyntaxTerm::Subtract(pointer, index)
@@ -18112,6 +18179,24 @@ impl Parser {
                             offset_bytes: field.offset,
                         };
                     } else {
+                        // The read would start at the object's first byte,
+                        // whichever member this names.
+                        if matches!(surface_base, SyntaxTerm::Old(_) | SyntaxTerm::At { .. })
+                            && self
+                                .in_operand_scope(&surface_base, |parser| {
+                                    parser.resolve_field_metadata(
+                                        &base,
+                                        &field_name,
+                                        FieldUse::Load,
+                                    )
+                                })?
+                                .is_none()
+                        {
+                            return Err(self.error(format!(
+                                "cannot read field `{field_name}` of `{}`: Click does not know which struct it points to",
+                                diagnostics::describe_contract_expression(&surface_base),
+                            )));
+                        }
                         expression = SyntaxTerm::Field {
                             base: Box::new(surface_base),
                             field: field_name.clone(),
@@ -19038,7 +19123,8 @@ impl Parser {
 
         if self.peek_ident() == Some("old") && self.peek_next() == Some(&Token::LParen) {
             self.position += 2;
-            let expression = self.parse_contract_expression()?;
+            let expression =
+                self.with_names_at_entry(true, |parser| parser.parse_contract_expression())?;
             self.expect(Token::RParen)?;
             self.refuse_result_in_program_point_expression(None, &expression)?;
             return Ok(SyntaxTerm::Old(Box::new(expression)));
@@ -19061,7 +19147,9 @@ impl Parser {
             let selector = self.parse_program_point_selector()?;
             self.expect(Token::Comma)?;
             self.at_depth += 1;
-            let expression = self.parse_contract_expression();
+            let expression = self.with_names_at_entry(selector.is_function_entry(), |parser| {
+                parser.parse_contract_expression()
+            });
             self.at_depth -= 1;
             let expression = expression?;
             self.expect(Token::RParen)?;
