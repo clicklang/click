@@ -4853,3 +4853,4 @@ generated in resource bodies. Speed not measured.
 - 19:41 (real, 12-29): 12: 916025c86e NOT final: hole in own loop rule (field-less list whose block sits under an if, freed and replaced each pass: exit took it for untouched; as master) fixed + 2 mdtests; aaca432d5a merged; uninitialized(...) ok; R.resource(name) ok; front-growing list needs a one-pass loop: rare. Checks running.
 
 - 19:47 (real, 12-29): 21: 319 repair gives back 32/32 + 27 variants, 0 of 18 false; 7,471 running, uncommitted.
+- 19:46 (real, 12-29): 13 confirms 524: 6 of 18 false accepted on 9e5555f7cd, 15 on 66031a8638 (memset now hands its bytes back as written, #8207); 6/6 correct verify; likely cause: caller forgets own writes only for `uninitialized(...)` bodies, not for a plain clause over a padded struct. Fixing.
