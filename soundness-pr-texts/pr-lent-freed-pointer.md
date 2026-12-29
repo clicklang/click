@@ -29,16 +29,18 @@ Lent cells are now in that record. It is 9 net source lines, in `src/kernel/func
 
 ## Checked
 
-On master 11bbb1953e with this change:
+On 80b00eb442, over master f77ae569a6:
 
-- `scripts/check.sh`: 11,433 tests passed, then the 5 that run apart. Clippy is clean.
-- Fact-stability audit: 0 failing of 56,693, on the mdtests that mention `free` or `realloc`. Raise-lower audit on the same files: 8 failing of 12,021.
-- Every mdtest and `examples/**/*.click` file, 9,614 in all, compared with master: one verdict differs, the new failing regression.
+- `scripts/check.sh`: 11,478 tests passed, then the 5 that run apart. Clippy is clean.
+- Fact-stability audit, on the mdtests that mention `free`, `realloc` or `allocation(`: 0 of 73,958 fail.
+- Raise-lower audit on the same files: 4 of 16,061 facts fail, none in this change's new tests.
+
+The same change on master 11bbb1953e, compared with that master:
+
+- Every mdtest and `examples/**/*.click` file, 9,614 in all: one verdict differs, the new failing regression.
 - 2,400 correct random programs with a cell read after a call that frees: none is lost. 1,889 verify with and without the change, and 511 are refused both ways. Of 600 false ones, 459 that master accepts are now refused, and 141 were already refused.
 
-On master 89046a7d9c, which this branch is based on: the 3,000 random programs and the 2,222 mdtests that mention `free`, `realloc` or `views` give the same verdicts as above.
-
-Not run: the full gate and audits on 89046a7d9c, and the nightly suite.
+Not run: the nightly suite.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
