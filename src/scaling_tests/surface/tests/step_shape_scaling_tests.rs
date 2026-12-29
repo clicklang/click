@@ -3410,6 +3410,65 @@ fn a_read_past_a_run_of_calls_ignores_other_cells_at_each_call() {
     );
 }
 
+/// The step over a call that may write two bytes of `p` at `at`, with `i` in
+/// `0..last`, beside `size` bytes of `p` and of a viewed `q`.
+fn call_at_an_unknown_offset_work(size: u32, at: &str, last: u32) -> usize {
+    let c = format!(
+        "#include <string.h>\nint f(unsigned char *p, unsigned char *q, int i) {{ memset({at}, 0, 2); return q[1]; }}"
+    );
+    let click = format!(
+        "verifying \"call.c\";
+int32 f(uint8* p, uint8* q, int32 i) {{
+    owns p[0..{size}];
+    views q[0..{size}];
+    requires 0 <= i and i < {last};
+    ensures result == q[1];
+}} by {{ step(); step_until(function.exit); close(); }}"
+    );
+    let (result, tactics) = crate::instrumentation::collect_tactic_work(|| {
+        verify_c_sources(&click, &[("call.c", c.as_str())])
+    });
+    result.unwrap_or_else(|error| panic!("{size} {at}: {}", error.report()));
+    tactics
+        .iter()
+        .find(|sample| sample.tactic.tactic_name == "step")
+        .expect("the call is measured")
+        .work
+}
+
+/// Each size is four times the last, so it takes two more halvings at each
+/// end: the same added work every time. Visiting the elements would add four
+/// times as much as the size before.
+fn assert_each_quadrupling_adds_the_same(work: &[usize]) {
+    let added = work
+        .windows(2)
+        .map(|pair| pair[1].saturating_sub(pair[0]))
+        .collect::<Vec<_>>();
+    assert!(
+        added
+            .iter()
+            .all(|added_at| *added_at <= added[0] + added[0] / 4),
+        "{work:?}"
+    );
+}
+
+/// A call that writes at an unknown offset asks about a run of cells as a
+/// whole, then halves it to find the few the write may reach.
+#[test]
+fn a_call_at_an_unknown_offset_does_not_visit_the_elements_of_a_run() {
+    let work =
+        [64, 256, 1024, 4096].map(|size| call_at_an_unknown_offset_work(size, "p + (i + 4)", 3));
+    assert_each_quadrupling_adds_the_same(&work);
+}
+
+/// A write that may land anywhere in a long run drops all of it at once.
+#[test]
+fn a_call_that_may_write_all_of_a_run_does_not_visit_its_elements() {
+    let work = [64, 256, 1024, 4096, 16384]
+        .map(|size| call_at_an_unknown_offset_work(size, "p + i", size - 2));
+    assert_each_quadrupling_adds_the_same(&work);
+}
+
 /// The tactic work of an exit that returns `clauses` for each of `returned`
 /// resources, beside `unrelated` tokens and `cells` boxes it only holds.
 fn exit_work_beside(

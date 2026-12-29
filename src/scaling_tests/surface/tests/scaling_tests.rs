@@ -14389,8 +14389,8 @@ fn a_call_or_loop_beside_unrelated_arrays_grows_linearly_with_them() {
 }
 
 /// A call that writes at a symbolic place in one buffer keeps the cells of
-/// another. No fact places the two buffers, so each kept cell asks what is
-/// known to be separate and never starts an order search.
+/// another that the caller views. No fact places the two buffers, and the
+/// call never asks about a kept cell.
 #[test]
 fn a_call_at_a_symbolic_place_ignores_the_cells_of_a_viewed_buffer() {
     use crate::instrumentation::measure_deterministic_work;
@@ -14416,14 +14416,9 @@ int32 f(uint8* p, uint8* q, int32 k) {{
     // The first size only warms what the session keeps.
     let samples = [4, 8, 16, 32, 64].map(measure);
     eprintln!("call beside viewed cells: {samples:?}");
-    let grown = |from: usize| samples[from + 1] - samples[from];
-    for from in [1, 2] {
-        // Twice as many more cells cost about twice as much more work.
-        assert!(grown(from + 1) * 10 <= grown(from) * 22, "{samples:?}");
-    }
-    // Asking the separation facts about a cell costs under 5,000 units over
-    // the step's two preparations. An order search for each cost 25,000.
-    assert!(grown(3) <= 32 * 8_000, "{samples:?}");
+    // The call skips memory the caller still owns or views, so 56 more cells
+    // cost nothing. Asking the separation facts about each cost 5,000 units.
+    assert!(samples[4] <= samples[1] + 1_000, "{samples:?}");
 }
 
 /// The work of the steps of `f`, which gives `given` lists to one call while
@@ -14632,7 +14627,7 @@ fn a_freeing_loop_records_lists_for_what_it_carries() {
 /// it, whatever else is held.
 #[test]
 fn a_fold_reads_a_quotient_of_a_kept_cell_beside_unrelated_resources() {
-    let works = [4, 16, 32].map(|count| {
+    let works = [2, 16].map(|count| {
         let c = format!(
             "int probe(int *p{}) {{ int i = 0; while (i < 3) {{ i = i + 1; p[0] = 5; }} return 0; }}\n",
             pointers(count, "", |i| format!(", int *u{i}"))
@@ -14675,7 +14670,106 @@ int32 probe(int32* p{}) {{
     });
     eprintln!("the read of a quotient's cell beside unrelated resources: {works:?}");
     assert!(
-        works[0] > 0 && works[2] <= works[0] + works[0] / 8,
+        works[0] > 0 && works[1] <= works[0] + works[0] / 16,
         "{works:?}"
+    );
+}
+
+/// The work of the steps of `f`, which gives a list and `given` nodes to one
+/// call that gives the nodes back, while it holds `kept` other nodes.
+fn work_of_returning_nodes(given: usize, kept: usize, allocated: bool) -> usize {
+    use crate::instrumentation::{VerificationEvent, collect};
+
+    let each = |separator: &str, count: usize, item: &dyn Fn(usize) -> String| {
+        (0..count).map(item).collect::<Vec<_>>().join(separator)
+    };
+    let all = given + kept;
+    let c = format!(
+        "struct node {{ struct node *next; int32 v; }};\nvoid sort(struct node *p{});\nvoid f(struct node *p{}) {{ sort(p{}); }}\n",
+        each("", given, &|index| format!(", struct node *n{index}")),
+        each("", all, &|index| format!(", struct node *n{index}")),
+        each("", given, &|index| format!(", n{index}")),
+    );
+    let taken = each("\n", given, &|index| {
+        format!("    consumes allocation(n{index}, sizeof(struct node));\n    consumes *n{index};")
+    });
+    let returned = each("\n", given, &|index| format!("    produces one(n{index});"));
+    let held = each("\n", kept, &|index| {
+        format!("    owns one(n{});", given + index)
+    });
+    let source = format!(
+        r#"verifying "t.c";
+spec enum Links {{ Nil, Cons(Links) }}
+resource list_at(p: struct node*) {{
+    field model: Links;
+    match model {{
+        Links::Nil => {{ fact p == 0; }},
+        Links::Cons(rest_model) => {{
+            {}
+            owns *p;
+            owns rest: list_at(p->next);
+            fact p != 0;
+            fact rest.model == rest_model;
+        }},
+    }}
+}}
+resource one(n: struct node*) {{
+    owns allocation(n, sizeof(struct node));
+    owns *n;
+}}
+extern void sort(struct node* p{}) {{
+    consumes x: list_at(p);
+{taken}
+{returned}
+}}
+void f(struct node* p{}) {{
+    consumes x: list_at(p);
+{taken}
+{returned}
+{held}
+}} by {{
+    step(sort, {{ x: x }});
+    step_until(function.exit);
+    close();
+}}
+"#,
+        if allocated {
+            "owns allocation(p, sizeof(struct node));"
+        } else {
+            ""
+        },
+        each("", given, &|index| format!(", struct node* n{index}")),
+        each("", all, &|index| format!(", struct node* n{index}")),
+    );
+    let (verified, events) = collect(|| verify_c_sources(&source, &[("t.c", &c)]));
+    verified.unwrap_or_else(|error| panic!("{given} given, {kept} kept: {}", error.message()));
+    events
+        .iter()
+        .filter_map(|event| match event {
+            VerificationEvent::TacticFinished { tactic, work, .. }
+                if tactic.tactic_name == "step" =>
+            {
+                Some(*work)
+            }
+            _ => None,
+        })
+        .sum()
+}
+
+#[test]
+fn a_call_that_returns_nodes_beside_a_list_reads_only_what_it_is_given() {
+    // A list that owns no allocation cannot be freed, so the call records nothing.
+    let added = |given, kept| {
+        work_of_returning_nodes(given, kept, true) - work_of_returning_nodes(given, kept, false)
+    };
+    let given = [4, 16].map(|size| added(size, 0));
+    assert!(
+        given[0] > 0 && given[1] <= 5 * given[0],
+        "the record grows faster than the nodes the call returns: {given:?}"
+    );
+    let kept = [2, 16].map(|size| added(1, size));
+    assert!(
+        kept[1] <= 2 * kept[0],
+        "the record reads the nodes the call is not given: {kept:?}"
     );
 }

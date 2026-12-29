@@ -738,6 +738,19 @@ impl ResourceContextIndex {
                 );
             }
         }
+        if let ResourceFact::View(
+            Resource::Composite { arguments, .. }
+            | Resource::Instance(ResourceInstance { arguments, .. }),
+        ) = fact
+        {
+            for pointer in algebraic_pointer_arguments(arguments) {
+                result.viewed_folded_by_pointer_argument = insert_resource_index_entry(
+                    &result.viewed_folded_by_pointer_argument,
+                    pointer.clone(),
+                    entry,
+                );
+            }
+        }
         if let Some(key) = mutex_authority_key(fact.resource()) {
             result.mutex_authorities =
                 insert_resource_index_entry(&result.mutex_authorities, key, entry);
@@ -1123,6 +1136,19 @@ impl ResourceContextIndex {
                 result.viewed_composites_by_argument_block = remove_resource_index_entry(
                     &result.viewed_composites_by_argument_block,
                     &pointer.base,
+                    entry,
+                );
+            }
+        }
+        if let ResourceFact::View(
+            Resource::Composite { arguments, .. }
+            | Resource::Instance(ResourceInstance { arguments, .. }),
+        ) = fact
+        {
+            for pointer in algebraic_pointer_arguments(arguments) {
+                result.viewed_folded_by_pointer_argument = remove_resource_index_entry(
+                    &result.viewed_folded_by_pointer_argument,
+                    pointer,
                     entry,
                 );
             }
@@ -1886,6 +1912,32 @@ impl MemorySplitOrigins {
     pub(crate) fn origin_of(&self, occurrence: ResourceOccurrenceId) -> ResourceOccurrenceId {
         crate::instrumentation::record_deterministic_work(1);
         self.origins.get(&occurrence).copied().unwrap_or(occurrence)
+    }
+
+    /// The live pieces `original` was split into, in occurrence order.
+    pub(crate) fn pieces_of(
+        &self,
+        original: ResourceOccurrenceId,
+    ) -> impl Iterator<Item = ResourceOccurrenceId> + '_ {
+        let mut last = (original, ResourceOccurrenceId::default());
+        std::iter::from_fn(move || {
+            crate::instrumentation::record_deterministic_work(1);
+            let (&key, ()) = self.pieces.get_greater_than(&last)?;
+            last = key;
+            (key.0 == original).then_some(key.1)
+        })
+    }
+
+    fn insert(&mut self, piece: ResourceOccurrenceId, original: ResourceOccurrenceId) {
+        self.origins.insert(piece, original);
+        self.pieces.insert((original, piece), ());
+    }
+
+    fn remove(&mut self, piece: ResourceOccurrenceId) {
+        if let Some(original) = self.origins.get(&piece).copied() {
+            self.origins.remove(&piece);
+            self.pieces.remove(&(original, piece));
+        }
     }
 }
 
@@ -3980,6 +4032,29 @@ impl ResourceContext {
             return None;
         }
         Some(self.fact(*entries.iter().next().expect("one indexed owner")))
+    }
+
+    /// The first `limit` folded resources of each kind held or viewed here,
+    /// that name exactly this pointer as an argument.
+    pub(in crate::kernel) fn first_folded_with_pointer_argument<'a>(
+        &'a self,
+        pointer: &Address,
+        limit: usize,
+    ) -> impl Iterator<Item = &'a ResourceFact> + 'a {
+        let index = &self.storage.index;
+        [
+            &index.owned_instances_by_pointer_argument,
+            &index.owned_composites_by_pointer_argument,
+            &index.viewed_folded_by_pointer_argument,
+        ]
+        .map(|entries| entries.get(pointer))
+        .into_iter()
+        .flatten()
+        .flat_map(move |entries| entries.iter().take(limit))
+        .map(|entry| {
+            crate::instrumentation::record_deterministic_work(1);
+            self.fact(*entry)
+        })
     }
 
     /// Select a sole folded owner with a pointer argument in the block.
@@ -10028,7 +10103,7 @@ impl ResourceContext {
             return false;
         }
         crate::instrumentation::record_deterministic_work(1);
-        origins.origins.remove(&occurrence);
+        origins.remove(occurrence);
         self.remove_entry_only_preparing_footprint(entry, false);
         true
     }
@@ -10602,6 +10677,29 @@ impl ResourceContext {
         (self, separate)
     }
 
+    /// Takes the exactly described pieces a call was lent from one owner it
+    /// set aside, before that owner is restored whole. `None` when a piece did
+    /// not come back, or carries a borrow the join would retire.
+    pub(crate) fn without_returned_memory_pieces(
+        mut self,
+        pieces: &[ResourceFact],
+    ) -> Option<Self> {
+        for piece in pieces {
+            crate::instrumentation::record_deterministic_work(1);
+            let entry = self.storage.index.exact.get(piece).and_then(|entries| {
+                entries
+                    .iter()
+                    .copied()
+                    .find(|entry| self.storage.supported_by.get(entry).is_none())
+            })?;
+            if !self.collect_removed_support(entry, &mut Vec::new(), &mut Vec::new()) {
+                return None;
+            }
+            self.remove_entry(entry);
+        }
+        Some(self)
+    }
+
     /// The piece that ends where `entry` starts, or starts where it ends, by
     /// its symbolic edge: a call on `a + i` splits `a[0..n]` into `a[0..i]`,
     /// the lent `(a + i)[0..1]` and `a[i + 1..n]`. Two selections of a fixed
@@ -10947,7 +11045,7 @@ impl ResourceContext {
                     return true;
                 }
                 if let Some(origins) = origins.as_deref_mut() {
-                    origins.origins.remove(&self.occurrence(entry));
+                    origins.remove(self.occurrence(entry));
                 }
                 self.remove_entry(entry);
                 return true;
@@ -10964,7 +11062,7 @@ impl ResourceContext {
                         .map(|origins| origins.origin_of(occurrence))
                 });
                 if let Some(origins) = origins.as_deref_mut() {
-                    origins.origins.remove(&occurrence);
+                    origins.remove(occurrence);
                 }
                 self.remove_entry(entry);
                 for residual in residual {
@@ -10980,7 +11078,7 @@ impl ResourceContext {
                             None,
                             Some(occurrence),
                         );
-                        origins.origins.insert(occurrence, original);
+                        origins.insert(occurrence, original);
                     } else {
                         self.insert_fact(residual);
                     }

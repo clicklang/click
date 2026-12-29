@@ -68,6 +68,22 @@ impl MemoryAccessElementBound {
     }
 }
 
+/// Whether nothing outside the holder of `held`, a function at its entry
+/// `state`, can change the `width` bytes at `pointer`: `held` owns or views
+/// them, they are a constant of static storage, or they are in the function's
+/// own frame, as its copies of its arguments are.
+pub fn holds_unchanged(
+    state: &ExecutionState,
+    held: &ResourceContext,
+    pointer: &Address,
+    width: u32,
+    assumptions: &PureFactContext,
+) -> bool {
+    state.memory().is_permanent_constant_block(&pointer.base)
+        || SymbolicMemory::is_frame_storage(&pointer.base)
+        || held.permits_memory_read(pointer, width, assumptions)
+}
+
 pub fn memory_access_element_bound(
     memory: &SymbolicMemory,
     pointer: &Address,
@@ -2311,6 +2327,7 @@ fn abstract_execution_state_for_join_across_with_policy(
         .max()
         .unwrap_or(state.next_local_lifetime);
     let mut abstract_objects = Vec::new();
+    let mut possibly_new = Vec::new();
     let mut preserved_blocks = BTreeSet::new();
     let no_facts = PureFactContext::new();
     for sibling in sibling_states {
@@ -2443,6 +2460,14 @@ fn abstract_execution_state_for_join_across_with_policy(
                     let block = pointer.address().base.clone();
                     abstract_state.maybe_freed.insert(block, mark);
                 }
+                // Or the one an arm holds to a new block.
+                if let ProgramValue::Pointer(pointer) = &joined
+                    && sibling_states
+                        .iter()
+                        .any(|arm| arm.local_may_hold_a_new_block(name))
+                {
+                    possibly_new.push(pointer.address().clone());
+                }
                 joined.into()
             }
         };
@@ -2511,6 +2536,10 @@ fn abstract_execution_state_for_join_across_with_policy(
                 );
             abstract_state.set_memory(memory);
         }
+    }
+    if !possibly_new.is_empty() {
+        let memory = abstract_state.memory().clone();
+        abstract_state.set_memory(memory.with_returned_pointers(Vec::new(), possibly_new));
     }
     for (name, value, raw_byte, program_type) in abstract_objects {
         let cell = raw_byte.as_ref().unwrap_or(&value);
