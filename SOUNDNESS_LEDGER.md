@@ -4607,3 +4607,4 @@ generated in resource bodies. Speed not measured.
 - 05:59 (real, 12-29): **470 READY = d49b789312** (lane 27 local, printing.rs +30; text pr-expansion-names.md): USER. Lane 27 -> #8185; lane 23 -> #8186, 484, 485.
 - 06:02 (real, 12-29): #8187, #8192 MERGED. 319 rebased on a46e26b70e = 4196f3c11c (local lane 21), gate running; lane 21 rechecked lane 13's last two changes: 0 of 15 false.
 - 06:04 (real, 12-29): 421 7aebce817e PASSED lane 7: fp 0/1,740 false, 1,072/1,072; le 373/375; 0/320 aimed; 6,088 older same.
+- 06:06 (real, 12-29): 421 7aebce817e HOLD: 77 wrong programs accepted again = row 481's cause (exact lookup); lane 26 merges 4a9610473a and reruns.
