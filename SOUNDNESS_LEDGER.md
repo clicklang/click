@@ -4660,3 +4660,4 @@ generated in resource bodies. Speed not measured.
 - 08:40 (real, 12-29): 421 cb9f3ec0e8 attacked from C++/Rust (21): 433 programs, 0 newly false, 15 more refused, 11 correct newly refused (10 = `views` of something else across the freeing call; way round separate(...)), 10 newly verify; 7 false on both (495, documented gaps).
 - 08:47 (real, 12-29): 490 committed on cb9f3ec0e8 (7 local): 32/32 equal-name wrong refused, 48/48 twins verify; old sets, gate running. 7 can push only after the user's typed yes (460, 467, 462, 490).
 - 08:51 (real, 12-29): 497 = the audit failure 29 saw; exposed by the user's #8183, not ours. Symbolic offsets variant left alone. 421+430+437 readable as 669b8d8543 (claude/soundness-12-loops).
+- 08:56 (real, 12-29): 46/95 on 7b0efefdba: suite 11,529, Clippy, scaling, fact stability, sets clean (0 false, 0 lost); charon_vector_loan_proofs_expand_and_replay fails as on older master. Merged with 5976a08b98, last round + design/ running.
