@@ -183,7 +183,16 @@ impl Search<'_> {
                 // What the body itself gives a local is looked at there.
                 return match entry.locals.get(name) {
                     Some(value) => value.pointer().is_none() && !value.is_a_constant_or_parameter(),
-                    None => entry.locals.binding(name).is_some() || name.static_id().is_some(),
+                    // A pointer is looked for as one, not as parts of one.
+                    None => match entry.locals.binding(name) {
+                        Some(
+                            LocalBinding::GlobalObject { program_type, .. }
+                            | LocalBinding::Object { program_type, .. }
+                            | LocalBinding::UninitializedObject { program_type, .. },
+                        ) => !program_type.is_pointer(),
+                        Some(_) => true,
+                        None => name.static_id().is_some(),
+                    },
                 };
             }
             Variable(name) => {
