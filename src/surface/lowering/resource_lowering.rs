@@ -3167,12 +3167,16 @@ fn lower_resource_segment_with_values(
     };
     let base_value = base;
     // A clause through a member pointer may not claim past the member
-    // (`design/pointer-subobject-bounds.md`, D1). Constant bounds are
-    // refused here by name; the kernel decides the rest when it checks
-    // the step.
+    // (`design/pointer-subobject-bounds.md`, D1). Constant bounds at
+    // a constant place in the member are refused here by name. The kernel
+    // decides the rest, such as `p->a[i]`, when it checks the step, where the
+    // contract's facts about `i` are known.
     let refuse_past_bounds = |range: MemoryRange| {
         let (start, end) = range.retained_bounds();
-        if start.as_const().is_none() || end.as_const().is_none() {
+        if start.as_const().is_none()
+            || end.as_const().is_none()
+            || !base_value.is_constant_distance_into_bounds()
+        {
             return Ok(range);
         }
         match crate::kernel::memory_range_bounds_refusal(
