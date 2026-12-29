@@ -3518,6 +3518,47 @@ impl ResourceContext {
         self
     }
 
+    /// `fact`, a count of a resource that hides a pointer, as the one instance
+    /// it is when `assumptions` say the count is one, with this context
+    /// holding it as that. A written count of one already is an instance.
+    pub(in crate::kernel) fn with_known_unit(
+        &self,
+        fact: &ResourceFact,
+        identity: Option<HeldInstance>,
+        assumptions: &PureFactContext,
+    ) -> Option<(Self, ResourceFact)> {
+        crate::instrumentation::record_deterministic_work(1);
+        let mark = fact.instance_mark();
+        let units = fact.owned_quantity_stored()?;
+        if !mark.hides_pointer
+            || units.as_const().is_some()
+            || assumptions.signed_constant_known_equal_view(units.operand_view()) != Some(1)
+        {
+            return None;
+        }
+        let unit = ResourceFact::own(fact.resource().clone()).with_instance_mark(InstanceMark {
+            identity: Some(identity.unwrap_or_else(HeldInstance::fresh)),
+            ..mark
+        });
+        let rest = self
+            .clone()
+            .without_exact_representation_for_occurrence(self.first_exact_occurrence(fact)?)?;
+        Some((rest.unchecked_with_fact(unit.clone()), unit))
+    }
+
+    /// This context with [`Self::with_known_unit`] applied to each composite.
+    pub(in crate::kernel) fn with_known_units(self, assumptions: &PureFactContext) -> Self {
+        self.composite_entries()
+            .into_iter()
+            .fold(self, |context, entry| {
+                let fact = context.fact(entry).clone();
+                match context.with_known_unit(&fact, None, assumptions) {
+                    Some((context, _)) => context,
+                    None => context,
+                }
+            })
+    }
+
     /// What is left of this context's clauses and of `held` once each owned
     /// unit both have is taken off both. Memory is left alone.
     pub(in crate::kernel) fn settle_with(

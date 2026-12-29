@@ -109,7 +109,16 @@ pub(super) fn expand_composite_resource_tree(
     composites.push(composite.clone());
     let mut child_ancestors = ancestors.to_vec();
     child_ancestors.push(name.clone());
-    for child in children {
+    for (index, mut child) in children.into_iter().enumerate() {
+        // A child counted by a term is an instance of its own once the count
+        // is known to be one. Every reading of this body names it the same,
+        // apart from the children the clauses count by a literal.
+        let identity = composite
+            .owned_held_instance()
+            .map(|outer| outer.inside(definition.contains().len() + index));
+        if let Some((held, unit)) = expanded.with_known_unit(&child, identity, assumptions) {
+            (expanded, child) = (held, unit);
+        }
         if matches!(child.resource(), Resource::Composite { .. }) {
             expanded = expand_composite_resource_tree(
                 &expanded,

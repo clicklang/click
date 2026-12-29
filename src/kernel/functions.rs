@@ -12907,6 +12907,8 @@ fn apply_verified_heap_allocation_delta(
             if !resources.has_folded_composites() {
                 return Some(resources.clone());
             }
+            // A count that is one here is one instance, whose block shows.
+            let resources = &resources.clone().with_known_units(assumptions);
             // Read at the point the memory belongs to, with `state`'s ledgers.
             let projection_state = state
                 .clone()
@@ -12935,7 +12937,10 @@ fn apply_verified_heap_allocation_delta(
     }) {
         // The caller may know the pointer of the instance it hands over, from
         // opening it or folding it.
-        let handed_over = input_resources.clone().supplied_by(mutex_state.resources());
+        let handed_over = input_resources
+            .clone()
+            .supplied_by(mutex_state.resources())
+            .with_known_units(assumptions);
         let projection_state = mutex_state
             .clone()
             .with_memory_of(entry_state)
