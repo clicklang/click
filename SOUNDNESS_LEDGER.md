@@ -638,6 +638,8 @@ local libc++ copy, which is not included.
 | 532 | REGRESSION OF OURS (#8207): a local struct memset before a loop whose body assigns it from a struct with unwritten padding; the padding byte read after the loop is accepted (5976a08b98 refuses); UB, no wrong value | lane 21 | b4cfee7e1e still accepts it (13 confirmed) → MUST NOT LAND; 13 adds ~120 lines (back edge + loop head), new hash follows |
 | 533 | the documented gaps of the stale-pointer comparison (cell filled in a called function or inside a loop) give WRONG RESULTS with clang -O2/-O3 (45 of 90 programs; none with GCC) | lane 17 (programs stay local) | open; 17 sizes a fix after the 446 comparison |
 | 534 | SEVERE wrong value, on master: `sizeof(a)` is 0 for a declared array whose elements are structs (C); a memset/memcpy with it counts as nothing | lane 13: struct abi size 0 in the C front end's sizeof of an array object | ~20-line fix written; standing approval; 13 sends one commit on 58c23e2643, I open the PR |
+| 535 | a pointer saved BEFORE a loop stays usable after a pass frees its block, when that pass leaves by return or some pass may reassign it; UB | lane 26 | lane 26 after the short 508: the first free in a pass marks entry blocks the head can't show held |
+| 536 | block tied to a saved pointer only by a fact on the resource's hidden pointer; after a call consumes the resource the pointer still compares with null; UB, no loop needed | lane 26 | try lane 12's parked witness fix 8266b95f28 first |
 
 ## Large findings
 
@@ -4926,3 +4928,5 @@ generated in resource bodies. Speed not measured.
 - 22:12 (real, 12-29): **12: 430+437 5f2aed9254 AGAINST MASTER 58c23e2643: 10,813 files: 0 correct newly refused, 18 wrong newly refused** (all its own new mdtests), design 0 regressions; generated sets being recounted (21's dm/dm2 lose 168 of 486 without 26's repair).
 - 22:21 (real, 12-29): 17: **446 index part a6b9ae4998: 21,586 programs against 58c23e2643: 0 false, 0 lost, correct accepted 2,470 → 5,009.** Missing: 19's gate/round, 3's imports, 21's count. 533 prototype refuses 70 of 90; second rule + loss counts coming.
 - 22:22 (real, 12-29): 13: **534 fixed locally** (+24/-3 in one file, 3 mdtests); second cause: sizeof(*rows) of a 2-D struct array gave ONE struct (now refused); ~130 C forms against gcc right or refused; other abi_size_bytes callers ok by reading + tries. Gate + Clippy running; hash + PR text next → I open the PR (standing approval).
+
+- 22:30 (real, 12-29): 26: short 508: S1 out (3 wrong accepted), S2 (~250..300 lines est. instead of ~810): all wrong refused, 168 kept, 4 more correct loop kinds lost than N5; S3 being tried. LOSS in 5f2aed9254: pass replaces a block by a call, then break → 12 repairs before the user is asked.
