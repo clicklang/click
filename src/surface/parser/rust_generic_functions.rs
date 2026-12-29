@@ -385,6 +385,7 @@ pub(super) fn expand_generic_functions(
     positions: Vec<SourcePosition>,
     instances: &BTreeMap<String, Instances>,
     impl_instances: &BTreeMap<ImplKey, BTreeSet<Vec<String>>>,
+    enums: &crate::languages::rust::EnumInstances,
     callbacks: &mut InterfaceCallbacks,
 ) -> Result<(Vec<Token>, Vec<SourcePosition>, BTreeSet<usize>), ClickError> {
     let mut written = BTreeSet::new();
@@ -458,7 +459,7 @@ pub(super) fn expand_generic_functions(
         output.push(source[index].clone());
         index += 1;
     }
-    let (output, written) = drops.specialize(output, written, callbacks)?;
+    let (output, written) = drops.specialize(output, written, enums, callbacks)?;
     let (tokens, positions) = output.into_iter().unzip();
     Ok((tokens, positions, written))
 }
@@ -1045,6 +1046,7 @@ mod tests {
             positions,
             &map,
             &BTreeMap::new(),
+            &BTreeMap::new(),
             &mut InterfaceCallbacks::new(),
         )
         .unwrap();
@@ -1163,6 +1165,7 @@ mod tests {
             positions,
             &BTreeMap::new(),
             &instances,
+            &BTreeMap::new(),
             &mut InterfaceCallbacks::new(),
         )
         .unwrap();

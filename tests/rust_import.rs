@@ -8391,6 +8391,11 @@ fn charon_composable_drop_checks_the_active_payload_and_every_live_element() {
             "wrapped",
             "singleton",
             "recover",
+            "optional_batch",
+            "parcels",
+            "vacant",
+            "occupied",
+            "recover_slot",
         ],
     );
     verify_and_replay_rust_contract(
@@ -8435,6 +8440,25 @@ fn charon_composable_drop_checks_the_active_payload_and_every_live_element() {
             "requires a != Option<composable_drop::Cleanup<T>>::Some(composable_drop::Cleanup<T>::Pending);",
             "",
             "could not establish",
+        ),
+        (
+            "fn composable_drop::optional_batch<",
+            "Option::Some(x) => (x != composable_drop::Cleanup<U>::Pending),",
+            "Option::Some(x) => true,",
+            "precondition clause",
+        ),
+        // Neither field of Pair can stand in for the other one.
+        (
+            "fn composable_drop::parcels<",
+            "Option::Some(y) => (y != composable_drop::Cleanup<U>::Pending),",
+            "Option::Some(y) => true,",
+            "precondition clause",
+        ),
+        (
+            "fn composable_drop::parcels<",
+            "and (second != composable_drop::Cleanup<u32>::Pending)",
+            "and true",
+            "precondition clause",
         ),
         // A container cannot supply a second copy of its element's owner.
         (
@@ -8499,18 +8523,21 @@ fn charon_collection_drop_cannot_hide_recursive_cleanup() {
         impl Destruct for Flag {
             fn drop_glue(self) { ensures true; }
         }
-        fn release(v: Vec<Item>, flags: Vec<Flag>) -> Option<Item> {}
+        fn release(v: Vec<Item>, flags: Vec<Option<Flag>>) -> Option<Item> {}
     "#;
     // The enum names in these single-file instances are concrete types.
-    // Flag's resource is empty. Its cleanup still runs user code, so it
-    // must appear in the termination graph even with a trivial guard.
-    for body in ["", "let mut v = Vec::new(); v.push(Flag::Done); drop(v);"] {
+    // Flag owns nothing. Even under an Option with no value guard,
+    // its destructor must still appear in the termination graph.
+    for body in [
+        "",
+        "let mut v = Vec::new(); v.push(Some(Flag::Done)); drop(v);",
+    ] {
         let p = Project::new(&format!(
             "pub enum Item {{ Heap(Box<u32>), End }}
              impl Drop for Item {{ fn drop(&mut self) {{}} }}
              pub enum Flag {{ Done, Active }}
              impl Drop for Flag {{ fn drop(&mut self) {{ {body} }} }}
-             pub fn release(mut v: Vec<Item>, flags: Vec<Flag>) -> Option<Item> {{ drop(flags); v.pop() }}"
+             pub fn release(mut v: Vec<Item>, flags: Vec<Option<Flag>>) -> Option<Item> {{ drop(flags); v.pop() }}"
         ));
         fs::write(p.root.join("borrow.click"), PROOF).unwrap();
         let output = p.cli(&["verify"]);
@@ -8524,7 +8551,7 @@ fn charon_collection_drop_cannot_hide_recursive_cleanup() {
             assert!(
                 report.lines().any(|line| {
                     line.contains("release ->")
-                        && line.contains("Vec::drop<Flag>")
+                        && line.contains("Vec::drop<core::option::Option<Flag>>")
                         && line.contains("Vec::drop<Item>")
                         && line.contains("Box::drop<u32>")
                 }),
@@ -9397,9 +9424,15 @@ fn charon_generic_code_refuses_types_whose_drop_runs_crate_code() {
             "pub fn caller<T>(xs: Vec<Cleanup<T>>) { discard(xs); }",
             "`Vec<Cleanup<T>",
         ),
+        // A checked collection drop does not make an opaque drop<T>
+        // aware of the preconditions on a nested payload.
         (
-            "pub fn caller<T>(xs: Vec<Envelope<T>>) { let _ = xs; }",
-            "`Envelope<T>`",
+            "pub fn caller<T>(xs: Vec<Option<Cleanup<T>>>) { discard(xs); }",
+            "`Vec<Option<Cleanup<T>",
+        ),
+        (
+            "pub fn caller<T>(xs: Vec<Envelope<T>>) { discard(xs); }",
+            "`Vec<Envelope<T>",
         ),
     ] {
         let error = project(body).refresh().unwrap_err();
@@ -9408,6 +9441,16 @@ fn charon_generic_code_refuses_types_whose_drop_runs_crate_code() {
             "{body}: {error}"
         );
     }
+
+    // An enum wrapper must not hide a second collection whose elements
+    // would each need their own cleanup proof.
+    let error = project("pub fn caller<T>(v: Vec<Option<Vec<Cleanup<T>>>>) { drop(v); }")
+        .refresh()
+        .unwrap_err();
+    assert!(
+        error.contains("collection element cleanup through"),
+        "{error}"
+    );
 
     let p =
         project("pub fn caller(slot: &mut i32) { *slot = 5; let g = Guard { slot }; drop(g); }");

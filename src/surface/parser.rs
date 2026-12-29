@@ -2420,6 +2420,7 @@ impl Parser {
                 positions,
                 &function_instances,
                 &impl_instances,
+                &layouts.rust_enums,
                 &mut parser.interface_callbacks,
             )?;
             // A generic resource is written out at each type argument list

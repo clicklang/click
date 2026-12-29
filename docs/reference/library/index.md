@@ -12307,13 +12307,14 @@ caller. Popping an empty vector returns `None`. Removing an element at
 its resource, leaves the earlier elements in place and shifts every later
 element left by one.
 
-Drop consumes the vector and its remaining elements. For an element
-with a [custom destructor](../rust.md#dropping-owned-elements),
-`drop_ready<T>(x)` in the library template expands to the value
-preconditions of the checked `Destruct::drop_glue` method at `x`.
-The caller proves them for every initialized position. An empty
-vector satisfies this requirement even if the last value popped
-from it would fail the check.
+Drop consumes the vector and its remaining elements. The library
+template asks for `drop_ready<T>(x)` at every initialized position.
+At an enum with a [custom destructor](../rust.md#dropping-owned-elements)
+this expands to the value preconditions of `Destruct::drop_glue` at `x`.
+For a surrounding enum it matches the active variant and requires
+each field to be ready. In `Vec<Option<T>>`, only the `Some` slots
+need evidence about `T`. Popping a value removes its slot from the
+obligation, even if the value itself was not ready to drop.
 
 Shared borrows grant a view.
 Both index operations require an in-bounds index. A shared loan projects
