@@ -4585,3 +4585,4 @@ generated in resource bodies. Speed not measured.
 - 04:53 (real, 12-29): #7710 FULL RUN PASSED on f77bb14aec (gate 11,490, Clippy, scaling 2,578, audit 0 of 1,024,405); design/ sweep running; must merge 481's fix first.
 - 05:01 (real, 12-29): **RUST ENUM READY = a130b5865e** (lane 27, local, on f52c89c422; gate 11,481, Clippy, 119 Rust, audit): waits ONLY for the user's push message in session 27. 470 repair testing. 481: lane 29 confirms, six variants.
 - 05:12 (real, 12-29): lane 26: the 'if n != 0' n * 8 hole is CLOSED by 437 (9edec071df), correct twins verify. 421 7aebce817e: lane 7 le 373/375, 0 of 384 new wrong; gate running.
+- 05:13 (real, 12-29): **481 FIX = e1fcf93459** (claude/soundness-14-returned-alias, +12/-10, 4 mdtests; also lists and boxes); gate etc. running; sets fp/le by lane 29; then standing approval. Address-only inequality (address(result) != address(p)) = documented gap, left. #7710 vs 478 older programs: only 481 differs.
