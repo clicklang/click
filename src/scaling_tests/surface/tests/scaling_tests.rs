@@ -6851,6 +6851,53 @@ fn applying_an_element_law_does_not_scan_unrelated_facts() {
     }
 }
 
+/// `close()` proves two elements separate from their two indices. Unrelated
+/// disequalities do not make it search longer, whether it proves the goal or
+/// misses.
+#[test]
+fn closing_an_element_separation_does_not_search_unrelated_facts() {
+    use crate::instrumentation::{VerificationEvent, collect};
+    for related in ["requires i != j;", "requires i <= j;"] {
+        let work = [8usize, 32, 128].map(|unrelated| {
+            let parameters = (0..unrelated)
+                .map(|k| format!(", x{k}: int32"))
+                .collect::<String>();
+            let facts = (1..unrelated)
+                .map(|k| format!("requires x{} != x{k};\n", k - 1))
+                .collect::<String>();
+            let source = format!(
+                "theorem apart(p: int32*, i: int32, j: int32{parameters}) {{
+                     {related}
+                     {facts}
+                     ensures separate(memory(p[i]), memory(p[j])) by {{ close(); }}
+                 }}"
+            );
+            let (verified, events) = collect(|| verify_c_sources(&source, &[]));
+            assert_eq!(
+                verified.is_ok(),
+                related.contains("!="),
+                "{unrelated} facts: {:?}",
+                verified.err().map(|error| error.report())
+            );
+            events
+                .into_iter()
+                .find_map(|event| match event {
+                    VerificationEvent::TacticFinished { tactic, work, .. }
+                        if tactic.tactic_name == "close" =>
+                    {
+                        Some(work)
+                    }
+                    _ => None,
+                })
+                .expect("one close")
+        });
+        assert!(
+            work[2] <= work[0] + work[0] / 4,
+            "{related} {work:?} at 8, 32 and 128 unrelated facts"
+        );
+    }
+}
+
 /// Applying a decoding law builds one read, one snapshot and one equality. It
 /// reads neither the other facts nor the other cells of the block, and the
 /// stores between them do not make it walk.
