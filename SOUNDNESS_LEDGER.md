@@ -567,7 +567,7 @@ local libc++ copy, which is not included.
 | 461 | 7 | C++: an array after the `T` field: internal error "symbolic struct field has unsupported type" | 452 handles arrays before it only | refuses, old | open |
 | 462 | 7 | C++ importer SIGSEGV on `*this = o;` in a generic class with an array field | not looked | crash, old | open |
 | 463 | 17 | REGRESSION from #8171: a loop with a `break` whose body can move a new block's pointer into a local whose address is taken: "loop exits reach different states" | loop_exit_residual_difference records returned pointers before the exit's locals are restored | refuses correct programs (12 variants) | fix 67973d87aa (moves one statement; local, lane 17): USER |
-| 464 | 17 | a pointer's bytes copied by memcpy, one byte then changed by `memset` (or B[0] = 0), copied back and compared with a stale pointer: accepted | #8174's look-back | yes, old; no wrong value | open, low; lane 17 sizes |
+| 464 | 17 | a pointer's bytes copied by memcpy, one byte then changed by `memset` (or B[0] = 0), copied back and compared with a stale pointer: accepted | #8174's look-back | yes, old; no wrong value | FIXED, PR #8190 merged |
 | 465 | 17 | memset(B + 8 + k, 0, 1) on a local array while a parameter is viewed: "internal error: Click could not express the requirement for implicit proof search" | not looked | diagnostic, old | open |
 | 466 | 7 | C++: `owns *this; requires &o == this; ensures this->value == v` doesn't verify for a generic class; it does for an ordinary one | not looked | refuses, old | open |
 | 467 | 7 | `click expand` fails on 32 correct generic C++ programs (22 before 460 too): writes `&(&o)->a`, which doesn't parse; `rewrite(p, (this as (int32 *)))` isn't an exact fact | raising | tooling, old | cause 1 fixed: 079a0dc759 (local, on 460): USER; cause 2 = row 471 |
@@ -4617,3 +4617,4 @@ generated in resource bodies. Speed not measured.
 - 06:21 (real, 12-29): lane 12: 421 alone loses only 2 kinds; 421+430+437: gate 11,480, 0 of 396 wrong; mutexes.rs conflict with #8186 passed to lane 26; both told of 481.
 - 06:22 (real, 12-29): CORRECTION lane 12: 421 loses 2 more real ones (ok_nobound_field_0/_k), and 704 other refused correct ones aren't yet compared with master; running.
 - 06:23 (real, 12-29): **481 FIX NOW = 5c6f76a5fc** (-3; e-graph lookup, no measurable cost; 4a9610473a superseded); full checks running. Option A of #7710 written, not compiled; milder on conditional inequalities: lane 14 must show 0 false.
+- 06:25 (real, 12-29): #8190 MERGED: all seven of today's in (37 of ours).
