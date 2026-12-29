@@ -14985,6 +14985,22 @@ fn whole_element(array: &MemoryRange, address: Address) -> MemoryRange {
     .with_carrier_of(array)
 }
 
+/// Whether both ranges cover the first element of one of them. Covering its
+/// own first element is what makes a range nonempty, so the two then share
+/// that element. This words a refusal; it does not decide one.
+pub(in crate::kernel) fn memory_ranges_share_a_first_element(
+    left: &MemoryRange,
+    right: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> bool {
+    [left, right].into_iter().any(|range| {
+        let first = whole_element(range, range.start_pointer());
+        [left, right]
+            .into_iter()
+            .all(|range| memory_range_covers(range, &first, assumptions))
+    })
+}
+
 /// What is left of an array without a window of one element: the elements
 /// before and after it, and the element's own bytes around the window.
 fn array_without_element_window(
