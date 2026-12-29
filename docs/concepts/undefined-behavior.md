@@ -295,8 +295,10 @@ This does not yet cover:
 - an owned cell read after a loop that neither declares its resources nor states
   the cell's value. `invariant b->p == p` keeps the value, and the use is refused;
 - a cell whose value only a folded resource's own `fact` states, such as
-  `fact q->next == t` when `t` is freed. Unfold the resource while it is held, or
-  state `q->next` in the contract, and the use is refused;
+  `fact q->next == t` when `t` is freed. Unfold the resource, and any resource
+  inside it that owns the cell, after the last call before the block is freed, and
+  the use is refused. Unfolding only for an earlier read, or stating `q->next` in
+  the contract, is not always enough;
 - a cell a call may write, when its contract does not state the cell's new
   value, such as `b->p` after a call that takes `*(b->p)`, its allocation and
   `owns b->p`. With `views b->p`, or `ensures b->p == old(b->p)`, the use is
