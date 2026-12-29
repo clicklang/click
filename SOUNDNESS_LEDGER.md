@@ -4908,3 +4908,4 @@ generated in resource bodies. Speed not measured.
 - 21:29 (real, 12-29): 17: 526 = missed refusal, no wrong value; a6b9ae4998 refuses all 99 forms found; its comparison with the base is running.
 - 21:36 (real, 12-29): 3: 531 wider: no copy call needed; cause = malloc result has two internal names around the null test, cells keep the old one. Fix written, unbuilt (imports first); told: >8 candidates must refuse, try double free etc. Next #7710 round waits for the new hash.
 - 21:38 (real, 12-29): 3: 531: 294 cell programs, all 214 wrong uses other than null/truth/cast/self refused (one lookup only); 28 correct ones refused already today (existing limit). >8 candidates now refuse; 16-step look-back cut to be tested. Imports on a6b9ae4998 half done.
+- 21:39 (real, 12-29): **29: 489 READY 1cf5aadcb1** (gate, audits clean; Clippy only master's two findings; design sweep to rerun by me before the PR); waits for the typed push. 529's gate started.
