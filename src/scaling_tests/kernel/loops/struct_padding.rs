@@ -59,3 +59,66 @@ fn asking_whether_a_loop_loses_padding_is_linear_in_its_body() {
         "{by_program:?}"
     );
 }
+
+/// Finding and opening the structs a loop assigns is linear in the
+/// assignments, however many other structs the function holds.
+#[test]
+fn opening_the_padding_a_loop_assigns_is_linear_in_the_assignments() {
+    let work = |assigned: u32, others: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let layout = AggregateLayout::new(
+            8,
+            4,
+            vec![
+                AggregateField::new("tag", 0, ProgramType::Int8),
+                AggregateField::new("value", 4, ProgramType::Int32),
+            ],
+        );
+        let mut memory = SymbolicMemory::new();
+        let mut state = ExecutionState::new();
+        let mut body = ProgramStatement::Skip;
+        for index in 0..assigned + others {
+            let object = SymbolicMemory::local_lifetime_pointer(index.into(), "object");
+            memory = memory.with_block(object.base.clone(), 8);
+            if index < assigned {
+                let name = format!("p{index}");
+                state = state.with_local(name.as_str(), ProgramValue::Pointer(Pointer::new(object, ProgramType::Int32.ptr())));
+                let copy = ProgramStatement::CopyAggregate {
+                    target: crate::kernel::program_expression::variable(name),
+                    source: crate::kernel::program_expression::variable("from"),
+                    layout: layout.clone(),
+                };
+                body = ProgramStatement::seq(std::sync::Arc::new(copy), std::sync::Arc::new(body));
+            }
+        }
+        let head = state.with_memory(memory);
+        let assumptions = PureFactContext::new();
+        let (objects, work) = crate::instrumentation::measure_deterministic_work(|| {
+            assert!(copies_a_padded_struct(&body));
+            let mut objects = Vec::new();
+            collect_assigned_local_padding(
+                &body,
+                &mut head.clone(),
+                &assumptions,
+                &mut ExecutionBudget::beside_live_state(),
+                &mut objects,
+            )
+            .unwrap();
+            let count = objects.len();
+            let _ = head.clone().opening_object_padding(objects);
+            count
+        });
+        assert_eq!(objects, assigned as usize);
+        work
+    };
+    let by_assignments = [8, 32, 128].map(|assigned| work(assigned, 8));
+    assert!(
+        by_assignments.windows(2).all(|pair| pair[1] <= 5 * pair[0]),
+        "{by_assignments:?}"
+    );
+    let by_others = [8, 64, 512].map(|others| work(8, others));
+    assert!(
+        by_others.iter().all(|work| *work <= by_others[0] + 16),
+        "{by_others:?}"
+    );
+}

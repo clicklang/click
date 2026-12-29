@@ -2125,7 +2125,9 @@ pub(in crate::kernel) fn with_opaque_objects_claimed_written(
 }
 
 /// Whether every byte the first state records as written still is in the
-/// second, by its record or by the clause that holds it.
+/// second, by its record or by the clause that holds it. A local's record says
+/// all: a struct assignment that leaves its padding unwritten ends the record
+/// and not the claim of a clause that lends the local.
 pub(in crate::kernel) fn loop_body_keeps_written_records(
     head: &ExecutionState,
     end: &ExecutionState,
@@ -2137,7 +2139,7 @@ pub(in crate::kernel) fn loop_body_keeps_written_records(
                 KernelTerm::machine_word(MachineIntegerType::UInt64, u128::from(value))
             };
             let range = MemoryRange::new_wide(start.clone(), &literal(0), &literal(bytes), 1);
-            one_clause_claims_written(end, &range, assumptions)
+            !start.base.is_local_block() && one_clause_claims_written(end, &range, assumptions)
         })
 }
 

@@ -715,6 +715,28 @@ impl SymbolicMemory {
         true
     }
 
+    /// The object a struct assignment to `target`, laid out with `padding`,
+    /// may leave the padding of unwritten, where `target` is in a local or a
+    /// heap block this memory has. An index may put it at any element, so there
+    /// it is all of them.
+    pub(in crate::kernel) fn assigned_struct_in_own_block(
+        &self,
+        target: &Address,
+        padding: ObjectPadding,
+    ) -> Option<(Address, Option<u32>, ObjectPadding)> {
+        let own = target.base.is_local_block() || matches!(target.base, AddressBase::Heap(_));
+        if !own || !self.has_block(&target.base) {
+            return None;
+        }
+        if target.offset.as_const().is_some() {
+            return Some((target.clone(), Some(1), padding));
+        }
+        let (_, constant) = offset_atoms_and_constant(&target.offset);
+        let first = constant.rem_euclid(i64::from(padding.stride));
+        let first = Address::new(target.base.clone(), AddressOffset::constant(first));
+        Some((first, None, padding))
+    }
+
     /// The padded objects opened clauses named here, but for a local's.
     pub(in crate::kernel) fn padded_clause_objects(
         &self,

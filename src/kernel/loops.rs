@@ -6580,6 +6580,12 @@ pub(super) fn prepare_loop_top_state(
             assumptions,
             budget,
         )?;
+        if copies_a_padded_struct(body) {
+            let mut assigned = Vec::new();
+            let mut names = top_state.clone();
+            collect_assigned_local_padding(body, &mut names, assumptions, budget, &mut assigned)?;
+            top_state = top_state.opening_object_padding(assigned);
+        }
     }
     top_state = super::functions::with_folded_body_records(
         top_state,
@@ -9645,6 +9651,97 @@ fn statement_may_leave_padding(
         | ProgramStatement::Update { .. }
         | ProgramStatement::LoopTest { .. }
         | ProgramStatement::EndAutomaticLifetimes { .. } => false,
+    }
+}
+
+/// The struct a statement assigns whole, and its padding.
+fn padded_struct_copy(statement: &ProgramStatement) -> Option<(&ProgramExpression, ObjectPadding)> {
+    let ProgramStatement::CopyAggregate { target, layout, .. } = statement else {
+        return None;
+    };
+    let gaps = super::functions::padding_gaps(layout);
+    Some((
+        target,
+        ObjectPadding::of_gaps(layout.size().bytes()?, gaps)?,
+    ))
+}
+
+fn copies_a_padded_struct(statement: &ProgramStatement) -> bool {
+    crate::instrumentation::record_deterministic_work(1);
+    padded_struct_copy(statement).is_some()
+        || any_statement_child(statement, copies_a_padded_struct)
+}
+
+/// Adds to `objects` the structs in locals and heap blocks that `statement`
+/// assigns whole.
+/// `names` is the loop head, with each pointer the pass has set so far. This
+/// only chooses what the head forgets: a pass that loses the padding of a
+/// struct not found here is refused where it ends.
+fn collect_assigned_local_padding(
+    statement: &ProgramStatement,
+    names: &mut ExecutionState,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+    objects: &mut Vec<(Address, Option<u32>, ObjectPadding)>,
+) -> ExecutionResult<()> {
+    crate::instrumentation::record_deterministic_work(1);
+    let mut pointer_at = |names: &ExecutionState, expression: &ProgramExpression| {
+        let paths = evaluate_program_expression_paths(names, expression, assumptions, budget)?;
+        // The pass proves that no path with undefined behavior is taken.
+        let mut values = paths.into_iter().filter_map(|path| match path.outcome {
+            ExpressionOutcome::Value(value) => Some(value),
+            _ => None,
+        });
+        Ok(match (values.next(), values.next()) {
+            (Some(ProgramValue::Pointer(pointer)), None) => Some(pointer),
+            _ => None,
+        })
+    };
+    match statement {
+        ProgramStatement::CopyAggregate { .. } => {
+            if let Some((target, padding)) = padded_struct_copy(statement)
+                && let Some(target) = pointer_at(names, target)?
+            {
+                let object = names
+                    .memory()
+                    .assigned_struct_in_own_block(target.address(), padding);
+                objects.extend(object);
+            }
+            Ok(())
+        }
+        ProgramStatement::Declare {
+            name,
+            program_type,
+            initializer: Some(value),
+            ..
+        } if program_type.pointee_type().is_some() => {
+            if let Some(pointer) = pointer_at(names, value)? {
+                *names = names
+                    .clone()
+                    .with_local(name.binding().clone(), ProgramValue::Pointer(pointer));
+            }
+            Ok(())
+        }
+        ProgramStatement::Assign {
+            name, expression, ..
+        } => {
+            // Integers have no address to assign through.
+            let may_point = names
+                .locals()
+                .get(name)
+                .is_none_or(|value| value.pointer().is_some());
+            if may_point && let Some(pointer) = pointer_at(names, expression)? {
+                *names = names
+                    .clone()
+                    .with_local(name.clone(), ProgramValue::Pointer(pointer));
+            }
+            Ok(())
+        }
+        _ => crate::kernel::api::try_for_each_statement_child(
+            statement,
+            crate::kernel::api::StatementOrder::Structural,
+            |child| collect_assigned_local_padding(child, names, assumptions, budget, objects),
+        ),
     }
 }
 
