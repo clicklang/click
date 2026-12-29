@@ -49,6 +49,20 @@ extern void set(struct o* o, struct n* q, struct z* z) {
 
 Using the old pointer is now refused. Name the block in the resource instead: `produces bagn(z, old(o->p))`, or `produces l: lst(old(o->p))` for a list. The same contract with `ensures o->p == q` was already refused.
 
+The same goes for a resource that may hold the old block under a condition, when nothing says which pointer it is about:
+
+```
+resource mb(x: struct n*) { if x != 0 { owns *x; owns allocation(x, 4); } }
+
+extern void set(struct o* o, struct n* q, struct n* t, struct n* r) {
+    ...               /* takes t's block */
+    produces held(o, q);
+    produces mb(r);   /* r may be t */
+}
+```
+
+Using `t` afterwards is now refused, even if the proof has split on `r == t`. Write `produces mb(t)`, or state `r == t` in a `requires` or an `ensures`. With `ensures o->p == q` this was also refused before.
+
 **Still open.** The use is still accepted when only a folded resource's own `fact` ties the copy to the freed block. That happens when:
 
 - the caller never unfolds the resource and has only `requires h.q == s`, or `invariant s == h.q` in a loop;
