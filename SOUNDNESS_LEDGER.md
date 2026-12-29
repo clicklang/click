@@ -4552,3 +4552,4 @@ generated in resource bodies. Speed not measured.
 - 03:44 (real, 12-29): **458 READY = 3c388b74d2** (claude/soundness-14-empty-fold; gate, Clippy, scaling, audit): USER. #7710 full run on f77bb14aec started (no A). design/ sweep asked of 12, 14, 26; I run it on master 175ea2e9f8 + 436 + 451 (scratchpad dsw.txt).
 - 03:45 (real, 12-29): MERGED #8182 (string fix; 29 of ours).
 - 03:45 (real, 12-29): d891ccda60 CONTAINS EARLY 421 (d21651306a, 55222b5850, 4be7871fed, 1ba58df71e): MUST NOT LAND ALONE; loses 2 correct vs master. ORDER: 421 (final hash) -> 430+437 on top (lane 12 trial merge with 9bc86f110f). Scaling failure = 421's own test, not on master; 8e3ccb5538 allows +150 units per block given (linear): tell the user with 421.
+- 03:46 (real, 12-29): 421 costs for its page: +150 units per block allowed in its own new test; arena example +4.5% overall, its calls +45%; loss: keep blk(r, n) while giving blk(p, n), way round `fact 4 <= n`.
