@@ -560,6 +560,7 @@ local libc++ copy, which is not included.
 | 454 | 7 | `owns v->d[v->len + 1..v->cap]` in a resource body: "internal error: Click did not classify this verifier failure" | like 440, in a resource body | yes, master | open, after 440 |
 | 455 | 21 | `clear()` runs `delete head;` with `owns this->head` and doesn't state its new value; the caller may then use `l.head` (null check, copy, return), a freed pointer; plain C too | what a callee left in an owned cell isn't known to be possibly freed | yes, old; UB only (comparing with a new block is refused) | open; docs line drafted by lane 21; ask whether 437 covers it |
 | 456 | 20 | `memcpy` carries an unwritten word into a local array and it counts as written, if an earlier call split ownership of that array; no loop, no extern | not confirmed (lane 13 has a lead) | yes, master a430638ab4 and 58aa2b1fea; WRONG VALUE: proved 1, clang -O1..-O3 returns 0 (lane 20); program stays local | open, TOP: lane 13 finds the cause; own commit for plain master if small |
+| 457 | 14 | freed-block rules don't see a block whose pointer a resource hides behind a `let` (`fact q == x`): undecided condition, unknown match case, in a loop, another block returned, which of two returned; an old pointer is used after the free | `blocks_of_given_up_folds` takes only allocations at a parameter; returned/consumed blocks compared by hidden names | yes, master bed43e6ec3 and #7710; UB, wrong value not tried | open; lane 14 writes it on top of #7710 (has the table); check against 437 |
 
 ## Large findings
 
