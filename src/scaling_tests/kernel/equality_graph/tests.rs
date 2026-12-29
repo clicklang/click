@@ -59,6 +59,50 @@ fn wide_borrow_alignment_retains_both_index_widths_without_alias_scans() {
     );
 }
 
+// `q + 12` with `q = p + 4` is restated from `p` through the one spelling the
+// class of `q` retains, however many other names and places the graph holds.
+#[test]
+fn a_constant_step_is_restated_without_alias_scans() {
+    let mut samples = Vec::new();
+    for size in [16_u64, 64, 256, 1024] {
+        let mut graph = EqualityGraph::default();
+        let external = |id| {
+            Address::new(
+                AddressBase::ExternalArgument,
+                crate::kernel::test_terms::scale_int32_root(index(id), 1),
+            )
+        };
+        let (base, other) = (external(999_301), external(999_302));
+        assert!(graph.add_offset_equality(&other.offset, &base.offset_by_bytes(4).offset));
+        for item in 0..size {
+            let alias = external(1_100_000 + item);
+            assert!(graph.add_offset_equality(&alias.offset, &other.offset));
+            let elsewhere = external(1_200_000 + item);
+            let step = u32::try_from(item).expect("small step") + 1;
+            assert!(graph.add_offset_equality(
+                &external(1_300_000 + item).offset,
+                &elsewhere.offset_by_bytes(step).offset,
+            ));
+        }
+        let query = external(1_100_000 + size - 1).offset_by_bytes(12);
+        let ((aligned, work), map_work) = crate::persistent::measure_persistent_work(|| {
+            crate::instrumentation::measure_deterministic_work(|| {
+                graph.pointer_at_base(&query, &base)
+            })
+        });
+        assert_eq!(aligned, Some(base.offset_by_bytes(16)));
+        samples.push((size, work, map_work));
+    }
+    assert!(
+        samples[3].1 <= samples[0].1 * 2 + 32,
+        "restating a constant step scanned the graph: {samples:?}"
+    );
+    assert!(
+        samples[3].2 <= samples[0].2 * 3 + 128,
+        "restating a constant step scanned the graph's maps: {samples:?}"
+    );
+}
+
 // Every pointer equality query registers both addresses. Repeating a
 // query reuses the registered address nodes: it neither grows the graph
 // nor renormalizes and recloses the offsets, so its work is a fraction of
