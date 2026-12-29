@@ -596,6 +596,7 @@ local libc++ copy, which is not included.
 | 490 | 7 | HOLE (old): a block held through a non-recursive resource whose body is a `match` isn't seen as freed when a call takes it and returns another block with `ensures result != x`; the old pointer may still be used | a returned resource with several cases is taken as able to own any block | undefined use; no wrong value | lane 7, on 36494e76de |
 | 491 | 20 | a contract with both `owns mutex_use(&c->mu, contents(c))` and `owns mutex_use(&c->mu)` ends in an internal error ("declared twice") | not looked | no, diagnostic | lane 20 notes the cause: USER |
 | 492 | 26/12 | SAME AS 442 (withdrawn) | - | - | see 442 |
+| 493 | 20 | two `mutex_use` clauses for one mutex with different contents (or the plain one first) end in "internal error: could not establish stable authority ..." | not recognised as duplicates | diagnostic; refused | lane 20 sizes it |
 
 ## Large findings
 
@@ -4641,3 +4642,4 @@ generated in resource bodies. Speed not measured.
 - 07:33 (real, 12-29): **46/95+427 PAGE to the USER** (lane 13 short.md; 39 files edited, memset contract, 13 loss kinds, 2 without way round, +0.9%, +5,972 lines). Merge with 88fd73790f = 7b0efefdba (13 local), full round running; needs 481 merged too. PR text pr.md there: holds a full false program, trim before opening.
 - 07:41 (real, 12-29): **483 READY = 79e8aaa327** (claude/soundness-03-stateless-open, on 88fd73790f; + nightly test; 15 crashes gone): USER.
 - 07:52 (real, 12-29): #8197 (463) released after lane 17's combination check (0 false, 0 lost), auto-merge ON. 465 cause: local array element synthesized as &B[8+k]; fix building.
+- 07:53 (real, 12-29): **491 READY = 29a58963c9** (20 local, one line + tests): USER, text to come. 475 A designed, size now 300-450 lines (B+476: 250-300); still recommended.
