@@ -3523,9 +3523,32 @@ to `Option`, `Result` and crate enums. At an enum with its own `Drop`,
 the consuming method takes over.
 It checks the method call and destruction of the resulting fields.
 For example, `parcels` proves both conditions for a `Pair` but only
-one for an `Item`. A second collection along the same ownership path,
-as in `Vec<Option<Vec<Cleanup<T>>>>`, still needs a separate rule for
-its own live indices and is refused.
+one for an `Item`.
+
+Each nested vector contributes its own live indices. For
+`Vec<Option<Vec<Cleanup<V>>>>`,
+[`nested_batch`](https://github.com/clicklang/click/blob/master/design/charon-trial/composable-drop/slot.click#L246-L257)
+requires the following condition.
+
+```click
+requires forall (j: usize) { j < vec::len(a) implies forall (k: usize) {
+    match vec::get(a, j) {
+        Option::None => true,
+        Option::Some(row) => (k < vec::len(row) implies vec::get(row, k) != composable_drop::Cleanup<V>::Pending),
+    }
+} };
+```
+
+Quantify `k` outside the match because a match arm needs a Boolean
+value. Keep the bound on `k` inside `Some`, where the row is in scope.
+Rows can have different lengths. Neither `None` nor an empty row needs
+evidence about a `Cleanup` value. For two adjacent vectors, put the
+inner quantifier under the outer bound, as in `groups`.
+
+In `packed_row`, a push initializes a local row. Fold the option around
+the current row before moving it into the outer vector. In `recover_row`,
+`remove(0)` transfers the entire first slot to the result. Its row may
+contain `Pending`. The proof shows that the only remaining slot is `None`.
 
 Each consuming method reached by vector cleanup can have zero or more
 `requires` clauses. Each must be `true`, `false` or a comparison of

@@ -432,10 +432,12 @@ For [elements with custom cleanup](../reference/rust.md#dropping-owned-elements)
 the Rust core contract for `Vec::drop` assumes that it destroys each
 initialized element exactly once and then releases the backing storage.
 An enum without its own destructor transfers only the active variant's
-fields. Each consuming destructor receives the whole value it handles
+fields. Each nested vector uses its own instance of the same core
+contract. Each consuming destructor receives the whole value it handles
 and its resource. Click checks its body and requires its preconditions
-at each live occurrence. The contract gives no guarantee about the
-order of those calls.
+at each live occurrence. Even an unconditional destructor contributes
+to termination checking and the report of transitive assumptions.
+The contract gives no guarantee about the order of those calls.
 
 For imported project function contracts, `click verify` reports the number
 of distinct interface files trusted by the selected proofs. The project

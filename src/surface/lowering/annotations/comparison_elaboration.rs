@@ -1019,7 +1019,11 @@ impl AnnotationLowerer<'_> {
                 // at, as elaborated there.
                 SurfaceProposition::At { selector, body, .. } => {
                     let scope = self.proposition_point_scope(selector, environment)?;
-                    lowered.push(self.lower_signed_surface_proposition(body, &scope, as_condition)?);
+                    lowered.push(self.lower_signed_surface_proposition(
+                        body,
+                        &scope,
+                        as_condition,
+                    )?);
                 }
                 // A term's guard needs a Boolean value. A quantifier is a
                 // proposition only. Catch it on the existing connective walk

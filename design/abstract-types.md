@@ -443,7 +443,8 @@ through its fields. [Consuming destructors](charon-trial/composable-drop/slot.cl
 give a variant field or vector element a checked by-value operation
 that runs the method and drops the remaining fields. For each element
 in the initialized prefix of a vector, the active enum variants select
-which of those operations run and which preconditions to prove.
+which of those operations run and which preconditions to prove. A nested
+vector applies the same rule to its own initialized prefix.
 
 For `Vec<T>` start with the [owned range cases](#borrowing-an-owned-range).
 
