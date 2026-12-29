@@ -103,6 +103,54 @@ fn a_constant_step_is_restated_without_alias_scans() {
     );
 }
 
+// Pointers each stated one step after the next are followed a fixed number of
+// steps, whatever the length of the chain or its number of other names.
+#[test]
+fn a_chain_of_constant_steps_is_followed_a_fixed_way() {
+    let mut samples = Vec::new();
+    for size in [16_u64, 64, 256, 1024] {
+        let mut graph = EqualityGraph::default();
+        let external = |id| {
+            Address::new(
+                AddressBase::ExternalArgument,
+                crate::kernel::test_terms::scale_int32_root(index(id), 1),
+            )
+        };
+        let link = |position| external(1_100_000 + position);
+        for position in 0..size {
+            assert!(graph.add_offset_equality(
+                &link(position).offset,
+                &link(position + 1).offset_by_bytes(4).offset,
+            ));
+            assert!(graph.add_offset_equality(
+                &external(1_200_000 + position).offset,
+                &link(position).offset,
+            ));
+        }
+        let last = external(1_200_000 + size - 1);
+        let ((near, far, work), map_work) = crate::persistent::measure_persistent_work(|| {
+            let ((near, far), work) = crate::instrumentation::measure_deterministic_work(|| {
+                (
+                    graph.pointer_at_base(&external(1_200_000 + size - 3), &last),
+                    graph.constant_gap(&external(1_200_000), &last),
+                )
+            });
+            (near, far, work)
+        });
+        assert_eq!(near, Some(last.offset_by_bytes(8)));
+        assert_eq!(far, None);
+        samples.push((size, work, map_work));
+    }
+    assert!(
+        samples[3].1 <= samples[0].1 * 2 + 32,
+        "following constant steps scanned the chain: {samples:?}"
+    );
+    assert!(
+        samples[3].2 <= samples[0].2 * 3 + 128,
+        "following constant steps scanned the graph's maps: {samples:?}"
+    );
+}
+
 // Every pointer equality query registers both addresses. Repeating a
 // query reuses the registered address nodes: it neither grows the graph
 // nor renormalizes and recloses the offsets, so its work is a fraction of

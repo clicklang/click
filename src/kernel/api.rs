@@ -5041,9 +5041,16 @@ fn install_borrowed_contract_inputs(
         // context separates the two ranges, and the entry partition is
         // exactly a separation of an owned clause from a viewed one. This is
         // the decision that licenses that fact, so it cannot consume it.
-        if let Some((_, owner)) = state
-            .resources()
-            .directly_supporting_owned_entry_ignoring_separation(&viewed, assumptions)
+        //
+        // A view of no element is no right, and an owner that ends where it
+        // starts covers it: `owns a[0..k]; views a[k..n]` with `n <= k`.
+        let of_no_element = viewed.memory_view_range().is_some_and(|range| {
+            crate::kernel::primitives::memory_range_holds_no_element(range, assumptions)
+        });
+        if !of_no_element
+            && let Some((_, owner)) = state
+                .resources()
+                .directly_supporting_owned_entry_ignoring_separation(&viewed, assumptions)
         {
             let owner = owner.clone();
             return Err(BorrowRefusal::ActiveDependency
