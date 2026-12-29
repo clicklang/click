@@ -630,6 +630,8 @@ local libc++ copy, which is not included.
 | 524 | a struct's padding byte is read after a call that may have left it unwritten, accepted when the struct went to the call inside a folded resource and is read before the unfold; UB, no wrong value proved; one form on master since before, the memset form opened between 9e5555f7cd and 66031a8638 (likely #8207, OURS) | lane 21 | cause: #8207's memset line widened it; a call returning a folded resource doesn't mark the padding of structs inside; lane 13's fix +157/-19 in 7 files building -> USER (over 150 lines, loses padding reads of a zeroed struct held folded) |
 | 525 | REGRESSION OF OURS (#8207): `memset(a, 0, sizeof *a)` then a loop with `owns *a` whose body folds, calls, unfolds is refused ('leaves memory uninitialized that was initialized at the loop head') | lane 13 | no fold needed: any padded struct memset before a loop that lends it; 21's repair does NOT cure it; `loop_body_loses_written_padding`: the head must start with that padding not known written when a pass may lose it; lane 13 |
 | 526 | two searches for which pointer a cell may hold (recent_stores_kept_new_blocks_out_of, recent_values_possibly_read in memory_loads.rs) skip a store that starts inside the cell at another address; on master; no program yet | lane 19, by reading | 17 tries to build one on 58c23e2643; cured in 19's a6b9ae4998 |
+| 527 | FALSE REFUSAL (old): a Rust generic method inside a generic impl is refused: signature mismatch `H<T>` against `H<u32>` | lane 29 | cause + size, local fix if small |
+| 528 | internal message 'execution identity beside a live state' when a popped `Result` whose payload has a Drop is ignored; `match` in the proof avoids it (old) | lane 29 | cause + size; wording to the user |
 
 ## Large findings
 
@@ -4866,3 +4868,5 @@ generated in resource bodies. Speed not measured.
 - 20:13 (real, 12-29): 7: 462 (3d901c3dc6) still needed on 58c23e2643, fix works, no new hash.
 
 - 20:18 (real, 12-29): 19: bd6231b970 NOT final (gate: quadratic exit check, fixed). New a6b9ae4998 local on 58c23e2643; one assertion of an existing nightly test changes; one named loss (owned range beside a view overlapping for some values only; way round: state the bound). Clippy fix ready (scratch 0ebf19566f, tests pass), asked the user.
+
+- 20:19 (real, 12-29): 29: **#8210 Rust part: nothing false in 482 false crates (204 with a true twin that verifies), 0 lost** of 176 sidecars + 263 own; 8 gained. 23 does kernel/C++ part.
