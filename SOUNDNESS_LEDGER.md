@@ -4950,3 +4950,4 @@ generated in resource bodies. Speed not measured.
 
 - 23:27 (real, 12-29): **USER: "Yes to all"** (~23:20: merge 475+476; Clippy PR; box tests PR; block headers second). Opened **PR #8212** (Clippy, c14102fcf7). 29's push of the box tests 6e295fded9 refused by its permission check (needs typed yes there). 23: 530 ready 40c3811681, merged = 8daa78340e, design sweep running, then PR (standing approval). 21: 319 gate: one mdtest message differs, repairing; #7710 f32e451cf3 everyday 1,357: 0 lost.
 - 23:30 (real, 12-29): opened **PR #8213** (530, head 8daa78340e; design = the same 28 known failures); #8212 in the merge queue.
+- 23:31 (real, 12-29): 3: the 5 proofs were missed because no gate was run and its audit script hid '4 proof containers did not verify as expected': **RULE: every candidate round includes the gate, or that audit list.** 531 = 0ac0a7d06f on e5aa9c014d (105 net src lines, 0 lost, 2 gained; full round running; lands AFTER the 446 index part).
