@@ -686,6 +686,10 @@ impl CopiedBytes {
         }
     }
 
+    pub(in crate::kernel) fn destination(&self) -> &Address {
+        &self.destination
+    }
+
     /// What the copy may have left in the `bytes` bytes at `cell`, of the values
     /// `before` held in its source, and the cell whose earlier bytes may be in
     /// it too: the one all of them came from when its value was not known, or
@@ -7262,11 +7266,26 @@ impl SymbolicMemory {
     }
 
     /// Whether `pointer` is formed from the start of a freed block, as the block
-    /// was named when it was freed. One keyed lookup.
+    /// was named when it was freed. Two keyed lookups.
     pub(in crate::kernel) fn is_formed_from_freed_block(&self, pointer: &Address) -> bool {
-        self.heap
-            .deallocated_allocations
-            .contains_key(&pointer.object_base())
+        let freed = &self.heap.deallocated_allocations;
+        freed.contains_key(&pointer.object_base())
+            || Self::after_the_null_test(pointer)
+                .is_some_and(|pointer| freed.contains_key(&pointer.object_base()))
+    }
+
+    /// `pointer` under the name its block has once a null test has shown that
+    /// the `malloc` succeeded, if it is written under the name the call gave.
+    /// The test renames the locals that hold the pointer, but a cell it was
+    /// stored in keeps the earlier name. No other block has the new one.
+    pub(in crate::kernel) fn after_the_null_test(pointer: &Address) -> Option<Address> {
+        let AddressBase::Symbolic(variable) = pointer.base else {
+            return None;
+        };
+        Some(Address::new(
+            AddressBase::Heap(variable.0),
+            pointer.offset.clone(),
+        ))
     }
 
     /// Whether `pointer` is formed from an allocation this function made or a
@@ -7345,9 +7364,11 @@ impl SymbolicMemory {
     /// nothing has freed, or may have. It need not be tested for null yet.
     pub(in crate::kernel) fn is_unfreed_own_allocation(&self, pointer: &Address) -> bool {
         let start = pointer.object_base();
+        let start_after_test = Self::after_the_null_test(&start);
+        let start_after_test = start_after_test.as_ref().unwrap_or(&start);
         self.heap.pending_allocations.contains_key(&start)
-            || matches!(start.base, AddressBase::Heap(_))
-                && self.heap.live_allocations.contains_key(&start)
+            || matches!(start_after_test.base, AddressBase::Heap(_))
+                && self.heap.live_allocations.contains_key(start_after_test)
     }
 
     /// Whether this function has freed a block, or made one or had one returned
@@ -7454,8 +7475,18 @@ impl SymbolicMemory {
         if self.heap.reallocating_blocks.is_empty() {
             return false;
         }
-        AliasCandidates::only_block(&pointer.base)
-            .any_entry(&self.heap.reallocating_blocks, |_, _| true)
+        let is_reallocating = |block: &AddressBase| {
+            AliasCandidates::only_block(block)
+                .any_entry(&self.heap.reallocating_blocks, |_, _| true)
+        };
+        is_reallocating(&pointer.base)
+            || Self::after_the_null_test(pointer)
+                .is_some_and(|pointer| is_reallocating(&pointer.base))
+    }
+
+    /// A freed allocation, if there is any.
+    pub(in crate::kernel) fn first_freed_allocation(&self) -> Option<Address> {
+        self.heap.deallocated_allocations.keys().next().cloned()
     }
 
     pub(in crate::kernel) fn shares_heap_deallocations_with(&self, other: &Self) -> bool {
@@ -7484,6 +7515,10 @@ impl SymbolicMemory {
         assumptions: &PureFactContext,
     ) -> Option<Address> {
         self.deallocated_heap_allocation_reaching(pointer, false, assumptions)
+            .or_else(|| {
+                let pointer = Self::after_the_null_test(pointer)?;
+                self.deallocated_heap_allocation_reaching(&pointer, false, assumptions)
+            })
     }
 
     /// [`Self::deallocated_heap_allocation_holding`], where a block named from
