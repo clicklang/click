@@ -4854,3 +4854,4 @@ generated in resource bodies. Speed not measured.
 
 - 19:47 (real, 12-29): 21: 319 repair gives back 32/32 + 27 variants, 0 of 18 false; 7,471 running, uncommitted.
 - 19:46 (real, 12-29): 13 confirms 524: 6 of 18 false accepted on 9e5555f7cd, 15 on 66031a8638 (memset now hands its bytes back as written, #8207); 6/6 correct verify; likely cause: caller forgets own writes only for `uninitialized(...)` bodies, not for a plain clause over a padded struct. Fixing.
+- 19:50 (real, 12-29): **item 11 (test split) DROPPED: user's #8210 contains the same split (ed5e9135a0).** 7: 490, 440, 462, 460+467 dry-merge clean on 58c23e2643; rechecking 460/467/462 there. Typed text for 7 must lose 6b8e45aa55.
