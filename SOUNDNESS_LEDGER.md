@@ -4540,3 +4540,4 @@ generated in resource bodies. Speed not measured.
 - 03:08 (real, 12-29): row 468 confirmed by me on master 6534df660e.
 - 03:09 (real, 12-29): CORRECTION 468: not from #8178.
 - 03:14 (real, 12-29): 436 on C++: 8 programs, no wrong one possible, same loss (g[j] = h[j]) and way round. 430 commit local, tests compiling.
+- 03:21 (real, 12-29): OPENED the string fix (1aa531303d + master 6534df660e; branch string-lengths-per-path); approved 00:50. Lane 1: 330 gate runs, then 6b plant.
