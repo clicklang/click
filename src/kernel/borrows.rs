@@ -23,7 +23,7 @@ use super::primitives::memory_ranges_proven_overlapping;
 use super::primitives::{
     Address, AddressBase, MemorySplitOrigins, OwnedMemberKey, ResourceMemoryIntervalNode,
     contract_entry_memory_overlap, memory_interval_ancestors, memory_interval_nodes,
-    memory_range_covers, memory_range_is_proven_empty,
+    memory_range_covers, memory_range_is_proven_empty, memory_ranges_share_a_first_element,
 };
 use super::{
     AllocationSize, ExecutionState, MemoryRange, Proposition, PureFactContext, Resource,
@@ -2378,9 +2378,18 @@ impl LentPieces {
             if !assumptions.states_memory_separation(&separate)
                 && !assumptions.proves_exact(&separate)
             {
-                return Err(StableViewPlanError::UnestablishedLentSeparation(Box::new(
-                    separate,
-                )));
+                // Ranges known to overlap have no separation to ask for.
+                let overlap = earlier.memory_range().zip(lent.memory_range()).is_some_and(
+                    |(earlier, lent)| {
+                        contract_entry_memory_overlap(earlier, lent, assumptions)
+                            || memory_ranges_share_a_first_element(earlier, lent, assumptions)
+                    },
+                );
+                return Err(if overlap {
+                    StableViewPlanError::ConflictingRequirement(lent.clone())
+                } else {
+                    StableViewPlanError::UnestablishedLentSeparation(Box::new(separate))
+                });
             }
         }
         Ok(())
@@ -4207,24 +4216,7 @@ pub(crate) fn plan_stable_view_transfer_with_guard_inputs(
                     if covering_piece(&item.fact).is_some() {
                         continue;
                     }
-                    lent.require_separate(&item.fact, assumptions)
-                        .map_err(|error| {
-                            // Two ranges known to overlap have no separation
-                            // to ask for.
-                            let overlaps = lent.pieces.iter().any(|piece| {
-                                piece
-                                    .memory_range()
-                                    .zip(item.fact.memory_range())
-                                    .is_some_and(|(piece, view)| {
-                                        contract_entry_memory_overlap(piece, view, assumptions)
-                                    })
-                            });
-                            if overlaps {
-                                StableViewPlanError::ConflictingRequirement(item.fact.clone())
-                            } else {
-                                error
-                            }
-                        })?;
+                    lent.require_separate(&item.fact, assumptions)?;
                 }
                 lent.set_owner_aside(
                     origin_support,

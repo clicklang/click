@@ -284,11 +284,10 @@ fn loan_template(mut block: Block<'_>) -> Block<'_> {
     block
 }
 
-/// An instantiated extern retains the claims of a verified function.
-/// A proof attached to an individual claim, like a proof attached to the
-/// whole function, runs only for the generic definition. Remove it once
-/// before substituting any type arguments or detecting resource clauses.
-fn instance_contract(source: &[Spanned]) -> Cow<'_, [Spanned]> {
+/// An instantiated extern and a collection cleanup query retain only the
+/// claims of a verified function. Proofs attached to individual claims, like
+/// a proof attached to the whole function, run only at the definition.
+pub(super) fn instance_contract(source: &[Spanned]) -> Cow<'_, [Spanned]> {
     // A single tactic can have its own proof, as in `by step() by { ... }`.
     fn proof_end(source: &[Spanned], mut by: usize) -> Option<usize> {
         while is_ident(source.get(by), "by") {
@@ -385,6 +384,7 @@ pub(super) fn expand_generic_functions(
     positions: Vec<SourcePosition>,
     instances: &BTreeMap<String, Instances>,
     impl_instances: &BTreeMap<ImplKey, BTreeSet<Vec<String>>>,
+    enums: &crate::languages::rust::EnumInstances,
     callbacks: &mut InterfaceCallbacks,
 ) -> Result<(Vec<Token>, Vec<SourcePosition>, BTreeSet<usize>), ClickError> {
     let mut written = BTreeSet::new();
@@ -458,7 +458,7 @@ pub(super) fn expand_generic_functions(
         output.push(source[index].clone());
         index += 1;
     }
-    let (output, written) = drops.specialize(output, written, callbacks)?;
+    let (output, written) = drops.specialize(output, written, enums, callbacks)?;
     let (tokens, positions) = output.into_iter().unzip();
     Ok((tokens, positions, written))
 }
@@ -1045,6 +1045,7 @@ mod tests {
             positions,
             &map,
             &BTreeMap::new(),
+            &BTreeMap::new(),
             &mut InterfaceCallbacks::new(),
         )
         .unwrap();
@@ -1069,7 +1070,7 @@ mod tests {
                 fn drop_glue(self) {
                     requires self != items::State::Pending;
                     requires self == items::State::Ready();
-                    ensures true;
+                    ensures true by { step_until(function.exit); }
                 }
             }",
             &[(&["Vec", "drop"], &[&owner], &["v"])],
@@ -1078,6 +1079,8 @@ mod tests {
         assert_eq!(contract.matches("get").count(), 2, "{contract}");
         assert!(contract.contains("Pending `)` and `(` get"), "{contract}");
         assert!(contract.contains("Ready"), "{contract}");
+        assert!(!contract.contains("step_until"), "{contract}");
+        assert!(written.contains("step_until"), "{written}");
         assert!(!contract.contains("self"), "{contract}");
     }
 
@@ -1163,6 +1166,7 @@ mod tests {
             positions,
             &BTreeMap::new(),
             &instances,
+            &BTreeMap::new(),
             &mut InterfaceCallbacks::new(),
         )
         .unwrap();

@@ -6242,9 +6242,17 @@ fn lower_spec_comparison_proposition_at_state_in(
                 )?
             };
             if let Some(proposition) = proposition {
+                // Comparing an algebraic equality's Boolean value to false
+                // produces the same Not(Equal) as a written inequality.
+                // Record the head chosen by condition_is in either order.
+                let introductions = if matches!(proposition, Proposition::Not(_)) {
+                    vec![LoweringIntroduction::ComparisonNegation]
+                } else {
+                    Vec::new()
+                };
                 paths.push(SpecPropositionPath {
                     conjuncts: None,
-                    introductions: Vec::new(),
+                    introductions,
                     proposition,
                     facts,
                     obligations,
