@@ -4587,3 +4587,4 @@ generated in resource bodies. Speed not measured.
 - 05:12 (real, 12-29): lane 26: the 'if n != 0' n * 8 hole is CLOSED by 437 (9edec071df), correct twins verify. 421 7aebce817e: lane 7 le 373/375, 0 of 384 new wrong; gate running.
 - 05:13 (real, 12-29): **481 FIX = e1fcf93459** (claude/soundness-14-returned-alias, +12/-10, 4 mdtests; also lists and boxes); gate etc. running; sets fp/le by lane 29; then standing approval. Address-only inequality (address(result) != address(p)) = documented gap, left. #7710 vs 478 older programs: only 481 differs.
 - 05:15 (real, 12-29): 46/95+427 on f0a66f9982: suite 11,518, scaling, audit, all sets clean, 0 lost; lint fix a46e26b70e; design/ sweep + cost next. Nightly charon_vector_loan expansion fails on master since 11bbb1953e: lane 27 checks vs 470.
+- 05:15 (real, 12-29): lane 27: that nightly failure IS row 470 (#8173); its repair fixes 3 of 3; gate running -> USER.
