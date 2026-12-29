@@ -4,6 +4,65 @@ use crate::kernel::IntegerComparisonOperator as Op;
 use crate::kernel::{LoadKind, ProgramPoint, StoredConditionTerm};
 use crate::kernel::{OffsetTree, OffsetView};
 
+/// Look only at the relation and its two operand roots. In particular, a
+/// failed probe before CloseByFact must not raise or lower the whole goal.
+fn conditional_disequality(goal: &Proposition) -> Option<(Proposition, [Proposition; 2])> {
+    use crate::kernel::{KernelTerm, KernelTermNode as Node};
+    let Proposition::ConditionIs(condition, truth) = goal else {
+        return None;
+    };
+    let comparison = condition.producer_view().root().node();
+    let arguments = match (comparison, *truth) {
+        (
+            Node::BoolCompare {
+                relation: CompareRelation::Equal,
+                arguments,
+                ..
+            }
+            | Node::IntegerCompare {
+                operator: Op::Equal,
+                arguments,
+            }
+            | Node::BoolEqual { arguments },
+            false,
+        )
+        | (
+            Node::IntegerCompare {
+                operator: Op::NotEqual,
+                arguments,
+            },
+            true,
+        ) => arguments,
+        _ => return None,
+    };
+    let (choice, arms) = match (arguments[0].node(), arguments[1].node()) {
+        (Node::If { .. }, Node::If { .. }) => return None,
+        (Node::If { arguments: arms }, _) => (&arguments[0], arms),
+        (_, Node::If { arguments: arms }) => (&arguments[1], arms),
+        _ => return None,
+    };
+    let [guard, yes, no] = arms;
+    let equation = |arm: &KernelTerm| {
+        let sides = [choice.clone(), arm.clone()];
+        let equality = match comparison {
+            Node::BoolCompare { format, .. } => {
+                KernelTerm::boolean_comparison_raw(*format, CompareRelation::Equal, sides)
+            }
+            Node::IntegerCompare { .. } => KernelTerm::integer_comparison(Op::Equal, sides).ok()?,
+            Node::BoolEqual { .. } => KernelTerm::boolean_equal_raw(sides),
+            _ => unreachable!("selected comparison"),
+        };
+        Some(Proposition::condition_is(
+            StoredConditionTerm::from_root(equality)?,
+            true,
+        ))
+    };
+    Some((
+        Proposition::condition_is(StoredConditionTerm::from_root(guard.clone())?, true),
+        [equation(yes)?, equation(no)?],
+    ))
+}
+
 // An implication's premise can simplify to literal true. The kernel
 // permits an explicit equality which lowers to true to be vacuous, but
 // the literal itself gives the planner no endpoints for `rewrite(x, y)».
@@ -7524,48 +7583,48 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             .flatten()
     }
 
-    /// Split only the written outer conditional. Each arm rewrites through
-    /// its guard and must close using the checked facts at that arm.
+    /// Split the one outer conditional and prove its selected arm equation.
+    /// The split and rewrite use the kernel terms. Only the certificate needs
+    /// spellings for the guard and the two equations.
     fn try_conditional_disequality_cases(input: &Proof<'a>) -> Option<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_conditional_disequality_cases");
-        let goal_spelling = input.goal_spelling();
-        let SyntaxProposition::Comparison {
-            left,
-            operator: ComparisonOperator::NotEqual,
-            right,
-        } = goal_spelling.as_ref()?
-        else {
-            return None;
-        };
-        let guard = match (left, right) {
-            (SyntaxTerm::If { .. }, SyntaxTerm::If { .. }) => return None,
-            (SyntaxTerm::If { condition, .. }, _) | (_, SyntaxTerm::If { condition, .. }) => {
-                condition.as_ref()
-            }
-            _ => return None,
-        };
-        if input.facts().contains(input.goal()?) {
+        let goal = input.goal()?;
+        let (guard, equations) = conditional_disequality(goal)?;
+        if input.facts().contains(goal) {
             return None;
         }
-        let (mut proof, split, ids) = input.split_focused_if(guard.clone()).ok()?;
+        let condition = input.structural_proposition_candidate(&guard)?;
+        let (mut proof, split, ids) = input.split_focused_if_kernel(guard).ok()?;
         let marker = proof.checkpoint();
-        let negation = SyntaxProposition::Not(Box::new(guard.clone()));
-        for (id, guard) in ids.into_iter().zip([guard, &negation]) {
+        for (id, kernel) in ids.into_iter().zip(equations) {
             let arm = proof.focus_branch(id).ok()?;
-            let guard = arm
-                .cite_premise(guard.clone(), "conditional comparison guard")
+            let spelling = arm.structural_proposition_candidate(&kernel)?;
+            let have = arm
+                .driver()
+                .open_have_kernel(kernel.clone(), spelling.clone())
                 .ok()?;
-            let (rewritten, _) = Self::rewrite_conditional_arms_using(&arm, &[guard]).ok()??;
+            let proved = have
+                .driver()
+                .apply_step(ProofStep::CloseByFact)
+                .ok()?
+                .join()
+                .ok()?;
+            if proved.focused_discharged() {
+                proof = proved;
+                continue;
+            }
+            let rewritten = proved
+                .driver()
+                .apply_cited_rewrite(&CitedPremise { kernel, spelling })
+                .ok()?;
             proof = if rewritten.focused_discharged() {
                 rewritten
             } else {
                 rewritten.driver().apply_step(ProofStep::CloseByFact).ok()?
             };
         }
-        proof
-            .join_focused_if(&marker, split, ids, guard.clone())
-            .ok()
+        proof.join_focused_if(&marker, split, ids, condition).ok()
     }
 
     /// Establish the first outcome conditional's written guard when its
