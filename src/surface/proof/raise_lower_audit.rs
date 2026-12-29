@@ -2369,6 +2369,22 @@ pass
         );
     }
 
+    /// Before its declaration runs, `i` is named by its storage, which a
+    /// predicate argument reads at the parameter's type, not as bytes.
+    #[test]
+    fn a_predicate_argument_keeps_the_type_of_unnamed_storage() {
+        let records = round_trip_records(
+            "a_proof_may_address_a_local_another_function_shares_the_name_of.md",
+            include_str!(
+                "../../../mdtests/a_proof_may_address_a_local_another_function_shares_the_name_of.md"
+            ),
+        );
+        assert_round_trips(
+            &records,
+            &["ok2((\"s.c\"::g.local(0).storage(implicit) as (int32 *)))"],
+        );
+    }
+
     fn round_trip_field(name: &str, text: &str, field: usize) -> Vec<(String, String)> {
         round_trip_records(name, text)
             .into_iter()

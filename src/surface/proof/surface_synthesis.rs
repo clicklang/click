@@ -7636,8 +7636,19 @@ fn raise_predicate_pointer_argument(
             explicit_qualification: false,
         }));
     }
-    let expression =
+    let mut expression =
         synthesize_surface_pointer_expression(pointer, parameter_binding, state, bound_variables)?;
+    // The address of storage no name reaches yet is a byte pointer. The
+    // argument is the pointer the predicate was applied to, at its own type.
+    if !pointer.program_type().is_character_pointer()
+        && let SyntaxTerm::ProgramExpression(ProgramExpression::Value(held)) = &mut expression
+        && held
+            .value()
+            .pointer()
+            .is_some_and(|storage| storage.address() == pointer.address())
+    {
+        *held = ProgramValue::Pointer(pointer.clone()).into();
+    }
     let expression = spelled_through_parameter_cast(expression, pointer, parameter_binding);
     if pointer.program_type().is_character_pointer()
         && matches!(
