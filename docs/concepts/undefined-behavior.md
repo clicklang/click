@@ -217,6 +217,11 @@ A call that takes the blocks at `x` and `y` and says that the one it gives back
 is `y` has not given back the one at `x`
 (`mdtests/a_block_is_not_usable_after_a_call_stores_the_other_one_it_took.md`,
 `mdtests/a_block_stays_usable_while_a_call_may_have_stored_it.md`).
+A block that a returned list or other resource defined by a `match` or an `if`
+could own at its own parameter is not counted as freed, as when a push says
+`ensures result == n` and gives back `list_at(result)`
+(`mdtests/a_node_stays_usable_while_a_returned_list_may_hold_it.md`,
+`mdtests/a_node_is_not_usable_after_a_call_returns_a_list_that_owns_no_block.md`).
 If the contract does not say whether `result` is `x`, pointers into the block at
 `x` are not refused, which is a known unsound gap. Write `ensures result == x`
 or `ensures result != x` where one of them holds.
@@ -249,6 +254,13 @@ own it
 `mdtests/a_pointer_to_a_list_stays_usable_while_a_list_may_hold_it.md`). An
 allocation the caller held beside the resource cannot own it
 (`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_returns_only_its_header.md`).
+Neither can an allocation that the contract says is another one, by
+`ensures result != p` or by naming a block the call took beside the resource,
+whether it is given back on its own or in a resource that has one case and holds
+no other resource
+(`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_returns_another_block.md`,
+`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_returns_the_node_it_took.md`,
+`mdtests/a_pointer_to_a_list_stays_usable_while_a_returned_node_may_be_its_first.md`).
 A resource handed over with `moves_in` is not freed
 (`mdtests/a_pointer_to_a_list_stays_usable_after_it_is_moved_into_an_abstract_owner.md`).
 Any other list given back could, and the block is not looked at again if that
