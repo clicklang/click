@@ -4848,3 +4848,4 @@ generated in resource bodies. Speed not measured.
 - 19:35 (real, 12-29): 14: (4) refuse at the CALL that is given a field-bearing hiding resource; guard = clause starts unmarked and must be marked (20-40 lines, measured after push). Rows 521, 522 new, to 12.
 
 - 19:41 (real, 12-29): 26: repair + 508 ported onto 916025c86e (~820 lines): 30/30 wrong loops refused, 3 correct lost, comparison running; 508 not closed until 523's join record exists.
+- 19:39 (real, 12-29): master = **58c23e2643** = user's #8210 (generic contracts by declaration, +5,970/-2,104, 79 files). Attack: 29 (Rust), 23 (kernel symbolic reads, C++/Click generics). 7 rechecks 460/467/462 on it.
