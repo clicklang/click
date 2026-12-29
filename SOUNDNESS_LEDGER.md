@@ -4567,3 +4567,4 @@ generated in resource bodies. Speed not measured.
 - 04:06 (real, 12-29): OPENED 425 follow-ups (d41824d187 + master; branch open-one-of-a-count; approved 00:50).
 - 04:14 (real, 12-29): 430+437 on d891ccda60: design/ sweep 0 lost; wrong with unshown size: master accepts 396 of 396, ours 0; correct lost only the two `fact 4 <= n` ones (421's). Three-way trial (421 9bc86f110f + 430 9edec071df + 437) next.
 - 04:16 (real, 12-29): 470 cause confirmed (spell_names replaces names where only an identifier parses: after struct/union and after a file qualifier); repair drafted by lane 27 (keeps the internal name there): USER when tested. Rust enum now a130b5865e on master f52c89c422, checks running. #8184 queued.
+- 04:20 (real, 12-29): 421 candidate 9bc86f110f NOT FINAL: refuses 16 correct programs master verifies (n * 8 block in a nested resource, caller doesn't know n's range; way round: state it); lane 26 fixes. d891ccda60 passes all but the known scaling test.
