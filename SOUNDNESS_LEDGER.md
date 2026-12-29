@@ -4603,3 +4603,4 @@ generated in resource bodies. Speed not measured.
 - 05:54 (real, 12-29): design/ sweep on 458+436+451+468+nightly test over master 4ab9574c9b: 0 lost (28 fail as before); Clippy ok. Queue: 8187, 8192, 8191.
 - 05:55 (real, 12-29): #8147, #8170, #8183 CLEAN (lane 23): 0 of 978 wrong; ~250 correct verify; 0 lost. Lane 23 next: #8186, #8185.
 - 05:57 (real, 12-29): lane 29 read 481's diff, nothing wrong; fp/le running.
+- 05:59 (real, 12-29): **470 READY = d49b789312** (lane 27 local, printing.rs +30; text pr-expansion-names.md): USER. Lane 27 -> #8185; lane 23 -> #8186, 484, 485.
