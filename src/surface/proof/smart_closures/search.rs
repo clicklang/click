@@ -15135,10 +15135,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         // expansion does not need to reconstruct and check a certificate to
         // justify the premise later.
         let mut proof = search_input.clone();
-        for surface in surfaces {
-            let kernel = proof
-                .lower_surface_proposition(surface, "deduce premise")
-                .ok()?;
+        // The scoped citation already contains the resolved proposition.
+        // Materialization adds facts, without changing the binding environment.
+        let citations = cited?;
+        for premise in citations {
+            let surface = &premise.spelling;
+            let kernel = premise.kernel.clone();
             proof = proof.materialize_selected_resource_separation(&kernel)?;
             if !proof.facts().contains_top_level(&kernel)
                 && !normalizes_context_free(&kernel)
@@ -15161,12 +15163,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 .ok()
                 .filter(Proof::is_complete);
         }
-        let premise_pairs = surfaces
+        let premise_pairs = citations
             .iter()
-            .map(|surface| {
-                let kernel = proof
-                    .lower_surface_proposition(surface, "deduce premise")
-                    .ok()?;
+            .map(|premise| {
+                let surface = &premise.spelling;
+                let kernel = premise.kernel.clone();
                 // A listed premise that lowers to a context-free truth needs
                 // no ambient fact authority. Retaining it lets the restricted
                 // derivation erase reflexive field equalities after the
