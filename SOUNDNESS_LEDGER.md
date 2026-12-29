@@ -4674,3 +4674,4 @@ generated in resource bodies. Speed not measured.
 - 09:47 (real, 12-29): 446 attack figures CORRECTED (23): 28 of 705 lost, +123, 3,831 wrong all refused. 484 fact stability clean.
 - 09:50 (real, 12-29): 430+437 on d5415386a1/669b8d8543: wide run, design/, fact stability clean, nothing newly refused; 706 wrong then four large sets running.
 - 09:51 (real, 12-29): 443 candidate (26, ~50 lines on cb9f3ec0e8: publish body facts of folded field resources at entry/calls/loops): closes the form 421 opens; stays a separate commit; stale-fact attack, cost, visibility to show; then USER.
+- 09:55 (real, 12-29): **#7710 candidate = ca27453ca5** (general truth-value rule; closes the `or` gap; new loss: `q == x or q == y` undecided, way round unfold + if + fold; 0 of 300 random newly accepted vs a master build; exception owns pool(7)/drop(r) approved earlier, master refuses). Full run started; 20 rechecks; then USER. 19be0a829d superseded.
