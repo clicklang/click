@@ -5223,7 +5223,7 @@ impl Parser {
                 }
                 Some("owns") => {
                     self.position += 1;
-                    let clause = self.parse_owned_resource_binding()?;
+                    let clause = self.parse_function_contract_memory_binding()?;
                     if hidden_record {
                         self.hold_child_fields_in_a_hidden_record(
                             resource_name,
@@ -5337,7 +5337,7 @@ impl Parser {
                 match self.peek_ident() {
                     Some("owns") => {
                         self.position += 1;
-                        elements.push(self.parse_resource_target(ResourceAccessMode::Own)?);
+                        elements.push(self.parse_function_contract_memory_binding()?);
                         self.expect(Token::Semicolon)?;
                     }
                     Some(other) => {
@@ -9042,6 +9042,9 @@ impl Parser {
             self.position += 1;
             return Ok(ResourceSubject::Parameter { name, index });
         }
+        if let Some(subject) = self.parse_region_resource_subject()? {
+            return Ok(subject);
+        }
         if self.peek_ident() == Some("memory") && self.peek_next() == Some(&Token::LParen) {
             self.position += 1;
             self.expect(Token::LParen)?;
@@ -9244,7 +9247,7 @@ impl Parser {
     ) -> Result<ResourceClause, ClickError> {
         if !self.uninitialized_memory_allowed {
             return Err(self.error(
-                "`uninitialized(p[a..b])` is accepted only in a function contract's `views`, `owns`, `consumes`, or `produces` clause",
+                "`uninitialized(p[a..b])` is accepted only in a function contract's `views`, `owns`, `consumes`, or `produces` clause and in a resource body's `owns` clause",
             ));
         }
         self.position += 2;
@@ -17886,9 +17889,11 @@ impl Parser {
         &mut self,
         mut expression: SyntaxTerm,
     ) -> Result<SyntaxTerm, ClickError> {
-        if matches!(&expression, SyntaxTerm::RegionParameter { .. })
-            || (matches!(&expression, SyntaxTerm::RegionResult(_))
-                && self.peek() == Some(&Token::Dot))
+        if matches!(
+            &expression,
+            SyntaxTerm::RegionParameter { .. } | SyntaxTerm::RegionResource { .. }
+        ) || (matches!(&expression, SyntaxTerm::RegionResult(_))
+            && self.peek() == Some(&Token::Dot))
         {
             return self.parse_call_value_suffix(expression);
         }
@@ -18563,6 +18568,36 @@ impl Parser {
 
     /// Whether a `<region>.result` starts here: a `statement(...)` or
     /// `region(N)` region followed by `.result`. Read ahead only.
+    /// The `(name)` of `R.resource(name)`.
+    fn parse_region_resource_name(&mut self) -> Result<String, ClickError> {
+        self.expect(Token::LParen)?;
+        let name = self.expect_ident("resource name")?;
+        self.expect(Token::RParen)?;
+        Ok(name)
+    }
+
+    /// `R.resource(name)` in resource position, or `None` with nothing read.
+    fn parse_region_resource_subject(&mut self) -> Result<Option<ResourceSubject>, ClickError> {
+        if !matches!(
+            self.peek_ident(),
+            Some("statement" | "region" | "call" | "loop")
+        ) || self.peek_next() != Some(&Token::LParen)
+        {
+            return Ok(None);
+        }
+        let start = self.position;
+        if let Ok(region) = self.parse_code_region_ref()
+            && self.peek() == Some(&Token::Dot)
+            && self.peek_next() == Some(&Token::Ident("resource".to_string()))
+        {
+            self.position += 2;
+            let name = self.parse_region_resource_name()?;
+            return Ok(Some(ResourceSubject::RegionResource { region, name }));
+        }
+        self.position = start;
+        Ok(None)
+    }
+
     fn looks_like_region_result(&mut self) -> bool {
         if !matches!(
             self.peek_ident(),
@@ -18574,7 +18609,7 @@ impl Parser {
         let start = self.position;
         let found = self.parse_code_region_ref().is_ok()
             && self.peek() == Some(&Token::Dot)
-            && matches!(self.peek_next(), Some(Token::Ident(name)) if name == "result" || name == "allocation" || name == "parameter");
+            && matches!(self.peek_next(), Some(Token::Ident(name)) if name == "result" || name == "allocation" || name == "parameter" || name == "resource");
         self.position = start;
         found
     }
@@ -18993,7 +19028,18 @@ impl Parser {
             let region = self.parse_code_region_ref()?;
             let allocation = self.peek_next() == Some(&Token::Ident("allocation".to_string()));
             let parameter = self.peek_next() == Some(&Token::Ident("parameter".to_string()));
+            let resource = self.peek_next() == Some(&Token::Ident("resource".to_string()));
             self.position += 2;
+            // `.resource(name)` is an instance the call hands back: with a
+            // field after it, that model field; alone, the descriptor.
+            if resource {
+                let name = self.parse_region_resource_name()?;
+                return Ok(if self.peek() == Some(&Token::Dot) {
+                    SyntaxTerm::RegionResource { region, name }
+                } else {
+                    SyntaxTerm::Resource(Box::new(ResourceSubject::RegionResource { region, name }))
+                });
+            }
             // `.parameter(name)` is a call's copy of a by-value aggregate
             // argument: an object whose layout the call bound.
             if parameter {
