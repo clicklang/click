@@ -582,6 +582,7 @@ local libc++ copy, which is not included.
 | 476 | 20 | since the user's #8178, 29 of 90 verifying proofs about hidden names fail when expanded (0 of 90 before, but misread then) | expansion writes a bare `s->b` after the return = 475 | tooling | open, with 475; USER told |
 | 477 | 1 | HOLE, old: `(unsigned char *)y + i * 4` with `i` up to 9 (even 1000) and only y[0..8] owned forms a pointer outside the object and verifies | pointer_offset_by_elements_paths puts the undecided bound only on refused paths, which the step drops after proving the defined path's other fact (no overflow) | undefined behaviour; no false ensures or access yet | lane 1: own small fix on master (standing approval if no loss), then looks for the same shape elsewhere. My two reproductions didn't parse; not confirmed by me |
 | 478 | 3 | HOLE, Rust: a contract written for a concrete instance of a generic destructor (`impl Drop for Q<u32>`, since #8173 also `impl Destruct for Q<u32>`) is checked against an EMPTY body and reported as proved: skipped panics, false `ensures` on the destructor | the imported instance has no MIR, it points at the generic function; Rust impl heads aren't refused as C++ templates are | yes (panic not reported; false destructor contract); needs a type that owns nothing | lane 3 fixes on master; standing approval if small |
+| 479 | 21 | `union { int x; int w[4]; }`: `int *q = &a->x; q[2] = 1;` with `owns *a` verifies: a plain union member gets the whole union as its bounds (a struct member, or a union's array member, is refused) | not looked | undefined behaviour, old; no wrong value | open, low; lane 21 sizes |
 
 ## Large findings
 
@@ -4576,3 +4577,4 @@ generated in resource bodies. Speed not measured.
 - 04:26 (real, 12-29): MERGED #8184 (425 follow-ups; 30 of ours).
 - 04:34 (real, 12-29): lane 3 on #8172 so far: 2,500 string programs, 0 wrong, +15 correct, 0 lost.
 - 04:38 (real, 12-29): **444 rule 1 READY = 34097c2ab6** (local, lane 23): 33 of 183 wrong refused, 0 of 217 lost, 32 of 32 'always overwritten, unsaid' lost (way round: invariant): USER with 421. Lane 23 attacks #8147, #8170, #8183.
+- 04:40 (real, 12-29): ATTACK on #8181 clean (lane 21): 0 of 165 aimed false, ~36 correct gained, 0 of 4,054 lost.
