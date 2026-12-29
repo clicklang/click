@@ -595,6 +595,7 @@ local libc++ copy, which is not included.
 | 489 | 29 | as 481, old: a freed block isn't seen as gone when `p == x` comes only from a C branch, when the inequality is on integer addresses, or between displaced pointers | the lookup doesn't connect them | undefined use; no wrong value | lane 29, on top of 5c6f76a5fc |
 | 490 | 7 | HOLE (old): a block held through a non-recursive resource whose body is a `match` isn't seen as freed when a call takes it and returns another block with `ensures result != x`; the old pointer may still be used | a returned resource with several cases is taken as able to own any block | undefined use; no wrong value | lane 7, on 36494e76de |
 | 491 | 20 | a contract with both `owns mutex_use(&c->mu, contents(c))` and `owns mutex_use(&c->mu)` ends in an internal error ("declared twice") | not looked | no, diagnostic | lane 20 notes the cause: USER |
+| 492 | 26/12 | gap: part of a block kept in a *named child* of a resource, and an extern call that is given the allocation but less than the whole block frees it; the kept part is still used | 421 refuses it when the part sits directly in the resource, not one level down | needs an extern contract no checked body can meet; old | open, not a blocker for 421; lane 26 after 421 |
 
 ## Large findings
 
@@ -4632,3 +4633,4 @@ generated in resource bodies. Speed not measured.
 - 07:14 (real, 12-29): 475/476 RECOMMENDATION CHANGED (lane 20): option A alone (bare name reads the right object; 250-350 lines, fixes both; 265 of 335 expansions fail on master). B + full 476 same size. ASK USER. 491 cause: wrong error class; lane 20 prepares. 481: gate, Clippy, scaling, audit ok; w-481 merged on 88fd73790f, Clippy ok; waits design sweep, le/fp (29), 1,080 (7).
 - 07:21 (real, 12-29): 421+430+437+481 (lane 12): size sets 0 false (master 423), 2 correct lost (allocation(q, n)); equal-name set 536 wrong: master accepts 416, ours 144 = 32 row 490 + 112 documented gap (result maybe the old block); 0 lost of 536.
 - 07:22 (real, 12-29): **319 READY = 4196f3c11c** (after 46/95; text pr-forget-at-take; same 3 losses as approved 12-26; 5-8% per round trip). 479 = 875360faac + 9438526dc3 (test edit), checks running. Lane 13 asked for 46/95's page + PR text -> USER.
+- 07:25 (real, 12-29): 421 loses 0 of 1,304 correct in the four large sets; two known causes. d5415386a1 = 36494e76de + 430 + 437 (lane 12 local), building. 446: +412, -18, 0 false, 10,222 files 0 lost (lane 19).
