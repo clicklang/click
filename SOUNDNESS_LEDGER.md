@@ -4714,3 +4714,4 @@ generated in resource bodies. Speed not measured.
 - 12:07 (real, 12-29): 669b8d8543 does NOT bring 421's replace loops back (21: 10 correct refused, 6 of them verified on master; 12 wrong refused). 26 builds the repair on top of 430.
 - 12:07 (real, 12-29): **490 READY 52a4ea0932** (fact stability 0 of 1,024,982 failing); text ready; after 421 + typed push in 7.
 - 12:08 (real, 12-29): 421 replace loops, way round without ensures: 10/10 correct verify, but 12/12 wrong accepted (master 11; the 1 = nested, NEWLY WEAKER? asked 26). In page + PR text; user told.
+- 12:08 (real, 12-29): **485 change = 93886b7163** (7f3228b044 superseded: failed a nightly scaling limit), gate rerunning, not ready. 23 needs the user's word to push new branches soundness-23-resource-literals (484), -member-address (485): in the question. 444 rule 1 merged = 92bca36d05 local.
