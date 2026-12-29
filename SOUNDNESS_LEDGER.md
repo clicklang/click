@@ -632,6 +632,7 @@ local libc++ copy, which is not included.
 | 526 | two searches for which pointer a cell may hold (recent_stores_kept_new_blocks_out_of, recent_values_possibly_read in memory_loads.rs) skip a store that starts inside the cell at another address; on master; no program yet | lane 19, by reading | 17 tries to build one on 58c23e2643; cured in 19's a6b9ae4998 |
 | 527 | FALSE REFUSAL (old): a Rust generic method inside a generic impl is refused: signature mismatch `H<T>` against `H<u32>` | lane 29 | cause + size, local fix if small |
 | 528 | internal message 'execution identity beside a live state' when a popped `Result` whose payload has a Drop is ignored; `match` in the proof avoids it (old) | lane 29 | cause + size; wording to the user |
+| 529 | SEVERE, wrong value (old): two instances of a generic function without self inside a generic Rust impl get one name when only the method's own type arguments differ, and both calls use the types recorded last; a truncated value verifies | lane 29: `qualified_function_name_at` (languages/rust/charon.rs) omits the method's own type arguments; complete program: do not push | lane 29 fixes with 527 -> standing approval if small |
 
 ## Large findings
 
@@ -4871,3 +4872,5 @@ generated in resource bodies. Speed not measured.
 
 - 20:19 (real, 12-29): 29: **#8210 Rust part: nothing false in 482 false crates (204 with a true twin that verifies), 0 lost** of 176 sidecars + 263 own; 8 gained. 23 does kernel/C++ part.
 - 20:31 (real, 12-29): **12: 430+437 = 5f2aed9254** on 58c23e2643, gate 11,562 ok; audits, design, wide sample running; witness fix 8266b95f28 local (+78/-7; compare with #7710 first). 26 rebases, 23 attacks.
+
+- 20:35 (real, 12-29): 29: 469, 472, 473 hashes stay on 58c23e2643 (dry merge clean); **489 new hash ccf725c9b6**, gate running.
