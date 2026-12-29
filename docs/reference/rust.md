@@ -3512,7 +3512,7 @@ option. Even `Pending` can move out this way. The vector is empty at
 scope exit.
 
 For `Vec<Option<Cleanup<U>>>`,
-[`optional_batch`](https://github.com/clicklang/click/blob/master/design/charon-trial/composable-drop/slot.click#L136-L143)
+[`optional_batch`](https://github.com/clicklang/click/blob/master/design/charon-trial/composable-drop/slot.click#L141-L148)
 uses the same bound on `j` and matches `vec::get(a, j)`. The arms are
 `Option::None => true` and
 `Option::Some(x) => (x != composable_drop::Cleanup<U>::Pending)`.
@@ -3525,9 +3525,26 @@ to `Option`, `Result` and crate enums. At an enum with its own `Drop`,
 the consuming method takes over.
 It checks the method call and destruction of the resulting fields.
 For example, `parcels` proves both conditions for a `Pair` but only
-one for an `Item`. A second collection along the same ownership path,
-as in `Vec<Option<Vec<Cleanup<T>>>>`, still needs a separate rule for
-its own live indices and is refused.
+one for an `Item`.
+
+Each nested vector contributes its own live indices. For
+`Vec<Option<Vec<Cleanup<V>>>>`,
+[`nested_batch`](https://github.com/clicklang/click/blob/master/design/charon-trial/composable-drop/slot.click#L251-L260)
+matches `vec::get(a, j)` for each `j < vec::len(a)`. In the
+`Option::Some(row)` arm, prove
+`k < vec::len(row) implies vec::get(row, k) != composable_drop::Cleanup<V>::Pending`.
+The length belongs to that row. Neither `None` nor an empty row needs
+evidence about a `Cleanup` value.
+
+Quantify `k` just outside the match because each arm needs a Boolean
+value. Keep the bound on `k` inside `Some`, where the row is in scope.
+For two adjacent vectors, put the inner quantifier under the outer
+bound, as in `groups`.
+
+In `packed_row`, a push initializes a local row. Fold the option around
+the current row before moving it into the outer vector. In `recover_row`,
+`remove(0)` transfers the entire first slot to the result. Its row may
+contain `Pending`. The proof shows that the only remaining slot is `None`.
 
 Each consuming method reached by vector cleanup can have zero or more
 `requires` clauses. Each must be `true`, `false` or a comparison of

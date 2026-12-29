@@ -19,5 +19,5 @@ theorem true_requirement_proves_false(x: uint32) {
 ```
 
 ```expect
-fail: could not lower requirement
+fail: a quantified proposition cannot be the condition of an `if` expression
 ```
