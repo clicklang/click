@@ -4811,3 +4811,4 @@ generated in resource bodies. Speed not measured.
 - 17:44 (real, 12-29): rows 516, 517 new (false refusals, 27).
 - 17:47 (real, 12-29): **#8207 (46/95/427) MERGED; master = 66031a8638.** Next: 319 (13), 490 + 440 (7), 432 (20) on typed pushes.
 - 17:48 (real, 12-29): 7's hashes on master 66031a8638: 490 79ec7ed1ce, test split 6b8e45aa55, 440 fbb42db43c (460+467 079a0dc759, 462 3d901c3dc6 unchanged); needs typed text naming them "and later merges of master into them". 490 on d45601e1e7 all clean; new hash's gate running.
+- 17:48 (real, 12-29): 26: repair + 508 local on 669b8d8543: 154/154 losses back, 18/18 wrong malloc loops refused; closing copies of the kept pointer (last: through &z); uninitialized(...) reason to be tested on 66031a8638; n_pass open; waits for 12's hash.
