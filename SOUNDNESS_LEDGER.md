@@ -4580,3 +4580,4 @@ generated in resource bodies. Speed not measured.
 - 04:38 (real, 12-29): **444 rule 1 READY = 34097c2ab6** (local, lane 23): 33 of 183 wrong refused, 0 of 217 lost, 32 of 32 'always overwritten, unsaid' lost (way round: invariant): USER with 421. Lane 23 attacks #8147, #8170, #8183.
 - 04:40 (real, 12-29): ATTACK on #8181 clean (lane 21): 0 of 165 aimed false, ~36 correct gained, 0 of 4,054 lost.
 - 04:43 (real, 12-29): lane 29's second compiler run on 6534df660e: 736 false claims all refused (nested loops, structs through two calls), 263 of 462 true proved. 472 = b670022e5e alone.
+- 04:45 (real, 12-29): **421 candidate 7aebce817e** (16 lost correct ones back; 12 wrong twins refused); 9bc86f110f results: gate ok, design/ 0 lost, le 373/375, arena +3.9% (calls +40%). Conditional block with n * 8 skipped on master: likely closed by 437's a3d2e322e5; lane 26 checks.
