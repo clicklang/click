@@ -3149,6 +3149,27 @@ fn a_generic_rust_head_is_located_by_its_path() {
     assert!(parsed_function_body(source, "Fn").is_err());
 }
 
+/// The reference's inferred `owns` has no terminator. Even when there is a
+/// later proof it must have its own site after the contract.
+#[test]
+fn an_inferred_resource_does_not_take_a_written_claims_proof() {
+    let source = r#"verifying "cells.rs";
+        fn set(x: &mut u32) { ensures *x == 3 by { step_until(function.exit); } }"#;
+    let file =
+        parser::parse_with_layouts_and_aggregate_objects(source, parser::ProgramLayouts::default())
+            .unwrap();
+    let regions = claim_source_regions(source, &file, ClaimLocationScope::Innermost).unwrap();
+    let site = |role| {
+        regions
+            .iter()
+            .find(|region| region.role == role)
+            .map(|region| region.anchor)
+    };
+    assert_eq!(site(ClaimRole::Ensure(0)), None);
+    assert_eq!(site(ClaimRole::Ensure(1)), source.find("ensures"));
+    assert_eq!(site(ClaimRole::Contract), source.rfind('}'));
+}
+
 /// A sidecar writes an inherent method inside its `impl` block; the block
 /// the parser builds for it records the method's own body.
 #[test]
