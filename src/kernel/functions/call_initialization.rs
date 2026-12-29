@@ -901,14 +901,38 @@ pub(in crate::kernel) fn with_evaluated_body_clause(
 /// Cost is the clauses of the owners, and none where no definition has an
 /// `uninitialized(...)` clause.
 pub(in crate::kernel) fn with_folded_body_initialization<'a>(
-    mut state: ExecutionState,
+    state: ExecutionState,
     owners: impl Iterator<Item = &'a ResourceFact> + Clone,
     definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
 ) -> ExecutionState {
+    record_folded_body_initialization(state, owners, definitions, false, assumptions)
+}
+
+/// [`with_folded_body_initialization`] for the `owners` a call returns. They
+/// are recorded even where nothing is marked unwritten: the call may have
+/// taken their bytes with the evidence that the caller wrote them, and the
+/// caller can read such bytes while they are still folded. That costs the
+/// clauses of the owners returned.
+pub(super) fn with_returned_body_initialization<'a>(
+    state: ExecutionState,
+    owners: impl Iterator<Item = &'a ResourceFact> + Clone,
+    definitions: &[CompositeResourceDefinition],
+    assumptions: &PureFactContext,
+) -> ExecutionState {
+    record_folded_body_initialization(state, owners, definitions, true, assumptions)
+}
+
+fn record_folded_body_initialization<'a>(
+    mut state: ExecutionState,
+    owners: impl Iterator<Item = &'a ResourceFact> + Clone,
+    definitions: &[CompositeResourceDefinition],
+    returned: bool,
+    assumptions: &PureFactContext,
+) -> ExecutionState {
     let unwritten = folded_unwritten_ranges(&state, owners.clone(), definitions, assumptions);
     state = state.with_initialization_view(unwritten.iter(), []);
-    if !state.holds_unwritten_objects() {
+    if !returned && !state.holds_unwritten_objects() {
         return state;
     }
     // The fold that made each owner checked its clauses.
@@ -931,31 +955,82 @@ pub(in crate::kernel) fn with_folded_body_initialization<'a>(
                     assumptions,
                 )
             }
-            // A guarded body claims nothing until its guard is known.
-            composite @ Resource::Composite { name, .. }
-                if definitions
-                    .binary_search_by(|definition| definition.name().cmp(name))
-                    .is_ok_and(|index| definitions[index].condition.is_none()) =>
-            {
-                let Ok(children) = super::composite_expansion::lower_composite_resource_contained(
-                    composite,
-                    definitions,
-                    &state,
-                    &established,
-                ) else {
-                    continue;
-                };
-                super::composite_expansion::open_composite_memory_initialization(
-                    composite,
-                    definitions,
-                    &children,
-                    state.clone(),
-                    assumptions,
-                )
-                .unwrap_or(state)
-            }
+            composite @ Resource::Composite { .. } => record_composite_body_initialization(
+                state,
+                composite,
+                definitions,
+                returned.then_some(&mut Vec::new()),
+                &established,
+                assumptions,
+            ),
             _ => state,
         };
+    }
+    state
+}
+
+/// The body of one `composite`, and with `enclosing` also the bodies folded in
+/// it: the caller can read what any of them owns. `enclosing` holds the
+/// definitions being opened, and none is opened inside itself. So this visits
+/// clauses the body states, and never a recursive one's tail.
+fn record_composite_body_initialization(
+    state: ExecutionState,
+    composite: &Resource,
+    definitions: &[CompositeResourceDefinition],
+    enclosing: Option<&mut Vec<usize>>,
+    established: &PureFactContext,
+    assumptions: &PureFactContext,
+) -> ExecutionState {
+    let Resource::Composite { name, .. } = composite else {
+        return state;
+    };
+    let Ok(index) = definitions.binary_search_by(|definition| definition.name().cmp(name)) else {
+        return state;
+    };
+    if enclosing.as_ref().is_some_and(|open| open.contains(&index)) {
+        return state;
+    }
+    // A guarded body claims nothing until its guard is known.
+    if !super::composite_expansion::composite_body_is_held(
+        composite,
+        definitions,
+        &state,
+        assumptions,
+    ) {
+        return state;
+    }
+    let Ok(children) = super::composite_expansion::lower_composite_resource_contained(
+        composite,
+        definitions,
+        &state,
+        established,
+    ) else {
+        return state;
+    };
+    let mut state = super::composite_expansion::open_composite_memory_initialization(
+        composite,
+        definitions,
+        &children,
+        state.clone(),
+        assumptions,
+    )
+    .unwrap_or(state);
+    if let Some(enclosing) = enclosing {
+        enclosing.push(index);
+        for child in children
+            .iter()
+            .filter(|child| child.is_own() && child.has_proven_positive_quantity(assumptions))
+        {
+            state = record_composite_body_initialization(
+                state,
+                child.resource(),
+                definitions,
+                Some(&mut *enclosing),
+                established,
+                assumptions,
+            );
+        }
+        enclosing.pop();
     }
     state
 }
@@ -1011,6 +1086,8 @@ pub(in crate::kernel) fn handed_over_bytes<'a>(
         } else {
             Vec::new()
         },
+        consumed: Vec::new(),
+        unnamed: Vec::new(),
     }
 }
 

@@ -15,7 +15,6 @@ fn aliased_byte_output_lookup_ignores_unrelated_memory_and_alias_history() {
                 &state,
                 &state,
                 function.contract_interface(),
-                &[],
                 &ResourceContext::new(),
                 &mut post_state,
                 &assumptions,
@@ -1189,6 +1188,77 @@ fn opening_children_that_hold_unwritten_bytes_is_linear_in_them() {
     }
 }
 
+/// A call that returns folded bodies records the clauses of each, also those
+/// folded inside another. It opens a definition once on the way down, so a
+/// recursive body costs no more than its first level.
+#[test]
+fn recording_the_bodies_a_call_returns_is_linear_in_their_clauses() {
+    let parameter = || vec![program_parameter("p", ProgramType::Int32.ptr())];
+    let folded = |name: &str| {
+        ResourceSpec::composite(
+            ResourceAccessMode::Own,
+            name.into(),
+            vec![crate::kernel::program_expression::variable("p")],
+            vec![ProgramType::Int32.ptr()],
+        )
+    };
+    let nest = |depth: u64| {
+        (0..depth)
+            .map(|level| {
+                // The last level folds the first again.
+                let inner = format!("level{:04}", (level + 1) % depth);
+                CompositeResourceDefinition::new(
+                    format!("level{level:04}"),
+                    parameter(),
+                    None,
+                    false,
+                    vec![folded(&inner)],
+                    vec![],
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let work = |bodies: u64, depth: u64| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let definitions = nest(depth);
+        let owners: Vec<_> = (0..bodies)
+            .map(|index| {
+                ResourceFact::own(Resource::Composite {
+                    name: "level0000".into(),
+                    arguments: vec![
+                        crate::kernel::test_terms::int32_pointer(parameter_address(
+                            1_000_000 + index,
+                        ))
+                        .into(),
+                    ]
+                    .into(),
+                })
+            })
+            .collect();
+        let state = ExecutionState::new().with_resource_context(
+            ResourceContext::new().unchecked_with_facts(owners.iter().cloned()),
+        );
+        let assumptions = PureFactContext::new();
+        crate::instrumentation::measure_deterministic_work(|| {
+            super::call_initialization::with_returned_body_initialization(
+                state,
+                owners.iter(),
+                &definitions,
+                &assumptions,
+            )
+        })
+        .1
+    };
+    for samples in [
+        [8, 32, 128].map(|bodies| work(bodies, 2)),
+        [8, 32, 128].map(|depth| work(2, depth)),
+    ] {
+        for pair in samples.windows(2) {
+            assert!(pair[1] > pair[0] && pair[1] <= pair[0] * 5, "{samples:?}");
+        }
+    }
+}
+
 /// A body that states no fact is assembled from its own pieces, whatever else
 /// is held. Comparing two contexts asks this once for each folded resource.
 #[test]
@@ -1772,5 +1842,62 @@ fn a_fold_of_a_held_clause_ignores_equal_pointers() {
         });
         assert_eq!(samples[0], samples[1], "{samples:?}");
         assert_eq!(samples[1], samples[2], "{samples:?}");
+    }
+}
+
+/// A call drops what the caller wrote in the memory it consumes, by one lookup
+/// for each range and none for any other object the caller wrote.
+#[test]
+fn a_call_forgets_writes_in_what_it_consumes_without_visiting_others() {
+    let work = |taken: u64, others: u64| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let assumptions = PureFactContext::new();
+        let object = |index| parameter_address(2_000_000 + index);
+        let mut memory = SymbolicMemory::new();
+        for index in 0..taken + others {
+            memory = memory
+                .with_uninitialized_object(object(index), 4)
+                .with_initialized_object(&object(index), 4);
+        }
+        let consumed = (0..taken)
+            .map(|index| {
+                MemoryRange::new_with_element_width(
+                    object(index),
+                    &KernelTerm::int32_literal(0),
+                    &KernelTerm::int32_literal(1),
+                    4,
+                )
+            })
+            .collect::<Vec<_>>();
+        let edge = |handed_over: Option<&HandedOverBytes>| {
+            let before = memory.clone();
+            crate::instrumentation::measure_deterministic_work(|| {
+                before.with_bounded_call_memory_havoc(
+                    crate::kernel::Variable(3_000_000),
+                    &consumed,
+                    &assumptions,
+                    None,
+                    None,
+                    handed_over,
+                    &[],
+                    None,
+                    None,
+                )
+            })
+        };
+        let (_, plain) = edge(None);
+        let (after, forgetting) = edge(with_consumed_bytes(None, &consumed, false).as_ref());
+        for index in 0..taken + others {
+            assert_eq!(
+                after.has_initialized_bytes_at(&object(index), 4),
+                index >= taken
+            );
+        }
+        forgetting - plain
+    };
+    let one = work(1, 0);
+    for size in [16, 128, 512] {
+        assert!(work(1, size) <= one + 2, "{size}");
+        assert!(work(size, 0) <= one * size as usize, "{size}");
     }
 }

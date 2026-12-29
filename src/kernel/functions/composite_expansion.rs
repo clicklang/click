@@ -1230,6 +1230,23 @@ pub fn open_instance_body_initialization(
     )
 }
 
+/// Whether `composite` has a body here: it has no guard, or `assumptions`
+/// decide that its guard holds.
+pub(super) fn composite_body_is_held(
+    composite: &Resource,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> bool {
+    let Ok((definition, bound)) = bind_composite_resource_parameters(composite, definitions, state)
+    else {
+        return false;
+    };
+    let mut budget = ExecutionBudget::beside_live_state();
+    evaluate_composite_resource_body_condition(definition, &bound, assumptions, &mut budget)
+        == Some(true)
+}
+
 /// What opening `composite` exposes, or folding it packs, at `state`, where
 /// the bytes it covers are read from memory, no witness or match chooses its
 /// body, and its guard is decided. A false guard leaves an empty body. A
