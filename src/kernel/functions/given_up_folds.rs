@@ -169,6 +169,11 @@ fn read_fold<'a>(
             .map(|argument| position(argument).and_then(|at| values.get(at)?.clone()))
             .collect()
     };
+    // The fold is held, so what its clauses need was shown when it was made.
+    let assumptions = &assumptions
+        .clone()
+        .assume_entry_clause_spans()
+        .assume_held_resource_domains();
     let mut evaluation = ExecutionState::at_state(state);
     for (parameter, value) in definition.parameters.iter().zip(&values) {
         if let Some(value) = value {
@@ -185,12 +190,6 @@ fn read_fold<'a>(
             == Some(false)
     }) {
         return;
-    }
-    let in_arms = arms.iter().flat_map(|arm| &arm.children);
-    for child in definition.children.iter().chain(in_arms) {
-        crate::instrumentation::record_deterministic_work(1);
-        let arguments = passed(&child.arguments);
-        pending.push((&child.resource, arguments, None, inside.clone()));
     }
     if inside.is_some() {
         // The cells the clauses below may read a pointer from.
@@ -209,6 +208,44 @@ fn read_fold<'a>(
             }
         }
     }
+    // A clause's argument, without what it needs, such as that `n * 8` is in
+    // range: only the code that made the fold need know that.
+    let value = |argument: &SpecExpression| {
+        let mut budget = ExecutionBudget::beside_live_state();
+        let paths = crate::kernel::spec::evaluate_resource_child_argument_paths(
+            &evaluation,
+            argument,
+            assumptions,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &mut budget,
+        )
+        .ok()?;
+        let mut values = paths.into_iter().filter_map(|path| match path.outcome {
+            ExpressionOutcome::Value(value) => Some(value.native().into_owned()),
+            _ => None,
+        });
+        values.next().filter(|_| values.next().is_none())
+    };
+    let read = |arguments: &[SpecExpression]| -> Vec<_> {
+        passed(arguments)
+            .into_iter()
+            .zip(arguments)
+            .map(|(passed, argument)| {
+                passed.or_else(|| inside.as_ref().and_then(|_| value(argument)))
+            })
+            .collect()
+    };
+    for child in &definition.children {
+        crate::instrumentation::record_deterministic_work(1);
+        let arguments = read(&child.arguments);
+        pending.push((&child.resource, arguments, None, inside.clone()));
+    }
+    for child in arms.iter().flat_map(|arm| &arm.children) {
+        crate::instrumentation::record_deterministic_work(1);
+        let arguments = passed(&child.arguments);
+        pending.push((&child.resource, arguments, None, inside.clone()));
+    }
     let in_arms = arms.iter().flat_map(|arm| &arm.contains);
     for clause in definition.contains.iter().chain(in_arms) {
         crate::instrumentation::record_deterministic_work(1);
@@ -222,37 +259,18 @@ fn read_fold<'a>(
         match term {
             ResourceTerm::Composite {
                 name, arguments, ..
-            } => {
-                let mut values = passed(arguments);
-                if inside.is_some()
-                    && values.iter().any(Option::is_none)
-                    && let Ok(Ok(owned)) = evaluate_function_resource_spec(
-                        &evaluation,
-                        clause,
-                        assumptions,
-                        &mut ExecutionBudget::beside_live_state(),
-                    )
-                    && let Resource::Composite { arguments, .. } = owned.resource()
-                {
-                    values = arguments
-                        .iter()
-                        .map(|argument| argument.as_program_value().cloned())
-                        .collect();
-                }
-                pending.push((name, values, None, inside.clone()));
-            }
+            } => pending.push((name, read(arguments), None, inside.clone())),
             ResourceTerm::Token {
                 name, arguments, ..
             } if name == ResourceFact::ALLOCATION_RESOURCE_NAME
                 && (inside.is_some() || arguments.first().and_then(position).is_some()) =>
             {
-                let mut budget = ExecutionBudget::beside_live_state();
-                let Ok(Ok(token)) =
-                    evaluate_function_resource_spec(&evaluation, clause, assumptions, &mut budget)
-                else {
+                let [pointer, bytes] = arguments.as_slice() else {
                     continue;
                 };
-                if let Some((pointer, bytes)) = token.allocation_size()
+                if let Some(ProgramValue::Pointer(pointer)) = value(pointer)
+                    && let Some(bytes) = value(bytes)
+                        .and_then(|bytes| AllocationSize::from_value(ExecutionValue::Native(bytes)))
                     && pointer.address() != &Address::null()
                     && !pointers_proven_equal_for_memory_resolution(
                         pointer.address(),
