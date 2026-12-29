@@ -3688,6 +3688,10 @@ id = "library.function.vec::position_mut"
 path = "reference/library/index.md#borrowed-vector-iteration"
 
 [[item]]
+id = "library.rust.Vec::drop"
+path = "reference/library/index.md#vect-methods"
+
+[[item]]
 id = "library.rust.Vec::index"
 path = "reference/library/index.md#vect-methods"
 

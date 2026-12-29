@@ -482,12 +482,21 @@ pub(in crate::surface) fn initial_call_state(
     let parameter_binding = ParameterBinding::new(parameters, &arguments)
         .with_index(&parameter_index)
         .with_globals(globals);
+    // A constructor starts with its object unwritten, whatever its clauses
+    // own: the fields have no entry value to name.
+    let constructed = function
+        .contract_interface()
+        .construction_parameter()
+        .and_then(|(index, _)| parameters.get(index))
+        .map(|parameter| parameter.name());
     let mut loadable_ranges = BTreeMap::new();
     for requirement in requires {
         if let Some((name, bytes)) = concrete_loadable_block(requirement, parameter_binding)? {
             loadable_ranges.insert(name, bytes);
         }
-        if let Requirement::Resource(resource) = requirement {
+        if let Requirement::Resource(resource) = requirement
+            && !names_constructed_storage(resource, constructed)
+        {
             for (name, bytes) in concrete_access_resource_blocks(resource, parameter_binding)? {
                 loadable_ranges.insert(name, bytes);
             }
@@ -502,8 +511,13 @@ pub(in crate::surface) fn initial_call_state(
     // In particular, a resource such as `pointer[0..1]` must follow the
     // pointer value already present in the entry state, rather than deriving
     // a second pointer from the raw memory-load term for the pointer slot.
-    let memory =
-        materialize_symbolic_access_resource_cells(memory, &state, requires, parameter_binding)?;
+    let memory = materialize_symbolic_access_resource_cells(
+        memory,
+        &state,
+        requires,
+        constructed,
+        parameter_binding,
+    )?;
     let (memory, unplaced_padding) =
         mark_uninitialized_resource_memory(memory, &state, requires, parameter_binding)?;
     let state = state.with_function_entry_memory(memory);
@@ -537,11 +551,9 @@ pub(in crate::surface) fn initial_call_state(
         },
     )?;
     let state = state.with_clause_padding(&opened_padding, &entry_assumptions);
-    let mut state = crate::kernel::execution_state_with_assumed_mutex_inputs(
-        state
-            .with_resource_context(resources)
-            .recording_unwritten_holdings(),
-    );
+    let mut state = state
+        .with_resource_context(resources)
+        .recording_unwritten_holdings();
     if !aggregate_parameters.is_empty() {
         state = crate::kernel::with_resource_keyed_aggregate_proof_inputs(state, function);
     }
@@ -653,30 +665,51 @@ pub(in crate::surface) fn initial_call_state(
     Ok((state, arguments, entry_assumptions))
 }
 
+/// The variable whose own storage `expression` addresses, without a load.
+fn root_parameter_name(expression: &ProgramExpression) -> Option<&str> {
+    match expression {
+        ProgramExpression::Variable(name) => name.named(),
+        ProgramExpression::PointerOffsetBytes { pointer, .. }
+        | ProgramExpression::Subobject { pointer, .. }
+        | ProgramExpression::AddressOf(pointer)
+        | ProgramExpression::CheckedObjectAddress(_, pointer) => root_parameter_name(pointer),
+        ProgramExpression::Add(pointer, _) | ProgramExpression::Subtract(pointer, _) => {
+            root_parameter_name(pointer)
+        }
+        ProgramExpression::TypedLoad {
+            pointer,
+            value_type,
+            ..
+        } if value_type.array_element_type().is_some() => root_parameter_name(pointer),
+        _ => None,
+    }
+}
+
+/// Whether a memory clause names storage inside the object that a constructor
+/// builds, `constructed` being that object's parameter.
+fn names_constructed_storage(resource: &ResourceClause, constructed: Option<&str>) -> bool {
+    let segments = match resource {
+        ResourceClause::Named { resource, .. } => {
+            return names_constructed_storage(resource, constructed);
+        }
+        ResourceClause::OwnMemory(segment) | ResourceClause::ViewMemory(segment) => {
+            std::slice::from_ref(segment)
+        }
+        ResourceClause::MemoryAggregate { segments, .. } => segments,
+        _ => return false,
+    };
+    constructed.is_some()
+        && segments
+            .iter()
+            .any(|segment| root_parameter_name(&segment.base) == constructed)
+}
+
 /// A contract may transfer memory reached through a copied pointer value,
 /// but cannot borrow or transfer the callee's private parameter object.
 fn reject_aggregate_parameter_storage_resource(
     resource: &ResourceClause,
     parameters: &BTreeSet<&str>,
 ) -> Result<(), ClickError> {
-    fn root(expression: &ProgramExpression) -> Option<&str> {
-        match expression {
-            ProgramExpression::Variable(name) => name.named(),
-            ProgramExpression::PointerOffsetBytes { pointer, .. }
-            | ProgramExpression::Subobject { pointer, .. }
-            | ProgramExpression::AddressOf(pointer)
-            | ProgramExpression::CheckedObjectAddress(_, pointer) => root(pointer),
-            ProgramExpression::Add(pointer, _) | ProgramExpression::Subtract(pointer, _) => {
-                root(pointer)
-            }
-            ProgramExpression::TypedLoad {
-                pointer,
-                value_type,
-                ..
-            } if value_type.array_element_type().is_some() => root(pointer),
-            _ => None,
-        }
-    }
     let segments = match resource {
         ResourceClause::Named { resource, .. } => {
             return reject_aggregate_parameter_storage_resource(resource, parameters);
@@ -688,7 +721,9 @@ fn reject_aggregate_parameter_storage_resource(
         _ => return Ok(()),
     };
     for segment in segments {
-        if let Some(parameter) = root(&segment.base).filter(|name| parameters.contains(name)) {
+        if let Some(parameter) =
+            root_parameter_name(&segment.base).filter(|name| parameters.contains(name))
+        {
             return Err(ClickError::new(format!(
                 "by-value parameter `{parameter}` supplies its field values directly; its private storage cannot be an input resource"
             )));
@@ -844,6 +879,7 @@ fn materialize_symbolic_access_resource_cells(
     mut memory: SymbolicMemory,
     state: &ExecutionState,
     requires: &[Requirement],
+    constructed: Option<&str>,
     parameter_binding: ParameterBinding<'_>,
 ) -> Result<SymbolicMemory, ClickError> {
     let mut entry_frame = ExecutionState::new();
@@ -864,6 +900,9 @@ fn materialize_symbolic_access_resource_cells(
         let Requirement::Resource(resource) = requirement else {
             continue;
         };
+        if names_constructed_storage(resource, constructed) {
+            continue;
+        }
         match resource.without_name() {
             // A resource held only under a condition seeds nothing: its
             // memory is not known to be held at entry.
@@ -1783,7 +1822,7 @@ fn resource_context_visiting_clauses(
                 entry_state: &lowering_state,
                 state: &lowering_state,
                 result: None,
-                allow_symbolic_resource_arguments: true,
+                site: ClauseSite::Entry,
                 base_assumptions,
             }
             .facts(resource)?;
@@ -1957,20 +1996,31 @@ fn lower_single_proof_clause(
         entry_state,
         state,
         result,
-        allow_symbolic_resource_arguments: false,
+        site: ClauseSite::Proof,
         base_assumptions: assumptions,
     };
-    if matches!(resource, ResourceClause::MemoryAggregate { .. }) {
-        let mut facts = lowering.facts(resource)?;
-        if facts.len() != 1 {
-            return Err(ClickError::new(format!(
-                "resource clause expands to {} typed memory facts where one fact is required",
-                facts.len()
-            )));
-        }
-        return Ok(facts.pop().expect("resource clause fact count was checked"));
+    lowering.one(resource)
+}
+
+/// Lower the clauses that supply the memory for checking a definition's
+/// declared facts. No ownership from this provisional body reaches a proof.
+pub(in crate::surface) fn lower_resource_definition_clause(
+    resource: &ResourceClause,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Result<ResourceFact, ClickError> {
+    let values = resource_clause_parameter_values(resource, parameter_binding)?;
+    ClauseLowering {
+        parameters: &ClauseParameters::new(parameter_binding.parameters, &values, state)
+            .with_index(parameter_binding.index),
+        entry_state: state,
+        state,
+        result: None,
+        site: ClauseSite::Definition,
+        base_assumptions: assumptions,
     }
-    lowering.single(resource)
+    .one(resource)
 }
 
 pub(in crate::surface) fn lower_resource_clause_facts_at_state_with_result_and_entry(
@@ -1990,7 +2040,7 @@ pub(in crate::surface) fn lower_resource_clause_facts_at_state_with_result_and_e
         entry_state,
         state,
         result: Some(FixedStateResult::Retained(result)),
-        allow_symbolic_resource_arguments: false,
+        site: ClauseSite::Proof,
         base_assumptions,
     }
     .facts(resource)
@@ -2053,18 +2103,42 @@ impl<'a> ClauseParameters<'a> {
     }
 }
 
+/// An entry or a resource definition can describe a mutex authority
+/// before there is an acquisition. Only the entry defers argument loads.
+/// A proof operation always needs the actual protocol identity.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClauseSite {
+    Entry,
+    Definition,
+    Proof,
+}
+
 struct ClauseLowering<'a> {
     parameters: &'a ClauseParameters<'a>,
     entry_state: &'a ExecutionState,
     state: &'a ExecutionState,
     result: Option<FixedStateResult<'a>>,
-    allow_symbolic_resource_arguments: bool,
+    site: ClauseSite,
     base_assumptions: &'a PureFactContext,
 }
 
 impl ClauseLowering<'_> {
+    fn one(&self, resource: &ResourceClause) -> Result<ResourceFact, ClickError> {
+        if matches!(resource, ResourceClause::MemoryAggregate { .. }) {
+            let mut facts = self.facts(resource)?;
+            if facts.len() != 1 {
+                return Err(ClickError::new(format!(
+                    "resource clause expands to {} typed memory facts where one fact is required",
+                    facts.len()
+                )));
+            }
+            return Ok(facts.pop().expect("resource clause fact count was checked"));
+        }
+        self.single(resource)
+    }
+
     fn argument_assumptions(&self) -> PureFactContext {
-        if self.allow_symbolic_resource_arguments {
+        if self.site == ClauseSite::Entry {
             self.base_assumptions
                 .clone()
                 .allow_symbolic_contract_loads()
@@ -2414,7 +2488,7 @@ impl ClauseLowering<'_> {
                     let Some(mutex) = only_pointer() else {
                         return Err(ClickError::new(format!("{name} expects one mutex pointer")));
                     };
-                    let symbolic = self.allow_symbolic_resource_arguments;
+                    let symbolic = self.site != ClauseSite::Proof;
                     let resource = if name == "mutex_guard" {
                         crate::kernel::program_mutex_guard_resource(
                             state,
@@ -2628,7 +2702,7 @@ fn lower_resource_clause_facts_with_values(
         entry_state: state,
         state,
         result: None,
-        allow_symbolic_resource_arguments: false,
+        site: ClauseSite::Proof,
         base_assumptions: &base_assumptions,
     }
     .facts(resource)

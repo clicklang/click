@@ -1556,7 +1556,7 @@ fn a_copy_over_lost_bytes_visits_only_its_own_source() {
         };
         assert_eq!(refills(size - 1), None);
         let (lost, work) = crate::instrumentation::measure_deterministic_work(|| refills(size));
-        assert_eq!(lost.as_ref(), Some(&destination));
+        assert_eq!(lost, Some((destination, size)));
         work
     };
     let beside = [8, 32, 128, 512].map(|lost| work(lost, 4));

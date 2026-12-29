@@ -1,6 +1,9 @@
 use super::*;
 use crate::kernel::MachineCastSpelling;
 use crate::kernel::constant_u32;
+use crate::kernel::primitives::{
+    OwnerLookup, owners_at_related_roots, owners_of_address, owners_of_range,
+};
 use crate::kernel::reasoning::element_count_from_byte_operand;
 use crate::kernel::{CompareRelation, MachineIntegerType, RangeIndexKind};
 
@@ -3270,12 +3273,10 @@ impl PureFactContext {
         // Each query is contained in its own certificate side below.
         // Two owned members in the ranges' blocks: listed under both
         // (`CompositionMemberIndex`).
-        if self
-            .composition_members
-            .listed_under([], [&left.base().base, &right.base().base])
-            .into_iter()
-            .any(|resources| resources.proves_owned_memory_ranges_separate_shallow(left, right))
-        {
+        if self.some_composition_holding(
+            [left, right].map(|range| owners_of_range(range, None)),
+            |resources| resources.proves_owned_memory_ranges_separate_shallow(left, right),
+        ) {
             return true;
         }
         // Prefer certificates where one queried range is structurally inside
@@ -3352,12 +3353,49 @@ impl PureFactContext {
         indexed
     }
 
+    /// Whether some stated composition listed for both `sides` passes `test`,
+    /// which requires each side's own owned member.
+    fn some_composition_holding(
+        &self,
+        sides: [OwnerLookup; 2],
+        test: impl Fn(&ResourceContext) -> bool,
+    ) -> bool {
+        #[cfg(debug_assertions)]
+        let asked = sides.clone();
+        let found = self
+            .composition_members
+            .listed_for(sides)
+            .into_iter()
+            .any(&test);
+        #[cfg(debug_assertions)]
+        if !found
+            && crate::instrumentation::separation_candidate_cross_checks_enabled()
+            && !crate::instrumentation::in_uncharged_debug_check()
+        {
+            crate::instrumentation::uncharged_debug_check(|| {
+                let blocks = asked
+                    .iter()
+                    .flat_map(OwnerLookup::blocks)
+                    .collect::<Vec<_>>();
+                assert!(
+                    !self
+                        .composition_members
+                        .listed_under([], blocks)
+                        .into_iter()
+                        .any(&test),
+                    "the owner lists {asked:?} omit a composition that answers"
+                );
+            });
+        }
+        found
+    }
+
     /// Two ranges are separate as distinct owned members of one held
     /// composition, each found among the members under its related roots
-    /// (`proves_owned_memory_ranges_separate_by`). Those members are in the
-    /// roots' blocks, and owned members of a valid composition are disjoint,
-    /// so a composition holding the two finds them; the compositions listed
-    /// under those blocks reach one (`CompositionMemberIndex`). Debug builds
+    /// (`proves_owned_memory_ranges_separate_by`). Owned members of a valid
+    /// composition are disjoint, so a composition holding the two finds
+    /// them; the compositions listed under those roots, or under the block of
+    /// a constant base, reach one (`CompositionMemberIndex`). Debug builds
     /// compare every answer with the scan.
     fn composition_separates_owned_ranges(&self, left: &MemoryRange, right: &MemoryRange) -> bool {
         let separates = |resources: &ResourceContext| {
@@ -3365,13 +3403,9 @@ impl PureFactContext {
                 memory_range_contained_for_memory_resolution(child, parent, self)
             })
         };
-        let blocks = [left.base(), right.base()]
-            .into_iter()
-            .flat_map(|base| crate::kernel::primitives::related_pointer_root_blocks(base, self))
-            .collect::<BTreeSet<_>>();
         let indexed = self
             .composition_members
-            .listed_under([], blocks.iter())
+            .listed_for([left, right].map(|range| owners_at_related_roots(range.base(), self)))
             .into_iter()
             .any(separates);
         #[cfg(debug_assertions)]
@@ -5826,14 +5860,14 @@ impl PureFactContext {
             if pointer_in_memory_range_shallow_with_facts(pointer, range, self) {
                 return false;
             }
-            // The owners are in the range's and the pointer's blocks, the
-            // keys a composition holding both is listed under
-            // (`CompositionMemberIndex`).
-            if self
-                .composition_members
-                .listed_under([], [&range.base().base, &pointer.base])
-                .into_iter()
-                .any(|resources| {
+            // A composition holding the owners of both is listed where
+            // either's owner can be (`CompositionMemberIndex`).
+            if self.some_composition_holding(
+                [
+                    owners_of_range(range, Some(self)),
+                    owners_of_address(pointer, Some(self)),
+                ],
+                |resources| {
                     resources.proves_owned_range_separate_from_pointer_shallow(
                         range,
                         pointer,
@@ -5857,8 +5891,8 @@ impl PureFactContext {
                             )
                         },
                     )
-                })
-            {
+                },
+            ) {
                 return true;
             }
             let direct_index = self.direct_pointer_element_index_from_base_with_width(
@@ -6113,6 +6147,28 @@ impl PureFactContext {
         )
     }
 
+    /// Whether address arithmetic can place `pointer` against `range`: they
+    /// share a variable, or a fact held here may relate the scalar the
+    /// pointer is based at to another ([`Self::may_relate_scalar_address`]).
+    fn may_order_against_range(&self, pointer: &Address, range: &MemoryRange) -> bool {
+        if pointer.base != range.base.base {
+            return true;
+        }
+        let Some(variable) = crate::kernel::primitives::memory_base_variable(pointer) else {
+            return true;
+        };
+        if self.may_relate_scalar_address(variable) {
+            return true;
+        }
+        let mut variables = BTreeSet::new();
+        crate::kernel::reasoning::variable_collection::collect_memory_range_bitvector_variables(
+            range,
+            &mut variables,
+        );
+        crate::instrumentation::record_deterministic_work(variables.len());
+        variables.contains(&variable)
+    }
+
     /// The armed compositions with their composites definitionally expanded,
     /// for frame evidence only.
     ///
@@ -6191,12 +6247,13 @@ impl PureFactContext {
                 },
             )
         };
-        if self
-            .composition_members
-            .listed_under([], [&range.base().base, &pointer.base])
-            .into_iter()
-            .any(owned_member_holds_pointer)
-        {
+        if self.some_composition_holding(
+            [
+                owners_of_range(range, Some(self)),
+                owners_of_address(pointer, Some(self)),
+            ],
+            owned_member_holds_pointer,
+        ) {
             return true;
         }
         // `range` is narrow here. Both certificate shapes contain it
@@ -6223,11 +6280,17 @@ impl PureFactContext {
             record_implicit_consulted_premises(self, proposition);
             return true;
         }
-        if let Some(index) = self.direct_pointer_element_index_from_base_with_width(
-            pointer,
-            &range.base,
-            range.element_width(),
-        ) {
+        // The arithmetic below orders the access against the range, which
+        // takes a fact or a variable they share. Beside an access that has
+        // neither, each question is a search that can only miss.
+        let comparable = self.may_order_against_range(pointer, range);
+        if comparable
+            && let Some(index) = self.direct_pointer_element_index_from_base_with_width(
+                pointer,
+                &range.base,
+                range.element_width(),
+            )
+        {
             // Literal constants first; otherwise resolve each bound through
             // equality facts with per-load state bridging, so a range
             // like data[split..split+1] with split provably 1 proves
@@ -6299,7 +6362,8 @@ impl PureFactContext {
         // attempt costs two decisions. It shows that the range begins after
         // this address, a gap of one element, so it clears an access only as
         // wide as an element: byte 3 of an `int` is after its address.
-        if bytes <= range.element_width()
+        if comparable
+            && bytes <= range.element_width()
             && let OffsetView::Add(left, right) = range.base.offset.view()
         {
             let forward_offset = if self.decide_boolean_operand(
@@ -6994,6 +7058,187 @@ mod shallow_composition_separation_tests {
         assert!(
             samples.windows(2).all(|pair| pair[0].1 == pair[1].1),
             "owned range separation grew with unrelated compositions: {samples:?}"
+        );
+    }
+
+    /// A pointer parameter: every parameter shares one block.
+    fn parameter(variable: u64) -> Address {
+        Address::new(
+            AddressBase::ExternalArgument,
+            crate::kernel::test_terms::scale_int32(
+                crate::kernel::test_terms::int32_var(Variable(variable)),
+                4,
+            ),
+        )
+    }
+
+    fn int32_at(pointer: Address) -> MemoryRange {
+        crate::kernel::test_terms::int32_literal_range(pointer, 0, 1)
+    }
+
+    /// Every element of a parameter's cell is defined, as a contract that
+    /// owns it states.
+    fn defined(variable: u64) -> Proposition {
+        crate::kernel::api::contract_certification::input_initialization::initialized_scalar_range_fact(
+            &ExecutionState::new(),
+            &int32_at(parameter(variable)),
+            ProgramType::Int32,
+        )
+    }
+
+    /// A separation answers for a write inside the range it names, under
+    /// another name too, though the cell it keeps is related to nothing. The
+    /// arithmetic that is skipped for such a cell comes after it.
+    #[test]
+    fn a_separation_keeps_an_unrelated_cell_from_a_write_inside_its_range() {
+        use crate::kernel::test_terms::int32_literal_range;
+        let (buffer, renamed, cell) = (parameter(9_300), parameter(9_301), parameter(9_302));
+        let facts = PureFactContext::new()
+            .assume_proposition(Proposition::ResourceSeparate {
+                left: Box::new(Resource::Memory(int32_literal_range(buffer.clone(), 0, 16))),
+                right: Box::new(Resource::Memory(int32_at(cell.clone()))),
+            })
+            .assume_condition_field(StoredConditionTerm::address_equal(&renamed, &buffer), true);
+        assert!(!facts.may_relate_scalar_address(Variable(9_302)));
+        for written in [&buffer, &renamed] {
+            let misses = |start, end| {
+                facts.ranges_proven_disjoint_from_access(
+                    &[int32_literal_range(written.clone(), start, end)],
+                    &cell,
+                    4,
+                )
+            };
+            assert!(misses(0, 16));
+            assert!(misses(2, 6), "a write inside the named range");
+            assert!(!misses(12, 20), "a write that leaves it");
+        }
+    }
+
+    /// Only a comparison of plain values says no more than that they differ.
+    /// `(if p == q { 1 } else { 0 }) != 0` means `p == q`.
+    #[test]
+    fn a_difference_that_hides_an_equality_relates_its_pointers() {
+        use crate::kernel::test_terms as t;
+        let (left, right) = (parameter(9_300), parameter(9_301));
+        let relates = |condition: StoredConditionTerm, value: bool| {
+            [9_300, 9_301].map(|variable| {
+                PureFactContext::new()
+                    .assume_condition_field(condition.clone(), value)
+                    .may_relate_scalar_address(Variable(variable))
+            })
+        };
+        let same = StoredConditionTerm::address_equal(&left, &right);
+        let null = StoredConditionTerm::address_equal(&left, &Address::null());
+        assert_eq!(relates(null.clone(), false), [false, false]);
+        assert_eq!(relates(null, true), [true, false]);
+        assert_eq!(relates(same.clone(), false), [false, false]);
+        assert_eq!(relates(same.clone(), true), [true, true]);
+        let hidden = t::root_condition::int32_equal(
+            t::int32_if(&same, t::int32_literal(1), t::int32_literal(0)),
+            t::int32_literal(0),
+        );
+        assert_eq!(relates(hidden, false), [true, true]);
+        // `pick(p, q)` may be `if p == q { p } else { 0 }`.
+        let chosen = Address::new(
+            AddressBase::PureFunctionApplication(SharedPureApplication::intern(
+                "pick".into(),
+                [&left, &right]
+                    .map(|pointer| {
+                        PureFunctionArgument::from(ProgramValue::typed_pointer(
+                            pointer.clone(),
+                            ProgramType::Int32.ptr(),
+                        ))
+                    })
+                    .to_vec(),
+            )),
+            AddressOffset::constant(0),
+        );
+        let picked = StoredConditionTerm::address_equal(&chosen, &Address::null());
+        assert_eq!(relates(picked, false), [true, true]);
+        // Two ranges that share no byte say nothing about which is which.
+        let apart = PureFactContext::new().assume_proposition(Proposition::ResourceSeparate {
+            left: Box::new(Resource::Memory(int32_at(left))),
+            right: Box::new(Resource::Memory(int32_at(right))),
+        });
+        for variable in [9_300, 9_301] {
+            assert!(!apart.may_relate_scalar_address(Variable(variable)));
+        }
+    }
+
+    /// A write misses a cell when one stated composition owns both apart.
+    /// Compositions that own other parameters are not asked, though all
+    /// parameters share a block, and a fact that each cell is defined does
+    /// not bring them back.
+    #[test]
+    fn a_write_misses_a_cell_without_asking_other_parameters_compositions() {
+        let mut samples = Vec::new();
+        for size in [8u64, 32, 128] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let unrelated = (0..size).fold(PureFactContext::new(), |facts, index| {
+                facts
+                    .assume_proposition(defined(9_400 + index))
+                    .assume_proposition(owner_of(&[
+                        parameter(9_400 + index),
+                        at(&format!("target-{index}")),
+                    ]))
+            });
+            let (write, cell) = (parameter(9_300), parameter(9_301));
+            let ask = |facts: &PureFactContext, write: &Address, cell: &Address| {
+                crate::instrumentation::measure_deterministic_work(|| {
+                    let written = [int32_at(write.clone())];
+                    let missed = facts.ranges_proven_disjoint_from_access(&written, cell, 4);
+                    assert_eq!(
+                        missed,
+                        facts.composition_separates_owned_ranges(
+                            &written[0],
+                            &int32_at(cell.clone())
+                        )
+                    );
+                    missed
+                })
+            };
+            let (missed, refused) = ask(&unrelated, &write, &cell);
+            assert!(!missed, "no composition owns either");
+
+            // The second state is listed only under the cell it adds.
+            let first = ResourceContext::new()
+                .unchecked_with_fact(ResourceFact::own_memory(int32_at(write.clone())));
+            let both = first
+                .clone()
+                .unchecked_with_fact(ResourceFact::own_memory(int32_at(cell.clone())));
+            let held = unrelated
+                .assume_proposition(defined(9_300))
+                .assume_proposition(defined(9_301))
+                .assume_proposition(Proposition::ResourceComposition(first))
+                .assume_proposition(Proposition::ResourceComposition(both));
+            let (missed, proved) = ask(&held, &write, &cell);
+            assert!(missed, "the second state owns both");
+            assert!(ask(&held, &cell, &write).0, "whichever side it added");
+            assert!(!ask(&held, &cell, &cell).0, "one member holds both");
+
+            // A null check equates nothing.
+            let null = Address::null();
+            let checked = held
+                .clone()
+                .assume_condition_field(StoredConditionTerm::address_equal(&cell, &null), false);
+            let (missed, null_checked) = ask(&checked, &write, &cell);
+            assert!(missed);
+
+            // A name learned to be the cell after the compositions were
+            // filed finds its owner, on the branch that learned it only.
+            let renamed = parameter(9_302);
+            assert!(!ask(&held, &write, &renamed).0);
+            let branch = held
+                .clone()
+                .assume_condition_field(StoredConditionTerm::address_equal(&renamed, &cell), true);
+            assert!(ask(&branch, &write, &renamed).0, "the renamed cell");
+            assert!(ask(&branch, &renamed, &write).0, "the renamed write");
+            assert!(!ask(&held, &write, &renamed).0, "the sibling branch");
+            samples.push((size, [refused, proved, null_checked]));
+        }
+        assert!(
+            samples.iter().all(|(_, work)| *work == samples[0].1),
+            "a write asked other parameters' compositions: {samples:?}"
         );
     }
 

@@ -179,7 +179,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 }
             } else if let Some(StepUntilTarget::Region(target)) = until {
                 match proof.current_statement_index()? {
-                    Some(current) if current == target => return Ok(Some(proof)),
+                    Some(current)
+                        if current == target || proof.is_at_try_starting_with(target) =>
+                    {
+                        return Ok(Some(proof));
+                    }
                     Some(current) if current < target => {}
                     Some(current) => return Err(proof.step_error(format!(
                         "`step_until(region({target}).entry)` target is not reachable from the current execution path; execution moved the frontier to region({current})"
