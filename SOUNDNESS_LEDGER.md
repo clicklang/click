@@ -600,6 +600,7 @@ local libc++ copy, which is not included.
 | 494 | 7 | after a loop that replaces a block, with `invariant i == 1 implies r != p`, the old `p` may still be used | the exit doesn't conclude `r != p` from the implication | undefined use; no wrong value; old | one-case form closed by 430+437, match form needs 490 too (lane 7 tests both together) |
 | 495 | 21 | a setter/`reset` that frees the held block and stores a new one: the caller's copy of the old pointer may still be used when the new value is stated only through the resource's field; an inequality between the old and new field doesn't help (one on the cell itself does, with 421) | the call opens given and returned resources only for what they own and drops their facts, so old and new field values are not tied to the cell; plain resources too | undefined use; no wrong value; old, documented gap | lane 21 builds it on cb9f3ec0e8 (40-70 lines guessed) |
 | 496 | 21 | "internal error: Click did not classify this verifier failure" for (a) a body that owns through its own field, (b) an `extern` contract for a function the source defines | wrong label | diagnostic; refused | lane 20 with 493: USER |
+| 497 | 29, 27 | `defined(q - r)` with literal offsets farther apart than ptrdiff_t holds can't be lowered (internal error); a rewrite reaches it since #8183, so the raise-lower audit fails on master in pointers_in_one_allocation_can_be_too_far_apart_to_subtract.md | older gap in eval/operators.rs, spec/operation_defined.rs | refused, tooling; no soundness hole | 27: fix local (claude/soundness-27-far-distance), checks running: USER |
 
 ## Large findings
 
@@ -4658,3 +4659,4 @@ generated in resource bodies. Speed not measured.
 - 08:35 (real, 12-29): d5415386a1 (421+481+430+437) gate, Clippy ok; size sets 240->0, loops 36->0, 0 lost beyond 421.
 - 08:40 (real, 12-29): 421 cb9f3ec0e8 attacked from C++/Rust (21): 433 programs, 0 newly false, 15 more refused, 11 correct newly refused (10 = `views` of something else across the freeing call; way round separate(...)), 10 newly verify; 7 false on both (495, documented gaps).
 - 08:47 (real, 12-29): 490 committed on cb9f3ec0e8 (7 local): 32/32 equal-name wrong refused, 48/48 twins verify; old sets, gate running. 7 can push only after the user's typed yes (460, 467, 462, 490).
+- 08:51 (real, 12-29): 497 = the audit failure 29 saw; exposed by the user's #8183, not ours. Symbolic offsets variant left alone. 421+430+437 readable as 669b8d8543 (claude/soundness-12-loops).
