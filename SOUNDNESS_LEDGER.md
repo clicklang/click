@@ -626,6 +626,7 @@ local libc++ copy, which is not included.
 | 520 | FALSE REFUSAL (before and after #8207): local array, owner with its unwritten part in a NESTED resource, loop body opens and refolds it: 'loop state join changes heap allocation lifetime' | lane 13 | open: cause + size asked |
 | 521 | after `lock; x = b->p; unlock;` the old x can still be compared with null though another thread may have freed the block (mutex protects its owner); visible or hidden pointer; on master | lane 14 | 437 kind; lane 12 asked for size |
 | 522 | same after pthread_create(worker, b) + join, worker's contract `owns bx(b)` may replace the block (hidden form tried); on master | lane 14 | 437 kind; lane 12 asked for size |
+| 523 | a pointer local that only one branch arm set to p, compared after the arms join and p is freed, is accepted (UB; no wrong value found); on master 5976a08b98, no loop/call/resource needed; also a call result that is one of two values | at a join the local gets a fresh value and nothing records the arms' values | lane 26: record per joined pointer local which arm values it came from (100-150 lines guess); 508 needs it too |
 
 ## Large findings
 
@@ -4845,3 +4846,5 @@ generated in resource bodies. Speed not measured.
 - 19:30 (real, 12-29): 14: #7710 repair committed locally, Clippy/units/mdtests running; closed a lost mark at `branch ensuring`. To add: (4) field-bearing resource hiding a block: call counts as may-free (else refuse as master); (1) required origin Made/Renews in the instance constructor.
 
 - 19:35 (real, 12-29): 14: (4) refuse at the CALL that is given a field-bearing hiding resource; guard = clause starts unmarked and must be marked (20-40 lines, measured after push). Rows 521, 522 new, to 12.
+
+- 19:41 (real, 12-29): 26: repair + 508 ported onto 916025c86e (~820 lines): 30/30 wrong loops refused, 3 correct lost, comparison running; 508 not closed until 523's join record exists.
