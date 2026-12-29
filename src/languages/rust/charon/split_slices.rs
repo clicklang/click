@@ -1,8 +1,6 @@
-//! `<[T]>::split_at` on a shared slice of integers and `<[T]>::split_at_mut`
-//! on a mutable one: calls of the library's `slice::split_at<T>` and
-//! `slice::split_at_mut<T>`, whose contracts return the pair of subslices
-//! (`library/rust/core.interface.click`, `design/tuples.md`, step T3). The
-//! callee is checked by identity and signature, as every core method is.
+//! Validate Rust slice splits by identity and signature. Integer slices
+//! use the wide slice contracts. Generic vector splits return a pair of
+//! opaque handles whose loans are specified in borrowed.interface.click.
 use super::protocol::variable;
 use super::*;
 
@@ -39,10 +37,7 @@ impl Adapter<'_> {
             && r.generics.types.iter().all(component)
     }
 
-    /// The external function a call of `<[T]>::split_at` on a shared slice
-    /// of integers, or of `<[T]>::split_at_mut` on a mutable one, calls: the
-    /// library's `slice::split_at<T>` or `slice::split_at_mut<T>` at the
-    /// element type.
+    /// Resolve the split at the element type chosen by the compiler.
     pub(super) fn slice_split_at_call(
         &self,
         callee: &a::FunDecl,
@@ -99,12 +94,14 @@ impl Adapter<'_> {
         }
         // The same element type and mutability flow to both halves.
         let element = self.ty(&pointer.generics.types[0])?;
-        if !element.is_integer() {
-            return Err(unsupported(&format!(
-                "{method_name} of a slice of other than integers"
-            )));
-        }
-        let slice = Type::slice_ref(element.clone(), mutable);
+        let slice = if element.is_integer() {
+            Type::slice_ref(element.clone(), mutable)
+        } else {
+            self.borrowed_type(super::super::names::slice_handle(mutable), element.clone())
+                .map_err(|_| {
+                    unsupported(&format!("{method_name} of a slice of other than integers"))
+                })?
+        };
         let [receiver, midpoint] = call.args.as_slice() else {
             return Err(unsupported(&format!("{method_name} arity")));
         };
@@ -120,6 +117,30 @@ impl Adapter<'_> {
         {
             return Err(unsupported(&format!("{method_name} destination type")));
         }
+        if let Type::Borrowed { constructor, .. } = &slice {
+            let owner = super::super::standard_library::handle(constructor)
+                .ok_or_else(refused)?
+                .owner;
+            let mut name = super::super::names::qualified_name([owner, method_name]);
+            super::super::names::push_type_argument(
+                &mut name,
+                &element.resource_type_name().ok_or_else(refused)?,
+            );
+            let vector = Type::Reference {
+                mutable,
+                pointee: Box::new(Type::Collection {
+                    constructor: owner.into(),
+                    element: Box::new(element),
+                }),
+            };
+            return Ok(Some(self.register_core_method(
+                callee,
+                name,
+                pair,
+                [vector, Type::Usize],
+                format!("{owner}::{method_name}"),
+            )));
+        }
         let type_name = element.scalar_name().expect("an integer");
         let mut function = super::super::names::qualified_name(["slice", method_name]);
         super::super::names::push_type_argument(&mut function, type_name);
@@ -127,9 +148,152 @@ impl Adapter<'_> {
             callee,
             function,
             pair,
-            [("s", slice), ("mid", Type::Usize)],
+            [slice, Type::Usize],
             core_method.into(),
         );
         Ok(Some(function))
+    }
+
+    /// Splits with no vector conversion borrow an existing slice loan.
+    /// Keep the two signatures distinct even at the same element type.
+    pub(super) fn nested_splits(
+        &self,
+        blocks: &mut [out::MirBlock],
+        splits: Vec<usize>,
+    ) -> Result<(), String> {
+        let mut methods = self.core_methods.borrow_mut();
+        for id in splits {
+            let T::Call {
+                function: MirCallee::Direct(name),
+                ..
+            } = &mut blocks[id].terminator
+            else {
+                unreachable!()
+            };
+            let original = &methods[name];
+            let half = original
+                .return_type
+                .split_half()
+                .ok_or_else(|| unsupported("nested split result"))?;
+            let (element, mutable) = half.slice_handle().unwrap();
+            let method = super::super::standard_library::nested_split(original)
+                .ok_or_else(|| unsupported("missing nested split contract"))?;
+            let mut nested = super::super::names::qualified_name(method.split("::"));
+            super::super::names::push_type_argument(
+                &mut nested,
+                &element
+                    .resource_type_name()
+                    .ok_or_else(|| unsupported("slice element resource"))?,
+            );
+            let mut parameters = vec![half.clone(), Type::Usize];
+            if mutable {
+                parameters.push(original.parameters[0].value_type.clone());
+            }
+            let declaration = generic_declaration(
+                &nested,
+                original.return_type.clone(),
+                parameters,
+                method.into(),
+                original.span.clone(),
+            );
+            methods.entry(nested.clone()).or_insert(declaration);
+            *name = nested;
+        }
+        Ok(())
+    }
+
+    /// A MIR borrow of an indexed handle is a loan with an expiry. Give it
+    /// the same call boundary as compiler-selected Index and IndexMut calls.
+    pub(super) fn slice_index_calls(
+        &self,
+        blocks: &mut Vec<out::MirBlock>,
+        locals: &[out::Place],
+    ) -> Result<(), String> {
+        let handles: BTreeMap<_, _> = locals
+            .iter()
+            .filter(|p| p.value_type.slice_handle().is_some())
+            .map(|p| (&p.name, p))
+            .collect();
+        if handles.is_empty() {
+            return Ok(());
+        }
+        for start in 0..blocks.len() {
+            let mut current = start;
+            let mut site = None;
+            for statement in std::mem::take(&mut blocks[start].statements) {
+                crate::instrumentation::record_deterministic_work(1);
+                if let S::Site { site: id } = &statement {
+                    site = Some(*id);
+                }
+                if let S::Assign {
+                    target: E::Local { name: dest },
+                    value: E::Borrow { place, value_type },
+                } = &statement
+                    && let E::Index { slice, index } = place.as_ref()
+                    && let E::Local { name } = slice.as_ref()
+                    && let Some(handle) = handles.get(name)
+                    && let Type::Borrowed {
+                        constructor,
+                        element,
+                    } = &handle.value_type
+                {
+                    let backing = super::super::standard_library::handle(constructor)
+                        .ok_or_else(|| unsupported("slice loan handle"))?;
+                    let mutable = backing.mutable;
+                    let method = if mutable { "index_mut" } else { "index" };
+                    let mut function =
+                        super::super::names::qualified_name([constructor.as_str(), method]);
+                    super::super::names::push_type_argument(
+                        &mut function,
+                        &element
+                            .resource_type_name()
+                            .ok_or_else(|| unsupported("slice element resource"))?,
+                    );
+                    let mut params = vec![handle.value_type.clone(), Type::Usize];
+                    if mutable {
+                        params.push(Type::Reference {
+                            mutable,
+                            pointee: Box::new(Type::Collection {
+                                constructor: backing.owner.into(),
+                                element: element.clone(),
+                            }),
+                        });
+                    }
+                    self.core_methods
+                        .borrow_mut()
+                        .entry(function.clone())
+                        .or_insert_with(|| {
+                            generic_declaration(
+                                &function,
+                                value_type.clone(),
+                                params,
+                                format!("{constructor}::{method}"),
+                                handle.span.clone(),
+                            )
+                        });
+                    let target = blocks.len();
+                    let call = T::Call {
+                        function: MirCallee::Direct(function),
+                        arguments: vec![(**slice).clone(), (**index).clone()],
+                        owned_arguments: vec![],
+                        destination: Some(dest.clone()),
+                        target,
+                        result: None,
+                    };
+                    let block = &mut blocks[current];
+                    let terminator = std::mem::replace(&mut block.terminator, call);
+                    let terminator_site = std::mem::replace(&mut block.terminator_site, site);
+                    blocks.push(out::MirBlock {
+                        statements: Vec::new(),
+                        terminator,
+                        terminator_site,
+                    });
+                    current = target;
+                } else {
+                    blocks[current].statements.push(statement);
+                }
+            }
+        }
+        Ok(())
     }
 }

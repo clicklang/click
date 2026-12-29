@@ -62,6 +62,7 @@ pub(super) fn prepare(
         })
         .collect();
     Ok(PreparedExecution {
+        value_layouts: Default::default(),
         functions,
         layouts,
         library_contracts,

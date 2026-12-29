@@ -3,21 +3,43 @@
 //! or expected result of a call participate in the choice.
 
 use super::*;
+use crate::kernel::MachineIntegerType;
 use SyntaxTerm as T;
 
-/// The item type of a `.all`/`.any` range: a `uint64` when either endpoint
-/// is one, as for a range fold, and otherwise an `int32`.
+pub(super) fn is_machine_integer(ty: InterfaceType) -> bool {
+    MachineIntegerType::from_program_type(ty.to_kernel_type()).is_some()
+}
+
+/// The item type of a `.all`/`.any` range: the type C compares the two
+/// endpoints at, and an `int32` where neither is wider than one. An item of
+/// a narrower type than an endpoint would leave part of the range out.
 pub(super) fn range_item_type(
     start: Option<InterfaceType>,
     end: Option<InterfaceType>,
 ) -> InterfaceType {
-    if matches!(start, Some(InterfaceType::UInt64(_)))
-        || matches!(end, Some(InterfaceType::UInt64(_)))
-    {
-        InterfaceType::UInt64(LongRank::Long)
-    } else {
-        InterfaceType::Int32
+    let format = |ty: Option<InterfaceType>| {
+        ty.and_then(|ty| MachineIntegerType::from_program_type(ty.to_kernel_type()))
+    };
+    let [start, end] = [start, end].map(format);
+    // An endpoint of the item's type or a type C converts to it.
+    for (item, ty) in [
+        (MachineIntegerType::UInt128, InterfaceType::UInt128),
+        (MachineIntegerType::Int128, InterfaceType::Int128),
+        (
+            MachineIntegerType::UInt64,
+            InterfaceType::UInt64(LongRank::Long),
+        ),
+        (
+            MachineIntegerType::Int64,
+            InterfaceType::Int64(LongRank::Long),
+        ),
+        (MachineIntegerType::UInt32, InterfaceType::UInt32),
+    ] {
+        if start == Some(item) || end == Some(item) {
+            return ty;
+        }
     }
+    InterfaceType::Int32
 }
 
 /// The types in the body of a valid fold. Mathematical bounds make
@@ -32,10 +54,16 @@ pub(super) fn fold_binders(
     if start == Some(ClickType::Integer) || end == Some(ClickType::Integer) {
         return (ClickType::Integer, ClickType::Integer);
     }
-    let item = range_item_type(
-        start.and_then(|ty| ty.interface_type()),
-        end.and_then(|ty| ty.interface_type()),
-    );
+    // Validation admits int32 and uint64 bounds only.
+    let uint64 = [start, end]
+        .into_iter()
+        .flatten()
+        .any(|ty| matches!(ty.interface_type(), Some(InterfaceType::UInt64(_))));
+    let item = if uint64 {
+        InterfaceType::UInt64(LongRank::Long)
+    } else {
+        InterfaceType::Int32
+    };
     let accumulator = if integer_accumulator || item != InterfaceType::Int32 {
         ClickType::Integer
     } else {

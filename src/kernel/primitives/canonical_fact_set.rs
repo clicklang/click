@@ -66,6 +66,11 @@ thread_local! {
 }
 
 #[cfg(test)]
+pub(in crate::kernel) fn footprint_builds() -> usize {
+    FOOTPRINT_BUILDS.with(std::cell::Cell::get)
+}
+
+#[cfg(test)]
 pub(in crate::kernel) fn canonical_fact_set_walks() -> usize {
     WALKS.with(std::cell::Cell::get)
 }

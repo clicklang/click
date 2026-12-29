@@ -181,7 +181,7 @@ fn returned_symbolic_cell_rejoins_without_scanning_unrelated_ownership() {
         resources = resources
             .unchecked_with_fact(cell.clone())
             .unchecked_with_fact(remainder);
-        resources.synchronize_memory_equalities(&facts);
+        resources.admit_memory_input(&facts);
         let required = range(base, index, end);
         let (consumed, work) = crate::instrumentation::measure_deterministic_work(|| {
             resources
@@ -198,6 +198,80 @@ fn returned_symbolic_cell_rejoins_without_scanning_unrelated_ownership() {
         samples.iter().all(|work| *work <= samples[0] + 64),
         "{samples:?}"
     );
+}
+
+/// A call on `a + i` gives back one element between `a[0..i]` and
+/// `a[i + 1..n]`. The rejoin selects those two by their edges, however many
+/// owners lie elsewhere, over the same array or under other pointers.
+#[test]
+fn a_returned_element_rejoins_its_array_without_scanning_other_owners() {
+    use crate::kernel::test_terms as t;
+    let sample = |unrelated: u64, same_array: u64| {
+        let base = Address::symbolic(Variable(989_400));
+        let index = t::int32_variable(989_401);
+        let next = t::int32_sum(index.clone(), t::int32_literal(1));
+        let length = t::int32_variable(989_402);
+        let own =
+            |base, start, end| ResourceFact::own_memory(t::int32_width_range(base, start, end, 4));
+        let mut facts = PureFactContext::new();
+        for (left, right) in [
+            (t::int32_literal(0), index.clone()),
+            (index.clone(), t::int32_literal(99)),
+            (next.clone(), length.clone()),
+            (t::int32_literal(0), length.clone()),
+            (length.clone(), t::int32_literal(100)),
+        ] {
+            facts = facts
+                .assume_condition_field(t::root_condition::signed_less_equal(left, right), true);
+        }
+        let mut resources = ResourceContext::new_with_equalities(&facts);
+        for item in 0..unrelated {
+            resources = resources.unchecked_with_fact(own(
+                Address::symbolic(Variable(990_000 + item)),
+                t::int32_literal(0),
+                t::int32_literal(2),
+            ));
+        }
+        for item in 0..same_array {
+            let start = t::int32_variable(995_000 + item);
+            let end = t::int32_sum(start.clone(), t::int32_literal(1));
+            resources = resources.unchecked_with_fact(own(base.clone(), start, end));
+        }
+        let element = own(
+            base.offset_by_elements(t::view(&index), 4),
+            t::int32_literal(0),
+            t::int32_literal(1),
+        );
+        resources = resources
+            .unchecked_with_fact(own(base.clone(), t::int32_literal(0), index))
+            .unchecked_with_fact(own(base.clone(), next, length.clone()))
+            .unchecked_with_fact(element.clone());
+        resources.admit_memory_input(&facts);
+        let ((rejoined, separate), work) =
+            crate::instrumentation::measure_deterministic_work(|| {
+                resources.rejoined_memory_around(std::slice::from_ref(&element), &facts)
+            });
+        assert_eq!(rejoined.facts().len() as u64, unrelated + same_array + 1);
+        assert!(
+            rejoined.contains_exact_representation(&own(base, t::int32_literal(0), length)),
+            "{:?}",
+            rejoined.facts()
+        );
+        // The partition it joined is kept, with the element still apart.
+        let separate = separate.expect("a symbolic join returns what it joined");
+        assert_eq!(separate.facts().len() as u64, unrelated + same_array + 3);
+        assert!(separate.contains_exact_representation(&element));
+        work
+    };
+    for samples in [
+        [4, 16, 64, 256].map(|size| sample(size, 0)),
+        [4, 16, 64, 256].map(|size| sample(0, size)),
+    ] {
+        assert!(
+            samples.iter().all(|work| *work <= samples[0] + 64),
+            "{samples:?}"
+        );
+    }
 }
 
 #[test]

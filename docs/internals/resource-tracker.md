@@ -1008,6 +1008,14 @@ indexes share structure; the first composition admitted is unlisted and read
 by every question. Admission costs what changed, and the module comment
 proves that a pair held by any stated composition reaches one through the
 listings under the pair's keys.
+Every pointer parameter shares one block, so a question about one written
+range and one address (`PureFactContext::some_composition_holding`) reads
+less than the block: the compositions listed under each side's base scalar
+and under the block's open bases. It reads the whole block when a fact held
+at that moment may relate the scalar to another address
+(`PureFactContext::may_relate_scalar_address`), so an equality learned later,
+or on one branch, is respected without relisting anything. The choice only
+selects which compositions are asked; each still decides the separation.
 `store_separation_without_an_owner_reads_only_listed_compositions`
 (`src/scaling_tests/kernel/tests/memory_reasoning_tests.rs`) is the
 regression.
@@ -1888,7 +1896,8 @@ same rule, and entry escrow recovery uses the resulting partition token.
 Targeted verification and expansion use the same Hoare frame rule under a
 scoped source-contract hypothesis. That capability remains conditional, is
 retired with the verification selection, and never certifies the unselected
-body.
+body. An external declaration has no body to select. It keeps its external
+rule and its output separation checks in every selection.
 Named and callback application retains an `EstablishedFunctionContract`: the
 instantiated interface plus the actual contract predicate premise selected for
 that function value. That premise supplies the conditional Hoare frame rule

@@ -21,6 +21,12 @@ type Vec<T> {
     abstract;
 }
 
+// Follow active enum fields and the live elements of nested collections
+// to checked cleanup. The vector owns the backing storage and those values.
+fn Vec::drop<T>(v: Vec<T>) {
+    drops Vec<T>(v);
+}
+
 fn Vec::new<T>() -> Vec<T> {
     produces Vec<T>(result);
     ensures click::rust::vec::len(result) == 0u64;
@@ -61,18 +67,91 @@ fn Vec::pop<T>(v: &mut Vec<T>) -> Option<T> {
     ensures forall (k: usize) { k < click::rust::vec::len(*v) implies click::rust::vec::get(*v, k) == click::rust::vec::get(old(*v), k) };
 }
 
+fn Vec::remove<T>(v: &mut Vec<T>, index: usize) -> T {
+    owns *v;
+    consumes Vec<T>(*v);
+    requires index < click::rust::vec::len(*v);
+    produces Vec<T>(*v);
+    moves_out T(result);
+    ensures result == click::rust::vec::get(old(*v), index);
+    ensures click::rust::vec::len(*v) == click::rust::vec::len(old(*v)) - 1;
+    ensures forall (k: usize) { k < index implies click::rust::vec::get(*v, k) == click::rust::vec::get(old(*v), k) };
+    ensures forall (k: usize) { index <= k and k < click::rust::vec::len(*v) implies click::rust::vec::get(*v, k) == click::rust::vec::get(old(*v), k + 1) };
+}
+
 fn Vec::len<T>(v: &Vec<T>) -> usize {
     views *v;
     views Vec<T>(*v);
     ensures result == click::rust::vec::len(old(*v));
 }
 
-// Rust panics unless the index is in bounds.
-fn Vec::index<T>(v: &Vec<T>, i: usize) -> T {
+// The deque owns its storage and the resources of every live element
+// in logical order, including when the buffer is split across two runs.
+type VecDeque<T> {
+    abstract;
+}
+
+fn VecDeque::drop<T>(v: VecDeque<T>) {
+    drops VecDeque<T>(v);
+}
+
+fn VecDeque::new<T>() -> VecDeque<T> {
+    produces VecDeque<T>(result);
+    ensures click::rust::deque::count(result) == 0u64;
+}
+
+fn VecDeque::len<T>(v: &VecDeque<T>) -> usize {
     views *v;
-    views Vec<T>(*v);
-    requires i < click::rust::vec::len(*v);
-    ensures result == click::rust::vec::get(old(*v), i);
+    views VecDeque<T>(*v);
+    ensures result == click::rust::deque::count(old(*v));
+}
+
+// Moving at the front shifts the logical indices of the retained items.
+fn VecDeque::push_front<T>(v: &mut VecDeque<T>, x: T) {
+    owns *v;
+    consumes VecDeque<T>(*v);
+    moves_in T(x);
+    produces VecDeque<T>(*v);
+    requires click::rust::deque::count(*v) < 18446744073709551615u64;
+    ensures click::rust::deque::count(*v) == click::rust::deque::count(old(*v)) + 1;
+    ensures click::rust::deque::item(*v, 0u64) == x;
+    ensures forall (k: usize) { k < click::rust::deque::count(old(*v)) implies click::rust::deque::item(*v, k + 1) == click::rust::deque::item(old(*v), k) };
+}
+
+fn VecDeque::pop_front<T>(v: &mut VecDeque<T>) -> Option<T> {
+    owns *v;
+    consumes VecDeque<T>(*v);
+    produces VecDeque<T>(*v);
+    moves_out Option<T>(result);
+    ensures click::rust::deque::count(old(*v)) == 0u64 implies *v == old(*v);
+    ensures click::rust::deque::count(old(*v)) == 0u64 implies result == Option<T>::None;
+    ensures 0u64 < click::rust::deque::count(old(*v)) implies click::rust::deque::count(*v) == click::rust::deque::count(old(*v)) - 1;
+    ensures 0u64 < click::rust::deque::count(old(*v)) implies result == Option<T>::Some(click::rust::deque::item(old(*v), 0u64));
+    ensures forall (k: usize) { k < click::rust::deque::count(*v) implies click::rust::deque::item(*v, k) == click::rust::deque::item(old(*v), k + 1) };
+}
+
+// Moving at the back preserves the logical indices of the retained items.
+fn VecDeque::push_back<T>(v: &mut VecDeque<T>, x: T) {
+    owns *v;
+    consumes VecDeque<T>(*v);
+    moves_in T(x);
+    produces VecDeque<T>(*v);
+    requires click::rust::deque::count(*v) < 18446744073709551615u64;
+    ensures click::rust::deque::count(*v) == click::rust::deque::count(old(*v)) + 1;
+    ensures click::rust::deque::item(*v, click::rust::deque::count(old(*v))) == x;
+    ensures forall (k: usize) { k < click::rust::deque::count(old(*v)) implies click::rust::deque::item(*v, k) == click::rust::deque::item(old(*v), k) };
+}
+
+fn VecDeque::pop_back<T>(v: &mut VecDeque<T>) -> Option<T> {
+    owns *v;
+    consumes VecDeque<T>(*v);
+    produces VecDeque<T>(*v);
+    moves_out Option<T>(result);
+    ensures click::rust::deque::count(old(*v)) == 0u64 implies *v == old(*v);
+    ensures click::rust::deque::count(old(*v)) == 0u64 implies result == Option<T>::None;
+    ensures 0u64 < click::rust::deque::count(old(*v)) implies click::rust::deque::count(*v) == click::rust::deque::count(old(*v)) - 1;
+    ensures 0u64 < click::rust::deque::count(old(*v)) implies result == Option<T>::Some(click::rust::deque::item(old(*v), click::rust::deque::count(*v)));
+    ensures forall (k: usize) { k < click::rust::deque::count(*v) implies click::rust::deque::item(*v, k) == click::rust::deque::item(old(*v), k) };
 }
 
 // `<[T]>::swap(s, a, b)`: it owns the slice, Rust panics unless both
@@ -194,7 +273,7 @@ type Box<T> {
 // owns nothing and whose address may be another zero-sized box's.
 fn Box::new<T>(x: T) -> Box<T> {
     allocates(result, sizeof(T));
-    consumes T(x);
+    moves_in T(x);
     produces *result;
     produces T(*result);
     ensures result != 0;
@@ -220,4 +299,13 @@ fn mem::drop<T>(x: T) {
 fn Box::drop<T>(b: Box<T>) {
     consumes allocation(b, sizeof(T));
     consumes uninitialized(*b);
+}
+
+// Exchange the two initialized places without copying or dropping either
+// value. Ownership of each payload follows its value to the other place.
+fn mem::swap<T>(x: &mut T, y: &mut T) {
+    owns *x;
+    owns *y;
+    ensures *x == old(*y);
+    ensures *y == old(*x);
 }

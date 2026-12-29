@@ -83,9 +83,8 @@ fn integer_value_aliases_reach_operations_calls_and_input_checkpoints() {
         assert!(!graph.are_integer_equal(a, b));
     }
     let sibling = graph.clone();
-    let mut checkpoint = graph.input_root();
     graph.add_integer_comparison(Op::Equal, [&x, &y], true);
-    assert!(checkpoint.append_inputs_from(&graph));
+    let checkpoint = graph.clone();
     let call = |value: I| {
         I::PureFunctionApplication(SharedPureApplication::intern(
             "integer_call".into(),

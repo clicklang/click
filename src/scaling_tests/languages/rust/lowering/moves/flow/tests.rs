@@ -16,6 +16,8 @@ fn flow_export(f: Function) -> RustExport {
         logical_source: "flow.rs".into(),
         records: vec![],
         enums: vec![],
+        enum_templates: Default::default(),
+        value_layouts: vec![],
         functions: vec![f],
     }
 }

@@ -304,6 +304,10 @@ impl<'a> Proof<'a> {
             // here creates an equal resource context with different mutation
             // ancestry, so a later checked resource exchange rejects it.
             let resolved_state = arm_execution.core.reached_state().clone();
+            resolved_state.publish_condition_resources_from(
+                &current_state,
+                transition.pure_facts.assumptions(),
+            );
             arm_execution
                 .presentation
                 .recorded_states
@@ -515,6 +519,7 @@ impl<'a> Proof<'a> {
             &mut execution,
             context,
             &self.state().locals().integer_values,
+            &self.state().locals().algebraic_values,
             &mut facts,
             None,
             join_next_kernel_variable,
@@ -813,6 +818,7 @@ impl<'a> Proof<'a> {
             &mut execution,
             context,
             &self.state().locals().integer_values,
+            &self.state().locals().algebraic_values,
             self.facts(),
             result,
         )
@@ -983,6 +989,7 @@ impl<'a> Proof<'a> {
                         context.parameter_binding(),
                         context.spec_definitions,
                         &self.state().locals().integer_values,
+                        &self.state().locals().algebraic_values,
                         &crate::surface::lowering::elaborate_proof_clause(
                             fact,
                             context.parsed_function,
@@ -995,7 +1002,7 @@ impl<'a> Proof<'a> {
                                     |site| site.scope(),
                                 ),
                             &self.state().locals().integer_values,
-                            &Default::default(),
+                            &self.state().locals().algebraic_values,
                             &Default::default(),
                             false,
                             Some(&common_states),
@@ -1054,6 +1061,7 @@ impl<'a> Proof<'a> {
                 &mut execution,
                 context,
                 &self.state().locals().integer_values,
+                &self.state().locals().algebraic_values,
                 &mut facts,
                 Some(
                     crate::surface::proof::cursor_execution::BranchInterfaceJoinInputs {
@@ -2241,10 +2249,14 @@ impl<'a> Proof<'a> {
             (outcomes, execution_evidence.into(), outcome_evidence.into())
         };
         let mut execution = parent_execution.clone();
-        // Only a C branch owns a bounded arm. Logical splits and call
-        // outcomes pass private transfers through to their enclosing branch.
-        let consumed = usize::from(execution_arms.is_some());
-        for arm in &arms {
+        // An empty C arm written as the shared suffix crosses only its own
+        // boundary. An arm written with `finish()` transfers to the enclosing
+        // goal, so every C arm around it is written with one too. Logical
+        // splits and call outcomes own no bounded arm.
+        for (index, arm) in arms.iter().enumerate() {
+            let consumed = usize::from(
+                execution_arms.is_some_and(|kinds| kinds[index] == ExecutionArm::Continuation),
+            );
             let remaining = arm
                 .execution
                 .presentation
@@ -2667,7 +2679,11 @@ impl<'a> Proof<'a> {
             [arms[0].execution, arms[1].execution],
             true,
         )?;
-        execution.core.state = (**then_state).clone().into();
+        // The state the kernel's join holds, with the claims both arms make.
+        let joined_state = (**then_state)
+            .clone()
+            .with_claims_every_arm_makes(&[&**then_state, &**else_state]);
+        execution.core.state = joined_state.clone().into();
         execution.core.borrow_evidence = joined_borrow_evidence;
         execution.core.frontier.execution_start_state = Some(execution_start_state);
         // The parent frontier continues around the joined state: its own
@@ -2719,7 +2735,7 @@ impl<'a> Proof<'a> {
             context.function_block,
             statement_index,
             ProgramPointKind::Exit,
-            (**then_state).clone(),
+            joined_state,
         );
         record_current_statement_entry(
             &execution.core.frontier,
@@ -3221,11 +3237,16 @@ impl<'a> Proof<'a> {
         )?;
         let mut execution = view.execution.clone();
         self.install_parent_frontier_after_decided(&mut execution, record)?;
-        execution.presentation.private_arm_depth = record
-            .parent_execution
-            .presentation
-            .private_arm_depth
-            .max(execution.presentation.private_arm_depth.saturating_sub(1));
+        // As in a terminal join, an arm that returned privately is written
+        // with `finish()`, which the enclosing arms then need too.
+        let consumed = usize::from(!view.execution.core.frontier.is_at_function_exit());
+        execution.presentation.private_arm_depth =
+            record.parent_execution.presentation.private_arm_depth.max(
+                execution
+                    .presentation
+                    .private_arm_depth
+                    .saturating_sub(consumed),
+            );
         execution.presentation.branch_path =
             record.parent_execution.presentation.branch_path.clone();
         execution.core.has_empty_execution_branch_leaf = true;
@@ -4045,6 +4066,9 @@ impl<'a> Proof<'a> {
         &self,
     ) -> Result<(Self, ExecutionSplit<'a>), ClickError> {
         let _timing = crate::instrumentation::OperationTiming::new("", "", "C branch split");
+        if let Some(entered) = self.entering_try_starting_with_region("branch")? {
+            return entered.split_focused_execution_branch();
+        }
         let prepared = self.prepare_execution_branch()?;
         let Some(Obligation::Frontier(_)) = self.focused_obligation() else {
             return Err(self.step_error("`branch` requires an open execution frontier"));
@@ -4616,6 +4640,11 @@ mod scaling_tests {
     mod call_outcome_split {
         include!(
             "../../../scaling_tests/surface/proof/proof_object/execution_joins/call_outcome_split_tests.rs"
+        );
+    }
+    mod joined_resources {
+        include!(
+            "../../../scaling_tests/surface/proof/proof_object/execution_joins/joined_resource_tests.rs"
         );
     }
     mod terminal_route {

@@ -992,8 +992,13 @@ fn walk_program_function<S: VariableSubstitution + ?Sized>(
             reaches_population: definition.reaches_population,
             may_own_allocation: definition.may_own_allocation,
             may_hold_unwritten: definition.may_hold_unwritten,
+            may_leave_padding: definition.may_leave_padding,
             beside_unwritten: definition.beside_unwritten,
             owned_footprint_unnamed: definition.owned_footprint_unnamed,
+            owns_an_abstract_resource: definition.owns_an_abstract_resource,
+            footprint_reads_memory: definition.footprint_reads_memory,
+            footprint_reads_only_owned_cells: definition.footprint_reads_only_owned_cells,
+            shown_arguments: definition.shown_arguments.clone(),
             fact_source_indices: definition.fact_source_indices.clone(),
             fact_source_spellings: definition.fact_source_spellings.clone(),
             name: definition.name.clone(),
@@ -1003,6 +1008,7 @@ fn walk_program_function<S: VariableSubstitution + ?Sized>(
                 .condition
                 .as_ref()
                 .map(|condition| s.spec_proposition(condition)),
+            payloads: definition.payloads.clone(),
             matched: definition.matched.as_ref().map(|body| ResourceMatchBody {
                 field_index: body.field_index,
                 algebraic_type: body.algebraic_type.clone(),
@@ -1208,6 +1214,7 @@ fn walk_resource<S: VariableSubstitution + ?Sized>(resource: &Resource, s: &S) -
         Resource::PopulationAuthority(description) => Resource::PopulationAuthority(
             description.map_values(|value| walk_algebraic_value(value, s)),
         ),
+        Resource::Completion(handle) => Resource::Completion(s.stored_word(handle)),
         Resource::Publication(right) => Resource::Publication(PublicationRight {
             side: right.side,
             payload: right.payload.map_values(|v| walk_algebraic_value(v, s)),
@@ -1285,7 +1292,7 @@ fn walk_resource_fields<S: VariableSubstitution + ?Sized>(
     fields: &ResourceFieldValues,
     s: &S,
 ) -> ResourceFieldValues {
-    ResourceFieldValues::from_stored((0..fields.len()).map(|index| {
+    let walked = ResourceFieldValues::from_stored((0..fields.len()).map(|index| {
         match fields.stored_field(index).expect("field index") {
             StoredResourceField::Input(value) => {
                 StoredResourceField::Input(walk_algebraic_value(&value, s))
@@ -1300,7 +1307,15 @@ fn walk_resource_fields<S: VariableSubstitution + ?Sized>(
                 StoredResourceField::Algebraic(s.stored_algebraic_root(&root))
             }
         }
-    }))
+    }));
+    match fields.moment() {
+        Some(moment) => walked.with_moment(Some(crate::kernel::primitives::ResourceMoment {
+            memory: crate::kernel::intern_memory_ref(&s.memory(moment.memory())),
+            point: moment.point.clone(),
+            while_held: moment.while_held,
+        })),
+        None => walked,
+    }
 }
 
 fn walk_execution_state<S: VariableSubstitution + ?Sized>(
@@ -1433,11 +1448,25 @@ fn walk_execution_state<S: VariableSubstitution + ?Sized>(
         borrow_ledger: state.borrow_ledger.clone(),
         borrow_participant: state.borrow_participant,
         opened_resource_views: state.opened_resource_views.clone(),
+        held_since: None,
+        kept_since: Default::default(),
+        maybe_freed: state.maybe_freed.iter().fold(
+            Default::default(),
+            |mut freed, (block, mark)| {
+                let mut renamed = |block: &AddressBase| {
+                    s.pointer(&Address::new(block.clone(), AddressOffset::constant(0)))
+                        .base
+                        .clone()
+                };
+                freed.insert(renamed(block), mark.renamed(&mut renamed));
+                freed
+            },
+        ),
         thread_ledger: state.thread_ledger.clone(),
         mutex_ledger: state.mutex_ledger.clone(),
         mutex_input_reservations: state.mutex_input_reservations.clone(),
         opaque_mutex_acquisitions: state.opaque_mutex_acquisitions.clone(),
-        named_mutex_authorities: state.named_mutex_authorities.clone(),
+        named_authorities: state.named_authorities.clone(),
         preserves_mutex_protocols: state.preserves_mutex_protocols,
         population_access: state.population_access.clone(),
         pending_thread_create: state.pending_thread_create.as_ref().map(|pending| {
@@ -1453,6 +1482,7 @@ fn walk_execution_state<S: VariableSubstitution + ?Sized>(
         next_local_lifetime: state.next_local_lifetime,
         enclosing_frame_holds_locals: state.enclosing_frame_holds_locals,
         returns_record: state.returns_record,
+        resource_definitions: state.resource_definitions.clone(),
         observed_population_families: state.observed_population_families.clone(),
         population_effects: std::sync::Arc::new(crate::kernel::primitives::PopulationEffects {
             creation: state.population_effects.creation.clone(),
@@ -2215,6 +2245,7 @@ fn walk_resource_spec<S: VariableSubstitution + ?Sized>(
     .expect("pointer substitution preserves resource validity")
     .with_resource_arguments(resource.resource_arguments().to_vec());
     substituted.intact_transfer = resource.intact_transfer;
+    substituted.view_source = resource.view_source;
     substituted.view_iteration = resource.view_iteration.as_deref().map(|(index, lo, hi)| {
         Box::new((
             index.clone(),
@@ -2223,9 +2254,9 @@ fn walk_resource_spec<S: VariableSubstitution + ?Sized>(
         ))
     });
     substituted.cell_layout = resource.cell_layout.clone();
-    match resource.mutex_authority_binding() {
+    match resource.authority_binding() {
         Some((identity, binder)) => substituted
-            .with_mutex_authority_binding(identity, binder.to_string())
+            .with_authority_binding(identity, binder.to_string())
             .expect("pointer substitution preserves mutex authority binding"),
         None => substituted,
     }
@@ -2258,6 +2289,13 @@ fn walk_resource_term<S: VariableSubstitution + ?Sized>(
                 schema: protected.schema.clone(),
             }),
             state_source: *retained_state,
+        },
+        ResourceTerm::Completion {
+            handle,
+            state_source,
+        } => ResourceTerm::Completion {
+            handle: Box::new(s.program_expression(handle)),
+            state_source: *state_source,
         },
         ResourceTerm::MutexGuard {
             mutex,
@@ -3560,6 +3598,9 @@ fn collect_resource_field_bound_variables(
     fields: &crate::kernel::ResourceFieldValues,
     variables: &mut BTreeSet<Variable>,
 ) {
+    if let Some(moment) = fields.moment() {
+        collect_memory_bound_variables(moment.memory(), variables);
+    }
     for field in fields.roots() {
         collect_field_bound_variables(field, variables);
     }
@@ -3808,7 +3849,9 @@ fn collect_resource_term_bound_variables(
         ResourceTerm::PopulationAuthority { protected, .. } => {
             collect_resource_spec_bound_variables(&protected.resource, variables)
         }
-        ResourceTerm::MutexGuard { mutex, .. } | ResourceTerm::MutexLive { mutex, .. } => {
+        ResourceTerm::Completion { handle: mutex, .. }
+        | ResourceTerm::MutexGuard { mutex, .. }
+        | ResourceTerm::MutexLive { mutex, .. } => {
             collect_program_expression_bound_variables(mutex, variables)
         }
         ResourceTerm::MutexUse {
@@ -3975,6 +4018,13 @@ fn collect_memory_bound_variables(memory: &SymbolicMemory, variables: &mut BTree
     {
         collect_pointer_bound_variables(pointer, variables);
     }
+    for start in crate::kernel::primitives::padded_starts(&memory.heap.padded_objects) {
+        collect_pointer_bound_variables(start, variables);
+    }
+    let dropped = memory.heap.dropped_objects.values();
+    for range in dropped.filter_map(|dropped| dropped.range.as_ref()) {
+        collect_memory_range_bound_variables(range, variables);
+    }
     for (pointer, byte) in memory.heap.initialized.partial_map().iter() {
         collect_pointer_bound_variables(pointer, variables);
         if let Some(value) = &byte.value {
@@ -4014,8 +4064,8 @@ fn collect_memory_bound_variables_entering(
 ) {
     for (before, after) in [
         (
-            &base.heap.uninitialized_objects,
-            &memory.heap.uninitialized_objects,
+            base.heap.uninitialized_objects.as_map(),
+            memory.heap.uninitialized_objects.as_map(),
         ),
         (
             base.heap.initialized.as_map(),
@@ -4028,6 +4078,13 @@ fn collect_memory_bound_variables_entering(
                 collect_pointer_bound_variables(pointer, variables);
             }
         }
+    }
+    for start in memory.padded_starts_entering(base) {
+        collect_pointer_bound_variables(start, variables);
+    }
+    let (before, after) = (&base.heap.dropped_objects, &memory.heap.dropped_objects);
+    for range in crate::kernel::primitives::dropped_ranges_entering(before, after) {
+        collect_memory_range_bound_variables(range, variables);
     }
     let before = base.heap.initialized.partial_map();
     let after = memory.heap.initialized.partial_map();
@@ -4100,6 +4157,9 @@ pub(super) fn collect_resource_bound_variables(
                 let pointer = &identity.mutex;
                 collect_pointer_bound_variables(pointer, variables);
             }
+        }
+        Resource::Completion(handle) => {
+            collect_expression_value_bound_variables(handle.value(), variables)
         }
         Resource::Publication(right) => {
             right
@@ -6959,7 +7019,10 @@ fn substitute_through_load_variable(
         return None;
     }
     let bytes = crate::kernel::registered_load_bytes_for_variable(&variable);
-    let point = registered.reread_at_site(&substituted_pointer, bytes.or(Some(kind.byte_width())));
+    let point = registered.reread_at_site(
+        &substituted_pointer,
+        Some(kind.access_extent(bytes.unwrap_or_else(|| kind.byte_width()))),
+    );
     // Instantiation preserves the original read's byte dependency: the read
     // at the rewritten address accesses what the registered read did.
     if let Some(bytes) = bytes {
@@ -7011,7 +7074,7 @@ fn substitute_structural_read(
             if bytes == kind.byte_width() {
                 memory.point_for_read(&rewritten_pointer, kind)
             } else {
-                memory.unchanged_since(&rewritten_pointer, bytes)
+                memory.unchanged_since_extent(&rewritten_pointer, kind.access_extent(bytes))
             }
         } else {
             None
@@ -7025,7 +7088,7 @@ fn substitute_structural_read(
     }
     // Select the rewritten cell's version at the original read site.
     let bytes = observed_width();
-    let point = memory.reread_at_site(&rewritten_pointer, Some(bytes));
+    let point = memory.reread_at_site(&rewritten_pointer, Some(kind.access_extent(bytes)));
     Some(exact(&point, &rewritten_pointer, kind, bytes))
 }
 
@@ -7530,6 +7593,17 @@ fn substitute_bitvector_variable_in_memory_contents(
         // re-intern as a state that forgot nothing.
         forgotten: memory.forgotten.clone(),
         heap: std::sync::Arc::new(HeapMemory {
+            sealed_allocations: memory
+                .heap
+                .sealed_allocations
+                .iter()
+                .map(|(base, bytes)| {
+                    (
+                        substitution.pointer(base),
+                        substitution.allocation_size(bytes),
+                    )
+                })
+                .collect(),
             live_allocations: memory
                 .heap
                 .live_allocations
@@ -7576,6 +7650,22 @@ fn substitute_bitvector_variable_in_memory_contents(
                 .iter()
                 .map(|(base, bytes)| (substitution.pointer(base), *bytes))
                 .collect(),
+            dropped_objects: memory
+                .heap
+                .dropped_objects
+                .iter()
+                .map(|(base, dropped)| {
+                    let mut dropped = dropped.clone();
+                    dropped.range = dropped
+                        .range
+                        .map(|range| walk_memory_range(&range, &substitution));
+                    (substitution.pointer(base), dropped)
+                })
+                .collect(),
+            padded_objects: crate::kernel::primitives::map_padded_objects(
+                &memory.heap.padded_objects,
+                |start| substitution.pointer(start),
+            ),
             uninitialized_allocations: memory
                 .heap
                 .uninitialized_allocations
@@ -7603,6 +7693,18 @@ fn substitute_bitvector_variable_in_memory_contents(
                 .zeroed_pending_allocations
                 .iter()
                 .map(|base| substitution.pointer(base))
+                .collect(),
+            returned_allocations: memory
+                .heap
+                .returned_allocations
+                .iter()
+                .map(|base| substitution.pointer(base))
+                .collect(),
+            possibly_returned_arguments: memory
+                .heap
+                .possibly_returned_arguments
+                .iter()
+                .map(|pointer| substitution.pointer(pointer))
                 .collect(),
             reallocating_blocks: memory
                 .heap
@@ -7937,12 +8039,25 @@ pub(crate) fn substitute_pointer_variable_in_memory(
                 .collect(),
             // Heap blocks only: no pointer variable names one.
             retired_heap_blocks: memory.forgotten.retired_heap_blocks.clone(),
+            // Nor a static object.
+            taken_static_blocks: memory.forgotten.taken_static_blocks.clone(),
             // Carried unrewritten, for the reason given in
             // `substitute_bitvector_variable_in_memory_contents`.
             forgotten_from: memory.forgotten.forgotten_from,
             join_inputs: memory.forgotten.join_inputs.clone(),
         }),
         heap: std::sync::Arc::new(HeapMemory {
+            sealed_allocations: memory
+                .heap
+                .sealed_allocations
+                .iter()
+                .map(|(base, bytes)| {
+                    (
+                        substitute_pointer_variable_in_pointer(base, from, to),
+                        bytes.clone(),
+                    )
+                })
+                .collect(),
             live_allocations: memory
                 .heap
                 .live_allocations
@@ -7999,6 +8114,25 @@ pub(crate) fn substitute_pointer_variable_in_memory(
                     )
                 })
                 .collect(),
+            dropped_objects: memory
+                .heap
+                .dropped_objects
+                .iter()
+                .map(|(base, dropped)| {
+                    let mut dropped = dropped.clone();
+                    dropped.range = dropped
+                        .range
+                        .map(|range| walk_memory_range(&range, &substitution));
+                    (
+                        substitute_pointer_variable_in_pointer(base, from, to),
+                        dropped,
+                    )
+                })
+                .collect(),
+            padded_objects: crate::kernel::primitives::map_padded_objects(
+                &memory.heap.padded_objects,
+                |start| substitute_pointer_variable_in_pointer(start, from, to),
+            ),
             uninitialized_allocations: memory
                 .heap
                 .uninitialized_allocations
@@ -8031,6 +8165,18 @@ pub(crate) fn substitute_pointer_variable_in_memory(
                 .zeroed_pending_allocations
                 .iter()
                 .map(|base| substitute_pointer_variable_in_pointer(base, from, to))
+                .collect(),
+            returned_allocations: memory
+                .heap
+                .returned_allocations
+                .iter()
+                .map(|base| substitute_pointer_variable_in_pointer(base, from, to))
+                .collect(),
+            possibly_returned_arguments: memory
+                .heap
+                .possibly_returned_arguments
+                .iter()
+                .map(|pointer| substitute_pointer_variable_in_pointer(pointer, from, to))
                 .collect(),
             reallocating_blocks: memory
                 .heap
@@ -8877,8 +9023,13 @@ fn substitute_pointer_variable_in_spec_resource(
             end: substitute_pointer_variable_in_spec_expression(end, from, to),
             element_width: *element_width,
         },
-        SpecResource::Composite { name, arguments } => SpecResource::Composite {
+        SpecResource::Composite {
+            name,
+            arguments,
+            moment,
+        } => SpecResource::Composite {
             name: name.clone(),
+            moment: moment.clone(),
             arguments: arguments
                 .iter()
                 .map(|argument| substitute_pointer_variable_in_spec_expression(argument, from, to))
@@ -8902,6 +9053,9 @@ fn substitute_pointer_variable_in_spec_resource(
                 .map(|argument| substitute_pointer_variable_in_spec_expression(argument, from, to))
                 .collect(),
             point: point.clone(),
+        },
+        SpecResource::Completion { handle } => SpecResource::Completion {
+            handle: boxed_expression(handle),
         },
         SpecResource::MutexGuard { mutex, at_entry } => SpecResource::MutexGuard {
             mutex: boxed_expression(mutex),
@@ -11326,6 +11480,15 @@ mod checked_singleton_substitution_tests {
                 &source,
             )
         };
+        // Matching a quantified fact to a goal renames the fact's binder.
+        let aligned = || {
+            crate::kernel::api::substitute_quantified_body_capture_free(
+                &source,
+                variable,
+                Variable(70_135),
+                &crate::kernel::Sort::INT32,
+            )
+        };
         // Forty-one instances spend every limit below while one is formed.
         let index = crate::kernel::test_terms::int32_variable(70_133);
         let less_equal = |left: KernelTerm, right: KernelTerm| {
@@ -11376,6 +11539,7 @@ mod checked_singleton_substitution_tests {
             &guided,
             &close,
             &enumerated,
+            &aligned,
         ] {
             assert!(walk().is_some());
             for limit in [0, 4, 64] {

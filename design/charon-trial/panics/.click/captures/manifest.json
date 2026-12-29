@@ -23,11 +23,11 @@
         "sources": {
           "panics.rs": {
             "artifact": {
-              "bytes": 211808,
+              "bytes": 212347,
               "path": ".click/captures/panics/panics.rs.ullbc",
-              "sha256": "8620eef46d10b8b6c9594c589e0ebc16105ede31b9601cb8c52291b2a8dadc0b"
+              "sha256": "39070c4e6faa0771614fdececbd5b9d4e730ed79e748b7e1f9c53244e7029143"
             },
-            "identity": "dab45c1ec48d1ccb17bcbbf39efee74edfa306560b28d054b7a54293de1e2fdd",
+            "identity": "4bfca870fc7ecb616d14c8ece78d9a470b480123dea72e19f1eb2503da9ba269",
             "inputs": {
               "panics.rs": "bd3c3db44c6ee64d83277904501c879229b6c8455501439c484cd4be39dee475"
             }

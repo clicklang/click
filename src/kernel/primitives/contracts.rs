@@ -745,6 +745,7 @@ impl FunctionContractInterface {
             parameters,
             proof_parameters: Default::default(),
             value_parameters: Vec::new(),
+            dependent_transfers: Default::default(),
             resource_requires: Vec::new(),
             resource_ensures: Vec::new(),
             resource_transfer_rule: Default::default(),
@@ -762,7 +763,7 @@ impl FunctionContractInterface {
             opaque_contract_supported: true,
             composite_resource_definitions: Default::default(),
             composite_definitions_need_entry_cases: false,
-            ordinary_abstract_families: Vec::new(),
+            ordinary_abstract_families: Arc::default(),
             predicate_unfoldings: Vec::new(),
             predicate_unfolding_clauses: PredicateUnfoldingClauses::default(),
             recursion_measure: Vec::new(),
@@ -1046,6 +1047,7 @@ impl FunctionContractInterface {
         };
         let mut views = BTreeMap::new();
         let mut destination = None;
+        let mut has_raw_view = false;
         for (index, input) in self.resource_requires.iter().enumerate() {
             crate::instrumentation::record_deterministic_work(1);
             let segment = input.memory_segment()?;
@@ -1078,6 +1080,7 @@ impl FunctionContractInterface {
                 ))
             };
             if input.is_view() {
+                has_raw_view |= segment.is_uninitialized();
                 if let Some(key) = range() {
                     views
                         .entry(key)
@@ -1099,13 +1102,23 @@ impl FunctionContractInterface {
             {
                 return None;
             }
-            let (source_input, raw) = (*views.get(&(src, len))?)?;
+            // The equality describes the source at entry, so it holds whatever
+            // clause lends those bytes. Without one view of them all, they
+            // count as written only by the caller's own evidence.
+            let source = match views.get(&(src, len)) {
+                Some(&view) => match view? {
+                    (index, true) => RepresentationCopySource::RawView(index),
+                    (_, false) => RepresentationCopySource::Initialized,
+                },
+                None if has_raw_view => RepresentationCopySource::RawInParts,
+                None => return None,
+            };
             Some(RepresentationCopyEffect {
                 destination_input,
                 destination_argument: dst,
                 source_argument: src,
                 bytes_argument: len,
-                raw_source_input: raw.then_some(source_input),
+                source,
             })
         })
     }
@@ -1211,8 +1224,40 @@ impl FunctionContractInterface {
         Some(self)
     }
 
+    /// Each named clause once. An `owns` postcondition returns the same
+    /// binding, so only a producing postcondition declares a new one.
+    pub fn named_transfers(&self) -> impl Iterator<Item = &ResourceSpec> {
+        self.resource_requires
+            .iter()
+            .chain(
+                self.resource_ensures
+                    .iter()
+                    .filter(|spec| spec.role() == ResourceTransferRole::Produce),
+            )
+            .filter(|spec| spec.binding_identity().is_some())
+    }
+
+    pub fn dependent_transfers(&self) -> &[DependentTransfer] {
+        &self.dependent_transfers
+    }
+
     pub fn resource_requires(&self) -> &[ResourceSpec] {
         &self.resource_requires
+    }
+
+    /// Whether some memory is borrowed as `uninitialized(...)` by a contract
+    /// that takes no initialization away, so its caller still counts on what
+    /// it wrote there. One that also borrows a raw view may take it away.
+    pub fn borrows_memory_its_caller_may_have_written(&self) -> bool {
+        self.resource_transfer_rule.raw_outputs.is_empty()
+            && self.resource_requires.iter().any(|resource| {
+                resource.role() == ResourceTransferRole::Borrow
+                    && !resource.is_view()
+                    && resource
+                        .term()
+                        .memory_segment()
+                        .is_some_and(MemorySegment::is_uninitialized)
+            })
     }
 
     pub fn resource_ensures(&self) -> &[ResourceSpec] {
@@ -1472,6 +1517,22 @@ impl FunctionContractInterface {
             .map(|index| &self.composite_resource_definitions[index])
     }
 
+    /// Whether a call leaves what abstract owners hold as it was: a clause is
+    /// `moves_in` or `moves_out` (written on an assumed interface, or given
+    /// by the frontend to a body that only forwards such a call), or the
+    /// contract is a reference conversion's, which runs no code.
+    pub(crate) fn keeps_abstractly_held_memory(&self) -> bool {
+        self.resource_requires
+            .iter()
+            .chain(&self.resource_ensures)
+            .any(|clause| {
+                clause.intact_transfer.is_some()
+                    || matches!(clause.term(),
+                        ResourceTerm::Token { name, .. } | ResourceTerm::Composite { name, .. }
+                            if super::is_reference_loan_family(name))
+            })
+    }
+
     /// Whether `name` is an abstract family declared without `authorized`.
     pub fn is_ordinary_abstract_family(&self, name: &str) -> bool {
         self.ordinary_abstract_families
@@ -1619,7 +1680,8 @@ impl FunctionContractInterface {
         .or_else(|| {
             whole(
                 ResourceDefinitions,
-                self.composite_resource_definitions == other.composite_resource_definitions
+                self.dependent_transfers == other.dependent_transfers
+                    && self.composite_resource_definitions == other.composite_resource_definitions
                     && self.predicate_unfoldings == other.predicate_unfoldings,
             )
         })
@@ -1670,6 +1732,9 @@ impl FunctionContractInterface {
                         && left.pointee_constant == right.pointee_constant
                 })
             && self.resource_constructors == other.resource_constructors
+            // Refinement checks ordinary resources and mutable ranges below
+            // this boundary. A suspension or projection must match exactly.
+            && self.dependent_transfers == other.dependent_transfers
             && self.composite_resource_definitions == other.composite_resource_definitions
     }
 
@@ -1816,6 +1881,12 @@ impl ProgramFunction {
         storage.static_storage = self.static_storage.clone();
         storage.string_literals = self.string_literals.clone();
         storage
+    }
+
+    /// A storage-only function that holds `string_literals`.
+    pub fn string_literal_storage(name: &str, string_literals: Vec<StringLiteral>) -> Self {
+        ProgramFunction::new(ProgramType::Void, name, vec![], ProgramStatement::Skip)
+            .with_string_literals(string_literals)
     }
 
     /// This storage-only function without the globals and literals `owner`
@@ -1970,6 +2041,92 @@ impl ProgramFunction {
             super::super::functions::SummaryResourceTransferRule::compile(&self.contract_interface);
         Arc::make_mut(&mut self.contract_interface).resource_transfer_rule = Arc::new(rule);
         self
+    }
+
+    /// Associate a projected payload or suspended output with its source.
+    /// Already-issued completions are ordinary input clauses.
+    pub fn with_dependent_transfers(
+        mut self,
+        transfers: &[DependentTransfer],
+        runtime: Option<&super::super::thread_runtime::ThreadRuntimeBinding>,
+    ) -> Result<Self, &'static str> {
+        if transfers.is_empty() {
+            return Ok(self);
+        }
+        if let [transfer] = transfers
+            && let TransferSource::Suspend {
+                slot,
+                worker,
+                argument,
+            } = &transfer.source
+        {
+            // The declared application reserves its worker inputs and output
+            // slot together in the caller. No unrelated effects are implicit.
+            let interface = self.contract_interface();
+            if runtime.is_none()
+                || transfer.role != ResourceTransferRole::Produce
+                || transfer.optional
+                || transfer.identity.authority().is_none()
+                || !matches!(worker, DeferredWorker::Direct(_))
+                || self.parameters().get(*slot).map(|p| p.program_type())
+                    != Some(ProgramType::UInt64.ptr())
+                || self.parameters().get(*argument).map(|p| p.program_type())
+                    != Some(ProgramType::Void.ptr())
+                || self.return_type() != ProgramType::Int32
+                || !interface.resource_requires().is_empty()
+                || !interface.resource_ensures().is_empty()
+                || !interface.contract_requires().is_empty()
+                || !interface.contract_ensures().is_empty()
+                || !interface.contract_mutable().is_empty()
+            {
+                return Err(
+                    "a launch requires a handle slot, worker argument and its creation status",
+                );
+            }
+            Arc::make_mut(&mut self.contract_interface).dependent_transfers = transfers.into();
+            return Ok(self);
+        }
+        let interface = Arc::make_mut(&mut self.contract_interface);
+        // Each direction of a guard transfer can carry the opaque payload
+        // of its own use once. No other clause supplies that associated type.
+        let mut projections = BTreeSet::new();
+        let guards = &interface.resource_transfer_rule.guards;
+        for (&index, transfer) in &guards.by_use {
+            let input = &interface.resource_requires()[index];
+            if let ResourceTerm::MutexUse {
+                protected: None, ..
+            } = input.term()
+                && let Some(id) = input.binding_identity()
+            {
+                if transfer.consumed.is_some() {
+                    projections.insert((id, ResourceTransferRole::Consume));
+                }
+                if transfer.produced.is_some() {
+                    projections.insert((id, ResourceTransferRole::Produce));
+                }
+            }
+        }
+        for transfer in transfers {
+            if transfer.optional
+                || transfer.identity.instance().is_none()
+                || !matches!(transfer.source, TransferSource::Payload(id)
+                    if projections.remove(&(id, transfer.role)))
+            {
+                return Err("an abstract payload must travel with its guard and permission");
+            }
+        }
+        // On a relock the same opaque permission is used twice. Project
+        // both sides or neither: one side cannot supply the missing half.
+        for transfer in transfers {
+            if let TransferSource::Payload(id) = transfer.source
+                && (projections.contains(&(id, ResourceTransferRole::Consume))
+                    || projections.contains(&(id, ResourceTransferRole::Produce)))
+            {
+                return Err("an abstract payload must travel with both guards of a relock");
+            }
+        }
+        interface.dependent_transfers = transfers.into();
+        Ok(self)
     }
 
     pub fn with_resource_constructors(mut self, constructors: Vec<ResourceSpec>) -> Self {
@@ -2152,7 +2309,7 @@ impl ProgramFunction {
     pub fn with_ordinary_abstract_families(mut self, mut families: Vec<String>) -> Self {
         families.sort();
         families.dedup();
-        Arc::make_mut(&mut self.contract_interface).ordinary_abstract_families = families;
+        Arc::make_mut(&mut self.contract_interface).ordinary_abstract_families = families.into();
         self
     }
 
@@ -2477,7 +2634,64 @@ impl PredicateUnfolding {
     }
 }
 
+impl ProgramResourceArms {
+    pub fn new(parameter: usize, ranges: BTreeMap<String, (usize, usize)>) -> Self {
+        Self {
+            parameter,
+            ranges: Arc::new(ranges),
+        }
+    }
+
+    /// An unknown constructor leaves the owner folded. An empty range
+    /// is distinct: it is evidence that this arm has no owned payload.
+    pub fn select(
+        &self,
+        arguments: &ResourceFieldValues,
+        assumptions: &crate::kernel::PureFactContext,
+    ) -> Option<std::ops::Range<usize>> {
+        self.select_value(&arguments.program_value(self.parameter)?, assumptions)
+    }
+
+    fn select_value(
+        &self,
+        value: &ExecutionValue,
+        assumptions: &crate::kernel::PureFactContext,
+    ) -> Option<std::ops::Range<usize>> {
+        crate::instrumentation::record_deterministic_work(1);
+        let operand = value.algebraic()?;
+        let known =
+            assumptions.known_stored_algebraic_constructor(AlgebraicOperand::Root(&operand))?;
+        let (start, end) = *self.ranges.get(known.constructor_variant()?)?;
+        Some(start..end)
+    }
+}
+
 impl CompositeResourceDefinition {
+    pub fn with_program_resource_arms(mut self, payloads: Option<ProgramResourceArms>) -> Self {
+        self.payloads = payloads;
+        self
+    }
+
+    pub fn has_conditional_body(&self) -> bool {
+        self.condition.is_some() || self.payloads.is_some()
+    }
+
+    /// The offset preserves the declaration's member numbers in transfer
+    /// paths, including when the selected arm starts after other payloads.
+    pub(in crate::kernel) fn selected_members(
+        &self,
+        state: &ExecutionState,
+        assumptions: &crate::kernel::PureFactContext,
+    ) -> Option<(usize, &[ResourceSpec])> {
+        let Some(arms) = &self.payloads else {
+            return Some((0, &self.contains));
+        };
+        let name = self.parameters.get(arms.parameter)?.binding_name();
+        let value = state.locals().get(name.clone())?;
+        let range = arms.select_value(value, assumptions)?;
+        Some((range.start, self.contains.get(range)?))
+    }
+
     pub fn with_resource_parameters(mut self, parameters: Vec<ResourceSpec>) -> Self {
         self.resource_parameters = parameters;
         self
@@ -2527,6 +2741,7 @@ impl CompositeResourceDefinition {
             resource_parameters: Vec::new(),
             instance_schema: None,
             matched: None,
+            payloads: None,
             name: name.into(),
             parameters,
             witnesses: Vec::new(),
@@ -2542,8 +2757,13 @@ impl CompositeResourceDefinition {
             reaches_population: false,
             may_own_allocation: false,
             may_hold_unwritten: false,
+            may_leave_padding: false,
             beside_unwritten: false,
             owned_footprint_unnamed: false,
+            owns_an_abstract_resource: false,
+            footprint_reads_memory: true,
+            footprint_reads_only_owned_cells: false,
+            shown_arguments: Vec::new(),
             facts_claim_liveness: false,
             contains,
             children: Vec::new(),
@@ -2630,6 +2850,27 @@ impl CompositeResourceDefinition {
             })
     }
 
+    /// Every member is a range selected independently of the guarantees
+    /// of a call. Its address and size can still read memory, so the
+    /// projection must still be checked at the corresponding program point.
+    pub(in crate::kernel) fn has_unconditional_range_body(&self) -> bool {
+        !self.may_own_allocation()
+            && !self.has_conditional_body()
+            && self.matched.is_none()
+            && self.instance_schema.is_none()
+            && !self.is_sealed()
+            && self.witnesses.is_empty()
+            && !self.contains.is_empty()
+            && self.contains.iter().all(|member| {
+                crate::instrumentation::record_deterministic_work(1);
+                member.guard().is_none()
+                    && member.view_iteration.is_none()
+                    && member.quantity() == &ResourceQuantity::One
+                    && member.resource_arguments().is_empty()
+                    && matches!(member.term(), ResourceTerm::Memory(range) if range.guard.is_none())
+            })
+    }
+
     /// Whether the memory this body owns is a function of the composite's
     /// arguments alone: no condition, matched arm, witness, recursion,
     /// population authority or instance schema, and every clause an
@@ -2640,6 +2881,22 @@ impl CompositeResourceDefinition {
     /// question about one address needs only the composites whose arguments
     /// spell its base (`memory_state::CallKeptRanges::range_holding`).
     pub(in crate::kernel) fn has_argument_direct_body(&self) -> bool {
+        self.witnesses.is_empty()
+            && !self.has_conditional_body()
+            && self.matched.is_none()
+            && self.instance_schema.is_none()
+            && !self.recursive
+            && !self.matched_recursive
+            && !self.owns_population_authority()
+            && !self.contains.is_empty()
+            && self
+                .contains
+                .iter()
+                .all(|child| self.is_argument_direct_clause(child))
+    }
+
+    /// Whether `child` owns memory whose place and size the arguments give.
+    fn is_argument_direct_clause(&self, child: &ResourceSpec) -> bool {
         let parameter =
             |name: &BindingName| self.parameters.iter().any(|p| p.binding_name() == name);
         fn direct(
@@ -2673,28 +2930,63 @@ impl CompositeResourceDefinition {
                 _ => false,
             }
         }
-        self.witnesses.is_empty()
-            && self.condition.is_none()
-            && self.matched.is_none()
-            && self.instance_schema.is_none()
-            && !self.recursive
-            && !self.matched_recursive
-            && !self.owns_population_authority()
-            && !self.contains.is_empty()
-            && self.contains.iter().all(|child| {
-                let ResourceTerm::Memory(segment) = child.term() else {
-                    return false;
-                };
-                child.access() == ResourceAccessMode::Own
-                    && child.quantity() == &ResourceQuantity::One
-                    && child.guard().is_none()
-                    && child.resource_arguments().is_empty()
-                    && segment.guard.is_none()
-                    && rooted(&segment.base, &parameter)
-                    && direct(&segment.base, &parameter)
-                    && direct(&segment.start, &parameter)
-                    && direct(&segment.end, &parameter)
+        let ResourceTerm::Memory(segment) = child.term() else {
+            return false;
+        };
+        child.access() == ResourceAccessMode::Own
+            && child.quantity() == &ResourceQuantity::One
+            && child.guard().is_none()
+            && child.view_iteration.is_none()
+            && child.resource_arguments().is_empty()
+            && segment.guard.is_none()
+            && rooted(&segment.base, &parameter)
+            && direct(&segment.base, &parameter)
+            && direct(&segment.start, &parameter)
+            && direct(&segment.end, &parameter)
+    }
+
+    /// The same family with only the clauses the arguments place, for a
+    /// question about one cell. What the other clauses own is left out. A body
+    /// that holds only when a pointer is not null keeps the clauses about that
+    /// pointer: no cell can be read through it otherwise.
+    pub(in crate::kernel) fn argument_direct_part(&self) -> Option<Self> {
+        if self.matched.is_some()
+            || self.payloads.is_some()
+            || self.instance_schema.is_some()
+            || self.sealed
+            || self.owns_population_authority()
+        {
+            return None;
+        }
+        let not_null =
+            match &self.condition {
+                None => None,
+                Some(condition) => Some(self.parameters.iter().find(|parameter| {
+                    condition.compares_unequal_to_null(parameter.binding_name())
+                })?),
+            };
+        let clauses = self
+            .contains
+            .iter()
+            .filter(|child| {
+                self.is_argument_direct_clause(child)
+                    && not_null.is_none_or(|parameter| {
+                        matches!(child.term(), ResourceTerm::Memory(segment)
+                            if segment.base.root_variable() == Some(parameter.binding_name()))
+                    })
             })
+            .cloned()
+            .collect::<Vec<_>>();
+        (!clauses.is_empty()).then(|| {
+            Self::new(
+                self.name.clone(),
+                self.parameters.clone(),
+                None,
+                false,
+                clauses,
+                Vec::new(),
+            )
+        })
     }
 
     /// Every resource ingredient is determined by the head's typed pointer
@@ -2720,7 +3012,7 @@ impl CompositeResourceDefinition {
         };
         parameter.program_type() == argument_type
             && self.witnesses.is_empty()
-            && self.condition.is_none()
+            && !self.has_conditional_body()
             && self.matched.is_none()
             && self.instance_schema.is_none()
             && self.resource_parameters.is_empty()
@@ -2806,18 +3098,26 @@ impl CompositeResourceDefinition {
         self
     }
 
+    /// Direct authority wrappers have a fixed list of children. A program
+    /// resource match can hold only the selected variant's payload resources.
+    pub(in crate::kernel) fn contains_direct_authority(&self) -> bool {
+        self.payloads.is_none()
+            && self
+                .contains
+                .iter()
+                .any(|spec| matches!(spec.term(), ResourceTerm::PopulationAuthority { .. }))
+    }
+
     /// Whether the body, unmatched or in an arm, owns a population
     /// authority: the definition is an authority control.
     pub fn owns_population_authority(&self) -> bool {
-        self.contains
-            .iter()
-            .chain(
-                self.matched
-                    .iter()
-                    .flat_map(|body| body.arms.iter())
-                    .flat_map(|arm| arm.contains.iter()),
-            )
-            .any(|spec| matches!(spec.term(), ResourceTerm::PopulationAuthority { .. }))
+        self.contains_direct_authority()
+            || self
+                .matched
+                .iter()
+                .flat_map(|body| body.arms.iter())
+                .flat_map(|arm| arm.contains.iter())
+                .any(|spec| matches!(spec.term(), ResourceTerm::PopulationAuthority { .. }))
     }
 
     /// Marks a field-bearing abstract family, which no proof step folds,
@@ -2853,14 +3153,53 @@ impl CompositeResourceDefinition {
         self.may_hold_unwritten
     }
 
+    /// Whether the body promises structs without their padding at any depth:
+    /// see the `may_leave_padding` field.
+    pub(crate) fn may_leave_padding(&self) -> bool {
+        self.may_leave_padding
+    }
+
     /// Whether an instance can own a heap allocation: see the
     /// `may_own_allocation` field.
     pub fn may_own_allocation(&self) -> bool {
         self.may_own_allocation
     }
 
+    /// Whether an instance can own a block that only its body names: it can own
+    /// an allocation, or an abstract resource a call moved one into.
+    pub(crate) fn may_hide_a_block(&self) -> bool {
+        self.may_own_allocation || self.owns_an_abstract_resource
+    }
+
     pub fn is_thread_confined(&self) -> bool {
         self.thread_confined
+    }
+
+    /// Whether what an instance covers can change with memory.
+    pub fn footprint_reads_memory(&self) -> bool {
+        self.footprint_reads_memory
+    }
+
+    /// Whether a fact about the resource `name` names a memory state: its
+    /// footprint is read from memory, or `definitions`, sorted by name, do
+    /// not define it. `Some(true)` when the resource owns every cell its
+    /// footprint is read from.
+    pub fn footprint_moment(definitions: &[Self], name: &str) -> Option<bool> {
+        let first = definitions.partition_point(|definition| {
+            crate::instrumentation::record_deterministic_work(1);
+            definition.name() < name
+        });
+        let mut named = definitions[first..]
+            .iter()
+            .take_while(|definition| definition.name() == name)
+            .peekable();
+        if named.peek().is_none() {
+            return Some(false);
+        }
+        named
+            .filter(|definition| definition.footprint_reads_memory)
+            .map(|definition| definition.footprint_reads_only_owned_cells)
+            .reduce(|left, right| left && right)
     }
 
     /// Whether this definition's owned footprint reaches memory no clause
@@ -2869,18 +3208,27 @@ impl CompositeResourceDefinition {
         self.owned_footprint_unnamed
     }
 
+    /// Whether an instance owns an abstract resource at any depth
+    /// (`owned_footprint_reach`).
+    pub(crate) fn owns_an_abstract_resource(&self) -> bool {
+        self.owns_an_abstract_resource
+    }
+
+    /// Every clause of the unmatched body and of each arm.
+    pub(crate) fn clauses(&self) -> impl Iterator<Item = &ResourceSpec> {
+        self.contains.iter().chain(
+            self.matched
+                .iter()
+                .flat_map(|body| body.arms.iter())
+                .flat_map(|arm| arm.contains.iter()),
+        )
+    }
+
     /// Every family this definition contains or names as a child, in its
     /// unmatched body and in each arm.
     pub(crate) fn referenced_family_names(&self) -> impl Iterator<Item = &str> {
         let contained = self
-            .contains
-            .iter()
-            .chain(
-                self.matched
-                    .iter()
-                    .flat_map(|body| body.arms.iter())
-                    .flat_map(|arm| arm.contains.iter()),
-            )
+            .clauses()
             .filter_map(|spec| spec.contained_definition_name());
         let children = self
             .children
@@ -3082,7 +3430,7 @@ impl MemorySegment {
             element_width: 4,
             guard: None,
             uninitialized: false,
-            value_runs: super::SegmentValueRuns(None),
+            value_runs: Default::default(),
         }
     }
 
@@ -3114,12 +3462,22 @@ impl MemorySegment {
     }
 
     pub fn with_value_runs(mut self, value_runs: Option<std::sync::Arc<[(u32, u32)]>>) -> Self {
-        self.value_runs = super::SegmentValueRuns(value_runs);
+        self.value_runs.runs = value_runs;
         self
     }
 
+    pub fn with_padding(mut self, padding: Option<ObjectPadding>) -> Self {
+        self.value_runs.padding = padding;
+        self
+    }
+
+    /// The gaps in each element of the range, which hold no value.
+    pub fn padding(&self) -> Option<&ObjectPadding> {
+        self.value_runs.padding.as_ref()
+    }
+
     pub fn value_runs(&self) -> Option<&[(u32, u32)]> {
-        self.value_runs.0.as_deref()
+        self.value_runs.runs.as_deref()
     }
 }
 
@@ -3477,9 +3835,11 @@ impl MemoryRange {
         self.formation_coverage = source.formation_coverage.clone();
         self.typed_carrier = source.typed_carrier;
         self.carrier = source.carrier.clone();
+        // An `uninitialized(...)` clause is one in any coordinates.
+        self.promises_no_value |= source.promises_no_value;
         self.written = match &source.written {
             // A window keeps its meaning only over the same coordinates.
-            WrittenPart::Window(..)
+            WrittenPart::Windows(..)
                 if self.base != source.base
                     || self.element_width != source.element_width
                     || self.kind != source.kind =>
@@ -3491,55 +3851,155 @@ impl MemoryRange {
         self
     }
 
-    /// The part of this range a checked claim says is written.
-    pub(in crate::kernel) fn written_part(&self) -> Option<Self> {
-        let (start, end) = match &self.written {
-            WrittenPart::Unknown => return None,
-            WrittenPart::All => return Some(self.clone()),
-            WrittenPart::Window(start, end) => (start.clone(), end.clone()),
+    /// The windows a checked claim says are written, which may reach past this
+    /// range. They speak only for bytes the range holds: a part taken out of
+    /// the range may since have lost its values. Use them where the bytes asked
+    /// about are known to be in the range, and [`Self::written_parts`] elsewhere.
+    pub(in crate::kernel) fn claimed_windows(&self) -> impl Iterator<Item = Self> + '_ {
+        let (whole, windows) = match &self.written {
+            WrittenPart::Unknown => (None, &[][..]),
+            WrittenPart::All => (Some(self.clone()), &[][..]),
+            WrittenPart::Windows(windows) => (None, &windows[..]),
         };
-        let mut part = self.clone();
-        part.start_bound = start;
-        part.end_bound = end;
-        part.written = WrittenPart::All;
-        Some(part)
+        whole.into_iter().chain(windows.iter().map(|(start, end)| {
+            let mut part = self.clone();
+            part.start_bound = start.clone();
+            part.end_bound = end.clone();
+            part.written = WrittenPart::All;
+            part
+        }))
+    }
+
+    /// Whether a checked claim says every byte is written.
+    pub(in crate::kernel) fn claims_all_written(&self) -> bool {
+        matches!(self.written, WrittenPart::All)
+    }
+
+    /// The parts of this range a checked claim says are written, each a span
+    /// between two bounds. An object with a field taken out is no such span, so
+    /// it has none: ask the clause that supplies the bytes instead.
+    pub(in crate::kernel) fn written_parts<'a>(
+        &'a self,
+        assumptions: &'a PureFactContext,
+    ) -> impl Iterator<Item = Self> + 'a {
+        (!self.has_holes())
+            .then(|| self.claimed_windows())
+            .into_iter()
+            .flatten()
+            .filter_map(|window| self.written_part(window, assumptions))
+    }
+
+    /// One claimed window, cut to the range. `None` where the facts do not
+    /// order the two.
+    pub(in crate::kernel) fn written_part(
+        &self,
+        window: Self,
+        assumptions: &PureFactContext,
+    ) -> Option<Self> {
+        let mut part = window;
+        if matches!(self.written, WrittenPart::All) {
+            return Some(part);
+        }
+        let ordered = |low: &StoredMachineTerm, high: &StoredMachineTerm| {
+            low == high || self.bounds_are_ordered(low, high, assumptions)
+        };
+        if !ordered(&self.start_bound, &part.start_bound) {
+            if !ordered(&part.start_bound, &self.start_bound) {
+                return None;
+            }
+            part.start_bound = self.start_bound.clone();
+        }
+        if !ordered(&part.end_bound, &self.end_bound) {
+            if !ordered(&self.end_bound, &part.end_bound) {
+                return None;
+            }
+            part.end_bound = self.end_bound.clone();
+        }
+        (!part.is_empty_under(assumptions)).then_some(part)
+    }
+
+    /// Whether the facts decide `low <= high` for two endpoints read as this
+    /// range's own are.
+    fn bounds_are_ordered(
+        &self,
+        low: &StoredMachineTerm,
+        high: &StoredMachineTerm,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        use crate::kernel::assumptions::{index_comparison, wide_index_comparison};
+        let (low, high) = (low.operand_view(), high.operand_view());
+        let order = if self.has_wide_bounds() {
+            wide_index_comparison(CompareRelation::LessEqual, low, high)
+        } else {
+            index_comparison(CompareRelation::LessEqual, low, high)
+        };
+        assumptions.decide_boolean_operand(order.producer_view()) == Some(true)
+    }
+
+    /// Whether the facts put `window`, one of [`Self::claimed_windows`], wholly
+    /// outside this range, as a window is on a piece split off beside it. It
+    /// then claims nothing.
+    pub(in crate::kernel) fn window_misses(
+        &self,
+        window: &Self,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        self.bounds_are_ordered(&window.end_bound, &self.start_bound, assumptions)
+            || self.bounds_are_ordered(&self.end_bound, &window.start_bound, assumptions)
+    }
+
+    /// Whether the claim names a window that covers this whole range, as what
+    /// a call leaves of a longer range does. It is then a claim to all of it,
+    /// which can be restated at another base where a window cannot.
+    pub(in crate::kernel) fn window_covers_all(&self, assumptions: &PureFactContext) -> bool {
+        let covers = |low: &StoredMachineTerm, high: &StoredMachineTerm| {
+            low == high || self.bounds_are_ordered(low, high, assumptions)
+        };
+        matches!(&self.written, WrittenPart::Windows(windows)
+        if windows.iter().any(|(start, end)| {
+            covers(start, &self.start_bound) && covers(&self.end_bound, end)
+        }))
     }
 
     /// `joined`, made of `self` and the abutting `other` over one base, holds
-    /// the written bytes of both. One window describes the result: the two
-    /// join where they meet, and otherwise the first one found stands.
+    /// the written bytes of both. The windows that meet between them join.
     pub(in crate::kernel) fn with_written_parts_of(
         mut self,
         first: &Self,
         second: &Self,
         meets: impl Fn(&Self, &Self) -> bool,
+        assumptions: &PureFactContext,
     ) -> Self {
+        self.promises_no_value = first.promises_no_value || second.promises_no_value;
         self.written = match (&first.written, &second.written) {
             (WrittenPart::All, WrittenPart::All) => WrittenPart::All,
-            _ => match (first.written_part(), second.written_part()) {
-                (Some(low), Some(high)) if meets(&low, &high) => {
-                    WrittenPart::Window(low.start_bound, high.end_bound)
+            _ => {
+                let mut parts: Vec<Self> = first.written_parts(assumptions).collect();
+                let mut after = second.written_parts(assumptions).peekable();
+                if let (Some(low), Some(high)) = (parts.last_mut(), after.peek())
+                    && meets(low, high)
+                {
+                    low.end_bound = high.end_bound.clone();
+                    after.next();
                 }
-                (Some(part), _) | (None, Some(part)) => {
-                    WrittenPart::Window(part.start_bound, part.end_bound)
+                parts.extend(after);
+                parts.truncate(WrittenPart::WINDOW_LIMIT);
+                if parts.is_empty() {
+                    WrittenPart::Unknown
+                } else {
+                    let windows = parts
+                        .into_iter()
+                        .map(|part| (part.start_bound, part.end_bound));
+                    WrittenPart::Windows(windows.collect())
                 }
-                (None, None) => WrittenPart::Unknown,
-            },
+            }
         };
         self
     }
 
     /// Whether the facts decide that this range holds no element.
     pub(in crate::kernel) fn is_empty_under(&self, assumptions: &PureFactContext) -> bool {
-        !self.has_wide_bounds()
-            && assumptions.decide_boolean_operand(
-                crate::kernel::assumptions::index_comparison(
-                    CompareRelation::LessEqual,
-                    self.end_operand(),
-                    self.start_operand(),
-                )
-                .producer_view(),
-            ) == Some(true)
+        self.bounds_are_ordered(&self.end_bound, &self.start_bound, assumptions)
     }
 
     /// The first byte, counted from the base, and the length of this range
@@ -3573,6 +4033,15 @@ impl MemoryRange {
             WrittenPart::Unknown
         };
         self
+    }
+
+    /// Whether `other` is another clause over this same range: the same base,
+    /// bounds and holes, written from a pointer of another origin, saying
+    /// something else of the bytes' values (`uninitialized(...)`), or both.
+    pub(in crate::kernel) fn differs_only_in_carrier(&self, other: &Self) -> bool {
+        let mut restated = self.clone().with_carrier_of(other);
+        restated.promises_no_value = other.promises_no_value;
+        self != other && restated == *other
     }
 
     pub(in crate::kernel) fn access_provenance(&self) -> (&Address, Option<&Address>) {
@@ -3655,8 +4124,14 @@ impl MemoryRange {
         if self.has_holes() {
             return None;
         }
-        let (start, end) = super::resource_algebra::constant_relative_byte_endpoints(self);
+        let (start, end) = self.constant_byte_ends();
         Some((start?, end?))
+    }
+
+    /// The offsets of the range's first byte and its end from its base, each
+    /// when it is constant.
+    pub(in crate::kernel) fn constant_byte_ends(&self) -> (Option<i128>, Option<i128>) {
+        super::resource_algebra::constant_relative_byte_endpoints(self)
     }
 
     /// A bound as the signed number it is, when it is a 32-bit constant.
@@ -3668,17 +4143,57 @@ impl MemoryRange {
         self.constant_end().map(|bits| i64::from(bits as i32))
     }
 
-    /// Whether either bound is not a constant.
-    pub(crate) fn has_symbolic_bounds(&self) -> bool {
+    /// Whether the start and the end are each not a constant.
+    pub(crate) fn symbolic_bounds(&self) -> [bool; 2] {
         match self.kind {
             RangeIndexKind::Int32 => {
-                self.start_bound.as_const().is_none() || self.end_bound.as_const().is_none()
+                [&self.start_bound, &self.end_bound].map(|bound| bound.as_const().is_none())
             }
-            RangeIndexKind::UInt64 => {
-                self.start_bound.operand_view().uint64_constant().is_none()
-                    || self.end_bound.operand_view().uint64_constant().is_none()
-            }
+            RangeIndexKind::UInt64 => [&self.start_bound, &self.end_bound]
+                .map(|bound| bound.operand_view().uint64_constant().is_none()),
         }
+    }
+
+    /// Whether either bound is not a constant.
+    pub(crate) fn has_symbolic_bounds(&self) -> bool {
+        self.symbolic_bounds().contains(&true)
+    }
+
+    pub(in crate::kernel) fn ends_at_a_constant(&self) -> bool {
+        match self.kind {
+            RangeIndexKind::Int32 => self.end_bound.as_const().is_some(),
+            RangeIndexKind::UInt64 => self.end_bound.operand_view().uint64_constant().is_some(),
+        }
+    }
+
+    /// Whether the facts place `pointer` inside this range or at its end, and
+    /// it is not written as that end.
+    pub(in crate::kernel) fn is_known_around(
+        &self,
+        pointer: &Address,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        use crate::kernel::assumptions::{index_comparison, wide_index_comparison};
+        let wide = self.has_wide_bounds();
+        let index = if wide {
+            pointer.shared_wide_element_index_from_base(&self.base, self.element_width)
+        } else {
+            pointer.shared_element_index_from_base_with_width(&self.base, self.element_width)
+        };
+        index.is_some_and(|index| {
+            let at_most = |left, right| {
+                let order = if wide {
+                    wide_index_comparison(CompareRelation::LessEqual, left, right)
+                } else {
+                    index_comparison(CompareRelation::LessEqual, left, right)
+                };
+                assumptions.decide_boolean_operand(order.producer_view()) == Some(true)
+            };
+            let (start, end) = self.retained_bounds();
+            at_most(start.operand_view(), index.operand_view())
+                && at_most(index.operand_view(), end.operand_view())
+                && self.end_pointer() != *pointer
+        })
     }
 
     pub(in crate::kernel) fn starts_at_base(&self) -> bool {
@@ -3926,7 +4441,7 @@ impl MemoryRange {
         Self {
             written: match &self.written {
                 // A window is read from the base it was stated over.
-                WrittenPart::Window(..) if base != self.base => WrittenPart::Unknown,
+                WrittenPart::Windows(..) if base != self.base => WrittenPart::Unknown,
                 written => written.clone(),
             },
             start_bound: bound(start),
@@ -4195,7 +4710,7 @@ impl MemoryRange {
     }
 
     /// Whether this is [`Self::unnamed_footprint`].
-    pub(crate) fn is_unnamed_footprint(&self) -> bool {
+    pub fn is_unnamed_footprint(&self) -> bool {
         is_unnamed_footprint_base(&self.base)
     }
 }
@@ -4642,6 +5157,13 @@ impl ExecutionValue {
         };
         if let Some(value) = self.signed_range_constant() {
             return Some(KernelTerm::machine_word(T::UInt64, u128::from(value as u64)).into());
+        }
+        // A `uint32` constant bound is its `uint64` value too, as the written
+        // conversion of a literal is.
+        if source == T::UInt32
+            && let Some(bits) = operand.written_input_view().written_word32()
+        {
+            return Some(KernelTerm::machine_word(T::UInt64, u128::from(bits)).into());
         }
         let input = match self.shared() {
             Some(root) => root.clone(),
@@ -5137,6 +5659,11 @@ impl ExecutionEnvironment {
         self
     }
 
+    /// Whether no named contract is declared.
+    pub(in crate::kernel) fn declares_no_function_contract(&self) -> bool {
+        self.function_contracts.is_empty()
+    }
+
     pub fn get_function_contract(&self, name: &str) -> Option<&FunctionContract> {
         self.function_contracts.get(name)
     }
@@ -5590,13 +6117,19 @@ impl ExecutionEnvironment {
             let state_matches = active_borrows(&rule.symbolic_entry_state) == active_borrows(state)
                 && rule.symbolic_entry_state.locals == state.locals
                 && rule.symbolic_entry_state.state_at().memory == state.state_at().memory
-                && crate::kernel::api::contract_certification::resource_contexts_definitionally_equal_with_definitions(
-                    &rule.composite_resource_definitions,
-                    &rule.symbolic_entry_state.program_point(),
-                    rule.symbolic_entry_state.resources(),
-                    &state.program_point(),
-                    state.resources(),
+                && rule.symbolic_entry_state.resources_match_beside_open_members(
+                    state,
                     assumptions,
+                    |entry, held| {
+                        crate::kernel::api::contract_certification::resource_contexts_definitionally_equal_with_definitions(
+                            &rule.composite_resource_definitions,
+                            &rule.symbolic_entry_state.program_point(),
+                            entry,
+                            &state.program_point(),
+                            held,
+                            assumptions,
+                        )
+                    },
                 );
             state_matches && assumptions_match()
         })
@@ -5901,6 +6434,43 @@ mod predicate_unfolding_clause_tests {
             .map(|marked| marked.identity.map(PredicateUnfolding::clause))
             .collect::<Vec<_>>();
         assert_eq!(identities, vec![None, Some(PredicateClause::Ensure(1))]);
+    }
+}
+
+#[cfg(test)]
+mod carrier_difference_tests {
+    use super::*;
+    use crate::kernel::{KernelTerm, VerificationSession};
+
+    // A call's footprint takes the argument's spelling when the owner holds
+    // the same bytes under another name, whichever of them says
+    // `uninitialized(...)`.
+    #[test]
+    fn a_clause_about_values_is_not_another_range() {
+        let _session = VerificationSession::enter();
+        let base = Address::symbolic(Variable(10993720));
+        let argument = MemoryRange::new_with_element_width(
+            base.clone(),
+            &KernelTerm::int32_literal(0),
+            &KernelTerm::int32_literal(1),
+            4,
+        );
+        let mut owner = argument.clone();
+        owner.provenance = Address::symbolic(Variable(10993721));
+        for uninitialized in [false, true] {
+            owner.promises_no_value = uninitialized;
+            assert!(owner.differs_only_in_carrier(&argument));
+            assert!(argument.differs_only_in_carrier(&owner));
+        }
+        assert!(!argument.differs_only_in_carrier(&argument.clone()));
+        let mut longer = MemoryRange::new_with_element_width(
+            base,
+            &KernelTerm::int32_literal(0),
+            &KernelTerm::int32_literal(2),
+            4,
+        );
+        longer.provenance = owner.provenance.clone();
+        assert!(!longer.differs_only_in_carrier(&argument));
     }
 }
 
@@ -6385,13 +6955,18 @@ pub struct PreparedCompositeResourceDefinitions {
 }
 
 impl PreparedCompositeResourceDefinitions {
+    /// The definitions, sorted by name.
+    pub(in crate::kernel) fn definitions(&self) -> Arc<[CompositeResourceDefinition]> {
+        self.definitions.clone()
+    }
+
     pub fn new(mut definitions: Vec<CompositeResourceDefinition>) -> Self {
         definitions.sort_by(|left, right| left.name().cmp(right.name()));
         super::super::thread_confinement::propagate_thread_confinement(&mut definitions);
         super::super::owned_footprint_reach::propagate_owned_footprint_reach(&mut definitions);
         let need_entry_cases = definitions.iter().any(|definition| {
             definition.is_recursive()
-                || definition.condition().is_some()
+                || definition.has_conditional_body()
                 || definition
                     .contains()
                     .iter()

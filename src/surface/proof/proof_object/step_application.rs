@@ -718,6 +718,9 @@ impl<'a> Proof<'a> {
         if !observation {
             return None;
         }
+        if let Some(closed) = self.state.apply_preserve_call_read() {
+            return Some(closed);
+        }
         let facts = self.facts().implicit_transport_assumptions();
         if !facts.has_nonmemory_separations() {
             return None;
@@ -745,6 +748,31 @@ impl<'a> Proof<'a> {
             .ok()?;
         let field = fields.selected().ok()??;
         self.preserve_from_regions(facts, records, &regions, Some(field))
+    }
+
+    /// The frame rule over the regions the goal's own reads name that are one
+    /// call each and may write unnamed memory, where a footprint separation
+    /// is stated: indexed lookups only.
+    fn close_across_named_calls(&self) -> Option<KernelProofHandle> {
+        let facts = self.facts().implicit_transport_assumptions();
+        let goal = self.goal()?;
+        if !facts.has_nonmemory_separations()
+            || !crate::kernel::proof::preservation::compares_observations(goal)
+        {
+            return None;
+        }
+        let view = self.premise_fixed_state_view()?;
+        let records = view.fixed_state.recorded_states;
+        let mut regions =
+            crate::surface::proof::smart_closures::regions_naming_goal_reads(self, records);
+        regions.retain(|region| {
+            matches!(records.footprint(region), Ok(Resource::Footprint(footprint))
+                if footprint.writes_unnamed_across_one_call())
+        });
+        if regions.is_empty() || self.facts().available(goal) {
+            return None;
+        }
+        self.preserve_from_regions(facts, records, &regions, None)
     }
 
     /// Replay the frame rule over each region's footprint and the observed
@@ -784,8 +812,68 @@ impl<'a> Proof<'a> {
         None
     }
 
+    /// Apply the exact partition rule to each written separation of a resource
+    /// described in an earlier state, in the state recorded there. The two
+    /// owners were separate then, and the description covers those bytes
+    /// whatever has happened since. The function's entry is asked first: a
+    /// later point with the same memory can stand after an unfold. At most
+    /// two indexed lookups per operand besides.
+    fn with_separations_of_recorded_owners(
+        &self,
+        mut facts: PureFactStore,
+        goal: &Proposition,
+    ) -> PureFactStore {
+        let (entry, records) = match self.context.as_ref() {
+            ProofContext::Pure(_) => return facts,
+            ProofContext::FixedState(context) => (
+                Some(context.fixed_state.pre_state),
+                context.fixed_state.recorded_states,
+            ),
+            ProofContext::Execution(context) => {
+                let records = match self.focused_outcome_data() {
+                    Some(outcome) => &outcome.presentation.recorded_states,
+                    None => match self.execution() {
+                        Some(execution) => &execution.presentation.recorded_states,
+                        None => return facts,
+                    },
+                };
+                (context.constants.function_entry_state.as_ref(), records)
+            }
+        };
+        let mut pending = vec![goal];
+        while let Some(part) = pending.pop() {
+            match part {
+                Proposition::And(left, right) => pending.extend([right.as_ref(), left.as_ref()]),
+                Proposition::ResourceSeparate { left, right } => {
+                    let recorded = [left.moment(), right.moment()]
+                        .into_iter()
+                        .flatten()
+                        .flat_map(|moment| {
+                            let entry = entry.filter(|state| moment.is_of(state));
+                            entry
+                                .into_iter()
+                                .chain(records.point_describing(moment).map(|(_, state)| state))
+                        });
+                    for recorded in recorded {
+                        if facts.contains(part) {
+                            break;
+                        }
+                        facts = facts.with_exact_partition_separation(part, recorded);
+                    }
+                }
+                _ => {}
+            }
+        }
+        facts
+    }
+
     /// Prefer ordinary facts and partition separation before lowering the read again.
     pub(super) fn apply_close_by_fact(&self) -> Result<KernelProofHandle, ClickError> {
+        // Comparing the goal with every earlier fact about the same cell
+        // resolves both reads each time. A stated separation answers at once.
+        if let Some(closed) = self.close_across_named_calls() {
+            return Ok(closed);
+        }
         let context = match self.context.as_ref() {
             ProofContext::FixedState(_) => PropositionKnownContext::Pure,
             ProofContext::Execution(_) => PropositionKnownContext::Materialized,
@@ -795,18 +883,25 @@ impl<'a> Proof<'a> {
         // still retain an earlier frontier. Never use that stale partition.
         let resources = match self.context.as_ref() {
             ProofContext::Pure(_) => None,
-            ProofContext::FixedState(context) => Some(context.fixed_state.state.resources()),
+            ProofContext::FixedState(context) => Some(context.fixed_state.state),
             ProofContext::Execution(_) => match self.focused_outcome_data() {
-                Some(outcome) => Some(outcome.core.state.resources()),
-                None => self
-                    .execution()
-                    .map(|execution| execution.core.state.resources()),
+                Some(outcome) => Some(&*outcome.core.state),
+                None => self.execution().map(|execution| &*execution.core.state),
             },
         };
-        let state = if let (Some(goal), Some(resources)) = (self.goal(), resources) {
-            let facts = self
-                .facts()
-                .with_exact_partition_separation(goal, resources);
+        let state = if let (Some(goal), Some(held)) = (self.goal(), resources) {
+            let facts = self.facts().with_exact_partition_separation(goal, held);
+            let facts = self.with_separations_of_recorded_owners(facts, goal);
+            let facts = facts.with_containments_in_held_owners(goal, held);
+            let facts = facts.with_separations_of_containers(goal);
+            // The goal can name part of a range the partition owns whole. Ask
+            // once, of the goal as written: a search can rewrite it to many
+            // others, and a miss would cost it this lookup for each.
+            let facts = if crate::surface::proof::smart_closures::closing_rewritten_goal() {
+                facts
+            } else {
+                facts.with_selected_held_resource_separation(goal, held)
+            };
             self.state
                 .replace_focused_obligation_and_facts(
                     self.focused_obligation()
@@ -1620,10 +1715,10 @@ impl<'a> Proof<'a> {
                     variable,
                 ),
                 name.clone(),
+                Some(value.program_type()),
             );
             let names = BTreeMap::new();
             let source_state = ExecutionState::new();
-            let _ = value;
             for fact in state.state().added_facts() {
                 let surface = super::super::surface_synthesis::synthesize_surface_proposition_with_bound_variable_names(
                     fact, ParameterBinding::default(), &source_state, &names,

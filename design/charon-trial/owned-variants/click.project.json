@@ -1,0 +1,31 @@
+{
+  "units": {
+    "owned_variants": {
+      "language": "rust",
+      "sources": { "slot.rs": {} },
+      "crate": {
+        "name": "owned_variants",
+        "edition": "2021",
+        "features": [],
+        "roots": [
+          "owned_variants::drop_result",
+          "owned_variants::forward",
+          "owned_variants::flip",
+          "owned_variants::into_inner",
+          "owned_variants::nested",
+          "owned_variants::reverse",
+          "owned_variants::drop_either",
+          "owned_variants::drop_packet",
+          "owned_variants::round_trip",
+          "owned_variants::drop_nested",
+          "owned_variants::unbox",
+          "owned_variants::box_both",
+          "owned_variants::swap",
+          "owned_variants::is_ok",
+          "owned_variants::drop_word"
+        ],
+        "files": ["slot.rs"]
+      }
+    }
+  }
+}

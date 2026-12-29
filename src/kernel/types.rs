@@ -13,6 +13,7 @@ mod machine;
 mod names;
 mod program;
 mod quotation;
+mod value_layouts;
 pub(in crate::kernel) use quotation::{TypeHead, TypeLayer};
 
 pub use application::{AlgebraicValueType, TypeApplication};
@@ -27,6 +28,8 @@ pub use function::{PureFunctionSignature, SpecPureCall};
 pub use machine::{MachineIntegerType, MachineIntegerWidth};
 pub use names::TypeParameterName;
 pub use program::{KernelFloatType, NumericType, ProgramType};
+pub(in crate::kernel) use value_layouts::widest_value_cell;
+pub use value_layouts::{MAX_VALUE_CELL_BYTES, ValueLayout, ValueLayoutScope, ValueLayouts};
 
 #[cfg(test)]
 mod tests {

@@ -366,8 +366,8 @@ impl PureFactContext {
             return Some(false);
         }
         self.difference_graph
-            .built()
-            .and_then(|graph| graph.decide_word_equality_views(written[0], written[1]))
+            .graph()
+            .decide_word_equality_views(written[0], written[1])
     }
 
     fn scaled_word_comparison_known(
@@ -2519,6 +2519,12 @@ impl PureFactContext {
         pointer: &crate::kernel::Address,
         base: &crate::kernel::Address,
     ) -> Option<crate::kernel::SharedMachineIntegerTerm> {
+        // A symbolic part both addresses share cancels, whatever its width.
+        if let Some(delta) = pointer.offset_from_base(base)
+            && matches!(delta.view(), crate::kernel::OffsetView::Constant(_))
+        {
+            return crate::kernel::reasoning::shared_byte_offset_from_pointer_offset(&delta);
+        }
         let distance =
             crate::kernel::reasoning::shared_pointer_byte_offset_from_base(pointer, base)?;
         self.rebuilt_distance_is_exact(pointer, base, 1, true)
@@ -2770,11 +2776,7 @@ impl PureFactContext {
         guard.producer_view().reflexive_machine_comparison() == Some(true)
             || self.exact_written_condition_value(&guard) == Some(true)
             || guard.producer_view().constant() == Some(true)
-            || self
-                .difference_graph
-                .built()
-                .and_then(|graph| graph.decide_stored(&guard))
-                == Some(true)
+            || self.difference_graph.graph().decide_stored(&guard) == Some(true)
     }
 
     /// The signed counterpart: the full signed value lies in `0..=INT_MAX`,

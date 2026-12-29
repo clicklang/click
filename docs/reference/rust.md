@@ -1,6 +1,7 @@
 # Experimental Rust imports
 
-Click accepts a small safe, monomorphic subset of Rust 2021 and 2024. Its Rust importer
+Click accepts a safe subset of Rust 2021 and 2024, including generic code.
+Its Rust importer
 uses pinned, unmodified [Charon](https://github.com/AeneasVerif/charon) after rustc
 type and borrow checking. Every imported body follows the native ULLBC control
 flow path into Click's shared execution, memory, and certificate rules.
@@ -405,7 +406,7 @@ and a struct by name, but the importer admits only the types in
 [Supported semantics](#supported-semantics); `usize` and `isize` are 64 bits. `expr as T` takes a
 scalar type and binds as in Rust, tighter than a binary operator.
 
-A parameter may be a reference, `&T` or `&mut T`, to a scalar or a struct.
+A parameter may be a reference, `&T` or `&mut T`, to a supported type.
 The contract names what it refers to as Rust does: `*value` for the
 referent and `parent.left` for a field. The type grants the authority a
 safe caller holds, with no clause written:
@@ -418,6 +419,8 @@ safe caller holds, with no clause written:
   A mutable reference consumes the resource at entry and produces it at
   exit. A shared reference views it. Moving a value into a function
   consumes the resource and returning it produces the resource.
+- A [vector](#vec-values) reference covers both the header and the
+  buffer. The buffer resource includes the resources of its elements.
 - a slice `bytes: &mut [T]` or `bytes: &[T]` owns or views
   `bytes[0..bytes.len()]`, and an array `bytes: &[T; N]` owns or views
   `bytes[0..N]`;
@@ -569,7 +572,10 @@ In the program, a Rust `bool` is Click's `Bool`. A comparison, `!`, `&&` or
 split: `let c = a < b;` and `match o { Some(b) => !b, None => true }` need no
 written case split, and `a != b` over two `bool`s is their logical
 disequality. `b as u8` and `b as i32` are 1 when `b` holds and 0 otherwise.
-`&bool` parameters and slices of `bool` are not supported.
+Slices of `bool` are not supported. Reading a `bool` through a reference `b`
+owes that its byte is 0 or 1. The clause `views *b;` or `owns *b;`, written or
+derived from the signature, says so. A `loop` block whose body writes `*b` and
+reads it again needs its own `owns *b;`.
 
 ### Integer literals
 
@@ -840,6 +846,13 @@ method-interface rules below
 
 ### Trait method interfaces
 
+In [ordered keys](https://github.com/clicklang/click/blob/master/examples/ordered-keys/compare.click) the method contracts refer to
+`TotalOrder::lt` on the keys. Each `impl` checks its own method bodies.
+The proof of `dynamic` uses the [prefix lemma](https://github.com/clicklang/click/blob/master/examples/ordered-keys/order.click) under
+the comparison contract. The caller still needs the borrow and the
+precondition on the comparison counter. The verifier reports the
+abstract `Compare::cmp` contract as an external assumption.
+
 A method of a crate trait, `pub trait Shape { fn area(&self, scale: i32) ->
 i32; }`, has a contract in a `trait` block. Put required methods in an
 imported `.interface.click` file and name the trait by its path, as in
@@ -948,10 +961,13 @@ declares and whose contract is the generic function's at those types: a
 clause that reads its abstract values only by `==` and `!=` means the same
 at every type. A type parameter is instantiated at `i32`, `u8`, `u16`,
 `u32`, `usize` or `bool`, at a crate struct, or at an abstract type of the
-calling generic code. A struct whose drop runs the crate's code, one with an
-`impl Drop` or a box field, is refused as a type argument, and so is a box of
-one: generic code drops a `T` by the abstract drop, whose contract states no
-effect on memory. A type parameter can own memory, so a
+calling generic code. Generic code drops a `T` by the abstract drop, whose
+contract states no effect on memory. Click refuses to instantiate such a
+parameter with a type that invokes a crate's `Drop` method, including
+through fields or nested type arguments. The restriction also covers a
+struct with separately verified box-field cleanup. Some containers have
+[explicit rules for dropping owned elements](#dropping-owned-elements).
+A type parameter can own memory, so a
 generic contract cannot say that every value is unchanged, `ensures forall
 (v: T) { v == old(v) }`: at `T = Box<u32>` that covers a box the function
 writes through another parameter. `at(point, v)` of a quantified value is
@@ -986,10 +1002,11 @@ of `T`, `&T` or `&mut T`, points at one value of `T` in memory, its
 A generic struct, `struct Cell<T> { value: T, count: u32 }`, holds values of
 its type parameters in memory. Each instance a type names is a record of its
 own, written with its arguments in the sidecar, `generic_structs::Cell<T>` in
-generic code and `generic_structs::Cell<i32>` in a caller. Rust fixes no
-layout for a generic struct and safe code reads none, so Click lays each
-instance at scalar types out in declaration order, each field at its size
-and alignment; the instance at an abstract `T` has a symbolic layout, its
+generic code and `generic_structs::Cell<i32>` in a caller. An
+instance has the size and field offsets rustc gives it, which need not follow
+declaration order: `click capture` records them for each concrete instance the
+crate uses, and for the generic struct when they are the same at every type.
+Any other instance, such as one at an abstract `T`, has a symbolic layout, its
 fields at `offsetof` terms and a `T` field taking `sizeof(T)` bytes (below).
 A generic function over the
 struct, `fn read<T: Copy>(cell: &generic_structs::Cell<T>) -> T { views
@@ -1004,10 +1021,9 @@ The struct's own methods are written once in a generic `impl` block,
 { ... } }`, named `generic_structs::Cell<T>::get`; a call at `u32` calls
 `generic_structs::Cell<u32>::get`, whose contract is the block's at `u32`,
 and an `impl` block at an instance, `impl generic_structs::Cell<u32>`, is
-refused. A generic struct's field is of one of its type parameters, a
-scalar type, or a box or an option of a box of a struct, a generic one's
-instance included, laid out at eight bytes; its inherent `impl` blocks name
-its parameters in order, and it has no `Drop`
+refused. A generic struct's field can have a parameter, scalar, enum,
+vector or box type. Its inherent `impl` blocks name its parameters in
+order, and it has no `Drop`
 ([`design/charon-trial/generic-structs`](https://github.com/clicklang/click/blob/master/design/charon-trial/generic-structs/cells.click)).
 A struct's type parameter declared `T: ?Sized` is refused, and so is a
 function's unless a crate trait bounds it: a box of an unsized type is wider
@@ -1018,11 +1034,9 @@ Option<Box<Node<T>>> }`, has drop glue generic over its parameters, verified
 once against `impl<T> Destruct for generic_stack::Node<T> { fn
 drop_glue(&mut self) { ... } by { ... } }`; a drop at an instance,
 `Box<Node<u32>>`'s, calls the glue's instance, `Node<u32>`'s, whose contract
-is the block's written out at `u32`. Generic code is instantiated only at the
-scalar types, whose values have no drop, so the drop of a value of an
-abstract `T` does nothing. A resource over a generic struct is a generic
-resource, `resource nodes<T: Copy>(p: *mut generic_stack::Node<T>) { field
-values: List<T>; ... }`.
+is the block's written out at `u32`. The stack moves its elements. Its
+`impl<T>` supplies no copy guarantee, so its resource declares
+`nodes<T>` with an unbounded element type.
 [`design/charon-trial/generic-stack`](https://github.com/clicklang/click/blob/master/design/charon-trial/generic-stack/stack.click)
 verifies a generic stack, imported unchanged: `Stack<T>`'s `new`, `push`, `pop` and `size` are verified
 once for every `T`, `push` and `pop` making the list `Cons(value, old list)`
@@ -1044,8 +1058,12 @@ result == x; }`, with the proof omitted, proves through `write<u32>` and
 `read<u32>`, holding the produced instance under `after` at the exit
 ([language reference](language/index.md)). A `step` names a generic callee
 with its arguments, `let { after: c } = step(generic_resources::write<u32>(cell,
-x), { before: b });`. A generic resource's parameters are abstract types
-bound by `Copy` or `Clone` only, and it takes no callable parameters
+x), { before: b });`. A generic resource takes no callable parameters.
+Its [resource bounds](language/grammar.md#resource-bounds) are checked
+at each use. A Rust `Copy` parameter satisfies both `Copy` and
+`TrivialDrop` within its own scope. A `Clone` annotation alone supplies
+neither. The cleanup bound does not require an implementation of Rust's
+`Drop` trait
 ([`design/charon-trial/generic-resources`](https://github.com/clicklang/click/blob/master/design/charon-trial/generic-resources/cells.click)).
 A use's type arguments are scalars or crate types named by path, so
 `owned_box<boxed::Cell>(b)` is written out at `boxed::Cell`'s layout. A
@@ -1053,7 +1071,7 @@ resource may own a value of an abstract type in its own allocation through
 a raw pointer to it: `resource owned_box<T>(p: *mut T) { ...; owns
 allocation(p, sizeof(T)); owns *p; }`. There `sizeof(T)` is the number of
 bytes a value of `T` takes, a term that is the type argument's own size at
-each instance, and `*p` is `p[0u64..sizeof(T)]`
+each instance, and `*p` owns that many bytes
 (`charon_generic_resource_owns_a_value_of_any_type_in_its_allocation`). A
 generic struct holding a `T`, `Wrap<T>`, has a symbolic layout: rustc may
 reorder its fields, so each field lies at `offsetof(Wrap<T>, value)` and the
@@ -1061,6 +1079,18 @@ struct takes `sizeof(Wrap<T>)` bytes, terms that are each instance's own
 numbers. Two fields of one object are apart by the layout whatever their
 offsets, and each lies inside the object's bytes; a claim that such a size
 or offset is one number does not hold for every `T`.
+
+A call through `Keep<i32>` may run a generic implementation, so one
+answers to the instance blocks too: at each instance of the trait the crate
+names and the implementation covers, its contract, read at the instance's
+types, must imply that instance's interface. A block for `Keep<i32>` may add
+`requires`, and promises that repeat the generic contract's or are one
+comparison it decides, `result <= x` from `result == x`. Others are refused
+even when they follow, such as an `or`, an `implies`, a quantifier or
+arithmetic that relates `result` to `x`: write the promise in the
+implementation's own contract, if it holds for every `T`, or write a concrete
+implementation
+(`charon_generic_implementations_refine_each_instance_block`).
 
 A generic trait's object may carry state, as any trait's does (below). Its
 object is a generic resource of the trait's type parameters,
@@ -1251,6 +1281,15 @@ library function is checked at the edge of its type in
 `mdtests/stdlib_every_symbol.md`.
 [`design/charon-trial/core-methods`](https://github.com/clicklang/click/blob/master/design/charon-trial/core-methods/methods.click)
 verifies calls at several widths.
+
+[`std::mem::swap`](library/index.md#memswapt) and `core::mem::swap`
+exchange two initialized values through exclusive references. No `Copy`,
+`Clone` or `TrivialDrop` bound is needed. The caller retains the resources
+of the two values. The postconditions identify the new slot for each
+value. The [generic swap proof](https://github.com/clicklang/click/blob/master/design/charon-trial/generic-swap/swap.click)
+checks an exchange twice, transfers an `Option<Box<T>>` into an empty
+slot, swaps two `Vec<Option<Box<T>>>` values and returns one of two boxes
+while dropping the other.
 
 `xs.swap(a, b)` on a mutable slice of integers calls an instance of
 `slice::swap<T>`, whose contract states the call's effect rather than a
@@ -1873,6 +1912,11 @@ can be named as `f.compound_literal(i)`. The index counts written array
 and struct literals in the function from zero, including repeat expressions
 such as `[x; 2]`. For example, read the array's first element as
 `f.compound_literal(0)[0]` or a struct's field as `f.compound_literal(0).value`.
+A constructor materialized for an enum's `Drop` method also has a
+literal selector. Additional enum constructors follow the array and
+struct literals in source order. For `drop(Cleanup::Value(x))` in the
+[enum destructor example](https://github.com/clicklang/click/blob/master/design/charon-trial/enum-drop/slot.click)
+use `enum_drop::constructed.compound_literal(0)` at call entry.
 Use a program point where the object's storage is live. A recorded point can
 still name the object that was live there.
 
@@ -2306,8 +2350,17 @@ yet and states its own. For a box, `Box<u32>(v)`. For an
 unbounded type parameter it is an opaque resource named by the parameter,
 `T(x)`, which only contracts move: a by-value parameter `x: T` consumes
 `T(x)` from its caller, and a result `-> T` produces `T(result)`, with no
-clause written. Click names a type parameter by its name, so a name is `Copy`
-in every function of a sidecar or in none.
+clause written.
+
+Each function or `impl` declares its own type parameters. The methods of
+`impl<T: Copy> Wrap<T>` inherit its bound. In the same sidecar,
+`duplicate<T: Copy>` writes `x` to an output cell and returns `x`, while
+`discard<T>` consumes `T(x)`. The two functions can appear in either order.
+The compiler's bounds determine what a value owns. A sidecar cannot add
+`Copy` to an unbounded parameter. When `through_box<T: Copy>` calls
+`boxed<T>`, the result owns the allocation and cell. The same generic
+`boxed` body also transfers the payload's resources at owning types.
+
 [`design/charon-trial/owned-generics`](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-generics/owned.click)
 verifies `fn boxed<T>(x: T) -> Box<T>` and `fn unboxed<T>(b: Box<T>) -> T`
 for an unbounded `T`, the box holding `T(x)` and `unboxed` returning `*b` with
@@ -2481,10 +2534,22 @@ a view. A caller cannot create it by folding facts about the value.
 An imported enum derives its resource from the fields of the active
 variant. `Option<Box<T>>(slot)` owns `Box<T>(b)` when `slot` is `Some(b)`.
 It owns nothing inside `None`. The slot's storage is separate from both.
-The current derivation supports one owning variant, which can hold
-multiple resources. Other variants can carry values such as a scalar
-error code. Explicit `owns`, `consumes`, `produces`, `fold` and `unfold`
-use the same resources as the implicit transfers.
+Each variant can own zero, one or several resources. For example,
+`Result<Box<T>, Box<E>>(input)` owns `Box<T>(b)` in the `Ok(b)` arm
+and `Box<E>(e)` in the `Err(e)` arm. Even when `T` and `E` are the same
+type, exactly one box moves with the result.
+
+A function can pass the folded resource on without inspecting the value.
+To use its contents, establish the constructor, usually with `match input`,
+then write `unfold(Result<Box<T>, Box<E>>(input));` in the arm. Only that
+arm's fields are available. A nested enum remains folded until its own
+constructor is known. A `fold` consumes the selected payload, and Rust's
+drop visits just those fields. Explicit `owns`, `consumes` and `produces`
+use the same resources as the implicit transfers. The
+[owning variant proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-variants/slot.click)
+cover moving a payload to another variant, passing a folded result
+through a vector, and dropping a crate enum that holds either a
+`Vec<Option<Box<T>>>` or a `Box<E>`.
 
 A wrapper that calls `slot.take()` needs only two value postconditions.
 Click derives the storage and payload permissions from the mutable
@@ -2618,7 +2683,10 @@ consumes `Option<Box<borrowed_boxes::Cell>>(*o)` and leaves `None`.
 A box can hold a record with a `Drop` implementation, as in `latched`
 above. Import refuses a struct that has both its own `Drop` implementation
 and compiler-generated drop glue for its fields
-("destructor of a struct holding a box").
+("destructor of a struct holding a box"). The same restriction applies
+to a struct with its own `Drop` and a field holding a `Vec` or `VecDeque`,
+including through nested `Option` and `Result` payloads. The refusal names
+the indexed owner in the field.
 
 ## Option values
 
@@ -2716,9 +2784,9 @@ name.
 A crate enum payload is that enum's own `spec enum`: `Result<u32, ParseError>`
 constructs `Result<u32, ParseError>::Err(ParseError::TooBig(x))`, a `match`
 arm `Result::Err(e)` binds `e` as a `ParseError`, and a Rust `match` on
-`Err(ParseError::Empty)` tests the error as it tests any enum local. So may an
-`Option`'s payload be a crate enum. Enums are imported from single-file units
-only ([coverage](coverage.md)).
+`Err(ParseError::Empty)` tests the error as it tests any enum local.
+An `Option` can also hold a crate enum. Single-file units use the local
+enum name. Crate units use its [qualified path](#enums-and-match).
 [`design/charon-trial/result-errors`](https://github.com/clicklang/click/blob/master/design/charon-trial/result-errors/errors.click)
 verifies `check`, which returns either `ParseError` variant, `forwarded`,
 whose `?` returns whichever it met, `doubled`, `describe`, a nested
@@ -2761,6 +2829,32 @@ sidecar is refused (`tests/rust_import.rs::charon_result_values_read_as_click_re
 Other `Result` methods, `map_err`, and `?` across error types remain later
 work.
 
+## VecDeque values
+
+Use `VecDeque<T>`, `std::collections::VecDeque<T>` or the corresponding
+shared or mutable reference in a Rust signature. A signature with that
+owner loads [`click::rust::deque`](library/index.md#clickrustdeque).
+Use `import click::rust::deque;` to name the module explicitly.
+The contract expressions `q.len()` and `q[i]` observe `deque::count`
+and `deque::item` at a logical index from the front. Index zero
+is the front even when the physical buffer wraps.
+
+The [contracts](library/index.md#vecdequet-methods) cover `new`, `len`,
+`push_front`, `push_back`, `pop_front`, `pop_back`, both forms of indexing
+and cleanup. An insertion transfers the element's owner into the deque.
+Both pops return `Option<T>`. Popping an empty deque transfers no element.
+A shared subscript lends a view. A mutable subscript suspends the owner
+until the returned reference expires, restores the final slot and
+preserves the length and the other slots. A reference returned by a helper
+can use a saved index computed from the entry length.
+
+See the [checked examples](https://github.com/clicklang/click/blob/master/design/charon-trial/indexed-owners/items.click)
+for a move through an unconstrained type parameter, returning references
+into a `VecDeque<Option<Box<T>>>`, and recursive destruction of a deque
+of optional vectors and a vector of optional deques. `VecDeque` and
+`Vec` have distinct owners. A deque has no contiguous slice contract
+or iterator contract in this interface.
+
 ## Vec values
 
 A Rust vector has a [logical sequence](library/index.md#rust-vectors)
@@ -2770,6 +2864,23 @@ and a [type resource](library/index.md#vect-methods). Write `Vec<T>`,
 `v[i]` denote `vec::len(v)` and `vec::get(v, i)` with an automatic
 dereference for a reference. A contract can read an element's logical
 value without acquiring the resource that allows moving or dropping it.
+
+An enum, tuple or library value held in memory occupies the bytes rustc
+gives its type: `Option<u8>` two, `Option<u64>` 16 and `Vec<u8>` 24 on the
+supported target. `click capture` records each size by a second, monomorphic
+Charon translation of the same source, so no size is written in Click. A
+capture made before sizes were recorded has none, and a value over 4096
+bytes or of no bytes gets none: its bytes are `sizeof(Option<u64>)`, a term
+with no known value. A claim that depends on the number is then not proved,
+and neither is a store of such a value into a struct field, or that another
+such value keeps its own across a store. Capture an old unit again to record
+its sizes. An `Option<Box<T>>` and a `Vec<T>` need no recorded size: Rust
+gives them eight and 24 bytes for every `T`. A generic struct with a field of unknown size
+has an unknown size itself. A struct field of such a type is a value in a contract,
+`ensures p.v == v;` or
+`requires click::rust::vec::len(p.v) < 5u64;`
+([`design/charon-trial/value-sizes`](https://github.com/clicklang/click/blob/master/design/charon-trial/value-sizes/sizes.click),
+[`design/charon-trial/enum-sizes`](https://github.com/clicklang/click/blob/master/design/charon-trial/enum-sizes/sizes.click)).
 
 The library declares `type Vec<T> { abstract; }`. One opaque resource
 `Vec<T>(v)` covers the backing storage and `T(x)` for every initialized
@@ -2783,8 +2894,18 @@ its owner to the caller. By default, a shared reference grants both
 `views *v;` and `views Vec<T>(*v);`. A mutable reference grants
 `owns *v;`, `consumes Vec<T>(*v);` and `produces Vec<T>(*v);` for the
 entry and exit values. An explicit resource clause for a parameter
-replaces its defaults. In particular, `owns *v;` alone covers just the
-slot and cannot supply a push or pop.
+replaces its defaults. In particular, `owns *v;` alone covers the vector
+header. Indexing, pushing, popping and removing also require access to the buffer.
+
+A struct owns the vectors in its fields, `Vec<T>`, `Option<Vec<T>>` or a
+`Result` of one: `m::Log(log)` is `Vec<u32>(log.entries)`. A by-value struct
+parameter consumes it, a struct result produces it, and dropping the struct,
+at the end of its scope or by `drop`, is a call of `mem::drop<m::Log>` that consumes it. A struct whose field is
+built as `Some(v)` holds the option's resource, so a proof folds
+`Option<Vec<u32>>(Option<Vec<u32>>::Some(v))` before the drop, and a
+`Result` field's likewise. In
+[`design/charon-trial/struct-vectors`](https://github.com/clicklang/click/blob/master/design/charon-trial/struct-vectors/logs.click),
+`left` moves one vector out of a struct of two and drops the other.
 
 - `Vec::new()` and `Vec::with_capacity(n)` produce an empty vector.
 - `v.push(x)` moves `T(x)` into the vector. The old vector owner is
@@ -2795,10 +2916,102 @@ slot and cannot supply a push or pop.
   it shortens the vector by one, preserves the prefix and returns
   `Some(x)` with the resource of the removed element. When the element
   type is itself an option, `Some(None)` is a successful pop.
-- `v.len()` borrows the vector. A Rust index expression `v[i]` also needs
-  `i < v.len()` and currently supports scalar reads.
+- `v.remove(i)` requires `i < v.len()` and returns the old `v[i]` with
+  its owner. The new length is one smaller. At each valid new index
+  `k`, the value is `old(v[k])` for `k < i` and `old(v[k + 1])` otherwise.
+  For `Vec<Option<Box<T>>>`, removing an empty slot returns `None`.
+  Popping that same slot at the end would return `Some(None)`.
+  The [removal fixture](https://github.com/clicklang/click/blob/master/design/charon-trial/vector-removal/slots.click)
+  checks both operations without a `Copy` bound.
+- `v.len()` borrows the vector. Indexing requires `i < v.len()`.
+  A shared loan `let slot = &v[i];` grants read access to `*slot` and
+  the resources of its value. Reading a `Copy` element uses this loan.
+  Overlapping shared loans are allowed, even at the same index and
+  even when the vector was passed by mutable reference.
+- `let slot = &mut v[i];` gives the caller the element cell and its type
+  resource while the buffer owner is suspended. The caller keeps the
+  header and the loan for this index. A reborrow can pass the slot's
+  access to a helper. At the end of the loan the vector contains the
+  slot's final value at the original index, with its other elements and
+  length preserved. Every value still in the slot returns with its
+  resources. In particular, `slot.take()` on an option moves out the
+  option and leaves `None` in the vector.
 - Implicit and explicit drop consume the remaining vector through
   `mem::drop`. Reallocation, capacity and the backing address stay private.
+
+The [element loan fixture](https://github.com/clicklang/click/blob/master/design/charon-trial/borrowed-vectors/slots.click)
+shows how to prove a read, a write, and a transfer out of a
+`Vec<Option<Box<T>>>`. In `inline_read`, `if let Some(b) = &v[i]` lets
+the function copy `**b` through the shared view. In `update`,
+`if let Some(b) = &mut v[i]` allows `**b = x` for any `T`. The `Some`
+arm drops the old payload and puts `x` in the same box. The `None`
+arm drops the unused `x`. Both arms preserve the option in the slot.
+When the Rust expression leaves the reference unnamed, the proof can
+bind the index call's result with `let { result: slot } = step();`.
+In the `Some` arm of `update`, `call(2)` returns the loan. The proof
+uses `have at(call(2).effect, exact(*p)) == x;` to name the payload
+read in the final `match`. A plain `*p` can already reduce to `x`,
+leaving only `x == x` for the match to use.
+
+`update_boxed` calls `update` with `T = Box<u32>`. The caller consumes
+`Box<u32>(x)` in either arm. Before the call, it unfolds this resource
+to show that the allocation is separate from the vector header. That
+[separation](tactics/index.md#preservation) lets the proof identify the
+header at exit with the header returned at the call's effect.
+
+The record examples in the same fixture exercise both kinds of loan.
+`read_right` copies one field through `&v[i]`. In
+`match old(v[i]) { Option::Some(p) => (result == old(p.right)), ... }`,
+the declared result of `vec::get<T>` supplies the element type, so the
+arm reads `right` at its offset in `Pair`. In `write_right`, the binding
+from `&mut v[i]` permits a store to `b.right`. The proof keeps `b.left`,
+the box pointer and every other slot unchanged. Neither field access
+requires `Pair: Copy`.
+
+For the call's separation facts, `memory((&p.left)[0..1])` names the
+bytes of one field value. This also works when `memory(p.left)` includes
+padding up to the next field. The same proof works if Rust reorders
+the fields, since their offsets come from the captured layout.
+
+`replace_marker` calls `inline_read` and then `update` on the same slot.
+The first call reborrows the mutable vector as shared. Its borrow ends
+before the second call, even when the copied argument is a zero-sized
+record. Expansion spells the value of this fieldless record as
+`borrowed_vectors::Marker {}`. A record with fields still requires each
+field exactly once.
+
+The importer saves the evaluated arguments and result of the index
+call. It invokes the library's `on_expiry` contract
+after the last use of the reference or a reborrow on each path. A mutable
+receiver also supplies its original value as `before`. The companion's
+`old(*slot)` reads the element just before expiry. Reassigning the local
+used for the index does not redirect the write.
+
+In `replace_copy<C: Copy>`, a shared loan supplies a copy of the
+element. Once the read finishes, a mutable loan of the same index can
+replace the element. The function returns the saved copy, `old(v[i])`,
+even when the verifier has no concrete byte count for `C`.
+
+For `Vec<Vec<T>>`, a loan of `row[j]` keeps a borrowed `row` live.
+The cell returns to the row before the row returns to the outer vector,
+including on a branch that skips the final access. In `replace_word`,
+the last read through `&v[i][j]` ends both shared loans. The function
+can then write through `&mut v[i][j]` and return the value it read.
+
+An indexing function can [return its loan](#returning-a-borrowed-element)
+to its caller. The element type restriction still applies. The importer accepts
+type parameters, scalars, boxes and supported algebraic values as direct
+elements. It cannot import a vector of a concrete record type.
+
+At a loop back edge Click requires the same [stable view
+identities](../internals/stable-views.md#loops-and-branches) as at the
+head. Opening and ending a shared element loan directly in a loop can
+fail this check even after its last use. A scan can call the fixture's
+`occupied(v, i)` instead. Both the borrow and its expiry then happen
+inside one verified call. For a loop that writes through `&mut v[i]`,
+a loop resource can package `owns *v;` and `owns Vec<C>(*v);` together.
+Unfold it before indexing and fold it again with the updated sequence
+after the loan ends.
 
 See the [scalar vector fixture](https://github.com/clicklang/click/blob/master/design/charon-trial/vec-values/vecs.click)
 and [generic vector fixture](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-vectors/vecs.click).
@@ -2810,7 +3023,9 @@ the payload's allocations and contents. The caller must recover the
 owner to read through it. `pop_match` uses a nested pattern in place of
 the two unwraps. `owners` pops one of two boxes and drops the other
 with the vector. `double_vec` shows that the payload of the popped
-option can itself be a vector.
+option can itself be a vector. For a vector whose elements implement
+`Drop`, [`recover`](#dropping-owned-elements) shows how a pop transfers
+the obligation to clean up the returned element.
 
 `move_one` transfers an element between two borrowed vectors in one
 statement, `into.push(from.pop().unwrap())`. The proof uses separation
@@ -2821,8 +3036,345 @@ and returns the other with its owner.
 `push_into` mutates a by-value vector parameter. The entry value
 remains available as `old(v)` in the proof. `twice<C: Copy>` can push
 the same element twice, including a zero-sized `Marker`. An unconstrained
-`T` requires its owner on each push. Borrowing a backing slice, iteration
-and arbitrary element layouts remain outside this interface.
+`T` requires its owner on each push.
+
+### Iterating over borrowed elements
+
+For a generic element `T` or a nested owner such as `Option<Box<T>>`,
+`v.iter()` lends shared references and `v.iter_mut()` lends exclusive
+references. Each `next()` returns `None` when no elements remain.
+Otherwise it returns `Some` and decreases the remaining count by one.
+The [library contracts](library/index.md#borrowed-vector-iteration)
+describe the cursor and the permissions delivered with each result.
+
+In the [Rust example](https://github.com/clicklang/click/blob/master/design/charon-trial/iterator-loans/slots.rs),
+`occupied` reads an option through a shared reference. In `exchange`, two
+mutable references remain usable after `drop(it)`. The
+[proof](https://github.com/clicklang/click/blob/master/design/charon-trial/iterator-loans/slots.click)
+opens the two item resources, swaps the slots and closes both resources.
+The vector regains its owner after the last outstanding loan expires.
+Each cursor records its original sequence and the index of its next
+element. The item at that index initially holds the original value.
+When a mutable item expires, its final value replaces just that entry in
+the current sequence. The saved cursor supplies the index even after
+the iterator has moved. For two or more elements, `exchange` proves the
+exact sequence with entries zero and one exchanged. A shorter vector
+is unchanged.
+
+`shared_one` and `exclusive_one` prove that a one-element vector yields
+`Some` followed by `None`. In a `for` loop over `v.iter()` or `v.iter_mut()`,
+the compiler calls `into_iter` before the first test. The local `iter`
+names the cursor in the loop proof. Use `vec::remaining(iter)` or
+`vec::remaining_mut(iter)` as the decreasing measure. Each item loan
+must end before the next pass. The range loan survives until loop exit.
+
+Loan tracking also follows local moves, construction and extraction of
+an `Option` containing a reference. In `wrapped`, extracting the reference
+and calling `take` updates the original indexed slot.
+A mutable reference to an `IterMut` or to an optional mutable reference
+cannot give it a different loan: Click refuses `*r = w.iter_mut()` and
+`std::mem::swap(&mut a, &mut b)` on two cursors. `next` through such a
+reference and swaps of the yielded elements are supported, and so is
+swapping two `Iter` cursors.
+The same rule covers the halves of `split_at_mut`. The import accepts
+exchanging the two halves of one split, which share a loan, and refuses
+halves of two vectors or of different splits. After `*q = r` through a
+reference to `l`, `l` is the right half. After `mem::swap(&mut l, &mut r)`
+no proof can use either half yet.
+The body of a generic function shows no loan in its `T`. A call that gives
+`T` an `IterMut` through a mutable reference is therefore refused if the
+type of another argument names `T` too, even if the body exchanges nothing.
+Integer slice loops use the separate slice iterator support.
+
+### Borrowing from disjoint halves
+
+For a vector of generic elements, `v.split_at(mid)` and
+`v.split_at_mut(mid)` require `mid <= v.len()`. The left half covers
+`[0, mid)` and the right half covers `[mid, v.len())`. For example,
+
+```rust
+pub fn exchange<T>(v: &mut Vec<T>, mid: usize, i: usize, j: usize) {
+    let (left, right) = v.split_at_mut(mid);
+    std::mem::swap(&mut left[i], &mut right[j]);
+}
+```
+
+The proof needs `i < mid` and `j < v.len() - mid`. It exchanges positions
+`i` and `mid + j` without a `Copy` bound. Each half has its own loan,
+so both references may be live during the call.
+
+A function can return both halves of a generic vector or select one
+of them. Its input vector must be traceable to a parameter. The midpoint
+may be a [calculation on entry values](#computed-indices-and-midpoints).
+A returned half can be split again.
+
+```rust
+pub fn halves_mut<T>(v: &mut Vec<T>, mid: usize) -> (&mut [T], &mut [T]) {
+    v.split_at_mut(mid)
+}
+
+pub fn exchange_nested<T>(v: &mut Vec<Option<Box<T>>>, mid: usize, cut: usize) {
+    let (_, rest) = halves_mut(v, mid);
+    let (left, right) = rest.split_at_mut(cut);
+    std::mem::swap(&mut left[0], &mut right[0]);
+}
+```
+
+The second split needs `cut <= v.len() - mid`. Access to both first
+elements needs `0 < cut` and `cut < v.len() - mid`. Their original indices
+are `mid` and `mid + cut`. The child loans restore the parent range before
+the vector becomes available. When only one half escapes, the function
+ends the unused loan locally. For a mutable borrow the caller also holds
+a resource recording that the sibling has expired. A function can also
+return a descendant or the final split pair from one vector.
+
+```rust
+pub fn window_mut<T>(v: &mut Vec<T>, start: usize, width: usize, skip: usize) -> &mut [T] {
+    let (_, tail) = v.split_at_mut(start);
+    let (span, _) = tail.split_at_mut(width);
+    span.split_at_mut(skip).1
+}
+```
+
+Here each split must fit its input range. Prove `start <= v.len()`,
+`width <= v.len() - start` and `skip <= width`. The returned slice starts
+at `start + skip` and has width `width - skip`. It can be empty. Reading
+or taking its first element requires `skip < width`. The shared version
+uses `split_at` at each step. See the [proofs for both versions](https://github.com/clicklang/click/blob/master/design/charon-trial/deep-splits/ranges.click).
+
+The [nested split proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/nested-splits/ranges.click)
+show the result offset, width and backing sequence clauses for shared and
+mutable wrappers.
+
+See the [split contracts](library/index.md#split-vector-loans) and
+[checked examples](https://github.com/clicklang/click/blob/master/design/charon-trial/split-loans/halves.click).
+
+### Returning halves from two vectors
+
+A pair of generic slices may borrow from two distinct vector parameters.
+Both fields must have the same element type and mutability. Each field
+keeps its own vector and midpoint, even when the calls run in the
+opposite order.
+
+```rust
+pub fn select_mut<'a, T>(
+    a: &'a mut Vec<T>, b: &'a mut Vec<T>, i: usize, j: usize,
+) -> (&'a mut [T], &'a mut [T]) {
+    let (left, _) = b.split_at_mut(j);
+    let (_, right) = a.split_at_mut(i);
+    (right, left)
+}
+```
+
+The function requires `i <= a.len()` and `j <= b.len()`. If `i < a.len()`
+and `0 < j`, swapping the first elements exchanges `a[i]` and `b[0]`.
+The caller holds both loans until the pair and its borrowed elements
+are finished. Each vector then recovers its own contents and length.
+The two returned halves may not be exchanged, only their elements.
+The shared version uses `split_at` and ties each read to its own backing
+sequence. The [two-vector proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/multi-splits/ranges.click)
+show the contracts and callers for `Vec<Option<Box<T>>>`.
+
+### Returning an optional vector element
+
+A function can forward a single optional loan from a borrowed vector.
+
+```rust
+pub fn lookup<T>(v: &Vec<T>, i: usize) -> Option<&T> {
+    v.get(i)
+}
+
+pub fn lookup_mut<T>(v: &mut Vec<T>, i: usize) -> Option<&mut T> {
+    v.get_mut(i)
+}
+```
+
+For a `usize` index, `Some` gives the caller access to the element at
+that index. A miss returns `None` and leaves the vector unchanged.
+When a mutable loan ends, the final value replaces just the borrowed
+slot. The shared methods `first()` and `last()` and their mutable counterparts
+`first_mut()` and `last_mut()` return `None` exactly when the vector is empty.
+
+See the [Rust examples](https://github.com/clicklang/click/blob/master/design/charon-trial/optional-loans/slots.rs)
+and [proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/optional-loans/slots.click).
+In `take`, the outer `Option` reports whether the index exists.
+The inner `Option<Box<T>>` reports whether that slot holds a box.
+
+The [contracts](library/index.md#optional-vector-elements) apply to
+direct vector access through the compiler's temporary slice conversion.
+Returning an item from a local iterator's `next()` is unsupported.
+
+### Choosing a borrowed element
+
+A boolean parameter can select which optional element loan to return.
+
+```rust
+pub fn pick<T>(v: &mut Vec<T>, front: bool) -> Option<&mut T> {
+    if front { v.first_mut() } else { v.last_mut() }
+}
+
+pub fn choose<'a, T>(a: &'a mut Vec<T>, b: &'a mut Vec<T>, left: bool) -> Option<&'a mut T> {
+    if left { a.first_mut() } else { b.last_mut() }
+}
+```
+
+Click saves the flag and the original arguments at the call. When the
+loan expires it runs only the selected method's expiry contract.
+For `choose`, the lifetime ties the result to both inputs. The flag
+determines which vector receives the update. An empty selected vector
+leaves both vectors unchanged, even when the other vector has elements.
+
+The [proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/conditional-loans/pick.click)
+use explicit conditional resources for the mutable cases. The selector
+returns `write_item<T>(result)` along with `at_front` and `at_back`.
+Only the resource whose guard holds contains a loan. For two vectors,
+`untouched` also holds the unselected vector's owner. Split on the flag
+to fold these resources at return and unfold them in the caller.
+The [Rust callers](https://github.com/clicklang/click/blob/master/design/charon-trial/conditional-loans/pick.rs)
+use `Option::take` on `Vec<Option<Box<T>>>`. Their proofs specify the
+whole resulting sequence for each vector.
+
+The supported choice is a single boolean input or its negation, with
+one direct library loan per arm returned without intervening work.
+Shared projections such as `first()` versus `last()` require the same
+backing vector. Direct indexed references and iterators still require
+a single origin.
+
+### Returning a borrowed iterator
+
+A function can return a shared or mutable iterator over a borrowed vector.
+
+```rust
+pub fn items<T>(v: &Vec<T>) -> std::slice::Iter<'_, T> {
+    v.iter()
+}
+
+pub fn items_mut<T>(v: &mut Vec<T>) -> std::slice::IterMut<'_, T> {
+    v.iter_mut()
+}
+```
+
+In a Click signature, write `Iter<T>` or `IterMut<T>`. Click follows the
+iterator back to the vector parameter and derives the resource clauses
+from its borrow. The function proves the cursor's source, position and
+remaining count in its own contract. A return that chooses between
+different loans is unsupported.
+
+In the [caller proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/iterator-loans/slots.click),
+`occupied` reads the first element returned by `items` on a
+`Vec<Option<Box<T>>>`. The caller of `items_mut` can drop the iterator
+before swapping two yielded elements. Each element still writes back to
+its original index. The last outstanding loan restores the vector owner.
+
+### Returning a borrowed element
+
+Both [Rust getters](https://github.com/clicklang/click/blob/master/design/charon-trial/returned-elements/slots.rs)
+take an index `i: usize`. Their [checked contracts](https://github.com/clicklang/click/blob/master/design/charon-trial/returned-elements/slots.click)
+state `requires i < v.len();` and describe the value the caller can
+read through `result` at return.
+
+| Getter | Vector parameter | Returned expression | Postcondition |
+| --- | --- | --- | --- |
+| `element<T>` | `v: &Vec<T>` | `&v[i]` of type `&T` | `ensures *result == v[i];` |
+| `element_mut<T>` | `v: &mut Vec<T>` | `&mut v[i]` of type `&mut T` | `ensures *result == old(v[i]);` |
+
+Click derives the resource clauses from the [indexing
+interface](library/index.md#vect-methods). The getter proves its bounds,
+value claims and returned resources. An explicit resource clause for
+the borrowed vector or the result replaces the loan defaults. A clause
+for another parameter leaves them in place.
+
+The loan survives the getter's return. The caller can pass on the same
+reference, reborrow it or use it locally. Click saves the actual vector,
+index and pointer at the call and ends the loan on each path after its
+last use. For a mutable loan, the vector then contains the slot's final
+value at the saved index. A write to the caller's index variable cannot
+redirect that write-back.
+
+In the fixture, `read` observes the box in a shared
+`&Option<Box<C>>` and copies its payload. `take` calls
+`element_mut(v, i).take()` on a `Vec<Option<Box<T>>>`. It returns
+`old(v[i])` with its owner, leaves `None` in that slot and preserves the
+length and every other slot. `extract` takes a boxed value through a
+second getter, reuses and drops the vector and recovers the original
+payload. A getter that writes before returning must prove the value
+it leaves in the slot. In `touch` the box pointer stays the same while
+the payload changes to `7`.
+
+The return must trace to a single indexing call, possibly through
+named references, whole-place reborrows and other getters. A wrapper
+can reorder its inputs, fix an index as in `first_mut`, or compute an
+index. A choice of direct indexing calls, a recursive chain or a loan
+carried across a loop header is unsupported.
+
+### Computed indices and midpoints
+
+An element loan or split can return through a helper that computes its
+index or midpoint from `usize` parameters, literals and the entry lengths
+of vector parameters. For example,
+
+```rust
+pub fn next_mut<T>(v: &mut Vec<T>, i: usize) -> &mut T {
+    &mut v[i + 1]
+}
+
+pub fn after_mut<T>(skip: usize, v: &mut Vec<T>, start: usize) -> &mut T {
+    let i = start + skip;
+    next_mut(v, i)
+}
+```
+
+The requirement `start + skip + 1u64 < v.len()` compares the mathematical
+sum to the length. It proves both additions fit and the index exists.
+A bound on the wrapped sum alone would allow an overflow panic.
+In the [checked examples](https://github.com/clicklang/click/blob/master/design/charon-trial/computed-origins/ranges.click),
+`take_after` takes a value from a `Vec<Option<Box<T>>>` and proves the
+whole resulting sequence equals `vec::set(old(*v), start + skip + 1u64,
+Option<Box<T>>::None)`. The saved call arguments determine the writeback
+even when the caller reassigns its index, as in `snapshot`.
+
+The [Rust source](https://github.com/clicklang/click/blob/master/design/charon-trial/computed-origins/ranges.rs)
+also uses `get_mut(i + 1)`, a shared split at `n + 1`, a mutable split at
+`lo + (hi - lo) / 2` and two fields with different midpoints depending on
+the same `n`. Each split must fit its range. Reading the first element of
+a returned tail additionally requires a nonempty tail.
+
+Click follows single definitions and copies and preserves the grouping of
+`+`, `-`, `*`, `/` and `%` on `usize`. Rust's overflow and zero-divisor
+checks remain in the function performing the arithmetic. After composing
+helpers, one calculation can contain at most 16 nested operations and 512
+operations in total.
+
+An index or midpoint may use `Vec::len` in the callee. For example,
+
+```rust
+pub fn middle<T>(v: &Vec<T>) -> &T {
+    &v[v.len() / 2]
+}
+
+pub fn tail_mut<T>(v: &mut Vec<T>) -> &mut [T] {
+    let mid = v.len() / 2;
+    v.split_at_mut(mid).1
+}
+```
+
+The [shared and mutable proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/observed-origins/ranges.click)
+use `0u64 < v.len()` when selecting an element. The split itself allows an
+empty vector. The callee proves the loan's resource clauses using the
+entry length. A caller saves that length at the call, even when the
+observation and the borrow use different parameters. In `take_saved`,
+the callee grows `other` before returning a reference to the selected
+`Option<Box<T>>` in `v`. The writeback index is still `old(other.len())`.
+
+The entry read appears in the caller's proof as a `Vec::len` call before
+the helper call. To select the helper by name, `take_middle` uses
+`call(ranges::middle_mut<core::option::Option<Box<T>>>, 0).entry`.
+Its proof binds the returned slot with `let { result: slot } = step();`.
+
+Reassigned or mutably borrowed scalar inputs, multiple definitions,
+arbitrary loads and unregistered calls cannot supply an escaping index.
+For other calculations the caller can pass a computed `usize` to the
+helper, as in `take_stride`.
 
 ## Tuples
 
@@ -2854,11 +3406,13 @@ tuple value.
 
 ## Enums and `match`
 
-A non-generic enum declared in the selected file is the `spec enum` of the
-same name, and the import declares it for the sidecar: `Shape` below is
-`spec enum Shape { Circle(u32), Rect(u32, u32), Empty }`. Variant fields may be
-the supported integers or `bool`. A struct variant's fields are positional
-in the sidecar, in declaration order: `Shape::Rect { width, height }` is
+The import declares a corresponding `spec enum` for the sidecar.
+For example, `Shape` below is
+`spec enum Shape { Circle(u32), Rect(u32, u32), Empty }`. Variant fields
+can hold a supported integer, `bool`, a type parameter, a box, a vector,
+another imported enum or a supported record by value.
+The sidecar reads a struct variant's fields in declaration order.
+For example, `Shape::Rect { width, height }` is
 `Shape::Rect(width, height)`. Contracts use the enum's constructors, equality
 and spec-level `match`:
 
@@ -2907,16 +3461,126 @@ Signed arithmetic in an arm contributes a definedness obligation guarded by
 that constructor, universally quantified over its payloads. Only a selected
 arm owes that obligation; checking reduces the term using the branch facts.
 
-Not yet supported: generic crate enums and options other than the
-[scalar options](#option-values) and the `Option<Box<R>>` above, enums declared in
-crate units, enum fields of other enum or struct types,
-enums in struct fields, and reducing a callee's `match` precondition over a call result
-whose constructor the caller knows only from the call's postcondition
-(`perimeter(square(side))`).
+A single-file unit can use a local enum at concrete arguments, such as
+`Either<Box<u32>, Box<u64>>`. To verify a function generic over the
+payload types, use a crate unit and the enum's crate path. For an enum
+`Either<A, B> { Left(A), Right(B) }` in crate `choices`, a signature can
+use `choices::Either<Box<T>, Box<E>>`, a constructor can use
+`choices::Either<Box<T>, Box<E>>::Left(b)`, and a proof pattern uses
+`choices::Either::Left(b)`. The type arguments determine the fields'
+[resources](#type-resources) at each instance. An arm can combine a scalar
+tag with several owners or have no fields at all.
+
+[Nested variant fields](https://github.com/clicklang/click/blob/master/design/charon-trial/enum-composition/slot.click)
+can mention several type constructors directly, as in
+`Batch<T, E> { Items(Vec<Option<Box<T>>>), Error(Box<E>) }`. The
+`Many(Batch<B, A>)` variant of `Envelope<A, B>` reverses the arguments,
+so the inner error owns a `Box<A>`. Match and unfold each selected
+enum in turn. A record stored by value
+has one constructor, named after the record. Match a `Tagged<U>`
+payload as `enum_composition::Tagged::Tagged(value, tag)` in declaration
+order. In `Tagged<Vec<Option<Box<A>>>>`, the first field owns the vector.
+For a boxed field, match the record before opening the outer owner so
+its pointer has a bound name.
+
+A stored enum uses the target size and alignment from the capture.
+The [layout examples](https://github.com/clicklang/click/blob/master/design/charon-trial/enum-layouts/slot.click)
+show `sizeof(Option<u32>) == 8u64`, `alignof(Option<u32>) == 4u64`
+and preservation of adjacent fields through assignment and `take`.
+
+A generic enum can implement `Drop`. Write its contract and proof in
+`impl<T> Drop for enum_drop::Cleanup<T> { fn drop(&mut self) { ... } }`.
+The method gets the receiver's storage and type resource under the
+usual mutable-reference rules. Scope exit and explicit `drop(a)` must
+establish its preconditions. A proof can stop at
+`call(enum_drop::Cleanup<T>::drop, 0).entry`, step through the call,
+then match the **current** value and open its resources for field cleanup.
+The [destructor proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/enum-drop/slot.click)
+check a store through a boxed field and rule out a panicking variant.
+An unchanged discriminant requires a guarantee from the method.
+
+Crate enums with lifetime or const parameters and recursive variant
+definitions remain unsupported. A record with its own `Drop` method cannot
+be embedded by value.
+Click also cannot yet reduce a callee's `match` precondition over a call
+result whose constructor the caller knows only from the call's
+postcondition (`perimeter(square(side))`).
 
 The [enum example](https://github.com/clicklang/click/tree/master/examples/rust-enums)
 covers construction, field reads, a requirement instantiated per arm,
 `matches!`, `if let` with a written proof `match`, and an integer `match`.
+
+### Dropping owned elements
+
+The [composable destructor proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/composable-drop/slot.click)
+use `Cleanup<T>` with two boxed variants and a `Pending` variant whose
+destructor panics. In addition to the Rust `Drop` method, prove
+`fn drop_glue(self)` in `impl<T> Destruct for composable_drop::Cleanup<T>`.
+This Click method consumes the value and its type resource. Click
+generates its body from the same cleanup steps as for a local. It calls
+`Drop::drop` with a mutable borrow, then drops the fields of the resulting
+value. In this example both methods require that the value is not
+`Pending`.
+Write both contracts once, for `Cleanup<T>`. One for an instance such as
+`Cleanup<u32>` is refused, since an instance has no body of its own.
+
+In `optional`, scope exit drops an `Option<Cleanup<T>>`. The `Some` arm
+passes the payload and its resource to `drop_glue`. The `None` arm has
+no payload to clean up. The same rule applies to a field of a crate
+enum, as in `parcel`.
+
+For `Vec<Cleanup<U>>`, the [vector drop contract](library/index.md#vect-methods)
+requires the consuming method's preconditions at every live index.
+In `batch`, prove
+`forall (j: usize) { j < vec::len(a) implies vec::get(a, j) != composable_drop::Cleanup<U>::Pending }`.
+In `singleton`, the proof establishes that condition after a push.
+In `recover`, a pop transfers the value and its resource to the returned
+option. Even `Pending` can move out this way. The vector is empty at
+scope exit.
+
+For `Vec<Option<Cleanup<U>>>`,
+[`optional_batch`](https://github.com/clicklang/click/blob/master/design/charon-trial/composable-drop/slot.click#L141-L148)
+uses the same bound on `j` and matches `vec::get(a, j)`. The arms are
+`Option::None => true` and
+`Option::Some(x) => (x != composable_drop::Cleanup<U>::Pending)`.
+Write them in declaration order. Parenthesize a comparison or conjunction
+used as a Boolean arm value.
+
+For an enum without its own `Drop`, Click matches the active variant
+and combines the requirements of its fields. This applies recursively
+to `Option`, `Result` and crate enums. At an enum with its own `Drop`,
+the consuming method takes over.
+It checks the method call and destruction of the resulting fields.
+For example, `parcels` proves both conditions for a `Pair` but only
+one for an `Item`.
+
+Each nested vector contributes its own live indices. For
+`Vec<Option<Vec<Cleanup<V>>>>`,
+[`nested_batch`](https://github.com/clicklang/click/blob/master/design/charon-trial/composable-drop/slot.click#L251-L260)
+matches `vec::get(a, j)` for each `j < vec::len(a)`. In the
+`Option::Some(row)` arm, prove
+`k < vec::len(row) implies vec::get(row, k) != composable_drop::Cleanup<V>::Pending`.
+The length belongs to that row. Neither `None` nor an empty row needs
+evidence about a `Cleanup` value.
+
+Quantify `k` just outside the match because each arm needs a Boolean
+value. Keep the bound on `k` inside `Some`, where the row is in scope.
+For two adjacent vectors, put the inner quantifier under the outer
+bound, as in `groups`.
+
+In `packed_row`, a push initializes a local row. Fold the option around
+the current row before moving it into the outer vector. In `recover_row`,
+`remove(0)` transfers the entire first slot to the result. Its row may
+contain `Pending`. The proof shows that the only remaining slot is `None`.
+
+Each consuming method reached by vector cleanup can have zero or more
+`requires` clauses. Each must be `true`, `false` or a comparison of
+`self` by `==` or `!=` with a fully qualified fieldless variant of its
+type. If the type resource is empty, add `ensures true;` to give the
+method a body-safety claim. The vector supplies only the element's
+type resource. Click refuses cleanup that requires additional resources,
+an abstract generic drop that would hide the method, or an `unwrap_or`
+that could discard an argument requiring custom cleanup.
 
 ## Borrow and proof boundary
 
@@ -2924,23 +3588,27 @@ rustc establishes source type and borrow legality, and Click trusts it: the
 importer admits only safe Rust (it refuses `unsafe` functions, unsafe calls and
 raw pointers other than a `Box`'s), so every imported function's borrows have
 already been checked. Click checks the functional contract and the memory
-access obligations of the extracted execution. Borrowed references carry no
-allocation or deallocation authority.
+access obligations of the extracted execution. Borrowing a slot gives no
+permission to free its storage. A mutable borrower can replace the value
+in the slot and drop what the old value owned.
 
-A reference parameter's type grants authority over its referent (see
-[Signatures in Rust syntax](#signatures-in-rust-syntax)); every other resource
-a contract uses is written. At a call, the caller lends what the callee's
-contract names, and that lending is also how the caller knows the callee
-writes nothing else it holds.
+A reference parameter's type grants access to its referent and any
+[type resource](#type-resources) of the value it holds. An explicit resource
+clause for the parameter replaces these [defaults](#signatures-in-rust-syntax).
+At a call, the caller lends what the callee's contract names. The callee
+cannot write to other storage the caller keeps.
 
 Inside a body, a reference is the address of the place it borrows: `&mut x`
 and `&x` are pointers to `x`'s storage, a reborrow `&mut *r` is the same
 pointer, and reads and writes through any of them are reads and writes of that
-storage. Writes through a child are observed through its parent. Click does
-not re-check when a borrow ends or whether a parent is reused while a child is
-live; rustc has. A reference may stay live across calls, loops, branches and
-returns
+storage. Writes through a child are observed through its parent. A reborrow
+can stay live across a call
 (`design/charon-trial/gate-fixtures/reference-across-call`).
+Rustc checks when the parent may be reused. For a [vector element](#vec-values),
+Click also tracks the last use on each path so the library's expiry
+contract can return the slot to the vector. A [returned
+element](#returning-a-borrowed-element) transfers this obligation to
+the caller. A live loan cannot cross a loop header.
 
 The trusted boundary includes the pinned compiler, exporter, semantic artifact,
 and its translator. The lock detects stale or changed inputs; it is not an

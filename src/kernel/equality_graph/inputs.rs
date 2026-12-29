@@ -1,49 +1,19 @@
 //! Persistent admitted equality inputs, distinct from query registrations.
 //!
-//! A derived resource index may fork its own graph checkpoint and apply only
-//! later admitted inputs. It never imports a sibling's query-local node IDs or
-//! class unions, and never scans the proof context to recover those inputs.
+//! Checkpoints identify a branch's admitted inputs. Only diagnostics need
+//! read operands. There is deliberately no way to apply history to a graph.
 use super::*;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 use std::sync::Arc;
 
 #[derive(Clone)]
 pub(super) enum Input {
-    Pointer(Pointer, Pointer),
-    PointerReadValue(Address, Address),
+    /// A premise that changes input identity but has no read diagnostic.
+    Other,
     Address(Address, Address),
     Offset(AddressOffset, AddressOffset),
     Machine(MachineEquality),
-    Algebraic(AlgebraicSide, AlgebraicSide),
-    Integer(
-        crate::kernel::SharedIntegerTerm,
-        crate::kernel::SharedIntegerTerm,
-    ),
     CheckedRead(Address, Address),
-}
-
-/// One side of an admitted algebraic equality, kept in the form it was
-/// asserted in: a lowered root, or a written term.
-#[derive(Clone)]
-pub(super) enum AlgebraicSide {
-    Written(AlgebraicTerm),
-    Root(crate::kernel::KernelTerm),
-}
-
-impl AlgebraicSide {
-    pub(super) fn new(operand: super::AlgebraicOperand<'_>) -> Self {
-        match operand {
-            super::AlgebraicOperand::Written(term) => Self::Written(term.clone()),
-            super::AlgebraicOperand::Root(root) => Self::Root(root.clone()),
-        }
-    }
-
-    pub(super) fn operand(&self) -> super::AlgebraicOperand<'_> {
-        match self {
-            Self::Written(term) => super::AlgebraicOperand::Written(term),
-            Self::Root(root) => super::AlgebraicOperand::Root(root),
-        }
-    }
 }
 
 /// The selected operands and the written comparison format. Wide scalar
@@ -62,8 +32,7 @@ impl MachineEquality {
         format: MachineIntegerType,
         operands: [MachineOperandView<'_>; 2],
     ) -> Self {
-        // Selecting a read may consult its graph. Do this before locking, and
-        // replay the selected inputs directly in a derived checkpoint.
+        // Selecting a read may consult its graph. Do this before locking.
         let mut cited = [None, None];
         let operands: [KernelTerm; 2] =
             std::array::from_fn(|i| selected_graph_operand(format, operands[i], &mut cited[i]));
@@ -126,16 +95,13 @@ pub(in crate::kernel) struct InputKey {
     origin: usize,
     input: usize,
 }
-impl InputKey {
-    pub(in crate::kernel) fn root(self) -> Self {
-        Self { input: 0, ..self }
-    }
-}
 
-pub(in crate::kernel) struct Checkpoints {
-    origin: Arc<()>,
-    cursor: Option<Arc<History>>,
-    finished: bool,
+impl InputKey {
+    /// Distinguish a new proof of the same program from a fork. This
+    /// is never evidence that two graphs share class coordinates.
+    pub(in crate::kernel) fn shares_origin(self, other: Self) -> bool {
+        self.origin == other.origin
+    }
 }
 
 fn key(origin: &Arc<()>, history: &Option<Arc<History>>) -> InputKey {
@@ -144,27 +110,6 @@ fn key(origin: &Arc<()>, history: &Option<Arc<History>>) -> InputKey {
         input: history
             .as_ref()
             .map_or(0, |node| Arc::as_ptr(node) as usize),
-    }
-}
-
-impl Iterator for Checkpoints {
-    type Item = InputKey;
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.finished {
-            return None;
-        }
-        let result = key(&self.origin, &self.cursor);
-        self.cursor = match &self.cursor {
-            Some(node) => {
-                crate::instrumentation::record_deterministic_work(1);
-                node.parent.clone()
-            }
-            None => {
-                self.finished = true;
-                None
-            }
-        };
-        Some(result)
     }
 }
 
@@ -179,103 +124,9 @@ impl EqualityGraphState {
 }
 
 impl EqualityGraph {
-    /// Prepare a resource index at this lineage's initial input boundary.
-    /// Only unconditional term metadata is shared. No proof context is changed
-    /// or weakened: later inputs are applied into forks of this checkpoint.
-    pub(in crate::kernel) fn input_root(&self) -> Self {
-        let origin = self
-            .state
-            .lock()
-            .expect("equality graph")
-            .merge_origin
-            .clone();
-        Self {
-            admitted: Default::default(),
-            state: std::sync::Mutex::new(EqualityGraphState {
-                merge_origin: origin,
-                ..EqualityGraphState::default()
-            }),
-            logical_reads: self.logical_reads.clone(),
-            resolve_stored_values: self.resolve_stored_values,
-            records_derived_inputs: self.records_derived_inputs,
-        }
-    }
-
     pub(in crate::kernel) fn input_key(&self) -> InputKey {
         let state = self.state.lock().expect("equality graph");
         key(&state.merge_origin, &state.input_history)
-    }
-
-    pub(in crate::kernel) fn input_checkpoints(&self) -> Checkpoints {
-        let state = self.state.lock().expect("equality graph");
-        Checkpoints {
-            origin: state.merge_origin.clone(),
-            cursor: state.input_history.clone(),
-            finished: false,
-        }
-    }
-
-    /// Advance this private checkpoint by precisely the source's admitted
-    /// equality delta. Registration-only unions are reconstructed locally.
-    /// A sibling or weaker input is rejected before mutating the checkpoint.
-    pub(in crate::kernel) fn append_inputs_from(&mut self, source: &Self) -> bool {
-        let (origin, history) = {
-            let state = source.state.lock().expect("equality graph");
-            (state.merge_origin.clone(), state.input_history.clone())
-        };
-        let previous = {
-            let state = self.state.get_mut().expect("equality graph");
-            if !Arc::ptr_eq(&origin, &state.merge_origin) {
-                return false;
-            }
-            state.input_history.clone()
-        };
-        let previous_depth = previous.as_ref().map_or(0, |node| node.depth);
-        let mut cursor = history.clone();
-        let mut pending = Vec::new();
-        while !match (&cursor, &previous) {
-            (None, None) => true,
-            (Some(current), Some(previous)) => Arc::ptr_eq(current, previous),
-            _ => false,
-        } {
-            let Some(node) = cursor else { return false };
-            if node.depth <= previous_depth {
-                return false;
-            }
-            crate::instrumentation::record_deterministic_work(1);
-            pending.push(node.clone());
-            cursor = node.parent.clone();
-        }
-        for node in pending.into_iter().rev() {
-            match &node.input {
-                Input::PointerReadValue(left, right) => {
-                    self.add_checked_pointer_read_equality(left, right);
-                }
-                Input::Pointer(left, right) => {
-                    self.add_pointer_equality(left, right);
-                }
-                Input::Address(left, right) => {
-                    self.add_equality(left, right);
-                }
-                Input::Offset(left, right) => {
-                    self.add_offset_equality(left, right);
-                }
-                Input::Machine(equality) => {
-                    self.apply_machine_equality(equality);
-                }
-                Input::Integer(left, right) => {
-                    self.add_integer_equality(left, right);
-                }
-                Input::Algebraic(left, right) => {
-                    self.add_algebraic_equality(left.operand(), right.operand());
-                }
-                Input::CheckedRead(left, right) => self.add_checked_read_equality(left, right),
-            }
-        }
-        // Retain the actual branch's input identity rather than the temporary
-        // admission records made while applying into this derived graph.
-        self.state.get_mut().expect("equality graph").input_history = history;
-        true
     }
 }
 
@@ -328,8 +179,8 @@ impl EqualityGraph {
     }
 
     /// Inspect admission inputs only, without asking an equality query.
-    /// Shared ancestry stops the walk before unrelated earlier history. For
-    /// a rebuilt graph, its inputs were admitted anew in the selected step.
+    /// Shared ancestry stops the walk before unrelated earlier history.
+    /// An independent scope reports its own inputs and a change of context.
     pub(in crate::kernel) fn read_equalities_since(
         &self,
         checkpoint: &ReadEqualityCheckpoint,
@@ -455,9 +306,9 @@ mod read_trace_tests {
             sibling_delta.equalities,
             vec![equality(pointer(300_006), pointer(300_007))]
         );
-        let rebuilt = EqualityGraph::default();
-        rebuilt.add_checked_read_equality(&pointer(300_004), &pointer(300_005));
-        let delta = rebuilt.read_equalities_since(&after);
+        let independent = EqualityGraph::default();
+        independent.add_checked_read_equality(&pointer(300_004), &pointer(300_005));
+        let delta = independent.read_equalities_since(&after);
         assert!(delta.context_changed);
         assert_eq!(
             delta.equalities,
@@ -533,21 +384,23 @@ mod read_trace_tests {
     }
 
     #[test]
-    fn retained_scalar_inputs_replay_and_keep_the_read_delta_without_exports() {
+    fn retained_scalar_inputs_fork_and_keep_the_read_delta_without_exports() {
         use crate::kernel::KernelTermExport;
         let _session = crate::kernel::VerificationSession::enter();
         let mut graph = EqualityGraph::default();
-        let mut replay = graph.input_root();
+        let sibling = graph.clone();
         let memory = crate::kernel::intern_memory(SymbolicMemory::new());
         let read = roots::int32_read(ProgramPoint::at(&memory), pointer(305_000));
         let sum = roots::int32_add(roots::int32_variable(305_001), roots::int32_literal(1));
         let checkpoint = graph.read_equality_checkpoint();
         let exports = KernelTermExport::machine_export_count();
-        assert!(!replay.are_int32_equal(view(&read), view(&sum)));
+        assert!(!sibling.are_int32_equal(view(&read), view(&sum)));
         assert!(graph.add_int32_equality(view(&read), view(&sum)));
         assert_eq!(graph.read_equalities_since(&checkpoint).equalities.len(), 1);
-        assert!(replay.append_inputs_from(&graph));
-        assert!(replay.are_int32_equal(view(&read), view(&sum)));
+        let fork = graph.clone();
+        assert!(fork.are_int32_equal(view(&read), view(&sum)));
+        assert_eq!(fork.read_equalities_since(&checkpoint).equalities.len(), 1);
+        assert!(!sibling.are_int32_equal(view(&read), view(&sum)));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
@@ -579,7 +432,7 @@ mod read_trace_tests {
     }
 
     #[test]
-    fn machine_history_replays_the_selected_read_at_its_own_width() {
+    fn forks_preserve_the_selected_read_at_its_own_width() {
         use crate::kernel::{
             KernelMemoryRead, KernelTermExport, WrittenMachineRead, WrittenWordSlot,
         };
@@ -608,7 +461,6 @@ mod read_trace_tests {
             for input in [&read, &descriptor] {
                 let mut graph = EqualityGraph::default();
                 let sibling = graph.clone();
-                let mut replay = graph.input_root();
                 let checkpoint = graph.read_equality_checkpoint();
                 let exports = KernelTermExport::machine_export_count();
                 let [a, b] = [view(&value), view(input)];
@@ -617,14 +469,14 @@ mod read_trace_tests {
                 } else {
                     graph.add_int32_equality(a, b)
                 });
-                assert!(replay.append_inputs_from(&graph));
-                for branch in [&graph, &graph.clone(), &replay] {
+                let fork = graph.clone();
+                for branch in [&graph, &fork, &fork.clone()] {
                     assert_eq!(branch.are_uint64_equal(&read, &value), wide);
                     assert_eq!(branch.are_int32_equal(&read, &value), !wide);
                 }
                 assert!(!sibling.are_int32_equal(&read, &value));
                 assert!(!sibling.are_uint64_equal(&read, &value));
-                let delta = replay.read_equalities_since(&checkpoint);
+                let delta = fork.read_equalities_since(&checkpoint);
                 let [Proposition::ConditionIs(premise, true)] = delta.equalities.as_slice() else {
                     panic!("one read premise")
                 };
@@ -635,7 +487,7 @@ mod read_trace_tests {
     }
 
     #[test]
-    fn query_local_machine_union_is_absent_from_replayed_history() {
+    fn query_local_machine_union_is_absent_from_sibling_and_input_history() {
         use crate::kernel::{KernelTerm, MachineBinaryOp, MachineOperandView as V};
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
@@ -645,11 +497,11 @@ mod read_trace_tests {
         let difference =
             KernelTerm::machine_binary_shared(format, MachineBinaryOp::Subtract, [sum, z.clone()]);
         let mut graph = EqualityGraph::default();
-        let mut sibling = graph.input_root();
         assert!(graph.add_int32_equality(V::Shared(&y), V::Shared(&z)));
+        let sibling = graph.clone();
         assert_eq!(graph.checking_word32_root(&difference, |_| None), x);
         assert!(graph.are_int32_equal(V::Shared(&difference), V::Shared(&x)));
-        assert!(sibling.append_inputs_from(&graph));
+        assert!(sibling.input_key() == graph.input_key());
         assert!(sibling.are_int32_equal(V::Shared(&y), V::Shared(&z)));
         assert!(!sibling.are_int32_equal(V::Shared(&difference), V::Shared(&x)));
     }

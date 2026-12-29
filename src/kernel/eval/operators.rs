@@ -983,6 +983,16 @@ pub(in crate::kernel) fn evaluate_program_value_binary_paths(
             };
 
             if let ExpressionOutcome::Value(value) = right_path.outcome {
+                if combines_possibly_stale_integers(state, [&left, &value], assumptions) {
+                    paths.push(ExpressionPath {
+                        outcome: ExpressionOutcome::UndefinedBehavior(
+                            UndefinedBehavior::PossiblyStaleIntegers,
+                        ),
+                        facts,
+                        obligations,
+                    });
+                    continue;
+                }
                 paths.extend(apply(left.clone(), value, facts, obligations));
             } else {
                 paths.push(ExpressionPath {
@@ -2977,6 +2987,127 @@ fn apply_pointer_object_nonnull_guard(
     apply_pointer_provenance_guard(is_null, false, facts, obligations, assumptions, apply)
 }
 
+/// Whether `pointer` points into an object that no free ended: static storage,
+/// or an object the held resources own or view a nonempty part of. The two
+/// must be one object by pointer equality: a comparison that found equal
+/// addresses does not count. `freed` is the pointer's place in a freed block.
+/// The object reaches from the pointer to the held part, so a part after the
+/// pointer leaves only the block's end for it, and one before it the block's
+/// start. A fixed number of keyed lookups.
+pub(in crate::kernel) fn points_into_live_object(
+    state: &ExecutionState,
+    pointer: &Address,
+    freed: FreedPlace,
+    assumptions: &PureFactContext,
+) -> bool {
+    let storage = assumptions.equality_graph.storage_address(pointer);
+    if match &storage.base {
+        AddressBase::Concrete(name) => name != "null",
+        AddressBase::StaticObject { .. } | AddressBase::StringLiteral { .. } => true,
+        _ => false,
+    } {
+        return true;
+    }
+    let nonempty = |range: &MemoryRange| {
+        range_is_nonempty(range, |condition| {
+            decide_stored_with_facts(assumptions, &ExecutionFacts::new(), &condition) == Some(true)
+        })
+    };
+    let holds = |pointer: &Address| {
+        let fact = state
+            .resources()
+            .memory_object_evidence(pointer, assumptions);
+        fact.is_some_and(|fact| {
+            fact.memory_range().is_some_and(|range| {
+                assumptions
+                    .pointer_in_block(pointer, &range.base().base)
+                    .is_some_and(|pointer| {
+                        range.base().object_identity() == pointer.object_identity()
+                            && lies_clear_of_freed(range, &pointer, freed, assumptions)
+                    })
+                    && nonempty(range)
+            }) && (!fact.is_own() || fact.has_proven_positive_quantity(assumptions))
+        })
+    };
+    // An object can be held under another name for the same pointer. Holding
+    // its byte or its allocation there shows it, without its identity.
+    let held_here = || {
+        let resources = state.resources();
+        resources.holds_byte_at(pointer, assumptions)
+            || resources
+                .owned_allocation_at(pointer, assumptions)
+                .is_some_and(|range| nonempty(&range))
+    };
+    // A call's result has a base of its own. Its equality to a place in an
+    // object the caller passed in names that object.
+    holds(pointer)
+        || held_here()
+        || pointer.base != AddressBase::ExternalArgument
+            && assumptions
+                .equality_graph
+                .passed_place_terms(pointer)
+                .iter()
+                .any(holds)
+}
+
+/// Whether an object that holds `range` and `pointer` avoids the block that
+/// was freed at the pointer's place.
+fn lies_clear_of_freed(
+    range: &MemoryRange,
+    pointer: &Address,
+    freed: FreedPlace,
+    assumptions: &PureFactContext,
+) -> bool {
+    let decide = |condition: StoredConditionTerm| {
+        decide_stored_with_facts(assumptions, &ExecutionFacts::new(), &condition) == Some(true)
+    };
+    let by = || {
+        let by = range.base().offset_from_base(pointer)?;
+        assumptions.indexed_byte_displacement(&by)
+    };
+    let (start, end) = range.constant_byte_ends();
+    let begins_after = || {
+        by().is_some_and(|(low, _)| match start {
+            Some(start) => i128::from(low) + start >= 0,
+            None => {
+                low >= 0
+                    && (range.has_wide_bounds()
+                        || decide(StoredConditionTerm::word32_compare_views(
+                            MachineIntegerType::Int32,
+                            CompareRelation::LessEqual,
+                            [
+                                MachineOperandView::Shared(&int32_literal(0)),
+                                range.start_operand(),
+                            ],
+                        )))
+            }
+        })
+    };
+    let ends_before = || {
+        end.zip(by())
+            .is_some_and(|(end, (_, high))| i128::from(high) + end <= 0)
+    };
+    freed.end && begins_after() || freed.start && ends_before()
+}
+
+fn range_is_nonempty(
+    range: &MemoryRange,
+    decide: impl FnOnce(StoredConditionTerm) -> bool,
+) -> bool {
+    decide(match range.wide_bound_operands() {
+        Some((start, end)) => StoredConditionTerm::written_unsigned_word64_order_views(
+            CompareRelation::LessThan,
+            start,
+            end,
+        ),
+        None => StoredConditionTerm::word32_compare_views(
+            MachineIntegerType::Int32,
+            CompareRelation::LessThan,
+            [range.start_operand(), range.end_operand()],
+        ),
+    })
+}
+
 fn pointer_has_object_provenance_evidence(
     state: &ExecutionState,
     pointer: &Address,
@@ -2992,18 +3123,7 @@ fn pointer_has_object_provenance_evidence(
         };
         (!fact.is_own() || fact.has_proven_positive_quantity(assumptions))
             && decide(pointer_object_identity_condition(pointer, range.base()))
-            && decide(match range.wide_bound_operands() {
-                Some((start, end)) => StoredConditionTerm::written_unsigned_word64_order_views(
-                    CompareRelation::LessThan,
-                    start,
-                    end,
-                ),
-                None => StoredConditionTerm::word32_compare_views(
-                    MachineIntegerType::Int32,
-                    CompareRelation::LessThan,
-                    [range.start_operand(), range.end_operand()],
-                ),
-            })
+            && range_is_nonempty(range, decide)
     };
     state
         .resources()
@@ -4864,6 +4984,15 @@ fn address_base_bounds(
         return wide_block_bounds_of_32_bit_offset(&pointer.offset, &allocation_size);
     }
     let block_size = allocation_size.int32_byte_operand()?;
+    if block_size
+        .word32_constant()
+        .is_some_and(|bytes| i32::try_from(bytes).is_err())
+    {
+        // The 32-bit comparisons below would read 2 GiB or more as negative.
+        let width = KernelTerm::retained_machine_operand(MachineIntegerType::Int32, block_size);
+        let start = Address::new(pointer.base.clone(), AddressOffset::constant(0));
+        return subobject_position_guards(pointer, 0, &SubobjectBounds::new(start, &width));
+    }
     if byte_width == 1
         && let Some(guards) = strided_block_bounds(&pointer.offset, block_size)
     {
@@ -4875,11 +5004,29 @@ fn address_base_bounds(
     } else {
         shared_element_index_from_offset(&pointer.offset, byte_width)
     };
-    let Some(offset) = offset else {
-        return Some(Vec::new());
-    };
-    let Some(size) = element_count_from_byte_operand(block_size, byte_width) else {
-        return Some(Vec::new());
+    let (Some(offset), Some(size)) = (
+        offset,
+        element_count_from_byte_operand(block_size, byte_width),
+    ) else {
+        // The offset or the size is not spelled in elements. A struct array is
+        // bounded by its count, and a constant offset in bytes. A symbolic
+        // index in another block is not bounded here.
+        if let Some(guards) = strided_block_bounds(&pointer.offset, block_size) {
+            return Some(guards);
+        }
+        return Some(match pointer.offset.as_const().map(u32::try_from) {
+            Some(Ok(offset)) if i32::try_from(offset).is_ok() => vec![PointerFormationGuard {
+                condition: crate::kernel::assumptions::index_comparison(
+                    CompareRelation::LessEqual,
+                    MachineOperandView::Shared(&int32_literal(offset)),
+                    block_size,
+                ),
+                value: true,
+            }],
+            // No `int32` size reaches an offset that no `int32` holds.
+            Some(_) => vec![never_formed()],
+            None => Vec::new(),
+        });
     };
 
     Some(vec![
@@ -4945,7 +5092,7 @@ fn written_accumulated_wide_block_bounds(
 /// The formation bound of an address in a block with a 64-bit size `n *
 /// k` (a constant `k`), stated over its elements: a constant byte offset `c`
 /// is `ceil(c / k) <= n` (`c <= bytes` for another size), and `i * k + c`
-/// with `0 <= c < k` (a field of element `i` of a struct array,
+/// with `0 <= c <= k` (a field or the end of element `i` of a struct array,
 /// [`scaled_element_offset`]) is `0 <= i` and `i <= n` when `c == 0`, else
 /// `i < n` ([`wide_index_bound_conditions`]).
 ///
@@ -4987,7 +5134,7 @@ fn wide_element_block_bounds(
         return None;
     }
     let element = crate::kernel::reasoning::scaled_element_offset(offset)?;
-    if !(0..element.stride).contains(&element.field) {
+    if !(0..=element.stride).contains(&element.field) {
         return None;
     }
     let count = size.stored_element_count(u32::try_from(element.stride).ok()?)?;
@@ -5078,7 +5225,7 @@ fn wide_block_bounds_of_32_bit_offset(
 /// `items + i * stride + field` stays inside a block of `count * stride`
 /// bytes exactly when `0 <= i` and either `i <= count` (the field is at the
 /// start of its element, so one past the last element is a valid address) or
-/// `i < count` (any other field inside the element). This is the scalar
+/// `i < count` (any other field inside the element, or its end). This is the scalar
 /// element bound with the struct size as the element width; the byte
 /// spelling `0 <= i * stride + field <= bytes` says the same thing in terms
 /// a linear order check cannot read.
@@ -5097,7 +5244,7 @@ fn strided_block_bounds(
         },
         _ => return None,
     };
-    if stride < 2 || !(0..stride).contains(&field) {
+    if stride < 2 || !(0..=stride).contains(&field) {
         return None;
     }
     let count = element_count_from_byte_operand(block_size, u32::try_from(stride).ok()?)?;
@@ -6873,13 +7020,29 @@ pub(super) fn apply_program_equality(
                 vec![program_type_mismatch_expression_path(facts, obligations)]
             } else {
                 let (left, right) = (left.into_pointer(), right.into_pointer());
+                if compares_with_possibly_stale_pointer(state, &left, &right, assumptions) {
+                    return vec![ExpressionPath {
+                        outcome: ExpressionOutcome::UndefinedBehavior(
+                            UndefinedBehavior::PossiblyStaleComparison,
+                        ),
+                        facts,
+                        obligations,
+                    }];
+                }
                 let mut facts = facts;
                 // The adjacency guard below does not examine a block that may
                 // be empty, so such a pair needs a byte at each pointer.
                 let may_be_empty = [&left, &right]
                     .iter()
                     .any(|pointer| pointer.base.is_possibly_empty_heap());
-                let distinct = live_objects_differ(state, &left, &right, may_be_empty, assumptions);
+                let distinct = live_objects_differ(state, &left, &right, may_be_empty, assumptions)
+                    || live_object_differs_from_null(state, &left, &right, assumptions)
+                        && assumptions
+                            .decide_boolean_operand(
+                                program_pointer_comparison_condition(left.clone(), right.clone())
+                                    .producer_view(),
+                            )
+                            .is_none();
                 if let Some((holders, separation)) =
                     compared_pointer_holders_composition(state, &left, &right, assumptions)
                 {
@@ -7456,6 +7619,280 @@ fn live_objects_differ(
         })
 }
 
+/// Whether one pointer is known null and the other addresses a byte of a live
+/// object, which no null pointer does. A pointer computed from an integer may
+/// lie outside the object it came from, so its object alone does not decide.
+fn live_object_differs_from_null(
+    state: &ExecutionState,
+    left: &Address,
+    right: &Address,
+    assumptions: &PureFactContext,
+) -> bool {
+    [(left, right), (right, left)]
+        .into_iter()
+        .any(|(null, live)| {
+            is_known_null(null, assumptions)
+                && object_is_live(state, live, assumptions)
+                && holds_byte_at(state, live, assumptions)
+        })
+}
+
+/// Whether `pointer` is known to be null or shown to be formed in a live
+/// object: a byte at it, or at the start it is formed from, is enough, so the
+/// end of a held array is shown too.
+pub(super) fn is_shown_live_or_null(
+    state: &ExecutionState,
+    pointer: &Address,
+    assumptions: &PureFactContext,
+) -> bool {
+    state.memory().is_unfreed_own_allocation(pointer)
+        || object_is_live(state, pointer, assumptions)
+        || object_is_live(state, &pointer.object_base(), assumptions)
+        || is_known_null(pointer, assumptions)
+        || is_shown_by_held_resource(state, pointer, assumptions)
+}
+
+/// The most folded resources of each kind asked whether they show a pointer live.
+const FOLDED_RESOURCES_ASKED: usize = 8;
+
+/// Whether the function holds the allocation that starts at `pointer`, or a
+/// folded resource held or viewed about `pointer` shows it live or null by its
+/// definition. One held zero times shows nothing. Asks a fixed number of the
+/// resources that name it.
+fn is_shown_by_held_resource(
+    state: &ExecutionState,
+    pointer: &Address,
+    assumptions: &PureFactContext,
+) -> bool {
+    let resources = state.resources();
+    state
+        .resource_definitions
+        .as_ref()
+        .is_some_and(|definitions| {
+            resources
+                .first_folded_with_pointer_argument(pointer, FOLDED_RESOURCES_ASKED)
+                .any(|fact| {
+                    (fact.is_view() || fact.has_proven_positive_quantity(assumptions))
+                        && fact
+                            .resource()
+                            .shows_pointer_live_or_null(pointer, definitions)
+                })
+        })
+        || resources
+            .owned_allocation_at(pointer, assumptions)
+            .is_some()
+}
+
+/// The most terms of an integer's value looked at for addresses in it.
+const INTEGER_TERMS_CHECKED: usize = 256;
+
+/// The most reads of an integer followed to the stores they may read.
+const INTEGER_READS_FOLLOWED: usize = 16;
+
+/// Adds the addresses an integer value is computed from, as far as the first
+/// [`INTEGER_TERMS_CHECKED`] terms of it show them. A 64-bit read that did not
+/// resolve to one store may give what any of the last ones left there.
+fn addresses_in(value: &ProgramValue, assumptions: &PureFactContext, into: &mut Vec<Address>) {
+    let term_of = |value: &ProgramValue| {
+        let value = value.numeric_value();
+        let width = scalar_width(value, value)?;
+        promote_program_path_root(value, width.format())
+    };
+    let mut pending: Vec<_> = term_of(value).into_iter().collect();
+    let mut reads = 0;
+    let mut steps = 0;
+    while let Some(term) = pending.pop() {
+        steps += 1;
+        crate::instrumentation::record_deterministic_work(1);
+        if steps > INTEGER_TERMS_CHECKED {
+            return;
+        }
+        let view = MachineOperandView::Shared(&term);
+        if let Some(address) = view.integer_address() {
+            if let Ok(address) = address.written() {
+                into.push(address.clone());
+            }
+            continue;
+        }
+        let Some(read) = term.owned_integer_read() else {
+            pending.extend(term.children().iter().cloned());
+            continue;
+        };
+        if matches!(
+            term.ty(),
+            KernelType::Program(ProgramType::Int64 | ProgramType::UInt64)
+        ) && reads < INTEGER_READS_FOLLOWED
+        {
+            reads += 1;
+            for stored in recent_values_possibly_read(read.address(), read.point(), assumptions) {
+                match stored {
+                    ProgramValue::Pointer(pointer) => into.push(pointer.address().clone()),
+                    stored => pending.extend(term_of(&stored)),
+                }
+            }
+        }
+    }
+}
+
+/// The addresses that integers the last writes may have left in the cell a
+/// pointer was read from were made from.
+fn integers_possibly_read_as(pointer: &Address, assumptions: &PureFactContext) -> Vec<Address> {
+    let mut found = Vec::new();
+    if let AddressBase::Load(load) = &pointer.base {
+        for stored in recent_values_possibly_read(load.cell(), load.point(), assumptions) {
+            if stored.pointer().is_none() {
+                addresses_in(&stored, assumptions, &mut found);
+            }
+        }
+    }
+    found
+}
+
+/// Whether an operation takes integers made from a new block's pointer and from
+/// one that may have been kept from the freed block it replaced. GCC takes the
+/// two to differ whatever the addresses are, in a comparison or in arithmetic,
+/// as in [`compares_with_possibly_stale_pointer`]. Facts only allow the
+/// operation; they do not choose its term.
+pub(in crate::kernel) fn combines_possibly_stale_integers(
+    state: &ExecutionState,
+    values: [&ProgramValue; 2],
+    assumptions: &PureFactContext,
+) -> bool {
+    if SpecificationAccessScope::is_active() || !state.heap_may_have_reused_a_block() {
+        return false;
+    }
+    let mut integer = false;
+    let [left, right] = values.map(|value| {
+        let mut addresses = Vec::new();
+        if let ProgramValue::Pointer(pointer) = value {
+            addresses.push(pointer.address().clone());
+        } else {
+            addresses_in(value, assumptions, &mut addresses);
+            integer |= !addresses.is_empty();
+        }
+        addresses
+    });
+    // The integer of a block this function made and freed again still tells its
+    // storage from the one a pointer was kept from.
+    let made_here_and_freed = |pointer: &Address| {
+        matches!(pointer.base, AddressBase::Heap(_))
+            && state.memory().is_formed_from_freed_block(pointer)
+    };
+    let unshown = |pointer: &Address| {
+        !made_here_and_freed(pointer) && !is_shown_live_or_null(state, pointer, assumptions)
+    };
+    // A pointer to a block known to have ended, or that a call returned here,
+    // can only have been converted while the block was live.
+    let converted_live = |pointer: &Address| {
+        state.memory().is_formed_from_freed_block(pointer)
+            || state.memory().is_new_heap_object(pointer)
+    };
+    let may_be_stale = |pointer: &Address| {
+        !converted_live(pointer) && !is_shown_live_or_null(state, pointer, assumptions)
+    };
+    integer
+        && left.iter().any(|left| {
+            right.iter().any(|right| {
+                (may_be_stale(left) || may_be_stale(right))
+                    && (compares_with_possibly_stale_pointer(state, left, right, assumptions)
+                        || (made_here_and_freed(left) && unshown(right)
+                            || made_here_and_freed(right) && unshown(left))
+                            && !answer_does_not_use_equality(left, right, assumptions))
+            })
+        })
+}
+
+fn is_known_null(pointer: &Address, assumptions: &PureFactContext) -> bool {
+    assumptions.decide_boolean_operand(
+        StoredConditionTerm::address_equal(pointer, &Address::null()).producer_view(),
+    ) == Some(true)
+}
+
+/// Whether a program compares a new allocation with a pointer nothing shows
+/// to be to a live object, and the facts do not decide the answer. If the two
+/// are equal, the pointer may have been kept from a block since freed. Its value
+/// is then indeterminate (C11 6.2.4p2), and GCC takes them to differ whatever
+/// the addresses are. The freed block may have ended in a caller or a callee, so
+/// this does not ask whether anything was freed here. Facts only allow the
+/// comparison; they do not choose its term.
+fn compares_with_possibly_stale_pointer(
+    state: &ExecutionState,
+    left: &Address,
+    right: &Address,
+    assumptions: &PureFactContext,
+) -> bool {
+    // A resource may own the block under another name than the compared value.
+    let as_new = |pointer: &Address| {
+        let is_new = |pointer: &Address| state.memory().is_new_heap_object(pointer);
+        if is_new(pointer)
+            || (state.memory().may_be_a_named_new_block(pointer)
+                || state.memory().may_be_an_unnamed_new_block(pointer)
+                    && !read_predates_unnamed_blocks(pointer, assumptions))
+                // Stated to be one pointer with one passed in, as by a loop's
+                // `invariant z == p`.
+                && assumptions
+                    .pointer_in_block(pointer, &AddressBase::ExternalArgument)
+                    .is_none()
+            || integers_possibly_read_as(pointer, assumptions)
+                .iter()
+                .any(is_new)
+        {
+            return Some(pointer.clone());
+        }
+        state
+            .resources()
+            .owned_spelling(pointer, assumptions)
+            .filter(is_new)
+    };
+    // A new block may itself have been given to a call that freed it, so being
+    // new does not show that a pointer is still good.
+    let is_shown = |pointer: &Address| {
+        state.memory().is_unfreed_own_allocation(pointer)
+            || object_is_live(state, pointer, assumptions)
+            || is_shown_by_held_resource(state, pointer, assumptions)
+    };
+    let may_be_stale = |new: Option<Address>, other: &Address| {
+        new.is_some_and(|new| {
+            !is_shown(other) && !(is_shown(&new) && is_in_block_of(other, &new, assumptions))
+        })
+    };
+    (may_be_stale(as_new(left), right) || may_be_stale(as_new(right), left))
+        && ![left, right]
+            .into_iter()
+            .any(|pointer| is_known_null(pointer, assumptions))
+        && !answer_does_not_use_equality(left, right, assumptions)
+}
+
+/// Whether a stated equality of pointers places `pointer` at a displacement
+/// from the new block `new`, such as the end a call returned. Pointers that
+/// callers passed in share one block, so a block tied to them shows nothing.
+fn is_in_block_of(pointer: &Address, new: &Address, assumptions: &PureFactContext) -> bool {
+    let start = Address::new(new.base.clone(), AddressOffset::constant(0));
+    assumptions
+        .pointer_in_block(&start, &AddressBase::ExternalArgument)
+        .is_none()
+        && assumptions.pointer_in_block(pointer, &new.base).is_some()
+}
+
+/// Whether the facts show that two compared pointers have different addresses,
+/// or that they are one pointer. Two that only have equal addresses may be to
+/// a new block and to the freed one it replaced, so that is not enough: a proof
+/// may assume it for one of its cases.
+fn answer_does_not_use_equality(
+    left: &Address,
+    right: &Address,
+    assumptions: &PureFactContext,
+) -> bool {
+    let decide = |condition: StoredConditionTerm| {
+        assumptions.decide_boolean_operand(condition.producer_view())
+    };
+    decide(program_pointer_comparison_condition(
+        left.clone(),
+        right.clone(),
+    )) == Some(false)
+        || decide(StoredConditionTerm::address_equal(left, right)) == Some(true)
+}
+
 /// Whether the live object of `pointer` has a byte there: a readable one, one
 /// its terms place inside a nonempty object, or the first byte of a block whose
 /// recorded size is shown positive.
@@ -7526,24 +7963,47 @@ fn subobject_bounds_guards(
             assumptions_with_path_context(assumptions, facts, obligations)
                 .exact_byte_offset_from_base(pointer, bounds.start())
         })?;
-    Some(vec![
-        PointerFormationGuard {
-            condition: crate::kernel::assumptions::index_comparison(
-                CompareRelation::LessEqual,
-                MachineOperandView::Shared(&int32_literal(0)),
-                offset.operand_view(),
-            ),
-            value: true,
-        },
-        PointerFormationGuard {
-            condition: crate::kernel::assumptions::index_comparison(
-                CompareRelation::LessEqual,
-                crate::kernel::assumptions::index_binary(
-                    MachineBinaryOp::Add,
+    let start = PointerFormationGuard {
+        condition: crate::kernel::assumptions::index_comparison(
+            CompareRelation::LessEqual,
+            MachineOperandView::Shared(&int32_literal(0)),
+            offset.operand_view(),
+        ),
+        value: true,
+    };
+    // Sizes are unsigned: a member may have up to 4 GiB. From 2 GiB on, the
+    // 32-bit sum and comparison below would read them as negative, so the
+    // greatest offset is computed exactly instead.
+    let width = MachineOperandView::Shared(bounds.width()).word32_constant();
+    if width.is_some_and(|width| i32::try_from(width).is_err()) || i32::try_from(bytes).is_err() {
+        let Some(last) = width?.checked_sub(bytes) else {
+            return Some(vec![never_formed()]);
+        };
+        let last = int32_literal(last.min(i32::MAX as u32));
+        return Some(vec![
+            start,
+            PointerFormationGuard {
+                condition: crate::kernel::assumptions::index_comparison(
+                    CompareRelation::LessEqual,
                     offset.operand_view(),
-                    MachineOperandView::Shared(&int32_literal(bytes)),
-                )
-                .operand_view(),
+                    MachineOperandView::Shared(&last),
+                ),
+                value: true,
+            },
+        ]);
+    }
+    let end = assumptions
+        .exact_int32_end(offset.operand_view(), bytes)
+        .or_else(|| {
+            assumptions_with_path_context(assumptions, facts, obligations)
+                .exact_int32_end(offset.operand_view(), bytes)
+        })?;
+    Some(vec![
+        start,
+        PointerFormationGuard {
+            condition: crate::kernel::assumptions::index_comparison(
+                CompareRelation::LessEqual,
+                end.operand_view(),
                 MachineOperandView::Shared(bounds.width()),
             ),
             value: true,
@@ -7731,6 +8191,17 @@ fn subobject_formation_guards(
     assumptions: &PureFactContext,
     resources: &ResourceContext,
 ) -> Result<Vec<PointerFormationGuard>, ()> {
+    if assumptions.claims_member_coverage() {
+        // A definedness claim states the position, whether or not this state
+        // decides it. One it cannot state is refused by the root that forms
+        // it, `pointer_position_claims` or `subobject_paths`.
+        return Ok(match assumptions.pointer_domain(value) {
+            crate::kernel::assumptions::PointerDomain::Selected(bounds) => {
+                subobject_position_guards(result, 0, &bounds).unwrap_or_default()
+            }
+            _ => Vec::new(),
+        });
+    }
     let domain = assumptions.pointer_domain(value);
     let path_context = (domain == crate::kernel::assumptions::PointerDomain::Unknown)
         .then(|| assumptions_with_path_context(assumptions, facts, obligations));
@@ -7776,10 +8247,164 @@ fn subobject_formation_guards(
     }
 }
 
+/// The conditions that hold exactly when the `bytes` bytes at `pointer` lie in
+/// `bounds`; no bytes may lie one past their end. An address is an exact integer sum, so the bounds'
+/// start cancels summand by summand, and one remaining index `x` of stride
+/// `k` is bounded itself: `0 <= k * x + c <= width` for constants is a range
+/// of `x`. No fact is read and no 32-bit byte distance is formed, so the
+/// conditions are neither stronger nor weaker than the position they state.
+/// `None` when a summand has no integer value to compare.
+fn subobject_position_guards(
+    pointer: &Address,
+    bytes: u32,
+    bounds: &SubobjectBounds,
+) -> Option<Vec<PointerFormationGuard>> {
+    use crate::kernel::reasoning::offset_atoms_and_constant;
+    if pointer.base != bounds.start().base {
+        return None;
+    }
+    let (mut atoms, shift) = offset_atoms_and_constant(&pointer.offset);
+    let (start_atoms, start_shift) = offset_atoms_and_constant(&bounds.start().offset);
+    for start in &start_atoms {
+        atoms.remove(atoms.binary_search(start).ok()?);
+    }
+    let shift = shift.checked_sub(start_shift)?;
+    let width = MachineOperandView::Shared(bounds.width());
+    if let Some(width) = width.word32_constant() {
+        // A width is unsigned: a member may have up to 4 GiB.
+        let width = i64::from(width) - i64::from(bytes);
+        match atoms.as_slice() {
+            [] => {
+                return Some(if (0..=width).contains(&shift) {
+                    Vec::new()
+                } else {
+                    vec![never_formed()]
+                });
+            }
+            [atom] => {
+                if let Some(guards) = scaled_index_position_guards(atom, shift, width) {
+                    return Some(guards);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut guards = Vec::new();
+    let mut end = |shift: i64| {
+        let offset = atoms
+            .iter()
+            .cloned()
+            .fold(AddressOffset::constant(shift), AddressOffset::raw_add);
+        exact_pointer_offset_i64_with_guards(&offset, &mut guards)
+    };
+    let first = end(shift)?;
+    let last = end(shift.checked_add(i64::from(bytes))?)?;
+    let width = width
+        .retain(MachineIntegerType::UInt32)
+        .checking_cast_operand(MachineIntegerType::Int64);
+    let zero = int64_literal(0);
+    guards.extend(
+        [
+            (
+                CompareRelation::GreaterEqual,
+                &first,
+                MachineOperandView::Shared(&zero),
+            ),
+            (CompareRelation::LessEqual, &last, width.operand_view()),
+        ]
+        .map(|(relation, end, bound)| PointerFormationGuard {
+            condition: formation_comparison(
+                MachineIntegerType::Int64,
+                relation,
+                end.operand_view(),
+                bound,
+            ),
+            value: true,
+        }),
+    );
+    Some(guards)
+}
+
+/// A position no value reaches.
+fn never_formed() -> PointerFormationGuard {
+    PointerFormationGuard {
+        condition: StoredConditionTerm::constant(false),
+        value: true,
+    }
+}
+
+/// `0 <= atom + shift <= width` for a scaled index `atom`, as the range of
+/// the index in its own type.
+fn scaled_index_position_guards(
+    atom: &AddressOffset,
+    shift: i64,
+    width: i64,
+) -> Option<Vec<PointerFormationGuard>> {
+    let (index, format, stride) = match atom.view() {
+        OffsetView::Int32Scaled { index, byte_width } => {
+            (index, MachineIntegerType::Int32, byte_width)
+        }
+        OffsetView::Int64Scaled {
+            index,
+            byte_width,
+            unsigned,
+        } => (
+            index,
+            if unsigned {
+                MachineIntegerType::UInt64
+            } else {
+                MachineIntegerType::Int64
+            },
+            byte_width,
+        ),
+        _ => return None,
+    };
+    let (least, greatest) = match format {
+        MachineIntegerType::Int32 => (i128::from(i32::MIN), i128::from(i32::MAX)),
+        MachineIntegerType::Int64 => (i128::from(i64::MIN), i128::from(i64::MAX)),
+        _ => (0, i128::from(u64::MAX)),
+    };
+    let [stride, shift, width] = [stride, shift, width].map(i128::from);
+    let floor = |value: i128| value.div_euclid(stride.abs());
+    let ceiling = |value: i128| -(-value).div_euclid(stride.abs());
+    let (lower, upper) = match stride.signum() {
+        0 => return None,
+        1 => (ceiling(-shift), floor(width - shift)),
+        _ => (ceiling(shift - width), floor(shift)),
+    };
+    if lower > upper || lower > greatest || upper < least {
+        return Some(vec![never_formed()]);
+    }
+    let bound = |relation, value: i128| {
+        // The value fits the index's type, so its word is that value.
+        let bits = match format {
+            MachineIntegerType::Int32 => u128::from(value as i32 as u32),
+            _ => u128::from(value as u64),
+        };
+        PointerFormationGuard {
+            condition: formation_comparison(
+                format,
+                relation,
+                index.operand_view(),
+                MachineOperandView::Shared(&KernelTerm::machine_word(format, bits)),
+            ),
+            value: true,
+        }
+    };
+    Some(
+        (lower > least)
+            .then(|| bound(CompareRelation::GreaterEqual, lower))
+            .into_iter()
+            .chain((upper < greatest).then(|| bound(CompareRelation::LessEqual, upper)))
+            .collect(),
+    )
+}
+
 /// What `defined(p + i)` claims of the sum's position: it lies in `p`'s own
 /// object, one past its end included. Known bounds state it as conditions,
 /// opaque bounds as the claim every state owes in the same words. `None` for
-/// a position known bounds cannot be related to.
+/// a position known bounds cannot state, which the caller must refuse: read
+/// as false, entry would assume a contradiction.
 pub(in crate::kernel) fn pointer_position_claims(
     state: &ExecutionState,
     pointer: &Pointer,
@@ -7796,7 +8421,10 @@ pub(in crate::kernel) fn pointer_position_claims(
             return Some(pointer.opaque_position_fact(result).into_iter().collect());
         }
         PointerDomain::Selected(bounds) => {
-            subobject_bounds_guards(result, &bounds, 0, &ExecutionFacts::new(), &[], assumptions)?
+            // A block may end inside a member the C program selected from it.
+            let mut guards = subobject_position_guards(result, 0, &bounds)?;
+            guards.extend(address_base_bounds(state, result, byte_width, assumptions)?);
+            guards
         }
         PointerDomain::Root => address_base_bounds(state, result, byte_width, assumptions)?,
     };
@@ -7827,7 +8455,7 @@ pub(in crate::kernel) fn subobject_paths(
     mut facts: ExecutionFacts,
     mut obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
-    resources: &ResourceContext,
+    state: &ExecutionState,
 ) -> Vec<ExpressionPath> {
     if pointer.is_wide() {
         return vec![thin_pointer_required_path(
@@ -7874,7 +8502,7 @@ pub(in crate::kernel) fn subobject_paths(
             // pointer.
             if !context.opaque_pointer_covers(&pointer, pointer.address(), width)
                 && (assumptions.owes_clause_places()
-                    || !resources.permits_designated_storage_read(
+                    || !state.resources().permits_designated_storage_read(
                         pointer.address(),
                         Some(pointer.access_provenance()),
                         width,
@@ -7896,7 +8524,31 @@ pub(in crate::kernel) fn subobject_paths(
             }
         }
     }
-    if let Some(refusal) = subobject_access_refusal(
+    if assumptions.claims_member_coverage()
+        && let crate::kernel::assumptions::PointerDomain::Selected(bounds) =
+            context.pointer_domain(&pointer)
+    {
+        // Known bounds are claimed as opaque ones are: stated, not decided.
+        if !symbolic_field_within_bounds(
+            pointer.address(),
+            bounds.start(),
+            bounds.width_operand(),
+            width.into(),
+        ) {
+            let Some(guards) = subobject_position_guards(pointer.address(), width, &bounds) else {
+                return vec![ExpressionPath {
+                    outcome: ExpressionOutcome::RuntimeError(
+                        RuntimeError::ElementAddressDefinedness,
+                    ),
+                    facts,
+                    obligations,
+                }];
+            };
+            obligations.extend(guards.into_iter().map(|guard| {
+                ProofObligation::new(Proposition::condition_is(guard.condition, guard.value))
+            }));
+        }
+    } else if let Some(refusal) = subobject_access_refusal(
         pointer.address(),
         &pointer,
         width,
@@ -7910,13 +8562,58 @@ pub(in crate::kernel) fn subobject_paths(
             obligations,
         }];
     }
+    // Whoever learns the claim, or the place of a clause, may reach all of the
+    // member, so the block has to hold it too. The C program itself may select
+    // a member its block cuts short: its own sums stay checked against both.
+    let mut guards = Vec::new();
+    let claims = assumptions.claims_member_coverage();
+    if (claims || assumptions.owes_clause_places() && !assumptions.assumes_clause_places())
+        && context.pointer_domain(&pointer) != crate::kernel::assumptions::PointerDomain::Unknown
+    {
+        let Some(bounds) = block_member_guards(state, pointer.address(), width, context) else {
+            return vec![ExpressionPath {
+                outcome: ExpressionOutcome::RuntimeError(RuntimeError::ElementAddressDefinedness),
+                facts,
+                obligations,
+            }];
+        };
+        guards = bounds;
+    }
+    if claims {
+        obligations.extend(guards.drain(..).map(|guard| {
+            ProofObligation::new(Proposition::condition_is(guard.condition, guard.value))
+        }));
+    }
     let start = pointer.address().clone();
     let narrowed = pointer.with_bounds(Some(SubobjectBounds::constant(start, width)));
-    vec![ExpressionPath {
-        outcome: ExpressionOutcome::Value(ProgramValue::Pointer(narrowed)),
-        facts,
-        obligations,
-    }]
+    if guards.is_empty() {
+        return vec![ExpressionPath {
+            outcome: ExpressionOutcome::Value(ProgramValue::Pointer(narrowed)),
+            facts,
+            obligations,
+        }];
+    }
+    apply_pointer_formation_guards(narrowed, guards, facts, obligations, assumptions)
+}
+
+/// The conditions that the `width` bytes at `pointer` end inside its block,
+/// where the state knows the block's size.
+fn block_member_guards(
+    state: &ExecutionState,
+    pointer: &Address,
+    width: u32,
+    assumptions: &PureFactContext,
+) -> Option<Vec<PointerFormationGuard>> {
+    let block = Address::new(pointer.base.clone(), AddressOffset::constant(0));
+    let size = state.memory().block_allocation_size(&pointer.base);
+    if width == 0
+        || size.is_some_and(|size| {
+            symbolic_field_within_bounds(pointer, &block, size.byte_operand(), width.into())
+        })
+    {
+        return Some(Vec::new());
+    }
+    address_base_bounds(state, &pointer.offset_by_bytes(width), 1, assumptions)
 }
 
 #[cfg(test)]

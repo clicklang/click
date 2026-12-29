@@ -131,8 +131,357 @@ return q == p;
 A pointer counts as freed when its own block holds an allocation base the
 path has deallocated by the current point: the exact base, or an offset into it.
 Copies count too, so a pointer restored through a byte-representation copy
-is refused in the same way. A symbolic pointer the verifier cannot tie to a
-freed block keeps its ordinary meaning.
+is refused in the same way.
+
+A call that takes a resource and does not return its block frees the block,
+whether the resource owns it directly, beside a `field`
+(`mdtests/a_block_owned_through_a_field_is_not_usable_after_a_call_frees_it.md`),
+or through a named child
+(`mdtests/a_block_owned_through_a_named_child_is_not_usable_after_a_call_frees_it.md`).
+
+A block may also be named from a pointer that lies in it. After
+`consumes allocation(x - 1, 8)`, `x` counts as freed
+(`mdtests/a_pointer_into_the_middle_of_a_freed_block_is_unusable.md`), and so
+it does for `x - n` when the constant bounds known for `n` put `x` inside the
+block
+(`mdtests/a_pointer_a_bounded_distance_into_a_freed_block_is_unusable.md`).
+Bounds that do not decide it leave `x` usable. After
+`consumes allocation(x - 2, 8)`, `x` is the end of the block, and counts as
+freed unless it is known to be in a live object
+(`mdtests/a_pointer_at_the_end_of_a_freed_block_named_from_it_is_unusable.md`).
+
+A known equality ties a pointer to the freed block as well: the result of a
+call whose contract ensures `result == x`, a parameter with `requires r == p`,
+a pointer that the path found `== p` in a condition
+(`mdtests/a_pointer_a_comparison_found_equal_to_a_freed_one_is_not_usable.md`),
+or a pointer equal to a place inside the block. The equality can be learned
+before or after the free
+(`mdtests/a_freed_pointer_returned_by_a_call_is_refused.md`). The block's end
+is a place in it
+(`mdtests/a_pointer_to_the_end_of_a_freed_block_is_not_usable.md`). When the
+verifier cannot tell whether the place is inside, it refuses the use.
+
+A pointer known to be in a live object, or at its end, stays usable, since a
+live object can start where the freed one ended: static storage, or an object
+the function owns or views part of
+(`mdtests/a_live_object_at_the_end_of_a_freed_block_stays_usable.md`). Pointer
+equality must say which object that is; two addresses a comparison found equal
+do not. If the function holds only a part after the pointer, the pointer must
+be the freed block's exact end; if only a part before it, the block's exact
+start, with a constant end of the part. At any other place in the block the use
+is refused
+(`mdtests/a_pointer_inside_a_freed_block_with_held_neighbours_is_not_usable.md`,
+`mdtests/a_pointer_between_a_freed_block_and_held_cells_stays_usable.md`).
+
+A place at a variable index, `r == p + n`, is outside when a constant or a
+constant bound is known for `n`: `n == 4`, `n > 3` or `n < 0` for a block of
+three elements. At `n >= 3` it may be the end, and stays usable only if it is
+in a live object
+(`mdtests/a_pointer_at_an_index_bounded_outside_a_freed_block_is_compared.md`).
+A lower bound on an unsigned 64-bit `n` is not used yet; state its exact value.
+
+Up to three displacements are followed between a pointer and the block, with any
+equalities between them, such as `u == r` and `r == p + 1`
+(`mdtests/a_freed_pointer_reached_through_a_call_and_an_offset_is_refused.md`).
+Each equality must give the pointer that is used, or the next one on the way to
+the block, alone on one side; which side does not matter
+(`mdtests/a_freed_pointer_is_followed_whichever_way_its_equality_is_written.md`).
+An equality that gives the block's own start from the pointer, such as
+`p == r - 1`, is followed too
+(`mdtests/a_pointer_known_to_lie_in_a_freed_block_is_unusable.md`), and so are
+equalities to several freed blocks, in any order
+(`mdtests/a_pointer_displaced_from_two_freed_blocks_is_checked_against_both.md`).
+Any chain of equalities at constant distances is followed exactly, however many
+others there are
+(`mdtests/a_freed_block_is_found_past_any_number_of_unrelated_equalities.md`).
+At distances that are not constant, such as `r == p + n`, one step is followed,
+from the pointer that is used itself. At most four such equalities are kept for
+a pointer. With more, every use of it after a `free` is refused unless it is
+known to be live. Two such steps, or one after a constant step, are not
+followed. Comparisons in the program at constant distances, such as
+`if (r == q + 1)`, are followed like the equalities
+(`mdtests/a_pointer_a_comparison_displaced_from_a_freed_one_is_not_usable.md`),
+also through several pointers
+(`mdtests/pointers_compared_equal_share_their_place_in_a_freed_block.md`). A
+comparison at another distance, such as `if (r == p + n)`, is not.
+
+An object is known to be live when a held resource covers its first byte or
+holds its allocation, under any pointer known to be equal
+(`mdtests/a_live_object_past_a_freed_block_is_usable_under_another_name.md`).
+
+A symbolic pointer the verifier cannot tie to a freed block keeps its ordinary
+meaning, with one exception below. That includes a pointer returned by a call
+whose contract does not say which block it points into.
+
+When a call takes the allocation at `x` and returns one, `ensures result != x`
+says that the block at `x` did not come back, so it counts as freed
+(`mdtests/a_pointer_is_not_usable_after_a_call_returns_another_block.md`,
+`mdtests/a_pointer_stays_usable_beside_a_call_that_returns_another_block.md`),
+unless the call also gives back a resource that names `x` and may hold the block
+(`mdtests/a_pointer_stays_usable_while_a_named_resource_may_keep_its_block.md`).
+A call that takes the blocks at `x` and `y` and says that the one it gives back
+is `y` has not given back the one at `x`
+(`mdtests/a_block_is_not_usable_after_a_call_stores_the_other_one_it_took.md`,
+`mdtests/a_block_stays_usable_while_a_call_may_have_stored_it.md`).
+A block that a returned list or other resource defined by a `match` or an `if`
+could own at its own parameter is not counted as freed, as when a push says
+`ensures result == n` and gives back `list_at(result)`
+(`mdtests/a_node_stays_usable_while_a_returned_list_may_hold_it.md`,
+`mdtests/a_node_is_not_usable_after_a_call_returns_a_list_that_owns_no_block.md`).
+If the contract does not say whether `result` is `x`, pointers into the block at
+`x` are not refused, which is a known unsound gap. Write `ensures result == x`
+or `ensures result != x` where one of them holds.
+
+A cell the function owns or views across a free keeps its value, so a pointer
+read from it afterwards is tied to the block as it was before: under
+`requires b->p == p`, `b->p` is refused after `free(p)`
+(`mdtests/a_freed_pointer_read_from_a_viewed_cell_is_refused.md`), also after
+later writes to other storage, loops and calls
+(`mdtests/a_freed_pointer_read_from_a_viewed_cell_after_a_loop_is_refused.md`).
+
+The same holds for a cell at a symbolic index, `a[i]`, and for a global, whether
+this function or one it calls frees the block
+(`mdtests/a_freed_pointer_read_at_a_symbolic_index_is_refused.md`,
+`mdtests/a_freed_pointer_read_from_a_global_after_a_call_is_refused.md`). Up to
+four frees, calls and stores that may have changed the cell are followed between
+the read and the block. A store counts as leaving the cell alone when the function
+holds the cell apart from the bytes written
+(`mdtests/a_freed_pointer_in_a_viewed_field_is_refused_after_a_store.md`).
+
+A list or other resource defined by a `match` or an `if` has no definite block,
+since it may be empty. When a call takes one, or a loop that frees
+something declares one, the block it could own at the resource's own parameter
+counts as freed afterwards, unless something the call or loop gives back could
+own it
+(`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_frees_it.md`,
+`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_returns_an_empty_list.md`,
+`mdtests/a_pointer_to_a_list_is_not_usable_after_a_loop_frees_it.md`,
+`mdtests/a_pointer_to_a_list_stays_usable_while_a_call_may_return_it.md`,
+`mdtests/a_pointer_to_a_list_stays_usable_while_a_list_may_hold_it.md`). An
+allocation the caller held beside the resource cannot own it
+(`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_returns_only_its_header.md`).
+Neither can an allocation that the contract says is another one, by
+`ensures result != p` or by naming a block the call took beside the resource,
+whether it is given back on its own or in a resource that has one case and holds
+no other resource
+(`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_returns_another_block.md`,
+`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_returns_the_node_it_took.md`,
+`mdtests/a_pointer_to_a_list_stays_usable_while_a_returned_node_may_be_its_first.md`).
+A resource handed over with `moves_in` is not freed
+(`mdtests/a_pointer_to_a_list_stays_usable_after_it_is_moved_into_an_abstract_owner.md`).
+Any other list given back could, and the block is not looked at again if that
+list is freed later. Later nodes, and blocks the resource reaches through
+memory, such as `h->first` in a box at `h`, are not covered. Neither is a use
+inside the loop, where the list still held could own the first node. After a
+loop with several ways out, a block that any of them may have freed counts as
+freed
+(`mdtests/a_pointer_to_a_list_is_not_usable_after_a_loop_with_two_ways_out_frees_it.md`,
+`mdtests/a_loop_that_frees_a_list_may_have_two_ways_out.md`).
+
+A list given back need not hold the first node, so this accepts wrong programs,
+a known unsound gap. After `r = keep(p)`, where `keep` takes one list and gives
+back another, or after a loop that frees some nodes and links the others into
+`r`, a use of `p` is accepted although the first node may have been freed.
+
+This does not yet cover:
+
+- a cell read after a store into the same array, such as `a[i]` after `a[0] = r`;
+- an owned cell read after a loop that neither declares its resources nor states
+  the cell's value. `invariant b->p == p` keeps the value, and the use is refused;
+- a cell whose value only a folded resource's own `fact` states, such as
+  `fact q->next == t` when `t` is freed. Unfold the resource, and any resource
+  inside it that owns the cell, after the last call before the block is freed, and
+  the use is refused. Unfolding only for an earlier read, or stating `q->next` in
+  the contract, is not always enough;
+- a cell a call may write, when its contract does not state the cell's new
+  value, such as `b->p` after a call that takes `*(b->p)`, its allocation and
+  `owns b->p`. With `views b->p`, or `ensures b->p == old(b->p)`, the use is
+  refused;
+- a pointer that `memcpy` copied into or out of memory the function was given,
+  such as `s[0]` after `memcpy(&s[0], &p, sizeof(p))`. After `s[0] = p`, or a
+  copy between the function's own locals, the use is refused;
+- a pointer whose block a call may have freed through an abstract resource, such
+  as `p` after `fin(p)` under `consumes own(p)`, where `own` is abstract. Click
+  cannot see that `own` holds the block. If the contract also takes
+  `allocation(p, n)`, or `own` is defined with the allocation in its body, the
+  use is refused.
+
+Such a use is not refused, which is a known unsound gap. A cell read there is a
+new value that nothing ties to the freed block.
+
+The exception is `==` or `!=` with an allocation the function made or a call
+returned to it. An older pointer that equals it may have been kept from a freed
+block, perhaps by a caller, and a compiler may assume the two differ. The
+comparison is refused with `comparison of a new allocation with a pointer that
+is not shown to point to a live object`, whether or not the function frees
+anything
+(`mdtests/a_new_block_is_not_compared_with_a_pointer_kept_from_a_free.md`,
+`mdtests/a_new_block_is_not_compared_with_a_field_that_may_be_stale.md`). It is
+allowed when the facts show that the addresses differ or that the two are one
+pointer, and when the older pointer is:
+
+- at a stated displacement in the same live block, such as the end of a buffer
+  under `ensures result == a + n`
+  (`mdtests/a_new_block_is_compared_with_an_end_a_contract_states.md`). If the
+  contract only says `exists (k: int32) { ... and result == a + k }`, name the
+  place with `let k = obtain(...)` before the comparison
+  (`mdtests/a_new_block_is_compared_with_a_place_a_contract_does_not_name.md`);
+- to an object the function owns or views
+  (`mdtests/a_new_block_is_compared_with_a_viewed_pointer.md`);
+- known to be null
+  (`mdtests/a_new_block_is_compared_with_a_known_null_pointer.md`);
+- null or held, after a split on the two and an `unfold`
+  (`mdtests/a_new_node_is_compared_with_an_unfolded_list_head.md`).
+
+Otherwise compare before the free
+(`mdtests/a_pointer_compared_before_the_free_keeps_the_answer.md`).
+
+A new block may have no name yet: a call returned it inside a folded or
+abstract resource, or a loop whose body calls or allocates replaced one. After
+either, a pointer that a call returned or that is read from memory counts as
+possibly new, whether or not the resource is unfolded
+(`mdtests/a_block_still_folded_is_not_compared_with_a_stale_pointer.md`,
+`mdtests/a_pointer_a_call_reads_from_a_folded_resource_may_be_new.md`,
+`mdtests/a_block_in_an_abstract_owner_is_not_compared_with_a_stale_pointer.md`,
+`mdtests/a_block_a_loop_renewed_is_not_compared_with_a_stale_pointer.md`).
+Lending such a resource to a call has the same effect, since the call may
+replace a block in it: after lending a list, `h->next == q` needs `q` to be
+owned or viewed at its first byte, as by `views q->next`. Memory unchanged
+since entry, or that the function kept across the call, still holds older
+pointers (`mdtests/an_element_kept_across_a_call_is_not_its_new_block.md`).
+So does a cell of a resource kept folded across the call, when a clause of the
+body names the cell by the resource's arguments, as `owns b->p` does
+(`mdtests/a_box_kept_folded_across_calls_still_holds_older_pointers.md`). After
+an `if`, every arm must have kept it
+(`mdtests/a_box_both_arms_leave_folded_still_holds_older_pointers.md`). After a
+loop, the loop must not have listed the resource
+(`mdtests/a_box_a_loop_does_not_list_still_holds_older_pointers.md`). Click looks
+back over at most 16 calls, joins and loops; past that, the comparison is refused
+as for a new block. Leaving the resource unfolded across the calls keeps the cell's
+value, so nothing is looked back for. A loop counts as making a block when it
+allocates, or calls a function that returns an allocation or a resource that may
+hold one, such as an abstract one
+(`mdtests/a_loop_whose_calls_return_no_block_hides_none.md`).
+Storing a new block's pointer has the same effect on reads that may be of that
+cell, such as `a[k]` after `a[0] = n`
+(`mdtests/a_stored_new_block_read_at_an_unknown_index_is_not_compared_with_a_stale_pointer.md`).
+Facts such as `0 < k` that place the read elsewhere allow the comparison, as
+does overwriting the cell first. Click looks back through at most 16 memory
+steps for this, those in the arms of an `if` included, and not past a call
+(`mdtests/an_element_apart_from_a_stored_new_block_is_compared_with_any_pointer.md`).
+It looks past a loop only if no loop so far may have stored any pointer but null,
+whole or by bytes, or called a function
+(`mdtests/a_field_is_compared_after_a_loop_that_clears_another.md`,
+`mdtests/a_new_block_a_loop_copied_by_bytes_is_not_compared_with_a_stale_pointer.md`).
+Past a loop or an `if`, a pointer stored in the cell has to be null, passed in, or
+read as it was at entry
+(`mdtests/a_pointer_an_if_may_have_made_new_is_not_compared_after_a_loop.md`).
+A loop may move a new block's pointer when a statement of its body reads one from
+where it was at entry, or may: it names a local that holds one, reads memory that
+may hide one, copies an object, casts an integer to a pointer, or calls a function
+that is given one or could find one in memory. Such a loop counts as storing it if
+it stores any pointer but null or calls a function. So does a call given one
+(`mdtests/a_new_block_a_loop_stored_is_not_compared_with_a_stale_pointer.md`,
+`mdtests/a_new_block_a_loop_put_in_a_global_is_not_compared_with_a_stale_pointer.md`,
+`mdtests/a_new_block_a_call_stored_is_not_compared_with_a_stale_pointer.md`).
+A pointer returned by a call that was given a new block may be to that block, and
+so may one in a record it returns, unless the contract says which older pointer it
+is, as `ensures result == q` does
+(`mdtests/a_new_block_a_call_may_return_is_not_compared_with_a_stale_pointer.md`,
+`mdtests/a_new_block_returned_in_a_record_is_not_compared_with_a_stale_pointer.md`,
+`mdtests/a_new_block_stored_as_a_calls_result_is_not_compared_with_a_stale_pointer.md`,
+`mdtests/a_pointer_a_call_returns_in_place_of_a_new_block_is_compared.md`).
+Every pointer local such a loop assigns may be to a new block after it, so state
+which older pointer it is, as `invariant z == q` does.
+One that held a new block before the loop may still hold it, whatever the body does
+(`mdtests/a_new_block_a_loop_may_have_left_in_place_is_not_compared_with_a_stale_pointer.md`,
+`mdtests/a_new_block_a_loop_left_in_a_local_is_not_compared_with_a_stale_pointer.md`,
+`mdtests/a_new_block_a_loop_passed_on_as_an_expression_is_not_compared_with_a_stale_pointer.md`,
+`mdtests/a_new_block_a_loop_passed_on_as_an_integer_is_not_compared_with_a_stale_pointer.md`,
+`mdtests/a_pointer_a_loop_took_from_elsewhere_is_compared_after_it.md`).
+A local that branches join with different values may be to a new block when an arm
+holds one in it, and so may one that the ways out of a loop do
+(`mdtests/a_new_block_an_arm_left_in_a_local_is_not_compared_with_a_stale_pointer.md`,
+`mdtests/a_new_block_a_break_left_in_a_local_is_not_compared_with_a_stale_pointer.md`,
+`mdtests/a_pointer_no_arm_took_from_a_new_block_is_compared_after_the_join.md`).
+After a loop, an invariant that a local equals a pointer passed in, `z == p`,
+says the same
+(`mdtests/an_invariant_says_a_pointer_is_not_a_loops_new_block.md`).
+
+This also refuses some correct code: a new node compared with a pointer the
+function does not own, although nothing was freed. So is a block a pool hands
+out, compared with a pointer given to it before, unless the contracts say the
+two are one pointer (`mdtests/a_pool_may_return_the_block_it_was_given.md`),
+because the pool may have freed it
+(`mdtests/two_returned_blocks_are_not_compared_after_one_is_given_away.md`). A
+`viewable` pointer, or one only known not to be null, is not shown to point to
+a live object. The addresses differ when `(q as uint64) != (n as uint64)` is
+known; `q != n` does not say that. Knowing that the two addresses are equal
+does not allow the comparison either
+(`mdtests/a_proof_case_does_not_allow_a_comparison_with_a_stale_pointer.md`).
+
+Integers made from two such pointers are checked where they are used together:
+`(uintptr_t)q == (uintptr_t)n`, `(uintptr_t)n - (uintptr_t)q`, and a call given
+both are refused with `use together of integers made from a new allocation and
+from a pointer that is not shown to point to a live object`
+(`mdtests/integers_of_a_new_block_and_a_stale_pointer_are_not_compared.md`,
+`mdtests/integers_of_a_new_block_and_a_stale_pointer_are_not_subtracted.md`,
+`mdtests/integers_of_a_new_block_and_a_stale_pointer_are_not_passed_together.md`).
+A 64-bit integer read from memory counts as made from every pointer whose integer
+the last 16 memory steps may have stored there, as `u[k]` does after
+`u[0] = (uintptr_t)n`. Facts that place the read elsewhere, or overwriting the cell
+first, exclude that store
+(`mdtests/an_integer_of_a_new_block_read_at_an_unknown_index_is_not_compared_with_a_stale_pointers.md`,
+`mdtests/integers_apart_from_a_stored_one_of_a_new_block_are_compared.md`).
+Converting a pointer to a block a call returned, when nothing shows the block
+still live, is refused by itself
+(`mdtests/a_block_given_away_is_not_converted_to_an_integer.md`).
+
+For these integers and for the pointers, a folded resource held or viewed shows its
+argument live when its body owns some byte of the object it points to or its
+allocation, always or unless the pointer is null, or passes it to a resource that
+does. Every arm of a `match` must do so or state that it is null. A resource held
+`k` times shows it only when `k` is known to be positive
+(`mdtests/a_resource_held_zero_times_does_not_show_its_pointer_live.md`). Owning
+`allocation(q, size)` shows `q` live too. Click asks the first 8 owned resources
+that name the pointer, the first 8 owned under a name such as `owns b: box(q)`, and
+the first 8 viewed
+(`mdtests/integers_of_a_new_block_and_a_live_or_null_pointer_are_compared.md`,
+`mdtests/a_new_block_is_compared_with_a_pointer_any_held_resource_shows_live.md`,
+`mdtests/a_folded_resource_shows_a_pointer_every_arm_owns_or_makes_null_live.md`,
+`mdtests/a_folded_resource_that_may_be_empty_does_not_show_its_pointer_live.md`).
+
+Known unsound gaps remain, where the verifier does not see that one side is a
+new allocation or does not check the comparison:
+
+- in a function given both pointers, or that reads them from memory;
+- with a pointer known to have only the same address as the new one, by
+  `(uintptr_t)k == (uintptr_t)n`;
+- of integers made from the two, when the verifier no longer sees which pointer
+  an integer came from: it was converted in a called function or returned by
+  one, converted in a loop or in an arm of an `if` and used after it, kept in
+  memory across a call, a loop or a join of branches, or stored in memory in
+  fewer than 64 bits, or the
+  pointer is past the first 256 terms of the integer's value;
+- of a pointer converted back from such an integer, as in
+  `(int *)u[k] == q` after `u[0] = (uintptr_t)n`, or by a called function that
+  was given the integer and returns the pointer;
+- of a pointer read after a loop, a call or a join of branches from a cell that
+  such an integer was written to, as through a union with a pointer and an
+  integer member, or was copied to in an arm of an `if`;
+- of integers whose bytes were copied from the pointers one part at a time by
+  the program, or by a called function, unless its contract states the copy as
+  `memcpy`'s does: with `owns uninitialized(d[0..n])` and
+  `ensures representation(d[0..n]) == old(representation(s[0..n]))`. Copies by
+  `memcpy` and `memmove` are checked, back through the last 16 writes;
+- of the two integers after each is converted to floating point, as in
+  `(double)(uintptr_t)q == (double)(uintptr_t)n`;
+- of each integer with a third one, as in
+  `x == (uintptr_t)q && x == (uintptr_t)n`;
+- of a new local's address with a pointer to a local that has ended.
+
+After branches that join under one interface, a block freed in either branch
+counts as freed.
 
 The same operations are refused on a pointer to a local whose lifetime has
 ended, by the end of its block or the return of its function
@@ -182,6 +531,49 @@ if (p != 0) {
 Compare pointers before the free, as
 `mdtests/byte_representation_compare_before_free.md` does, when a program needs
 the answer.
+
+## A `_Bool` read owes a byte of 0 or 1
+
+A write through `unsigned char *`, `memcpy` or `memset` can leave any byte in
+a `_Bool`, and a byte other than 0 or 1 is no value of the type (C23
+6.2.6.1p5). A read therefore owes that the byte is 0 or 1, unless a `_Bool`
+store of the same function wrote it. A `_Bool` local or parameter whose address
+is never taken has no other writes, so reading it owes nothing. Where branches
+join, every arm must have stored it; a loop keeps the byte of a local its body
+only assigns, and a pass that writes it another way is refused. A memory clause
+for a whole struct object, a `_Bool` field or a `_Bool` global states this of
+each `_Bool` it names: a caller proves it, and an `owns` clause returns it. In a
+`loop` block, `owns *p;` keeps it as an invariant, and `owns p->n;` leaves the other
+members and their facts alone. Copying a struct owes nothing; reading the
+copied member does.
+
+A function that copies arbitrary bytes over a whole struct cannot return it
+under `owns *p;`. Write `owns uninitialized(*p);` when it may leave any byte
+there, or require the source's flag byte to be 0 or 1. The proof then carries
+the byte across the copy with one `instantiate`. The callee must promise
+`bytes::equal`: `representation` equality alone does not give a byte's number.
+
+Write the fact yourself for an array element, a named resource's body, or a
+loop that writes the object without declaring it:
+
+- `requires (r as (uint8*))[i] <= 1u8;` for element `i` of an array at the
+  start of `*r`;
+- `fact ((&p->on) as (uint8*))[0] <= 1u8;` in a resource body;
+- `invariant ((&p->on) as (uint8*))[0] <= 1u8` in the loop, or
+  `invariant (&o as (uint8*))[0] <= 1u8` for a local `o` the loop body takes the
+  address of;
+- `have (&o as (uint8*))[0] <= 1u8 by close();` for a local, after the call that
+  was given its address, or `fact` of the same in a `branch ensuring` block.
+
+Checked examples: `mdtests/a_bool_read_owes_a_byte_of_zero_or_one.md`,
+`mdtests/a_bool_read_after_a_copy_of_a_good_byte.md`,
+`mdtests/a_bool_read_after_a_byte_write_is_refused.md`,
+`mdtests/a_bool_local_written_through_its_address_is_refused.md`,
+`mdtests/a_bool_local_written_on_one_branch_is_refused.md`,
+`mdtests/a_bool_local_read_owes_a_byte_only_once_its_address_is_taken.md`,
+`mdtests/a_bool_local_assigned_on_every_path_keeps_its_byte.md`,
+`mdtests/a_loop_that_writes_a_bool_local_through_a_stored_pointer_is_refused.md` and
+`mdtests/a_bool_read_after_a_representation_copy_is_refused.md`.
 
 ## Requirements are safety facts
 

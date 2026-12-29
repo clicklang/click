@@ -34,6 +34,7 @@ impl ResourceContext {
             Resource::Instance(instance) => self.storage.index.instances.get(&instance.identity),
             Resource::PopulationAuthority(_)
             | Resource::ConditionalMutexGuard(_)
+            | Resource::Completion(_)
             | Resource::MutexGuard(_)
             | Resource::MutexLive(_)
             | Resource::MutexUse(_) => self.storage.index.by_resource.get(piece.resource()),
@@ -42,15 +43,18 @@ impl ResourceContext {
         entries.iter().next().copied()
     }
 
-    /// Insert the authority issued by one checked mutex ledger transition.
+    /// Insert the authority issued by one checked synchronization transition.
     /// Its only boundary is the exact identity among the retained authorities.
-    pub(in crate::kernel) fn insert_checked_mutex_authority(
+    pub(in crate::kernel) fn insert_checked_exclusive_authority(
         mut self,
         fact: ResourceFact,
     ) -> Result<Self, ResourceContextValidityError> {
         debug_assert!(matches!(
             fact.resource(),
-            Resource::MutexGuard(_) | Resource::MutexLive(_) | Resource::MutexUse(_)
+            Resource::Completion(_)
+                | Resource::MutexGuard(_)
+                | Resource::MutexLive(_)
+                | Resource::MutexUse(_)
         ));
         crate::instrumentation::record_deterministic_work(1);
         if self.exclusive_boundary_owner(&fact).is_some() {
@@ -86,9 +90,7 @@ impl ResourceContext {
     ) -> OwnershipAdmission {
         #[cfg(any(test, feature = "test-support"))]
         let _fast = crate::kernel::search::FastOperationScope::enter("admit_without_discovery");
-        if self.storage.facts.is_empty() {
-            self.synchronize_memory_equalities(assumptions);
-        }
+        self.capture_empty_memory_input(assumptions);
         let mut inserted = Vec::new();
         for (fact, occurrence) in facts {
             match self.owned_boundary_overlap(&fact, assumptions) {
@@ -206,9 +208,7 @@ impl ResourceContext {
                 member.fact().clone(),
             ));
         }
-        if self.storage.facts.is_empty() {
-            self.synchronize_memory_equalities(assumptions);
-        }
+        self.capture_empty_memory_input(assumptions);
         self.insert_fact_with_support_occurrence_and_metadata_at(
             member.fact().clone(),
             None,
@@ -225,12 +225,12 @@ impl ResourceContext {
 }
 
 impl ResourceContext {
-    /// Select only newly changed owned occurrences from the retained parent
-    /// lineage. Persistent differences skip shared frame/history nodes.
-    pub(in crate::kernel) fn new_owned_occurrences_from(
-        &self,
-        before: &Self,
-    ) -> Option<Vec<(ResourceFact, ResourceOccurrenceId)>> {
+    /// Check the parent lineage immediately. Enumerate its changed owners
+    /// only when recovery needs to check the new ownership boundary.
+    pub(in crate::kernel) fn new_owned_occurrences_from<'a>(
+        &'a self,
+        before: &'a Self,
+    ) -> Option<impl Iterator<Item = (ResourceFact, ResourceOccurrenceId)> + 'a> {
         if !std::sync::Arc::ptr_eq(&self.storage.origin, &before.storage.origin) {
             return None;
         }
@@ -239,7 +239,7 @@ impl ResourceContext {
                 .storage
                 .facts
                 .diff(&self.storage.facts)
-                .filter_map(|(entry, _, new)| {
+                .filter_map(move |(entry, _, new)| {
                     crate::instrumentation::record_deterministic_work(1);
                     let fact = new?;
                     let occurrence = self.occurrence(*entry);
@@ -247,8 +247,7 @@ impl ResourceContext {
                         return None;
                     }
                     fact.is_own().then(|| (fact.clone(), occurrence))
-                })
-                .collect(),
+                }),
         )
     }
 }
@@ -282,9 +281,7 @@ impl ResourceContext {
         #[cfg(any(test, feature = "test-support"))]
         let _fast = crate::kernel::search::FastOperationScope::enter("returned output partition");
         let (retained, frame, outputs) = transfer.into_parts();
-        if frame.storage.facts.is_empty() {
-            frame.synchronize_memory_equalities(assumptions);
-        }
+        frame.capture_empty_memory_input(assumptions);
         for piece in outputs.facts() {
             let _checking =
                 crate::instrumentation::CheckingWorkScope::new("returned output boundary", 1);

@@ -1998,21 +1998,21 @@ fn cached_context_graph_tracks_shared_order_addition() {
 
             for truth in [false, true] {
                 let parent = ContextDifferenceGraph::default();
-                assert_eq!(parent.graph(Vec::new).decide_shared_order(&view), None);
+                assert_eq!(parent.graph().decide_shared_order(&view), None);
                 let exports = KernelTermExport::machine_export_count();
                 let mut child = parent.clone();
                 child.assume(&source, truth);
                 assert_eq!(
-                    child.built().unwrap().decide_stored(&constructed),
+                    child.graph().decide_stored(&constructed),
                     Some(truth),
                     "constructed {format:?} {relation:?} {truth}"
                 );
                 assert_eq!(
-                    child.built().unwrap().decide_shared_order(&view),
+                    child.graph().decide_shared_order(&view),
                     Some(truth),
                     "{format:?} {relation:?} {truth}"
                 );
-                assert_eq!(parent.built().unwrap().decide_shared_order(&view), None);
+                assert_eq!(parent.graph().decide_shared_order(&view), None);
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
             }
         }
@@ -2043,15 +2043,15 @@ fn read_equalities_keep_their_cells_and_polarity_without_writing_out_operands() 
         let selected = at_cell(993291);
         let other = at_cell(993292);
         let parent = ContextDifferenceGraph::default();
-        assert_eq!(parent.graph(Vec::new).decide_stored(&selected), None);
+        assert_eq!(parent.graph().decide_stored(&selected), None);
         let exports = KernelTermExport::machine_export_count();
         for truth in [false, true] {
             let mut child = parent.clone();
             child.assume(&selected, truth);
-            let graph = child.built().unwrap();
+            let graph = child.graph();
             assert_eq!(graph.decide_stored(&selected), Some(truth), "{format:?}");
             assert_eq!(graph.decide_stored(&other), None, "{format:?}");
-            assert_eq!(parent.built().unwrap().decide_stored(&selected), None);
+            assert_eq!(parent.graph().decide_stored(&selected), None);
         }
         assert!(!selected.root().unwrap().has_cached_machine_leaf());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
@@ -2079,16 +2079,16 @@ fn retained_equalities_exclusions_and_aliases_follow_context_updates() {
         );
         for truth in [false, true] {
             let parent = ContextDifferenceGraph::default();
-            assert_eq!(parent.graph(Vec::new).decide_stored(&query), None);
+            assert_eq!(parent.graph().decide_stored(&query), None);
             let exports = KernelTermExport::machine_export_count();
             let mut child = parent.clone();
             child.assume(&query, truth);
             assert_eq!(
-                child.built().unwrap().decide_stored(&query),
+                child.graph().decide_stored(&query),
                 Some(truth),
                 "{format:?} {truth}"
             );
-            assert_eq!(parent.built().unwrap().decide_stored(&query), None);
+            assert_eq!(parent.graph().decide_stored(&query), None);
             assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
         let y = KernelTerm::variable(KernelType::Program(format.program_type()), Variable(993232));
@@ -2288,25 +2288,22 @@ fn shared_narrow_sources_widen_without_export_and_follow_context_changes() {
                         )
                     })
                 };
-                assert_eq!(decide(parent.graph(Vec::new)), None);
+                assert_eq!(decide(parent.graph()), None);
                 let exports = KernelTermExport::machine_export_count();
                 let mut child = parent.clone();
                 child.assume(&query, truth);
                 assert_eq!(
-                    decide(child.built().unwrap()),
+                    decide(child.graph()),
                     Some(truth),
                     "{format:?} {relation:?} {truth}"
                 );
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
                 assert_eq!(
-                    child.built().unwrap().decide_stored(&written_query),
+                    child.graph().decide_stored(&written_query),
                     Some(truth),
                     "shared source, written query: {format:?} {relation:?} {truth}"
                 );
-                assert_eq!(
-                    child.built().unwrap().decide_stored(&constructed),
-                    Some(truth)
-                );
+                assert_eq!(child.graph().decide_stored(&constructed), Some(truth));
                 assert_eq!(decide(&graph(&[(constructed.clone(), truth)])), Some(truth));
                 let written_graph = graph(&[(written_query.clone(), truth)]);
                 assert_eq!(written_graph.decide_stored(&written_query), Some(truth));
@@ -2315,7 +2312,7 @@ fn shared_narrow_sources_widen_without_export_and_follow_context_changes() {
                     Some(truth),
                     "written source, shared query: {format:?} {relation:?} {truth}"
                 );
-                assert_eq!(decide(parent.built().unwrap()), None);
+                assert_eq!(decide(parent.graph()), None);
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
             }
         }

@@ -123,3 +123,55 @@ fn wide_mask_queries_retain_growing_shared_operands() {
         "{samples:?}"
     );
 }
+
+#[test]
+fn a_written_guard_keeps_its_read_after_a_store() {
+    use crate::kernel::test_terms::machine_value;
+    use crate::kernel::{Address, ExecutionState, LoadKind, VerificationSession};
+
+    for (format, kind) in [
+        (MachineIntegerType::Int32, LoadKind::Int32),
+        (MachineIntegerType::UInt32, LoadKind::UInt32),
+    ] {
+        let mut baseline = None;
+        for size in [0, 16, 128] {
+            let _session = VerificationSession::enter();
+            let stored =
+                KernelTerm::variable(KernelType::Program(format.program_type()), Variable(982051));
+            let cell = Address::symbolic(Variable(982052));
+            let mut state = ExecutionState::new().begin_function_entry_memory();
+            for i in 0..size {
+                let other = Address::symbolic(Variable(982060 + i));
+                let memory = state
+                    .memory()
+                    .clone()
+                    .store(other, machine_value(format, stored.clone()));
+                state = state.with_memory(memory);
+            }
+            let memory = state
+                .memory()
+                .clone()
+                .store(cell.clone(), machine_value(format, stored.clone()));
+            let point = state.with_memory(memory).program_point().for_exact_read();
+            let load = crate::kernel::eval::select_exact_scalar_cell(&point, &cell, kind, 4)
+                .selected_scalar_operand(format, kind);
+            let root =
+                KernelTerm::boolean_comparison_raw(format, CompareRelation::Equal, [load, stored]);
+            let guard = BooleanOperandView::Shared(&root);
+            let (written, work) = crate::instrumentation::measure_deterministic_work(|| {
+                PureFactContext::decide_intrinsic_operand_as_written(guard)
+            });
+            assert_eq!(written, None, "{format:?}");
+            assert_eq!(
+                work,
+                *baseline.get_or_insert(work),
+                "{format:?}, size={size}"
+            );
+            assert_eq!(PureFactContext::decide_intrinsic_operand(guard), Some(true));
+            assert_eq!(
+                PureFactContext::decide_intrinsic_operand_as_written(guard),
+                None
+            );
+        }
+    }
+}

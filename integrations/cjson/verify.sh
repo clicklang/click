@@ -85,14 +85,14 @@ PYTHON
     # Name each failing sidecar so one failure does not hide the others.
     local sidecar
     for sidecar in "$@"; do
-        "${CLICK:-click}" verify --locked "$root/source/cjson-$sidecar.click" ||
-            failed+=("cjson-$sidecar.click")
+        "${CLICK:-click}" verify --locked "$root/source/cjson-$sidecar.click" 2>&1 |
+            tee "$work_dir/cjson-$sidecar.click.log" || failed+=("cjson-$sidecar.click")
     done
 }
 
 verify_build ON types-null types-tag byte-cursors parse-string-empty parse-string-unescaped \
     parse-string-nonquote parse-string-unterminated parse-string-scan-failure \
-    escape-bytes parse-string-escape-run parse-string-simple-escape parse-string-prefixed-escape \
+    escape-bytes parse-string-escape-run parse-string-mixed string-tokens parse-string-tokens parse-string-simple-escape parse-string-prefixed-escape \
     parse-string-unicode parse-string-unicode-truncated parse-string-prefixed-unicode \
     parse-string-unicode-{one-byte,two-byte,three-byte,pair,lone-surrogate,invalid-pair} \
     parse-string-invalid-escape parse-string-partial-cleanup parse-string-allocation-failure \
@@ -103,6 +103,12 @@ verify_build ON types-null types-tag byte-cursors parse-string-empty parse-strin
 verify_build OFF new-item ensure-preallocated
 
 if (( ${#failed[@]} )); then
+    # Repeat why: later proofs and the second build have scrolled it out of
+    # the tail that `scripts/integrations.sh` prints.
+    for sidecar in "${failed[@]}"; do
+        echo "== $sidecar"
+        head -n 25 "$work_dir/$sidecar.log"
+    done >&2
     echo "failed: ${failed[*]}" >&2
     exit 1
 fi

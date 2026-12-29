@@ -1,7 +1,8 @@
 # String literal storage survives a function call
 
-The literal's read-only byte storage belongs to the callee's function-level
-state, but the returned pointer and its bytes remain valid in the caller.
+The literal's bytes are never written and last for the whole program, so a
+caller may read them. The callee's contract says which literal it returns. It
+cannot produce the bytes as owned: the caller could then write them.
 
 ```c filename=string_literals_call.c
 uint8* literal_source() {
@@ -21,7 +22,7 @@ mode "kernel";
 verifying "string_literals_call.c";
 
 uint8* literal_source() {
-    produces result[0..3];
+    ensures result == literal_source.string_literal(0) as (uint8 *);
     ensures result[0] == 'o';
     ensures result[1] == 'k';
     ensures result[2] == '\0';

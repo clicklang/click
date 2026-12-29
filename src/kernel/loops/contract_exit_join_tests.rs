@@ -426,10 +426,13 @@ fn exit_join_drops_forgotten_local_slot_and_intersects_initialized_bytes() {
         borrow_requirements: Vec::new(),
         effect_checks: Vec::new(),
         forgotten: None,
+        overwritten: Default::default(),
+        settled_marks: Default::default(),
+        passes_free: false,
     };
     let facts = ExecutionFacts::new();
     let mut requirements = Vec::new();
-    let (joined, restatements) = abstract_loop_exit_states(
+    let (joined, restatements, _) = abstract_loop_exit_states(
         &head,
         &ProgramStatement::Skip,
         &[],

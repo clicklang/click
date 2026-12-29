@@ -101,11 +101,12 @@ removing a red leaf or a black node with one red leaf at arbitrary depth.
 The internal splice also handles a black leaf and names the parent where
 repair starts. The public wrapper checks both orientations of erasing
 a black leaf from a three-node all-black tree, including propagation and
-the sibling color flip at the root. It also covers arbitrarily many
-case 2 flips through black parents to the root. The deficit can change
-sides at each level. Each sibling must be black with empty or black-rooted
-children. The repair functions also cover an immediate stop at a red
-parent with a black leaf sibling on either side.
+the sibling color flip at the root. It also covers arbitrary case 2
+chains through black parents to the root or to a red parent at any
+depth. The deficit can change sides at each level. Each sibling must
+be black with empty or black-rooted children. The red parent absorbs
+the deficit by turning black. The public wrapper returns the reconstructed
+tree and proves its cached counts valid.
 Arbitrary insertion color-flip chains can end at the root, at a black
 parent, or in a single or double rotation in either direction when the
 uncle and all transferred subtrees have nonempty black roots.
@@ -115,8 +116,8 @@ The general [rotation](../integrations/linux-rbtree/rbtree_insert.click) and
 contracts still establish structural results with non-writing callbacks.
 
 Cover the remaining empty and mixed subtree cases for rotations, including
-after flips. Extend the public erasure proof to general successor splices,
-chains ending at a red parent and rotations during color repair. Return the
+after flips. Extend the public erasure proof to general successor splices
+and rotations during color repair. Return the
 structural and metadata guarantees together from each general public contract.
 
 The pinned bodies impose the following obligations on a subtree-size instance.

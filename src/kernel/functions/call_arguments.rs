@@ -373,7 +373,7 @@ pub(super) fn freed_pointer_return_conversion(
     if return_type == ProgramType::Void
         || return_type.is_thin_pointer()
         || function.return_aggregate_layout().is_some()
-        || state.memory().has_no_stale_pointers()
+        || state.has_no_stale_pointers()
     {
         return None;
     }
@@ -391,7 +391,7 @@ pub(super) fn freed_pointer_argument_conversion(
     values: &[ProgramValue],
     assumptions: &PureFactContext,
 ) -> Option<UndefinedBehavior> {
-    if state.memory().has_no_stale_pointers() {
+    if state.has_no_stale_pointers() {
         return None;
     }
     interface
@@ -415,7 +415,7 @@ pub(super) fn stale_pointer_contract_argument(
     values: &[ProgramValue],
     assumptions: &PureFactContext,
 ) -> Option<UndefinedBehavior> {
-    if state.memory().has_no_stale_pointers() {
+    if state.has_no_stale_pointers() {
         return None;
     }
     parameters
@@ -1122,10 +1122,12 @@ fn callee_entry_state(
             caller_state.enclosing_frame_holds_locals() || !caller_state.locals.is_empty(),
         );
     callee_state.returns_record = interface.return_aggregate_layout().is_some();
+    // The resources it takes over are the caller's, with the caller's meaning.
+    callee_state.resource_definitions = caller_state.resource_definitions.clone();
     callee_state.mutex_ledger = caller_state.mutex_ledger.clone();
     callee_state.mutex_input_reservations = caller_state.mutex_input_reservations.clone();
     callee_state.opaque_mutex_acquisitions = caller_state.opaque_mutex_acquisitions.clone();
-    callee_state.named_mutex_authorities = caller_state.named_mutex_authorities.clone();
+    callee_state.named_authorities = caller_state.named_authorities.clone();
     // The caller's outstanding workers stay outstanding across the call. A
     // callee cannot join them (each completion right names the caller's borrow
     // participant), and returning its ledger must not erase their rights or
@@ -1134,6 +1136,8 @@ fn callee_entry_state(
     // The frame goes on from the caller's path, with the mints it made and
     // the origins of the model fields they drew.
     callee_state.mint_log = caller_state.mint_log.clone();
+    callee_state.kept_since = caller_state.kept_since.clone();
+    callee_state.maybe_freed = caller_state.maybe_freed.clone();
     callee_state.opened_resource_views = caller_state.opened_resource_views.clone();
     callee_state.preserves_mutex_protocols =
         caller_state.preserves_mutex_protocols || preserves_mutex_protocols(interface);

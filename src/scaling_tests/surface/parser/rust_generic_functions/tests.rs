@@ -1,6 +1,83 @@
 use super::*;
 
 #[test]
+fn loan_contracts_are_indexed_once_and_instantiated_for_the_matching_heads() {
+    use crate::languages::rust::{
+        LoanBacking, LoanExpiry, LoanInput, LoanResult, ReturnedLoan, names,
+    };
+    use std::fmt::Write;
+    let mut operation = names::path_name(&["Vec", "index"]);
+    names::push_type_argument(&mut operation, "T");
+    for n in [8, 64, 512] {
+        let mut loans = BTreeMap::new();
+        let mut input = String::new();
+        for i in 0..n {
+            let function = format!("f{i}");
+            loans.insert(
+                function.clone(),
+                LoanResult::Whole(ReturnedLoan {
+                    operation: operation.clone(),
+                    receiver: 0,
+                    arguments: vec![if i % 2 == 0 {
+                        LoanInput::Usize(i as u64)
+                    } else {
+                        LoanInput::Observed {
+                            receiver: 0,
+                            observer: LoanObserver::named("Vec::len").unwrap(),
+                        }
+                    }],
+                    backing: LoanBacking::Shared,
+                    expiry: LoanExpiry::WithResult("release".into()),
+                    transparent: true,
+                }),
+            );
+            // The parameter shares the library's private view label.
+            writeln!(input, "fn {function}<T>(backing: &Vec<T>) -> &T {{}}").unwrap();
+            writeln!(
+                input,
+                "fn other{i}<T>(v: T) -> T {{ ensures result == v; }}"
+            )
+            .unwrap();
+        }
+        input.push_str("fn Vec::index<T>(v: &Vec<T>, i: usize) -> &T { views *v; views Vec<T>(*v) as backing; projects loan<T>(result, i) from backing; }");
+        input.push_str("fn Vec::len<T>(data: &Vec<T>) -> usize { views *data; ensures result == model::size(old(*data)); }");
+        let (tokens, positions) = tokenizer::tokenize(&input, None).unwrap();
+        let len = tokens.len();
+        let (written, work) = crate::instrumentation::measure_deterministic_work(|| {
+            write_returned_loans(tokens, positions, &loans).unwrap().0
+        });
+        assert_eq!(
+            written
+                .iter()
+                .filter(|t| matches!(t, Token::RustLoanSource(name) if name == "backing"))
+                .count(),
+            2 * n
+        );
+        let indices = written.iter().filter_map(|token| match token {
+            Token::UInt64Number(i) => Some(*i),
+            _ => None,
+        });
+        assert!(indices.eq((0..n as u64).step_by(2)));
+        let observed = written.iter().filter_map(|token| match token {
+            Token::RustLoanInput(input) => Some(input),
+            _ => None,
+        });
+        assert_eq!(observed.clone().count(), n / 2);
+        for binding in observed {
+            assert_eq!(binding.parameters.as_ref(), &["backing"]);
+            assert_eq!(
+                binding.projections[&LoanObserver::named("Vec::len").unwrap()],
+                "model::size"
+            );
+        }
+        assert!(
+            work >= len && work <= 4 * (len + written.len()),
+            "n={n}, work={work}"
+        );
+    }
+}
+
+#[test]
 fn writing_an_instance_does_not_revisit_the_generic_proof() {
     let mut baseline = None;
     for count in [16, 64, 256] {
@@ -22,5 +99,192 @@ fn writing_an_instance_does_not_revisit_the_generic_proof() {
         assert!(work > 0);
         let sample = (written.unwrap().len(), work);
         assert_eq!(sample, *baseline.get_or_insert(sample));
+    }
+}
+
+#[test]
+fn collection_cleanup_indexes_the_impl_heads_and_only_copies_the_guard() {
+    use crate::languages::rust::names::{indexed_path, path_name, push_type_argument};
+    let cleanup = path_name(&["guard", "Cleanup"]);
+    for n in [16, 64, 256] {
+        // A library instance can precede its implementation. Its copied
+        // contract must not visit the growing method proof per caller.
+        // Each outer collection selects the inner rule by its owner type
+        // among n unrelated rules, independent of the declaration order.
+        let input = format!(
+            "fn Vec::drop<T>(v: Vec<T>) {{
+                drops Vec<T>(v);
+            }}
+            impl<T> Destruct for guard::Cleanup<T> {{
+                fn drop_glue(self) {{
+                    requires self != guard::Cleanup<T>::Pending;
+                }} by {{ {} }}
+            }}",
+            "step();".repeat(n)
+        );
+        let mut instances = Instances::new();
+        let mut implementations = BTreeSet::new();
+        let mut elements = Vec::new();
+        for i in 0..n {
+            let parameter = format!("U{i}");
+            let mut element = cleanup.clone();
+            push_type_argument(&mut element, &parameter);
+            instances.insert(
+                vec![indexed_path(&["Vec"]).unwrap().instance(&element)],
+                vec!["v".into()],
+            );
+            instances.insert(vec![element.clone()], vec!["v".into()]);
+            elements.push(element);
+            implementations.insert(vec![parameter]);
+        }
+        let functions = BTreeMap::from([(path_name(&["Vec", "drop"]), instances)]);
+        let methods = BTreeMap::from([(
+            ImplKey::Destructor(RustDestructor::Glue(cleanup.clone())),
+            implementations,
+        )]);
+        let (tokens, positions) = tokenizer::tokenize(&input, None).unwrap();
+        let size = tokens.len();
+        let mut callbacks = InterfaceCallbacks::new();
+        let (expanded, work) = crate::instrumentation::measure_deterministic_work(|| {
+            expand_generic_functions(
+                tokens,
+                positions,
+                &functions,
+                &methods,
+                &BTreeMap::new(),
+                &mut callbacks,
+            )
+        });
+        assert_eq!(callbacks.len(), 2 * n);
+        for element in elements {
+            let mut caller = path_name(&["Vec", "drop"]);
+            let mut outer = caller.clone();
+            push_type_argument(&mut caller, &element);
+            push_type_argument(
+                &mut outer,
+                &indexed_path(&["Vec"]).unwrap().instance(&element),
+            );
+            let callee = RustDestructor::Glue(element).contract_name();
+            assert_eq!(callbacks[&caller], BTreeSet::from([callee]));
+            assert_eq!(callbacks[&outer], BTreeSet::from([caller]));
+        }
+        let (tokens, positions, written) = expanded.unwrap();
+        assert_eq!(positions.len(), tokens.len());
+        let count = |name: &str| {
+            tokens
+                .iter()
+                .filter(|t| matches!(t, Token::Ident(word) if word == name))
+                .count()
+        };
+        assert_eq!(count("drops"), 0);
+        assert_eq!(count("Pending"), 3 * n + 1);
+        assert_eq!(count("forall"), 3 * n);
+        assert_eq!(count("step"), n);
+        assert_eq!(written.len(), 3 * n);
+        assert!(
+            written
+                .iter()
+                .all(|&at| matches!(&tokens[at], Token::Ident(s) if s == "impl" || s == "fn"))
+        );
+        assert!(
+            work >= 16 * n && work <= 4 * (size + tokens.len()),
+            "n={n}, work={work}"
+        );
+    }
+}
+
+#[test]
+fn nested_element_cleanup_visits_shared_unguarded_payloads_once() {
+    use crate::languages::rust::{
+        EnumInstance, names,
+        schema::{Enum, Type, Variant},
+    };
+
+    for n in [16, 64, 256] {
+        for (guarded, nested_vectors) in [(false, false), (true, false), (false, true)] {
+            // The guarded chain writes one match per layer. In the other
+            // chain both fields share the same unguarded child, which
+            // needs just one callback and no match at any depth. Interleave
+            // collections to check reuse across separate library instances.
+            let mut enums = BTreeMap::new();
+            let mut instances = Instances::new();
+            let mut element = String::from("Flag");
+            for i in 0..n {
+                let mut child = Type::Enum { name: element };
+                if nested_vectors {
+                    instances.insert(vec![child.resource_type_name().unwrap()], vec!["v".into()]);
+                    child = Type::Collection {
+                        constructor: "Vec".into(),
+                        element: Box::new(child),
+                    };
+                }
+                element = format!("Layer{i}");
+                enums.insert(
+                    element.clone(),
+                    EnumInstance {
+                        value_type: crate::kernel::TypeParameterName::intern(&element),
+                        declaration: Enum {
+                            name: element.clone(),
+                            has_drop: false,
+                            generic: None,
+                            arguments: vec![],
+                            variants: vec![Variant {
+                                name: "Hold".into(),
+                                field_names: vec![],
+                                fields: vec![child; if guarded { 1 } else { 2 }],
+                            }],
+                        },
+                    },
+                );
+            }
+            let clause = if guarded {
+                "requires self != Flag::Pending;"
+            } else {
+                "ensures true;"
+            };
+            let input = format!(
+                "fn Vec::drop<T>(v: Vec<T>) {{
+                    drops Vec<T>(v);
+                 }}
+                 impl Destruct for Flag {{ fn drop_glue(self) {{ {clause} }} }}"
+            );
+            let (tokens, positions) = tokenizer::tokenize(&input, None).unwrap();
+            let mut caller = names::path_name(&["Vec", "drop"]);
+            instances.insert(vec![element.clone()], vec!["v".into()]);
+            let functions = BTreeMap::from([(caller.clone(), instances)]);
+            names::push_type_argument(&mut caller, &element);
+            let mut callbacks = InterfaceCallbacks::new();
+            let (expanded, work) = crate::instrumentation::measure_deterministic_work(|| {
+                expand_generic_functions(
+                    tokens,
+                    positions,
+                    &functions,
+                    &BTreeMap::new(),
+                    &enums,
+                    &mut callbacks,
+                )
+            });
+            let (tokens, _, _) = expanded.unwrap();
+            let matches = tokens
+                .iter()
+                .filter(|t| matches!(t, Token::Ident(word) if word == "match"))
+                .count();
+            assert_eq!(matches, if guarded { n } else { 0 });
+            let callee = if nested_vectors {
+                assert_eq!(callbacks.len(), n + 1);
+                let mut inner = names::path_name(&["Vec", "drop"]);
+                names::push_type_argument(&mut inner, &format!("Layer{}", n - 2));
+                inner
+            } else {
+                RustDestructor::Glue("Flag".into()).contract_name()
+            };
+            assert_eq!(callbacks[&caller], BTreeSet::from([callee]));
+            let upper = if nested_vectors {
+                4 * tokens.len()
+            } else {
+                8 * n + 128
+            };
+            assert!((n..=upper).contains(&work), "n={n}, work={work}");
+        }
     }
 }

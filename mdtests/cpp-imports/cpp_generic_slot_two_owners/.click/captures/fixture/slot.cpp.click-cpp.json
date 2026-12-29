@@ -1,0 +1,1035 @@
+{
+  "constants": [],
+  "dependencies": [],
+  "exception_behavior": "normal_only",
+  "functions": [
+    {
+      "body": [
+        {
+          "initializer": {
+            "fields": [
+              {
+                "field": {
+                  "declaration_id": "c:@S@Owner>#I@FI@p",
+                  "name": "p",
+                  "record_declaration_id": "c:@S@Owner>#I",
+                  "span": {
+                    "end_column": 25,
+                    "end_line": 7,
+                    "file": "slot.cpp",
+                    "start_column": 5,
+                    "start_line": 7
+                  }
+                },
+                "span": {
+                  "end_column": 25,
+                  "end_line": 7,
+                  "file": "slot.cpp",
+                  "start_column": 18,
+                  "start_line": 7
+                },
+                "value": {
+                  "kind": "null_pointer",
+                  "span": {
+                    "end_column": 25,
+                    "end_line": 7,
+                    "file": "slot.cpp",
+                    "start_column": 18,
+                    "start_line": 7
+                  },
+                  "value_type": {
+                    "kind": "pointer",
+                    "pointee": {
+                      "declaration_id": "c:@S@Cell>#I",
+                      "is_const": false,
+                      "kind": "record",
+                      "name": "Cell__int"
+                    }
+                  }
+                }
+              }
+            ],
+            "kind": "aggregate",
+            "span": {
+              "end_column": 21,
+              "end_line": 13,
+              "file": "slot.cpp",
+              "start_column": 16,
+              "start_line": 13
+            }
+          },
+          "kind": "declare",
+          "local": {
+            "declaration_id": "c:slot.cpp@334@F@twice#*$@S@Cell>#I#@first",
+            "name": "first",
+            "span": {
+              "end_column": 21,
+              "end_line": 13,
+              "file": "slot.cpp",
+              "start_column": 5,
+              "start_line": 13
+            },
+            "value_type": {
+              "declaration_id": "c:@S@Owner>#I",
+              "is_const": false,
+              "kind": "record",
+              "name": "Owner__int"
+            }
+          },
+          "span": {
+            "end_column": 22,
+            "end_line": 13,
+            "file": "slot.cpp",
+            "start_column": 5,
+            "start_line": 13
+          }
+        },
+        {
+          "initializer": {
+            "fields": [
+              {
+                "field": {
+                  "declaration_id": "c:@S@Owner>#I@FI@p",
+                  "name": "p",
+                  "record_declaration_id": "c:@S@Owner>#I",
+                  "span": {
+                    "end_column": 25,
+                    "end_line": 7,
+                    "file": "slot.cpp",
+                    "start_column": 5,
+                    "start_line": 7
+                  }
+                },
+                "span": {
+                  "end_column": 25,
+                  "end_line": 7,
+                  "file": "slot.cpp",
+                  "start_column": 18,
+                  "start_line": 7
+                },
+                "value": {
+                  "kind": "null_pointer",
+                  "span": {
+                    "end_column": 25,
+                    "end_line": 7,
+                    "file": "slot.cpp",
+                    "start_column": 18,
+                    "start_line": 7
+                  },
+                  "value_type": {
+                    "kind": "pointer",
+                    "pointee": {
+                      "declaration_id": "c:@S@Cell>#I",
+                      "is_const": false,
+                      "kind": "record",
+                      "name": "Cell__int"
+                    }
+                  }
+                }
+              }
+            ],
+            "kind": "aggregate",
+            "span": {
+              "end_column": 22,
+              "end_line": 14,
+              "file": "slot.cpp",
+              "start_column": 16,
+              "start_line": 14
+            }
+          },
+          "kind": "declare",
+          "local": {
+            "declaration_id": "c:slot.cpp@356@F@twice#*$@S@Cell>#I#@second",
+            "name": "second",
+            "span": {
+              "end_column": 22,
+              "end_line": 14,
+              "file": "slot.cpp",
+              "start_column": 5,
+              "start_line": 14
+            },
+            "value_type": {
+              "declaration_id": "c:@S@Owner>#I",
+              "is_const": false,
+              "kind": "record",
+              "name": "Owner__int"
+            }
+          },
+          "span": {
+            "end_column": 23,
+            "end_line": 14,
+            "file": "slot.cpp",
+            "start_column": 5,
+            "start_line": 14
+          }
+        },
+        {
+          "arguments": [
+            {
+              "kind": "reference",
+              "place": {
+                "declaration_id": "c:slot.cpp@334@F@twice#*$@S@Cell>#I#@first",
+                "name": "first",
+                "span": {
+                  "end_column": 10,
+                  "end_line": 15,
+                  "file": "slot.cpp",
+                  "start_column": 5,
+                  "start_line": 15
+                }
+              }
+            },
+            {
+              "kind": "value",
+              "value": {
+                "kind": "load",
+                "place": {
+                  "declaration_id": "c:slot.cpp@305@F@twice#*$@S@Cell>#I#@x",
+                  "name": "x",
+                  "span": {
+                    "end_column": 19,
+                    "end_line": 15,
+                    "file": "slot.cpp",
+                    "start_column": 18,
+                    "start_line": 15
+                  }
+                },
+                "span": {
+                  "end_column": 19,
+                  "end_line": 15,
+                  "file": "slot.cpp",
+                  "start_column": 18,
+                  "start_line": 15
+                },
+                "value_type": {
+                  "kind": "pointer",
+                  "pointee": {
+                    "declaration_id": "c:@S@Cell>#I",
+                    "is_const": false,
+                    "kind": "record",
+                    "name": "Cell__int"
+                  }
+                }
+              }
+            }
+          ],
+          "callee": {
+            "declaration_id": "c:@S@Owner>#I@F@insert#*$@S@Cell>#I#",
+            "name": "Owner__int_insert",
+            "span": {
+              "end_column": 17,
+              "end_line": 15,
+              "file": "slot.cpp",
+              "start_column": 5,
+              "start_line": 15
+            }
+          },
+          "kind": "call",
+          "span": {
+            "end_column": 20,
+            "end_line": 15,
+            "file": "slot.cpp",
+            "start_column": 5,
+            "start_line": 15
+          }
+        },
+        {
+          "arguments": [
+            {
+              "kind": "reference",
+              "place": {
+                "declaration_id": "c:slot.cpp@356@F@twice#*$@S@Cell>#I#@second",
+                "name": "second",
+                "span": {
+                  "end_column": 11,
+                  "end_line": 16,
+                  "file": "slot.cpp",
+                  "start_column": 5,
+                  "start_line": 16
+                }
+              }
+            },
+            {
+              "kind": "value",
+              "value": {
+                "kind": "load",
+                "place": {
+                  "declaration_id": "c:slot.cpp@305@F@twice#*$@S@Cell>#I#@x",
+                  "name": "x",
+                  "span": {
+                    "end_column": 20,
+                    "end_line": 16,
+                    "file": "slot.cpp",
+                    "start_column": 19,
+                    "start_line": 16
+                  }
+                },
+                "span": {
+                  "end_column": 20,
+                  "end_line": 16,
+                  "file": "slot.cpp",
+                  "start_column": 19,
+                  "start_line": 16
+                },
+                "value_type": {
+                  "kind": "pointer",
+                  "pointee": {
+                    "declaration_id": "c:@S@Cell>#I",
+                    "is_const": false,
+                    "kind": "record",
+                    "name": "Cell__int"
+                  }
+                }
+              }
+            }
+          ],
+          "callee": {
+            "declaration_id": "c:@S@Owner>#I@F@insert#*$@S@Cell>#I#",
+            "name": "Owner__int_insert",
+            "span": {
+              "end_column": 18,
+              "end_line": 16,
+              "file": "slot.cpp",
+              "start_column": 5,
+              "start_line": 16
+            }
+          },
+          "kind": "call",
+          "span": {
+            "end_column": 21,
+            "end_line": 16,
+            "file": "slot.cpp",
+            "start_column": 5,
+            "start_line": 16
+          }
+        },
+        {
+          "cleanups": [
+            {
+              "callee": {
+                "declaration_id": "c:@S@Owner>#I@F@~Owner#",
+                "name": "Owner__int_destructor",
+                "span": {
+                  "end_column": 11,
+                  "end_line": 9,
+                  "file": "slot.cpp",
+                  "start_column": 5,
+                  "start_line": 9
+                }
+              },
+              "kind": "destructor",
+              "object": {
+                "declaration_id": "c:slot.cpp@356@F@twice#*$@S@Cell>#I#@second",
+                "name": "second",
+                "span": {
+                  "end_column": 22,
+                  "end_line": 14,
+                  "file": "slot.cpp",
+                  "start_column": 5,
+                  "start_line": 14
+                }
+              },
+              "span": {
+                "end_column": 11,
+                "end_line": 17,
+                "file": "slot.cpp",
+                "start_column": 5,
+                "start_line": 17
+              }
+            },
+            {
+              "callee": {
+                "declaration_id": "c:@S@Owner>#I@F@~Owner#",
+                "name": "Owner__int_destructor",
+                "span": {
+                  "end_column": 11,
+                  "end_line": 9,
+                  "file": "slot.cpp",
+                  "start_column": 5,
+                  "start_line": 9
+                }
+              },
+              "kind": "destructor",
+              "object": {
+                "declaration_id": "c:slot.cpp@334@F@twice#*$@S@Cell>#I#@first",
+                "name": "first",
+                "span": {
+                  "end_column": 21,
+                  "end_line": 13,
+                  "file": "slot.cpp",
+                  "start_column": 5,
+                  "start_line": 13
+                }
+              },
+              "span": {
+                "end_column": 11,
+                "end_line": 17,
+                "file": "slot.cpp",
+                "start_column": 5,
+                "start_line": 17
+              }
+            }
+          ],
+          "kind": "return_void",
+          "span": {
+            "end_column": 11,
+            "end_line": 17,
+            "file": "slot.cpp",
+            "start_column": 5,
+            "start_line": 17
+          }
+        }
+      ],
+      "declaration_id": "c:@F@twice#*$@S@Cell>#I#",
+      "declared_noexcept": true,
+      "function_kind": {
+        "kind": "free"
+      },
+      "link_symbol": "_Z5twiceP4CellIiE",
+      "name": "twice",
+      "parameter_type_spellings": [
+        "Cell<int> *"
+      ],
+      "parameters": [
+        {
+          "declaration_id": "c:slot.cpp@305@F@twice#*$@S@Cell>#I#@x",
+          "name": "x",
+          "span": {
+            "end_column": 24,
+            "end_line": 12,
+            "file": "slot.cpp",
+            "start_column": 12,
+            "start_line": 12
+          },
+          "value_type": {
+            "kind": "pointer",
+            "pointee": {
+              "declaration_id": "c:@S@Cell>#I",
+              "is_const": false,
+              "kind": "record",
+              "name": "Cell__int"
+            }
+          }
+        }
+      ],
+      "path": [
+        "twice"
+      ],
+      "return_type": {
+        "kind": "void"
+      },
+      "span": {
+        "end_column": 2,
+        "end_line": 18,
+        "file": "slot.cpp",
+        "start_column": 1,
+        "start_line": 12
+      }
+    }
+  ],
+  "language": "c++",
+  "logical_source": "slot.cpp",
+  "preprocessor_files": [
+    {
+      "accessed_path": "$unit/slot.cpp",
+      "canonical_path": "$unit/slot.cpp"
+    }
+  ],
+  "profile": {
+    "compilation_command": [
+      "clang++",
+      "-x",
+      "c++",
+      "-std=c++20",
+      "--target=x86_64-unknown-linux-gnu",
+      "-fno-exceptions",
+      "-fno-rtti",
+      "-O2",
+      "-fno-strict-aliasing",
+      "-funsigned-char",
+      "-ffreestanding",
+      "-nostdinc",
+      "-nostdinc++",
+      "-c",
+      "slot.cpp",
+      "-o",
+      "slot.cpp.o"
+    ],
+    "compilation_directory": "$unit",
+    "compilation_file": "slot.cpp",
+    "exceptions": false,
+    "frontend": "clang",
+    "frontend_version": "clang version 19.1.7",
+    "rtti": false,
+    "standard": "c++20",
+    "target": "x86_64-unknown-linux-gnu"
+  },
+  "reachable_functions": [
+    {
+      "body": [],
+      "declaration_id": "c:@S@Owner>#I@F@~Owner#",
+      "declared_noexcept": true,
+      "function_kind": {
+        "kind": "destructor",
+        "record_declaration_id": "c:@S@Owner>#I",
+        "record_name": "Owner__int"
+      },
+      "generic_instance": {
+        "declaration_id": "c:@S@Owner>#$@S@__click_T@F@~Owner#",
+        "name": "Owner__param_T_~Owner",
+        "span": {
+          "end_column": 36,
+          "end_line": 9,
+          "file": "slot.cpp",
+          "start_column": 5,
+          "start_line": 9
+        }
+      },
+      "link_symbol": "_ZN5OwnerIiED1Ev",
+      "name": "Owner__int_destructor",
+      "parameter_type_spellings": [],
+      "parameters": [
+        {
+          "declaration_id": "c:@S@Owner>#I@F@~Owner#@this",
+          "name": "self",
+          "span": {
+            "end_column": 11,
+            "end_line": 9,
+            "file": "slot.cpp",
+            "start_column": 5,
+            "start_line": 9
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@Owner>#I",
+              "is_const": false,
+              "kind": "record",
+              "name": "Owner__int"
+            }
+          }
+        }
+      ],
+      "path": [
+        "Owner<int>",
+        "~Owner"
+      ],
+      "return_type": {
+        "kind": "void"
+      },
+      "span": {
+        "end_column": 36,
+        "end_line": 9,
+        "file": "slot.cpp",
+        "start_column": 5,
+        "start_line": 9
+      }
+    },
+    {
+      "body": [],
+      "declaration_id": "c:@S@Owner>#I@F@insert#*$@S@Cell>#I#",
+      "declared_noexcept": true,
+      "function_kind": {
+        "is_const": false,
+        "kind": "method",
+        "record_declaration_id": "c:@S@Owner>#I",
+        "record_name": "Owner__int"
+      },
+      "generic_instance": {
+        "declaration_id": "c:@S@Owner>#$@S@__click_T@F@insert#*$@S@Cell>#S0_#",
+        "name": "Owner__param_T_insert",
+        "span": {
+          "end_column": 48,
+          "end_line": 8,
+          "file": "slot.cpp",
+          "start_column": 5,
+          "start_line": 8
+        }
+      },
+      "link_symbol": "_ZN5OwnerIiE6insertEP4CellIiE",
+      "name": "Owner__int_insert",
+      "parameter_type_spellings": [
+        "Cell<int> *"
+      ],
+      "parameters": [
+        {
+          "declaration_id": "c:@S@Owner>#I@F@insert#*$@S@Cell>#I#@this",
+          "name": "self",
+          "span": {
+            "end_column": 16,
+            "end_line": 8,
+            "file": "slot.cpp",
+            "start_column": 10,
+            "start_line": 8
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@Owner>#I",
+              "is_const": false,
+              "kind": "record",
+              "name": "Owner__int"
+            }
+          }
+        },
+        {
+          "declaration_id": "c:slot.cpp@222@S@Owner>#I@F@insert#*$@S@Cell>#I#@x",
+          "name": "x",
+          "span": {
+            "end_column": 27,
+            "end_line": 8,
+            "file": "slot.cpp",
+            "start_column": 17,
+            "start_line": 8
+          },
+          "value_type": {
+            "kind": "pointer",
+            "pointee": {
+              "declaration_id": "c:@S@Cell>#I",
+              "is_const": false,
+              "kind": "record",
+              "name": "Cell__int"
+            }
+          }
+        }
+      ],
+      "path": [
+        "Owner<int>",
+        "insert"
+      ],
+      "return_type": {
+        "kind": "void"
+      },
+      "span": {
+        "end_column": 48,
+        "end_line": 8,
+        "file": "slot.cpp",
+        "start_column": 5,
+        "start_line": 8
+      }
+    },
+    {
+      "body": [
+        {
+          "kind": "delete_object",
+          "pointer": {
+            "field": {
+              "declaration_id": "c:@S@Owner>#$@S@__click_T@FI@p",
+              "name": "p",
+              "record_declaration_id": "c:@S@Owner>#$@S@__click_T",
+              "span": {
+                "end_column": 33,
+                "end_line": 9,
+                "file": "slot.cpp",
+                "start_column": 32,
+                "start_line": 9
+              }
+            },
+            "kind": "member_load",
+            "object": {
+              "declaration_id": "c:@S@Owner>#$@S@__click_T@F@~Owner#@this",
+              "name": "self",
+              "span": {
+                "end_column": 11,
+                "end_line": 9,
+                "file": "slot.cpp",
+                "start_column": 5,
+                "start_line": 9
+              }
+            },
+            "span": {
+              "end_column": 33,
+              "end_line": 9,
+              "file": "slot.cpp",
+              "start_column": 32,
+              "start_line": 9
+            },
+            "value_type": {
+              "kind": "pointer",
+              "pointee": {
+                "declaration_id": "c:@S@Cell>#$@S@__click_T",
+                "is_const": false,
+                "kind": "record",
+                "name": "Cell__param_T"
+              }
+            }
+          },
+          "span": {
+            "end_column": 33,
+            "end_line": 9,
+            "file": "slot.cpp",
+            "start_column": 25,
+            "start_line": 9
+          }
+        }
+      ],
+      "declaration_id": "c:@S@Owner>#$@S@__click_T@F@~Owner#",
+      "declared_noexcept": true,
+      "function_kind": {
+        "kind": "destructor",
+        "record_declaration_id": "c:@S@Owner>#$@S@__click_T",
+        "record_name": "Owner__param_T"
+      },
+      "link_symbol": "_ZN5OwnerI9__click_TED1Ev",
+      "name": "Owner__param_T_destructor",
+      "parameter_type_spellings": [],
+      "parameters": [
+        {
+          "declaration_id": "c:@S@Owner>#$@S@__click_T@F@~Owner#@this",
+          "name": "self",
+          "span": {
+            "end_column": 11,
+            "end_line": 9,
+            "file": "slot.cpp",
+            "start_column": 5,
+            "start_line": 9
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@Owner>#$@S@__click_T",
+              "is_const": false,
+              "kind": "record",
+              "name": "Owner__param_T"
+            }
+          }
+        }
+      ],
+      "path": [
+        "Owner<T>",
+        "~Owner"
+      ],
+      "return_type": {
+        "kind": "void"
+      },
+      "span": {
+        "end_column": 36,
+        "end_line": 9,
+        "file": "slot.cpp",
+        "start_column": 5,
+        "start_line": 9
+      }
+    },
+    {
+      "body": [
+        {
+          "field": {
+            "declaration_id": "c:@S@Owner>#$@S@__click_T@FI@p",
+            "name": "p",
+            "record_declaration_id": "c:@S@Owner>#$@S@__click_T",
+            "span": {
+              "end_column": 41,
+              "end_line": 8,
+              "file": "slot.cpp",
+              "start_column": 40,
+              "start_line": 8
+            }
+          },
+          "kind": "member_store",
+          "object": {
+            "declaration_id": "c:@S@Owner>#$@S@__click_T@F@insert#*$@S@Cell>#S0_#@this",
+            "name": "self",
+            "span": {
+              "end_column": 16,
+              "end_line": 8,
+              "file": "slot.cpp",
+              "start_column": 10,
+              "start_line": 8
+            }
+          },
+          "span": {
+            "end_column": 45,
+            "end_line": 8,
+            "file": "slot.cpp",
+            "start_column": 40,
+            "start_line": 8
+          },
+          "value": {
+            "kind": "load",
+            "place": {
+              "declaration_id": "c:slot.cpp@222@S@Owner>#$@S@__click_T@F@insert#*$@S@Cell>#S0_#@x",
+              "name": "x",
+              "span": {
+                "end_column": 45,
+                "end_line": 8,
+                "file": "slot.cpp",
+                "start_column": 44,
+                "start_line": 8
+              }
+            },
+            "span": {
+              "end_column": 45,
+              "end_line": 8,
+              "file": "slot.cpp",
+              "start_column": 44,
+              "start_line": 8
+            },
+            "value_type": {
+              "kind": "pointer",
+              "pointee": {
+                "declaration_id": "c:@S@Cell>#$@S@__click_T",
+                "is_const": false,
+                "kind": "record",
+                "name": "Cell__param_T"
+              }
+            }
+          }
+        }
+      ],
+      "declaration_id": "c:@S@Owner>#$@S@__click_T@F@insert#*$@S@Cell>#S0_#",
+      "declared_noexcept": true,
+      "function_kind": {
+        "is_const": false,
+        "kind": "method",
+        "record_declaration_id": "c:@S@Owner>#$@S@__click_T",
+        "record_name": "Owner__param_T"
+      },
+      "link_symbol": "_ZN5OwnerI9__click_TE6insertEP4CellIS0_E",
+      "name": "Owner__param_T_insert",
+      "parameter_type_spellings": [
+        "Cell<T> *"
+      ],
+      "parameters": [
+        {
+          "declaration_id": "c:@S@Owner>#$@S@__click_T@F@insert#*$@S@Cell>#S0_#@this",
+          "name": "self",
+          "span": {
+            "end_column": 16,
+            "end_line": 8,
+            "file": "slot.cpp",
+            "start_column": 10,
+            "start_line": 8
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@Owner>#$@S@__click_T",
+              "is_const": false,
+              "kind": "record",
+              "name": "Owner__param_T"
+            }
+          }
+        },
+        {
+          "declaration_id": "c:slot.cpp@222@S@Owner>#$@S@__click_T@F@insert#*$@S@Cell>#S0_#@x",
+          "name": "x",
+          "span": {
+            "end_column": 27,
+            "end_line": 8,
+            "file": "slot.cpp",
+            "start_column": 17,
+            "start_line": 8
+          },
+          "value_type": {
+            "kind": "pointer",
+            "pointee": {
+              "declaration_id": "c:@S@Cell>#$@S@__click_T",
+              "is_const": false,
+              "kind": "record",
+              "name": "Cell__param_T"
+            }
+          }
+        }
+      ],
+      "path": [
+        "Owner<T>",
+        "insert"
+      ],
+      "return_type": {
+        "kind": "void"
+      },
+      "span": {
+        "end_column": 48,
+        "end_line": 8,
+        "file": "slot.cpp",
+        "start_column": 5,
+        "start_line": 8
+      }
+    }
+  ],
+  "records": [
+    {
+      "alignment_bytes": 4,
+      "byte_template_arguments": [],
+      "declaration_id": "c:@S@Cell>#I",
+      "destructor": null,
+      "fields": [
+        {
+          "declaration_id": "c:@S@Cell>#I@FI@value",
+          "name": "value",
+          "offset_bytes": 0,
+          "size_bytes": 4,
+          "span": {
+            "end_column": 40,
+            "end_line": 1,
+            "file": "slot.cpp",
+            "start_column": 33,
+            "start_line": 1
+          },
+          "value_type": {
+            "bits": 32,
+            "is_const": false,
+            "kind": "integer",
+            "signed": true,
+            "source_aliases": []
+          }
+        }
+      ],
+      "name": "Cell__int",
+      "path": [
+        "Cell<int>"
+      ],
+      "size_bytes": 4,
+      "span": {
+        "end_column": 43,
+        "end_line": 1,
+        "file": "slot.cpp",
+        "start_column": 1,
+        "start_line": 1
+      }
+    },
+    {
+      "alignment_bytes": 8,
+      "byte_template_arguments": [],
+      "declaration_id": "c:@S@Owner>#I",
+      "destructor": {
+        "declaration_id": "c:@S@Owner>#I@F@~Owner#",
+        "name": "Owner__int_destructor",
+        "span": {
+          "end_column": 11,
+          "end_line": 9,
+          "file": "slot.cpp",
+          "start_column": 5,
+          "start_line": 9
+        }
+      },
+      "fields": [
+        {
+          "declaration_id": "c:@S@Owner>#I@FI@p",
+          "name": "p",
+          "offset_bytes": 0,
+          "size_bytes": 8,
+          "span": {
+            "end_column": 25,
+            "end_line": 7,
+            "file": "slot.cpp",
+            "start_column": 5,
+            "start_line": 7
+          },
+          "value_type": {
+            "kind": "pointer",
+            "pointee": {
+              "declaration_id": "c:@S@Cell>#I",
+              "is_const": false,
+              "kind": "record",
+              "name": "Cell__int"
+            }
+          }
+        }
+      ],
+      "name": "Owner__int",
+      "path": [
+        "Owner<int>"
+      ],
+      "size_bytes": 8,
+      "span": {
+        "end_column": 2,
+        "end_line": 10,
+        "file": "slot.cpp",
+        "start_column": 1,
+        "start_line": 3
+      }
+    },
+    {
+      "alignment_bytes": 8,
+      "byte_template_arguments": [],
+      "declaration_id": "c:@S@Cell>#$@S@__click_T",
+      "destructor": null,
+      "fields": [
+        {
+          "declaration_id": "c:@S@Cell>#$@S@__click_T@FI@value",
+          "name": "value",
+          "offset_bytes": 0,
+          "size_bytes": 8,
+          "span": {
+            "end_column": 40,
+            "end_line": 1,
+            "file": "slot.cpp",
+            "start_column": 33,
+            "start_line": 1
+          },
+          "value_type": {
+            "is_const": false,
+            "kind": "parameter",
+            "name": "T"
+          }
+        }
+      ],
+      "name": "Cell__param_T",
+      "path": [
+        "Cell<T>"
+      ],
+      "size_bytes": 8,
+      "span": {
+        "end_column": 43,
+        "end_line": 1,
+        "file": "slot.cpp",
+        "start_column": 1,
+        "start_line": 1
+      }
+    },
+    {
+      "alignment_bytes": 8,
+      "byte_template_arguments": [],
+      "declaration_id": "c:@S@Owner>#$@S@__click_T",
+      "destructor": {
+        "declaration_id": "c:@S@Owner>#$@S@__click_T@F@~Owner#",
+        "name": "Owner__param_T_destructor",
+        "span": {
+          "end_column": 11,
+          "end_line": 9,
+          "file": "slot.cpp",
+          "start_column": 5,
+          "start_line": 9
+        }
+      },
+      "fields": [
+        {
+          "declaration_id": "c:@S@Owner>#$@S@__click_T@FI@p",
+          "name": "p",
+          "offset_bytes": 0,
+          "size_bytes": 8,
+          "span": {
+            "end_column": 25,
+            "end_line": 7,
+            "file": "slot.cpp",
+            "start_column": 5,
+            "start_line": 7
+          },
+          "value_type": {
+            "kind": "pointer",
+            "pointee": {
+              "declaration_id": "c:@S@Cell>#$@S@__click_T",
+              "is_const": false,
+              "kind": "record",
+              "name": "Cell__param_T"
+            }
+          }
+        }
+      ],
+      "name": "Owner__param_T",
+      "path": [
+        "Owner<T>"
+      ],
+      "size_bytes": 8,
+      "span": {
+        "end_column": 2,
+        "end_line": 10,
+        "file": "slot.cpp",
+        "start_column": 1,
+        "start_line": 3
+      }
+    }
+  ],
+  "schema": 62
+}

@@ -104,6 +104,29 @@ fn rewrite_byte_count<'a>(
     rewrite_stored_word(bytes, format, from, to)
 }
 
+/// `word` with each occurrence of `read` replaced by the value its own state
+/// records in the cell, if it records one. The read's version selects the
+/// value ([`with_read_over_write_operand`]); no fact does.
+///
+/// [`with_read_over_write_operand`]: crate::kernel::eval::with_read_over_write_operand
+pub(in crate::kernel) fn read_replaced_by_stored_value(
+    word: &KernelTerm,
+    read: &KernelTerm,
+) -> Option<KernelTerm> {
+    let KernelType::Program(ty) = read.ty() else {
+        return None;
+    };
+    let format = MachineIntegerType::from_program_type(*ty)?;
+    let stored = crate::kernel::eval::with_read_over_write_operand(read, |value| {
+        StoredMachineTerm::from_operand(value)
+    })?;
+    shared::rewrite(
+        word,
+        read,
+        &shared::replacement_word(stored.operand_root(), format),
+    )
+}
+
 /// A stored machine word rewritten from its root, kept at `format`.
 fn rewrite_stored_word(
     bytes: &StoredMachineTerm,
@@ -122,7 +145,7 @@ fn rewrite_stored_word(
         .expect("rewritten machine word")
 }
 
-pub(in crate::kernel) use shared::clear as clear_shared_exact_rewrite_cache;
+pub(in crate::kernel) use shared::{clear as clear_shared_exact_rewrite_cache, replacement_word};
 
 /// Rebuild the top-level goal in the same form as specification lowering.
 /// For example, substituting `mid == 0` in `mid <= len` can leave an
@@ -236,6 +259,42 @@ impl CheckedEqualityRewrite {
 
     pub fn proposition(&self) -> &Proposition {
         &self.proposition
+    }
+
+    /// Describe the resources of a rewritten `separate` or `contains` goal as
+    /// a goal written in `state` does. The rewrite replaces their arguments,
+    /// and since when a resource has been held depends on those.
+    pub fn restate_resources_in(&mut self, state: &crate::kernel::StateDescription) {
+        fn restate(
+            proposition: &Proposition,
+            state: &crate::kernel::StateDescription,
+        ) -> Option<Proposition> {
+            let resource = |resource: &Resource| Box::new(resource.restated_in(state));
+            Some(match proposition {
+                Proposition::ResourceSeparate { left, right } => Proposition::ResourceSeparate {
+                    left: resource(left),
+                    right: resource(right),
+                },
+                Proposition::ResourceContains { parent, child } => Proposition::ResourceContains {
+                    parent: resource(parent),
+                    child: resource(child),
+                },
+                Proposition::And(left, right) => {
+                    let (new_left, new_right) = (restate(left, state), restate(right, state));
+                    if new_left.is_none() && new_right.is_none() {
+                        return None;
+                    }
+                    Proposition::And(
+                        new_left.map_or_else(|| left.clone(), Into::into),
+                        new_right.map_or_else(|| right.clone(), Into::into),
+                    )
+                }
+                _ => return None,
+            })
+        }
+        if let Some(restated) = restate(&self.proposition, state) {
+            self.proposition = restated;
+        }
     }
 
     /// A presentation must round-trip to the checked result, including
@@ -1233,7 +1292,8 @@ fn rewrite_through_loaded_address_base(
     ) -> Address {
         crate::instrumentation::record_deterministic_work(1);
         let bytes = scalar.map_or(crate::kernel::C_POINTER_BYTE_WIDTH, |(_, bytes)| bytes);
-        let point = site.reread_at_site(&address, Some(bytes));
+        let extent = scalar.map_or(bytes.into(), |(kind, bytes)| kind.access_extent(bytes));
+        let point = site.reread_at_site(&address, Some(extent));
         match scalar {
             Some((kind, _)) => Address::symbolic(crate::kernel::eval::mint_load_variable_at(
                 &point, &address, kind, site, bytes,
@@ -1307,7 +1367,7 @@ fn pointer_congruence_rewrite(
     goal: &Proposition,
     left: &Address,
     right: &Address,
-) -> Option<Proposition> {
+) -> Result<Option<Proposition>, AtomicRewriteRefusal> {
     let rewrite = if let AddressBase::Symbolic(variable) = left.base
         && matches!(left.offset.view(), OffsetView::Constant(0))
     {
@@ -1327,7 +1387,7 @@ fn pointer_offset_congruence_rewrite(
     goal: &Proposition,
     left: &AddressOffset,
     right: &AddressOffset,
-) -> Option<Proposition> {
+) -> Result<Option<Proposition>, AtomicRewriteRefusal> {
     let rewrite = super::term_rewrite::TermRewrite::for_pointer_offset_exact(left, right);
     rewrite_pointer_inputs(goal, rewrite)
 }
@@ -1335,7 +1395,7 @@ fn pointer_offset_congruence_rewrite(
 fn rewrite_pointer_inputs(
     goal: &Proposition,
     mut rewrite: super::term_rewrite::TermRewrite<'_>,
-) -> Option<Proposition> {
+) -> Result<Option<Proposition>, AtomicRewriteRefusal> {
     rewrite.enable_registered_load_resolution();
     // Preserve an equation as an equation for either storage form. Let
     // the same occurrence selector handle pattern shadowing, pointer
@@ -1346,7 +1406,12 @@ fn rewrite_pointer_inputs(
         }
         _ => rewrite.proposition(goal),
     };
-    (rewrite.refusal().is_none() && &rewritten != goal).then_some(rewritten)
+    if rewrite.refusal().is_some() {
+        return Err(AtomicRewriteRefusal::Refused(
+            "pointer rewrite exceeded its supported scope".into(),
+        ));
+    }
+    Ok((&rewritten != goal).then_some(rewritten))
 }
 
 /// Why one atomic proposition was not rewritten by an equality.
@@ -1537,6 +1602,41 @@ fn rewrite_atomic_by_word_equality(
     Ok(result)
 }
 
+/// Whether an address is written as an ordinary object pointer.
+fn is_object_pointer_address(address: &Address) -> bool {
+    address != &Address::null()
+        && match &address.base {
+            AddressBase::Load(load) => load
+                .point()
+                .seen_memory()
+                .memory()
+                .known_retained_value(load.cell())
+                .is_some_and(|value| value.program_type().is_object_pointer()),
+            AddressBase::PureFunctionApplication(application) => {
+                // A source-level pointer-returning call is an ordinary
+                // pointer operand. Internal address encodings have
+                // their own comparison forms.
+                !application.name().starts_with('$')
+            }
+            AddressBase::Concrete(_)
+            | AddressBase::ExternalArgument
+            | AddressBase::ExternalObject(_)
+            | AddressBase::Heap(_)
+            | AddressBase::AutomaticLocal { .. }
+            | AddressBase::StaticObject { .. } => true,
+            _ => false,
+        }
+}
+
+/// Whether a rewrite puts the operands of an address comparison within one
+/// object in two objects. `p - 1 == p + 7` compares addresses, but `q == p + 7`
+/// compares pointers, so the rewritten claim is on the two address words.
+pub(super) fn rewrite_leaves_object(before: [&Address; 2], after: [&Address; 2]) -> bool {
+    before[0].object_identity() == before[1].object_identity()
+        && after[0].object_identity() != after[1].object_identity()
+        && after.into_iter().all(is_object_pointer_address)
+}
+
 fn rewrite_address_goal(
     [left, right]: [SharedAddress; 2],
     polarity: bool,
@@ -1548,32 +1648,11 @@ fn rewrite_address_goal(
     let right = rewrite(right_point).ok_or(POINTER_REWRITE_REFUSAL)?;
     // Once both operands are written as ordinary object pointers, the
     // comparison lowers as a numeric pointer comparison. Preserve the
-    // address-only meaning of the original null test.
-    if (left_point == &Address::null() || right_point == &Address::null())
-        && [&left, &right].into_iter().all(|address| {
-            address != &Address::null()
-                && match &address.base {
-                    AddressBase::Load(load) => load
-                        .point()
-                        .seen_memory()
-                        .memory()
-                        .known_retained_value(load.cell())
-                        .is_some_and(|value| value.program_type().is_object_pointer()),
-                    AddressBase::PureFunctionApplication(application) => {
-                        // A source-level pointer-returning call is an ordinary
-                        // pointer operand. Internal address encodings have
-                        // their own comparison forms.
-                        !application.name().starts_with('$')
-                    }
-                    AddressBase::Concrete(_)
-                    | AddressBase::ExternalArgument
-                    | AddressBase::ExternalObject(_)
-                    | AddressBase::Heap(_)
-                    | AddressBase::AutomaticLocal { .. }
-                    | AddressBase::StaticObject { .. } => true,
-                    _ => false,
-                }
-        })
+    // address-only meaning of the original null test, or of a comparison
+    // within one object whose operands the rewrite puts in two.
+    let null_test = left_point == &Address::null() || right_point == &Address::null();
+    if (null_test && [&left, &right].into_iter().all(is_object_pointer_address))
+        || rewrite_leaves_object([left_point, right_point], [&left, &right])
     {
         return Ok(Proposition::condition_is(
             StoredConditionTerm::numeric_pointer_address_equal(&left, &right),
@@ -1929,6 +2008,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 | Resource::PopulationAuthority(_)
                 | Resource::Instance(_)
                 | Resource::ConditionalMutexGuard(_)
+                | Resource::Completion(_)
                 | Resource::MutexGuard(_)
                 | Resource::MutexLive(_)
                 | Resource::MutexUse(_)
@@ -2013,7 +2093,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 child: Box::new(rewrite_resource_offset(child, left, right)?),
             },
             _ => {
-                return pointer_offset_congruence_rewrite(goal, left, right).ok_or_else(|| {
+                return pointer_offset_congruence_rewrite(goal, left, right)?.ok_or_else(|| {
                     AtomicRewriteRefusal::Absent(
                         "`rewrite` pointer-offset equality does not occur in this goal".to_string(),
                     )
@@ -2021,7 +2101,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
             }
         };
         if &rewritten == goal {
-            return pointer_offset_congruence_rewrite(goal, left, right).ok_or_else(|| {
+            return pointer_offset_congruence_rewrite(goal, left, right)?.ok_or_else(|| {
                 AtomicRewriteRefusal::Absent(
                     "`rewrite` equality does not occur in the current goal".to_string(),
                 )
@@ -2268,7 +2348,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
                         .then_some(condition)
                         .is_some() =>
             {
-                return pointer_congruence_rewrite(goal, left, right).ok_or_else(|| {
+                return pointer_congruence_rewrite(goal, left, right)?.ok_or_else(|| {
                     AtomicRewriteRefusal::Absent(
                         "`rewrite` pointer equality does not occur in this goal".to_string(),
                     )
@@ -2284,12 +2364,25 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 goal.clone()
             }
             _ => {
-                return pointer_congruence_rewrite(goal, left, right)
-                    .ok_or_else(|| "`rewrite` pointer equality expects a condition goal".into());
+                return pointer_congruence_rewrite(goal, left, right)?.ok_or_else(|| {
+                    // An algebraic equation can be stored directly or as a
+                    // condition. Either way, a missing occurrence here leaves
+                    // the other parts of a compound goal available to rewrite.
+                    if matches!(
+                        goal,
+                        Proposition::Equal(Term::Algebraic(_), Term::Algebraic(_))
+                    ) {
+                        AtomicRewriteRefusal::Absent(
+                            "`rewrite` pointer equality does not occur in this goal".into(),
+                        )
+                    } else {
+                        "`rewrite` pointer equality expects a condition goal".into()
+                    }
+                });
             }
         };
         if &rewritten == goal {
-            return pointer_congruence_rewrite(goal, left, right).ok_or_else(|| {
+            return pointer_congruence_rewrite(goal, left, right)?.ok_or_else(|| {
                 AtomicRewriteRefusal::Absent(
                     "`rewrite` equality does not occur in the current goal".to_string(),
                 )
@@ -2319,7 +2412,21 @@ fn rewrite_atomic_proposition_by_exact_equality(
         if range.has_wide_bounds() && !full_width_equality {
             bound.clone()
         } else {
-            rewrite_stored_word(bound, range.bound_format(), operands.0, operands.1)
+            let observed = range.bound_format();
+            let rewritten = rewrite_stored_word(bound, observed, source, replacement);
+            // A `uint32` value written as an `int32` bound is a conversion.
+            if crate::kernel::is_sign_cast32(format, observed)
+                && bound.operand_root() != rewritten.operand_root()
+                && rewritten.operand_root() == &replacement_word(replacement, observed)
+            {
+                return StoredMachineTerm::from_root(
+                    replacement
+                        .with_machine_observation_type(format)
+                        .checking_machine_cast_preserving_sign_pairs(format, observed),
+                )
+                .expect("converted range bound");
+            }
+            rewritten
         }
     };
     let rewrite_resource_leaf = |resource: &Resource| match resource {
@@ -2340,6 +2447,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
         | Resource::PopulationAuthority(_)
         | Resource::Instance(_)
         | Resource::ConditionalMutexGuard(_)
+        | Resource::Completion(_)
         | Resource::MutexGuard(_)
         | Resource::MutexLive(_)
         | Resource::MutexUse(_)

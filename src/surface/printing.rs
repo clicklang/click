@@ -1,5 +1,5 @@
 use super::diagnostics::{
-    ProofLiteralSourceScope, aligned_sugar, describe_contract_expression,
+    ProofLiteralSourceScope, WrittenProofScope, aligned_sugar, describe_contract_expression,
     describe_contract_segment, describe_program_expression, describe_program_point_ref,
     describe_program_point_selector, describe_resource_subject, object_at_address,
     program_point_aligned_sugar,
@@ -296,10 +296,20 @@ fn integer_comparison_type(other: &SyntaxTerm) -> Option<&'static str> {
     }
 }
 
-/// Whether a printed comparison types this operand's arithmetic itself. An
-/// operand it does not type needs its cast from whoever produces it.
-pub(super) fn comparison_types_arithmetic(expression: &SyntaxTerm) -> bool {
-    machine_arithmetic(expression, None).is_some()
+/// Whether a printed comparison casts this operand's arithmetic to `ty`. The
+/// printer sees only typed literals, so it writes `int32` for `n - 1` even
+/// where `n` is a `uint64`. An operand it leaves untyped, or types otherwise,
+/// needs its cast from whoever produces it.
+pub(super) fn comparison_types_arithmetic_as(expression: &SyntaxTerm, ty: ProgramType) -> bool {
+    machine_arithmetic(expression, None).is_some_and(|written| {
+        matches!(
+            (written, ty),
+            ("int32", ProgramType::Int32)
+                | ("uint32", ProgramType::UInt32)
+                | ("int64", ProgramType::Int64)
+                | ("uint64", ProgramType::UInt64)
+        )
+    })
 }
 
 /// Preserve the existing machine-arithmetic type barrier both at states
@@ -938,6 +948,7 @@ fn with_lexical_binder_names(render: impl Fn() -> String) -> String {
 
 pub(super) fn format_partial_tactic_sequence(tactics: &[ProofTactic]) -> String {
     with_lexical_binder_names(|| {
+        let _written_proof = WrittenProofScope::enter();
         let _proof_literals = ProofLiteralSourceScope::enter();
         let mut output = String::new();
         write_tactics(&mut output, tactics, 0);
@@ -954,6 +965,7 @@ pub fn format_proof_certificate(certificate: &ProofCertificate) -> String {
 /// writes a certificate's.
 pub(in crate::surface) fn format_proof_block(tactics: &[ProofTactic]) -> String {
     with_lexical_binder_names(|| {
+        let _written_proof = WrittenProofScope::enter();
         let _proof_literals = ProofLiteralSourceScope::enter();
         let mut output = String::from("by {\n");
         write_tactics(&mut output, tactics, 1);
@@ -1884,7 +1896,25 @@ fn spell_names(symbols: &names::SymbolTable, source: &str) -> Result<String, Cli
     let mut output = String::with_capacity(source.len());
     let mut copied = 0;
     let mut index = 0;
+    let rust = super::diagnostics::rust_spelling();
     while index < tokens.len() {
+        // Match patterns, type arguments and resource heads can all name
+        // an imported datatype. Spell whole paths at the same token boundary
+        // as module names, leaving literals and partial method names alone.
+        let token = &tokens[index];
+        if rust
+            && crate::languages::rust::names::is_rust_name(&token.text)
+            && crate::languages::rust::names::call_path_is_whole(&token.text)
+            && let Some(path) = crate::languages::rust::names::rust_display_name(&token.text)
+        {
+            output.push_str(&source[copied..token.span.start]);
+            output.push_str(&crate::languages::rust::names::display_parameter_names(
+                &path,
+            ));
+            copied = token.span.end;
+            index += 1;
+            continue;
+        }
         if tokens[index].text != "click" {
             index += 1;
             continue;

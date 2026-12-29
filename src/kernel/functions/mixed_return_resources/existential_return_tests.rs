@@ -125,7 +125,7 @@ fn existential_witness_memory_does_not_receive_parameter_borrow_custody() {
     assert_eq!(body.boundary, vec![body.transfers[1].fact.clone()]);
     let held = body.boundary[0].clone();
     let frame = ResourceContext::new_with_equalities(&facts).unchecked_with_fact(held.clone());
-    frame.synchronize_memory_equalities(&facts);
+    frame.admit_memory_input(&facts);
     let error = produced_composite_frontier_conflict(
         &frame,
         std::iter::once((

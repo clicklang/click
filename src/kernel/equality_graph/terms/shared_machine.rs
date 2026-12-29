@@ -1161,8 +1161,10 @@ mod tests {
                 for truth in [false, true] {
                     let mut admitted = TermClasses::default();
                     assert!(admitted.admit_machine_comparison(format, relation, operands, truth));
-                    assert!(admitted.knows_machine_comparison(format, relation, operands, truth));
-                    assert!(!admitted.knows_machine_comparison(format, relation, operands, !truth));
+                    let key =
+                        admitted.register_machine_comparison_operands(format, relation, operands);
+                    assert!(admitted.lookup_comparison(key, truth));
+                    assert!(!admitted.lookup_comparison(key, !truth));
                 }
 
                 classes.add_machine_equality(W::of_machine_type(format), [&x, &y].map(V::Shared));

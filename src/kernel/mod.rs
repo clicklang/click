@@ -22,12 +22,6 @@ pub use source_access::{
 };
 pub use source_access::{StatementAssignSource, StatementStoreSource};
 
-/// Version of the resource and stable-view semantics used by proof
-/// artifacts.  This is deliberately separate from source and compiler
-/// identities: changing the authority interpretation must invalidate an old
-/// certificate even when its inputs are byte-identical.
-pub const RESOURCE_SEMANTICS_VERSION: u32 = 117;
-
 pub mod assumptions;
 mod difference_graph;
 pub mod effective_type;
@@ -45,6 +39,7 @@ pub mod fact_stability;
 mod fold_read_summary;
 mod functions;
 mod integer_exclusions;
+mod literal_bytes;
 pub use functions::call_supplier_selection;
 mod owned_footprint_reach;
 pub use owned_footprint_reach::strongly_connected_components;
@@ -61,7 +56,6 @@ mod thread_confinement;
 pub use functions::ResourceBodyClauseRecord;
 pub use functions::check_produced_view_source;
 pub use functions::interface_join_instance_fields;
-pub use functions::returned_range_is_initialized;
 #[cfg(test)]
 pub(crate) use functions::rewrite_resource_instance;
 pub(crate) use functions::rewrite_resource_instance_selecting_children;
@@ -69,17 +63,16 @@ pub use functions::unfold_resource_instance_naming_cells;
 pub use functions::with_program_function_result;
 pub use functions::{
     ContainedValueDomain, ContainedValueSlot, InstantiatedCompositeResourceFacts,
-    composite_body_unwritten_range, composite_resource_contained_value_domains,
-    instance_body_memory_children, instantiate_composite_resource_facts_at,
-    instantiate_composite_resource_facts_in, instantiate_private_member_body_facts,
-    lower_composite_resource_condition, lower_composite_resource_contained,
-    lower_composite_resource_required_facts, open_composite_body_initialization,
-    open_instance_body_initialization,
+    composite_body_unwritten_range, composite_extents_kept_since_opened,
+    composite_resource_contained_value_domains, instance_body_memory_children,
+    instantiate_composite_resource_facts_at, instantiate_composite_resource_facts_in,
+    instantiate_private_member_body_facts, lower_composite_resource_condition,
+    lower_composite_resource_contained, lower_composite_resource_required_facts,
+    open_composite_body_initialization, open_instance_body_initialization,
+    remember_opened_composite,
 };
-pub use functions::{
-    held_range_is_written, memory_range_is_initialized, range_is_stated_defined,
-    with_unwritten_range,
-};
+pub use functions::{borrowed_range_keeps_initialization, returned_range_is_initialized};
+pub use functions::{held_range_is_written, range_is_stated_defined, with_unwritten_range};
 pub use resource_description::{ResourceDescription, ResourceReference};
 pub use thread_confinement::propagate_body_reach;
 mod iterated;
@@ -148,6 +141,7 @@ pub use fold_read_summary::{CheckedFoldReadSummary, FoldReadDecline, FoldReadDef
 pub use fold_read_summary::{
     clear_fold_read_summaries, register_fold_read_definition, registered_fold_read_summary,
 };
+pub use types::{MAX_VALUE_CELL_BYTES, ValueLayout, ValueLayoutScope, ValueLayouts};
 pub mod reasoning;
 pub use reasoning::order_reasoning::automatic_enumeration_fits;
 #[cfg(any(test, feature = "test-support"))]
@@ -203,7 +197,6 @@ pub use eval::is_load_variable;
 pub use eval::is_load_variable_defining_fact;
 #[cfg(any(test, feature = "test-support"))]
 pub use eval::is_store_fact;
-pub use eval::load_term_access_width_at;
 #[cfg(any(test, feature = "test-support"))]
 pub use eval::load_variable_fact_census;
 #[cfg(any(test, feature = "test-support"))]
@@ -232,6 +225,7 @@ pub use eval::{ScalarReadObservation, scalar_read_observation};
 pub use eval::{
     UndefinedBehaviorSite, locate_undefined_behavior, locate_undefined_behavior_in_condition,
 };
+pub use eval::{load_term_access_extent_at, load_term_access_width_at};
 pub use eval::{registered_load_for_variable, registered_load_point_for_variable};
 pub use eval::{registered_load_kind_for_variable, registered_load_read_for_variable};
 pub use functions::ResourceModelArmDecision;
@@ -240,11 +234,11 @@ pub use functions::StorageWriteOutsideFootprint;
 pub use functions::arm_algebraic_payload_spelling;
 pub use functions::checked_composite_projection_evidence;
 pub use functions::decide_resource_model_arm;
-pub use functions::establish_resource_derived_loop_frames;
 pub use functions::evaluate_guarded_contract_condition_with_loop_entry;
 pub use functions::guard_contract_refusal;
 pub use functions::initialize_program_function_globals;
 pub use functions::initialize_program_program_storage;
+pub use functions::initialize_registered_program_storage;
 #[cfg(test)]
 pub(crate) use functions::measure_resource_clause_attempts;
 pub use functions::modified_by_value_aggregate_parameter_with_current_ensure_in_source;
@@ -253,15 +247,16 @@ pub use functions::publish_instance_arms;
 pub(crate) use functions::select_resource_model_arm;
 pub use functions::symbolic_call_result;
 pub use functions::with_static_pointer_read_cached;
+pub use functions::{LoopFrameRefusal, establish_resource_derived_loop_frames};
 pub use functions::{
     contract_entry_partition_facts, evaluate_function_resource_context_with_metadata,
     quantified_resource_requirement_assumptions, resource_clause_position_note,
     resource_clause_stall_note, unmatched_instance_body_views,
 };
-pub use loops::LoopBinder;
 #[cfg(test)]
 pub(crate) use loops::loop_state_components_match_at_back_edge;
 pub use loops::memory_range_bounds_refusal;
+pub use loops::{LocalsLeftFreed, LoopBinder};
 pub use loops::{
     LoopConditionFeasibility, classify_loop_condition,
     loop_binder_state_components_match_at_back_edge, loop_structural_descent_failure,
@@ -389,6 +384,7 @@ pub struct VerificationSessionState {
     opening_witnesses: u64,
     witness_floor: u64,
     mints: u64,
+    value_layouts: types::ValueLayouts,
 }
 
 /// The kernel tables of the session a returned error was built in, which
@@ -519,6 +515,7 @@ impl VerificationSession {
             opening_witnesses: quantifiers::opening_witness_count(),
             witness_floor: quantifiers::witness_floor(),
             mints: model_fields::mint_count(),
+            value_layouts: types::ValueLayouts::current(),
         }
     }
 
@@ -575,6 +572,7 @@ fn install_session_tables(state: &VerificationSessionState) {
     quantifiers::reset_opening_witnesses(state.opening_witnesses);
     quantifiers::reset_witness_floor(state.witness_floor);
     model_fields::reset_mints(state.mints);
+    state.value_layouts.clone().install();
     reasoning::clear_memory_lacks_variable();
     eval::clear_load_canonicalization_caches();
     memory_history::clear_canonical_form_caches();

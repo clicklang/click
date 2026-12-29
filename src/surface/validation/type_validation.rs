@@ -2742,7 +2742,10 @@ pub(super) fn validate_to_nat_argument_type(
     // conversion's expected Integer type instead of selecting C arithmetic.
     let valid = match argument {
         SyntaxTerm::IntegerLiteral(_) => true,
-        SyntaxTerm::Binding(name) => !variables.contains_key(name),
+        SyntaxTerm::Binding(name)
+        | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+            crate::kernel::BindingName::Named(name),
+        )) => !variables.contains_key(name),
         SyntaxTerm::Negate(inner)
         | SyntaxTerm::Old(inner)
         | SyntaxTerm::Exact(inner)
@@ -2976,8 +2979,7 @@ fn infer_spec_value_type(
                 }
                 (SpecValueType::Scalar(a), SpecValueType::Scalar(b)) => {
                     Ok(SpecValueType::Scalar(match (a, b) {
-                        (Some(a), Some(b)) if click_types_compatible(a, b) => Some(a),
-                        (Some(_), Some(_)) => None,
+                        (Some(a), Some(b)) => conditional_scalar_type(a, b),
                         (Some(ty), None) | (None, Some(ty)) => Some(ty),
                         (None, None) => None,
                     }))
@@ -3254,6 +3256,7 @@ fn validate_resource_subject_expression_types(
         }
         ResourceSubject::Footprint(_)
         | ResourceSubject::ParameterObject { .. }
+        | ResourceSubject::RegionResource { .. }
         | ResourceSubject::Parameter { .. }
         | ResourceSubject::Shadowed { .. }
         | ResourceSubject::Instance { .. }
@@ -3674,6 +3677,21 @@ pub(in crate::surface) fn literal_fits(
     argument: &SyntaxTerm,
     expected: InterfaceType,
 ) -> Option<bool> {
+    literal_value(argument, expected).map(|value| value.is_some())
+}
+
+/// The value of an integer literal that the integer type `expected` holds.
+pub(in crate::surface) fn literal_at(
+    argument: &SyntaxTerm,
+    expected: InterfaceType,
+) -> Option<crate::kernel::MachineIntegerConstant> {
+    literal_value(argument, expected).flatten()
+}
+
+fn literal_value(
+    argument: &SyntaxTerm,
+    expected: InterfaceType,
+) -> Option<Option<crate::kernel::MachineIntegerConstant>> {
     let text = match argument {
         SyntaxTerm::IntegerLiteral(text) => text.clone(),
         SyntaxTerm::Negate(inner) => match inner.as_ref() {
@@ -3683,7 +3701,9 @@ pub(in crate::surface) fn literal_fits(
         _ => return None,
     };
     let ty = crate::kernel::MachineIntegerType::from_program_type(expected.to_kernel_type())?;
-    Some(crate::kernel::MachineIntegerConstant::parse_decimal(ty, &text).is_some())
+    Some(crate::kernel::MachineIntegerConstant::parse_decimal(
+        ty, &text,
+    ))
 }
 
 pub(in crate::surface) fn click_types_compatible(
@@ -3743,7 +3763,9 @@ pub(in crate::surface) fn click_types_compatible(
 /// Whether `actual` may be passed for parameter `index` of resource `name`.
 /// A resource argument follows the predicate rule,
 /// [`click_argument_types_compatible`]: a character pointer is passed as
-/// `uint8` bytes, so `cstr_at(s, n)` takes a C `char *s`.
+/// `uint8` bytes, so `cstr_at(s, n)` takes a C `char *s`. An integer converts
+/// only where the parameter's type holds its every value
+/// ([`implicitly_converts`]), and a literal where it holds the literal.
 fn check_resource_argument_type(
     name: &str,
     index: usize,
@@ -3752,8 +3774,19 @@ fn check_resource_argument_type(
     actual: InterfaceType,
     context: &str,
 ) -> Result<(), ClickError> {
+    // `allocation`'s size also takes a literal only its `uint64` form holds.
+    if literal_fits(argument, expected) == Some(false)
+        && name != ResourceFact::ALLOCATION_RESOURCE_NAME
+    {
+        return Err(ClickError::new(format!(
+            "resource `{name}` argument {index}: `{}` is not a value of {} in {context}",
+            crate::surface::diagnostics::describe_contract_expression(argument),
+            describe_interface_type(expected)
+        )));
+    }
     if resource_types_compatible(name, index, actual, expected)
         || crate::surface::lowering::argument_is_null_pointer_constant(argument, expected)
+        || literal_fits(argument, expected) == Some(true)
     {
         return Ok(());
     }
@@ -3767,9 +3800,10 @@ fn check_resource_argument_type(
         )
     } else {
         format!(
-            "resource `{name}` argument {index} expects {}, got {} in {context}",
+            "resource `{name}` argument {index} expects {}, got {} in {context}{}",
             describe_interface_type(expected),
-            describe_interface_type(actual)
+            describe_interface_type(actual),
+            super::algebraic_types::written_conversion_hint(actual, expected)
         )
     };
     Err(ClickError::new(message))
@@ -3795,6 +3829,12 @@ fn resource_types_compatible(
         && expected == InterfaceType::Opaque.ptr()
     {
         return actual.is_object_pointer() || actual.array_length().is_some();
+    }
+    let integer = |ty: InterfaceType| {
+        crate::kernel::MachineIntegerType::from_program_type(ty.to_kernel_type()).is_some()
+    };
+    if name != ResourceFact::ALLOCATION_RESOURCE_NAME && integer(actual) && integer(expected) {
+        return implicitly_converts(actual, expected);
     }
     click_argument_types_compatible(actual, expected)
 }
@@ -3846,7 +3886,8 @@ pub(super) fn infer_contract_expression_type(
         SyntaxTerm::Resource(_) => Err(ClickError::new("a Resource descriptor is not a C value")),
         SyntaxTerm::RegionResult(_)
         | SyntaxTerm::RegionAllocation(_)
-        | SyntaxTerm::RegionParameter { .. } => Ok(None),
+        | SyntaxTerm::RegionParameter { .. }
+        | SyntaxTerm::RegionResource { .. } => Ok(None),
         SyntaxTerm::Lambda { .. } => Err(ClickError::new(
             "a specification lambda is not a scalar value",
         )),
@@ -4084,12 +4125,7 @@ pub(super) fn infer_contract_expression_type(
             let else_type =
                 infer_contract_expression_type(else_branch, variables, click_functions, context)?;
             Ok(match (then_type, else_type) {
-                (Some(then_type), Some(else_type))
-                    if click_types_compatible(then_type, else_type) =>
-                {
-                    Some(then_type)
-                }
-                (Some(_), Some(_)) => None,
+                (Some(then_type), Some(else_type)) => conditional_scalar_type(then_type, else_type),
                 (Some(interface_type), None) | (None, Some(interface_type)) => Some(interface_type),
                 (None, None) => None,
             })
@@ -4747,6 +4783,20 @@ pub(in crate::surface) fn binary_result_type(
     }
 }
 
+/// The type of an `if` with branches of these types. Two integer types take
+/// the one C's usual arithmetic conversions give them (C11 6.5.15p5), which
+/// is the type lowering converts each branch to.
+fn conditional_scalar_type(left: InterfaceType, right: InterfaceType) -> Option<InterfaceType> {
+    let integer = |ty: InterfaceType| {
+        crate::kernel::MachineIntegerType::from_program_type(ty.to_kernel_type()).is_some()
+    };
+    if left != right && integer(left) && integer(right) {
+        arithmetic_result_type(Some(left), Some(right))
+    } else {
+        click_types_compatible(left, right).then_some(left)
+    }
+}
+
 pub(in crate::surface) fn arithmetic_result_type(
     left: Option<InterfaceType>,
     right: Option<InterfaceType>,
@@ -4992,6 +5042,7 @@ pub(super) fn validate_resource_clause(
             )
         }
         ResourceClause::Declared {
+            kind,
             name,
             arguments,
             parameter_types,
@@ -5011,7 +5062,14 @@ pub(super) fn validate_resource_clause(
                     context,
                 )?;
             }
-            let Some(arity) = resources.get(name) else {
+            // The runtime contributes this primitive locally. A user
+            // declaration of the same spelling has its own checked kind.
+            let arity = if *kind == crate::surface::ResourceKind::Completion {
+                Some(&1)
+            } else {
+                resources.get(name)
+            };
+            let Some(arity) = arity else {
                 return Err(ClickError::new(format!(
                     "unknown resource `{name}` in {context}{}",
                     crate::surface::validation::library_import_hint(name)

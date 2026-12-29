@@ -189,7 +189,8 @@ fn a_seeded_entry_and_its_unfold_quote_the_same_loadability_state() {
         let Proposition::MemoryLoadable { memory, .. } = claimed else {
             unreachable!()
         };
-        assert_eq!(&memory, entry.memory());
+        // The setup's storage, without the cells it named.
+        assert_eq!(memory, start.memory().clone().with_block("input", 4));
         assert_ne!(&memory, start.memory());
         // Sharing a point identifier does not make an arbitrary memory
         // one of its views.
@@ -265,5 +266,67 @@ fn a_clause_identity_lookup_ignores_other_clauses_with_equal_bodies() {
         assert!(!written);
         assert_eq!(registered, Some(PredicateClause::Ensure(clauses - 1)));
         assert_eq!(work, 2, "{clauses} clauses: {work} work");
+    }
+}
+
+/// Selecting any payload pays for the constructor's indexed type lookup.
+/// Neither an empty arm nor an unknown discriminant licenses its siblings.
+#[test]
+fn selecting_an_owned_payload_ignores_unrelated_variants() {
+    let mut baseline = None;
+    const REPETITIONS: usize = 16;
+    for size in [8usize, 64, 512] {
+        let _session = VerificationSession::enter();
+        let variants = (0..size)
+            .map(|i| AlgebraicVariantType {
+                name: format!("Arm{i}"),
+                fields: vec![AlgebraicValueType::Program(ProgramType::UInt32)],
+            })
+            .collect::<Vec<_>>();
+        let ranges = variants
+            .iter()
+            .enumerate()
+            .map(|(i, arm)| (arm.name.clone(), (i, if i == size - 1 { i } else { i + 1 })))
+            .collect();
+        let arms = ProgramResourceArms::new(0, ranges);
+        let ty = AlgebraicType::with_imports("Many".into(), vec![], variants.into(), []).unwrap();
+        let argument = |root| {
+            ResourceFieldValues::from_stored([StoredResourceField::from_program(
+                ExecutionValue::Shared(KernelTerm::program_parameter(root)),
+            )])
+        };
+        let known = |i| {
+            argument(
+                KernelConstructor::fixture(
+                    ty.clone(),
+                    format!("Arm{i}"),
+                    vec![crate::kernel::test_terms::uint32_literal(42)],
+                )
+                .into_term(),
+            )
+        };
+        let first = known(0);
+        let last = known(size - 2);
+        let empty = known(size - 1);
+        let unknown = argument(KernelTerm::variable(
+            KernelType::Algebraic(ty.clone()),
+            Variable(10993800),
+        ));
+        let assumptions = crate::kernel::PureFactContext::new();
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            for _ in 0..REPETITIONS {
+                assert_eq!(arms.select(&first, &assumptions), Some(0..1));
+                assert_eq!(arms.select(&last, &assumptions), Some(size - 2..size - 1));
+                assert_eq!(arms.select(&empty, &assumptions), Some(size - 1..size - 1));
+                assert_eq!(arms.select(&unknown, &assumptions), None);
+            }
+        });
+        assert!(work >= 4 * REPETITIONS);
+        // The three constructor operands each pay one comparison per
+        // additional level in AlgebraicType::variant_index. No other step
+        // should grow with the number of unrelated arms.
+        let extra_levels = (size.ilog2() - 8usize.ilog2()) as usize;
+        let bound = *baseline.get_or_insert(work) + 3 * REPETITIONS * extra_levels;
+        assert!(work <= bound, "{size} variants: {work} work, limit {bound}");
     }
 }

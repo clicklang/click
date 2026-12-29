@@ -85,3 +85,45 @@ fn wide_normalization_candidates_keep_shared_endpoint_keys() {
     assert!(costs[1] <= costs[0] * 5 + 100, "{costs:?}");
     assert!(costs[2] <= costs[1] * 5 + 100, "{costs:?}");
 }
+
+/// Covering a `uint64` byte window of a member from an `int32`-counted struct
+/// owner reads the two ranges' endpoints. Unrelated facts and facts about the
+/// same block's other bounds do not add work.
+#[test]
+fn int32_owner_covering_a_wide_member_window_ignores_ambient_facts() {
+    use crate::kernel::test_terms as t;
+    let (mut hits, mut misses) = (Vec::new(), Vec::new());
+    for size in [16u32, 64, 256] {
+        let _session = VerificationSession::enter();
+        let base = Address::symbolic(Variable(1_018_600));
+        let member = base.with_offset(AddressOffset::constant(4));
+        let mut facts = PureFactContext::new();
+        for i in 0..size {
+            let count = t::uint64_var(Variable(1_018_700 + u64::from(i)));
+            facts = facts.assume_condition_field(
+                t::root_condition::uint64_less_equal(count, t::uint64_literal(16)),
+                true,
+            );
+        }
+        let owner = t::int32_width_range(base, t::int32_literal(0u32), t::int32_literal(1u32), 20);
+        let window = |start, end| {
+            t::wide_range(
+                member.clone(),
+                t::uint64_literal(start),
+                t::uint64_literal(end),
+                1,
+            )
+        };
+        let (inside, past) = (window(12, 16), window(12, 17));
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            assert!(memory_range_covers(&owner, &inside, &facts));
+        });
+        hits.push(work);
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            assert!(!memory_range_covers(&owner, &past, &facts));
+        });
+        misses.push(work);
+    }
+    crate::instrumentation::assert_constant_work(&hits);
+    crate::instrumentation::assert_constant_work(&misses);
+}

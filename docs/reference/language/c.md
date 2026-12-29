@@ -8,6 +8,15 @@ The same is true of C++ and Rust, whose coverage is described in
 [language coverage](../coverage.md) summarizes all three side by side. When C syntax appears inside Surface
 Click, this documentation calls that syntax a **C fragment**.
 
+## Source names
+
+A `verifying` source named `.cpp`, `.cc`, `.cxx`, `.hpp`, `.hh`, `.C` or `.H`
+is C++, which Click reads only from a [capture](../cli/capture.md). It is
+refused as C, in a unit whose `language` is `c` too
+(`mdtests/a_cpp_source_is_not_read_as_c.md`). A `.h` header can belong to
+either language and is read as C: a claim proved about it holds for the C
+programs that include it, not for C++ ones.
+
 ## C implementation target
 
 A C target is a target triple and a mode. The one supported triple is
@@ -127,8 +136,9 @@ shadowing local, incompatible redeclaration, or kernel target cannot provide
 the binding. The first model accepts only null create attributes, a direct
 worker function, and a null join-result slot.
 The verified artifact and incremental session bind the selected declarations
-and the trusted specification in `src/languages/c/modeled_pthread_spec.md` by
-digest; verification reports it as the `runtime` assumption, and proof
+and the [pthread interface](../library/index.md#pthread-contracts) together
+with the trusted specification in `src/languages/c/modeled_pthread_spec.md` by
+digest. Verification reports the `runtime` assumption, and proof
 profiling reports it too.
 
 The selection states a conditional client assumption about create and join:
@@ -136,8 +146,10 @@ the proof holds for any C library that implements the specification. Click
 does not verify the host's pthread library. The first checked
 create/join transitions support one unresolved create, scalar local work, and
 an owner-authorized store to disjoint external memory before its status branch.
-The selector alone does not prove a concurrent parent; the worker and every
-parent path still need proofs.
+A successful create produces a [completion right](../../concepts/resources.md#thread-completions).
+The parent may name it and select it at join. A call without a map uses the
+right identified by the handle. The worker and every parent path still need
+proofs.
 
 Click does not check for deadlock. Two threads that take the same two mutexes
 in opposite order verify, and each is claimed to return, although the program
@@ -203,7 +215,7 @@ does. Verifying plain C needs no compiler or system headers; see the
 | `<stdint.h>`, `<inttypes.h>`, `<stdbool.h>` | all | the standard type names mapped to Click's C types, and the limit and boolean macros whose values the target fixes |
 | `<limits.h>` | all | `CHAR_BIT`, the integer limit macros for LP64, and the `_POSIX_` minimums; `CHAR_MIN`/`CHAR_MAX` follow the target's plain `char` |
 | `<stddef.h>` | user space | `NULL` |
-| `<string.h>` | user space | `memcpy`, `memcmp`, `memset`, `strcmp`, `strlen`, and `NULL` |
+| `<string.h>` | user space | `memcpy`, `memmove`, `memcmp`, `memset`, `strcmp`, `strlen`, and `NULL` |
 | `<stdlib.h>` | user space | `malloc`, `calloc`, `realloc`, `free`, and `NULL` |
 | `<assert.h>` | user space | statement-form `assert(condition)`, disabled when `NDEBUG` is defined at the include |
 | `<errno.h>` | user space | the address of the hosted `errno` cell and selected Linux error numbers, including `EDOM`, `EILSEQ`, `ERANGE`, `EINVAL`, and `ENOMEM` |
@@ -289,8 +301,8 @@ Clang call these for ordinary object copies, clears and comparisons, even with
 `static` body (`mdtests/a_static_memcpy_is_refused.md`,
 `mdtests/a_static_memset_is_refused.md`).
 
-The modeled `memcpy`, `memcmp` and `memset` take native object pointers through
-their `void *` parameters without source-level byte casts. Lowering supplies
+The modeled `memcpy`, `memmove`, `memcmp` and `memset` take native object
+pointers through their `void *` parameters without source-level byte casts. Lowering supplies
 the byte view their contracts use, retaining pointer provenance, subobject
 bounds and qualifiers. For example, `memcpy(&out, &value, sizeof(out))` copies
 a scalar's representation directly (`mdtests/memcpy_typed_scalar_arguments.md`).
@@ -313,6 +325,30 @@ compiler-imported sources, and names any other standard C or POSIX header it
 refuses. The headers carry no contracts: a call is checked against Click's
 contract for the function's name, whichever declaration the compiler selected,
 and that declaration must be compatible with the library's, as above.
+
+## Generic resources
+
+A Click sidecar can declare `resource buffer<T>(p: T*)` and use it with
+several C pointer types. Write the type argument explicitly at each use.
+For example, `buffer<int32>(p)` expects an `int32*`. In the resource body,
+`sizeof(T)` and `alignof(T)` use the layout of the selected type.
+A body can also pass `Option<T>` to a child resource. The
+[nested ticket example](https://github.com/clicklang/click/blob/master/mdtests/generic_resource_composition_c.md)
+opens a cell at `int` and returns the memory permission and the
+`ticket<Option<int32>>` separately.
+
+The [optional pointer example](https://github.com/clicklang/click/blob/master/mdtests/c_generic_resources_optional_pointer.md)
+uses null for an empty slot. For a non-null pointer, the resource owns the
+allocation and the value it points to. The slot and the pointee have
+separate permissions. Both versions of insert own the slot through
+`owns *s`.
+
+- An owning insert consumes `buffer<int32>(p)` and produces
+  `buffer<int32>(*s)`. Taking the pointer transfers the resource to the
+  result. Destroying a populated slot frees the allocation.
+- A borrowing insert uses `views buffer<int32>(p)`. The caller retains
+  ownership. Clearing the slot leaves the caller responsible for freeing
+  the allocation. Click rejects [freeing through a view](https://github.com/clicklang/click/blob/master/mdtests/c_generic_resources_borrow_free.md).
 
 ## Program-entry static ownership
 
@@ -436,6 +472,10 @@ through two calls to a pointer-taking helper without resetting the state.
   including pointers produced by casts that drop `const`.
 <!-- verified-example: mdtests/c_const_automatic_array.md -->
 <!-- verified-example: mdtests/c_const_automatic_array_cast_write.md -->
+- `const` on a pointed-to struct: `const struct h *h` makes every member of
+  `*h` read-only, including struct members and the elements of array members,
+  but not what a pointer member points to, so `*(h->q) = r` is accepted.
+<!-- verified-example: mdtests/a_struct_is_assigned_through_a_pointer_in_a_const_struct.md -->
 - Fixed-dimensional local arrays of copyable structs with nested positional
   element initializers and integer array-element designators at each dimension;
   omitted fields and elements are zero-filled.
@@ -868,10 +908,11 @@ another `bool`; its integer value is written `flag as int32`.
 
 Boolean objects use Click's one-byte LP64 layout. A store writes the byte
 `b as uint8`, `1` or `0`, and a read of a byte `β` is the `Bool` `β != 0`.
-Nothing else writes a `bool` object's byte: a pointer of another type to one
-and a byte copy into one are refused
-(`mdtests/a_bool_cell_is_not_written_through_another_type.md`,
-`mdtests/a_bool_cell_is_not_copied_into_as_bytes.md`). Pointers to boolean
+A `memcpy` straight into a `bool` object is refused
+(`mdtests/a_bool_cell_is_not_copied_into_as_bytes.md`). A byte write or a copy
+over a struct can leave any byte in a `bool` member, so a read owes that the
+byte is 0 or 1
+([the rule](../../concepts/undefined-behavior.md#a-_bool-read-owes-a-byte-of-0-or-1)). Pointers to boolean
 objects and boolean pointer arithmetic are not modeled.
 
 ## Supported expressions and statements
@@ -1402,7 +1443,7 @@ Supported C surface includes:
   the header
 - for the user-space target, the declaration-only `#include <string.h>` and
   `#include <stdlib.h>`. Each declares exactly the functions Click specifies,
-  `memcpy`, `memcmp`, `memset`, `strcmp`, and `strlen`, and `malloc`, `calloc`,
+  `memcpy`, `memmove`, `memcmp`, `memset`, `strcmp`, and `strlen`, and `malloc`, `calloc`,
   `realloc`, and `free`, and defines `NULL`; calls are checked against the
   standard-library contracts and the allocation model
   (`mdtests/c_builtin_string_and_stdlib_headers.md`,
@@ -1626,7 +1667,11 @@ expressions used for their values are outside this subset.
 Copies between same-type local records, including `struct tag copy = object`
 and `*destination = *source`, transfer the named fields and their initialization
 state. Assigning a record with an unwritten field leaves that field unwritten
-in the destination. Typed assignment supplies no padding bits.
+in the destination. Typed assignment supplies no padding bits: the
+destination may keep a padding byte or take the source's, so the byte is
+written afterwards only where both were
+(`mdtests/a_struct_assignment_leaves_written_padding_unwritten.md`). A local's
+padding is always unwritten after it.
 
 A character pointer cast from the address of a local record observes that
 record's representation. A byte write initializes all eight bits of its
@@ -1841,6 +1886,28 @@ A summarized call write may span adjacent owned fields: its complete footprint
 must be covered by the union of the caller's owned ranges. It need not fit one
 individual field clause. Views do not contribute to this write footprint.
 <!-- verified-example: mdtests/whole_object_call_effect_combines_global_fields.md -->
+
+A function may read a global its contract does not mention. Once a call has
+consumed bytes of the global, under any name or address the facts at the call
+state equal to its own, the caller must own or view the bytes it reads there,
+because the call may have left them unwritten
+(`mdtests/a_global_a_call_took_is_not_read_without_an_owner.md`,
+`mdtests/a_global_a_call_took_under_an_equal_name_is_not_read.md`,
+`mdtests/a_global_a_call_took_at_a_compared_address_is_not_read.md`). A call
+that gives the global back is enough
+(`mdtests/a_global_given_back_by_a_call_is_read.md`), and so is one that gives it
+back in the only arm that took it
+(`mdtests/a_global_taken_and_returned_in_one_arm_is_read_after_the_branch.md`).
+A global handed back in a named resource on a pointer inside a returned struct
+needs that resource unfolded before the read.
+The caller is not asked for
+an owner when the read is in a function it calls, or when the call took the
+global inside a list or through a pointer not known, at that call, to be its
+address. A pointer that a consumed resource chooses with `let` can be such a
+pointer, even where the resource states its address. A comparison counts as known only when it is tested directly, as in
+`if (p == &s)`: not when its result was first stored in a variable
+(`int e = p == &s; if (e)`), nor when the equality follows only from `<=` with
+`>=` or from integer arithmetic on addresses.
 
 A file-scope `static int32 counter = 0;` is a separate object in each source
 file that defines it. The owning source file's functions can name it in
@@ -2177,6 +2244,20 @@ A resource that owns bytes of two occurrences is therefore not lent as a view
 (`mdtests/two_string_literals_do_not_back_a_view_of_a_pair.md`,
 `mdtests/a_folded_pair_of_string_literals_is_not_lent.md`).
 Each literal retains its own readable bytes (`mdtests/overlapping_string_literals_read.md`).
+A function views its literals, those of the functions it calls directly, and
+those the contracts of these functions name
+(`mdtests/a_string_literal_returned_through_two_functions_is_read.md`), and never
+owns them. It cannot fold one into a resource that owns it, or `produces` it for a
+caller (`mdtests/a_returned_string_literal_is_not_owned.md`,
+`mdtests/two_folded_string_literals_are_not_separate.md`). A contract returns a
+literal by naming it, as in `ensures result == f.string_literal(0);`, and the
+caller can then read its bytes (`mdtests/string_literals_call.md`,
+`mdtests/a_returned_choice_of_string_literals_is_read_by_the_caller.md`) and pass the
+pointer to a function that views them
+(`mdtests/a_returned_string_literal_is_passed_to_a_callee_that_views_it.md`).
+A view of a literal or of a file-scope constant ends inside the object
+(`mdtests/a_callee_does_not_view_a_string_literal_past_its_end.md`,
+`mdtests/a_callee_views_constant_storage_up_to_its_end.md`).
 The storage is stable across calls and remains
 read-only even after the pointer is copied to another local; an indirect store
 through that pointer is undefined behavior. A literal is never a local or
@@ -2210,13 +2291,14 @@ can be reassigned while the literal bytes stay read-only.
 <!-- verified-example: mdtests/file_scope_string_pointer_table.md -->
 <!-- verified-example: mdtests/file_scope_literal_cross_file.md -->
 
-A literal is also a C string by construction. A call whose contract views
-`click::c::string::cstr_at(p, n)` for a value parameter `n`, or any composite resource whose every piece is
-string-literal bytes, for a pointer `p` into a literal takes that view from
-the literal: its bytes decide the resource's body facts and fix the
-instance's `len`, and since no path can write them the view is intrinsic read
-authority, as a `views` of read-only memory is, never a borrow. `strlen("abc")`
-and `strlen("abc" + 1)` take it, in the program entry too
+A literal provides an intrinsic read-only view. For a call that views
+`click::c::string::cstr_at(p, n)`, the planner can fill in an omitted `n`
+from the first zero byte starting at `p`. Expansion records that length in
+the call map. For other composites the same inference requires a byte at
+the chosen index and a clause excluding that byte at every earlier index.
+The caller can also write the length explicitly. The call checks all the
+body facts and that the view stays within the literal's storage.
+`strlen("abc")` and `strlen("abc" + 1)` take this view even at program entry
 (`mdtests/a_program_entry_string_literal_provides_its_c_string_view.md`). A
 length the bytes do not give is refused
 (`mdtests/a_string_literal_view_has_only_its_own_length.md`). A pointer a
@@ -3010,10 +3092,14 @@ own local. Build C that returns one with
 An object may be read or written only through its own type, up to signedness
 and qualifiers, or through a character type (C11 6.5p7). GCC at `-O2` assumes
 nothing else happens, so Click refuses such an access even when a `void *`
-round trip hides the conversion from the frontend. The object's type comes
-from its declaration: a local or local array, or a pointer parameter's
-pointee type. A pointer read from memory designates an object of its own
-pointee type unless it carries the declaration that formed it. `long` and
+variable hides the conversion from the frontend. A `void *` that a function
+returns carries no type, so an access through it is not checked against the
+object the pointer came from; optimizing builds pass `-fno-strict-aliasing`
+and do not rely on this check
+([optimization level](../cli/capture.md#optimization-level)). The object's
+type comes from its declaration: a local or local array, or a pointer
+parameter's pointee type. A pointer read from memory designates an object of
+its own pointee type unless it carries the declaration that formed it. `long` and
 `long long` are distinct, and so are pointer types with different pointees,
 signedness included: `unsigned long **` may not read a `long *` cell. `void *`
 cells may be read through any pointer type and the reverse. The diagnostic

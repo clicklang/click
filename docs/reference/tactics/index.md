@@ -666,7 +666,8 @@ leaves an open claim to the report that names it
 `step_until` repeats `step()` up to the target, walking any loop the facts
 decide, and never splits: an undecided branch before the target refuses it, as
 it refuses `step()`. Its only proof search is the ordinary closer for each
-step's obligations. State any index disequality a store needs before it runs.
+step's obligations. State any index disequality a store needs, and any
+separation of two arguments a call borrows, before it runs.
 If the proof is already at the target, `step_until` succeeds with zero steps,
 including in checked-only verification. If reaching the target takes a step,
 checked-only verification requires explicit execution steps instead.
@@ -755,7 +756,8 @@ Write both arms in either order. An arm body may be empty, and commas
 between arms are optional. An `ensuring` interface goes before the arm block.
 
 **Core.** At a C `if` frontier, prove every feasible arm and join nonreturning
-arms into one continuation. Arms that end in one state join as they are. Arms
+arms into one continuation. A `try` whose body starts with the `if` is such a
+frontier too (`mdtests/cpp_branch_splits_an_if_first_in_a_try.md`). Arms that end in one state join as they are. Arms
 that end in different states join keeping what both agree on: a local or cell
 both arms hold with the same value, and the resources both still own; what only
 one arm established is gone, and a local one arm never initialized is
@@ -943,8 +945,8 @@ whose only exits are false guard tests.
 [A break skips the block](https://github.com/clicklang/click/blob/master/mdtests/loop_otherwise_does_not_run_on_break.md),
 and [A false-guard arm finishes separately](https://github.com/clicklang/click/blob/master/mdtests/loop_otherwise_finishes_outside_the_join.md).
 
-Inside the loop's clauses and its `initialize` and `maintain` phases,
-`iterations` is the mathematical
+Inside the loop's clauses and its `initialize`, `maintain` and `otherwise`
+phases, `iterations` is the mathematical
 `Integer` count of passes completed: `0` when `initialize` checks the
 invariants, a fresh `K` with `0 <= K` at the head, and `K + 1` where a pass's
 back edge, a `continue` included, checks them again. A `break` leaves during a
@@ -952,13 +954,16 @@ pass, which does not count. A `decreases` component may read it too: the
 measure is read at `K` where the pass starts and at `K + 1` at its back edge,
 so `decreases n - iterations` ranks a loop whose invariants bound the count
 ([`a_loop_is_ranked_by_its_pass_count.md`](https://github.com/clicklang/click/blob/master/mdtests/a_loop_is_ranked_by_its_pass_count.md),
-[`a_measure_that_counts_passes_up_is_refused.md`](https://github.com/clicklang/click/blob/master/mdtests/a_measure_that_counts_passes_up_is_refused.md)). Past the loop, `loop(i).iterations` names the count
-the exit facts state over, on each path that left loop `i`; inside a nested
-loop, `iterations` is that loop's own count, and the enclosing proof reads it
-as `loop(i).iterations` once the inner loop exits. `iterations` outside a loop,
-and `loop(i).iterations` on a path that has not left loop `i`, are refused. In a
-loop's clauses and phases bare `iterations` is always the pass count; a
-program variable of that name is [`program::iterations`](../language/index.md#program-binding-references)
+[`a_measure_that_counts_passes_up_is_refused.md`](https://github.com/clicklang/click/blob/master/mdtests/a_measure_that_counts_passes_up_is_refused.md)).
+
+At the false-guard exit of loop `i`, `otherwise` can use both `iterations`
+and `loop(i).iterations` for the count in the invariants. After `finish()`
+or past the loop, use `loop(i).iterations` on each path that left loop `i`.
+Inside a nested loop, `iterations` is that loop's own count. The enclosing
+proof reads it as `loop(i).iterations` once the inner loop exits. Click refuses
+`iterations` outside a loop and `loop(i).iterations` on a path that has yet to
+leave loop `i`. In a loop's clauses and phases bare `iterations` always means
+the pass count. Refer to a program variable of that name as [`program::iterations`](../language/index.md#program-binding-references)
 ([`a_c_local_named_iterations_is_written_program_iterations.md`](https://github.com/clicklang/click/blob/master/mdtests/a_c_local_named_iterations_is_written_program_iterations.md)).
 Like any proof `Integer`, it compares with a C value directly, `i == iterations`
 ([`a_loop_pass_count_names_the_passes_after_the_loop.md`](https://github.com/clicklang/click/blob/master/mdtests/a_loop_pass_count_names_the_passes_after_the_loop.md),
@@ -1052,9 +1057,10 @@ contract inputs, and the `let` pattern names outputs such as
 **Accepts** a frontier whose next lowered statement calls `callee`, when:
 
 - Each instance entry, `{ first: c }`, names an instance the caller holds, of
-  the binder's resource. A nonempty map supplies every input resource
-  binder. With an omitted or empty map, a direct named call uses the same
-  unique-instance inference as a bare `step()`
+  the binder's resource. A map with a resource or type entry supplies every
+  required input resource binder. With an omitted, empty or value-only map,
+  a direct named call uses the same unique-instance inference as a bare
+  `step()`
   ([`c_call_binder_transport.md`](https://github.com/clicklang/click/blob/master/mdtests/c_call_binder_transport.md)).
 - A resource type binder, such as `atomic_init`'s `payload`, takes a resource
   term, `{ payload: ready_payload(channel) }`.
@@ -1062,16 +1068,25 @@ contract inputs, and the `let` pattern names outputs such as
   `{ n: 0u64 }`, evaluated at the call's state
   ([`step_value_map_gives_a_let_parameter_its_value.md`](https://github.com/clicklang/click/blob/master/mdtests/step_value_map_gives_a_let_parameter_its_value.md)).
   A parameter the map leaves out takes its value from the one held instance
-  that agrees with its clause, and the call still requires each clause at
-  the chosen values. A string over a local array is assembled from its bytes
+  that agrees with its clause. When no instance matches, the proof planner
+  can infer a literal's length if the resource requires a particular byte at
+  that index and excludes it at every earlier index. For example, a call on
+  `"abc" + 1` that views `cstr_at(p, n)` gets `n: 2u64`. Expansion writes
+  this choice in the call map. Checked-only replay requires it explicitly.
+  When a conditional argument chooses between literals of different lengths,
+  split the proof on its condition first; the implicit tail does so itself
+  ([`a_call_on_a_conditional_literal_takes_each_arms_length.md`](https://github.com/clicklang/click/blob/master/mdtests/a_call_on_a_conditional_literal_takes_each_arms_length.md)).
+  The call still requires every clause at the chosen values. A string over
+  a local array is assembled from its bytes
   as one over owned bytes is
   ([`a_local_char_array_lends_its_c_string_view.md`](https://github.com/clicklang/click/blob/master/mdtests/a_local_char_array_lends_its_c_string_view.md)).
   The call step takes its C arguments from the call at the frontier, including
   conditional arguments a proof cannot spell directly
   ([`step_value_map_takes_the_frontier_call.md`](https://github.com/clicklang/click/blob/master/mdtests/step_value_map_takes_the_frontier_call.md)).
-- The `let` pattern names every `produces` binder. A produced instance's
-  resource arguments are the values the frontier call took, which the held
-  instance records
+- A `let` pattern names every `produces` binder. A direct call with only
+  values in its input map can also leave all resource outputs implicit, as
+  `step()` does, even if it names the C result. A produced instance records
+  the resource arguments the frontier call took
   ([`c_call_binder_transport_multiple_produces.md`](https://github.com/clicklang/click/blob/master/mdtests/c_call_binder_transport_multiple_produces.md)).
   The proof names that instance only by its binder: no name is bound for its
   arguments, and a selector by call syntax, `links(p, q).field`, does not
@@ -1098,9 +1113,9 @@ produced instances.
 
 - A frontier that does not call `callee` fails with `requires a call to
   callee at the current frontier`.
-- A missing entry in a nonempty map (`call map omits ... binder`), a
-  duplicate entry, an unknown binder or instance, an instance of another resource, or one instance for
-  two binders fails where it is written.
+- A missing entry in an explicit resource map (`call map omits ... binder`),
+  a duplicate entry, an unknown binder or instance, an instance of another
+  resource, or one instance for two binders fails where it is written.
 - A name the callee does not declare as a value parameter fails with
   `declares no value parameter`, naming the call
   ([`step_value_map_names_a_parameter_the_callee_lacks.md`](https://github.com/clicklang/click/blob/master/mdtests/step_value_map_names_a_parameter_the_callee_lacks.md)).
@@ -1116,8 +1131,9 @@ produced instances.
 
 **Failure, checking, and tools:**
 
-The input map selects explicitly supplied instances. When it is omitted,
-the call uses the existing unique-instance lookup for input resources.
+The input map selects explicitly supplied instances. When it is omitted or
+contains only values, the call uses the existing unique-instance lookup for
+input resources.
 The output pattern names produced instances. Expansion retains written
 bindings and omits empty maps.
 
@@ -2304,6 +2320,15 @@ refusal stands
 [`solve_proves_element_addresses_distinct_at_each_index_type.md`](https://github.com/clicklang/click/blob/master/mdtests/solve_proves_element_addresses_distinct_at_each_index_type.md),
 [`solve_does_not_prove_element_addresses_distinct_when_the_indices_may_be_equal.md`](https://github.com/clicklang/click/blob/master/mdtests/solve_does_not_prove_element_addresses_distinct_when_the_indices_may_be_equal.md)).
 
+Two elements of one base are proved separate the same way: `close()` closes
+`separate(memory(a[i]), memory(a[j]))` with `have i != j` and
+`apply(click::separation::separate_elements(a, i, j))`. The implicit tail does
+this for a call that borrows two elements of one array, so such a call needs no
+written `have`. A written `step()` or `step_until(...)` adds no fact before a
+call that is refused, so state the separation before it
+([`solve_proves_elements_separate_from_their_indices.md`](https://github.com/clicklang/click/blob/master/mdtests/solve_proves_elements_separate_from_their_indices.md),
+[`solve_does_not_prove_elements_separate_when_the_indices_may_be_equal.md`](https://github.com/clicklang/click/blob/master/mdtests/solve_does_not_prove_elements_separate_when_the_indices_may_be_equal.md)).
+
 **Failure, checking, and tools:**
 
 A 64-bit sum or difference the listed premises do not keep in range is refused
@@ -2371,6 +2396,23 @@ exit snapshot when each retired automatic object is provably distinct.
 For equality goals, use an ordinary `have` to establish the equality, then
 `rewrite` and `close()` to carry a proposition across the change.
 
+A call can name an output resource at its effect and release allocations
+before its exit. In [`update_boxed`](https://github.com/clicklang/click/blob/master/design/charon-trial/borrowed-vectors/slots.click),
+the call may write the vector header. The proof compares the header at exit
+with its value **after** that write, using
+`have *v == at(call(0).effect, *v);`. For this equality between algebraic
+reads, `close()` checks that each released allocation's entire byte range
+is separate from the complete cell. This preserves the value only. The
+caller still needs the returned resource to use the vector.
+
+An integer field can also keep its value through a call. In
+[`write_right`](https://github.com/clicklang/click/blob/master/design/charon-trial/borrowed-vectors/slots.click),
+the mutable index call may write the vector header and the slot. Both
+are separate from the boxed record's `left` field. To compare reads across
+one transition (entry to effect, or effect to exit), use the same address
+and integer type at both ends. The full width of the read must be separate
+from every affected range, including any storage initialized at exit.
+
 - Read equality. [`preserve_step_carries_a_fact.md`](https://github.com/clicklang/click/blob/master/mdtests/preserve_step_carries_a_fact.md) and [`memcpy_then_terminator_keeps_copied_bytes.md`](https://github.com/clicklang/click/blob/master/mdtests/memcpy_then_terminator_keeps_copied_bytes.md)
 - Interior reads. [Constant bounds](https://github.com/clicklang/click/blob/master/mdtests/preserve_reads_an_interior_cell.md), [symbolic bounds](https://github.com/clicklang/click/blob/master/mdtests/preserve_reads_a_cell_with_symbolic_range_bounds.md), and [a read outside the range](https://github.com/clicklang/click/blob/master/mdtests/preserve_refuses_a_cell_outside_the_range.md).
 - A field followed by padding, for equality and definedness. [`preserve_reads_a_field_whose_slot_ends_in_padding.md`](https://github.com/clicklang/click/blob/master/mdtests/preserve_reads_a_field_whose_slot_ends_in_padding.md)
@@ -2391,11 +2433,11 @@ execution can publish `contains(R, region.footprint)` directly. `R` is the
 checked caller-side resource selected for the call input, or their separating
 conjunction in contract order. The producer retains those abstract resources
 without unfolding their bodies. Borrowed and consumed inputs both count: the
-call writes only memory they hand it, and a named resource it produces is made
-from them, so such an output does not cancel the bound. A produced memory
-range that no consumed input covers is memory the callee held already: it is
-part of the call's footprint and does cancel the bound
-(`mdtests/a_produced_range_no_input_covers_cancels_the_footprint_bound.md`).
+call writes only memory they hand it. Produced memory that no consumed input
+covers, whether a range or the body of a named resource, is memory the callee
+held already: it is part of the call's footprint and cancels the bound
+(`mdtests/a_produced_range_no_input_covers_cancels_the_footprint_bound.md`). An
+abstract resource names no memory, so producing one does not cancel it.
 After the call a
 consumed instance is no longer held; name it as it was before the call with
 `at(point, name)`
@@ -4108,6 +4150,8 @@ children, then `observe(r.child)` to observe an exposed child.
 - Writing the body's memory, or consuming a child: `unfold` it.
 - A resource not held, including one held only inside another composite:
   `observe` the parent first, one layer per step.
+- A resource whose `with` scope is open, after a call took what its body owns:
+  `observe` it before the scope opens or after it closes.
 
 When projecting a composite body, `observe` reports an undecided guard and
 names the condition to prove or refute. A known-false guard selects an empty

@@ -524,6 +524,10 @@ impl PureApplicationInterner {
         )
     }
 
+    /// Building the keys and their fingerprint charged for reading them.
+    /// Comparing them with an entry charges nothing: which entries are live,
+    /// and whether a match is one pointer comparison or a walk of a key that
+    /// another thread built, depends on what else the process interned.
     fn intern_identity(
         &mut self,
         name: &str,
@@ -564,7 +568,11 @@ impl PureApplicationInterner {
                         // not walk an old session's argument tree just because
                         // bounded cleanup has not reached this bucket yet.
                         let live = identity.upgrade()?;
-                        (old_name == name && old_arguments == &argument_keys).then_some(live)
+                        (old_name == name
+                            && crate::instrumentation::without_charging(|| {
+                                old_arguments == &argument_keys
+                            }))
+                        .then_some(live)
                     })
             })
             .unwrap_or_else(|| {

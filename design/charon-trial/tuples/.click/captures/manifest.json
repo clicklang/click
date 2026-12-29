@@ -23,11 +23,11 @@
         "sources": {
           "tuples.rs": {
             "artifact": {
-              "bytes": 57410,
+              "bytes": 57716,
               "path": ".click/captures/tuples/tuples.rs.ullbc",
-              "sha256": "8d81d005a20f8db0d3b8de64ed8c5c8fa1342af6a26c66fb5925a745bc5437ab"
+              "sha256": "ec7349016fbd2973de11c338445ac17528b5c01ce3523e7a664394efeabfe9a0"
             },
-            "identity": "650f5ea5b22f269ad47228f26fea20c2be43781fb296c8e8485e05a264f3e4ae",
+            "identity": "220d076fb2fdbd65ced5207bdcde20e76c9188c9169934916c37c87abb717ee2",
             "inputs": {
               "tuples.rs": "97126953ec731988fd03fb5141b652ed2abe5dba1bf88d73673d5e584420ee89"
             }

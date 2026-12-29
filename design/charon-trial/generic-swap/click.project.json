@@ -1,0 +1,23 @@
+{
+  "units": {
+    "swaps": {
+      "language": "rust",
+      "sources": { "swap.rs": {} },
+      "crate": {
+        "name": "swaps",
+        "edition": "2021",
+        "features": [],
+        "roots": [
+          "swaps::swap",
+          "swaps::options",
+          "swaps::twice",
+          "swaps::word",
+          "swaps::boxes",
+          "swaps::vectors",
+          "swaps::transfer"
+        ],
+        "files": ["swap.rs"]
+      }
+    }
+  }
+}

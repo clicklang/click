@@ -68,6 +68,8 @@ fn loop_head_havoc_ignores_private_scalar_slots() {
                 &mut ExecutionBudget::default(),
                 None,
                 None,
+                LoopNewBlocks::default(),
+                &BTreeSet::new(),
             )
             .unwrap()
         });
@@ -107,4 +109,44 @@ fn finding_the_locals_a_loop_writes_through_does_not_scan_the_frame() {
         costs[0] > 0 && costs.iter().all(|cost| *cost <= costs[0] + 4),
         "locals a loop writes through: {costs:?}"
     );
+}
+
+#[test]
+fn finding_the_locals_a_loop_body_addresses_reads_each_expression_once() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let zero = || Box::new(crate::kernel::program_expression::int32_literal(0));
+    let address = |target| ProgramExpression::AddressOf(Box::new(target));
+    // `&p[0]...[0]`, `depth` loads deep, exposes no storage of `p`.
+    let nested = |depth: usize| {
+        let mut target = ProgramExpression::Variable("p".into());
+        for _ in 0..depth {
+            target = ProgramExpression::Index(Box::new(target), zero());
+        }
+        address(target)
+    };
+    let pointer = Address::symbolic(Variable(954_022));
+    let entry = ExecutionState::new().with_local("p", ProgramValue::pointer(pointer));
+    let work = |body: &ProgramStatement| {
+        let (escaped, work) = crate::instrumentation::measure_deterministic_work(|| {
+            address_escaped_locals(&entry, body, &PureFactContext::new())
+        });
+        assert!(!escaped.contains(&BindingName::from("p")));
+        work
+    };
+    for costs in [
+        [16, 32, 64].map(|depth| work(&ProgramStatement::Return(nested(depth)))),
+        // The same number of statements that each take an address.
+        [16, 32, 64].map(|length| {
+            let statements =
+                (0..length).map(|_| std::sync::Arc::new(ProgramStatement::Return(nested(1))));
+            work(&ProgramStatement::Seq(
+                ProgramStatementSequence::from_statements(statements).unwrap(),
+            ))
+        }),
+    ] {
+        assert!(
+            costs[0] > 0 && costs[2] <= 5 * costs[0],
+            "locals a loop body addresses: {costs:?}"
+        );
+    }
 }

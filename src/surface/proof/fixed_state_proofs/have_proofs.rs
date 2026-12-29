@@ -80,6 +80,7 @@ pub(in crate::surface::proof) fn lower_fixed_state_interface_join_proposition(
     parameter_binding: ParameterBinding<'_>,
     fixed_state: FixedStateFrame<'_>,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+    algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
     spec_definitions: SpecDefinitions<'_>,
 ) -> Result<(Proposition, Vec<Proposition>), String> {
     let assumptions = available.pure_context();
@@ -96,6 +97,7 @@ pub(in crate::surface::proof) fn lower_fixed_state_interface_join_proposition(
         FixedStateLoweringOptions {
             assumed_interface: true,
             integer_values: Some(integer_values),
+            algebraic_values: Some(algebraic_values),
             ..Default::default()
         },
     )?;
@@ -206,16 +208,16 @@ pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_proof_locals
     )
 }
 
-/// Lowers a fixed-state proposition while retaining checked mathematical
-/// Integer bindings introduced by the surrounding theorem or proof scope.
-/// The ordinary helper remains the default for C-only propositions; this path
-/// is used when a fold law's explicit guard names an Integer binding.
-pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_integer_values(
+/// Lowers a fixed-state proposition while retaining the mathematical Integer
+/// and algebraic bindings of the surrounding theorem or proof scope. The
+/// ordinary helper remains the default for C-only propositions.
+pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_mathematical_locals(
     proposition: &SyntaxProposition,
     assumptions: &PureFactContext,
     parameter_binding: ParameterBinding<'_>,
     fixed_state: FixedStateFrame<'_>,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
+    algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
     spec_definitions: SpecDefinitions<'_>,
 ) -> Result<Proposition, String> {
     let names = proposition_referenced_names(proposition);
@@ -230,6 +232,7 @@ pub(in crate::surface::proof) fn lower_fixed_state_proposition_with_integer_valu
         spec_definitions,
         FixedStateLoweringOptions {
             integer_values: Some(integer_values),
+            algebraic_values: Some(algebraic_values),
             ..Default::default()
         },
     )
@@ -615,6 +618,15 @@ pub(in crate::surface) fn lower_stated_proposition_retaining_requirements(
                     describe_interface_type(InterfaceType::from(left)),
                     describe_interface_type(InterfaceType::from(right))
                 ))
+            }
+            // The statement asks for a claim this fold cannot make; the
+            // message says what to write instead.
+            None if matches!(
+                refusal.dropped_runtime_error,
+                Some(crate::kernel::RuntimeError::FoldStepDefinedness)
+            ) =>
+            {
+                StatedPropositionRefusal::Evaluation(refusal.message)
             }
             None => StatedPropositionRefusal::Lowering(refusal.message),
         },
@@ -1048,6 +1060,7 @@ pub(in crate::surface) fn evaluate_program_expression_through_kernel(
         assumptions,
         contract_environment,
         state,
+        state,
         result.map(FixedStateResult::Native),
         false,
         None,
@@ -1068,6 +1081,7 @@ pub(in crate::surface) fn evaluate_resource_fragment_through_kernel(
         &SyntaxTerm::ProgramExpression(expression.clone()),
         assumptions,
         contract_environment,
+        state,
         state,
         result,
         true,
@@ -1103,6 +1117,7 @@ pub(in crate::surface) fn evaluate_resource_argument_through_kernel(
         assumptions,
         contract_environment,
         state,
+        state,
         result,
         true,
         None,
@@ -1114,6 +1129,7 @@ pub(in crate::surface) fn evaluate_expression_with_binding_policy(
     elaborated: &SyntaxTerm,
     assumptions: &PureFactContext,
     contract_environment: ContractEnvironment<'_>,
+    entry_state: &ExecutionState,
     state: &ExecutionState,
     result: Option<FixedStateResult<'_>>,
     logical_arguments: bool,
@@ -1122,8 +1138,13 @@ pub(in crate::surface) fn evaluate_expression_with_binding_policy(
     // Bind only the names the fragment reads: a contract evaluates one
     // fragment per clause, and binding every value in scope for each would
     // make a contract with many parameters quadratic.
-    let mut states =
-        FixedStateLowering::for_expression(elaborated, contract_environment, state, state, result);
+    let mut states = FixedStateLowering::for_expression(
+        elaborated,
+        contract_environment,
+        entry_state,
+        state,
+        result,
+    );
     if logical_arguments {
         for binding in crate::surface::lowering::contract_expression_read_bindings(elaborated) {
             if let Some(name) = binding.unresolved_name()
@@ -1178,7 +1199,9 @@ pub(in crate::surface) fn evaluate_expression_with_binding_policy(
         assumptions,
         &StatedSite::new(form, state, contract_environment.values),
     )
-    .map_err(ClickError::new)?;
+    .map_err(|message| {
+        ClickError::new(message).with_proof_refusal(crate::surface::ProofRefusal::Contract)
+    })?;
     let propositions = obligations
         .iter()
         .map(|obligation| obligation.proposition().clone())

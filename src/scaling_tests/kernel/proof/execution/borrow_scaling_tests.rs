@@ -89,3 +89,40 @@ fn loop_head_havoc_symbolic_read_ignores_other_borrows() {
         "one symbolic read must select its origin, not search other borrows: {samples:?}"
     );
 }
+
+#[test]
+fn a_join_under_a_view_after_a_call_on_one_arm_ignores_unrelated_storage() {
+    let mut samples = Vec::new();
+    for count in [16, 64, 256] {
+        let mut memory = cells_in_the_symbolic_block(count);
+        for index in 0..count {
+            memory = memory.with_block(format!("global:unrelated_{index}"), 4);
+        }
+        let idle = ExecutionState::new()
+            .with_memory(memory.clone())
+            .with_borrow_ledger(Some(symbolic_contract_input_ledger(count)));
+        let written = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+        let called = idle.clone().with_memory(memory.with_call_memory_havoc(
+            Variable(7),
+            &[crate::kernel::test_terms::int32_width_range(
+                written, 0, 1, 4,
+            )],
+            &PureFactContext::new(),
+            None,
+        ));
+        let siblings = [&called, &idle];
+        let (joined, work) = crate::instrumentation::measure_deterministic_work(|| {
+            siblings.map(|arm| {
+                crate::kernel::abstract_execution_state_for_interface_join_across(arm, &siblings, 0)
+                    .expect("a call's history markers are not storage")
+            })
+        });
+        assert_eq!(joined[0], joined[1]);
+        samples.push((count, work));
+    }
+    assert!(samples[0].1 > 0);
+    assert!(
+        samples.iter().all(|(_, work)| *work <= samples[0].1 * 3),
+        "the join must visit only what the call changed: {samples:?}"
+    );
+}

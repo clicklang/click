@@ -252,7 +252,7 @@ fn named_instances_carry_exact_fields_occurrences_and_projection_without_definit
         pointer, 0, 1,
     ));
     let frame = ResourceContext::new_with_equalities(&facts).unchecked_with_fact(held.clone());
-    frame.synchronize_memory_equalities(&facts);
+    frame.admit_memory_input(&facts);
     let error = produced_composite_frontier_conflict(
         &frame,
         std::iter::once((&head, bodies.get(outputs.occurrences[0].source))),

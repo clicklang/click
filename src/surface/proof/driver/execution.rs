@@ -25,6 +25,7 @@ pub(in crate::surface::proof) enum Decline {
     Shape,
     /// The structural driver reached this tactic, named with its execution
     /// index, and could not place what its arms or continuation hold there.
+    #[cfg_attr(not(test), expect(dead_code))]
     Unplaced { tactic: &'static str, index: usize },
     /// A C branch arm completed a loop-rule path instead of falling through.
     LoopArmTransfer,
@@ -2599,6 +2600,7 @@ fn advance_execution_run<'a>(
             let checked = advance_open_step(
                 scope,
                 indexed,
+                owner,
                 expansion_capture.as_deref_mut(),
                 proof_site,
                 owning_source_index,
@@ -3246,6 +3248,7 @@ fn interpret_live_region<'a, 'n>(
             }
             InternalProofNode::CallOutcomes {
                 index,
+                source_index,
                 ensuring,
                 payload_bindings,
                 returned_branch,
@@ -3257,26 +3260,17 @@ fn interpret_live_region<'a, 'n>(
                         "`outcomes` requires a maybe-throwing call at the execution frontier",
                     ));
                 }
-                let unplaced = if nested {
-                    Decline::Unplaced {
-                        tactic: "outcomes",
-                        index: *index,
-                    }
-                } else {
-                    Decline::Shape
-                };
-                let at_outcomes = proof.with_execution_tactic_index(*index)?;
+                let at_outcomes = proof
+                    .with_execution_tactic_index(*index)?
+                    .at_source_tactic(*source_index);
                 state = state.replace(at_outcomes.clone());
                 let start = if scoped { &at_outcomes } else { &owner };
                 let Some((split, record)) =
                     at_outcomes.split_focused_call_outcomes(payload_bindings.clone())?
                 else {
-                    if scoped {
-                        return Err(at_outcomes.step_error(
-                            "`outcomes` requires a maybe-throwing call at the execution frontier",
-                        ));
-                    }
-                    return Ok(Err(unplaced));
+                    return Err(at_outcomes.step_error(
+                        "`outcomes` requires a maybe-throwing call at the execution frontier",
+                    ));
                 };
                 let result = driven!(advance_call_outcome_arms(
                     start,
@@ -4047,6 +4041,7 @@ fn advance_checked_branch_arms<'a>(
 fn advance_open_step<'a>(
     mut scope: ProofScope<'a>,
     indexed: &IndexedTactic,
+    owner: Option<EnclosingArm<'_, 'a>>,
     mut expansion_capture: Option<&mut ExpansionCapture>,
     proof_site: Option<&ProofSite>,
     owning_source_index: usize,
@@ -4090,6 +4085,29 @@ fn advance_open_step<'a>(
         scope = scope.join_nested_result(stepped)?;
         return Ok(Ok(scope));
     }
+    // A loop on the body's frontier is one checked operation, as it is
+    // outside the scope.
+    if let ProofTactic::Loop(clause) = &indexed.tactic
+        && !scope.is_at_function_exit()
+    {
+        let body = scope.body();
+        let looped = match owner {
+            Some(owner) => body.apply_frontier_local_loop_in_branch(
+                expansion_capture,
+                clause,
+                indexed.index,
+                indexed.source_index,
+                owner.record,
+            ),
+            None => body.apply_frontier_local_loop(
+                expansion_capture,
+                clause,
+                indexed.index,
+                indexed.source_index,
+            ),
+        }?;
+        return Ok(Ok(scope.join_nested_result(looped)?));
+    }
     // Deferred tactics and proved steps are timed by their own drivers.
     // Charge each operation checked here to its written source site,
     // including the siblings reached after a private departure.
@@ -4123,7 +4141,9 @@ fn advance_open_step<'a>(
         };
         executed
     } else if let ProofTactic::Have(have) = &indexed.tactic {
-        let nested = scope.driver().open_source_have(have)?;
+        // The tactics of its proof are addressed below this one.
+        let body = scope.body().at_source_tactic(indexed.source_index);
+        let nested = body.driver().open_source_have(have)?;
         let mut failed_check = None;
         let selected = solve_nested_have(nested, have, &mut failed_check)?;
         let Some(selected) = selected else {

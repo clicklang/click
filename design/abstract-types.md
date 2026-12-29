@@ -45,7 +45,7 @@ nothing.
 
 - `sizeof(T)` is a term, `sizeof<T>`, that is each instance's own number
   (`TypeParameterName::size_term`). A raw pointer to a `T` designates
-  `p[0u64..sizeof(T)]`.
+  the `sizeof(T)` bytes from `p`, written `*p`.
 - A generic struct's instance at an abstract `T` has a symbolic layout:
   fields at `offsetof` terms and a size `sizeof(Wrap<T>)` term; two fields of
   one object are apart whatever their offsets.
@@ -412,15 +412,40 @@ The [kernel type migration](kernel-types.md) has landed.
 `Option<T>` at `Box<R>`. The importer retains each field's source type.
 The sidecar derives the active variant's resources and the compiler-placed
 drop follows the same fields. `Some(b)` owns `Box<R>(b)` and `None` has
-an empty body. The same rule handles `Result<Box<T>, u32>`. A record with
+an empty body. The same rule handles `Result<Box<T>, u32>` and
+[`Result<Box<T>, Box<E>>`](charon-trial/owned-variants/slot.click).
+An enum's resource records which clauses belong to each constructor,
+including empty arms. An unknown constructor leaves the resource folded.
+A record with
 explicit recursive drop glue still supplies its own invariant.
+
+[Nested variant fields](charon-trial/enum-composition/slot.click) use the
+declaration's parameters at each instance. `Batch<T, E>` declares the
+types `Vec<Option<Box<T>>>` and `Box<E>` directly. Its containing enum
+can also hold an option, a result or a record by value. A record inside
+a variant is a single-constructor value. Its fields follow declaration
+order even if rustc reorders them in the record's memory layout.
 
 For stored enums the [generic stack](charon-trial/generic-stack/stack.click)
 checks a boxed option beside a length, including taking the head, updating
-the length and dropping the tail. The remaining layout case is `Slot {
-value: Option<u32>, count: u32 }`. Its enum is 8 bytes aligned to 4.
-Separate the compiler's extent and alignment from the logical carrier's
-width, and check that a write preserves the adjacent count.
+the length and dropping the tail. [Stored values](charon-trial/enum-layouts/slot.click)
+check writes to both fields of `Slot { value: Option<u32>, count: u32 }`.
+The target gives `Option<u32>` size 8 and alignment 4. The same layout
+places a crate enum at offset 4 between two integers. Both `sizeof` and
+`alignof` use the captured layout when known and stay symbolic otherwise.
+
+[Cleanup](charon-trial/enum-drop/slot.click) checks the user-written
+`Drop::drop` method of a generic enum. Rust borrows the value for the
+method, then drops the fields selected by its post-call discriminant.
+An abstract `mem::drop<T>` cannot model the method's effects. The importer
+refuses such a type argument, including an owner that reaches the method
+through its fields. [Consuming destructors](charon-trial/composable-drop/slot.click)
+give a variant field or vector element a checked by-value operation
+that runs the method and drops the remaining fields. For each element
+in the initialized prefix of a vector, the active enum variants select
+which of those operations run and which preconditions to prove. A nested
+vector applies the same rule to its own initialized prefix.
+
 For `Vec<T>` start with the [owned range cases](#borrowing-an-owned-range).
 
 Acceptance case 5 is part of every step.

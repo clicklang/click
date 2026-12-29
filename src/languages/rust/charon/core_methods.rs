@@ -172,15 +172,15 @@ impl Adapter<'_> {
         name.clone()
     }
 
-    pub(super) fn register_core_method<'a>(
+    pub(super) fn register_core_method(
         &self,
         callee: &a::FunDecl,
         name: String,
         result: Type,
-        parameters: impl IntoIterator<Item = (&'a str, Type)>,
+        parameters: impl IntoIterator<Item = Type>,
         specification: String,
     ) -> String {
-        let declaration = core_declaration(
+        let declaration = generic_declaration(
             &name,
             result,
             parameters,
@@ -220,16 +220,14 @@ impl Adapter<'_> {
             }
             _ => return Ok(None),
         };
-        let (name, receiver_name, unwrap, unwrap_or) = match module {
+        let (name, unwrap, unwrap_or) = match module {
             "option" => (
                 "Option",
-                "o",
                 super::super::standard_library::OPTION_UNWRAP,
                 "click::rust::option::unwrap_or",
             ),
             "result" => (
                 "Result",
-                "r",
                 super::super::standard_library::RESULT_UNWRAP,
                 super::super::standard_library::RESULT_UNWRAP_OR,
             ),
@@ -247,7 +245,9 @@ impl Adapter<'_> {
         let receiver = self.ty(receiver.ty())?;
         let valid_arguments = match (method, call.args.as_slice()) {
             ("unwrap", [_]) => true,
-            ("unwrap_or", [_, default]) => self.ty(default.ty())? == payload,
+            // An unused fallback is dropped inside this library call.
+            // It must satisfy the ordinary abstract drop restriction.
+            ("unwrap_or", [_, default]) => self.type_argument(default.ty())? == payload,
             ("expect", [_, message]) => matches!(message.ty().kind(),
                 a::TyKind::Ref(_, text, a::RefKind::Shared) if matches!(text.kind(), a::TyKind::Adt(r) if r.builtin == Some(a::BuiltinAdt::Str))),
             _ => false,
@@ -274,14 +274,70 @@ impl Adapter<'_> {
             );
         }
         let (default, specification) = if method == "unwrap_or" {
-            (Some(("d", payload.clone())), unwrap_or)
+            (Some(payload.clone()), unwrap_or)
         } else {
             (None, unwrap)
         };
-        let parameters = std::iter::once((receiver_name, receiver)).chain(default);
+        let parameters = std::iter::once(receiver).chain(default);
         let function =
             self.register_core_method(callee, function, payload, parameters, specification.into());
         Ok(Some(function))
+    }
+
+    /// Both arguments must instantiate the same mutable place type. The
+    /// exchange itself is specified by the generic core library contract.
+    pub(super) fn mem_swap_call(
+        &self,
+        callee: &a::FunDecl,
+        pointer: &a::FnPtr,
+        call: &a::Call,
+    ) -> Result<Option<String>, String> {
+        if callee.item_meta.is_local
+            || !protocol::path(&callee.item_meta.name, &["core", "mem", "swap"])
+        {
+            return Ok(None);
+        }
+        let refused = || unsupported("core function `mem::swap` signature");
+        let [ty] = pointer.generics.types.as_raw_slice() else {
+            return Err(refused());
+        };
+        if !protocol::safe_rust_call(callee, call)
+            || !matches!(callee.src, a::FunSource::Normal)
+            || callee.generics.types.len() != 1
+            || !callee.generics.const_generics.is_empty()
+            || !pointer.generics.const_generics.is_empty()
+            || callee.signature.inputs.len() != 2
+            || !callee.signature.inputs.iter().all(|input| {
+                matches!(
+                    input.kind(), a::TyKind::Ref(_, t, a::RefKind::Mut) if protocol::variable(t)
+                )
+            })
+            || self.ty(&callee.signature.output)? != Type::Unit
+            || self.ty(&call.dest.ty)? != Type::Unit
+        {
+            return Err(refused());
+        }
+        let value = self.ty(ty)?;
+        let name = value.resource_type_name().ok_or_else(refused)?;
+        let reference = Type::Reference {
+            mutable: true,
+            pointee: Box::new(value),
+        };
+        let [left, right] = call.args.as_slice() else {
+            return Err(refused());
+        };
+        if self.ty(left.ty())? != reference || self.ty(right.ty())? != reference {
+            return Err(refused());
+        }
+        let mut function = super::super::names::qualified_name(["mem", "swap"]);
+        super::super::names::push_type_argument(&mut function, &name);
+        Ok(Some(self.register_core_method(
+            callee,
+            function,
+            Type::Unit,
+            [reference.clone(), reference],
+            "mem::swap".into(),
+        )))
     }
 
     /// Resolve the library method at its actual payload. Keep the call
@@ -345,7 +401,7 @@ impl Adapter<'_> {
             callee,
             function,
             option,
-            [("o", reference)],
+            [reference],
             super::super::standard_library::OPTION_TAKE.into(),
         );
         Ok(Some(function))
@@ -399,7 +455,7 @@ impl Adapter<'_> {
             callee,
             function,
             Type::Unit,
-            [("s", slice), ("a", Type::Usize), ("b", Type::Usize)],
+            [slice, Type::Usize, Type::Usize],
             super::super::standard_library::SLICE_SWAP.into(),
         );
         Ok(Some(function))

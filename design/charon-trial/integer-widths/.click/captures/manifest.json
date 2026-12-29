@@ -23,11 +23,11 @@
         "sources": {
           "widths.rs": {
             "artifact": {
-              "bytes": 100925,
+              "bytes": 101272,
               "path": ".click/captures/integer_widths/widths.rs.ullbc",
-              "sha256": "06b080d3167b0e11875944311fb87c7a9d6e2a8ebc689b82080a39e9a6e7682c"
+              "sha256": "222426c91f7e735f41ddd5aee2a56a4539e7c50b389a51e0f64d2d361c95d510"
             },
-            "identity": "53fe7c14288c6de61208881b6bc069bc80ca78c577cbbf2f0f7a4074c3d5eb89",
+            "identity": "317268907516c98940bb323a50c4c07499138e179e139bb546dd4e0aa935ee45",
             "inputs": {
               "widths.rs": "c7e1cab32fbc4cd6ad463bd7416d117cc57d34c9aded1e20ac3e39403691af42"
             }

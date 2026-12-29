@@ -79,9 +79,24 @@ impl ImportedFunction {
     }
 }
 
+pub(super) struct ProgramStartup(
+    crate::kernel::ExecutionState,
+    crate::kernel::SurfaceEntryRoot,
+);
+impl PartialEq for ProgramStartup {
+    fn eq(&self, rhs: &Self) -> bool {
+        self.0 == rhs.0
+    }
+}
+impl Eq for ProgramStartup {}
+impl std::fmt::Debug for ProgramStartup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ImportedFunction {
-    pub(super) program_entry_state: Option<std::sync::Arc<crate::kernel::ExecutionState>>,
+    pub(super) program_entry_state: Option<std::sync::Arc<ProgramStartup>>,
     /// Another thread may use this function's static storage
     /// (`ProgramFunction::with_shared_static_storage`).
     pub(super) shared_static_storage: bool,
@@ -769,6 +784,22 @@ impl GlobalDeclarations {
             })
     }
 
+    /// Every declaration visible under a source spelling.
+    pub fn named_declarations(&self) -> impl Iterator<Item = (&str, StorageDeclaration)> + '_ {
+        self.0
+            .declarations
+            .iter()
+            .filter_map(|(name, &declaration)| Some((name.named()?, declaration)))
+    }
+
+    /// The `_Bool` objects visible under source spellings.
+    pub fn boolean_names(&self) -> impl Iterator<Item = String> + '_ {
+        (self.0.declarations.iter()).filter_map(|(name, declaration)| {
+            let boolean = matches!(declaration, StorageDeclaration::Complete(ProgramType::Bool));
+            boolean.then(|| name.named().map(str::to_owned))?
+        })
+    }
+
     /// Mirrors a scalar GlobalObject binding in the execution state.
     pub fn object_type(&self, name: &BindingName) -> Option<ProgramType> {
         match *self.0.declarations.get(name)? {
@@ -845,7 +876,10 @@ impl LinkedGlobals {
 
 impl ImportedFunction {
     pub fn program_entry_state(&self) -> Option<&crate::kernel::ExecutionState> {
-        self.program_entry_state.as_deref()
+        self.program_entry_state.as_ref().map(|e| &e.0)
+    }
+    pub fn program_entry_root(&self) -> Option<&crate::kernel::SurfaceEntryRoot> {
+        self.program_entry_state.as_ref().map(|e| &e.1)
     }
 
     /// Install only the state computed by the kernel from the linked definitions.
@@ -853,8 +887,8 @@ impl ImportedFunction {
         &mut self,
         functions: Vec<crate::kernel::ProgramFunction>,
     ) -> Option<()> {
-        let state = crate::kernel::initialize_program_program_storage(functions)?;
-        self.program_entry_state = Some(std::sync::Arc::new(state));
+        let (state, root) = crate::kernel::initialize_registered_program_storage(functions)?;
+        self.program_entry_state = Some(std::sync::Arc::new(ProgramStartup(state, root)));
         Some(())
     }
 
@@ -1022,7 +1056,7 @@ impl ImportedFunction {
     }
 
     /// An instance of the generic function `generic`.
-    pub(crate) fn with_generic_instance(mut self, generic: Option<String>) -> Self {
+    pub fn with_generic_instance(mut self, generic: Option<String>) -> Self {
         self.generic_instance = generic;
         self
     }
@@ -1573,6 +1607,33 @@ impl RecordLayout {
         })
     }
 
+    /// The byte offset of each `_Bool` member, embedded structs' included. An
+    /// array's elements are left out, so there are no more offsets than the
+    /// declarations have members.
+    pub fn boolean_offsets(&self) -> impl Iterator<Item = u32> + '_ {
+        self.aggregate_fields.iter().filter_map(|field| {
+            // A flattened member of an array of structs is `name[index].member`.
+            let element = field.name.contains('[');
+            (field.interface_type == InterfaceType::Bool && !element)
+                .then(|| field.offset.bytes())?
+        })
+    }
+
+    /// The embedded struct whose bytes contain `offset`, found without
+    /// walking the fields before it.
+    pub fn embedded_struct_at(&self, offset: u32) -> Option<(&str, &RecordField)> {
+        crate::instrumentation::record_deterministic_work(1);
+        let end = self
+            .fields_by_offset
+            .partition_point(|(at, _)| *at <= offset.into());
+        let (at, name) = self.fields_by_offset[..end].last()?;
+        let field = &self.fields[name];
+        (field.struct_name().is_some()
+            && field.array_shape().is_none()
+            && offset - at.bytes()? < field.byte_width())
+        .then_some((name.as_str(), field))
+    }
+
     pub fn embedded_struct_field(&self, offset: u32, target: &str) -> Option<&str> {
         self.fields_from_byte_offset(offset)
             .take_while(|(_, field)| field.offset().bytes() == Some(offset))
@@ -1843,7 +1904,9 @@ impl RecordLayout {
                             InterfaceType::Int32 | InterfaceType::UInt32 | InterfaceType::UInt8
                         ),
                         _
-                    ) | InterfaceType::UInt8
+                    ) | InterfaceType::Int8
+                        | InterfaceType::UInt8
+                        | InterfaceType::Int16
                         | InterfaceType::UInt16
                         | InterfaceType::Int32
                         | InterfaceType::UInt32
@@ -2593,6 +2656,27 @@ pub enum RustIteratorKind {
     /// whose `next` the loop calls. A proof reads its fields as the
     /// program's local `iter` holds them, `iter.n`.
     User,
+}
+
+#[test]
+fn explicit_narrow_fields_keep_their_signed_type_and_layout() {
+    let fields = vec![
+        ("left".into(), InterfaceType::Int8, 0, 1),
+        ("right".into(), InterfaceType::Int16, 2, 2),
+    ];
+    let layout = RecordLayout::from_explicit_fields(fields.clone(), 4, 2).unwrap();
+    for (name, ty, offset, width) in &fields {
+        let field = layout.field(name).unwrap();
+        assert_eq!(field.interface_type(), *ty);
+        assert_eq!(field.offset_bytes(), *offset);
+        assert_eq!(field.byte_width(), *width);
+    }
+    for (index, offset, width) in [(0, 0, 2), (1, 1, 2), (1, 2, 1)] {
+        let mut invalid = fields.clone();
+        invalid[index].2 = offset;
+        invalid[index].3 = width;
+        assert!(RecordLayout::from_explicit_fields(invalid, 4, 2).is_err());
+    }
 }
 
 #[cfg(test)]

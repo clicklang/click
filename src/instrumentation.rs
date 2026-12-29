@@ -557,20 +557,28 @@ fn charge_run_work(units: usize) -> bool {
             budget.used = budget.used.saturating_add(units);
             if budget.used > budget.limit {
                 can_continue = false;
-                budget.stop_context.get_or_insert_with(|| {
-                    let owner = match budget.phase {
-                        Some(phase) => format!("the {phase} phase exhausted its deterministic"),
-                        None => "the run exhausted its deterministic whole-run".to_string(),
-                    };
-                    format!(
-                        "{owner} work budget after {} units ({} limit) while running {}. Use `click profile` to see where the run spent its work.",
-                        budget.used, budget.limit, active_work_description(),
-                    )
-                });
+                note_run_work_exhausted(budget);
             }
         }
         can_continue
     })
+}
+
+/// Kept out of line so that [`charge_run_work`], which runs on every charge,
+/// stays small enough to inline.
+#[cold]
+#[inline(never)]
+fn note_run_work_exhausted(budget: &mut RunWorkLimit) {
+    budget.stop_context.get_or_insert_with(|| {
+        let owner = match budget.phase {
+            Some(phase) => format!("the {phase} phase exhausted its deterministic"),
+            None => "the run exhausted its deterministic whole-run".to_string(),
+        };
+        format!(
+            "{owner} work budget after {} units ({} limit) while running {}. Use `click profile` to see where the run spent its work.",
+            budget.used, budget.limit, active_work_description(),
+        )
+    });
 }
 
 pub fn exhausted_run_work_context() -> Option<String> {
@@ -1021,6 +1029,28 @@ fn charge_deterministic_work(units: usize) -> bool {
 /// limit whose message names the tactic, its units, and where they went,
 /// and emits one [`VerificationEvent::TacticWorkBudgetExceeded`].
 fn charge_tactic_work(units: usize) -> bool {
+    let within = ACTIVE_TACTICS.with(|active| {
+        let mut active = active.borrow_mut();
+        let Some(current) = active.last_mut() else {
+            return true;
+        };
+        if current.work_exhausted {
+            return false;
+        }
+        current.work_used = current.work_used.saturating_add(units);
+        current
+            .work_limit
+            .is_none_or(|limit| current.work_used <= limit)
+    });
+    within || tactic_work_remains()
+}
+
+/// What [`charge_tactic_work`] answers once the innermost tactic is past its
+/// limit, reporting that the first time. Kept out of line so that the charge
+/// itself, which runs on every record, stays small enough to inline.
+#[cold]
+#[inline(never)]
+fn tactic_work_remains() -> bool {
     let exhausted = ACTIVE_TACTICS.with(|active| {
         let mut active = active.borrow_mut();
         let current = active.last_mut()?;
@@ -1038,11 +1068,7 @@ fn charge_tactic_work(units: usize) -> bool {
                 current.named_work.clone(),
             )));
         }
-        current.work_used = current.work_used.saturating_add(units);
         let limit = current.work_limit?;
-        if current.work_used <= limit {
-            return None;
-        }
         current.work_exhausted = true;
         Some(Some((
             current.event.clone(),
@@ -2781,5 +2807,95 @@ mod checking_budget_tests {
             record_deterministic_work(6);
             assert!(deadline_context().contains("outside a written tactic"));
         });
+    }
+}
+
+/// Per-verifier-thread accounting of the first changes to empty memory indexes.
+/// Query scopes catch any attempt to start such an index during lookup.
+#[cfg(any(test, feature = "test-support"))]
+pub mod memory_index {
+    use std::cell::{Cell, RefCell};
+    use std::collections::BTreeMap;
+
+    #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+    pub enum Site {
+        Input,
+        Query,
+    }
+
+    #[derive(Default, Debug, PartialEq, Eq)]
+    pub struct Count {
+        pub calls: usize,
+        pub items: usize,
+    }
+
+    pub type Census = BTreeMap<Site, Count>;
+
+    thread_local! {
+        static CENSUS: RefCell<BTreeMap<(Site, usize), Count>> = const { RefCell::new(BTreeMap::new()) };
+        static QUERY: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub(crate) struct Query(bool);
+
+    pub(crate) fn query() -> Query {
+        Query(QUERY.replace(true))
+    }
+
+    impl Drop for Query {
+        fn drop(&mut self) {
+            QUERY.set(self.0);
+        }
+    }
+
+    pub(crate) fn record_input(origin: usize, items: usize) {
+        if items != 0 {
+            CENSUS.with_borrow_mut(|census| {
+                let site = if QUERY.get() {
+                    Site::Query
+                } else {
+                    Site::Input
+                };
+                let count = census.entry((site, origin)).or_default();
+                count.calls += 1;
+                count.items += items;
+            });
+        }
+    }
+
+    pub fn take() -> Census {
+        take_for(None)
+    }
+
+    /// Isolate a producer's first batch from other resource contexts
+    /// created by the same operation. Always report every query.
+    pub(crate) fn take_for(origin: Option<usize>) -> Census {
+        let mut totals = Census::new();
+        for ((site, input), count) in CENSUS.take() {
+            if site == Site::Query || origin.is_none_or(|target| target == input) {
+                let total = totals.entry(site).or_default();
+                total.calls += count.calls;
+                total.items += count.items;
+            }
+        }
+        totals
+    }
+
+    #[test]
+    fn nested_memory_queries_restore_the_enclosing_census_site() {
+        let _ = take();
+        {
+            let _outer = query();
+            {
+                let _inner = query();
+                record_input(0, 2);
+            }
+            record_input(0, 3);
+        }
+        record_input(0, 7);
+        let counts = take();
+        assert_eq!(counts[&Site::Query], Count { calls: 2, items: 5 });
+        assert_eq!(counts[&Site::Input], Count { calls: 1, items: 7 });
+        assert!(take().is_empty());
     }
 }

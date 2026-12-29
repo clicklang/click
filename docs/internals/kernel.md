@@ -561,13 +561,37 @@ definitions carry their logical facts into the kernel, and fold/unfold,
 viewability, separation, and post-resource checks are performed against the
 exact definition rather than accepted as caller assertions.
 
-Applying a verified function rule lowers the callee's ensures twice when
-allocation lifetime effects depend on an outcome: once provisionally to select
-the lifetime transition, then against the final memory to publish the public
-postconditions. Non-exact viewability needed to state either ensure remains an
-explicit certified path obligation. The call rule does not invoke the general
-contextual prover to rediscover those range proofs during lowering; their
-authority is the already certified callee contract.
+Applying a verified function rule publishes the callee's postconditions at
+the final memory state. Earlier, a call that returns resources can use selected
+comparisons and separation facts to match those resources to their inputs.
+The call also needs to decide which allocations continue before it can
+construct the final state.
+
+The transfer and return checks describe what remains to be inspected in
+their respective parts of the call. A checked body made entirely of ranges
+whose addresses and sizes come from arguments cannot expose an allocation.
+When these checks cover both sides and no sealed memory can be opened, the
+call skips heap inspection. A flat body of ranges that read memory still has
+to open successfully. Inputs open at entry and outputs at the effect point.
+
+When allocations are possible, the call lowers all remaining guarantees
+in declaration order. A later universal can discharge the premise of an
+earlier guarded alias, even without instantiating the universal. More
+general bodies and possible openings of sealed memory also keep the full
+provisional pass. Provisional facts remain local to the heap check.
+A guarded identity can be necessary for the call itself to succeed, so
+the heap check uses the full stated-goal rule. For example,
+a stated `Q` suffices to discharge the guard `P implies Q`. Non-exact
+viewability needed to state a guarantee remains an explicit certified path
+obligation.
+
+The caller receives a conditional guarantee as an implication. It also
+receives the consequence when the kernel can settle the leading premises
+from constants or stated facts. The exit check uses exact membership and
+canonical load names for conditions and predicates. A miss on such an atom
+does not build the index of earlier propositions. Quantified guards retain
+matching up to binder renaming. A proof can still apply the implication
+explicitly.
 
 When two certified execution paths use different memory states, resource
 representation comparison unfolds each composite against its own state.
@@ -881,7 +905,7 @@ binders. Rules select the supported widths in this module
 | `Bool` unfolding (L-Unfold) | `reveal` lowers `f(args) == body` to Boolean equality | unfolding a `-> Bool` function's application files `application == body` |
 | `Bool` to integer (C1) | `KernelTermNode::BoolCast`, `KernelTerm::bool_cast`, `link_bool_cast`, `cast_value_truth`, `cast_disequality_truth` and `program_bool_cast_range_facts` | The cast produces 1 for true and 0 for false. A decided Boolean joins the cast to that constant. Equality or disequality with either constant decides the Boolean. Any other constant in the cast class contradicts the rule. Equal casts imply equal Booleans and unequal casts imply unequal Booleans. C1c keeps the word canonical at every format. C1b files `0 <= b as int32 <= 1` and `b as int32 == 0 or b as int32 == 1` at the introduction of a C Boolean. |
 | Integer to `Bool` | `StoredConditionTerm::nonzero_test` and `StoredConditionTerm::negated` | An integer or pointer conversion to `bool` tests the integer for nonzero or the pointer for non-null. The integer test negates `x == 0` at the input width. Testing a supported Boolean cast `b as F` for nonzero recovers `b`. |
-| Byte rule | `eval::memory_loads::symbolic_load_value`, `canonical_integer_read`, `primitives::cell_store::cell_run_value` | a store of a `Bool` writes its byte `b as uint8`; a read of a `bool` cell whose byte is `β` is the `Bool` `β != 0`; no write of another kind and no byte view reaches a `bool` cell |
+| Byte rule | `eval::memory_loads::symbolic_load_value`, `canonical_integer_read`, `primitives::cell_store::cell_run_value` | a store of a `Bool` writes its byte `b as uint8`; a read of a `bool` cell whose byte is `β` is the `Bool` `β != 0`, and a C read owes `β <= 1` unless a `Bool` store wrote it; a `uint8` store reaches a `bool` cell only while its test still shows `β` |
 | Rust `Bool` values (D5) | `IntegerCastMode::BoolValue`, `program_expression::bool_value`; `eval::expression::ConditionValueScope` | a Rust comparison, `!`, or connective of a local or a value is the `Bool` it tests, carried as its C1 cast, with no path split; a branch or loop condition stays the comparison it tests |
 
 The kernel represents a conditional with one `KernelTermNode::If`. Its
@@ -1192,6 +1216,21 @@ program's layout and does not depend on what the process saw first.
 `layout_term_spelling` is the one place the key is dropped: Surface writes
 `sizeof(Cell<T>)`, which the parser reads through the declaring program's own
 record (`struct_layouts`) back to that program's layout.
+
+### Sizes of datatype values
+
+A value of a program datatype, a Rust enum or tuple or a library's `Vec<u32>`,
+is one cell of the size and alignment its compiler gave it. The import supplies
+them (`PreparedExecution::value_layouts`), and `ValueLayouts`
+(`src/kernel/types/value_layouts.rs`) binds them on the thread while the
+program is lowered and verified. A size belongs to one program, not to the
+type's identity: two programs can declare one enum with different `repr`s. A
+type with no recorded layout, a zero-sized one, or one above
+`MAX_VALUE_CELL_BYTES` takes `sizeof` bytes, as a type parameter does. The
+kernel never assumes a width for one. `widest_access_bytes()` is the widest
+access of the bound program, which a caller that cannot name its access
+width stands in; it is a scalar's 16 bytes unless the program has a wider
+datatype.
 
 A read at `base + offsetof(L, f)` raises as the field read `base->f` through
 any base synthesis can spell, not only a parameter or local: the field is

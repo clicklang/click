@@ -14,32 +14,30 @@ It refines the [resource-invariant design](resource-invariants.md)
 and the [shared-counter protocol](https://github.com/clicklang/click/blob/master/design/concurrency-probes/mutex-shared-protocol.md). Existing failure
 classification is described in [proof-failure triage](../concepts/proof-failure-triage.md).
 
-The uniform target interfaces for initialization, lock, unlock, and destruction
-are specified together in [Mutex operations as resource contracts](mutex-resource-contracts.md).
-Initialization uses a declared state input and lifetime output instead of a
-special binder; the complete interface is still being implemented.
+The [pthread contracts](../reference/library/index.md#pthread-contracts) declare
+all four mutex operations, creation and join. See
+[Mutex operations as resource contracts](mutex-resource-contracts.md) for
+the checked transfer rules and the scope of each helper contract.
 
 ## What exists and what would change
 
 Today, `owns mutex_guard(mu)` can occur directly in preserving function
 contracts and in declared resource bodies. `owns h: holding(counter)` can
-preserve a folded guard wrapper through a helper. The
-helper can unfold and refold the wrapper, establish `held(mu)` from the exposed
-guard, and use separately supplied protected memory. A helper given only the
-guard wrapper cannot change mutex protocols; a preserving `owns mutex_use(mu)`
-helper may lock and unlock that mutex, as described below. This is a
-conservative implementation
-boundary, not the proposed final meaning of concurrency contracts.
+preserve a folded guard wrapper through a helper. The helper can open
+the wrapper, establish `held(mu)` from the exposed guard and access any
+protected memory the wrapper owns. A helper given only the wrapper cannot
+change mutex protocols. With a preserved `mutex_use(mu)`, a synchronous
+helper may acquire a lock and produce the wrapper, or consume the wrapper
+and release the lock.
 
 Modeled initialization also has a generative internal identity. Loop joins
 preserve it, distinguishing balanced lock/unlock from destroy/init at the same
 address, even when the protected assertion is identical. Replacing a loop-head
 initialization is currently refused with an explicit unsupported-contract
 message. A mutex may still be initialized and destroyed entirely within an
-iteration. The lifecycle resource described below now carries that identity;
-preserving `mutex_use` contracts are implemented, while the complete
-storage-lifetime protocol, worker transfer of `mutex_use`, and abstract
-acquire/release transitions remain future work.
+iteration. The lifecycle resource carries that identity. A worker can
+borrow a use share until join. An acquiring helper may return an acquisition
+that keeps the same initialization alive until release.
 
 Heap allocation retirement now checks initialized mutex storage. The modeled
 ABI records a 40-byte mutex footprint, indexed by memory block. Direct `free`,
@@ -126,27 +124,28 @@ unlocking, hiding the owner inside a resource, or removing its visible atom does
 not release the reservation. Failure reports `Requires separate(...)` using the
 attempted write and reserved byte ranges. No new surface predicate is added.
 
-The reservation index selects overlapping concrete byte intervals, including
-multiple mutexes inside one object. Ambiguous symbolic footprints require
-separation evidence. Checked runtime mutex calls bypass the ordinary-write gate
-but still respect stable storage borrows and forget old representation values.
+`MutexStorageIndex` records addresses and byte lengths. It indexes concrete
+intervals within a block and possible aliases by provenance. A reservation
+grants no ownership and creates no initialization or acquisition identity.
+Checked runtime mutex calls bypass the ordinary-write gate but still respect
+stable storage borrows and forget old representation values.
 
-Independent preserving contracts now derive the same storage dependencies from
-owned `mutex_live` and `mutex_guard` inputs, including folded resources, named
-children, and matched bodies. The derivation uses the existing resource-definition
-footprint traversal once at entry. The resulting indexed reservation stays with
-the checked C state across assignments, folding, calls, and loop joins; it does
-not grant a live owner, a guard, or permission to change the protocol.
+At independent contract entry, Click projects two sets of ranges from the
+owned inputs, including folded resources, named children, and matched bodies.
+The ranges for `mutex_live`, `mutex_use`, and `mutex_guard` constrain allocation
+retirement. The guard ranges alone constrain acquisition. When a helper
+consumes a guard, its receipt tracks that range until release. Releasing it
+allows another acquisition while the input's retirement constraint remains.
 
-An undecided match reserves the union of its possible mutex footprints. Recursive
-or unresolved descriptions conservatively reserve an unnamed footprint, so
-external writes remain blocked when Click cannot name the storage dependency.
-Fresh automatic objects are independent of these pre-existing inputs. Known
-footprints permit adjacent payload writes and separated allocation retirement;
-missing evidence reports `Requires separate(...)`. No surface syntax is added.
+An undecided match reserves the union of its possible mutex footprints.
+An unnamed input range blocks retirement. An unnamed guard range blocks
+acquisition except on fresh automatic storage. Ordinary writes in the body
+still require ownership, which the mutex initializer has already consumed
+or excluded for its representation bytes.
 
-Preserving contracts still freeze mutex protocol transitions. Lifecycle outputs
-remain future work; preserving `mutex_use` lending is implemented.
+Preserving contracts keep the entry acquisition or initialization intact.
+The runtime may return a lifetime. Synchronous helpers may borrow a use
+permission and explicitly transfer a guard.
 
 The surface status is:
 
@@ -154,19 +153,17 @@ The surface status is:
 | --- | --- | --- |
 | `pthread_mutex_init(mu, 0)` with `{ state: s }` | Implemented | Initialization makes `s`'s resource assertion the one this mutex protects. |
 | `owns mutex_guard(mu)` in a resource body | Keep the existing syntax | This resource contains ownership of a current acquisition, not merely knowledge that the mutex is locked. |
-| Direct `owns mutex_guard(mu);` clauses | Implemented for preserving helpers | Receives and returns the entry acquisition; all mutex transitions remain prohibited. |
+| Direct `owns mutex_guard(mu);` clauses | Implemented for preserving helpers | Receives and returns the entry acquisition. |
 | Direct named guard clauses, such as `owns g: mutex_guard(mu);` | Implemented for preserving helpers | The function receives and returns the same guard occurrence. |
-| `consumes` and `produces` for guards | Extend existing clause semantics; not supported today | The function can surrender an acquisition or return a newly established one. |
+| `consumes` and `produces` for guards | Implemented for synchronous calls | Each guard depends on the corresponding preserved use. A single resource may own both guard and payload. |
 | `mutex_live(mu)` | Implemented for direct preserving `owns` clauses and resource bodies | Lifecycle ownership of this initialized mutex, including responsibility for destruction. |
-| `mutex_use(mu)` | Implemented for direct synchronous preserving `owns` clauses | Permission to use this initialization while its lifetime is guaranteed. It gives no payload access. |
+| `mutex_use(mu)` | Implemented for helpers and workers | Permission to use this initialization while its lifetime is guaranteed. The unary form keeps the payload opaque. |
 | Acquisition numbers, protocol generations, ledger annotations | Keep internal | Source contracts should not need to name checker bookkeeping. |
 | A new `uses` clause or general effect language | Do not add initially | Use ordinary `owns`, `views`, `consumes`, and `produces` clauses; preserve their distinctions. |
 
-The examples below are proposed contract sketches. They are not passing Click
-fixtures or promises that the current parser accepts every form. In
-particular, consuming/producing primitive clauses and protected-state outputs
-still need the transfer rules described below. Preserving named primitive
-binders are implemented as summarized in [Named runtime binders](#named-runtime-binders).
+The proposed sketches below include forms outside the current subset.
+For checked contracts see [Named runtime binders](#named-runtime-binders)
+and [Mutex operations as resource contracts](mutex-resource-contracts.md).
 
 No C implementation changes are required by this proposal.
 
@@ -533,14 +530,12 @@ It is misleading for other failures:
 | Internal checker/certificate inconsistency | Identify a Click failure and preserve a reproducible case; do not blame the C program. |
 | A counterexample is established | Show the admitted path and violated requirement, distinguishing symbolic evidence from an executed test. |
 
-Preserving helpers now support abstract guard opening. The remaining limitation
-on lock-changing helper contracts should eventually be reported along these lines:
+Preserving helpers support abstract guard opening. For an unsupported
+combination such as a conditional guard transfer, a diagnostic could read
 
 ```text
-Cannot yet verify pthread_mutex_unlock(mu) at helper.c:<line>.
-Available: owns g: mutex_guard(mu)
-Click does not yet support consuming an acquisition across a helper boundary.
-This is a verifier limitation, not a missing contract resource.
+Cannot verify the guard transfer at helper.click:<line>.
+Click requires an unconditional guard transfer in a locking helper.
 ```
 
 Printing `Requires false = true` as a substitute for that explanation is unacceptable.
@@ -585,8 +580,8 @@ obligations, not claims that the tutorial already proves Click's design.
 
 The current design direction is:
 
-1. Use the names `mutex_live` and `mutex_use`. Both have implemented preserving
-   contract forms; mutable protocol transitions remain future work.
+1. Use `mutex_live` for lifecycle authority and `mutex_use` for a borrowed
+   permission. Keep the exact source of a loan until recovery.
 2. Keep the existing ownership-clause vocabulary. Do not introduce a `uses`
    keyword or a general protocol-effect annotation.
 3. Permit automatic checked lending and reborrowing, provided a failure prints
@@ -597,10 +592,9 @@ The current design direction is:
 5. Lead semantic proof failures with `Requires <Click proposition or resource
    clause>`. English supplies context; it does not replace the obligation.
 
-The remaining design work is the checked lifetime-borrow and abstract-identity
-rules, including returned guards and conditional loops. Their implementation
-must support these contracts without strengthening ordinary wrapper semantics
-or granting current-memory facts from obsolete acquisitions.
+Conditional transfers must retain the lifetime dependency of any returned
+guard on every path carrying it. A loop cannot turn an obsolete acquisition's
+observations into current memory facts.
 
 Implementation of each remaining rule should come with the accepted contract
 sketch, operation rules, and paired positive/negative examples for preserving,
@@ -661,7 +655,8 @@ with an abstract initialization description, no close or recovery right, no
 view, and no memory access. Ordinary call sites never use this assumption rule
 to satisfy a missing requirement. A preserving return requires the exact input
 resource, its complete share, the checked borrow transitions connecting that
-call's entry to its returned ledger, and no outstanding guard or child scope.
+call's entry to its returned ledger, and no outstanding child scope. Only
+a declared guard output can keep its corresponding lifetime hold.
 Missing authority is reported as `Requires owns mutex_use(mu)`. The
 unary opaque-use path does not grant worker payload transfer. Typed
 `mutex_use(mu, R(args))` permissions use the separately implemented
@@ -704,39 +699,46 @@ removes it; publishing again at the same address creates a different binding.
 Loop protocol continuity compares this binding, initialization, and heldness;
 binding identity is compared in constant time.
 
-### Balanced acquisitions in use helpers
+### Guard transfers in synchronous calls
 
-A helper with `owns mutex_use(mu)` may lock and unlock that mutex. Lock creates
-a fresh guard and a branch-local acquisition receipt and pins the use scope with
-a lifetime hold. Unlock requires the actual guard occurrence and matching
-receipt. Returning or throwing with an acquisition created by the current
-participant is refused; a nested helper may still preserve its caller's guard.
-This path grants no protected resource or payload observation, and `held` is
-unavailable for opaque protocol inspection. Direct preserving lifecycle and
-entry-guard contracts keep their restrictions on init/destroy and on replacing
-an entry acquisition.
+A helper with `owns mutex_use(mu)` may lock and unlock the mutex. Lock
+creates a fresh guard and a branch-local acquisition receipt and pins the
+use scope with a lifetime hold. Unlock requires the actual guard occurrence
+and matching receipt. The unary permission exposes no protected assertion.
+An explicit type permits opening the protected resource. A projection
+forwards it opaquely.
 
-Every synchronous use call may acquire. The caller must supply an available
-matching concrete initialization, or show that possible abstract entry guards
-are separate. A guard-only footprint projection, computed once at entry,
-includes guards hidden in wrappers and undecided match arms; runtime-created
-receipts have their own indexed footprints. Unknown aliases are refused. Both
-direct lock/unlock and modular use-call summaries invalidate the mutex's
-representation bytes through an explicit runtime-authorized storage effect and
-reject conflicting stable storage borrows.
+A function can return an acquisition on a preserved use through
+`produces mutex_guard(mu)`. A `consumes mutex_guard(mu)` input starts
+with the guard and its hold and must release them. The same rules apply to
+guards owned unconditionally inside a transferred resource. The caller
+transfers the outer resource once, even if it owns several guards. Each
+guard depends on its own preserved use. A replacement needs a fresh
+acquisition. An ordinary `owns` guard still preserves the exact entry
+acquisition. See [guard transfers](mutex-resource-contracts.md#acquiring-and-releasing-helpers)
+for examples combining several such clauses.
+
+A call that consumes a guard requires that acquisition on the selected
+share. Otherwise a use call may acquire, so the selected initialization
+must be available. The guard footprint computed at entry covers guards
+hidden in wrappers and undecided match arms. Runtime receipts have their
+own indexed footprints. Unknown aliases are refused. Both direct operations
+and verified calls invalidate the mutex's representation bytes and must
+respect stable storage borrows.
 
 ### Named runtime binders
 
-Runtime mutex binder schemas supply names and transfer roles to ordinary
-call-map validation. Initialization consumes the named `state` input and
-produces `lifetime`; destruction accepts that lifecycle name. Old `invariant`
-input maps are rejected as unknown binders. Preserving named `mutex_live`,
-`mutex_guard`, and `mutex_use` helpers use ordinary call maps; names are checked
-references to raw owned authority, not field-bearing composite instances, and
-primitive unfold is refused. A named lifetime can supply a use borrow and a named
-use can supply a reborrow; the call restores the caller's original name after
-recovery. See [the complete contract design](mutex-resource-contracts.md) for
-the supported subset.
+The [pthread interface](../reference/library/index.md#pthread-contracts)
+supplies the names and transfer roles used by ordinary call-map validation.
+Initialization can take `storage` and `state` and produces `lifetime`.
+Destruction recovers the storage and any protected state. Lock and unlock
+transfer the guard and projected payload. A named lifetime can supply a use
+borrow and a named use can supply a reborrow. Recovery restores the caller's
+original name. Primitive authorities have no field-bearing body to unfold.
+
+The same call maps can name the `child` of a successful launch and select it
+at join. A [completion](mutex-resource-contracts.md#threads-as-deferred-calls)
+retains the invocation's outputs and loans until its parent collects it.
 
 ## Remaining gaps
 
@@ -750,7 +752,7 @@ runtime, not verification of pthread or a general atomic memory model.
 Unary opaque-use helper restrictions above must not be read as restrictions
 on every typed mutex permission. Current typed payload, helper, authority and
 transfer rules belong to [Mutex resource contracts](mutex-resource-contracts.md).
-Named storage transfer and destruction's named state output remain proposals.
+Initialization and destruction can name their storage and protected state.
 Extensions need exact acquisition and lifetime identity, current protected
 observations, checked authority recovery, and bounded work. A condition
 variable needs a checked release, wait, and reacquire protocol. Reader/writer

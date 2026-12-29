@@ -155,6 +155,9 @@ imported sidecar's sources must be current too. Both sidecars' sources must then
 be in units of one `click.project.json`; an import is refused when another
 project file, or none, compiles the imported sidecar's
 (`an_imported_contract_is_compared_between_two_units_of_a_project`).
+Two Rust programs must also give each value type both name the same size and
+alignment, which an enum's `repr` can change
+(`a_rust_contract_is_not_imported_for_an_enum_of_another_size`).
 
 An `extern` contract written in the sidecar is refused for a function its own
 sources define, `static` ones included.
@@ -188,7 +191,7 @@ Without an import a file sees the implicit modules: `click::nat`,
 [verifier primitives](../reference/language/index.md#verifier-primitives),
 declared in `click::primitives`. The verified program can bring additional
 contracts into scope. When the verified C declares or calls
-`memcpy`, `memcmp`, `memset` or `strlen`, through `<string.h>` or its own
+`memcpy`, `memmove`, `memcmp`, `memset` or `strlen`, through `<string.h>` or its own
 prototype, the file sees the C string contracts and proof declarations in
 `click::c::string`, along with the shared `click::bytes` predicates used by
 the contracts

@@ -119,8 +119,11 @@ fn range(index: usize, start: u32, end: u32) -> MemoryRange {
 }
 
 fn parent(size: usize) -> ExecutionState {
+    parent_in(ResourceContext::new(), size)
+}
+
+fn parent_in(mut resources: ResourceContext, size: usize) -> ExecutionState {
     let mut memory = SymbolicMemory::new();
-    let mut resources = ResourceContext::new();
     for index in 0..size {
         memory = memory
             .with_block(pointer(index).base.clone(), 8)
@@ -275,8 +278,10 @@ fn modeled_pthread_calls_cannot_fall_back_to_ordinary_function_rules() {
         assert_eq!(paths.len(), 1);
         assert!(matches!(
             &paths[0].outcome,
-            StatementOutcome::RuntimeError(RuntimeError::FunctionContract(message))
-                if message.contains("assigned four-argument call")
+            StatementOutcome::RuntimeError(RuntimeError::WrongArity {
+                expected: 4,
+                actual: 0,
+            })
         ));
     }
 }
@@ -300,6 +305,107 @@ fn spawn(
         .unwrap()
         .unwrap();
     (next, handle)
+}
+
+#[test]
+fn a_completion_and_a_memory_segment_cannot_share_a_proof_name() {
+    let (worker, termination) = certify_worker(thread_reader_function());
+    let mut ids = crate::kernel::ResourceBinderIds::default();
+    let name = ids.authority();
+    let start = |context: &ThreadContext| {
+        let mut pending = context
+            .prepare_create(
+                &worker,
+                Some(&termination),
+                ProgramValue::pointer(pointer(0)),
+                &PureFactContext::new(),
+                &ExecutionEnvironment::new(),
+                &mut ExecutionBudget::new(),
+            )
+            .unwrap()
+            .unwrap();
+        assert!(pending.take_obligations().is_empty());
+        pending.success_as(Some(name))
+    };
+    let fact = ResourceFact::own_memory(range(1, 0, 2));
+    let input = ResourceFact::own_memory(range(0, 0, 1));
+    let available = ResourceContext::new().unchecked_with_fact(input);
+    let original =
+        parent(2).with_resource_context(available.clone().unchecked_with_fact(fact.clone()));
+    let named = original.clone().bind_named_authority(name, &fact).unwrap();
+    assert!(start(&ThreadContext::new(named.clone()).unwrap()).is_err());
+    let lent = named.with_resource_context(available);
+    assert!(lent.resolve_named_authority(name).is_none());
+    assert!(start(&ThreadContext::new(lent).unwrap()).is_err());
+    let (running, handle) = start(&ThreadContext::new(original).unwrap()).unwrap();
+    assert!(start(&running).is_err());
+    let state = running.parent();
+    assert_eq!(
+        state.resolve_named_authority(name),
+        Some(&handle.completion_fact())
+    );
+    assert!(state.clone().bind_named_authority(name, &fact).is_err());
+    state
+        .clone()
+        .bind_named_authority(ids.authority(), &fact)
+        .unwrap();
+}
+
+#[test]
+fn collection_requires_both_the_exclusive_unit_and_the_deferred_application() {
+    let (worker, termination) = worker();
+    let parent = ThreadContext::new(parent(1)).unwrap();
+    let (running, handle) = spawn(
+        &parent,
+        0,
+        &worker,
+        &termination,
+        &mut ExecutionBudget::new(),
+    );
+    let fact = handle.completion_fact();
+    let assumptions = PureFactContext::new();
+    let runtime = JoinRuntimeAssumption::ValidJoinSucceeds;
+    let resources = running.parent().resources().clone();
+    assert!(resources.unique_owned_occurrence_for_fact(&fact).is_some());
+    assert!(fact.core().is_none());
+    assert!(fact.core_with_assumptions(&assumptions).is_none());
+    assert!(
+        resources
+            .clone()
+            .try_compose_with_fact(fact.clone(), &assumptions)
+            .is_err()
+    );
+
+    // A hidden or transferred resource leaves the worker record alone.
+    let hidden = resources.without_exact_representation(&fact).unwrap();
+    let hidden =
+        ThreadContext::new(running.parent().clone().with_resource_context(hidden)).unwrap();
+    assert!(
+        hidden
+            .parent()
+            .thread_ledger
+            .as_ref()
+            .unwrap()
+            .has_live_workers()
+    );
+    assert!(hidden.join(handle, runtime, &assumptions).is_err());
+
+    // Conversely, a detached fact cannot collect a finished child twice.
+    let (joined, _) = running.join(handle, runtime, &assumptions).unwrap();
+    assert!(
+        joined
+            .parent()
+            .resources()
+            .unique_owned_occurrence_for_fact(&fact)
+            .is_none()
+    );
+    let stale = joined
+        .parent()
+        .resources()
+        .clone()
+        .unchecked_with_fact(fact);
+    let stale = ThreadContext::new(joined.parent().clone().with_resource_context(stale)).unwrap();
+    assert!(stale.join(handle, runtime, &assumptions).is_err());
 }
 
 #[test]
@@ -810,7 +916,7 @@ fn modeled_pthread_create_status_selects_the_checked_c_outcome() {
         if state
             .thread_ledger
             .as_ref()
-            .is_some_and(|ledger| ledger.has_live_rights())
+            .is_some_and(|ledger| ledger.has_live_workers())
         {
             success = Some(state);
         } else {
@@ -1420,7 +1526,16 @@ fn two_workers_share_one_implicit_local_root_until_both_join() {
         assert_eq!(first_binding.borrow, second_binding.borrow);
         assert_eq!(first_binding.scope, second_binding.scope);
         assert_ne!(first_binding.share, second_binding.share);
-        assert!(second.parent().resources().facts().is_empty());
+        // The shared local stays implicit. Only the two completion units
+        // are present, and either join removes just the selected one.
+        let live = second.parent().resources();
+        assert_eq!(live.fact_count(), 2);
+        for handle in [a, b] {
+            assert!(
+                live.unique_owned_occurrence_for_fact(&handle.completion_fact())
+                    .is_some()
+            );
+        }
         let (once, _) = second
             .join(
                 if reverse { b } else { a },
@@ -1428,6 +1543,11 @@ fn two_workers_share_one_implicit_local_root_until_both_join() {
                 &PureFactContext::new(),
             )
             .unwrap();
+        let remaining = if reverse { a } else { b };
+        assert_eq!(
+            once.parent().resources().facts(),
+            &[remaining.completion_fact()]
+        );
         assert!(
             once.parent()
                 .thread_ledger
@@ -1502,7 +1622,7 @@ fn two_workers_recover_one_escrowed_owner_only_after_both_join() {
             .thread_ledger
             .as_ref()
             .unwrap()
-            .has_live_rights()
+            .has_live_workers()
     );
     for reverse in [false, true] {
         let mut budget = ExecutionBudget::new();
@@ -1603,7 +1723,9 @@ fn shared_reader_completion_right_is_consumed_once_on_its_own_path() {
                 &PureFactContext::new(),
             )
             .err(),
-        Some("no live completion right for this handle")
+        Some(RuntimeError::FunctionContract(
+            "no live completion right for this handle".into()
+        ))
     );
     assert_eq!(
         first
@@ -1613,7 +1735,9 @@ fn shared_reader_completion_right_is_consumed_once_on_its_own_path() {
                 &PureFactContext::new(),
             )
             .err(),
-        Some("no live completion right for this handle"),
+        Some(RuntimeError::FunctionContract(
+            "no live completion right for this handle".into()
+        )),
         "a handle from a later path cannot recover a sibling here"
     );
     assert!(

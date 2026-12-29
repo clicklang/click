@@ -4,8 +4,7 @@
 
 use super::*;
 
-/// The Click library module that specifies Rust's `Vec<T>`.
-const VEC_MODULE: &str = "library/rust/vec.click";
+use crate::languages::rust::standard_library;
 
 /// The importer name of the crate trait at `path` with type `arguments`:
 /// `traits::Shape`, or `traits::Scale<i32>`.
@@ -29,9 +28,14 @@ pub(super) fn rust_type_instance_name(path: &[String], arguments: &[String]) -> 
     match arguments {
         [argument] if names::is_option_path(&segments) => names::option_type_name(argument),
         [ok, err] if names::is_result_path(&segments) => names::result_type_name(ok, err),
-        [element] if names::is_vec_path(&segments) => names::vec_type_name(element),
+        [element] if let Some(path) = names::indexed_path(&segments) => path.instance(element),
         _ => trait_instance_name(path, arguments),
     }
+}
+
+fn selects_compound_literal(tokens: &[Token]) -> bool {
+    matches!(tokens, [Token::Dot, Token::Ident(selector), Token::LParen, ..]
+            if selector == "compound_literal")
 }
 
 /// A Rust sidecar's crate functions named as values, `Doubling(f)` with `f`
@@ -77,8 +81,12 @@ pub(super) fn rewrite_function_values<V>(
                     && matches!(index.checked_sub(1).and_then(|at| tokens.get(at)), Some(Token::Ident(word)) if word == "fn"))
                 && functions.contains_key(&name)
             {
-                out_tokens.push(Token::Amp);
-                out_positions.push(positions[index].clone());
+                // A compound literal names its owning function, even
+                // when its crate and the source file have the same name.
+                if !selects_compound_literal(&tokens[end..]) {
+                    out_tokens.push(Token::Amp);
+                    out_positions.push(positions[index].clone());
+                }
                 out_tokens.push(Token::Ident(name));
                 out_positions.push(positions[index].clone());
                 index = end;
@@ -221,12 +229,12 @@ impl Parser {
                 }
                 if self.rust_impl_destruct && name != "drop_glue" {
                     return Err(
-                        self.error("an `impl Destruct` block declares `fn drop_glue(&mut self)`")
+                        self.error("an `impl Destruct` block declares `fn drop_glue(&mut self)` for a record or `fn drop_glue(self)` for an owned enum")
                     );
                 }
                 match (&self.rust_impl_trait, &self.rust_impl_method_suffix) {
                     (None, _) if self.rust_impl_destruct => {
-                        crate::languages::rust::names::RustDestructor { record: impl_type }
+                        crate::languages::rust::names::RustDestructor::Glue(impl_type)
                             .contract_name()
                     }
                     (Some(trait_name), _) => crate::languages::rust::names::trait_method_name(
@@ -316,7 +324,7 @@ impl Parser {
             let type_start = self.position;
             let parsed_type = self.parse_rust_type()?;
             self.record_rust_declared_value(&parameter_name, type_start);
-            self.record_rust_vec_param(&parameter_name, parsed_type.interface_type);
+            self.record_rust_indexed_param(&parameter_name, parsed_type.interface_type);
             let parsed = self.parse_parameter_array_suffix(parameter_name, parsed_type)?;
             parameters.push(parsed.parameter);
             if self.peek() != Some(&Token::Comma) {
@@ -341,7 +349,7 @@ impl Parser {
                 let type_start = self.position;
                 let parsed = self.parse_rust_type()?;
                 self.record_rust_declared_value("result", type_start);
-                self.record_rust_vec_param("result", parsed.interface_type);
+                self.record_rust_indexed_param("result", parsed.interface_type);
                 parsed
             }
         } else {
@@ -378,9 +386,11 @@ impl Parser {
                 declared_loadable_bytes: Vec::new(),
                 rust_spelling: super::RustSignatureSpelling::rust(
                     self.rust_declared_values.clone(),
+                    self.rust_layout_names.clone(),
                 ),
             },
             reference_params: BTreeSet::new(),
+            rust_shared_result: parsed_return_type.pointee_constant,
         })
     }
 
@@ -434,17 +444,33 @@ impl Parser {
         if self.peek_ident() == Some("for") {
             self.position += 1;
             destruct = impl_path == ["Destruct"];
+            let drops = impl_path == ["Drop"];
             if suffix.is_none() && impl_path.len() > 1 {
                 impl_trait = Some(trait_instance_name(&impl_path, &instance));
             }
             impl_path = self.expect_rust_path("type name")?;
-            // A generic struct implementing the trait, `for cells::Wrap<T>`,
-            // is the instance its arguments name.
-            let for_arguments = if impl_path.len() > 1 {
-                self.parse_rust_type_arguments()?
-            } else {
-                Vec::new()
-            };
+            // The enum path pass has already joined an enum receiver's
+            // segments into one name. Its arguments still follow the path.
+            let for_arguments = self.parse_rust_type_arguments()?;
+            if written {
+                // Drop and Destruct bind their parameters on the receiver,
+                // not on the trait. A caller can use a different binder.
+                self.bind_rust_instance_arguments(for_arguments.clone());
+            }
+            // Rust itself writes `Drop` for every type of a generic one. An
+            // instance has no body of its own to check a contract against.
+            if !written
+                && (destruct || drops)
+                && !for_arguments
+                    .iter()
+                    .all(|argument| self.rust_abstract_type_parameters.contains(argument))
+            {
+                return Err(self.error(
+                    "a generic type's destructor is written once, \
+                     `impl<T> Drop for crate_name::Cell<T>`; an instance's destructor \
+                     has that contract at its types",
+                ));
+            }
             if !for_arguments.is_empty() {
                 for_instance = Some(trait_instance_name(&impl_path, &for_arguments));
             }
@@ -465,14 +491,7 @@ impl Parser {
         // A written instance at abstract types, from generic code, reads
         // them as abstract types.
         if written {
-            self.rust_abstract_type_parameters.extend(
-                instance
-                    .iter()
-                    .filter(|argument| {
-                        !rust_generic_traits::INSTANCE_SCALARS.contains(&argument.as_str())
-                    })
-                    .cloned(),
-            );
+            self.bind_rust_instance_arguments(instance.clone());
         }
         self.expect(Token::LBrace)?;
         let segments: Vec<&str> = impl_path.iter().map(String::as_str).collect();
@@ -527,6 +546,11 @@ impl Parser {
                 Some(Token::Ident(method)) => Some(method.clone()),
                 _ => None,
             };
+            // The clause proofs of a method written out at concrete types are
+            // checked on the generic method.
+            if written && external {
+                self.rust_written_instances.insert(self.position);
+            }
             match self.parse_function_block(external) {
                 Ok(block) => {
                     if let (Some(trait_name), Some(method)) = (&self.rust_impl_trait, method)
@@ -709,13 +733,15 @@ impl Parser {
                         _ => break,
                     }
                 }
-                let pointee = self.expect_ident("type argument")?;
-                if pointee != "str" && rust_scalar_type(&pointee).is_none() {
-                    return Err(self.error(
-                        "a reference type argument must be a shared scalar reference or `&str`",
-                    ));
+                let mutable = self.peek_ident() == Some("mut");
+                if mutable {
+                    self.position += 1;
                 }
-                arguments.push(format!("&{pointee}"));
+                let (pointee, closed) = self.expect_rust_nested_type_name()?;
+                arguments.push(format!("&{}{pointee}", if mutable { "mut " } else { "" }));
+                if closed {
+                    return Ok(arguments);
+                }
             } else {
                 let (argument, closed) = self.expect_rust_nested_type_name()?;
                 arguments.push(argument);
@@ -848,6 +874,13 @@ impl Parser {
     /// that path. Rust keeps modules and types in one namespace, so the
     /// path's parent names a type or a module, never both.
     fn rust_path_function(&self, path: &[String]) -> Result<String, ClickError> {
+        // The enum path pass joins the receiver path before this
+        // selector is read. Resolve it like an explicit type instance.
+        if let [receiver, method] = path
+            && self.rust_enum_types.contains_key(receiver)
+        {
+            return self.rust_inherent_method(None, receiver, method);
+        }
         if let [parent @ .., _, method] = path
             && !parent.is_empty()
         {
@@ -857,6 +890,20 @@ impl Parser {
             }
         }
         Ok(trait_instance_name(path, &[]))
+    }
+
+    /// A source-qualified binding can name a materialized value in a
+    /// crate function. Only consume the Rust path before the literal
+    /// selector, leaving constructors and ordinary calls to their parser.
+    pub(super) fn rust_literal_owner(&self) -> bool {
+        if !self.verifies_rust() || self.peek() != Some(&Token::ColonColon) {
+            return false;
+        }
+        let mut rest = &self.tokens[self.position..];
+        while let [Token::ColonColon, Token::Ident(_), tail @ ..] = rest {
+            rest = tail;
+        }
+        selects_compound_literal(rest)
     }
 
     /// A Rust path, `name` or `crate_name::module::name`, as its segments.
@@ -897,6 +944,21 @@ impl Parser {
     /// Also whether its own list ended in `>>`, which closes the list around
     /// it too.
     fn expect_rust_nested_type_name(&mut self) -> Result<(String, bool), ClickError> {
+        if self.peek() == Some(&Token::Amp) {
+            self.position += 1;
+            let mutable = self.peek_ident() == Some("mut");
+            if mutable {
+                self.position += 1;
+            }
+            if self.peek() == Some(&Token::Amp) {
+                return Err(self.error("nested reference type argument"));
+            }
+            let (pointee, closed) = self.expect_rust_nested_type_name()?;
+            return Ok((
+                format!("&{}{pointee}", if mutable { "mut " } else { "" }),
+                closed,
+            ));
+        }
         let path = self.expect_rust_path("type argument")?;
         let mut arguments = Vec::new();
         let mut closes_enclosing = false;
@@ -1008,10 +1070,14 @@ impl Parser {
             }
         }
         self.position = index + 2;
-        // A written instance may contain parameters below a constructor.
-        // An instance at Box<T> still binds T in the contract, including
-        // inside Option<Box<T>>. Only the leaves bind names.
-        let mut pending = arguments.clone();
+        self.bind_rust_instance_arguments(arguments.clone());
+        arguments
+    }
+
+    // A written instance may contain parameters below a constructor.
+    // An instance at Box<T> still binds T in the contract, including
+    // inside Option<Box<T>>. Only the leaves bind names.
+    fn bind_rust_instance_arguments(&mut self, mut pending: Vec<String>) {
         while let Some(argument) = pending.pop() {
             let (_, nested) = rust_type_resources::split_type(&argument);
             if !nested.is_empty() {
@@ -1024,7 +1090,6 @@ impl Parser {
                 self.rust_abstract_type_parameters.insert(argument);
             }
         }
-        arguments
     }
 
     /// A lifetime, `'a` in `&'a T`, which a contract does not use.
@@ -1107,6 +1172,8 @@ impl Parser {
         if let Some(copy) = self.rust_copy_parameters.get(name)
             && let Some(parameter) = self.rust_copy_bounds.difference(copy).next()
         {
+            let parameter = crate::languages::rust::names::scoped_parameter_source(parameter)
+                .unwrap_or(parameter);
             return Err(self.error(format!(
                 "`{parameter}: Copy` is not a bound of `{}` in the Rust source; write the type \
                  parameter with the bounds the source gives it",
@@ -1280,7 +1347,12 @@ impl Parser {
             return Ok(None);
         }
         self.position += 1;
-        let receiver = impl_type.map_or(InterfaceType::Opaque, InterfaceType::struct_type);
+        let receiver = impl_type.map_or(InterfaceType::Opaque, |name| {
+            self.rust_enum_types.get(name).copied().map_or_else(
+                || InterfaceType::struct_type(name),
+                InterfaceType::Parameter,
+            )
+        });
         Ok(Some(ParsedType {
             interface_type: if reference { receiver.ptr() } else { receiver },
             constant: false,
@@ -1314,8 +1386,22 @@ impl Parser {
             return Ok(None);
         }
         self.position = bracket + 1;
-        let spelling = self.expect_ident("slice element type")?;
+        let spelling = self.expect_rust_type_name("slice element type")?;
         let Some(element) = rust_scalar_type(&spelling) else {
+            // A generic slice crosses a boundary as the imported loan
+            // handle, including when it is a component of a split pair.
+            let constructor = crate::languages::rust::names::slice_handle(mutable);
+            let mut handle = String::from(constructor);
+            crate::languages::rust::names::push_type_argument(&mut handle, &spelling);
+            if let Some(ty) = self.rust_enum_types.get(&handle).copied() {
+                self.expect(Token::RBracket)?;
+                self.implied_library_modules.insert(
+                    standard_library::handle_owner(constructor)
+                        .expect("library slice handle")
+                        .module,
+                );
+                return Ok(Some(InterfaceType::Parameter(ty)));
+            }
             return Err(self.error(format!(
                 "a slice of `{spelling}` in a `fn` signature is not supported; the Rust importer reads slices of scalars only"
             )));
@@ -1350,7 +1436,7 @@ impl Parser {
 
     /// `*term` as the parser reads `*` on it: a struct's value is its
     /// fields' values, any other value the cell's contents.
-    fn rust_load_of(&mut self, term: &SyntaxTerm) -> Result<SyntaxTerm, ClickError> {
+    pub(super) fn rust_load_of(&mut self, term: &SyntaxTerm) -> Result<SyntaxTerm, ClickError> {
         if let Some(struct_name) = self.contract_expression_struct_name(term)
             && self.struct_layouts.contains_key(struct_name)
         {
@@ -1499,36 +1585,34 @@ impl Parser {
         }
     }
 
-    fn record_rust_vec_param(&mut self, name: &str, interface_type: InterfaceType) {
+    fn record_rust_indexed_param(&mut self, name: &str, interface_type: InterfaceType) {
         let (InterfaceType::Parameter(value_type)
         | InterfaceType::Pointer(interned!(InterfaceType::Parameter(value_type)))) =
             &interface_type
         else {
             return;
         };
-        if !matches!(value_type.primitive_instance(), Some(app) if app.name() == "Vec") {
+        let Some(owner) = value_type
+            .primitive_instance()
+            .and_then(|app| standard_library::indexed_owner(app.name()))
+        else {
             return;
-        }
-        self.rust_vec_params.insert(
-            name.to_string(),
-            matches!(
-                interface_type,
-                InterfaceType::Pointer(interned!(InterfaceType::Parameter(_)))
-            ),
-        );
-        self.implied_library_modules.insert(VEC_MODULE);
+        };
+        let reference = matches!(interface_type, InterfaceType::Pointer(_));
+        self.rust_indexed_params
+            .insert(name.to_string(), (reference, owner));
+        self.implied_library_modules.insert(owner.module);
     }
 
-    /// `v.len()` or `v[i]` of a `Vec` parameter: `vec::len(v)` or
-    /// `vec::get(v, i)`, of `*v` for a reference, as Rust reads through one.
-    pub(super) fn take_rust_vec_method(
+    /// Resolve the Rust shorthands against the nominal receiver type.
+    pub(super) fn take_rust_indexed_method(
         &mut self,
         name: &str,
     ) -> Result<Option<SyntaxTerm>, ClickError> {
-        let Some(&reference) = self.rust_vec_params.get(name) else {
+        let Some(&(reference, owner)) = self.rust_indexed_params.get(name) else {
             return Ok(None);
         };
-        let vector = if reference {
+        let receiver = if reference {
             SyntaxTerm::ProgramExpression(ProgramExpression::Load(Box::new(
                 ProgramExpression::Variable(name.into()),
             )))
@@ -1542,8 +1626,8 @@ impl Parser {
         {
             self.position += 4;
             return Ok(Some(SyntaxTerm::Call {
-                name: "click::rust::vec::len".to_string(),
-                arguments: vec![vector].into(),
+                name: owner.length.to_string(),
+                arguments: vec![receiver].into(),
             }));
         }
         if self.peek() == Some(&Token::LBracket) {
@@ -1551,8 +1635,8 @@ impl Parser {
             let index = self.parse_contract_expression()?;
             self.expect(Token::RBracket)?;
             return Ok(Some(SyntaxTerm::Call {
-                name: "click::rust::vec::get".to_string(),
-                arguments: vec![vector, index].into(),
+                name: owner.element.to_string(),
+                arguments: vec![receiver, index].into(),
             }));
         }
         Ok(None)
@@ -2063,6 +2147,9 @@ impl Parser {
                 }
                 let component = parser.parse_rust_type()?;
                 let interface_type = component.interface_type;
+                // A borrowed library slice is one opaque program value.
+                let slice_handle = matches!(interface_type, InterfaceType::Parameter(ty)
+                    if !ty.is_type_parameter() && standard_library::is_range_handle(ty.algebraic_type().name()));
                 let scalar_component = matches!(
                     interface_type,
                     InterfaceType::Int8
@@ -2077,7 +2164,7 @@ impl Parser {
                 );
                 Ok((!component.reference
                     && component.interface_type.base_type().struct_name().is_none()
-                    && scalar_component)
+                    && (scalar_component || slice_handle))
                     .then(|| interface_type.to_kernel_type()))
             })?;
             let Some(kernel_components) = components.into_iter().collect::<Option<Vec<_>>>() else {
@@ -2181,9 +2268,17 @@ impl Parser {
     /// A resource parameter can carry an imported enum as one program
     /// value. Use the complete source type, just as in a Rust signature.
     pub(super) fn rust_enum_parameter(&mut self) -> Result<Option<ParsedType>, ClickError> {
-        if self.peek_ident().is_none()
-            || !matches!(self.peek_next(), Some(Token::LessThan | Token::ColonColon))
-        {
+        let Some(head) = self.peek_ident() else {
+            return Ok(None);
+        };
+        if !matches!(self.peek_next(), Some(Token::LessThan | Token::ColonColon)) {
+            if self
+                .rust_enum_types
+                .get(head)
+                .is_some_and(|ty| ty.is_enum())
+            {
+                return self.parse_rust_type().map(Some);
+            }
             return Ok(None);
         }
         let start = self.position;
@@ -2292,15 +2387,21 @@ impl Parser {
                     reference: false,
                 }));
             }
-            // A raw pointer to a crate struct, `*const crate::S`, as a
-            // `fn` signature reads its references to one.
+            // A raw pointer in a resource uses the same carrier as a
+            // reference in a signature, including Option<Box<T>>.
             if self
                 .peek_ident()
                 .is_some_and(|word| rust_scalar_type(word).is_none())
             {
                 let spelling = self.expect_rust_type_name("pointee type")?;
+                let pointee = self
+                    .rust_enum_types
+                    .get(&spelling)
+                    .copied()
+                    .map(InterfaceType::Parameter)
+                    .unwrap_or_else(|| InterfaceType::struct_type(&spelling));
                 return Ok(Some(ParsedType {
-                    interface_type: InterfaceType::struct_type(&spelling).ptr(),
+                    interface_type: pointee.ptr(),
                     constant: false,
                     pointee_constant: !mutable,
                     reference: false,
@@ -2308,7 +2409,9 @@ impl Parser {
             }
             let spelling = self.expect_ident("pointee type")?;
             let Some(interface_type) = rust_scalar_type(&spelling)
-                .filter(|pointee| *pointee != InterfaceType::Bool)
+                // A resource can cover the cell of any scalar, including
+                // a bool. Pure functions retain their binder restrictions.
+                .filter(|pointee| self.in_resource_definition || *pointee != InterfaceType::Bool)
                 .map(InterfaceType::ptr)
             else {
                 return Err(self.error(format!(

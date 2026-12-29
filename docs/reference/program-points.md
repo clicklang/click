@@ -55,6 +55,65 @@ descriptor at that point. It accepts memory, named instances, resource parameter
 and resource constructors using the same grammar. Parentheses only group:
 `at(point, resource)` and `(at(point, resource))` mean the same thing.
 
+A `separate(...)` or `contains(...)` fact about a named resource whose extent
+is read from memory, such as `owns d[0..*n]` or a recursive list, speaks of the
+state it was proved in. The plain spelling keeps proving it while the resource
+stays folded and held, if its body owns every cell the extent is read from:
+writes to other memory, to locals, and by a loop that does not declare the
+resource cannot change what it covers
+(`mdtests/a_separation_of_a_held_resource_survives_writes_to_other_cells.md`).
+The same holds of a resource with fields named by its binder
+(`mdtests/a_separation_of_a_held_instance_survives_writes_to_other_cells.md`),
+recursive lists and trees included
+(`mdtests/a_separation_of_a_held_list_survives_writes_to_other_cells.md`).
+A write made while the resource is open keeps the fact too, when the body
+folded or closed again is proved to cover what the opening exposed, clause by
+clause (`mdtests/a_separation_survives_a_write_while_its_resource_is_open.md`).
+That holds for an opening in a loop body
+(`mdtests/a_separation_survives_an_opening_in_a_loop.md`) and for a child
+opened inside its parent
+(`mdtests/a_separation_survives_opening_a_named_child.md`).
+The fold then adds `contains(...)` facts between the resource before and the
+resource now. A `separate(...)` fact needs only that the new body lies within
+the old one. When it does not, as when a vector grows, the fold says
+`contains(part * part, resource)` of the parts it was folded from, and
+`separate_star` and `separate_restrict` build the claim from theirs
+(`mdtests/a_grown_resource_is_separate_when_its_parts_are.md`). That fact is
+not given when a named child was folded into it. `close()`
+follows a chain of assumed `contains` facts from a resource, reading at most 64
+of them; `contains_trans` in `library/separation.click` is the written form
+(`mdtests/a_containment_survives_an_opening_in_a_loop.md`). A resource whose
+body has a witness, is chosen by `match` in a resource without fields, or
+belongs to an authorized family is not compared.
+
+The plain spelling stops proving it when:
+
+- a write changes what the body covers while the resource is unfolded, or a
+  loop or one arm of a branch that may change the resource ends
+  (`mdtests/a_separation_of_a_refolded_resource_does_not_outlive_its_length.md`,
+  `mdtests/a_separation_of_a_refolded_instance_does_not_outlive_its_length.md`,
+  `mdtests/a_separation_does_not_outlive_a_branch_that_changes_the_resource.md`,
+  `mdtests/a_separation_does_not_outlive_a_loop_that_changes_the_resource.md`);
+- a `with` scope has the resource open and has written anything but a local
+  whose address is never taken; after the scope, when the write changed what
+  the body covers
+  (`mdtests/a_separation_does_not_survive_growth_inside_a_scope.md`,
+  `mdtests/a_separation_does_not_outlive_a_write_in_an_open_resource.md`,
+  `mdtests/a_separation_survives_a_scope_that_changes_no_memory.md`);
+- a call takes the resource and returns it;
+- any memory changes and the body does not own a cell its extent is read from,
+  itself or in a `match` arm or a child, or has a witness or a condition that
+  reads memory
+  (`mdtests/a_separation_does_not_outlive_a_write_to_a_length_the_resource_does_not_own.md`,
+  `mdtests/a_separation_of_a_matched_resource_does_not_outlive_a_length_it_views.md`).
+
+Then name the earlier state with `at(point, resource)`, or prove the fact again
+(`mdtests/a_separation_of_a_resource_is_kept_at_the_state_it_names.md`).
+
+While a `with` scope has a resource open, owning it and its exposed body does
+not make them separate: they are the same memory
+(`mdtests/an_open_resource_is_not_separate_from_its_own_body.md`).
+
 `at(...)` reads locals as well as memory at the selected point. Inside
 `at(...)`, reassigned parameters and declared scalar, pointer, and array
 locals resolve to their values at that point. Outside `at(...)`,
@@ -269,6 +328,34 @@ read region among them
 temporary for a call held this way
 (`mdtests/an_unbound_call_result_is_reported_by_its_call.md`).
 
+When `R` collects a [completion](../concepts/resources.md#thread-completions),
+`R.result` still names the collecting call's own return value, if any.
+Even for a void collector (`mdtests/completion_multiple.md`), the worker's return is
+`R.completion.result`, a `void *` in the modeled pthread interface. The
+projection selects a value at that same call. Use `R.exit` to name the
+program point. In `mdtests/completion_result.md`, the helper collects
+the second invocation before a direct join collects the first.
+
+<!-- verified-example: mdtests/completion_result.md -->
+```click
+    have call(pthread_join, 1).completion.result == p by close();
+    have call(wait_for, 0).completion.result == q by close();
+```
+
+Launching the worker or preserving the right gives the call no collected
+return value (`mdtests/completion_result_before_join.md`,
+`mdtests/completion_result_preserved.md`). A call that collects several
+workers recovers all of their resources and guarantees. Use
+`R.completion(i).result`, counting from zero among consumed completion
+inputs in contract order. The singular `R.completion.result` is unavailable.
+In `mdtests/completion_collect_two.md`, the helper joins the second input first.
+
+<!-- verified-example: mdtests/completion_collect_two.md -->
+```click
+    have call(finish, 0).completion(0).result == p by close();
+    have call(finish, 0).completion(1).result == q by close();
+```
+
 A call's region also names the callee's copy of each by-value aggregate
 argument. As C specifies, the argument is copied into a parameter object
 before the call; that copy is an atomic region of its own (the object's
@@ -317,6 +404,29 @@ the spelling is refused
 ```click
 have at(call(reset, 0).argument(0).binding.exit, call(reset, 0).parameter(shape).size)
     == at(call(reset, 0).argument(0).binding.entry, square.side) by close();
+```
+
+A call's region also names each resource instance the call hands back, by the
+name its callee's contract uses. `R.resource(name)` is the instance that
+contract `produces` or gives back (`owns`) as `name`. It is a resource, so it
+can stand where a bound name can, as in `contains(R.resource(name), ...)` and
+`separate(R.resource(name), ...)`, and `R.resource(name).f` reads its model
+field `f`. A field is read in the state in scope, as a binder's field is:
+`at(R.exit, R.resource(name).f)` is its value where the call returned. A name
+the contract does not use is refused, and so is a resource the contract hands
+back without a name
+(`mdtests/a_call_names_no_resource_its_contract_leaves_unnamed.md`); before
+the call runs there is no instance to name
+(`mdtests/a_call_names_no_resource_before_it_runs.md`). Click writes a value
+this way when the proof has no name of its own for the instance; bind one with
+`let { c: counter } = step(bind);`.
+
+<!-- verified-example: mdtests/a_call_names_the_resource_it_hands_back.md -->
+```click
+    have statement(1).call(get, 0).resource(o).count == old(p[0]) by close();
+    step();
+    have call(bump, 0).resource(c).count == 5 by close();
+    have at(call(get, 0).exit, call(get, 0).resource(o).count) == old(p[0]) by close();
 ```
 
 A completed volatile read exposes its observed value as
@@ -407,6 +517,15 @@ has since consumed, which the proof no longer holds. Each case is one lookup:
 4. Otherwise the instance did not exist yet at `point`, which is refused with
    "`name` did not exist yet at `point`; it was introduced at `<point>`",
    naming where it starts to exist.
+
+A C name inside `at(point, ...)` means the object it names in the source at
+that point, whose declared type gives its members and elements. Where a local
+hides a global of another type, `at(function.exit, s.b)` and a point before the
+local's declaration read the global, and a point in the local's scope reads the
+local (`mdtests/a_name_at_a_point_means_the_object_in_scope_there.md`). A point
+inside the statement that declares the local, such as one of its calls, does
+not tell which, and the name is refused there; `statement(i).entry` and
+`statement(i).exit` do.
 
 A read never grants ownership: `at(point, name)` used as a resource names the
 instance's value, not a resource the proof holds

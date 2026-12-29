@@ -65,8 +65,7 @@ fn algebraic_closure_connects_checked_aliases_in_both_orientations() {
                 .assume_proposition(eq(&c, ctor));
             assert!(context.contains_known(&eq(&a, ctor)));
             assert!(context.contains_known(&condition(ctor, &a, true)));
-            let mut derived = context.equality_graph.input_root();
-            assert!(derived.append_inputs_from(&context.equality_graph));
+            let derived = context.equality_graph.clone();
             assert!(derived.are_algebraic_equal(&a, ctor));
         }
     }

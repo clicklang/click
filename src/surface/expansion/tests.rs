@@ -3149,6 +3149,27 @@ fn a_generic_rust_head_is_located_by_its_path() {
     assert!(parsed_function_body(source, "Fn").is_err());
 }
 
+/// The reference's inferred `owns` has no terminator. Even when there is a
+/// later proof it must have its own site after the contract.
+#[test]
+fn an_inferred_resource_does_not_take_a_written_claims_proof() {
+    let source = r#"verifying "cells.rs";
+        fn set(x: &mut u32) { ensures *x == 3 by { step_until(function.exit); } }"#;
+    let file =
+        parser::parse_with_layouts_and_aggregate_objects(source, parser::ProgramLayouts::default())
+            .unwrap();
+    let regions = claim_source_regions(source, &file, ClaimLocationScope::Innermost).unwrap();
+    let site = |role| {
+        regions
+            .iter()
+            .find(|region| region.role == role)
+            .map(|region| region.anchor)
+    };
+    assert_eq!(site(ClaimRole::Ensure(0)), None);
+    assert_eq!(site(ClaimRole::Ensure(1)), source.find("ensures"));
+    assert_eq!(site(ClaimRole::Contract), source.rfind('}'));
+}
+
 /// A sidecar writes an inherent method inside its `impl` block; the block
 /// the parser builds for it records the method's own body.
 #[test]
@@ -4933,6 +4954,104 @@ int32 f(int32 x) {
         "{}",
         refused.message()
     );
+}
+
+/// Nothing may follow a split whose arms all returned, so an implicit tail
+/// there is written into the arms: its expansion takes the split's place and
+/// leaves the tactics before it as written, whether the arms ran the C or
+/// execution had ended before the split. The tail's position is the end of
+/// the split, not of the split's last arm.
+#[test]
+fn an_implicit_tail_after_a_returned_split_expands_into_its_arms() {
+    let split = format!("if x < 0 {{ {RUN} }} else {{ {RUN} }}");
+    tail_expands_into_arms("", "", &split, false);
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 2.0s"]
+fn an_implicit_tail_expands_into_nested_and_post_execution_arms() {
+    let nested = format!("if y < 0 {{ {RUN} }} else {{ {RUN} }}");
+    let before = "if y < 5 {} else {}";
+    for split in [
+        format!("if x < 0 {{ {nested} }} else {{ {nested} }}"),
+        format!("cases {{ x < 0 => {{ {nested} }} x >= 0 => {{ {RUN} }} }}"),
+    ] {
+        tail_expands_into_arms("", before, &split, true);
+    }
+    let ended = "if y < 0 { finish(); close(); } else { finish(); }";
+    tail_expands_into_arms("requires 0 <= x;", RUN, ended, true);
+}
+
+/// The tail follows a last `have P by close();`, whose own proof has no
+/// braces to go inside. A claim's one-call proof has none either, and there
+/// the tail does belong with it.
+#[test]
+fn an_implicit_tail_is_not_written_into_the_last_haves_own_proof() {
+    let sources = [("f.c", "int32 f(int32 x) { return 1; }")];
+    let expand = |source: &str, tail: usize| {
+        let at = position_at_offset(source, tail);
+        expand_c_tactic_source_at(source, &sources, at.line, at.column).unwrap()
+    };
+    let script = r#"verifying "f.c";
+int32 f(int32 x) {
+    ensures result == 1;
+} by {
+    have x == x by close();
+}
+"#;
+    let expanded = expand(script, script.rfind('}').unwrap());
+    assert!(
+        expanded.contains("    have x == x by close();\n    step();"),
+        "{expanded}"
+    );
+    without_implicit_solve(|| verify_c_sources(&expanded, &sources)).unwrap();
+    let call = r#"verifying "f.c";
+int32 f(int32 x) {
+    ensures result == 1 by step();
+}
+"#;
+    let expanded = expand(call, call.rfind(';').unwrap());
+    assert!(expanded.contains("by { step();\n"), "{expanded}");
+}
+
+const RUN: &str = "step_until(function.exit);";
+
+fn tail_expands_into_arms(requires: &str, before: &str, split: &str, batch: bool) {
+    let sources = [(
+        "f.c",
+        "int32 f(int32 x, int32 y) { if (x < 0) { return 0; } return 1; }",
+    )];
+    let click_source = format!(
+        r#"verifying "f.c";
+int32 f(int32 x, int32 y) {{
+    {requires}
+    ensures x < 0 implies result == 0;
+}} by {{
+    {before}
+    {split}
+}}
+"#
+    );
+    let tail = position_at_offset(&click_source, click_source.rfind('}').unwrap());
+    let expanded =
+        expand_c_tactic_source_at(&click_source, &sources, tail.line, tail.column).unwrap();
+    let written = format!("by {{\n    {before}\n");
+    let (_, rewritten) = expanded
+        .split_once(&written)
+        .expect("the step before stays");
+    assert!(!rewritten.contains("step_until"), "{expanded}");
+    // A written `cases` proves its own coverage, which is not the tail's.
+    if split.starts_with("if") {
+        without_implicit_solve(|| verify_c_sources(&expanded, &sources))
+            .expect("the expanded split verifies with the implicit tail off");
+    } else {
+        verify_c_sources(&expanded, &sources).expect("the expansion verifies");
+    }
+    if batch {
+        let batch = expand_c_tactics_source_at(&click_source, &sources, &[tail]).unwrap();
+        assert_eq!(batch.source, expanded);
+    }
 }
 
 #[test]

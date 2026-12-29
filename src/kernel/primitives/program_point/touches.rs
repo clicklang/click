@@ -198,6 +198,9 @@ impl TouchObject {
 
 #[derive(Clone, Debug)]
 pub(super) struct TouchIndex {
+    /// Where the path began. A constant of static storage, which nothing
+    /// writes, has been unchanged since, whatever the index cannot place.
+    start: Touch,
     /// The newest point at which an effect the index cannot place happened.
     /// Every entry below is at or after it.
     barrier: Touch,
@@ -260,24 +263,42 @@ fn local_only_bucket(block: &AddressBase) -> bool {
 }
 
 fn is_function_entry_load(base: &AddressBase) -> bool {
-    let (AddressBase::Load(load) | AddressBase::SliceData(load)) = base else {
-        return false;
-    };
-    load.point()
-        .memory_node()
-        .is_some_and(|node| node.function_entry)
+    base.is_function_entry_load()
+}
+
+impl AddressBase {
+    /// Whether this is a pointer read from memory as it was at function entry.
+    pub(in crate::kernel) fn is_function_entry_load(&self) -> bool {
+        let (Self::Load(load) | Self::SliceData(load)) = self else {
+            return false;
+        };
+        load.point()
+            .memory_node()
+            .is_some_and(|node| node.function_entry)
+    }
 }
 
 impl TouchIndex {
     /// An index whose history starts at `touch`.
     pub(super) fn starting(touch: &Touch) -> Self {
         Self {
+            start: touch.clone(),
             barrier: touch.clone(),
             latest: touch.clone(),
             nonlocal_latest: touch.clone(),
             visible_latest: touch.clone(),
             blocks: PersistentMap::default(),
         }
+    }
+
+    fn with_start(mut self, start: Touch) -> Self {
+        self.start = start;
+        self
+    }
+
+    /// Where the path began ([`Self::start`]).
+    pub(super) fn path_start(&self) -> &Touch {
+        &self.start
     }
 
     /// The newest point at or before this index's point after which nothing
@@ -399,7 +420,7 @@ impl TouchIndex {
     }
 
     fn reset(&mut self, touch: &Touch) {
-        *self = Self::starting(touch);
+        *self = Self::starting(touch).with_start(self.start.clone());
     }
 
     /// Apply one step made at `touch`.
@@ -425,7 +446,7 @@ impl TouchIndex {
                 let placed = width.filter(|_| !symbolic_size).and_then(|width| {
                     let (anchor, start) = read_displacement(&pointer.offset)?;
                     let end = start.checked_add(i64::from(width)).filter(|_| {
-                        (1..=crate::kernel::MAX_SCALAR_ACCESS_BYTES).contains(&i64::from(width))
+                        (1..=crate::kernel::widest_access_bytes()).contains(&i64::from(width))
                     })?;
                     Some((read_origin(pointer, anchor), start, end))
                 });
@@ -565,10 +586,15 @@ impl TouchIndex {
         let Some((first, rest)) = arms.split_first() else {
             return Self::starting(touch);
         };
-        let mut result = (*first).clone();
+        let start = if rest.iter().all(|other| other.start.same(&first.start)) {
+            first.start.clone()
+        } else {
+            touch.clone()
+        };
+        let mut result = (*first).clone().with_start(start.clone());
         for other in rest {
             if !other.barrier.same(&first.barrier) {
-                return Self::starting(touch);
+                return Self::starting(touch).with_start(start);
             }
             if !other.latest.same(&first.latest) {
                 result.latest = touch.clone();
@@ -617,8 +643,88 @@ pub(super) fn after_steps(
     };
     let effects =
         std::iter::successors(Some(step), |step| step.previous.as_deref()).collect::<Vec<_>>();
+    // A call that may write memory no clause names changed everything a read
+    // could name at its effect. The blocks its exit then ends are ones the
+    // callee held, so ending them changes no byte the caller can read.
+    let written = before
+        .call_effect
+        .then(|| before.steps.as_deref()?.call_tail.as_ref()?.call.as_ref())
+        .flatten()
+        .and_then(|(call, _)| match &**call {
+            MemoryDerivation::CallHavoc { mutable_ranges, .. } => Some(mutable_ranges),
+            _ => None,
+        });
+    let mut finishing =
+        written.is_some_and(|ranges| ranges.iter().any(MemoryRange::is_unnamed_footprint));
+    // So is a block that the call's named ranges cover: its own bytes were
+    // last changed at the effect, and ending it changes no other block's.
+    let mut covered = written.map(|ranges| CoveredBlocks {
+        ranges,
+        by_base: None,
+    });
     for effect in effects.into_iter().rev() {
+        match &*effect.step {
+            MemoryDerivation::ContractAllocationRetired { .. }
+            | MemoryDerivation::HeapFreed { .. }
+                if finishing =>
+            {
+                crate::instrumentation::record_deterministic_work(1);
+                continue;
+            }
+            MemoryDerivation::ContractAllocationRetired {
+                allocation_base,
+                bytes,
+                ..
+            }
+            | MemoryDerivation::HeapFreed {
+                allocation_base,
+                bytes,
+                ..
+            } if covered
+                .as_mut()
+                .is_some_and(|covered| covered.hold(allocation_base, bytes)) =>
+            {
+                crate::instrumentation::record_deterministic_work(1);
+                continue;
+            }
+            MemoryDerivation::ContractAllocationClaimsChanged { .. } => {}
+            _ => {
+                finishing = false;
+                covered = None;
+            }
+        }
         index.apply(&effect.step, touch);
     }
     index
+}
+
+/// The blocks a call's named write ranges cover, by the ranges' own bases:
+/// each block a call ends is looked up once, however many ranges it wrote.
+struct CoveredBlocks<'a> {
+    ranges: &'a [MemoryRange],
+    by_base: Option<std::collections::HashMap<&'a Address, Vec<&'a MemoryRange>>>,
+}
+
+impl CoveredBlocks<'_> {
+    fn hold(&mut self, base: &Address, bytes: &crate::kernel::AllocationSize) -> bool {
+        let ranges = self.ranges;
+        let by_base = self.by_base.get_or_insert_with(|| {
+            let mut by_base = std::collections::HashMap::<_, Vec<_>>::new();
+            for range in ranges {
+                crate::instrumentation::record_deterministic_work(1);
+                by_base.entry(range.base()).or_default().push(range);
+            }
+            by_base
+        });
+        by_base.get(base).is_some_and(|ranges| {
+            ranges.iter().any(|range| {
+                crate::instrumentation::record_deterministic_work(1);
+                crate::kernel::resource_tracker::cell_source::range_structurally_covers_allocation(
+                    range,
+                    base,
+                    bytes.byte_operand(),
+                )
+            })
+        })
+    }
 }

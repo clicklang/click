@@ -608,12 +608,6 @@ uint32 probe(struct FixtureReader& stream) {
 termination by {
     check_termination_local("le32toh_internal");
     check_termination_component("le32toh_internal", normal);
-    check_termination_local(std::as_writable_bytes<unsigned int, 18446744073709551615>);
-    check_termination_component(std::as_writable_bytes<unsigned int, 18446744073709551615>, normal);
-    check_termination_local(std::span<unsigned int>::span<unsigned int *>);
-    check_termination_component(std::span<unsigned int>::span<unsigned int *>, normal);
-    check_termination_local(std::span<std::byte>::operator[]);
-    check_termination_component(std::span<std::byte>::operator[], normal);
     check_termination_local(FixtureReader::read);
     check_termination_component(FixtureReader::read, normal);
     check_termination_local(ser_readdata32<FixtureReader>);

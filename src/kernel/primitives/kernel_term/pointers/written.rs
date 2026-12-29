@@ -69,7 +69,7 @@ impl SubobjectBounds {
     }
 
     /// The width's `int32` root.
-    pub(crate) fn width(&self) -> &KernelTerm {
+    pub fn width(&self) -> &KernelTerm {
         self.0.width()
     }
 
@@ -500,6 +500,13 @@ impl Pointer {
 
     pub fn provenance(&self) -> &Address {
         address_view(&self.node().provenance)
+    }
+
+    /// The provenance when it is not the identity of the pointer's own
+    /// address, so a report can tell apart two pointers at one address.
+    pub fn foreign_provenance(&self) -> Option<&Address> {
+        Some(self.provenance())
+            .filter(|provenance| **provenance != self.address().object_identity())
     }
 
     /// The array object within the allocation.

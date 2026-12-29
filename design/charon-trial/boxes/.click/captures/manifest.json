@@ -23,11 +23,11 @@
         "sources": {
           "boxed.rs": {
             "artifact": {
-              "bytes": 169909,
+              "bytes": 170274,
               "path": ".click/captures/boxed/boxed.rs.ullbc",
-              "sha256": "ccaa21458a39bda2df343a5d00bcbc7a96ed280cb37fff0d74df60d9f064908d"
+              "sha256": "ace235273b2ca8ffb6a10fc7efc13189663ad0b83bf1be0c7375706823811572"
             },
-            "identity": "4df44765528b82eadeb2e58dfed27e44e216c7e68ef38b2fdfdae0f9cfa7da2e",
+            "identity": "4afc2638be7ee5a00bb85137f8d552fe16eed5295e1f620935c4c207d1f3c480",
             "inputs": {
               "boxed.rs": "d196a03fa5424d61eb37631d3d95c0c44e4130b199ef452fb42ad58625efcc2d"
             }

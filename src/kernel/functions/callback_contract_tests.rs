@@ -1346,6 +1346,7 @@ fn declared_loop_frame_is_installed_from_the_loop_specs_not_from_segments() {
             std::slice::from_ref(&spec),
             definitions,
             &ProgramStatement::Skip,
+            None,
             &assumptions,
             &mut budget,
             &mut variables,

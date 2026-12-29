@@ -3253,7 +3253,7 @@ mod tests {
     }
 
     #[test]
-    fn graph_admission_replays_a_compound_with_generic_machine_slots() {
+    fn fork_inherits_a_compound_with_generic_machine_slots() {
         use crate::kernel::{MachineOperandView as V, equality_graph::EqualityGraph};
         let _session = crate::kernel::VerificationSession::enter();
         for (format, kind) in [
@@ -3277,8 +3277,7 @@ mod tests {
             let read = KernelMemoryRead::at(point, &address).scalar_operand(format, kind);
             let mut graph = EqualityGraph::default();
             let checkpoint = graph.read_equality_checkpoint();
-            let mut replay = graph.input_root();
-            let sibling = replay.clone();
+            let sibling = graph.clone();
             let exports = KernelTermExport::machine_export_count();
             let equal = |graph: &EqualityGraph, operand| match kind {
                 LoadKind::Int32 => graph.are_int32_equal(operand, &read),
@@ -3298,9 +3297,9 @@ mod tests {
                 panic!("expected retained equality operand");
             };
             assert_eq!(cited, &root);
-            assert!(replay.append_inputs_from(&graph));
+            let fork = graph.clone();
             for operand in [V::Shared(&root), V::Shared(&plain)] {
-                assert!(equal(&replay, operand));
+                assert!(equal(&fork, operand));
                 assert!(!equal(&sibling, operand));
             }
             let Some(WrittenWordSlot::Leaf(_, output)) = slot.node().written_word_slot() else {

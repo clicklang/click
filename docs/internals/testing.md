@@ -337,9 +337,9 @@ The budget is kept by what the gate leaves out, not by a faster machine:
   `#[cfg(not(feature = "fast-gate"))]` so the gate build omits its body.
   When that would leave a test file with no test in the gate, its fastest
   test stays. The gate kills a test still running after 30 seconds.
-  One approved exception: `standard_library_theorems_are_proved_by_their_own_entry_point`
-  proves every library theorem through `verify_standard_library` and stays in
-  the gate as its only proof of the library.
+  One approved exception: the four parts of
+  `standard_library_theorems_are_proved_by_their_own_entry_point` prove every library
+  theorem and stay in the gate as its only proof of the library.
 - A mutation test, which re-verifies a whole example with one C statement
   changed, is nightly. A family keeps at most one or two in the gate.
 - An example that does is listed in `NIGHTLY` in `tests/examples.rs`, and an
@@ -948,7 +948,7 @@ For full expansion/replay audits, keep the small positive and negative proof
 regressions in the gate and run the multi-size audit nightly.
 
 The gate still proves every standard-library theorem through
-`standard_library_theorems_are_proved_by_their_own_entry_point`. Ordinary
+`standard_library_theorems_are_proved_by_their_own_entry_point_1` to `_4`. Ordinary
 verification trusts those dependency declarations, so moving this test to
 nightly would remove foundational coverage from pull requests.
 
@@ -1391,6 +1391,29 @@ rows calibrate the whole-run budget: the largest whole verification is
 the script over both the examples and the mdtests and record its statistics
 there. Changing a work budget requires corpus measurements and a documented
 reason; it is not a way to make one difficult proof pass.
+
+### Counting memory index builds
+
+Set `CLICK_MEMORY_INDEX_CENSUS=report` on the example or mdtest harness
+and pass `--nocapture` to print counts by fixture. For example,
+
+```console
+CLICK_MEMORY_INDEX_CENSUS=report cargo test -p clicklang --lib --features fast-gate gate_tests::examples::example_projects -- --nocapture
+```
+
+Each `memory index` line gives the verifier thread, site, reason, number
+of calls and number of changed entries. `Initial` counts nonempty batches
+of changes applied to an empty memory index. It includes the first
+insertions at a producer and newly stated memory facts in a receiving
+scope. These counts used to measure whole-input walks. Admission now
+requires an existing registration for a nonempty payload. Forks inherit
+registered frames and subsequent changes to them are excluded.
+
+Use `CLICK_MEMORY_INDEX_CENSUS=deny-query` to fail a fixture if a lookup
+ever starts an index with a batch of changes. The harness checks after verification so that
+an expected proof refusal cannot mask the failure. A query of an
+unregistered resource may check a selected raw supplier. It cannot
+publish an index, replay a class, or use a missing bucket as authority.
 
 ### Counting native carrier conversions
 

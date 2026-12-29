@@ -1,23 +1,101 @@
 // Full-call controls for local-storage classification and escrow restoration.
 use super::*;
 
+/// Identical view facts on a different borrow or backing cannot stand in
+/// for the selected input. Look up only the occurrence that was bound.
+#[test]
+fn forwarded_projection_selects_the_entry_binding_beside_unrelated_views() {
+    use super::super::mixed_return_resources::tests::returned_hold_fixture_with_ledger;
+    let _session = crate::kernel::VerificationSession::enter();
+    let facts = PureFactContext::new();
+    let (_, holds, _, _) = returned_hold_fixture_with_ledger(1);
+    let (_, other, _, _) = returned_hold_fixture_with_ledger(1);
+    let head = &holds[0].binding;
+    let input = &head.viewed;
+    assert_eq!(other[0].binding.viewed, *input);
+    let mut baseline = None;
+    for count in [8, 64, 512] {
+        let frame = ResourceContext::new().unchecked_with_facts(
+            (0..count).map(|i| ResourceFact::view_token("decoy".into(), vec![int32(i)])),
+        );
+        let (frame, inserted) = frame.unchecked_with_facts_and_occurrences([input.clone()]);
+        assert!(!forwards_input_borrow(&frame, input, head, &facts));
+        let parent = BorrowBinding {
+            hold: None,
+            ..head.clone()
+        };
+        let frame = frame.with_borrow_dependency(inserted[0].1, parent);
+        let (matches, work) = crate::instrumentation::measure_deterministic_work(|| {
+            forwards_input_borrow(&frame, input, head, &facts)
+        });
+        assert!(matches && work > 0);
+        assert_eq!(work, *baseline.get_or_insert(work));
+        let different_borrow = BorrowBinding {
+            borrow: other[0].binding.borrow,
+            ..head.clone()
+        };
+        let different_backing = BorrowBinding {
+            support: other[0].binding.support,
+            ..head.clone()
+        };
+        assert!(!forwards_input_borrow(
+            &frame,
+            input,
+            &different_borrow,
+            &facts
+        ));
+        assert!(!forwards_input_borrow(
+            &frame,
+            input,
+            &different_backing,
+            &facts
+        ));
+    }
+}
+
 /// Reuse the selected call reservation beside a growing folded caller frame.
 /// A view of cell(p) borrows wide(p), even when unrelated folds were
 /// inserted first. Supplier selection must not open their bodies.
 #[test]
 fn folded_view_preparation_uses_the_indexed_owner() {
+    assert_folded_view_preparation_uses_the_indexed_owner(Vec::new(), &["cell", "wide"]);
+}
+
+/// The caller also holds folded resources that may hold unwritten bytes.
+/// Whether the lent bytes are written is asked of their own owner.
+#[test]
+fn folded_view_preparation_beside_unwritten_bodies_uses_the_indexed_owner() {
+    let spare = MemorySegment::new(
+        crate::kernel::program_expression::variable("k"),
+        crate::kernel::program_expression::int32_literal(0),
+        crate::kernel::program_expression::int32_literal(1),
+    )
+    .with_uninitialized(true);
+    // The owner's body is read once more, for its clauses' written bytes.
+    assert_folded_view_preparation_uses_the_indexed_owner(
+        vec![ResourceSpec::owned_memory(spare)],
+        &["cell", "wide", "wide"],
+    );
+}
+
+fn assert_folded_view_preparation_uses_the_indexed_owner(
+    decoy_body: Vec<ResourceSpec>,
+    bodies_lowered: &[&str],
+) {
     let cell = cell_definition(1, Vec::new());
     let wide = wide_definition(2);
     let decoy = CompositeResourceDefinition::new(
         "decoy",
-        vec![program_parameter("k", ProgramType::Int32)],
+        vec![program_parameter("k", ProgramType::Int32.ptr())],
         None,
         false,
-        Vec::new(),
+        decoy_body,
         Vec::new(),
     );
-    let function = adapter_reader("indexed_adapter_reader", cell.clone(), wide.clone())
-        .with_composite_resource_definitions(vec![cell, decoy, wide]);
+    let mut definitions = vec![cell.clone(), decoy, wide.clone()];
+    crate::kernel::propagate_body_reach(&mut definitions);
+    let function = adapter_reader("indexed_adapter_reader", cell, wide)
+        .with_composite_resource_definitions(definitions);
     let samples = [4, 16, 64].map(|count| {
         let _session = crate::kernel::VerificationSession::enter();
         let assumptions = PureFactContext::new();
@@ -27,9 +105,13 @@ fn folded_view_preparation_uses_the_indexed_owner() {
             vec![crate::kernel::test_terms::int32_pointer(pointer.clone())],
         );
         let frame = ResourceContext::new()
-            .unchecked_with_facts(
-                (0..count).map(|i| ResourceFact::own_composite("decoy".into(), vec![int32(i)])),
-            )
+            .unchecked_with_facts((0..count).map(|i| {
+                let other = Address::symbolic(Variable(891_000 + i));
+                ResourceFact::own_composite(
+                    "decoy".into(),
+                    vec![crate::kernel::test_terms::int32_pointer(other)],
+                )
+            }))
             .unchecked_with_fact(owner);
         let caller = adapter_caller(&pointer).with_resource_context(frame);
         let callee = bind_program_function_arguments(
@@ -38,21 +120,38 @@ fn folded_view_preparation_uses_the_indexed_owner() {
             &[crate::kernel::test_terms::int32_pointer(pointer.clone())],
         )
         .expect("bind arguments");
-        let (transfer, work) = crate::instrumentation::measure_deterministic_work(|| {
-            prepare_function_resource_transfer(
-                &caller,
-                &callee,
-                &function,
-                &assumptions,
-                &mut ExecutionBudget::new(),
-                false,
-                ResourceTransitionPurpose::CallSite,
-            )
-            .expect("prepare call")
-            .expect("held wide range supplies the cell view")
+        let ((transfer, work), events) = crate::instrumentation::collect(|| {
+            crate::instrumentation::measure_deterministic_work(|| {
+                prepare_function_resource_transfer(
+                    &caller,
+                    &callee,
+                    &function,
+                    &assumptions,
+                    &mut ExecutionBudget::new(),
+                    false,
+                    ResourceTransitionPurpose::CallSite,
+                )
+                .expect("prepare call")
+                .expect("held wide range supplies the cell view")
+            })
         });
-
+        // The selected view and its distinct owner each need their body.
+        // Classification, emptiness, backing and partition installation
+        // must share those results even as the caller frame grows.
+        let lowered = events
+            .iter()
+            .filter_map(|event| match event {
+                crate::instrumentation::VerificationEvent::OperationFinished {
+                    name,
+                    function,
+                    ..
+                } if name == "composite child lowering" => Some(function.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(lowered, bodies_lowered);
         assert!(!caller.resources().facts_are_materialized());
+        assert_eq!(transfer.input_allocations, AllocationCheck::Done);
         let plan = transfer.stable_view_plan.expect("one checked borrow");
         assert_eq!(plan.stable_views().len(), 1);
         let tail = crate::kernel::test_terms::int32_literal_range(pointer, 1u32, 2u32);
@@ -139,6 +238,7 @@ fn preparing_a_reserved_fold_leaves_unrelated_caller_heads_unmaterialized() {
             .expect("caller supplies the exact declared fold")
         });
         assert!(!caller.resources().facts_are_materialized());
+        assert_eq!(transfer.input_allocations, AllocationCheck::Done);
         assert!(
             transfer
                 .callee_resources
@@ -166,7 +266,28 @@ fn verified_call_borrow_requirement_building_does_not_visit_live_borrows() {
         0u32,
         1u32,
     )];
-    let samples = [4, 16, 64].map(|count| {
+    // A write of `count` bytes owes nothing once `count` is known to be zero.
+    let count = crate::kernel::test_terms::uint64_var(Variable(92_999));
+    let zero = crate::kernel::test_terms::uint64_literal(0);
+    let counted = [crate::kernel::test_terms::uint64_range(
+        pointer(),
+        zero.clone(),
+        count.clone(),
+        1,
+    )];
+    let unknown = PureFactContext::new();
+    let empty = unknown.clone().assume_condition_field(
+        crate::kernel::test_terms::root_condition::uint64_less_equal(count, zero),
+        true,
+    );
+    let cases = [
+        (&effects, &unknown, CallBorrowEffect::CallRetirement, 1),
+        (&counted, &unknown, CallBorrowEffect::CallWrite, 1),
+        (&counted, &empty, CallBorrowEffect::CallWrite, 0),
+    ];
+    // The first run also fills the shared term caches.
+    let [_, samples @ ..] = [4, 4, 16, 64].map(|count| {
+        let _session = crate::kernel::VerificationSession::enter();
         let mut ledger = BorrowLedger::new();
         let lender = ledger.fresh_participant().unwrap();
         let reader = ledger.fresh_participant().unwrap();
@@ -183,17 +304,20 @@ fn verified_call_borrow_requirement_building_does_not_visit_live_borrows() {
             );
         }
         let memory = SymbolicMemory::new();
-        let (requirements, work) = crate::instrumentation::measure_deterministic_work(|| {
-            verified_call_borrow_requirements(
-                Some(&ledger),
-                &effects,
-                || CallRequirementSite::for_requirement("write", "write", 0, &[], &memory),
-                0,
-                CallBorrowEffect::CallRetirement,
-            )
-        });
-        assert_eq!(requirements.len(), 1);
-        work
+        cases.map(|(effects, facts, effect, expected)| {
+            let (requirements, work) = crate::instrumentation::measure_deterministic_work(|| {
+                verified_call_borrow_requirements(
+                    Some(&ledger),
+                    effects,
+                    facts,
+                    || CallRequirementSite::for_requirement("write", "write", 0, &[], &memory),
+                    0,
+                    effect,
+                )
+            });
+            assert_eq!(requirements.len(), expected);
+            work
+        })
     });
     assert_eq!(samples, [samples[0]; 3]);
 }
@@ -242,7 +366,7 @@ fn local_storage_classification_stops_at_a_fixed_ownership_gap() {
                     own(start, start + 1)
                 });
             }
-            resources.synchronize_memory_equalities(&facts);
+            resources.admit_memory_input(&facts);
             let state = ExecutionState::new()
                 .with_population_creation_tracking()
                 .with_memory(with_initialized_cells(
@@ -350,7 +474,7 @@ fn returning_one_borrowed_owner_does_not_rebuild_its_memory_block() {
         for index in 0..count {
             resources = resources.unchecked_with_fact(own(2048 + 2 * index, 2049 + 2 * index));
         }
-        resources.synchronize_memory_equalities(&facts);
+        resources.admit_memory_input(&facts);
         let state = ExecutionState::new()
             .with_population_creation_tracking()
             .with_memory(with_initialized_cells(
@@ -502,7 +626,7 @@ fn call_borrow_restoration_ignores_ambient_aliases_and_frame() {
                 .clone()
                 .without_fact_incrementally(&returned, &facts)
                 .unwrap();
-            frame.synchronize_memory_equalities(&facts);
+            frame.admit_memory_input(&facts);
             let outputs =
                 ResourceContext::new_with_equalities(&facts).unchecked_with_fact(returned.clone());
             let mut runs = Vec::new();
@@ -585,7 +709,7 @@ fn check_produced_call_return_lowering(axis: &str, overlap: bool) {
                 ));
             }
         }
-        resources.synchronize_memory_equalities(&facts);
+        resources.admit_memory_input(&facts);
         let state = ExecutionState::new()
             .with_population_creation_tracking()
             .with_memory(SymbolicMemory::new().with_block(selected.base.clone(), 8))

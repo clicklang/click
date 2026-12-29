@@ -1162,17 +1162,13 @@ impl DifferenceGraph {
     }
 }
 
-/// A fact context's graph: extended as the context assumes condition
-/// facts, cleared when the context is rebuilt, and rebuilt from the context's
-/// facts by the next query that finds it cleared. Clones share it, as proof branches share the context.
+/// Difference constraints fork with the premises that introduced them.
 #[derive(Clone)]
-pub(crate) struct ContextDifferenceGraph(std::sync::Arc<std::sync::OnceLock<DifferenceGraph>>);
+pub(crate) struct ContextDifferenceGraph(std::sync::Arc<DifferenceGraph>);
 
 impl Default for ContextDifferenceGraph {
     fn default() -> Self {
-        Self(std::sync::Arc::new(std::sync::OnceLock::from(
-            DifferenceGraph::new(),
-        )))
+        Self(std::sync::Arc::new(DifferenceGraph::new()))
     }
 }
 
@@ -1183,55 +1179,28 @@ impl std::fmt::Debug for ContextDifferenceGraph {
 }
 
 impl ContextDifferenceGraph {
-    /// Follows the context assuming `condition` with `value`; a cleared
-    /// graph stays cleared until its rebuild.
     pub(crate) fn assume(&mut self, condition: &crate::kernel::StoredConditionTerm, value: bool) {
-        if let Some(graph) = self.0.get() {
-            let view = condition.producer_view();
-            let eligible = if let Some((format, operation, operands)) = view.overflow() {
-                GraphOverflow::new(format, operation, operands).is_some()
-            } else if let Some((format, _, _)) = view.comparison() {
-                order_domain(format).is_some() || format.bits() < 32
-            } else if let Some(view) = native_comparison_view(view, value) {
-                order_domain(view.format).is_some() || view.format.bits() < 32
-            } else {
-                !view.is_integer_comparison()
-                    && condition
-                        .is_pointer_equality()
-                        .then_some(condition)
-                        .is_some_and(expresses)
-            };
-            if eligible {
-                let mut graph = graph.clone();
-                graph.assume_stored_condition(condition, value);
-                self.0 = std::sync::Arc::new(std::sync::OnceLock::from(graph));
-            }
+        let view = condition.producer_view();
+        let eligible = if let Some((format, operation, operands)) = view.overflow() {
+            GraphOverflow::new(format, operation, operands).is_some()
+        } else if let Some((format, _, _)) = view.comparison() {
+            order_domain(format).is_some() || format.bits() < 32
+        } else if let Some(view) = native_comparison_view(view, value) {
+            order_domain(view.format).is_some() || view.format.bits() < 32
+        } else {
+            !view.is_integer_comparison()
+                && condition
+                    .is_pointer_equality()
+                    .then_some(condition)
+                    .is_some_and(expresses)
+        };
+        if eligible {
+            std::sync::Arc::make_mut(&mut self.0).assume_stored_condition(condition, value);
         }
     }
 
-    /// Restarts from no facts, for a context about to re-assume all of its
-    /// facts.
-    pub(crate) fn reset(&mut self) {
-        *self = Self::default();
-    }
-
-    /// The graph, unless it was cleared and not yet rebuilt.
-    pub(crate) fn built(&self) -> Option<&DifferenceGraph> {
-        self.0.get()
-    }
-
-    /// The graph of the context's `facts`, rebuilt from them when cleared.
-    pub(crate) fn graph<'a>(
-        &self,
-        facts: impl FnOnce() -> Vec<(&'a crate::kernel::StoredConditionTerm, bool)>,
-    ) -> &DifferenceGraph {
-        self.0.get_or_init(|| {
-            let mut graph = DifferenceGraph::new();
-            for (condition, value) in facts() {
-                graph.assume_stored_condition(condition, value);
-            }
-            graph
-        })
+    pub(crate) fn graph(&self) -> &DifferenceGraph {
+        &self.0
     }
 }
 

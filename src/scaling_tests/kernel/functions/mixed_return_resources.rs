@@ -64,9 +64,9 @@ fn executed_body_return_axis(axis: &str) {
         let body = ResourceContext::new_with_equalities(&facts)
             .unchecked_with_facts(outputs.iter().cloned())
             .unchecked_with_facts(extra_body);
-        body.synchronize_memory_equalities(&facts);
+        body.admit_memory_input(&facts);
         let frame = ResourceContext::new_with_equalities(&facts).unchecked_with_facts(extra_frame);
-        frame.synchronize_memory_equalities(&facts);
+        frame.admit_memory_input(&facts);
         let state = ExecutionState::new().with_resource_context(body.clone());
         let function = program_function(ProgramType::Void, "body_return", vec![], program_skip());
         let consumed = ConsumedCellReturns::default();
@@ -156,7 +156,7 @@ fn executed_body_return_construction_scales_with_selected_splits() {
         ));
         let source =
             ResourceContext::new_with_equalities(&facts).unchecked_with_fact(owner.clone());
-        source.synchronize_memory_equalities(&facts);
+        source.admit_memory_input(&facts);
         let state = ExecutionState::new().with_resource_context(source);
         let frame = ResourceContext::new_with_equalities(&facts);
         let consumed = ConsumedCellReturns::default();
@@ -330,7 +330,7 @@ fn mixed_return_composition_ignores_related_aliases_and_retained_owners() {
                     _ => frame = frame.unchecked_with_fact(owner(other(index), 0)),
                 }
             }
-            frame.synchronize_memory_equalities(&facts);
+            frame.admit_memory_input(&facts);
             let borrowed = owner(pointer, 0);
             let produced = owner(other(1_000), 0);
             let evaluated = EvaluatedReturnResources::new(&facts)
@@ -475,7 +475,9 @@ fn consumed_scalar_return_ignores_aliases_and_retained_owners() {
                 caller.clone(),
                 &facts,
             );
-            let mut frame = transfer.caller_resources_after_requirements.clone();
+            let mut frame = transfer
+                .caller_resources_after_requirements
+                .fork_with_equalities(&facts);
             for index in 0..count {
                 match axis {
                     "aliases" | "same block aliases" => {
@@ -496,8 +498,8 @@ fn consumed_scalar_return_ignores_aliases_and_retained_owners() {
                     }
                 }
             }
-            caller.synchronize_memory_equalities(&facts);
-            frame.synchronize_memory_equalities(&facts);
+            caller.admit_memory_input(&facts);
+            frame.admit_memory_input(&facts);
             let selected = transfer
                 .consumed_cell_returns
                 .get(0)
@@ -555,12 +557,15 @@ fn mixed_occurrence_transfers_ignore_ambient_aliases_and_owners() {
         for count in [4_u32, 16, 64] {
             let _session = crate::kernel::VerificationSession::enter();
             let function = super::tests::mixed_scalar_contract(false, false);
-            let state = super::tests::mixed_scalar_state();
             let mut facts = PureFactContext::new();
+            let state =
+                super::tests::mixed_scalar_state_in(ResourceContext::new_with_equalities(&facts));
             let transfer = super::tests::prepare_mixed_scalar(&function, &state, &facts);
             let pointer = Address::symbolic(Variable(8_880_000));
-            let mut caller = state.resources().clone();
-            let mut frame = transfer.caller_resources_after_requirements.clone();
+            let mut caller = state.resources().fork_with_equalities(&facts);
+            let mut frame = transfer
+                .caller_resources_after_requirements
+                .fork_with_equalities(&facts);
             for index in 0..count {
                 let other = Address::symbolic(Variable(8_890_000 + u64::from(index)));
                 if axis == "owners" {
@@ -583,8 +588,8 @@ fn mixed_occurrence_transfers_ignore_ambient_aliases_and_owners() {
                     );
                 }
             }
-            caller.synchronize_memory_equalities(&facts);
-            frame.synchronize_memory_equalities(&facts);
+            caller.admit_memory_input(&facts);
+            frame.admit_memory_input(&facts);
             let evaluated =
                 super::tests::evaluate_mixed_scalar(&function, &state, &transfer, &facts).unwrap();
             let ((destination, mappings), work) =
@@ -838,8 +843,8 @@ fn fixed_range_transfer_work_ignores_length_aliases_and_retained_owners() {
                     _ => {}
                 }
             }
-            caller.synchronize_memory_equalities(&facts);
-            frame.synchronize_memory_equalities(&facts);
+            caller.admit_memory_input(&facts);
+            frame.admit_memory_input(&facts);
             let segment = MemorySegment::new(variable("p"), int32_literal(2), int32_literal(end))
                 .with_element_width(8);
             let function = super::tests::fixed_range_contract(
@@ -904,11 +909,15 @@ fn fresh_allocation_returns_ignore_creation_history_aliases_and_retained_owners(
         let mut samples = Vec::new();
         for count in [4_u32, 16, 64] {
             let _session = crate::kernel::VerificationSession::enter();
-            let (caller, entry, post, pointer) = super::fresh_allocation_tests::allocated_call(16);
+            let mut facts = PureFactContext::new();
+            let (caller, entry, post, pointer) = super::fresh_allocation_tests::allocated_call_in(
+                ResourceContext::new_with_equalities(&facts),
+                16,
+            );
             let creator = checked_allocation_creator(&caller, &entry).unwrap();
             let mut events = post.population_effects.creation.as_ref().unwrap().clone();
-            let mut frame = caller.resources().clone();
-            let mut facts = PureFactContext::new();
+            let mut frame = caller.resources().fork_with_equalities(&facts);
+
             for index in 0..count {
                 match axis {
                     "history" => {
@@ -934,7 +943,7 @@ fn fresh_allocation_returns_ignore_creation_history_aliases_and_retained_owners(
                     }
                 }
             }
-            frame.synchronize_memory_equalities(&facts);
+            frame.admit_memory_input(&facts);
             let outputs = super::fresh_allocation_tests::fresh_return_facts(&pointer, 4);
             let mut evaluated = EvaluatedReturnResources::new(&facts);
             for fact in &outputs {
@@ -1090,7 +1099,7 @@ fn flat_return_body_consumers_scale_with_output_and_ignore_ambient_state() {
             let _session = crate::kernel::VerificationSession::enter();
             let pointer = Address::symbolic(Variable(8_839_001));
             let mut facts = PureFactContext::new();
-            let mut frame = ResourceContext::new();
+            let mut frame = ResourceContext::new_with_equalities(&facts);
             let mut definitions = vec![tests::flat_body_definition(
                 "selected",
                 &pointer,
@@ -1119,7 +1128,7 @@ fn flat_return_body_consumers_scale_with_output_and_ignore_ambient_state() {
                 }
             }
             definitions.sort_by(|a, b| a.name().cmp(b.name()));
-            frame.synchronize_memory_equalities(&facts);
+            frame.admit_memory_input(&facts);
             let evaluated = EvaluatedReturnResources::new(&facts)
                 .admit(
                     ResourceFact::own_composite("selected".into(), vec![]),
@@ -1187,8 +1196,12 @@ fn flat_body_admission_ignores_retained_owners_and_aliases_on_hits_refusals_and_
                         start + 1,
                     ))
                 };
-                let mut frame =
-                    ResourceContext::new().unchecked_with_fact(owner(pointer.clone(), 4));
+                let mut frame = if axis == "cold" {
+                    ResourceContext::new()
+                } else {
+                    ResourceContext::new_with_equalities(&facts)
+                }
+                .unchecked_with_fact(owner(pointer.clone(), 4));
                 for index in 0..count {
                     let other = Address::symbolic(Variable(8_839_600 + u64::from(index)));
                     match axis {
@@ -1219,7 +1232,8 @@ fn flat_body_admission_ignores_retained_owners_and_aliases_on_hits_refusals_and_
                     ));
                 }
                 if axis != "cold" {
-                    frame.synchronize_memory_equalities(&facts);
+                    frame.advance_prepared_memory_equalities(&facts);
+                    frame.admit_memory_input(&facts);
                 }
                 let (evaluated, bodies) =
                     super::tests::constructed_flat_return(&pointer, 1, &facts);
@@ -1275,7 +1289,7 @@ fn flat_body_admission_scales_with_the_constructed_frontier() {
                 1001,
             )),
         );
-        frame.synchronize_memory_equalities(&facts);
+        frame.admit_memory_input(&facts);
         let (evaluated, bodies) = super::tests::constructed_flat_return(&pointer, count, &facts);
         let body = bodies.get(evaluated.occurrences[0].source).unwrap();
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -1337,11 +1351,15 @@ fn composite_transfer_consumers_ignore_unrelated_inputs_aliases_and_creation_his
         let mut samples = Vec::new();
         for count in [4_u32, 16, 64] {
             let _session = crate::kernel::VerificationSession::enter();
-            let (caller, entry, mut post, pointer) =
-                super::fresh_allocation_tests::allocated_call(16);
-            let mut events = post.population_effects.creation.as_ref().unwrap().clone();
             let mut facts = PureFactContext::new();
-            let mut frame = caller.resources().clone();
+            let (caller, entry, mut post, pointer) =
+                super::fresh_allocation_tests::allocated_call_in(
+                    ResourceContext::new_with_equalities(&facts),
+                    16,
+                );
+            let mut events = post.population_effects.creation.as_ref().unwrap().clone();
+
+            let mut frame = caller.resources().fork_with_equalities(&facts);
             for index in 0..count {
                 events = events.created(AddressBase::Heap(8_960_000 + u64::from(index)));
                 let alias = Address::symbolic(Variable(8_841_000 + u64::from(index)));
@@ -1361,7 +1379,8 @@ fn composite_transfer_consumers_ignore_unrelated_inputs_aliases_and_creation_his
                     crate::kernel::test_terms::int32_literal_value(index),
                 );
             }
-            frame.synchronize_memory_equalities(&facts);
+            frame.publish_memory_changes_from(caller.resources(), &facts);
+            frame.admit_memory_input(&facts);
             let (evaluated, _) = super::tests::constructed_flat_return(&pointer, 1, &facts);
             let definition = super::tests::flat_body_definition("boundary_return", &pointer, 1);
             let mode = if fresh {
@@ -1604,7 +1623,12 @@ fn unsupported_body_boundary_does_not_revalidate_the_retained_frame() {
                         start + 1,
                     ))
                 };
-                let mut frame = ResourceContext::new();
+                // The two cold cases intentionally lack a class index.
+                let mut frame = if axis == "general unrelated" {
+                    ResourceContext::new_with_equalities(&facts)
+                } else {
+                    ResourceContext::new()
+                };
                 for index in 0..count {
                     let base = if axis == "cold related" {
                         pointer.clone()
@@ -1622,7 +1646,6 @@ fn unsupported_body_boundary_does_not_revalidate_the_retained_frame() {
                             4,
                         ),
                     ));
-                    frame.synchronize_memory_equalities(&facts);
                 }
                 let held = owner(pointer.clone(), 0);
                 if overlap {
@@ -1795,7 +1818,7 @@ fn recursive_return_frontiers_ignore_depth_aliases_and_retained_state() {
                 let _session = crate::kernel::VerificationSession::enter();
                 let pointer = Address::symbolic(Variable(8_861_000));
                 let mut facts = PureFactContext::new();
-                let mut frame = ResourceContext::new();
+                let mut frame = ResourceContext::new_with_equalities(&facts);
                 let mut definitions = vec![recursive_definition()];
                 for index in 0..count {
                     let other = Address::symbolic(Variable(8_861_100 + u64::from(index)));
@@ -1836,7 +1859,8 @@ fn recursive_return_frontiers_ignore_depth_aliases_and_retained_state() {
                         crate::kernel::test_terms::int32_literal_range(pointer.clone(), 0, 1),
                     ));
                 }
-                frame.synchronize_memory_equalities(&facts);
+                frame.advance_prepared_memory_equalities(&facts);
+                frame.admit_memory_input(&facts);
                 let state = ExecutionState::new().with_resource_context(frame.clone());
                 let evaluated = recursive_output(
                     pointer,
@@ -2020,7 +2044,7 @@ fn specialized_return_producers_ignore_retained_state_and_scale_with_their_bodie
                     state = state.with_resource_context(frame.clone());
                     definitions.push(definition);
                     definitions.sort_by(|a, b| a.name().cmp(b.name()));
-                    frame.synchronize_memory_equalities(&facts);
+                    frame.admit_memory_input(&facts);
                     let outputs = EvaluatedReturnResources::new(&facts)
                         .admit(head.clone(), ReturnOwnershipOrigin::Description, &facts)
                         .unwrap();
@@ -2149,6 +2173,97 @@ fn matched_return_constructor_hits_and_opaque_misses_do_not_walk_model_aliases()
         assert!(
             samples.iter().all(|work| *work <= samples[0] + 96),
             "known={known}: {samples:?}"
+        );
+    }
+}
+
+/// A transfer at the second arm must not classify or construct all the
+/// fields of the first one. Its member number is relative to the declaration.
+#[test]
+fn returning_an_enum_does_not_walk_another_arms_fields() {
+    use crate::kernel::program_expression::variable;
+    use crate::kernel::{
+        AlgebraicTerm, AlgebraicTermNode, AlgebraicType, AlgebraicValue, AlgebraicValueType,
+        AlgebraicVariantType, ProgramResourceArms, TypeParameterName,
+    };
+    let mut baseline = None;
+    for count in [8, 64, 512] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let variants = [("Many", count), ("One", 1)];
+        let ty = AlgebraicType::with_imports(
+            "Choice".to_owned(),
+            vec![],
+            variants
+                .map(|(name, size)| AlgebraicVariantType {
+                    name: name.to_owned(),
+                    fields: vec![AlgebraicValueType::Program(ProgramType::Int32); size],
+                })
+                .into(),
+            [],
+        )
+        .unwrap();
+        let mut members = Vec::new();
+        let mut ranges = BTreeMap::new();
+        for (variant, size) in variants {
+            let start = members.len();
+            for index in 0..size {
+                members.push(
+                    ResourceSpec::declared(
+                        ResourceFamily::Token,
+                        ResourceAccessMode::Own,
+                        "item".into(),
+                        vec![ProgramExpression::EnumField {
+                            value: Box::new(variable("x")),
+                            variant: variant.to_string(),
+                            index,
+                        }],
+                        vec![ProgramType::Int32],
+                        ResourceTransferRole::Borrow,
+                        ResourceStateSource::Post,
+                    )
+                    .unwrap(),
+                );
+            }
+            ranges.insert(variant.into(), (start, members.len()));
+        }
+        let definition = CompositeResourceDefinition::new(
+            "choice",
+            vec![program_parameter(
+                "x",
+                ProgramType::Parameter(TypeParameterName::of(&ty)),
+            )],
+            None,
+            false,
+            members,
+            vec![],
+        )
+        .with_program_resource_arms(Some(ProgramResourceArms::new(0, ranges)));
+        let value = ProgramValue::Parameter(Box::new(AlgebraicTerm {
+            algebraic_type: ty,
+            node: AlgebraicTermNode::Constructor {
+                variant: "One".into(),
+                fields: vec![AlgebraicValue::Program(roots::int32_literal_value(7))],
+            },
+        }));
+        let facts = PureFactContext::new();
+        let outputs = EvaluatedReturnResources::new(&facts)
+            .admit(
+                ResourceFact::own_composite("choice".into(), vec![value]),
+                ReturnOwnershipOrigin::EntryBorrow,
+                &facts,
+            )
+            .unwrap();
+        let state = ExecutionState::new();
+        let (bodies, work) = crate::instrumentation::measure_deterministic_work(|| {
+            ConstructedReturnBodies::construct(&outputs, &[definition], &state, &facts)
+        });
+        let body = bodies.get(outputs.occurrences[0].source).unwrap();
+        assert_eq!(body.transfers.len(), 1);
+        assert!(work > 0);
+        assert_eq!(
+            work,
+            *baseline.get_or_insert(work),
+            "{count} inactive fields"
         );
     }
 }
@@ -2356,7 +2471,7 @@ fn summary_transfer_construction_scales_with_clauses_not_retained_owners_or_alia
             }
             let resources =
                 ResourceContext::new_with_equalities(&facts).unchecked_with_facts(owners);
-            resources.synchronize_memory_equalities(&facts);
+            resources.admit_memory_input(&facts);
             state = state.with_resource_context(resources);
             let function = program_function(
                 ProgramType::Void,
@@ -2528,7 +2643,7 @@ fn composite_parameter_footprints_scale_with_parts_not_the_frame_or_alias_classe
             .with_composite_resource_definitions(vec![definition]);
             let resources =
                 ResourceContext::new_with_equalities(&facts).unchecked_with_facts(owners);
-            resources.synchronize_memory_equalities(&facts);
+            resources.admit_memory_input(&facts);
             state = state.with_resource_context(resources);
             let transfer = super::tests::prepare_mixed_scalar(&function, &state, &facts);
             assert_eq!(
@@ -2739,7 +2854,12 @@ fn bounded_body_boundary_does_not_revalidate_the_retained_frame() {
                         start + 1,
                     ))
                 };
-                let mut frame = ResourceContext::new();
+                // The two cold cases intentionally lack a class index.
+                let mut frame = if axis == "general unrelated" {
+                    ResourceContext::new_with_equalities(&facts)
+                } else {
+                    ResourceContext::new()
+                };
                 for index in 0..count {
                     let base = if axis == "cold related" {
                         pointer.clone()
@@ -2757,7 +2877,6 @@ fn bounded_body_boundary_does_not_revalidate_the_retained_frame() {
                             4,
                         ),
                     ));
-                    frame.synchronize_memory_equalities(&facts);
                 }
                 let held = owner(pointer.clone(), 0);
                 if overlap {
@@ -2865,7 +2984,7 @@ fn output_partitions_and_caller_admission_scale_with_the_delta_not_history() {
                     t::int32_literal(1002 + index * 4),
                 ));
             }
-            frame.synchronize_memory_equalities(&facts);
+            frame.admit_memory_input(&facts);
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                 let _fast = crate::kernel::search::FastOperationScope::enter(
                     "bounded output partition delta",
@@ -3174,14 +3293,14 @@ fn cached_composite_expansion_keeps_split_owners_without_rechecking_the_frame() 
             });
             let left = memory(pointer.clone(), 0, 2);
             let right = memory(pointer.clone(), 2, 4);
-            let mut context = ResourceContext::new().unchecked_with_facts([
+            let mut facts = PureFactContext::new();
+            let mut context = ResourceContext::new_with_equalities(&facts).unchecked_with_facts([
                 head.clone(),
                 left.clone(),
                 right.clone(),
             ]);
             let left_occurrence = context.unique_owned_occurrence_for_fact(&left).unwrap().0;
             let right_occurrence = context.unique_owned_occurrence_for_fact(&right).unwrap().0;
-            let mut facts = PureFactContext::new();
             for index in 0..count {
                 let other = Address::symbolic(Variable(9_831_100 + u64::from(index)));
                 match axis {
@@ -3201,7 +3320,8 @@ fn cached_composite_expansion_keeps_split_owners_without_rechecking_the_frame() 
             }
             let whole = memory(pointer.clone(), 0, 4);
             let context = context.with_cached_supported_expansion(&head, vec![whole.clone()]);
-            context.synchronize_memory_equalities(&facts);
+            context.advance_prepared_memory_equalities(&facts);
+            context.admit_memory_input(&facts);
             let at = ExecutionState::new().program_point();
             let (expanded, work) = crate::instrumentation::measure_deterministic_work(|| {
                 let _fast =

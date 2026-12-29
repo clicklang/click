@@ -146,6 +146,21 @@ pub(in crate::kernel::equality_graph) enum ConditionKind {
     BoolValue,
 }
 
+/// A query selects the classes of its operands. Only admission, or use as
+/// a Boolean subterm, needs to intern the predicate itself.
+#[derive(Clone, Copy)]
+pub(in crate::kernel::equality_graph) struct ComparisonOperands {
+    kind: ConditionKind,
+    left: u64,
+    right: u64,
+}
+
+impl ComparisonOperands {
+    fn application(self) -> Application {
+        Application::Condition(self.kind, self.left, self.right)
+    }
+}
+
 enum Work<'a> {
     Application(CallInput<'a>, ResultSort),
     Algebraic(&'a crate::kernel::AlgebraicTerm),
@@ -167,6 +182,9 @@ enum Work<'a> {
     CallArgument(ApplicationArgumentView<'a>),
     Word(&'a WrittenWordSlot),
     RootArgument(&'a crate::kernel::KernelTerm, RootArgumentMode),
+    /// The array of a `representation` call, written or as a root.
+    SnapshotArray(&'a A),
+    SnapshotArrayRoot(&'a crate::kernel::KernelTerm),
     /// An algebraic value read from its root, memoized by storage key.
     AlgebraicRoot(&'a crate::kernel::KernelTerm),
     RememberAlgebraicRoot(crate::kernel::execution_value::storage_keys::AlgebraicStorageKey),
@@ -235,6 +253,14 @@ fn algebraic_argument_work(argument: &crate::kernel::AlgebraicArgument) -> Work<
         None => Work::Algebraic(argument.old_form()),
     }
 }
+
+/// Whether a call is the primitive byte snapshot. Its result type is
+/// opaque, so no other function of this name returns it.
+fn is_snapshot(name: &str, result: &crate::kernel::AlgebraicType) -> bool {
+    name == crate::kernel::REPRESENTATION_FUNCTION_NAME
+        && *result == crate::kernel::AlgebraicType::representation()
+}
+
 impl TermClasses {
     /// Register exactly the two observations of a pack at its own type.
     /// Congruence then exposes them through equal packages. Injectivity of
@@ -505,11 +531,11 @@ impl TermClasses {
                 };
                 break self.intern_modular_constant(bits);
             }
-            let addition = |id| match self.applications.get(&id) {
+            let addition = |id| match self.written_application(id) {
                 Some(Application::Int32Add(a, b)) => Some((*a, *b)),
                 _ => None,
             };
-            let subtraction = |id| match self.applications.get(&id) {
+            let subtraction = |id| match self.written_application(id) {
                 Some(Application::Int32Binary(
                     Int32Binary::Other(MachineIntegerType::Int32, Subtract),
                     a,
@@ -717,6 +743,27 @@ impl TermClasses {
         node
     }
 
+    /// The array argument of a `representation` call, without the bounds of
+    /// the pointer it was formed from.
+    fn intern_snapshot_array(
+        &mut self,
+        point: Option<&ProgramPoint>,
+        pointer: &crate::kernel::Pointer,
+        element_type: ProgramType,
+    ) -> u64 {
+        let pointer = pointer.clone().with_root_bounds();
+        let value = self.intern_pointer_argument(&pointer);
+        let tag = self.intern_node(Node::ArgumentTag(ArgumentTag::Value(
+            pointer.program_type(),
+        )));
+        let value = self.apply(tag, value);
+        let tag = self.intern_node(Node::ArgumentTag(ArgumentTag::Array(
+            point.map(ProgramPoint::congruence_read_key),
+            element_type,
+        )));
+        self.apply(tag, value)
+    }
+
     fn algebraic_root_class(
         &self,
         key: &crate::kernel::execution_value::storage_keys::AlgebraicStorageKey,
@@ -807,6 +854,8 @@ impl TermClasses {
                     } else {
                         RootArgumentMode::Argument
                     };
+                    let snapshot = matches!(&result, ResultSort::Algebraic(ty)
+                        if is_snapshot(application.name(), ty));
                     let head = self.function_head(result, application.name(), arity);
                     pending.push(Work::Call(head, arity));
                     match application {
@@ -820,7 +869,9 @@ impl TermClasses {
                             pending.extend(call.argument_views().rev().map(Work::CallArgument))
                         }
                         CallInput::Retained(_, roots, carriers) => {
-                            for (argument, carrier) in roots.iter().zip(carriers).rev() {
+                            for (index, (argument, carrier)) in
+                                roots.iter().zip(carriers).enumerate().rev()
+                            {
                                 match carrier {
                                     Some(value) => {
                                         pending.push(Work::Wrap(ArgumentTag::Value(
@@ -830,6 +881,9 @@ impl TermClasses {
                                             value.arithmetic_root(),
                                             W::native(value.ty()),
                                         ));
+                                    }
+                                    None if snapshot && index == 0 => {
+                                        pending.push(Work::SnapshotArrayRoot(argument))
                                     }
                                     None => pending.push(Work::RootArgument(
                                         argument,
@@ -1129,13 +1183,22 @@ impl TermClasses {
                             continue;
                         }
                         N::PureFunctionApplication { name, arguments } => {
+                            let snapshot = is_snapshot(name, &ty);
                             let head = self.function_head(
                                 ResultSort::Algebraic(ty),
                                 name,
                                 arguments.len(),
                             );
                             pending.push(Work::Call(head, arguments.len()));
-                            pending.extend(arguments.iter().rev().map(Work::Argument));
+                            pending.extend(arguments.iter().enumerate().rev().map(
+                                |(index, argument)| {
+                                    if snapshot && index == 0 {
+                                        Work::SnapshotArray(argument)
+                                    } else {
+                                        Work::Argument(argument)
+                                    }
+                                },
+                            ));
                             continue;
                         }
                         N::MemoryLoad {
@@ -1327,6 +1390,49 @@ impl TermClasses {
                             )));
                             pending.push(Work::Value(pointer));
                         }
+                    }
+                    continue;
+                }
+                // A snapshot is the bytes stored at an address of an
+                // allocation. The bounds of the pointer that names them limit
+                // accesses through it, not what is stored, so the call reads
+                // the pointer as a view of its whole allocation. An equality
+                // of two pointers still reaches it through their origins and
+                // addresses.
+                Work::SnapshotArray(argument) => {
+                    if let A::ArrayRef {
+                        point,
+                        pointer: ProgramValue::Pointer(pointer),
+                        element_type,
+                    } = argument
+                        && !pointer.is_wide()
+                    {
+                        values.push(self.intern_snapshot_array(
+                            point.as_ref(),
+                            pointer,
+                            *element_type,
+                        ));
+                    } else {
+                        pending.push(Work::Argument(argument));
+                    }
+                    continue;
+                }
+                Work::SnapshotArrayRoot(root) => {
+                    use crate::kernel::KernelTermNode as K;
+                    if let Some(argument) = root.written_argument() {
+                        pending.push(Work::SnapshotArray(argument));
+                    } else if let K::ArrayReference { point, pointer } = root.node()
+                        && let Some(pointer) = pointer.pointer_payload()
+                        && let Ok(pointer) = pointer.export()
+                        && !pointer.is_wide()
+                    {
+                        values.push(self.intern_snapshot_array(
+                            point.as_ref(),
+                            &pointer,
+                            root.ty().array_reference_element().expect("array element"),
+                        ));
+                    } else {
+                        pending.push(Work::RootArgument(root, RootArgumentMode::Argument));
                     }
                     continue;
                 }
@@ -1818,7 +1924,7 @@ impl TermClasses {
         let Some(key) = option.package_target() else {
             return;
         };
-        let Some(&Application::Apply(head, package)) = self.applications.get(&observation) else {
+        let Some(&Application::Apply(head, package)) = self.written_application(observation) else {
             return;
         };
         if self.nodes.get(&Node::Package(option.clone(), Op::Project)) != Some(&head) {
@@ -2097,6 +2203,16 @@ impl TermClasses {
         self.root(a) == self.root(b)
     }
 
+    /// Register the opaque bounds `origin` names.
+    pub(in crate::kernel::equality_graph) fn register_bounds_owner(
+        &mut self,
+        origin: &crate::kernel::Address,
+    ) -> u64 {
+        let node = self.bounds_owner_node(origin);
+        self.register_pending_loads();
+        node
+    }
+
     fn provenance_node(&mut self, origin: &crate::kernel::Address) -> u64 {
         let node = self.provenance_node_without_calls(origin);
         self.retain_pointer_call_component(origin, node, ArgumentTag::PointerCallProvenance);
@@ -2205,13 +2321,23 @@ impl TermClasses {
         relation: CompareRelation,
         operands: [crate::kernel::MachineOperandView<'_>; 2],
     ) -> u64 {
+        let key = self.machine_comparison_operands(format, relation, operands);
+        self.intern_application(key.application())
+    }
+
+    fn machine_comparison_operands(
+        &mut self,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        operands: [crate::kernel::MachineOperandView<'_>; 2],
+    ) -> ComparisonOperands {
         let kind = Self::machine_comparison_kind(format, relation, operands);
         let width = match kind {
             ConditionKind::MachineEq(width) => width,
             _ => W::native(format),
         };
-        let [a, b] = operands.map(|operand| self.intern_machine_operand(operand, width));
-        self.intern_application(Application::Condition(kind, a, b))
+        let [left, right] = operands.map(|operand| self.intern_machine_operand(operand, width));
+        ComparisonOperands { kind, left, right }
     }
 
     fn integer_comparison_node(
@@ -2219,12 +2345,21 @@ impl TermClasses {
         operator: IntegerComparisonOperator,
         operands: [&SharedIntegerTerm; 2],
     ) -> u64 {
+        let key = self.integer_comparison_operands(operator, operands);
+        self.intern_application(key.application())
+    }
+
+    fn integer_comparison_operands(
+        &mut self,
+        operator: IntegerComparisonOperator,
+        operands: [&SharedIntegerTerm; 2],
+    ) -> ComparisonOperands {
         let [left, right] = operands.map(|term| self.intern_shared_integer(term));
-        self.intern_application(Application::Condition(
-            ConditionKind::Integer(operator),
+        ComparisonOperands {
+            kind: ConditionKind::Integer(operator),
             left,
             right,
-        ))
+        }
     }
 
     pub(in crate::kernel::equality_graph) fn admit_integer_comparison(
@@ -2245,14 +2380,14 @@ impl TermClasses {
         self.may_know_kind(ConditionKind::Integer(op), value)
     }
 
-    pub(in crate::kernel::equality_graph) fn knows_integer_comparison(
+    pub(in crate::kernel::equality_graph) fn register_integer_comparison_operands(
         &mut self,
         op: IntegerComparisonOperator,
         operands: [&SharedIntegerTerm; 2],
-        value: bool,
-    ) -> bool {
-        let node = self.integer_comparison_node(op, operands);
-        self.knows_condition_node(node, value, None)
+    ) -> ComparisonOperands {
+        let key = self.integer_comparison_operands(op, operands);
+        self.register_pending_loads();
+        key
     }
 
     pub(in crate::kernel::equality_graph) fn written_equality_node(
@@ -2580,7 +2715,7 @@ impl TermClasses {
         if value
             && kind == Some(ConditionKind::BoolEq)
             && let Some(Application::Condition(_, left, right)) =
-                self.applications.get(&node).copied()
+                self.written_application(node).copied()
         {
             self.join(MergeRule::BoolEquality, (left, right));
         }
@@ -2630,7 +2765,7 @@ impl TermClasses {
                 | ConditionKind::PointerCasesEq,
                 left,
                 right,
-            )) = self.applications.get(&node).copied()
+            )) = self.written_application(node).copied()
         {
             return self.root(left) == self.root(right);
         }
@@ -2701,9 +2836,11 @@ impl TermClasses {
         let kind = Self::machine_comparison_kind(format, relation, operands);
         self.may_know_kind(kind, value)
             || (value && matches!(kind, ConditionKind::MachineEq(_)) && self.has_equivalences())
-            || (!value
-                && matches!(kind, ConditionKind::MachineEq(W::Bits8 | W::Bits16))
-                && !self.narrow_constants.is_empty())
+            // Interning the operands can itself supply both constants. A
+            // match on a known constructor can yield 1 in a query for
+            // `match ... != 0`, even in a graph with no prior byte values.
+            // The answer must not depend on an earlier speculative query.
+            || matches!(kind, ConditionKind::MachineEq(W::Bits8 | W::Bits16))
     }
 
     pub(in crate::kernel::equality_graph) fn admit_machine_comparison(
@@ -2749,7 +2886,7 @@ impl TermClasses {
         self.retain_condition_truth(node, if value { 1 } else { 2 });
         if value
             && let Some(Application::Condition(ConditionKind::MachineEq(_), left, right)) =
-                self.applications.get(&node).copied()
+                self.written_application(node).copied()
         {
             self.join(MergeRule::MachineEquality, (left, right));
         }
@@ -2860,7 +2997,8 @@ impl TermClasses {
                 } else {
                     operands
                 };
-                self.knows_machine_comparison(format, relation, operands, truth)
+                let key = self.register_machine_comparison_operands(format, relation, operands);
+                self.lookup_comparison(key, truth)
             })
     }
 
@@ -2935,49 +3073,54 @@ impl TermClasses {
         let (Some(left), Some(right)) = (left, right) else {
             return Some(false);
         };
-        let signature = Application::Condition(kind, left, right).signature(self);
-        let truth = if value { 1 } else { 2 };
-        Some(
-            self.signatures
-                .get(&signature)
-                .and_then(|&node| self.condition_truth.get(&self.root(node)))
-                .is_some_and(|known| known & truth != 0),
-        )
+        Some(self.lookup_comparison(ComparisonOperands { kind, left, right }, value))
     }
 
-    pub(in crate::kernel::equality_graph) fn knows_machine_comparison(
+    pub(in crate::kernel::equality_graph) fn register_machine_comparison_operands(
         &mut self,
         format: MachineIntegerType,
         relation: CompareRelation,
         operands: [crate::kernel::MachineOperandView<'_>; 2],
+    ) -> ComparisonOperands {
+        let key = self.machine_comparison_operands(format, relation, operands);
+        self.register_pending_loads();
+        key
+    }
+
+    /// A missing signature means there is no recorded truth for this key.
+    /// Reflexivity and narrow constants can still decide the query directly.
+    pub(in crate::kernel::equality_graph) fn lookup_comparison(
+        &self,
+        key: ComparisonOperands,
         value: bool,
     ) -> bool {
-        let node = self.machine_comparison_node(format, relation, operands);
-        self.register_pending_loads();
+        let signature = key.application().signature(self);
         let truth = if value { 1 } else { 2 };
         if self
-            .condition_truth
-            .get(&self.root(node))
+            .signatures
+            .get(&signature)
+            .and_then(|&id| self.condition_truth.get(&self.root(id)))
             .is_some_and(|known| known & truth != 0)
         {
             return true;
         }
-        if relation == CompareRelation::Equal
-            && matches!(
-                Self::machine_comparison_width(format, relation, operands),
-                W::Bits8 | W::Bits16
-            )
-            && let Some(Application::Condition(ConditionKind::MachineEq(_), left, right)) =
-                self.applications.get(&node).copied()
-        {
-            let (left, right) = (self.root(left), self.root(right));
-            return if value {
-                left == right
-            } else {
-                matches!((self.narrow_constants.get(&left), self.narrow_constants.get(&right)), (Some(a), Some(b)) if a != b)
-            };
+        match signature {
+            Application::Condition(
+                ConditionKind::MachineEq(_)
+                | ConditionKind::Integer(IntegerComparisonOperator::Equal),
+                a,
+                b,
+            ) if value => a == b,
+            Application::Condition(
+                ConditionKind::Integer(IntegerComparisonOperator::NotEqual),
+                a,
+                b,
+            ) if !value => a == b,
+            Application::Condition(ConditionKind::MachineEq(W::Bits8 | W::Bits16), a, b) => {
+                matches!((self.narrow_constants.get(&a), self.narrow_constants.get(&b)), (Some(a), Some(b)) if a != b)
+            }
+            _ => false,
         }
-        false
     }
 
     pub(in crate::kernel::equality_graph) fn may_know_overflow(

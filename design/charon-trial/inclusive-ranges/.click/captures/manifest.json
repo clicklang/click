@@ -23,11 +23,11 @@
         "sources": {
           "inclusive.rs": {
             "artifact": {
-              "bytes": 464411,
+              "bytes": 464713,
               "path": ".click/captures/inclusive_ranges/inclusive.rs.ullbc",
-              "sha256": "9c161a47745ab76d77ab5f4a1fce45a28c4b655d063ea73ff2457cd60855db51"
+              "sha256": "9a4fa60e1b61ed09b27ad39110e90e810349a5b000362d4bb5d9bcc18d38cac7"
             },
-            "identity": "85d9bc25f248205f1330f2232adf852eeed88b600e9355e1cdb372f7fe3b5477",
+            "identity": "ef431002d86960d00d12db89d382f33cfdc02e7873fabfe2d7a7b06a459f6677",
             "inputs": {
               "inclusive.rs": "12c2ee196c8e08bf0b0ee65da075c8283b30496b75b11c68b25e24738a804d61"
             }

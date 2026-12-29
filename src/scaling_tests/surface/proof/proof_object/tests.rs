@@ -870,11 +870,11 @@ fn cursor_execution_load_binding_work_is_deterministic_and_output_sized() {
     .expect("test C branch should parse");
     let function = parsed_function.to_kernel_function();
     let pointer = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
-    let state = ExecutionState::new().with_resource_context(
-        ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(
-            crate::kernel::test_terms::int32_literal_range(pointer.clone(), 0, 1),
-        )),
-    );
+    let owner = ResourceFact::own_memory(crate::kernel::test_terms::int32_literal_range(
+        pointer.clone(),
+        0,
+        1,
+    ));
     let arguments = vec![
         ProgramExpression::value(crate::kernel::test_terms::int32_variable_value(60_002)),
         ProgramExpression::value(crate::kernel::test_terms::int32_pointer(pointer.clone())),
@@ -886,11 +886,12 @@ fn cursor_execution_load_binding_work_is_deterministic_and_output_sized() {
     let theorem_environment = TheoremEnvironment::new(click_file.theorem_definitions());
     let resource_environment = ResourceEnvironment::new(click_file.resource_definitions());
     let prepare = |size: u32| {
+        let (state, facts) = indexed_resource_entry(size, ExecutionState::new(), [owner.clone()]);
         Proof::for_execution_frontier(
             crate::surface::ClaimId::test("cursor load scaling proof"),
             0,
             ExecutionProofState::at_entry(
-                state.clone(),
+                state,
                 ExecutionFrontier {
                     next_statement_index: 0,
                     ..ExecutionFrontier::default()
@@ -899,7 +900,7 @@ fn cursor_execution_load_binding_work_is_deterministic_and_output_sized() {
                 SurfacePropositionMap::default(),
                 PersistentSequence::default(),
             ),
-            (0..size).map(indexed_fact).collect::<Vec<_>>(),
+            facts,
             ExecutionProofConstants {
                 source_layout: SourceExecutionLayout::new(parsed_function.body()),
                 ..ExecutionProofConstants::default()
@@ -2212,6 +2213,14 @@ fn deferred_terminal_tactics_share_ambient_bindings_without_map_work() {
                 SyntaxTerm::IntegerLiteral(i.to_string()),
             )
         });
+        let integers = (0..size).fold(PersistentBinderMap::default(), |integers, i| {
+            integers.with_inserted(
+                format!("integer_{i}"),
+                crate::kernel::SpecIntegerExpression::Term(
+                    crate::kernel::IntegerTerm::constant_i64(i).into(),
+                ),
+            )
+        });
         let mut execution = ExecutionProofState::at_entry(
             ExecutionState::new(),
             ExecutionFrontier::default(),
@@ -2226,7 +2235,11 @@ fn deferred_terminal_tactics_share_ambient_bindings_without_map_work() {
                     index,
                     index,
                     PostExecutionTactic::Solve,
-                    Some(bindings.clone()),
+                    Some(LexicalScope {
+                        values: bindings.clone(),
+                        integers: integers.clone(),
+                        ..Default::default()
+                    }),
                 );
             }
         });
@@ -2241,13 +2254,9 @@ fn deferred_terminal_tactics_share_ambient_bindings_without_map_work() {
             "ambient bindings must not change cursor work"
         );
         for deferred in execution.presentation.post_execution_tactics.iter() {
-            assert!(
-                deferred
-                    .lexical_bindings
-                    .as_ref()
-                    .unwrap()
-                    .shares_root_with(&bindings)
-            );
+            let scope = deferred.lexical_bindings.as_ref().unwrap();
+            assert!(scope.values.shares_root_with(&bindings));
+            assert!(scope.integers.shares_root_with(&integers));
         }
         eprintln!("ambient bindings={size}, cursor work={work}");
     }
@@ -3222,4 +3231,90 @@ fn signed_goal_diagnostics_visit_each_shared_sum_once() {
             .all(|pair| pair[0] < pair[1] && pair[1] <= 5 * pair[0]),
         "{samples:?}"
     );
+}
+
+/// The work of closing a separation of a resource as an earlier point held it,
+/// beside `owners` other owners there and `points` other recorded points.
+fn separation_at_a_recorded_point_work(owners: u64, points: usize) -> usize {
+    let predicates = PredicateEnvironment::new(&[]);
+    let functions = ClickFunctionEnvironment::new(&[]);
+    let theorems = TheoremEnvironment::new(&[]);
+    let composite = |name: &str| Resource::Composite {
+        name: name.into(),
+        arguments: Vec::<crate::kernel::AlgebraicValue>::new().into(),
+    };
+    let folded = composite("vec");
+    let cell = |index| {
+        Resource::Memory(t::int32_literal_range(
+            Address::symbolic(Variable(8_200_000 + index)),
+            0,
+            1,
+        ))
+    };
+    let owning = |facts: Vec<ResourceFact>| {
+        ExecutionState::new()
+            .with_resource_context(ResourceContext::new().unchecked_with_facts(facts))
+    };
+    let held = owning(
+        std::iter::once(ResourceFact::own(folded.clone()))
+            .chain((0..owners).map(|index| ResourceFact::own(cell(index))))
+            .collect(),
+    );
+    let mut retained_states = RecordedStates::new();
+    retained_states.insert(
+        ProgramPointRef {
+            region: CodeRegionRef::Function,
+            kind: ProgramPointKind::Entry,
+        },
+        held.clone(),
+    );
+    for index in 0..points {
+        retained_states.insert(
+            ProgramPointRef {
+                region: CodeRegionRef::Region(index),
+                kind: ProgramPointKind::Entry,
+            },
+            held.clone(),
+        );
+    }
+    // The resource has been given away since.
+    let state = owning(vec![ResourceFact::own(cell(0))]);
+    let close = |resource: Resource| {
+        let surfaces = SurfacePropositionMap::default();
+        let root = Proof::for_fixed_state_goal_in_frame(
+            crate::surface::ClaimId::test("separation at a recorded point"),
+            0,
+            &[],
+            Proposition::ResourceSeparate {
+                left: Box::new(resource.described_in(&[], &held.description())),
+                right: Box::new(cell(0)),
+            },
+            ParameterBinding::default(),
+            FixedStateFrame::new(&held, &state, None, &retained_states),
+            None,
+            &surfaces,
+            SpecDefinitions::new(&predicates, &functions),
+            &theorems,
+            &[],
+        );
+        crate::instrumentation::measure_deterministic_work(|| root.apply_close_by_fact().is_ok())
+    };
+    let (refused, _) = close(composite("other"));
+    assert!(!refused, "no recorded state owned the other resource");
+    let (closed, work) = close(folded.clone());
+    assert!(closed, "the recorded state owned both");
+    work
+}
+
+#[test]
+fn a_separation_at_a_recorded_point_ignores_other_owners_and_points() {
+    for costs in [
+        [4u64, 16, 64, 256].map(|size| separation_at_a_recorded_point_work(size, 4)),
+        [4usize, 16, 64, 256].map(|size| separation_at_a_recorded_point_work(4, size)),
+    ] {
+        assert!(
+            costs[0] > 0 && costs.iter().all(|cost| *cost <= costs[0] + 64),
+            "{costs:?}"
+        );
+    }
 }

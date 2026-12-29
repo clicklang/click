@@ -4,6 +4,7 @@
 //! of the lowering's own recording which values are live.
 use super::*;
 mod flow;
+mod loans;
 use crate::languages::rust::names::RustDestructor;
 use crate::languages::rust::schema::{
     Destructor, MirBody, MirStatement as S, MirTerminator as T, ValueDrop,
@@ -173,6 +174,7 @@ pub(super) fn lower(
         cx.scalar_operands
             .insert(name, (cx.result_step(), last_use, ty));
     }
+    let loans = loans::Loans::analyze(cx, mir, &flow, &local_types)?;
     // Index storage starts once. Locals without a compiler storage event
     // retain their function-entry backing (including return-place arrays).
     let storage_starts: BTreeSet<&MirLocalId> = mir
@@ -187,7 +189,7 @@ pub(super) fn lower(
     // The locals the body borrows, `_5 = &mut o`.
     // The locals a borrow names: a borrow is a statement's value, or a call's
     // argument, `f(&mut x)`.
-    let borrowed: BTreeSet<&MirLocalId> = mir
+    let mut borrowed: BTreeSet<&MirLocalId> = mir
         .blocks
         .iter()
         .flat_map(|block| {
@@ -212,6 +214,14 @@ pub(super) fn lower(
             _ => None,
         })
         .collect();
+    borrowed.extend(
+        mir.blocks
+            .iter()
+            .filter_map(|block| match &block.terminator {
+                T::DropValue { local, action, .. } if action.borrows_place() => Some(local),
+                _ => None,
+            }),
+    );
     // The kernel gives an address-taken parameter a private stack slot.
     // A direct datatype uses that same slot, including its initial value.
     for parameter in &f.parameters {
@@ -377,7 +387,8 @@ pub(super) fn lower(
                     !mutable,
                 )
             }
-            t if (t.is_algebraic_value() || matches!(t, Type::Parameter { .. }))
+            t if (t.is_algebraic_value()
+                || matches!(t, Type::Parameter { .. } | Type::Borrowed { .. }))
                 && borrowed.contains(&local.name) =>
             {
                 let value_type = scalar_type(t)?.to_kernel_type();
@@ -456,6 +467,7 @@ pub(super) fn lower(
         });
         cx.mir_nodes.clear();
         let mut binding_call = None;
+        let mut expiry = loans.end(block, mir.blocks[block].statements.len() + 1);
         let terminal = match terminator {
             T::Goto { .. } | T::If { .. } | T::Switch { .. } => program_skip(),
             T::Return => {
@@ -478,10 +490,17 @@ pub(super) fn lower(
             T::ReturnValue { value } => {
                 let (checks, value) = cx.prepared_expr(value)?;
                 let return_type = scalar_type(&f.return_type)?.to_kernel_type();
-                program_seq(
-                    checks,
-                    program_return(crate::kernel::program_expression::cast(value, return_type)),
-                )
+                let value = crate::kernel::program_expression::cast(value, return_type);
+                if let Some(end) = expiry.take() {
+                    // Evaluate the return expression while the loan is still live.
+                    let (capture, saved) = cx.capture_operand(value, &f.return_type)?;
+                    program_seq(
+                        program_seq(checks, capture),
+                        program_seq(end, program_return(saved)),
+                    )
+                } else {
+                    program_seq(checks, program_return(value))
+                }
             }
             T::Unreachable => program_assert(crate::kernel::program_expression::int32_literal(0)),
             T::Panic { message } => program_labeled_assert(
@@ -591,6 +610,11 @@ pub(super) fn lower(
                 };
                 program_seq(prefix, call)
             }
+            T::Call {
+                arguments,
+                destination: Some(destination),
+                ..
+            } if loans.opens(block) => loans.begin(cx, block, arguments, destination)?,
             T::Call {
                 function: MirCallee::Direct(function),
                 arguments,
@@ -751,12 +775,6 @@ pub(super) fn lower(
                             layout,
                         );
                         program_seq(call, copy)
-                    } else if let Some(&value_type) = cx.memory_values.get(destination) {
-                        let (call, result) = cx.call_value(function, arguments_values);
-                        let address = cx.address(&E::Local {
-                            name: destination.clone(),
-                        })?;
-                        program_seq(call, program_typed_store(address, result, value_type))
                     } else {
                         cx.call_then_assign(destination, function, arguments_values)?
                     }
@@ -781,7 +799,7 @@ pub(super) fn lower(
         // The source statement the block's statements come from, as its
         // `Site` statements name it.
         let mut site = None;
-        let mut statements = Sited::unsited(program_skip());
+        let mut statements = Sited::unsited(loans.end(block, 0).unwrap_or_else(program_skip));
         for (statement_index, s) in mir.blocks[block].statements.iter().enumerate() {
             cx.mir_point = Some(super::super::borrow_frontiers::MirPoint {
                 block,
@@ -871,10 +889,15 @@ pub(super) fn lower(
                     target: E::Local { name },
                     value,
                 } if cx.scalar_operands.contains_key(name) => {
-                    let (prefix, value) = cx.prepared_expr(value)?;
+                    let (prefix, operand) = cx.prepared_expr(value)?;
                     let (step, last_use, ty) = cx.scalar_operands[name];
-                    let steps = last_use.map(|_| step).into_iter().collect();
-                    program_seq(prefix, typed_value_step(steps, value, ty, false))
+                    let capture = if let E::Borrow { value_type, .. } = value {
+                        cx.capture_operand_at(step, operand, value_type)?.0
+                    } else {
+                        let steps = last_use.map(|_| step).into_iter().collect();
+                        typed_value_step(steps, operand, ty, false)
+                    };
+                    program_seq(prefix, capture)
                 }
                 S::Assign {
                     target: E::Local { name },
@@ -1063,6 +1086,9 @@ pub(super) fn lower(
                 {
                     program_skip()
                 }
+                S::BeginStorage { local } if cx.scalar_operands.contains_key(local) => {
+                    program_skip()
+                }
                 S::BeginStorage { local } if cx.is_local_array(local) => {
                     let (length, element, _) = cx.array_parts(local).expect("local array");
                     // Mint checked fresh automatic storage at the compiler's
@@ -1094,7 +1120,15 @@ pub(super) fn lower(
                 S::EndStorage { .. } => program_skip(),
             };
             statements = statements.then(Sited::at(site, statement));
+            if let Some(end) = loans.end(block, statement_index + 1) {
+                statements = statements.then(Sited::at(site, end));
+            }
         }
+        let terminal = if let Some(end) = expiry {
+            program_seq(terminal, end)
+        } else {
+            terminal
+        };
         let mut terminal = Sited::at(mir.blocks[block].terminator_site, terminal);
         terminal.binding_calls.extend(binding_call);
         // Each block keeps its leading unsited step, so proofs' region
@@ -1108,6 +1142,7 @@ pub(super) fn lower(
         &nodes,
         &flow,
         &escape_flags,
+        &loans,
         &mut emitted,
         0..mir.blocks.len(),
         None,
@@ -1165,8 +1200,6 @@ fn write_fields(
 fn successors(t: &T, exit: usize) -> Vec<usize> {
     t.successors(Some(exit))
 }
-// A reverse topological pass builds the postdominator tree. Binary lifting
-// keeps each merge logarithmic; no path enumeration or graph-wide set clones.
 fn iterator_reference(ty: &Type) -> bool {
     match ty {
         Type::Reference { pointee, .. } => {
@@ -1269,11 +1302,11 @@ fn loop_iterator(
     };
     // A crate's own iterator: the header calls its `next(&mut iter)` and
     // tests the `Option` that call returns.
-    if let T::If {
-        condition: E::VariantIs { value, .. },
-        ..
-    } = &mir.blocks[loop_.test].terminator
-    {
+    let test = match &loop_.condition {
+        E::Not { value } => value.as_ref(),
+        condition => condition,
+    };
+    if let E::VariantIs { value, .. } = test {
         // The call whose result the test reads: by its destination, or by
         // its step when its result is the test's own.
         let reads = |terminator: &T| match (value.as_ref(), terminator) {
@@ -1361,6 +1394,7 @@ fn region(
     nodes: &[Option<Sited>],
     flow: &flow::Flow,
     escape_flags: &BTreeMap<usize, BindingName>,
+    loans: &loans::Loans,
     emitted: &mut [bool],
     bounds: std::ops::Range<usize>,
     exits: Option<&LoopExits<'_>>,
@@ -1408,6 +1442,7 @@ fn region(
                 nodes,
                 flow,
                 escape_flags,
+                loans,
                 emitted,
                 loop_.body..block,
                 loop_.breaks.then_some(&inner),
@@ -1438,6 +1473,7 @@ fn region(
                     nodes,
                     flow,
                     escape_flags,
+                    loans,
                     emitted,
                     loop_.after..mir.blocks.len(),
                     Some(&inner),
@@ -1446,13 +1482,23 @@ fn region(
                     loop_site,
                     crate::kernel::program_expression::int32_literal(1),
                     header.then(
-                        Sited::branch(loop_site, condition, Sited::unsited(program_skip()), exit)
-                            .then(body),
+                        Sited::branch(
+                            loop_site,
+                            condition,
+                            loans.enter(
+                                loop_.test,
+                                loop_.body,
+                                loop_site,
+                                Sited::unsited(program_skip()),
+                            ),
+                            loans.enter(loop_.test, loop_.after, loop_site, exit),
+                        )
+                        .then(body),
                     ),
                 )
             } else if loop_.header_calls {
-                // The test reads what the header's call returned, so the
-                // header runs at the top of each pass and its test leaves.
+                // The test reads what the header's call returned. Release
+                // unused payloads on the selected edge, including exhaustion.
                 Sited::looping(
                     loop_site,
                     crate::kernel::program_expression::int32_literal(1),
@@ -1460,8 +1506,18 @@ fn region(
                         Sited::branch(
                             loop_site,
                             condition,
-                            Sited::unsited(program_skip()),
-                            Sited::unsited(program_break()),
+                            loans.enter(
+                                loop_.test,
+                                loop_.body,
+                                loop_site,
+                                Sited::unsited(program_skip()),
+                            ),
+                            loans.enter(
+                                loop_.test,
+                                loop_.after,
+                                loop_site,
+                                Sited::unsited(program_break()),
+                            ),
                         )
                         .then(body),
                     ),
@@ -1520,6 +1576,7 @@ fn region(
                     nodes,
                     flow,
                     escape_flags,
+                    loans,
                     emitted,
                     *then_target..join,
                     exits,
@@ -1530,6 +1587,7 @@ fn region(
                     nodes,
                     flow,
                     escape_flags,
+                    loans,
                     emitted,
                     *else_target..join,
                     exits,
@@ -1540,6 +1598,8 @@ fn region(
                 });
                 let condition = cx.condition(condition)?;
                 cx.mir_point = None;
+                let yes = loans.enter(block, *then_target, site, yes);
+                let no = loans.enter(block, *else_target, site, no);
                 result = result.then(Sited::branch(site, condition, yes, no));
                 block = join;
             }
@@ -1559,13 +1619,14 @@ fn region(
                     nodes,
                     flow,
                     escape_flags,
+                    loans,
                     emitted,
                     scrutinee,
                     cases,
                     *otherwise,
                     join,
                     exits,
-                    site,
+                    block,
                 )?);
                 block = join;
             }
@@ -1590,15 +1651,17 @@ fn switch(
     nodes: &[Option<Sited>],
     flow: &flow::Flow,
     escape_flags: &BTreeMap<usize, BindingName>,
+    loans: &loans::Loans,
     emitted: &mut [bool],
     scrutinee: &E,
     cases: &[crate::languages::rust::schema::SwitchCase],
     otherwise: Option<usize>,
     join: usize,
     exits: Option<&LoopExits<'_>>,
-    site: Option<u32>,
+    from: usize,
 ) -> Result<Sited, String> {
     use crate::languages::rust::schema::SwitchLabel;
+    let site = mir.blocks[from].terminator_site;
     let mut groups: Vec<(usize, Vec<&SwitchLabel>)> = Vec::new();
     for case in cases {
         match groups.iter_mut().find(|(target, _)| *target == case.target) {
@@ -1613,16 +1676,18 @@ fn switch(
     }
     let mut bodies = Vec::with_capacity(groups.len());
     for (target, _) in &groups {
-        bodies.push(region(
+        let body = region(
             cx,
             mir,
             nodes,
             flow,
             escape_flags,
+            loans,
             emitted,
             *target..join,
             exits,
-        )?);
+        )?;
+        bodies.push(loans.enter(from, *target, site, body));
     }
     let capture_type = match scrutinee {
         E::EnumField {
@@ -1746,10 +1811,7 @@ fn destructor_name(
     let r = cx.records.get(record).ok_or("unknown drop type")?;
     let name = match &r.destructor {
         Some(Destructor::Explicit(name)) => name.clone(),
-        Some(Destructor::Implicit) => RustDestructor {
-            record: record.to_owned(),
-        }
-        .contract_name(),
+        Some(Destructor::Implicit) => RustDestructor::Glue(record.to_owned()).contract_name(),
         None => return Ok(None),
     };
     if !cx.functions.contains_key(name.as_str()) {
@@ -1779,6 +1841,9 @@ fn value_drop(
 ) -> Result<ProgramStatement, String> {
     match action {
         ValueDrop::Nothing => Ok(program_skip()),
+        ValueDrop::Consume { function } => {
+            Ok(program_call(function.clone(), vec![cx.expr(place)?]))
+        }
         ValueDrop::Box {
             record, contents, ..
         } => {
@@ -1787,13 +1852,17 @@ fn value_drop(
         }
         ValueDrop::Abstract { value_type } => {
             let name = super::super::charon::boxed_type_name(value_type);
-            let function = super::super::standard_library::box_function(
+            let function = super::super::standard_library::owner_function(
                 super::super::standard_library::MEM_DROP,
                 &name,
             );
             Ok(program_call(function, vec![cx.expr(place)?]))
         }
-        ValueDrop::Enum { name, variants } => {
+        ValueDrop::Enum {
+            name,
+            destructor,
+            variants,
+        } => {
             let mut otherwise = program_skip();
             for (variant, fields) in variants.iter().rev() {
                 if fields.iter().all(ValueDrop::is_nothing) {
@@ -1815,7 +1884,23 @@ fn value_drop(
                 };
                 otherwise = crate::kernel::program_if(test, body, otherwise);
             }
-            Ok(otherwise)
+            // Rust calls Drop::drop(&mut place) before discriminating
+            // the value. The method may have changed the active variant.
+            if let Some(method) = destructor {
+                if matches!(place, E::EnumField { .. }) {
+                    return Err(
+                        "a nested enum with a custom Drop method requires an addressable payload"
+                            .into(),
+                    );
+                }
+                let address = cx.address(place)?;
+                Ok(program_seq(
+                    program_call(method.clone(), vec![address]),
+                    otherwise,
+                ))
+            } else {
+                Ok(otherwise)
+            }
         }
         ValueDrop::Destructor { .. } => Err("a record destructor needs a place".into()),
     }
@@ -1833,7 +1918,7 @@ fn box_drop(
     (owner, block, depth): (&LocalFunctionId, usize, u32),
 ) -> Result<ProgramStatement, String> {
     let free = program_call(
-        super::super::standard_library::box_function(
+        super::super::standard_library::owner_function(
             super::super::standard_library::BOX_DROP,
             record,
         ),
@@ -1841,7 +1926,9 @@ fn box_drop(
     );
     let drop = match contents {
         ValueDrop::Nothing => return Ok(free),
-        ValueDrop::Enum { .. } => return Err("an enum in a box needs a typed place".into()),
+        ValueDrop::Enum { .. } | ValueDrop::Consume { .. } => {
+            return Err("a boxed owner needs a typed place".into());
+        }
         ValueDrop::Destructor { record } => {
             let missing = "box contents' destructor missing from prepared Rust input";
             let name = destructor_name(cx, record, missing)?.ok_or(missing)?;
@@ -1851,7 +1938,7 @@ fn box_drop(
         // abstract drop, `mem::drop<T>(*b)`, which consumes what it owns,
         // `T(*b)`.
         ValueDrop::Abstract { value_type } => {
-            let function = super::super::standard_library::box_function(
+            let function = super::super::standard_library::owner_function(
                 super::super::standard_library::MEM_DROP,
                 record,
             );
@@ -1988,6 +2075,8 @@ mod tests {
                 logical_source: "scale.rs".into(),
                 records: vec![record.clone()],
                 enums: vec![],
+                enum_templates: Default::default(),
+                value_layouts: vec![],
                 functions: vec![owned.clone()],
             };
             for i in 0..size {
@@ -2090,6 +2179,8 @@ mod tests {
                 layouts: &layouts,
                 records: &records,
                 functions: &functions,
+                returned_loans: &BTreeMap::new(),
+                loan_carriers: &BTreeSet::new(),
             };
             let nodes = (0..mir.blocks.len())
                 .map(|i| {
@@ -2110,6 +2201,7 @@ mod tests {
                     loops: BTreeMap::new(),
                 },
                 &BTreeMap::new(),
+                &loans::Loans::default(),
                 &mut emitted,
                 0..mir.blocks.len(),
                 None,

@@ -134,8 +134,12 @@ Live binding, participant, scope, and recovery checks still use the ledger.
 Calls are planned jointly and body-independently. Exclusive (`owns` and
 `consumes`) requirements are reserved first, from a direct owned entry, from
 a held owned composite opened one level, or definitionally when the
-requirement's expansion is empty. Views are then backed: from an owner by
-lending the requested subrange and keeping the remainder usable, from the
+requirement's expansion is empty. A folded owner's published view does not
+back a memory view unless the owner holds a borrow: the owner is opened one
+level, unless the call takes it whole
+(`mdtests/a_call_reads_part_of_a_resource_held_since_entry.md`,
+`mdtests/a_call_does_not_read_part_of_a_resource_it_takes.md`). Views are then
+backed: from an owner by lending the requested subrange and keeping the remainder usable, from the
 caller's own view by a reborrow, from an owned composite by a composite
 lend, and from a different owned composite or the caller's owned frontier
 when the viewed composite's checked expansion is covered piecewise and its
@@ -149,7 +153,18 @@ or in a string literal need no owner, but have to be separate in the same way
 `mdtests/one_string_literal_does_not_back_a_view_of_a_pair.md`). A quantified fact the caller states matches the
 body's fact up to its binder and the registered loads that binder indexes.
 
-A composite view's body facts are checked in the form lowered at the call.
+During one transfer, `CallFootprints` in
+`src/kernel/functions/call_footprints.rs` shares the ranges of a unit
+composite or view whose unguarded memory clauses depend only on arguments.
+The key is the exact composite with its arguments under the transfer's fixed
+definitions and equalities. Coverage spends each written nonempty piece.
+Emptiness and partition expansion use the normalized children for the
+requested access mode. The caller still supplies each occurrence, the ledger
+still checks its dependencies, and the callee's partition is composed jointly.
+A body reading memory requires expansion in the relevant state. An
+unconditional fixed positive cell can answer the emptiness question alone.
+
+Symbolic body facts are checked in the form lowered at the call.
 When a check misses a fact stated under another pointer spelling, prove
 the required form with `have` and `rewrite` before the call.
 A refused assembly retains the first missing body fact's written clause and
@@ -195,19 +210,43 @@ resource. Opening a root checks the retained allocation and byte range
 against indexed live borrows. Ambiguous coordinates require a separation
 proof at call entry. Worker reborrows use the selected existing binding.
 Read-only storage retains intrinsic read authority and is neither
-lent nor recovered. So does a view of a composite whose checked one-level
-expansion is only string-literal bytes and whose body facts those bytes
-decide (`string_literal_composite_holds` in `src/kernel/functions.rs`), such
-as `cstr_at` of a literal; a contract value parameter such as its `len` takes
-the one value the bytes leave (`string_literal_instance_values`). An argument
-is a literal pointer when its written address is a literal's, or when a
-stated fact makes it equal to exactly one literal: `string_literal_argument`
-reads that from the literal-alias index
-(`EqualityGraph::unique_string_literal_alias`, maintained on admission beside
-the exact pointer aliases) by one keyed get, and the checks run on the
-instance with that literal in its place. A second literal stated equal to the
-same pointer leaves it naming neither. A view of a
-composite, restricted the same way, whose checked one-level expansion is only
+lent nor recovered. No owner bounds such a view, so the call checks it against
+the block's storage (`block_storage_covers` in `src/kernel/borrows.rs`), as it does a
+local's. A pointer that only equals one into permanent constant storage takes
+the authority of the view the caller holds there, whose range bounds it.
+
+A function has read-only views of its own string literals and those of
+functions it calls directly. A composite such as `cstr_at` can use this
+authority when its checked one-level expansion consists of literal bytes
+and its body facts follow from those bytes or the caller's established facts
+(`string_literal_composite_view` in `src/kernel/functions.rs`).
+An argument can name the literal directly or through a unique stated
+alias. `EqualityGraph::unique_string_literal_alias` looks up the written
+address in the literal-alias index. Two distinct literal aliases leave
+the choice ambiguous. Check the facts with the pointer and length as passed
+first. Only a miss needs a second check at a distinct literal address. If
+both fail, the diagnostic uses the original arguments.
+For a single pointer parameter, a piece based exactly at that argument can
+use the selected literal for coverage. Re-evaluate displaced pieces at the
+resolved arguments. An equality at a one-past pointer cannot lend a byte
+from an adjacent literal
+(`mdtests/a_displaced_view_cannot_borrow_an_adjacent_literal.md`).
+
+When the terminator and prefix clauses determine a length, the planner
+can read it from the first matching byte at or after the pointer's offset
+(`CallValuePlan::infer` in `src/kernel/search/call_values.rs`). Expansion
+writes the length in the call map. The ordinary transfer checks the entire
+view at that value. Without a unique choice the caller can supply a value.
+The planner and checker recognize the same typed clauses in
+`src/kernel/literal_bytes.rs`. With a concrete literal and length, checking
+uses the slice starting at the pointer's byte offset. It checks the marker
+at the supplied index, charges one unit for each prefix byte inspected, and
+checks initialization through the marker by bounding the interval, including
+the machine addition for its end. The checker never looks for a different
+length. Other clauses still need their ordinary proofs. Byte checks confer
+no authority to read storage and do not establish separation.
+
+A view of a composite whose checked one-level expansion is only
 unsupplied caller-local storage, such as `cstr_at` of a local `char` array, is
 backed by those pieces: each is lent as a checked local-storage borrow, as a
 plain view of it would be, and the composite needs no owner
@@ -216,15 +255,32 @@ plain view of it would be, and the composite needs no owner
 value of that width there. A missing fact is refused by name, as an assembly
 from owned pieces is
 (`mdtests/a_local_char_array_lends_its_c_string_view.md`,
-`mdtests/a_local_char_array_view_names_the_fact_its_bytes_lack.md`). Cross-clause conflicts (an owned clause overlapping a
+`mdtests/a_local_char_array_view_names_the_fact_its_bytes_lack.md`). A
+contract that owns memory which a resource among its inputs views, at any
+depth, is refused at entry, as one that also states the `views` itself is: the
+held resource keeps that memory unchanged, so no caller can supply both
+(`admit_declared_entry_resources`,
+`mdtests/a_contract_may_not_own_a_cell_its_resource_views.md`). Cross-clause conflicts (an owned clause overlapping a
 viewed one, or an owned piece inside a viewed frontier) are refused at
-planning as proven overlaps. For a composite lend, the planner checks the
+planning as proven overlaps. A lent composite the caller holds is apart from
+the caller's other owners by the partition, found by one lookup of its
+occurrence in `ExecutionState::held_partition`, and needs no boundary check
+(`mdtests/a_call_may_view_a_resource_beside_an_unrelated_owner.md`). This takes
+a definition that owns every cell its footprint is read from
+(`footprint_reads_only_owned_cells`), so that the body is still the one the
+partition admitted, and a head no `with` holds open, which would be listed
+beside its own body. For any other composite lend, the planner checks the
 selected body frontier against the original entry partition, which still
 indexes the owners removed by reservation. The check visits the explicit
 frontier and uses indexed boundary queries. An undecided boundary retains
-its ordinary separation obligation. A view adapter that materializes a head
-from the caller's own pieces carries the partition established by consuming
-those pieces into the borrow.
+its ordinary separation obligation
+(`mdtests/an_ownership_boundary_refusal_spells_a_goal_that_pastes_back.md`,
+`mdtests/an_open_resource_is_not_lent_apart_from_its_own_body.md`). Where owned clauses split a
+symbolic owner, each remaining piece is lent whole for the views it covers, so
+a view that may reach into the owned part has no piece to come from
+(`mdtests/a_call_owns_and_views_parts_of_one_symbolic_buffer.md`). A view
+adapter that materializes a head from the caller's own pieces carries the
+partition established by consuming those pieces into the borrow.
 
 A declared mutable effect is a consequence of the transferred authority.
 Each effect range is compared with the full checked view frontier; an effect
@@ -235,6 +291,8 @@ be separate from the caller's pre-existing live borrows. The proof uses the
 ranges selected at call entry. The standard-library `memcpy` uses its
 checked destination byte range for this obligation. Its source view still
 participates in the call's resource partition.
+A range the caller's facts prove empty writes no byte, so it owes neither this
+separation nor one from the caller's owners.
 The call projection retains exact owned ranges from finite folded bodies,
 including nested ordinary owners and named children with known fields.
 A matched body contributes exact ranges when the projection selects its
@@ -261,7 +319,11 @@ arms cannot disagree about a protected byte, and the join keeps the cells the
 borrow protects and forgets the others
 ([`a_branch_join_under_a_view_owes_no_separation.md`](https://github.com/clicklang/click/blob/master/mdtests/a_branch_join_under_a_view_owes_no_separation.md)).
 A join with active memory borrows still requires the arms to agree on
-allocation and block state.
+allocation and block state (`SymbolicMemory::declares_same_storage_as`). The
+markers that calls, loops and inner joins leave in the block map, and the heap's
+records of which bytes were written, are not storage: the arms may differ in
+them, and the join merges them
+([`a_branch_join_under_a_view_accepts_a_call_on_one_arm.md`](https://github.com/clicklang/click/blob/master/mdtests/a_branch_join_under_a_view_accepts_a_call_on_one_arm.md)).
 
 Population member exchanges and opening or closing a private body or an
 authority wrapper check each owned memory range in the selected body against
@@ -339,6 +401,48 @@ A head with a `views` of its own (`has_a_view`) whose guard is undecided at the
 call is refused for the same reason: its body stays folded and shows no view. Consuming a composite releases its hold unless
 the call transfers it to a returned head. Recovery restores the owner after
 the last hold for its borrow ends.
+
+An assumed `projects S(...) from input;` uses a named view of a token.
+The interface supplies the one fact hidden by abstraction, coverage of
+these read-only children by this input. `ResourceViewSource::Projection`
+retains its normalized requirement index through substitution and
+interface comparison. The call selects that stable view by index and
+uses the same escaping hold and recovery as for a covered return.
+If an already held composite publishes the selected token, the call
+borrows that composite. Recovery retains its original hold and gives
+the new head a separate hold on the same borrow. Either head can then
+be consumed while the other keeps the backing live.
+A missing view, a transferred hold in its place, an owned child or an
+undecided frontier cannot supply this operation. Body certification
+refuses the extra assumption.
+
+A [Rust getter](../reference/rust.md#returning-a-borrowed-element) can
+forward the projection it obtained from a call. The importer follows
+the MIR return place to one call and retains the input position through
+copies, reborrows and generic instances. Its generated
+`ResourceViewSource::ForwardedProjection` requires a produced composite
+with a live hold at exit. The held view must equal the selected input,
+and the borrow and support occurrence must match the entry binding.
+The checker looks up the unique output and the indexed input directly.
+It cannot use an equal-looking view on another borrow. The caller
+receives a hold on its own selected backing until the returned loan
+ends. No new opaque coverage promise is available to the getter.
+
+A helper can reborrow a projected cell. Its support index selects the
+held composite that published the cell. Expand that head once and lend
+the whole head in a single escrow, including any checked child views the
+helper requests. The caller recovers that same head with its hold and
+the observations it published on entry. The reverse support index
+selects those observations by occurrence. Each keeps its identity and
+memory dependencies. A local assignment may already have invalidated
+an observation of the payload. The checked expansion can still lend
+that payload, but recovery only restores observations present at entry.
+
+When observing a held head, select its published children by the same
+reverse index. A child can name the input view itself. If the caller
+already holds that view, the return omits a duplicate. In this case
+the active binding identifies the original input occurrence. An equal
+view from an unrelated occurrence cannot supply a missing child.
 
 ## Footprints and storage
 
@@ -442,10 +546,7 @@ out of an owned resource the body opened
 Borrow transitions are part of the proof object; expansion, profile, and
 audit run under the same rules and agree with verification. Refusals carry
 a category, the operation, a bounded subject, identifiers, and the origin;
-proven overlap is distinguished from unproved separation. Artifacts carry a
-resource-semantics version so no artifact minted under the retired
-interpretation certifies a claim. Version 3 includes checked implicit-local
-borrows and automatic lifetime retirement.
+proven overlap is distinguished from unproved separation.
 
 Shares, borrows, and support are indexed by identity; memory by allocation
 and range; dependencies by their immediate parent. Persistent edits are
@@ -552,5 +653,5 @@ between compiler-checked borrow legality and Click's functional claims.
 | Loops and branches | `loop_havoc_requires_a_checked_set_disjoint_from_active_borrows`, `loop_back_edge_refuses_a_dropped_share_or_a_regenerated_root`, `abstract_join_rejects_a_borrow_ended_on_only_one_arm` |
 | Suspended workers | `src/kernel/tests/thread_transition_tests.rs` (both join orders, linear completion rights, refusal paths, scoped termination, withheld guarantees, backing lifetime, and four-size recovery scaling) |
 | Evidence | `hostile_transition_payload_is_rechecked`, `transitions_are_bound_to_their_exact_predecessor`, `session_rejects_a_stale_identity_before_reverification` |
-| Scaling | `local_view_work_tracks_the_explicit_delta_not_ambient_local_storage`, the four-size curves in `src/scaling_tests/kernel/borrows/`, `interface_binding_inheritance_visits_only_claimed_bindings`, `loop_head_havoc_work_over_cells_and_symbolic_borrows` |
+| Scaling | `local_view_work_tracks_the_explicit_delta_not_ambient_local_storage`, `lending_the_rest_of_a_symbolic_owner_follows_its_views`, the four-size curves in `src/scaling_tests/kernel/borrows/`, `interface_binding_inheritance_visits_only_claimed_bindings`, `loop_head_havoc_work_over_cells_and_symbolic_borrows` |
 | Model | the `r27_`, `r28_`, `r29_`, and `r30_` tests in `borrow_model_tests.rs` |

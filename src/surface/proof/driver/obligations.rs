@@ -1,5 +1,6 @@
 //! Proof script orchestration; explicit operations remain on Proof.
 use super::*;
+use crate::kernel::search::call_values::CallValuePlan;
 use crate::surface::proof::driver::ProofDriver;
 
 /// The first requirement the implicit closer could not prepare or prove.
@@ -141,6 +142,50 @@ fn value_call_argument(argument: &ProgramExpression, allow_arithmetic: bool) -> 
 }
 
 impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
+    /// A call plan can only be installed for the named frontier operation.
+    /// The kernel supplies its already-evaluated arguments to the plan, so
+    /// argument reads and their proof obligations occur only once.
+    fn call_value_plan(
+        &self,
+        step: &ProofStep,
+        statement: Option<&ProgramStatement>,
+    ) -> Option<CallValuePlan> {
+        if implicit_solve_disabled() {
+            return None;
+        }
+        let supplied = match step {
+            ProofStep::Step | ProofStep::StepBind(_) => 0,
+            ProofStep::StepCall(call) if call.is_frontier() => call.value_arguments().len(),
+            _ => return None,
+        };
+        let (function, dispatch) = match statement? {
+            ProgramStatement::Call {
+                function_name,
+                dispatch,
+                callee: None,
+                reference_binding: None,
+                ..
+            }
+            | ProgramStatement::CallResult {
+                function_name,
+                dispatch,
+                callee: None,
+                ..
+            } => (function_name, *dispatch),
+            ProgramStatement::CallConstruct { function_name, .. } => {
+                (function_name, crate::kernel::CallDispatch::Direct)
+            }
+            _ => return None,
+        };
+        let callee = self
+            .proof
+            .execution_context()?
+            .function_environment
+            .get_call_function(function, dispatch)?;
+        (supplied < callee.contract_interface().value_parameters().len())
+            .then(|| CallValuePlan::new(function))
+    }
+
     /// Closes the back-edge bundle as `close_invariants() by { ... }` with
     /// `close()` on each member. The bundle conjoins its members, balanced for
     /// wide bundles, and each member may open with a spine of guards from
@@ -249,7 +294,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
     /// Obligations without a written proof are handed to ordinary `close()`.
     pub(in crate::surface::proof) fn apply_step_with_obligation_proofs(
         &self,
-        step: ProofStep,
+        mut step: ProofStep,
         entries: Option<&[(Option<String>, SyntaxProposition)]>,
         prove: &mut dyn FnMut(
             &Proof<'a>,
@@ -270,7 +315,8 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             ProofStep::FoldResource(_) => "this `fold`",
             _ => "this step",
         };
-        let (probe, recorded) = driver_proof.prepare_written_step(&step);
+        let plan = self.call_value_plan(&step, driver_proof.execution_frontier_statement()?);
+        let (probe, recorded) = driver_proof.prepare_written_step(&mut step, plan.as_ref());
         // A successful preparation is conditional on every recorded requirement.
         // Keep it private while those requirements are proved at `self`, never
         // in the candidate's post-state. A refusal is not a resumable result.
@@ -455,7 +501,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
 
     fn plan_bare_statement_step(
         &self,
-        step: ProofStep,
+        mut step: ProofStep,
         retain_order_bounds: bool,
     ) -> Result<Proof<'a>, ClickError> {
         let driver_proof = self.proof;
@@ -531,11 +577,14 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         } else {
             Proof::prepare_step
         };
+        let plan = self.call_value_plan(&step, statement);
         let ((probe, recorded), suppliers) =
             if matches!(step, ProofStep::Step) && !implicit_solve_disabled() {
-                crate::kernel::call_supplier_selection::capture(|| prepare(driver_proof, &step))
+                crate::kernel::call_supplier_selection::capture(|| {
+                    prepare(driver_proof, &mut step, plan.as_ref())
+                })
             } else {
-                (prepare(driver_proof, &step), Vec::new())
+                (prepare(driver_proof, &mut step, plan.as_ref()), Vec::new())
             };
         if let [head] = suppliers.as_slice()
             && probe.is_ok()
@@ -549,7 +598,9 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             // The chosen head is only a hint for the certificate. Check the
             // same step after the written unfold with supplier lookup disabled.
             let (attempt, obligations) =
-                crate::kernel::call_supplier_selection::without_search(|| prepare(&opened, &step));
+                crate::kernel::call_supplier_selection::without_search(|| {
+                    prepare(&opened, &mut step, None)
+                });
             if let Ok(stepped) = attempt
                 && obligations.recorded.is_empty()
             {
@@ -569,14 +620,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             // With nothing recorded, the probe ran the ordinary checked step.
             return probe;
         }
-        if implicit_solve_disabled() {
-            return Err(unproved_step_requirement(
-                driver_proof,
-                &step,
-                &recorded.recorded[0],
-                recorded.refusals[0].clone(),
-            )?);
-        }
         // When the fast check needs a proof, prepare the same obligations
         // a written step proof will check during expansion replay. Keep the
         // bare fast-path requirements for refusal diagnostics when the step
@@ -584,8 +627,24 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         let reprepare = can_write && !is_switch && !written_call;
         let bare_refusals = recorded.refusals;
         let bare_recorded = recorded.recorded;
-        let (probe, refusals, recorded) = if reprepare {
-            let (probe, recorded) = driver_proof.prepare_written_step(&step);
+        let written = reprepare.then(|| driver_proof.prepare_written_step(&mut step, None));
+        // The written list is what this step owes. The caller's resource
+        // partition can discharge an obligation the bare list still states,
+        // so without implicit proofs too, refuse only when one is written.
+        if implicit_solve_disabled() {
+            return match written {
+                Some((Ok(stepped), requirements)) if requirements.recorded.is_empty() => {
+                    Ok(stepped)
+                }
+                _ => Err(unproved_step_requirement(
+                    driver_proof,
+                    &step,
+                    &bare_recorded[0],
+                    bare_refusals[0].clone(),
+                )?),
+            };
+        }
+        let (probe, refusals, recorded) = if let Some((probe, recorded)) = written {
             probe.as_ref().map_err(Clone::clone)?;
             (probe, recorded.refusals, recorded.recorded)
         } else {
@@ -645,7 +704,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     frontier.execution_frontier_statement()?,
                     Some(ProgramStatement::Store { .. } | ProgramStatement::TypedStore { .. })
                 ) {
-                    let (candidate, requirements) = frontier.prepare_written_step(&step);
+                    let (candidate, requirements) = frontier.prepare_written_step(&mut step, None);
                     if candidate.is_ok() && !requirements.recorded.is_empty() {
                         let open = distinct_requirements(&requirements.recorded);
                         if let Ok((proved, entries)) = driver

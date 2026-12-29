@@ -1,7 +1,8 @@
 # Freeing a returned allocation invalidates its returned alias
 
 Returning the same allocation transfers its cleanup obligation, but does not
-create another lifetime. A write through `q` after `free(q)` is refused.
+create another lifetime. A write through `q[0]` after `free(q)` is refused at
+the pointer arithmetic, as it is when `q` is the allocation's own name.
 
 ```c filename=pass_through.c
 #include <stdlib.h>
@@ -29,5 +30,6 @@ int32 caller() { ensures result == 0 or result == 1; }
 ```
 
 ```expect
-fail: undefined behavior: invalid memory access
+fail: use of a pointer into a freed allocation: its value is indeterminate after the free
+  operation: `q + 0`
 ```

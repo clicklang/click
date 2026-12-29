@@ -1,0 +1,73 @@
+{
+  "schema": 1,
+  "units": {
+    "fixture": {
+      "language": "c++",
+      "lock": {
+        "c++": {
+          "sources": {
+            "ctor_entry.cpp": {
+              "compilation_database_sha256": "66f599f197ef03dd8485ae4c699b92c55907b8b2d195b70ddf24f53d8ba79bb8",
+              "dependencies": {},
+              "logical_source_sha256": "ce09a2b15e65226a4d997e858cebb8a629fd3b9e97fb51221dcfcc00bae831c6",
+              "prepared_roots": [
+                "$unit",
+                "$project"
+              ],
+              "profile": {
+                "compilation_command": [
+                  "clang++",
+                  "-x",
+                  "c++",
+                  "-std=c++20",
+                  "--target=x86_64-unknown-linux-gnu",
+                  "-fno-exceptions",
+                  "-fno-rtti",
+                  "-O2",
+                  "-fno-strict-aliasing",
+                  "-funsigned-char",
+                  "-ffreestanding",
+                  "-nostdinc",
+                  "-nostdinc++",
+                  "-c",
+                  "ctor_entry.cpp",
+                  "-o",
+                  "ctor_entry.cpp.o"
+                ],
+                "compilation_directory": "$unit",
+                "compilation_file": "ctor_entry.cpp",
+                "exceptions": false,
+                "frontend": "clang",
+                "frontend_version": "clang version 19.1.7",
+                "rtti": false,
+                "standard": "c++20",
+                "target": "x86_64-unknown-linux-gnu"
+              },
+              "schema": 6,
+              "source_sha256": "ce09a2b15e65226a4d997e858cebb8a629fd3b9e97fb51221dcfcc00bae831c6"
+            }
+          }
+        },
+        "envelope": 1,
+        "frontend": {
+          "identity": "51c3885986555be5dec0b181e2d107fdeae84d1f6854a4315edadbe463b7c6fc",
+          "name": "clang"
+        },
+        "sources": {
+          "ctor_entry.cpp": {
+            "artifact": {
+              "bytes": 11889,
+              "path": ".click/captures/fixture/ctor_entry.cpp.click-cpp.json",
+              "sha256": "2d45b189719fd9f649671010e54a7a1feba22972a1a26ec80e439c3de4d9dc08"
+            },
+            "identity": "a9ed6e1f701a6910043a798c5ba8304a241621f9367dc81803c3dc25bae653d4",
+            "inputs": {
+              "$unit/ctor_entry.cpp": "ce09a2b15e65226a4d997e858cebb8a629fd3b9e97fb51221dcfcc00bae831c6"
+            }
+          }
+        },
+        "unit": "538b785e70f860fad5a523a14cb4bdc5d87cb78e6d797639de9dd2e0fe87e57d"
+      }
+    }
+  }
+}

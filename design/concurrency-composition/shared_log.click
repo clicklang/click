@@ -33,7 +33,7 @@ resource empty_vector(owner: struct vector*) {
     owns owner->len;
     owns owner->cap;
     owns owner->data;
-    owns owner->data[0..owner->cap];
+    owns uninitialized(owner->data[0..owner->cap]);
     fact owner->len == 0;
     fact 1 <= owner->cap;
     fact owner->cap <= 1073741823;
@@ -44,7 +44,8 @@ resource nonempty_vector(owner: struct vector*) {
     owns owner->len;
     owns owner->cap;
     owns owner->data;
-    owns owner->data[0..owner->cap];
+    owns owner->data[0..owner->len];
+    owns uninitialized(owner->data[owner->len..owner->cap]);
     fact 1 <= owner->len;
     fact owner->len <= owner->cap;
     fact owner->cap <= 1073741823;
@@ -55,7 +56,8 @@ resource vector_storage(owner: struct vector*) {
     owns owner->len;
     owns owner->cap;
     owns owner->data;
-    owns owner->data[0..owner->cap];
+    owns owner->data[0..owner->len];
+    owns uninitialized(owner->data[owner->len..owner->cap]);
     fact 0 <= owner->len;
     fact owner->len <= owner->cap;
     fact owner->cap <= 1073741823;
@@ -68,7 +70,8 @@ resource allocated_vector(owner: struct vector*) {
     owns owner->cap;
     owns owner->data;
     owns allocation(owner->data, owner->cap * 4);
-    owns owner->data[0..owner->cap];
+    owns owner->data[0..owner->len];
+    owns uninitialized(owner->data[owner->len..owner->cap]);
     fact 0 <= owner->len;
     fact owner->len <= owner->cap;
     fact 1 <= owner->cap;
@@ -111,9 +114,11 @@ int32 vector_copy(
     requires (length as uint32) <= 1073741823u32;
     requires (dst_capacity as uint32) <= 1073741823u32;
     requires (src_capacity as uint32) <= 1073741823u32;
-    owns uninitialized(dst[0..dst_capacity]);
-    views src[0..src_capacity];
-    requires separate(memory(dst[0..dst_capacity]), memory(src[0..src_capacity]));
+    consumes uninitialized(dst[0..dst_capacity]);
+    produces dst[0..length];
+    produces uninitialized(dst[length..dst_capacity]);
+    views src[0..length];
+    requires separate(memory(dst[0..dst_capacity]), memory(src[0..length]));
     ensures result == length;
     ensures forall (k: int32) {
         0 <= k and k < length implies src[k] == old(src[k])
@@ -127,9 +132,9 @@ int32 vector_copy(
     have contains(memory(dst[0..dst_capacity]), memory(dst[0..length])) by {
         apply(separation::contains_subrange(dst, 0, dst_capacity, 0, length));
     }
-    have contains(memory(src[0..src_capacity]), memory(src[0..src_capacity])) by { apply(click::separation::contains_refl(memory(src[0..src_capacity]))); }
-    have separate(memory(dst[0..length]), memory(src[0..src_capacity])) by {
-        apply(separation::separate_restrict(memory(dst[0..dst_capacity]), memory(src[0..src_capacity]), memory(dst[0..length]), memory(src[0..src_capacity])));
+    have contains(memory(src[0..length]), memory(src[0..length])) by { apply(click::separation::contains_refl(memory(src[0..length]))); }
+    have separate(memory(dst[0..length]), memory(src[0..length])) by {
+        apply(separation::separate_restrict(memory(dst[0..dst_capacity]), memory(src[0..length]), memory(dst[0..length]), memory(src[0..length])));
     }
     loop {
         decreases length - i;
@@ -137,6 +142,7 @@ int32 vector_copy(
         invariant 0 <= i;
         invariant i <= length;
         invariant forall (k: int32) { 0 <= k and k < i implies dst[k] == old(src[k]) };
+        invariant forall (k: int32) { 0 <= k and k < i implies defined(dst[k]) };
         owns dst[0..length];
         initialize by {
             have forall (k: int32) { 0 <= k and k < length implies src[k] == old(src[k]) } by {
@@ -164,8 +170,8 @@ int32 vector_copy(
                 apply(separation::contains_element(dst, 0, dst_capacity, i));
             }
             apply(separation::separate_restrict(
-                memory(dst[0..dst_capacity]), memory(src[0..src_capacity]),
-                memory(dst[i]), memory(src[0..src_capacity])));
+                memory(dst[0..dst_capacity]), memory(src[0..length]),
+                memory(dst[i]), memory(src[0..length])));
             step();
             // Establish the source frame before incrementing the write index.
             have forall (k: int32) { 0 <= k and k < length implies src[k] == old(src[k]) } by {
@@ -176,11 +182,11 @@ int32 vector_copy(
                         have at(region(3).entry, src[k]) == src[k] by {
                             have k < src_capacity by { deduce(k < length, length <= src_capacity); }
                             have contains(memory(dst[i]), memory(dst[i])) by { apply(click::separation::contains_refl(memory(dst[i]))); }
-                            have contains(memory(src[0..src_capacity]), memory(src[k])) by {
-                                apply(separation::contains_element(src, 0, src_capacity, k));
+                            have contains(memory(src[0..length]), memory(src[k])) by {
+                                apply(separation::contains_element(src, 0, length, k));
                             }
                             have separate(memory(dst[i]), memory(src[k])) by {
-                                apply(separation::separate_restrict(memory(dst[i]), memory(src[0..src_capacity]), memory(dst[i]), memory(src[k])));
+                                apply(separation::separate_restrict(memory(dst[i]), memory(src[0..length]), memory(dst[i]), memory(src[k])));
                             }
                             have separate(loop(0).statement(0).footprint, memory(src[k])) by {
                                 deduce(separate(memory(dst[i]), memory(src[k])));
@@ -680,6 +686,7 @@ int32 vector_push(struct vector* owner, int32 value) {
     have owner->data[old(owner->len)] == value by {
         close();
     }
+    apply(vector_fields_separate_from_buffer(memory(*owner), memory(owner->len), memory(owner->cap), memory(owner->data), memory(owner->data[0..owner->cap])));
     fold(vector_storage(owner));
     close();
 }
@@ -1212,7 +1219,10 @@ int32 run_two_producers(struct shared_log* log) {
     let { lifetime: lifetime } = step(pthread_mutex_init, { state: state });
     branch {
         true => {
-            let { cap: cap1, slack: slack1, items: after } = unfold(state);
+            let { cap: cap1, slack: slack1, items: held1 } = unfold(state);
+            let { cap: held_cap1 } = unfold(held1);
+            apply(vector_fields_separate_from_buffer(memory(*log->items), memory(log->items->len), memory(log->items->cap), memory(log->items->data), memory(log->items->data[0..log->items->cap])));
+            let after = fold(allocated_vector(log->items), { cap: log->items->cap });
             destroy(credit(log));
             destroy(credit(log));
             step();
@@ -1224,7 +1234,10 @@ int32 run_two_producers(struct shared_log* log) {
     branch {
         true => {
             step(pthread_mutex_destroy, { lifetime: lifetime });
-            let { cap: cap2, slack: slack2, items: after } = unfold(state);
+            let { cap: cap2, slack: slack2, items: held2 } = unfold(state);
+            let { cap: held_cap2 } = unfold(held2);
+            apply(vector_fields_separate_from_buffer(memory(*log->items), memory(log->items->len), memory(log->items->cap), memory(log->items->data), memory(log->items->data[0..log->items->cap])));
+            let after = fold(allocated_vector(log->items), { cap: log->items->cap });
             destroy(credit(log));
             destroy(credit(log));
             step();
@@ -1237,7 +1250,10 @@ int32 run_two_producers(struct shared_log* log) {
         true => {
             step();
             step(pthread_mutex_destroy, { lifetime: lifetime });
-            let { cap: cap3, slack: slack3, items: after } = unfold(state);
+            let { cap: cap3, slack: slack3, items: held3 } = unfold(state);
+            let { cap: held_cap3 } = unfold(held3);
+            apply(vector_fields_separate_from_buffer(memory(*log->items), memory(log->items->len), memory(log->items->cap), memory(log->items->data), memory(log->items->data[0..log->items->cap])));
+            let after = fold(allocated_vector(log->items), { cap: log->items->cap });
             destroy(credit(log));
             step();
             close();
@@ -1247,7 +1263,10 @@ int32 run_two_producers(struct shared_log* log) {
     step();
     step();
     step(pthread_mutex_destroy, { lifetime: lifetime });
-    let { cap: cap4, slack: slack4, items: after } = unfold(state);
+    let { cap: cap4, slack: slack4, items: held4 } = unfold(state);
+    let { cap: held_cap4 } = unfold(held4);
+    apply(vector_fields_separate_from_buffer(memory(*log->items), memory(log->items->len), memory(log->items->cap), memory(log->items->data), memory(log->items->data[0..log->items->cap])));
+    let after = fold(allocated_vector(log->items), { cap: log->items->cap });
     step();
     close();
 }

@@ -161,7 +161,7 @@ impl<'a> Proof<'a> {
             || !definition.fields().is_empty()
             || !body.children.is_empty()
             || body.matched.is_some()
-            || body.condition.is_some()
+            || body.has_conditional_body()
             || contains_nonprivate_resource
             || !body.witnesses.is_empty()
         {
@@ -1878,8 +1878,8 @@ impl<'a> Proof<'a> {
                 && spec_definitions
                     .functions
                     .bounds
-                    .declarations
-                    .contains_key(owner)
+                    .declaration(owner)
+                    .is_some()
             {
                 return Err(self.step_error(format!(
                     "`{tactic}` cannot open the abstract operation `{}` on a type parameter",

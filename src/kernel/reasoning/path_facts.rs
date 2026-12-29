@@ -119,8 +119,8 @@ pub enum LoweringIntroduction {
     WrittenImplication,
     /// A `Not` written as a spec, and therefore Surface, negation.
     WrittenNegation,
-    /// A `Not` introduced by lowering a written `!=` comparison. The source
-    /// has no separate negation connective to consume.
+    /// A `Not` introduced by a comparison, including an algebraic equality
+    /// compared to `false`. There is no written negation to consume.
     ComparisonNegation,
     /// A `ForAll` written as a spec, and therefore Surface, universal.
     /// `name` is the written binder spelling and `variable` is the exact
@@ -1955,6 +1955,21 @@ fn selected_obligation_is_stated(assumptions: &PureFactContext, proposition: &Pr
             crate::kernel::assumptions::record_implicit_consulted_premises(assumptions, source);
             true
         }
+        // A resource folded again is separate from what it was separate from
+        // while it covers the same memory. The fold stated what it covers, so
+        // each container costs one lookup of the exact fact.
+        Proposition::ResourceSeparate { left, right } => {
+            let Some(premises) = assumptions.stated_separation_premises(left, right) else {
+                return false;
+            };
+            for premise in &premises {
+                crate::kernel::assumptions::record_implicit_consulted_premises(
+                    assumptions,
+                    premise,
+                );
+            }
+            true
+        }
         Proposition::And(left, right) => {
             selected_obligation_is_stated(assumptions, left)
                 && selected_obligation_is_stated(assumptions, right)
@@ -2313,9 +2328,32 @@ pub(in crate::kernel) fn merge_prepared_execution_path(
     prepared: &PureFactContext,
     effective: &PureFactContext,
 ) -> Option<PreparedExecutionPath> {
-    let (facts, mut changed_facts) = merge_facts_with_changes(left_facts, right_facts, effective)?;
+    merge_prepared_execution_path_under(
+        left_facts,
+        left_obligations,
+        right_facts,
+        right_obligations,
+        base,
+        prepared,
+        [effective, effective],
+    )
+}
+
+/// [`merge_prepared_execution_path`] for a caller whose facts and obligations
+/// are checked against different contexts: `checked` holds the facts' context
+/// and then the obligations'.
+pub(in crate::kernel) fn merge_prepared_execution_path_under(
+    left_facts: &ExecutionFacts,
+    left_obligations: &[ProofObligation],
+    right_facts: &ExecutionFacts,
+    right_obligations: &[ProofObligation],
+    base: &PureFactContext,
+    prepared: &PureFactContext,
+    checked: [&PureFactContext; 2],
+) -> Option<PreparedExecutionPath> {
+    let (facts, mut changed_facts) = merge_facts_with_changes(left_facts, right_facts, checked[0])?;
     let (obligations, mut changed_obligations) =
-        merge_obligations_with_changes(left_obligations, right_obligations, effective)?;
+        merge_obligations_with_changes(left_obligations, right_obligations, checked[1])?;
     changed_facts.sort_unstable();
     changed_facts.dedup();
     changed_obligations.sort_unstable();
@@ -2334,8 +2372,9 @@ pub(in crate::kernel) fn merge_prepared_execution_path(
         for index in changed_facts {
             context = context.assume_execution_pure_fact(&facts[index]);
         }
+        let preparing_written_domains = base.retains_written_statement_domains();
         for &index in &changed_obligations {
-            if obligations[index].is_assumable() {
+            if path_context_assumes(&obligations[index], preparing_written_domains) {
                 context = context.assume_proposition(obligations[index].proposition().clone());
             }
         }
@@ -2666,6 +2705,15 @@ pub fn context_rebuild_entries() -> usize {
     CONTEXT_REBUILD_ENTRIES.with(std::cell::Cell::get)
 }
 
+/// Whether a path context assumes `obligation`: an assumable one, or a source
+/// domain a written statement's private candidate has already recorded.
+fn path_context_assumes(obligation: &ProofObligation, preparing_written_domains: bool) -> bool {
+    obligation.is_assumable()
+        || (preparing_written_domains
+            && obligation.requires_statement_entry()
+            && obligation.call_requirement_site().is_none())
+}
+
 pub(in crate::kernel) fn assumptions_with_path_context(
     assumptions: &PureFactContext,
     facts: &(impl ExecutionFactSource + ?Sized),
@@ -2681,11 +2729,7 @@ pub(in crate::kernel) fn assumptions_with_path_context(
     // driver checks them against its original frontier before publishing it.
     let preparing_written_domains = assumptions.retains_written_statement_domains();
     for obligation in obligations {
-        if obligation.is_assumable()
-            || (preparing_written_domains
-                && obligation.requires_statement_entry()
-                && obligation.call_requirement_site().is_none())
-        {
+        if path_context_assumes(obligation, preparing_written_domains) {
             assumptions = assumptions.assume_proposition(obligation.proposition().clone());
         }
     }

@@ -4,6 +4,11 @@ mod cargo;
 mod charon;
 mod crate_inputs;
 mod import;
+mod loans;
+pub use loans::{
+    LoanBacking, LoanCalculation, LoanExpiry, LoanInput, LoanOperator, LoanPath, LoanResult,
+    ReturnedLoan,
+};
 pub(crate) mod lowering;
 pub mod names;
 mod profile;
@@ -36,6 +41,10 @@ pub type EnumInstances = std::collections::BTreeMap<String, EnumInstance>;
 pub struct ValueTypes {
     pub carriers: std::collections::BTreeMap<String, crate::kernel::TypeParameterName>,
     pub enums: EnumInstances,
+    /// Shared with the parser after lowering the definitions and their callers.
+    pub returned_loans: std::sync::Arc<std::collections::BTreeMap<String, LoanResult>>,
+    /// Companion instances reached only through a generic function.
+    loan_companions: std::collections::BTreeSet<String>,
 }
 
 /// Prepare the same contract-facing execution package as the other typed frontend.
@@ -47,11 +56,13 @@ pub(crate) fn prepare_execution(
     for function in &mut functions {
         function.interface_only = import.assumes(function.source_name());
     }
-    let (contracts, library_models) = standard_library::contracts(import.export());
+    let (contracts, mut library_models) = standard_library::contracts(import.export());
+    library_models.extend(rust_types.loan_companions.iter().cloned());
     Ok(std::sync::Arc::new(crate::languages::PreparedExecution {
+        value_layouts: lowering::value_layouts(import.export())?,
         functions,
         layouts,
-        library_contracts: enum_declarations(import.export()) + &contracts,
+        library_contracts: enum_declarations(import.export())? + &contracts,
         library_models,
         record_spellings: Default::default(),
         cpp_virtual_methods: Default::default(),
@@ -91,16 +102,26 @@ pub(crate) fn prepare_execution(
 /// variants in declaration order, and each field by its Rust type, so a
 /// contract constructs and matches the values the program does. A struct
 /// variant's fields are positional, `Shape::Rect(width, height)`.
-fn enum_declarations(export: &schema::RustExport) -> String {
+fn enum_declarations(export: &schema::RustExport) -> Result<String, String> {
     let mut declarations = String::new();
-    // An instance of a library enum is declared by the library.
-    for declared in export
+    // An instance uses the generic declaration, even if two of its
+    // arguments have the same program representation.
+    let plain = export
         .enums
         .iter()
         .filter(|declared| declared.generic.is_none())
-    {
-        declarations.push_str(&format!("\nspec enum {} {{\n", declared.name));
-        for variant in &declared.variants {
+        .map(|declared| (&declared.name, &[][..], &declared.variants));
+    let generic = export
+        .enum_templates
+        .iter()
+        .map(|(name, template)| (name, template.parameters.as_slice(), &template.variants));
+    for (name, parameters, variants) in plain.chain(generic) {
+        declarations.push_str(&format!("\nspec enum {name}"));
+        if !parameters.is_empty() {
+            declarations.push_str(&format!("<{}>", parameters.join(", ")));
+        }
+        declarations.push_str(" {\n");
+        for variant in variants {
             declarations.push_str("    ");
             declarations.push_str(&variant.name);
             if !variant.fields.is_empty() {
@@ -108,11 +129,12 @@ fn enum_declarations(export: &schema::RustExport) -> String {
                     .fields
                     .iter()
                     .map(|field| {
-                        field
-                            .scalar_name()
-                            .expect("the importer admits only scalar enum fields")
+                        let ty = field
+                            .resource_type_name()
+                            .ok_or("unnamed Rust enum field")?;
+                        Ok::<_, String>(names::contract_type_argument(&ty).into_owned())
                     })
-                    .collect::<Vec<_>>()
+                    .collect::<Result<Vec<_>, _>>()?
                     .join(", ");
                 declarations.push_str(&format!("({fields})"));
             }
@@ -120,5 +142,5 @@ fn enum_declarations(export: &schema::RustExport) -> String {
         }
         declarations.push_str("}\n");
     }
-    declarations
+    Ok(declarations)
 }

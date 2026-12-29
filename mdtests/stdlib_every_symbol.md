@@ -5,6 +5,61 @@ declaration in the `library/` modules a checked use. The documentation
 inventory separately checks that the source registry and library reference
 remain complete.
 
+The [native range fixture](int_range_native.md) and the
+[Direction instance](bound_direction.md) use the range operations and laws.
+The native instances in [the library](../library/int_range.click) bind the
+following definitions and proofs, verified by the standard library gate.
+`int_range::clip`, `int_range::clip_inside`, `int_range::clip_range`,
+`int_range::lo_int8`, `int_range::hi_int8`, `int_range::clamp_int8`,
+`int_range::limits_int8`, `int_range::read_int8`, `int_range::rebuild_int8`,
+`int_range::lo_int16`, `int_range::hi_int16`, `int_range::clamp_int16`,
+`int_range::limits_int16`, `int_range::read_int16`, `int_range::rebuild_int16`,
+`int_range::lo_int32`, `int_range::hi_int32`, `int_range::clamp_int32`,
+`int_range::limits_int32`, `int_range::read_int32`, `int_range::rebuild_int32`,
+`int_range::lo_int64`, `int_range::hi_int64`, `int_range::clamp_int64`,
+`int_range::limits_int64`, `int_range::read_int64`, `int_range::rebuild_int64`,
+`int_range::lo_int128`, `int_range::hi_int128`, `int_range::clamp_int128`,
+`int_range::limits_int128`, `int_range::read_int128`,
+`int_range::rebuild_int128`, `int_range::lo_uint8`, `int_range::hi_uint8`,
+`int_range::clamp_uint8`, `int_range::limits_uint8`, `int_range::read_uint8`,
+`int_range::rebuild_uint8`, `int_range::lo_uint16`, `int_range::hi_uint16`,
+`int_range::clamp_uint16`, `int_range::limits_uint16`, `int_range::read_uint16`,
+`int_range::rebuild_uint16`, `int_range::lo_uint32`, `int_range::hi_uint32`,
+`int_range::clamp_uint32`, `int_range::limits_uint32`, `int_range::read_uint32`,
+`int_range::rebuild_uint32`, `int_range::lo_uint64`, `int_range::hi_uint64`,
+`int_range::clamp_uint64`, `int_range::limits_uint64`, `int_range::read_uint64`,
+`int_range::rebuild_uint64`, `int_range::lo_uint128`, `int_range::hi_uint128`,
+`int_range::clamp_uint128`, `int_range::limits_uint128`,
+`int_range::read_uint128`, `int_range::rebuild_uint128`, `IntRange`,
+`IntRange::lo`, `IntRange::hi`, `IntRange::value`, `IntRange::clamp`,
+`IntRange::limits`, `IntRange::read`, `IntRange::rebuild`.
+
+The sealed [signed](intn_endpoints.md) and [unsigned](uintn_endpoints.md) families add widths and endpoint proofs.
+`int_range::half_range`, `int_range::width_int8`, `int_range::endpoints_int8`,
+`int_range::width_int16`, `int_range::endpoints_int16`,
+`int_range::width_int32`, `int_range::endpoints_int32`,
+`int_range::width_int64`, `int_range::endpoints_int64`,
+`int_range::width_int128`, `int_range::endpoints_int128`,
+`int_range::width_uint8`, `int_range::endpoints_uint8`,
+`int_range::width_uint16`, `int_range::endpoints_uint16`,
+`int_range::width_uint32`, `int_range::endpoints_uint32`,
+`int_range::width_uint64`, `int_range::endpoints_uint64`,
+`int_range::width_uint128`, `int_range::endpoints_uint128`, `intn`,
+`intn::bits`, `intn::width`, `intn::endpoints`, `uintn`, `uintn::bits`,
+`uintn::width`, `uintn::endpoints`.
+
+A signed [literal](intn_literal.md) reads back as its mathematical integer at every native signed width.
+`int_range::half_range_minimum`, `range::signed_byte`.
+
+The [shared range arithmetic fixtures](range_add.md) exercise the addition policies and the library proves the following results.
+`range::observed`, `range::mod_euclid`, `range::div_euclid`, `range::mod_range`,
+`range::div_reconstruct`, `range::residue_cancel`, `range::shift_range`,
+`range::shift_cancel`, `range::exact_clamp`, `range::injective`,
+`range::checked_add`, `range::saturating_add`, `range::exact_add`,
+`range::saturating_read`, `range::outside`, `range::rotate`,
+`range::wrapping_add`, `range::wrapping_sub`, `range::rotate_read`,
+`range::add_sub_cancel`.
+
 The unsigned arithmetic laws `integer::increment_gt`,
 `integer::add_to_integer`, `integer::add_with_carry`,
 `integer::carry_of_add_lt`, `integer::subtract_to_integer`,
@@ -182,6 +237,8 @@ The external catalog symbols `memcmp` and `strlen` are verified in
 [`strlen_of_an_empty_string_and_memcmp_use_the_catalog_contracts.md`](strlen_of_an_empty_string_and_memcmp_use_the_catalog_contracts.md),
 `memcpy` in
 [`byte_representation_scalar_copy.md`](byte_representation_scalar_copy.md),
+`memmove` in
+[`memmove_moves_a_symbolic_range_within_one_buffer.md`](memmove_moves_a_symbolic_range_within_one_buffer.md),
 and `memset`'s fill conversion is checked at a call in
 [`c_builtin_memset_header_checks_its_contract.md`](c_builtin_memset_header_checks_its_contract.md).
 
@@ -268,42 +325,52 @@ strict scalar-width replay matrix and
 `integer::uint8_pointer_add_associate_int32`,
 `integer::uint8_pointer_translate_uint64`,
 `integer::uint8_pointer_add_associate_uint64`,
+`integer::uint8_pointer_add_int32_as_uint64`,
 `integer::int8_pointer_translate_int32`,
 `integer::int8_pointer_add_associate_int32`,
 `integer::int8_pointer_translate_uint64`,
 `integer::int8_pointer_add_associate_uint64`,
+`integer::int8_pointer_add_int32_as_uint64`,
 `integer::uint16_pointer_translate_int32`,
 `integer::uint16_pointer_add_associate_int32`,
 `integer::uint16_pointer_translate_uint64`,
 `integer::uint16_pointer_add_associate_uint64`,
+`integer::uint16_pointer_add_int32_as_uint64`,
 `integer::int16_pointer_translate_int32`,
 `integer::int16_pointer_add_associate_int32`,
 `integer::int16_pointer_translate_uint64`,
 `integer::int16_pointer_add_associate_uint64`,
+`integer::int16_pointer_add_int32_as_uint64`,
 `integer::uint32_pointer_translate_int32`,
 `integer::uint32_pointer_add_associate_int32`,
 `integer::uint32_pointer_translate_uint64`,
 `integer::uint32_pointer_add_associate_uint64`,
+`integer::uint32_pointer_add_int32_as_uint64`,
 `integer::int32_pointer_translate_int32`,
 `integer::int32_pointer_add_associate_int32`,
 `integer::int32_pointer_translate_uint64`,
 `integer::int32_pointer_add_associate_uint64`,
+`integer::int32_pointer_add_int32_as_uint64`,
 `integer::uint64_pointer_translate_int32`,
 `integer::uint64_pointer_add_associate_int32`,
 `integer::uint64_pointer_translate_uint64`,
 `integer::uint64_pointer_add_associate_uint64`,
+`integer::uint64_pointer_add_int32_as_uint64`,
 `integer::int64_pointer_translate_int32`,
 `integer::int64_pointer_add_associate_int32`,
 `integer::int64_pointer_translate_uint64`,
 `integer::int64_pointer_add_associate_uint64`,
+`integer::int64_pointer_add_int32_as_uint64`,
 `integer::float32_pointer_translate_int32`,
 `integer::float32_pointer_add_associate_int32`,
 `integer::float32_pointer_translate_uint64`,
 `integer::float32_pointer_add_associate_uint64`,
+`integer::float32_pointer_add_int32_as_uint64`,
 `integer::float64_pointer_translate_int32`,
 `integer::float64_pointer_add_associate_int32`,
 `integer::float64_pointer_translate_uint64`,
-`integer::float64_pointer_add_associate_uint64`.
+`integer::float64_pointer_add_associate_uint64`,
+`integer::float64_pointer_add_int32_as_uint64`.
 
 The derived `integer::nonnegative_remainder_from_reconstruction` law is checked
 in [`signed_interval_remainder_reconstruction.md`](signed_interval_remainder_reconstruction.md).
@@ -358,6 +425,7 @@ import click::rust::u16;
 import click::rust::u32;
 import click::rust::u64;
 import click::rust::usize;
+import click::rust::deque;
 import click::rust::vec;
 import click::rust::slice;
 import click::rust::str;
@@ -1075,6 +1143,49 @@ predicate docs_use_str_equal(a: Str, b: Str) {
 
 function docs_use_snapshot(a: uint8[], n: uint64) -> Representation {
     representation(a[0..n])
+}
+
+// The copies in `decode_reads_a_copied_value.md` use these laws across a call.
+theorem equal_snapshots_decode_alike(p: int32*, q: int32*, u: uint32*, v: uint32*, a: int32**, b: int32**) {
+    requires representation((p as Pointer) as (uint8*), 0u64, 4u64) == representation((q as Pointer) as (uint8*), 0u64, 4u64);
+    requires representation((u as Pointer) as (uint8*), 0u64, 4u64) == representation((v as Pointer) as (uint8*), 0u64, 4u64);
+    requires representation((a as Pointer) as (uint8*), 0u64, 8u64) == representation((b as Pointer) as (uint8*), 0u64, 8u64);
+    ensures p[0] == q[0] by {
+        apply(bytes::decode_signed(p));
+        apply(bytes::decode_signed(q));
+        close();
+    }
+    ensures u[0] == v[0] by {
+        apply(bytes::decode_unsigned(u));
+        apply(bytes::decode_unsigned(v));
+        close();
+    }
+    ensures a[0] == b[0] by {
+        apply(bytes::decode_pointer(a));
+        apply(bytes::decode_pointer(b));
+        close();
+    }
+    ensures p[0] == bytes::decode<int32>(representation((p as Pointer) as (uint8*), 0u64, 4u64)) by {
+        apply(bytes::decode_signed(p));
+        close();
+    }
+}
+
+theorem snapshots_hold_equal_bytes(a: uint8[], b: uint8[], n: uint64, i: uint64) {
+    requires i < n;
+    requires representation(a[0..n]) == representation(b[0..n]);
+    ensures a[i] == b[i] by {
+        apply(bytes::representation_byte(a, b, 0u64, n, i));
+        close();
+    }
+}
+
+theorem representation_from(a: uint8[], k: uint64, n: uint64) {
+    requires to_integer(k) <= to_integer(k + n);
+    ensures representation(a + k, 0u64, n) == representation(a, k, k + n) by {
+        apply(bytes::representation_shift(a, k, n));
+        close();
+    }
 }
 
 theorem representation_tail(a: uint8[], b: uint8[], lo: uint64, mid: uint64, hi: uint64) {
@@ -2332,6 +2443,25 @@ theorem use_separation_empty(A: Resource) {
         apply(separation::separate_symm(separation::emp, A));
     }
 }
+theorem use_deque(q: VecDeque<uint32>, i: uint64) {
+    requires i < deque::count(q);
+    ensures deque::item(q, i) == deque::item(q, i);
+}
+theorem use_borrowed_ranges(s: SliceRef<uint32>, m: SliceMut<uint32>, r: Iter<uint32>, w: IterMut<uint32>) {
+    ensures vec::len(vec::read_elements(s)) == vec::len(vec::read_elements(s));
+    ensures vec::offset(s) >= 0u64;
+    ensures vec::width(s) >= 0u64;
+    ensures vec::offset_mut(m) >= 0u64;
+    ensures vec::width_mut(m) >= 0u64;
+    ensures vec::len(vec::write_elements(m)) == vec::len(vec::write_elements(m));
+    ensures vec::source(r) == vec::source(r);
+    ensures vec::source_mut(w) == vec::source_mut(w);
+    ensures vec::position(r) >= 0u64;
+    ensures vec::position_mut(w) >= 0u64;
+    ensures vec::remaining(r) >= 0u64;
+    ensures vec::remaining_mut(w) >= 0u64;
+}
+
 theorem use_vec(v: Vec<uint32>, w: Vec<uint32>, x: uint32, i: uint64, j: uint64) {
     requires vec::len(v) < 18446744073709551615u64;
     requires i < vec::len(v);

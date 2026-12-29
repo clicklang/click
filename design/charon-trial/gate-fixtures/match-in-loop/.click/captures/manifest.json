@@ -23,11 +23,11 @@
         "sources": {
           "borrow.rs": {
             "artifact": {
-              "bytes": 42333,
+              "bytes": 42453,
               "path": ".click/captures/borrow/borrow.rs.ullbc",
-              "sha256": "e66c612ab2edc05a6165f276155c40003c142f6b5529a3e7503b387df68c0da1"
+              "sha256": "e0a248826d717dc12998b91f8bb432c3338e6d282372bfb241eb07ce4eb129da"
             },
-            "identity": "31f906d84d552a7a8d24ff5cc7c82780b72d5fa7582ee87e7dfa5a898ec91ca7",
+            "identity": "dce5a5f68b621c67bf5fb0810da6fd999ce82068c7b427fc0dfb382a496072ff",
             "inputs": {
               "borrow.rs": "b760daf2a97de867b8e3337d91e8a18a09aecbdd6c4ee7d62a7d07baea48e367"
             }

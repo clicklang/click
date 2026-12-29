@@ -1,6 +1,7 @@
 //! Entry inputs produced once and retained by ordinary contract closing.
 
 use super::*;
+use crate::kernel::mutexes::MutexProtocolIdentities;
 use crate::kernel::primitives::program_point::{PathLink, ProgramPointId};
 use crate::kernel::primitives::{FunctionContractInterface, PopulationEffects};
 
@@ -162,6 +163,7 @@ impl RetainedClosingEntry {
                     raw_point: raw.path_link().id(),
                     point: at_exit.path_link().clone(),
                     population_effects: Arc::clone(&at_exit.population_effects),
+                    protocols: MutexProtocolIdentities::of(at_exit),
                     memory: at_exit.memory().clone(),
                     input_resources: at_exit.resources().clone(),
                     assumptions: assumptions.clone(),
@@ -234,6 +236,7 @@ pub(super) struct RetainedExitProjection {
     raw_point: Option<ProgramPointId>,
     point: PathLink,
     population_effects: Arc<PopulationEffects>,
+    protocols: MutexProtocolIdentities,
     assumptions: PureFactContext,
     logical_reads: u64,
     memory: SymbolicMemory,
@@ -251,7 +254,7 @@ impl RetainedExitProjection {
         logical_reads: u64,
     ) -> bool {
         // Expansion reads the raw exit's resource partition, its memory and
-        // path, and the creation ledger for authority controls. No local
+        // path, protocol identities and population effects. No local
         // variable environment is read by body expansion: every body binds
         // its own explicit resource arguments.
         Arc::ptr_eq(&self.interface, &function.contract_interface)
@@ -262,6 +265,7 @@ impl RetainedExitProjection {
             && self
                 .input_resources
                 .shares_projection_inputs_with(at_exit.resources())
+            && self.protocols == MutexProtocolIdentities::of(at_exit)
             && Arc::ptr_eq(&self.population_effects, &at_exit.population_effects)
             && self.logical_reads == logical_reads
             && self.assumptions.shares_persistent_storage_with(assumptions)
@@ -395,17 +399,21 @@ mod tests {
                 .collect(),
             true,
         );
-        let resources = ResourceContext::new().unchecked_with_facts(
-            (0..clauses).map(|index| ResourceFact::own_token(format!("input_{index}"), vec![])),
-        );
+        let registration = crate::kernel::SurfaceEntryRoot::empty();
+        let resources = ResourceContext::new_with_equalities(registration.context())
+            .unchecked_with_facts(
+                (0..clauses).map(|index| ResourceFact::own_token(format!("input_{index}"), vec![])),
+            );
+        let registration = registration.register_surface_entry(&resources);
         let caller = ExecutionState::new().with_resource_context(resources);
         let environment = ExecutionEnvironment::new();
-        let opened = crate::kernel::proof::OpenedContractEntry::open(
+        let opened = crate::kernel::proof::OpenedContractEntry::open_with_surface(
             &caller,
             &function,
             &[],
             &Vec::<Proposition>::new(),
             &environment,
+            Some(&registration),
         )
         .unwrap();
         let entry = opened.prepared_cases().clone();
@@ -413,14 +421,17 @@ mod tests {
             entry.closing_footprint.get().is_some(),
             "entry opening owns footprint preparation"
         );
-        let execution = prove_checked_program_function_execution_with_environment(
+        // The skip body starts from this prepared entry. Independently
+        // transferring the contract again would give the path a different
+        // resource history from the one retained for closing.
+        let execution = crate::kernel::api::prove_symbolic_program_function_verification_paths_with_environment_and_budget(
             caller,
             function.clone(),
             vec![],
             entry.closing_entry.assumptions.clone(),
             environment,
             ExecutionSemantics::APPLY_VERIFIED_RULES,
-            FunctionContractExecutionMode::VerifyLoops,
+            ExecutionBudget::for_new_execution().with_program_function_cost(&function, &[]),
         );
         let path = execution.paths()[0].clone();
         let outcome = path_function_outcome(&path).unwrap().clone();
@@ -549,14 +560,14 @@ mod tests {
         let FunctionOutcome::Return { state, .. } = &mut outcome else {
             unreachable!()
         };
+        let retained = &entry.closing_entry;
+        let assumptions = retained.assumptions.clone();
         **state = (**state).clone().with_resource_context(
             state
                 .resources()
-                .clone()
+                .fork_with_equalities(&assumptions)
                 .unchecked_with_fact(ResourceFact::own_composite("boxed".into(), vec![])),
         );
-        let retained = &entry.closing_entry;
-        let assumptions = retained.assumptions.clone();
         path.post_assumptions = Some(assumptions.clone());
         let prepared = FunctionEnsureGoalContext::from_retained_entry(
             &function,
@@ -587,15 +598,77 @@ mod tests {
     }
 
     #[test]
+    fn a_folded_exit_projects_the_current_guard_after_relocking() {
+        use crate::kernel::mutexes::{MutexContext, guard_resource};
+        use crate::kernel::{
+            Address, ProgramValue, ResourceQuantity, ResourceStateSource, ResourceTerm,
+            ResourceTransferRole, Variable,
+        };
+
+        let (function, entry, _, _) = fixture(0, 0);
+        let mutex = Address::symbolic(Variable(850));
+        let guard = ResourceSpec::new(
+            ResourceTerm::MutexGuard {
+                mutex: Box::new(ProgramExpression::value(ProgramValue::pointer(
+                    mutex.clone(),
+                ))),
+                state_source: ResourceStateSource::Current,
+            },
+            ResourceAccessMode::Own,
+            ResourceQuantity::One,
+            ResourceTransferRole::Consume,
+            ResourceStateSource::Current,
+        )
+        .unwrap();
+        let function =
+            function.with_composite_resource_definitions(vec![CompositeResourceDefinition::new(
+                "locked",
+                vec![],
+                None,
+                false,
+                vec![guard],
+                vec![],
+            )]);
+        let retained = &entry.closing_entry;
+        let assumptions = &retained.assumptions;
+        let first = MutexContext::new(ExecutionState::new())
+            .initialize_empty(mutex.clone(), 40)
+            .unwrap()
+            .acquire_current(&mutex, assumptions)
+            .unwrap();
+        let second = first
+            .release_current(&mutex, assumptions)
+            .unwrap()
+            .acquire_current(&mutex, assumptions)
+            .unwrap();
+
+        // Hold all other projection inputs fixed, including the folded head.
+        let raw = first.state().clone().with_resource_context(
+            ResourceContext::new_with_equalities(assumptions)
+                .unchecked_with_fact(ResourceFact::own_composite("locked".into(), vec![])),
+        );
+        for held in [&first, &second] {
+            let mut exit = raw.clone();
+            exit.mutex_ledger = held.state().mutex_ledger.clone();
+            let expanded = retained
+                .prepare_exit_projection(&function, &raw, &mut exit, assumptions)
+                .unwrap();
+            let expected = guard_resource(held.state(), &mutex, false).unwrap();
+            assert!(expanded.holds_unique_owned_fact(&expected));
+        }
+    }
+
+    #[test]
     fn a_return_case_shares_clause_metadata_and_keeps_its_guard() {
-        let (state, function, arguments) =
+        let (state, function, arguments, registration) =
             super::super::super::prepared_entry_cases_tests::fixture(1, 0);
-        let opened = crate::kernel::proof::OpenedContractEntry::open(
+        let opened = crate::kernel::proof::OpenedContractEntry::open_with_surface(
             &state,
             &function,
             &arguments,
             &Vec::<Proposition>::new(),
             &ExecutionEnvironment::new(),
+            Some(&registration),
         )
         .unwrap();
         let entry = &opened.prepared_cases().closing_entry;

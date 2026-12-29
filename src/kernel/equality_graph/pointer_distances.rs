@@ -16,10 +16,9 @@ fn pair_key(left: &Address, right: &Address) -> StoredConditionTerm {
 }
 
 impl EqualityGraph {
-    pub(super) fn adjust_pointer_distance_source(
+    pub(super) fn admit_pointer_distance_source(
         &self,
         source: &Arc<dyn terms::PointerFactSource>,
-        insert: bool,
     ) -> bool {
         let Some((left, right)) =
             crate::kernel::assumptions::pointer_distance_pointers(source.proposition())
@@ -32,15 +31,7 @@ impl EqualityGraph {
         for pointer in pair {
             state.register_pointer_address(pointer);
         }
-        let identity = Arc::as_ptr(source) as *const () as usize;
-        let order = if insert {
-            state.pointer_fact_inputs.insert(identity, source.clone())
-        } else {
-            let Some(order) = state.pointer_fact_inputs.remove(&identity) else {
-                return true;
-            };
-            order
-        };
+        let order = state.pointer_fact_inputs.insert(source);
         let key = pair_key(pair[0], pair[1]);
         if let Some((format, relation, operands)) = key.producer_view().comparison() {
             let node = state
@@ -48,12 +39,11 @@ impl EqualityGraph {
                 .machine_comparison_node(format, relation, operands);
             let width = left.program_type().pointee_width();
             for width in std::iter::once(None).chain(width.map(Some)) {
-                state.terms.adjust_pointer_fact(
+                state.terms.admit_pointer_fact(
                     node,
                     terms::PointerFactKey::PointerDistance(width),
                     (false, order),
                     source,
-                    insert,
                 );
             }
         }

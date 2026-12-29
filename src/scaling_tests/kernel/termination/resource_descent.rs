@@ -87,14 +87,17 @@ fn child_witness_aliases_use_the_published_point_index() {
         let opening = state
             .resources()
             .open_structural_witness(&parent, &assumptions);
-        let mut resources = state.resources().clone().unchecked_with_fact(child.clone());
+        let mut resources = state
+            .resources()
+            .fork_with_equalities(&assumptions)
+            .unchecked_with_fact(child.clone());
         let owned_child = ResourceFact::own(child.resource().clone());
         resources =
             resources.with_opened_structural_witnesses(opening, &[owned_child], true, &assumptions);
         for index in 0..size {
             resources = resources.unchecked_with_fact(pointer_fact(u64::from(index) + 100));
         }
-        resources.synchronize_memory_equalities(&assumptions);
+        resources.admit_memory_input(&assumptions);
         let state = state.with_resource_context(resources);
         let aliased = assumptions.assume_proposition(Proposition::condition_is(
             StoredConditionTerm::written_pointer_equal(

@@ -64,7 +64,11 @@ For a live range, think of a snapshot as an ordered sequence of fragments.
 A fragment records whether its byte was initialized and which part of a
 stored value it carries. A pointer fragment retains the pointer's allocation
 identity, bounds and position in the representation. Forming a snapshot
-performs no C loads and grants no access. An equality by itself supplies
+performs no C loads and grants no access. The array reference contributes its
+version, allocation and address. The bounds of the pointer it was formed from
+limit accesses through that pointer, not the bytes stored there, so
+`d as (uint8*)` and `(d as Pointer) as (uint8*)`
+[name one snapshot](../mdtests/representation_ignores_the_cast_that_names_the_bytes.md). An equality by itself supplies
 no storage lifetime, range validation or permission to dereference a pointer.
 
 The [byte library](../library/bytes.click) declares three trusted sequence

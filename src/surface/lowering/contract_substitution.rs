@@ -952,6 +952,7 @@ fn rewrite_resource_subject_exact(
         | ResourceSubject::Instance { .. }
         | ResourceSubject::Footprint(_)
         | ResourceSubject::ParameterObject { .. }
+        | ResourceSubject::RegionResource { .. }
         | ResourceSubject::Parameter { .. }
         | ResourceSubject::Captured { .. } => (subject.clone(), false),
         ResourceSubject::Memory(segment) => (ResourceSubject::Memory(segment.clone()), false),
@@ -1137,7 +1138,8 @@ fn rewrite_contract_expression_exact(
         SyntaxTerm::Resource(_) => (expression.clone(), false),
         SyntaxTerm::RegionResult(_)
         | SyntaxTerm::RegionAllocation(_)
-        | SyntaxTerm::RegionParameter { .. } => (expression.clone(), false),
+        | SyntaxTerm::RegionParameter { .. }
+        | SyntaxTerm::RegionResource { .. } => (expression.clone(), false),
         // A rewrite does not cross a lambda binder: applying it first
         // exposes its body with the established capture-avoiding rules.
         SyntaxTerm::Lambda { .. } => (expression.clone(), false),
@@ -1686,7 +1688,8 @@ fn substitute_resource_subject(
         ResourceSubject::Shadowed { .. }
         | ResourceSubject::Instance { .. }
         | ResourceSubject::Footprint(_)
-        | ResourceSubject::ParameterObject { .. } => Ok(resource.clone()),
+        | ResourceSubject::ParameterObject { .. }
+        | ResourceSubject::RegionResource { .. } => Ok(resource.clone()),
         ResourceSubject::Parameter { name, .. } => match substitutions.values.get(name) {
             Some(SyntaxTerm::Resource(subject)) => Ok(subject.as_ref().clone()),
             Some(_) => Err(format!(
@@ -1808,7 +1811,7 @@ pub(in crate::surface) fn resource_ensure(
     proof: SourceProof,
     bindings: &[ContractLetBinding],
     borrowed: bool,
-    view_source: Option<usize>,
+    view_source: Option<crate::kernel::ResourceViewSource>,
 ) -> EnsureClause {
     EnsureClause {
         refinement: None,
@@ -1962,6 +1965,7 @@ fn apply_contract_lets_to_resource_subject(
         | ResourceSubject::Instance { .. }
         | ResourceSubject::Footprint(_)
         | ResourceSubject::ParameterObject { .. }
+        | ResourceSubject::RegionResource { .. }
         | ResourceSubject::Parameter { .. }
         | ResourceSubject::Captured { .. } => Ok(resource),
         ResourceSubject::Memory(segment) => Ok(ResourceSubject::Memory(
@@ -2736,6 +2740,7 @@ fn collect_resource_subject_referenced_bindings<N: ReferencedBinding>(
         | ResourceSubject::Instance { .. }
         | ResourceSubject::Footprint(_)
         | ResourceSubject::ParameterObject { .. }
+        | ResourceSubject::RegionResource { .. }
         | ResourceSubject::Captured { .. } => {}
         ResourceSubject::SavedMemory { base, start, end } => {
             for argument in [base, start].into_iter().chain(end.iter()) {
@@ -3717,7 +3722,9 @@ pub(in crate::surface) fn contract_expression_has_explicit_program_result_base(
 fn has_call_value_base(mut expression: &SyntaxTerm) -> bool {
     loop {
         match expression {
-            SyntaxTerm::RegionParameter { .. } | SyntaxTerm::RegionResult(_) => return true,
+            SyntaxTerm::RegionParameter { .. }
+            | SyntaxTerm::RegionResource { .. }
+            | SyntaxTerm::RegionResult(_) => return true,
             SyntaxTerm::Field { base, .. }
             | SyntaxTerm::ArrayIndex { base, .. }
             | SyntaxTerm::Index(base, _) => expression = base,
@@ -3823,7 +3830,8 @@ fn substitute_contract_expression_node(
         ))),
         SyntaxTerm::RegionResult(_)
         | SyntaxTerm::RegionAllocation(_)
-        | SyntaxTerm::RegionParameter { .. } => Ok(expression.clone()),
+        | SyntaxTerm::RegionParameter { .. }
+        | SyntaxTerm::RegionResource { .. } => Ok(expression.clone()),
         SyntaxTerm::Lambda {
             parameters,
             result,
@@ -4710,7 +4718,8 @@ fn convert_program_expression(
         SyntaxTerm::Resource(_) => None,
         SyntaxTerm::RegionResult(_)
         | SyntaxTerm::RegionAllocation(_)
-        | SyntaxTerm::RegionParameter { .. } => None,
+        | SyntaxTerm::RegionParameter { .. }
+        | SyntaxTerm::RegionResource { .. } => None,
         SyntaxTerm::Lambda { .. } | SyntaxTerm::Apply { .. } => None,
 
         SyntaxTerm::ResourceField(access) => match mode {

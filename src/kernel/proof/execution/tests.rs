@@ -2233,6 +2233,7 @@ fn case_joins_use_the_live_continuation_including_loop_and_try_context() {
         entry: ExceptionalEntry::Unwind(tail.clone()),
         handler: tail.clone(),
         tail_after_try: Some(tail.clone()),
+        caught: false,
     });
     let joined = join(&right).expect("normal try exit resumes its saved tail");
     assert_eq!(joined.evidence_source.as_ref(), Some(&tail));
@@ -2428,6 +2429,7 @@ fn checked_branch_join_accepts_empty_arms_only_at_the_artifact_tail() {
         entry: ExceptionalEntry::Catch("caught".into()),
         handler: Arc::new(ProgramStatement::Skip),
         tail_after_try: Some(Arc::new(ProgramStatement::Skip)),
+        caught: false,
     });
     let mut extra_handler = stale_handler.clone();
     extra_handler.evidence_try_stack.push(EvidenceTryFrame {
@@ -3186,6 +3188,7 @@ fn opening_a_pointer_cell_names_its_full_width_after_an_upper_word_store() {
         field_count: None,
         fields: None,
         plain_integer: false,
+        padding: None,
     };
     let after = before.naming_resource_cells([(&layout, &range)], &PureFactContext::new());
     let expected = Pointer::from_point_read(point.pointer_read_point(&slot), ty, &slot);
@@ -3217,6 +3220,7 @@ fn observation_names_the_declared_fields_at_the_input_point() {
             (24, ProgramType::Float32, 1),
         ])),
         plain_integer: false,
+        padding: None,
     }));
     let definition =
         CompositeResourceDefinition::new("record", vec![], None, false, vec![spec], vec![]);

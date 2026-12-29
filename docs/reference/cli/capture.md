@@ -70,7 +70,8 @@ The units' sources need not: a unit names
 a source root, which may be the project directory or any external tree the user
 manages (a git submodule, a sibling checkout, copied files), and Click's own
 description of how its sources are built. Click reads the tree in place,
-requires no layout or file names in it, and never writes into it.
+requires no layout or file names in it, and never writes into it. A C unit may
+not list a source [named as C++](../language/c.md#source-names).
 
 ```json
 {
@@ -657,7 +658,7 @@ file defines, calls or names as a value, and `restrict` anywhere but in a
 prototype. GCC 13 acts on `const` and `noreturn` even at `-O0`, and a file read
 without an import records no level at all. One of these attributes is accepted
 on a library function whose Click contract implies it: `nonnull` on `memcpy`,
-`memset`, `memcmp`, `strcmp` and `strlen`, `const` on `fabs`, `fabsf` and
+`memmove`, `memset`, `memcmp`, `strcmp` and `strlen`, `const` on `fabs`, `fabsf` and
 `__errno_location`, and `noreturn` on `__builtin_abort`. So system headers can
 be included there
 ([`mdtests/a_nonnull_attribute_on_a_defined_function_is_refused.md`](https://github.com/clicklang/click/blob/master/mdtests/a_nonnull_attribute_on_a_defined_function_is_refused.md),

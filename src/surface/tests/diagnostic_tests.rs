@@ -809,6 +809,104 @@ fn wide_arithmetic_budget_refusal_does_not_panic() {
 }
 
 #[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by diagnostic_batch_00")]
+fn thread_refusals_distinguish_runtime_limits_contracts_and_missing_authority() {
+    for (path, expected) in [
+        (
+            "mdtests/completion_for_condition.md",
+            VerificationOutcome::Unsupported,
+        ),
+        (
+            "mdtests/modeled_pthread_worker_consumes_authority_rejected.md",
+            VerificationOutcome::ContractError,
+        ),
+        (
+            "mdtests/modeled_pthread_counted_pending_helper.md",
+            VerificationOutcome::TacticError,
+        ),
+    ] {
+        let (source, sources) = super::expansion_tests::mdtest_sources(path);
+        let sources = crate::source::source_refs(&sources);
+        let error = verify_c_sources(&source, &sources).expect_err(path);
+        assert_eq!(
+            error.verification_diagnostic().outcome(),
+            expected,
+            "{path}: {error:?}"
+        );
+    }
+}
+
+#[test]
+fn an_incomplete_mutex_relock_projection_is_a_contract_error() {
+    let c = r#"
+        #include <pthread.h>
+        void renew(pthread_mutex_t *mu) {
+            pthread_mutex_unlock(mu);
+            pthread_mutex_lock(mu);
+        }
+    "#;
+    let source = r#"
+        target "x86_64-unknown-linux-gnu";
+        runtime "modeled-pthread";
+        verifying "renew.c";
+        void renew(pthread_mutex_t *mu) {
+            owns access: mutex_use(mu);
+            consumes old: mutex_guard(mu);
+            produces fresh: mutex_guard(mu);
+            produces state: type_of(access.payload);
+        }
+    "#;
+    let error = verify_c_sources(source, &[("renew.c", c)]).unwrap_err();
+    assert_eq!(
+        error.verification_diagnostic().outcome(),
+        VerificationOutcome::ContractError,
+        "{error:?}"
+    );
+    assert!(
+        error.message().contains("both guards of a relock"),
+        "{error}"
+    );
+}
+
+#[test]
+fn an_unproved_resource_argument_condition_is_a_contract_error() {
+    let (source, sources) =
+        super::expansion_tests::mdtest_sources("mdtests/quotients_in_resource_arguments.md");
+    let sources = crate::source::source_refs(&sources);
+    for premise in [
+        "requires defined(span);",
+        "requires a != -2147483648 or b != -1;",
+    ] {
+        let missing = source.replace(premise, "");
+        let error = verify_c_sources(&missing, &sources).expect_err(premise);
+        assert_eq!(
+            error.verification_diagnostic().outcome(),
+            VerificationOutcome::ContractError,
+            "{premise}: {error:?}"
+        );
+        assert!(error.message().contains("band"), "{error}");
+    }
+}
+
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by diagnostic_batch_04")]
+fn an_unbound_completion_argument_is_a_contract_type_error() {
+    let c = "#include <pthread.h>\nvoid keep(pthread_t h) {}";
+    let source = r#"
+        target "x86_64-unknown-linux-gnu";
+        runtime "modeled-pthread";
+        verifying "keep.c";
+        void keep(pthread_t h) { owns completion(missing); }
+    "#;
+    let error = verify_c_sources(source, &[("keep.c", c)]).unwrap_err();
+    assert_eq!(error.kind(), ClickErrorKind::Type, "{error:?}");
+    assert!(
+        error.message().contains("unbound variable `missing`"),
+        "{error:?}"
+    );
+}
+
+#[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by diagnostic_batch_04")]
 fn uninitialized_mutex_is_a_named_proof_prerequisite() {
     let c_source = r#"
@@ -4494,6 +4592,7 @@ test_batches! {
         unclosed_have_script_retains_its_remaining_goal_and_introduced_premise,
         unclosed_theorem_script_retains_its_remaining_goal_and_introduced_premise,
         missing_write_permission_explains_the_available_view_and_failed_check,
+        thread_refusals_distinguish_runtime_limits_contracts_and_missing_authority,
     ],
     diagnostic_batch_01: [
         first_operation_failure_retains_the_required_access_and_empty_resources,
@@ -4516,6 +4615,7 @@ test_batches! {
     diagnostic_batch_04: [
         uninitialized_mutex_is_a_named_proof_prerequisite,
         worker_without_protocol_contract_is_a_proof_error,
+        an_unbound_completion_argument_is_a_contract_type_error,
         concise_error_context_preserves_click_binder_colons,
         concise_reason_keeps_list_entries_and_definitions_whole,
     ],
@@ -5414,4 +5514,33 @@ fn a_pointer_distance_with_an_unsigned_offset_names_the_missing_requirement() {
         "requires p != 0 and q != 0 and p + i != 0; requires q == p + i; ensures",
     );
     verify_click_theorems(&proved).unwrap();
+}
+
+/// Nothing here says that `a + 1` lies in the object `a` points into: the
+/// contract is missing a statement, and the verifier has not failed.
+#[test]
+fn an_entry_clause_with_an_unstated_address_is_a_contract_error() {
+    let verify = |clauses: &str| {
+        let source = format!(
+            "resource off(q: int32*, k: int32) {{ owns q[k..k + 1]; }}\nverifying \"off.c\";\n\
+             int32 f(int32* a) {{ {clauses} ensures result == 0; }}"
+        );
+        verify_c_sources(&source, &[("off.c", "int f(int *a) { return 0; }")])
+    };
+    for clause in ["owns off(a + 1, 1);", "owns (a + 1)[1..2];"] {
+        let error = verify(clause).expect_err("`a + 1` may lie outside the object");
+        let report = error.report();
+        assert_eq!(
+            error.proof_refusal(),
+            Some(crate::surface::ProofRefusal::Contract),
+            "{report}"
+        );
+        assert_ne!(error.kind(), ClickErrorKind::Internal, "{report}");
+        assert!(
+            report.contains("pointer arithmetic left the pointed-to object"),
+            "{report}"
+        );
+        verify(&format!("requires viewable(a[0..3]); {clause}"))
+            .unwrap_or_else(|error| panic!("{}", error.report()));
+    }
 }

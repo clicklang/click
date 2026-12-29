@@ -118,6 +118,40 @@ fn construction_return_parameter_cleanup_scales_with_selected_parameters() {
 }
 
 #[test]
+fn source_calls_keep_their_ordinal_among_other_calls() {
+    use crate::surface::{CodeRegionRef, ProgramPointKind, SourcePathStep};
+    let work = [1, 16, 128].map(|count| {
+        let source = format!(
+            "void f() {{ {} collect(); }}",
+            "collect(); other(); ".repeat(count)
+        );
+        let function = syntax::parse_function(&source).unwrap();
+        let layout = SourceExecutionLayout::for_function(&function).unwrap();
+        let calls = [SourcePathStep::Call("collect".into(), count)];
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            let index = layout
+                .source_path_region(&calls, ProgramPointKind::Exit)
+                .unwrap();
+            let CodeRegionRef::Path(steps) = layout.call_region_source(index).unwrap() else {
+                panic!("a written call has a source path")
+            };
+            assert!(
+                matches!(steps.last(), Some(SourcePathStep::Call(name, _)) if name == "collect")
+            );
+            assert_eq!(
+                layout.source_path_region(&steps, ProgramPointKind::Exit),
+                Ok(index)
+            );
+        });
+        work
+    });
+    assert!(
+        work[0] > 0 && work.iter().all(|v| *v == work[0]),
+        "{work:?}"
+    );
+}
+
+#[test]
 fn call_capture_selectors_use_the_index_at_multiple_sizes() {
     use crate::kernel::{
         BindingName, LocalBindingId, LocalFunctionId, ProgramType, program_assign,

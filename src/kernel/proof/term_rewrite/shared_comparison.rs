@@ -376,7 +376,11 @@ impl TermRewrite<'_> {
                         if !preserve && crate::kernel::shared_machine_syntax_equal(&left, &right) {
                             left
                         } else {
-                            KernelTerm::machine_if_shared(format, [guard, left, right])
+                            KernelTerm::rewritten_machine_if(
+                                format,
+                                [&arguments[1], &arguments[2]],
+                                [guard, left, right],
+                            )
                         }
                     }
                 }
@@ -2319,7 +2323,7 @@ mod tests {
     }
 
     #[test]
-    fn signed_observation_retains_a_substituted_unsigned_carrier() {
+    fn signed_observation_of_a_substituted_unsigned_literal_is_its_signed_value() {
         use crate::kernel::test_terms::{int32_variable, uint64_literal};
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int64;
@@ -2334,15 +2338,8 @@ mod tests {
         );
         let exports = KernelTermExport::machine_export_count();
         let mut rewrite = TermRewrite::for_bits_checked(&source, &replacement);
-        let IntegerTerm::Machine(actual) = rewrite.integer(&input) else {
-            panic!("signed observation must keep the unsigned carrier")
-        };
+        assert_eq!(rewrite.integer(&input), IntegerTerm::constant_i64(-1));
         assert_eq!(rewrite.refusal(), None);
-        assert_eq!(actual.ty(), format);
-        assert_eq!(
-            actual.operand_view().written_literal_bits(),
-            Some((MachineIntegerType::UInt64, u128::from(u64::MAX)))
-        );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 

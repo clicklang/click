@@ -24,6 +24,7 @@ fn linking_work_scales_with_the_functions_each_source_holds() {
                 .collect::<Vec<_>>()
         };
         let execution = |functions: Vec<ImportedFunction>| PreparedExecution {
+            value_layouts: Default::default(),
             functions,
             layouts: Default::default(),
             library_contracts: String::new(),

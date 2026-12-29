@@ -1,10 +1,10 @@
 use super::*;
-use crate::kernel::mutexes::helper_contracts::{HelperEffect, apply_call_effect};
+use crate::kernel::mutexes::guard_transfers::tests::transfer;
 
 #[test]
 fn helper_summary_keeps_the_selected_sibling_share_and_checked_evidence() {
     let assumptions = PureFactContext::new();
-    let mutex = crate::kernel::Address::symbolic(crate::kernel::Variable(865));
+    let mutex = crate::kernel::Address::symbolic(crate::kernel::Variable(851));
     let nominal = ResourceFact::own(Resource::MutexUse(crate::kernel::MutexUseIdentity {
         mutex: mutex.clone(),
         initialization: None,
@@ -54,55 +54,15 @@ fn helper_summary_keeps_the_selected_sibling_share_and_checked_evidence() {
     } else {
         (left, right)
     };
-    let (held, acquire_evidence, _) = apply_call_effect(
-        &state,
-        &selected,
-        &selected,
-        HelperEffect::Acquire,
-        None,
-        None,
-        None,
-        &Default::default(),
-        &assumptions,
-        &mut crate::kernel::ExecutionBudget::new(),
-        crate::kernel::mutexes::ProtocolSite::Own,
-    )
-    .unwrap();
+    let (held, acquire_evidence) = transfer(&state, &selected, None, &assumptions).unwrap();
     assert_eq!(
         acquire_evidence.recovered_ledger_for(&ledger, holder, false),
         held.borrow_ledger
     );
     let guard = crate::kernel::mutexes::guard_resource(&held, &mutex, false).unwrap();
-    assert!(
-        apply_call_effect(
-            &held,
-            &other,
-            &other,
-            HelperEffect::Release,
-            Some(&guard),
-            None,
-            None,
-            &Default::default(),
-            &assumptions,
-            &mut crate::kernel::ExecutionBudget::new(),
-            crate::kernel::mutexes::ProtocolSite::Own
-        )
-        .is_err()
-    );
-    let (released, release_evidence, _) = apply_call_effect(
-        &held,
-        &selected,
-        &selected,
-        HelperEffect::Release,
-        Some(&guard),
-        None,
-        None,
-        &Default::default(),
-        &assumptions,
-        &mut crate::kernel::ExecutionBudget::new(),
-        crate::kernel::mutexes::ProtocolSite::Own,
-    )
-    .unwrap();
+    assert!(transfer(&held, &other, Some(&guard), &assumptions).is_err());
+    let (released, release_evidence) =
+        transfer(&held, &selected, Some(&guard), &assumptions).unwrap();
     let evidence = concat_checked_borrow_evidence(&acquire_evidence, &release_evidence);
     assert!(evidence.is_valid());
     assert_eq!(
@@ -110,34 +70,6 @@ fn helper_summary_keeps_the_selected_sibling_share_and_checked_evidence() {
         released.borrow_ledger
     );
     assert_eq!(released.resources.facts(), state.resources.facts());
-    let (again, _, _) = apply_call_effect(
-        &released,
-        &selected,
-        &selected,
-        HelperEffect::Acquire,
-        None,
-        None,
-        None,
-        &Default::default(),
-        &assumptions,
-        &mut crate::kernel::ExecutionBudget::new(),
-        crate::kernel::mutexes::ProtocolSite::Own,
-    )
-    .unwrap();
-    assert!(
-        apply_call_effect(
-            &again,
-            &selected,
-            &selected,
-            HelperEffect::Release,
-            Some(&guard),
-            None,
-            None,
-            &Default::default(),
-            &assumptions,
-            &mut crate::kernel::ExecutionBudget::new(),
-            crate::kernel::mutexes::ProtocolSite::Own
-        )
-        .is_err()
-    );
+    let (again, _) = transfer(&released, &selected, None, &assumptions).unwrap();
+    assert!(transfer(&again, &selected, Some(&guard), &assumptions).is_err());
 }
