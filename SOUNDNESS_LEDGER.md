@@ -637,6 +637,7 @@ local libc++ copy, which is not included.
 | 531 | a freed pointer read back from a CELL (memcpy copy, or simply stored in an array cell before the null test) can be compared with null, cast or compared with itself; UB; on master | lane 3: only comparisons of two pointers ask recent_values_possibly_read (from reading) | lane 3 fixes after the a6b9ae4998 round |
 | 532 | REGRESSION OF OURS (#8207): a local struct memset before a loop whose body assigns it from a struct with unwritten padding; the padding byte read after the loop is accepted (5976a08b98 refuses); UB, no wrong value | lane 21 | b4cfee7e1e still accepts it (13 confirmed) → MUST NOT LAND; 13 adds ~120 lines (back edge + loop head), new hash follows |
 | 533 | the documented gaps of the stale-pointer comparison (cell filled in a called function or inside a loop) give WRONG RESULTS with clang -O2/-O3 (45 of 90 programs; none with GCC) | lane 17 (programs stay local) | open; 17 sizes a fix after the 446 comparison |
+| 534 | SEVERE wrong value, on master: `sizeof(a)` is 0 for a declared array whose elements are structs (C); a memset/memcpy with it counts as nothing | lane 13: struct abi size 0 in the C front end's sizeof of an array object | ~20-line fix written; standing approval; 13 sends one commit on 58c23e2643, I open the PR |
 
 ## Large findings
 
@@ -4919,3 +4920,5 @@ generated in resource bodies. Speed not measured.
 - 22:02 (real, 12-29): 20's round on f32e451cf3 done: only its two holes; rest held; internal error texts on right-only resources (new). **475+476 = d203e02b09** (local, on 58c23e2643): gate ok 11,562, 360 + 1,000 + 38 right; Clippy running → USER list.
 - 22:04 (real, 12-29): **1: 330 FINAL d71cf2533e** (local, on 58c23e2643, gate ok); waits for the typed push.
 - 22:08 (real, 12-29): **20: 475+476 READY d203e02b09c63c81ff32baa03350ee6c987953cc** (+619/-14, 24 files; 2 audits + design not repeated on the merge). ASKED THE USER: merge + Clippy PR + block headers second.
+
+- 22:09 (real, 12-29): 13: row 534 found; row 532 fixed in its sets, new padding hash later. 7: 440 fbb42db43c: 0 wrong of ~3,900, 0 lost; fact stability left → USER.
