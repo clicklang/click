@@ -2756,6 +2756,8 @@ impl CompositeResourceDefinition {
             authorized: false,
             reaches_population: false,
             may_own_allocation: false,
+            may_hold_unwritten: false,
+            beside_unwritten: false,
             owned_footprint_unnamed: false,
             owns_an_abstract_resource: false,
             footprint_reads_memory: true,
@@ -3142,6 +3144,12 @@ impl CompositeResourceDefinition {
     /// population: see the `reaches_population` field.
     pub fn reaches_population(&self) -> bool {
         self.reaches_population
+    }
+
+    /// Whether the body has an `uninitialized(...)` clause at any depth: see
+    /// the `may_hold_unwritten` field.
+    pub(crate) fn may_hold_unwritten(&self) -> bool {
+        self.may_hold_unwritten
     }
 
     /// Whether an instance can own a heap allocation: see the
@@ -3620,6 +3628,8 @@ impl MemoryRange {
             element_width,
             kind,
             formation_coverage: Default::default(),
+            promises_no_value: false,
+            written: WrittenPart::Unknown,
             holes: Default::default(),
         }
     }
@@ -3818,13 +3828,213 @@ impl MemoryRange {
         self.formation_coverage = source.formation_coverage.clone();
         self.typed_carrier = source.typed_carrier;
         self.carrier = source.carrier.clone();
+        // An `uninitialized(...)` clause is one in any coordinates.
+        self.promises_no_value |= source.promises_no_value;
+        self.written = match &source.written {
+            // A window keeps its meaning only over the same coordinates.
+            WrittenPart::Windows(..)
+                if self.base != source.base
+                    || self.element_width != source.element_width
+                    || self.kind != source.kind =>
+            {
+                WrittenPart::Unknown
+            }
+            written => written.clone(),
+        };
         self
     }
 
-    /// Whether `other` is this range under another carrier: the same base,
-    /// bounds and holes, written from a pointer of another origin.
+    /// The windows a checked claim says are written, which may reach past this
+    /// range. They speak only for bytes the range holds: a part taken out of
+    /// the range may since have lost its values. Use them where the bytes asked
+    /// about are known to be in the range, and [`Self::written_parts`] elsewhere.
+    pub(in crate::kernel) fn claimed_windows(&self) -> impl Iterator<Item = Self> + '_ {
+        let (whole, windows) = match &self.written {
+            WrittenPart::Unknown => (None, &[][..]),
+            WrittenPart::All => (Some(self.clone()), &[][..]),
+            WrittenPart::Windows(windows) => (None, &windows[..]),
+        };
+        whole.into_iter().chain(windows.iter().map(|(start, end)| {
+            let mut part = self.clone();
+            part.start_bound = start.clone();
+            part.end_bound = end.clone();
+            part.written = WrittenPart::All;
+            part
+        }))
+    }
+
+    /// Whether a checked claim says every byte is written.
+    pub(in crate::kernel) fn claims_all_written(&self) -> bool {
+        matches!(self.written, WrittenPart::All)
+    }
+
+    /// The parts of this range a checked claim says are written, each a span
+    /// between two bounds. An object with a field taken out is no such span, so
+    /// it has none: ask the clause that supplies the bytes instead.
+    pub(in crate::kernel) fn written_parts<'a>(
+        &'a self,
+        assumptions: &'a PureFactContext,
+    ) -> impl Iterator<Item = Self> + 'a {
+        (!self.has_holes())
+            .then(|| self.claimed_windows())
+            .into_iter()
+            .flatten()
+            .filter_map(|window| self.written_part(window, assumptions))
+    }
+
+    /// One claimed window, cut to the range. `None` where the facts do not
+    /// order the two.
+    pub(in crate::kernel) fn written_part(
+        &self,
+        window: Self,
+        assumptions: &PureFactContext,
+    ) -> Option<Self> {
+        let mut part = window;
+        if matches!(self.written, WrittenPart::All) {
+            return Some(part);
+        }
+        let ordered = |low: &StoredMachineTerm, high: &StoredMachineTerm| {
+            low == high || self.bounds_are_ordered(low, high, assumptions)
+        };
+        if !ordered(&self.start_bound, &part.start_bound) {
+            if !ordered(&part.start_bound, &self.start_bound) {
+                return None;
+            }
+            part.start_bound = self.start_bound.clone();
+        }
+        if !ordered(&part.end_bound, &self.end_bound) {
+            if !ordered(&self.end_bound, &part.end_bound) {
+                return None;
+            }
+            part.end_bound = self.end_bound.clone();
+        }
+        (!part.is_empty_under(assumptions)).then_some(part)
+    }
+
+    /// Whether the facts decide `low <= high` for two endpoints read as this
+    /// range's own are.
+    fn bounds_are_ordered(
+        &self,
+        low: &StoredMachineTerm,
+        high: &StoredMachineTerm,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        use crate::kernel::assumptions::{index_comparison, wide_index_comparison};
+        let (low, high) = (low.operand_view(), high.operand_view());
+        let order = if self.has_wide_bounds() {
+            wide_index_comparison(CompareRelation::LessEqual, low, high)
+        } else {
+            index_comparison(CompareRelation::LessEqual, low, high)
+        };
+        assumptions.decide_boolean_operand(order.producer_view()) == Some(true)
+    }
+
+    /// Whether the facts put `window`, one of [`Self::claimed_windows`], wholly
+    /// outside this range, as a window is on a piece split off beside it. It
+    /// then claims nothing.
+    pub(in crate::kernel) fn window_misses(
+        &self,
+        window: &Self,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        self.bounds_are_ordered(&window.end_bound, &self.start_bound, assumptions)
+            || self.bounds_are_ordered(&self.end_bound, &window.start_bound, assumptions)
+    }
+
+    /// Whether the claim names a window that covers this whole range, as what
+    /// a call leaves of a longer range does. It is then a claim to all of it,
+    /// which can be restated at another base where a window cannot.
+    pub(in crate::kernel) fn window_covers_all(&self, assumptions: &PureFactContext) -> bool {
+        let covers = |low: &StoredMachineTerm, high: &StoredMachineTerm| {
+            low == high || self.bounds_are_ordered(low, high, assumptions)
+        };
+        matches!(&self.written, WrittenPart::Windows(windows)
+        if windows.iter().any(|(start, end)| {
+            covers(start, &self.start_bound) && covers(&self.end_bound, end)
+        }))
+    }
+
+    /// `joined`, made of `self` and the abutting `other` over one base, holds
+    /// the written bytes of both. The windows that meet between them join.
+    pub(in crate::kernel) fn with_written_parts_of(
+        mut self,
+        first: &Self,
+        second: &Self,
+        meets: impl Fn(&Self, &Self) -> bool,
+        assumptions: &PureFactContext,
+    ) -> Self {
+        self.promises_no_value = first.promises_no_value || second.promises_no_value;
+        self.written = match (&first.written, &second.written) {
+            (WrittenPart::All, WrittenPart::All) => WrittenPart::All,
+            _ => {
+                let mut parts: Vec<Self> = first.written_parts(assumptions).collect();
+                let mut after = second.written_parts(assumptions).peekable();
+                if let (Some(low), Some(high)) = (parts.last_mut(), after.peek())
+                    && meets(low, high)
+                {
+                    low.end_bound = high.end_bound.clone();
+                    after.next();
+                }
+                parts.extend(after);
+                parts.truncate(WrittenPart::WINDOW_LIMIT);
+                if parts.is_empty() {
+                    WrittenPart::Unknown
+                } else {
+                    let windows = parts
+                        .into_iter()
+                        .map(|part| (part.start_bound, part.end_bound));
+                    WrittenPart::Windows(windows.collect())
+                }
+            }
+        };
+        self
+    }
+
+    /// Whether the facts decide that this range holds no element.
+    pub(in crate::kernel) fn is_empty_under(&self, assumptions: &PureFactContext) -> bool {
+        self.bounds_are_ordered(&self.end_bound, &self.start_bound, assumptions)
+    }
+
+    /// The first byte, counted from the base, and the length of this range
+    /// where the facts state a constant for each bound. A range that is empty,
+    /// reversed or past 32 bits has none.
+    pub(in crate::kernel) fn known_constant_span(
+        &self,
+        assumptions: &PureFactContext,
+    ) -> Option<(u32, u32)> {
+        let [start, end] = if let Some((start, end)) = self.wide_bound_operands() {
+            [start, end].map(|bound| assumptions.wide_constant_from_equalities_view(bound))
+        } else {
+            [self.start_operand(), self.end_operand()].map(|bound| {
+                let bits = assumptions.word32_constant_from_equalities_view(bound)?;
+                u64::try_from(bits as i32).ok()
+            })
+        };
+        let width = u64::from(self.element_width());
+        let start = start?.checked_mul(width)?;
+        let end = end?.checked_mul(width)?;
+        let bytes = end.checked_sub(start).filter(|bytes| *bytes > 0)?;
+        u32::try_from(end).ok()?;
+        Some((u32::try_from(start).ok()?, u32::try_from(bytes).ok()?))
+    }
+
+    /// This range with the claim that every byte of it is written.
+    pub(in crate::kernel) fn claimed_written(mut self, claimed: bool) -> Self {
+        self.written = if claimed {
+            WrittenPart::All
+        } else {
+            WrittenPart::Unknown
+        };
+        self
+    }
+
+    /// Whether `other` is another clause over this same range: the same base,
+    /// bounds and holes, written from a pointer of another origin, saying
+    /// something else of the bytes' values (`uninitialized(...)`), or both.
     pub(in crate::kernel) fn differs_only_in_carrier(&self, other: &Self) -> bool {
-        self != other && self.clone().with_carrier_of(other) == *other
+        let mut restated = self.clone().with_carrier_of(other);
+        restated.promises_no_value = other.promises_no_value;
+        self != other && restated == *other
     }
 
     pub(in crate::kernel) fn access_provenance(&self) -> (&Address, Option<&Address>) {
@@ -4222,6 +4432,11 @@ impl MemoryRange {
             }
         };
         Self {
+            written: match &self.written {
+                // A window is read from the base it was stated over.
+                WrittenPart::Windows(..) if base != self.base => WrittenPart::Unknown,
+                written => written.clone(),
+            },
             start_bound: bound(start),
             end_bound: bound(end),
             base,
@@ -6212,6 +6427,43 @@ mod predicate_unfolding_clause_tests {
             .map(|marked| marked.identity.map(PredicateUnfolding::clause))
             .collect::<Vec<_>>();
         assert_eq!(identities, vec![None, Some(PredicateClause::Ensure(1))]);
+    }
+}
+
+#[cfg(test)]
+mod carrier_difference_tests {
+    use super::*;
+    use crate::kernel::{KernelTerm, VerificationSession};
+
+    // A call's footprint takes the argument's spelling when the owner holds
+    // the same bytes under another name, whichever of them says
+    // `uninitialized(...)`.
+    #[test]
+    fn a_clause_about_values_is_not_another_range() {
+        let _session = VerificationSession::enter();
+        let base = Address::symbolic(Variable(10993720));
+        let argument = MemoryRange::new_with_element_width(
+            base.clone(),
+            &KernelTerm::int32_literal(0),
+            &KernelTerm::int32_literal(1),
+            4,
+        );
+        let mut owner = argument.clone();
+        owner.provenance = Address::symbolic(Variable(10993721));
+        for uninitialized in [false, true] {
+            owner.promises_no_value = uninitialized;
+            assert!(owner.differs_only_in_carrier(&argument));
+            assert!(argument.differs_only_in_carrier(&owner));
+        }
+        assert!(!argument.differs_only_in_carrier(&argument.clone()));
+        let mut longer = MemoryRange::new_with_element_width(
+            base,
+            &KernelTerm::int32_literal(0),
+            &KernelTerm::int32_literal(2),
+            4,
+        );
+        longer.provenance = owner.provenance.clone();
+        assert!(!longer.differs_only_in_carrier(&argument));
     }
 }
 

@@ -4654,6 +4654,15 @@ impl PureFactContext {
         self.equality_graph.exactly_aliased_pointers()
     }
 
+    /// The one address stated equal to `pointer`, by a keyed get.
+    pub(in crate::kernel) fn unique_exact_pointer_alias(
+        &self,
+        pointer: &Address,
+    ) -> Option<&Address> {
+        crate::instrumentation::record_deterministic_work(1);
+        self.equality_graph.unique_exact_pointer_alias(pointer)
+    }
+
     /// The pointers a constant displacement from `pointer`, itself included,
     /// that a fact states equal to another. Visits those alone.
     pub(in crate::kernel) fn aliased_pointers_on_line_of(
@@ -4661,6 +4670,27 @@ impl PureFactContext {
         pointer: &Address,
     ) -> impl Iterator<Item = &Address> {
         self.equality_graph.aliased_pointers_on_line_of(pointer)
+    }
+
+    /// Whether a stated pointer equality names an address computed from `root`
+    /// by an index.
+    pub(in crate::kernel) fn states_equality_by_index_from(&self, root: &Address) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        self.equality_graph.states_equality_by_index_from(root)
+    }
+
+    /// Whether a stated pointer equality names any address computed by an
+    /// index.
+    pub(in crate::kernel) fn states_equality_by_index(&self) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        self.equality_graph.has_pointers_stated_by_index()
+    }
+
+    /// The addresses computed from `root` by an index that stated pointer
+    /// equalities name. Visits those alone.
+    pub(in crate::kernel) fn pointers_stated_by_index_from(&self, root: &Address) -> Vec<Address> {
+        crate::instrumentation::record_deterministic_work(1);
+        self.equality_graph.pointers_stated_by_index_from(root)
     }
 
     /// The pointers that stated equalities name in `pointer`'s class, or none
@@ -5452,11 +5482,16 @@ impl PureFactContext {
                 crate::kernel::api::canonicalize_pointer_loads(pointer),
                 *value_type,
             );
-            let facts = self
+            let mut facts = self
                 .memory_read_defined_facts
                 .get(&key)
                 .cloned()
                 .unwrap_or_default();
+            if let Some(version) =
+                crate::kernel::memory_history::cell_version_at(memory, point, pointer, *value_type)
+            {
+                facts.versions = facts.versions.with_inserted(version, pointer.clone());
+            }
             // The evaluator asks about validity of a memory view. The exact
             // fact store separately retains the observation's point.
             let validity = Proposition::MemoryReadDefined {
@@ -5467,13 +5502,14 @@ impl PureFactContext {
                 value_type: *value_type,
             };
             let sources = facts
+                .by_view
                 .get(&validity)
                 .cloned()
                 .unwrap_or_default()
                 .with_value(proposition.clone());
-            self.memory_read_defined_facts = self
-                .memory_read_defined_facts
-                .with_inserted(key, facts.with_inserted(validity, sources));
+            facts.by_view = facts.by_view.with_inserted(validity, sources);
+            self.memory_read_defined_facts =
+                self.memory_read_defined_facts.with_inserted(key, facts);
             return;
         }
         let Proposition::MemoryLoadable { base, .. } = proposition else {
@@ -5963,6 +5999,7 @@ impl PureFactContext {
             })
             .flat_map(|facts| {
                 facts
+                    .by_view
                     .values()
                     .flat_map(crate::persistent::PersistentSet::iter)
             })
@@ -7047,6 +7084,15 @@ impl PureFactContext {
         self.with_reasoning_policy(ReasoningPolicy::ASSUME_HELD_RESOURCE_DOMAINS)
     }
 
+    pub(crate) fn check_written_claims(self) -> Self {
+        self.with_reasoning_policy(ReasoningPolicy::CHECK_WRITTEN_CLAIMS)
+    }
+
+    pub(crate) fn should_check_written_claims(&self) -> bool {
+        self.reasoning_policy
+            .contains(ReasoningPolicy::CHECK_WRITTEN_CLAIMS)
+    }
+
     pub(crate) fn should_assume_held_resource_domains(&self) -> bool {
         self.reasoning_policy
             .contains(ReasoningPolicy::ASSUME_HELD_RESOURCE_DOMAINS)
@@ -7548,7 +7594,7 @@ impl PureFactContext {
                         *value_type,
                     ))
                     .is_some_and(|facts| {
-                        facts.contains_key(&Proposition::MemoryReadDefined {
+                        facts.by_view.contains_key(&Proposition::MemoryReadDefined {
                             at: None,
                             memory: memory.clone(),
                             point: point.clone(),
