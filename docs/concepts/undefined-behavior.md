@@ -258,6 +258,8 @@ resource defined by a `match`, only the facts of a case the function's premises
 decide are read
 (`mdtests/a_pointer_a_decided_case_ties_to_a_freed_block_is_refused.md`). The
 facts are read for this check only: a proof that needs one unfolds the resource.
+A fact counts here as it would in a `requires`: `fact q->next == t or q->next == 0`
+leaves the cell open, so it refuses nothing.
 
 A list or other resource defined by a `match` or an `if` has no definite block,
 since it may be empty. When a call takes one, or a loop that frees
