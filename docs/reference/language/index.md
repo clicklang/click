@@ -3436,10 +3436,10 @@ call whose contract takes it, alone or inside another resource, a lock, a thread
 join, or a branch with an arm that folded it or handed it over
 (`mdtests/a_witness_is_new_after_a_call_that_returns_the_resource_rejected.md`).
 Calls, branches and `with` blocks that take only other resources keep it
-(`mdtests/a_hidden_pointer_stays_the_same_beside_another_resource.md`), unless the
-resource has a `field`: its witness is new after a call that takes any resource
-with a body, and after a `with` block. It is also new after two constructs that
-need not have replaced it:
+(`mdtests/a_hidden_pointer_stays_the_same_beside_another_resource.md`). A resource
+with a `field` promises less: its witness can also be new after a store, a branch
+or a `with` block about something else. A witness is also new after two constructs
+that need not have replaced the resource:
 
 - a loop that owns the resource, or has no `owns` clause. A loop that owns only
   memory, abstract resources or other resources keeps the witness
@@ -3447,6 +3447,11 @@ need not have replaced it:
   an invariant such as `b->p == x` carries it over any loop
   (`mdtests/a_saved_pointer_is_usable_while_its_box_keeps_the_block.md`);
 - a `branch` whose `ensuring` lists the resource, even when no arm folded it.
+
+A named resource whose body hides a pointer and can own an allocation cannot be
+given to a call, which could not record the block as freed
+(`mdtests/a_call_given_a_named_resource_that_hides_a_block_rejected.md`). Give it
+the parts, or a resource without a name.
 
 A free of the block also ends the pointers saved before the witness was new. After
 `x = b->p; look(b); end(b);`, where `end` frees the block, `x` may not be used,
