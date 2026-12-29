@@ -4758,3 +4758,4 @@ generated in resource bodies. Speed not measured.
 - 14:43 (real, 12-29): 443 narrow pushed (branch tip 29f697f417), 151+/14- = 165 lines > 150: needs USER's yes (next list).
 - 14:50 (real, 12-29): slow test split 068c0c8e18 (7 local, test only +12/-7, on 5976a08b98; pr-split-slow-test): USER item 11 + push in 7. Loop half doesn't guard #8157 (bound 2.2 vs 2.19): suggest 2.12. 490 raise-lower examples 0 failing.
 - 14:55 (real, 12-29): **421 HUNT DONE (21): 4,381 everyday correct programs, master accepts 2,321, 421 loses 38 (1.6%; 28 = row 12), GAINS 1,178.** New rows 14, 15 on page + text. Back in the USER question: a1df1bc66d.
+- 14:56 (real, 12-29): row 13 cure also cures kind A (26's own version). Order on 12's final: 508 + loop repair (n_pass open), then row 13 cure.
