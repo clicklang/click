@@ -4576,7 +4576,10 @@ theorem three_is_in_range() {
   one comparison. Only this body, and the branches of its `if`, `match` and
   `let`, read a proposition as a value; everywhere else a comparison is a
   proposition, and C fragments keep C's `int` comparisons. A quantifier or
-  predicate call is not a `Bool` value. An integer anywhere the body can
+  predicate call is not a `Bool` value. A value-level `if` cannot test a
+  quantified proposition. Put the quantifier around the claim that uses
+  the conditional, as in [dropping owned elements](../rust.md#dropping-owned-elements).
+  An integer anywhere the body can
   produce a value is a type error
   (`mdtests/an_integer_body_for_a_bool_function_is_refused.md`).
 - **Reasoning.** A `Bool` application is a term of the kernel's logical sort:

@@ -164,7 +164,13 @@ A gap is a missing feature in an interface that follows the principles:
 - The [`Vec<T>` owner](../reference/rust.md#vec-values) covers the buffer
   and initialized elements opaquely. For [custom element cleanup](../reference/rust.md#dropping-owned-elements),
   the drop contract requires the preconditions of the consuming
-  destructors reached through each live element's active variants.
+  destructors reached through each live element's active variants and
+  nested vectors. Specialization takes the bound and element projection
+  from each instantiated drop contract. An indexed cleanup template
+  consumes one owner and has one requirement of the form
+  `forall (i: usize) { bound(v, i) implies drop_ready<T>(element(v, i)) }`.
+  The outer owner supplies the inner owner. Click refuses extra clauses
+  that this substitution would lose.
   The indexing contracts lend a single
   element through `&v[i]` or `&mut v[i]`. The [borrowed iterator contracts](../reference/library/index.md#borrowed-vector-iteration)
   track the source sequence, cursor position and remaining count.

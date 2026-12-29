@@ -16,6 +16,7 @@ pub(super) mod symbolic;
 pub(in crate::kernel) use read_intervals::ReadIntervals;
 
 use super::*;
+use crate::kernel::equality_graph::undisplaced_in;
 use crate::kernel::equality_graph::{
     AffineOffset, CallerGraph, CanonicalPointer, ClassCursor, EqualityGraph, PointerClassMerge,
     RangeClasses, RegisteredAddress,
@@ -1014,8 +1015,8 @@ impl MemoryAccessCandidates {
                         };
                         // Equal pointers need not share an affine class.
                         let offset = affine().or_else(|| {
-                            let (query, from) = symbolic::undisplaced_in(graph, &self.query);
-                            let (base, to) = symbolic::undisplaced_in(graph, range.base());
+                            let (query, from) = undisplaced_in(graph, &self.query);
+                            let (base, to) = undisplaced_in(graph, range.base());
                             let class = |root| graph.address_class(graph.register_address(root));
                             (class(&query) == class(&base)).then(|| from - to)
                         })?;
@@ -1439,6 +1440,7 @@ impl MemoryFactEntries {
             return None;
         }
         self.sole_ordered_start_supplier()
+            .or_else(|| self.one_sided_owner())
             .or_else(|| self.owner_by_edge())
             .or_else(|| {
                 index
@@ -1471,6 +1473,21 @@ impl MemoryFactEntries {
         index
             .symbolic
             .owner_by_edge(&self.range, &index.graph, &index.resources.facts)
+    }
+
+    /// The owned piece that holds a constant range up to a symbolic edge.
+    fn one_sided_owner(&self) -> Option<ResourceEntryId> {
+        let elements = i128::from(self.range.signed_constant_end()?)
+            .checked_sub(i128::from(self.range.signed_constant_start()?))
+            .filter(|elements| *elements > 0)?;
+        let index = &self.index;
+        index.symbolic.one_sided_owner(
+            &self.range.start_pointer(),
+            elements * i128::from(self.range.element_width()),
+            &index.graph,
+            &index.resources.facts,
+            &self.assumptions,
+        )
     }
 
     fn sole_ordered_start_supplier(&self) -> Option<ResourceEntryId> {
@@ -1739,13 +1756,10 @@ impl MemoryFactEntries {
             None
         };
         let mut seen = BTreeSet::new();
-        let beside = std::iter::once_with(|| {
-            index
-                .points_initialized
-                .then(|| self.owner_by_edge())
-                .flatten()
-        })
-        .flatten();
+        let beside = [Self::owner_by_edge, Self::one_sided_owner]
+            .into_iter()
+            .filter(|_| index.points_initialized)
+            .filter_map(|select| select(self));
         Box::new(entries.chain(sole).chain(beside).filter(move |entry| {
             seen.insert(*entry)
                 && (!owned
@@ -3007,7 +3021,7 @@ impl ResourceContext {
         let mut displacement = 0_i128;
         let bytes = i128::from(bytes);
         let through_equal_sum = || {
-            let (root, displacement) = symbolic::undisplaced_in(&index.graph, pointer);
+            let (root, displacement) = undisplaced_in(&index.graph, pointer);
             let class = index
                 .graph
                 .address_class(index.graph.register_address(&root));
@@ -3097,6 +3111,16 @@ impl ResourceContext {
                 .or_else(|| Self::relative_access_entries(&index, selected_pointer, bytes, owned))
         {
             entries
+        } else if index.points_initialized
+            && let Some(entry) = index.symbolic.one_sided_owner(
+                selected_pointer,
+                i128::from(bytes),
+                &index.graph,
+                &index.resources.facts,
+                assumptions,
+            )
+        {
+            MemoryAccessEntries::SingleSupplier(Some(entry))
         } else {
             if !index.points_initialized {
                 return None;

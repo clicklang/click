@@ -622,6 +622,12 @@ Counters and flags show both compared values; call bindings show entry counts.
 Local names are capped at twelve, with an omitted count. These details explain
 the rejected comparison and do not relax the join rule.
 
+A local the loop never writes keeps its value with no invariant. One whose own
+address the loop takes counts as written, but `&s->field`, `&s->data[i]` and
+`&a[i]` only read the pointer, so it is kept
+(`mdtests/a_loop_keeps_a_pointer_whose_member_it_addresses.md`). A local struct
+or array named there is not: its members are its own storage.
+
 ## Memory loops
 
 Pointer-writing loops often need both arithmetic invariants and memory facts:

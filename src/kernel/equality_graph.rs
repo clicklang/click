@@ -702,6 +702,44 @@ pub fn logical_pointer_read_cell(value: &Address) -> Option<crate::kernel::Kerne
     ))
 }
 
+/// `base` without its constant displacement, and that displacement in bytes.
+/// Any that would overflow stays in the address.
+fn undisplaced(base: &Address) -> (Address, i128) {
+    let mut root = base.clone();
+    let mut displacement = 0_i128;
+    loop {
+        let (prefix, bytes) = match root.offset.view() {
+            OffsetView::Add(left, right) => match (left.as_const(), right.as_const()) {
+                (_, Some(bytes)) => (left.clone(), bytes),
+                (Some(bytes), None) => (right.clone(), bytes),
+                (None, None) => break,
+            },
+            OffsetView::Constant(bytes) if bytes != 0 => (AddressOffset::constant(0), bytes),
+            _ => break,
+        };
+        let Some(total) = displacement.checked_add(i128::from(bytes)) else {
+            break;
+        };
+        root.set_offset(prefix);
+        displacement = total;
+    }
+    (root, displacement)
+}
+
+/// [`undisplaced`], through the one sum the address left over is registered as
+/// equal to: with `e == a + 1`, `e + 2` is three elements into `a`.
+pub(in crate::kernel) fn undisplaced_in(graph: &EqualityGraph, base: &Address) -> (Address, i128) {
+    let (root, displacement) = undisplaced(base);
+    let term = graph.register_address(&root);
+    graph
+        .additive_address_for_term(&root, term)
+        .and_then(|sum| {
+            let (root, bytes) = undisplaced(&sum);
+            Some((root, displacement.checked_add(bytes)?))
+        })
+        .unwrap_or((root, displacement))
+}
+
 /// `offset` as a sum's symbolic part and its constant part, `0` for an offset
 /// that adds none.
 fn constant_part(offset: &AddressOffset) -> (AddressOffset, i64) {
@@ -1826,6 +1864,18 @@ impl EqualityGraph {
             return None;
         }
         pointer_step.checked_sub(base_step)
+    }
+
+    /// How many bytes `pointer` is after `base`, whichever names they are written
+    /// from: both displacements are constants from one class. Bytes only: it
+    /// carries no index, bounds or authority from one name to the other.
+    pub(in crate::kernel) fn constant_gap(&self, pointer: &Address, base: &Address) -> Option<i64> {
+        let (pointer_root, pointer_bytes) = undisplaced_in(self, pointer);
+        let (base_root, base_bytes) = undisplaced_in(self, base);
+        (pointer_root == base_root || self.are_equal(&pointer_root, &base_root))
+            .then(|| pointer_bytes.checked_sub(base_bytes))
+            .flatten()
+            .and_then(|gap| i64::try_from(gap).ok())
     }
 
     /// Keep the wide producer's source index when borrowing from a wide range.

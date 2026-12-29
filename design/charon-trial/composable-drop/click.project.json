@@ -19,7 +19,11 @@
           "composable_drop::optional_batch",
           "composable_drop::parcels",
           "composable_drop::occupied",
-          "composable_drop::recover_slot"
+          "composable_drop::recover_slot",
+          "composable_drop::nested_batch",
+          "composable_drop::groups",
+          "composable_drop::packed_row",
+          "composable_drop::recover_row"
         ],
         "files": [
           "slot.rs"

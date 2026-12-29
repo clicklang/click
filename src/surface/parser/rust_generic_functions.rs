@@ -423,11 +423,7 @@ pub(super) fn expand_generic_functions(
                                 argument,
                             );
                         }
-                        drops.requests.extend(
-                            queries
-                                .into_iter()
-                                .map(|offset| (output.len() + offset, caller.clone())),
-                        );
+                        drops.register(&specialized, output.len(), caller, &queries)?;
                     }
                     output.extend(specialized);
                 }
@@ -1030,6 +1026,13 @@ mod tests {
     /// The source with each generic function's instances written out, by
     /// path, type arguments and parameter names, as words.
     fn expand(source: &str, instances: &[(&[&str], &[&str], &[&str])]) -> String {
+        try_expand(source, instances).unwrap()
+    }
+
+    fn try_expand(
+        source: &str,
+        instances: &[(&[&str], &[&str], &[&str])],
+    ) -> Result<String, ClickError> {
         let (tokens, positions) = tokenizer::tokenize(source, None).unwrap();
         let mut map = BTreeMap::<String, Instances>::new();
         for (path, arguments, parameters) in instances {
@@ -1047,16 +1050,15 @@ mod tests {
             &BTreeMap::new(),
             &BTreeMap::new(),
             &mut InterfaceCallbacks::new(),
-        )
-        .unwrap();
-        tokens
+        )?;
+        Ok(tokens
             .iter()
             .map(|token| match token {
                 Token::Ident(word) => word.clone(),
                 token => token.describe(),
             })
             .collect::<Vec<_>>()
-            .join(" ")
+            .join(" "))
     }
 
     #[test]
@@ -1064,6 +1066,7 @@ mod tests {
         let owner = crate::languages::rust::names::path_name(&["items", "State"]);
         let written = expand(
             "fn Vec::drop<T>(v: Vec<T>) {
+                consumes Vec<T>(v);
                 requires forall (i: usize) { i < len(v) implies drop_ready<T>(get(v, i)) };
             }
             impl Destruct for items::State {
@@ -1082,6 +1085,61 @@ mod tests {
         assert!(!contract.contains("step_until"), "{contract}");
         assert!(written.contains("step_until"), "{written}");
         assert!(!contract.contains("self"), "{contract}");
+    }
+
+    #[test]
+    fn nested_cleanup_uses_the_interfaces_bound_and_projection() {
+        use crate::languages::rust::names::{path_name, vec_type_name};
+        let flag = path_name(&["items", "Flag"]);
+        let row = vec_type_name(&flag);
+        let written = expand(
+            "fn Vec::drop<T>(bag: Vec<T>) {
+                consumes Vec<T>(bag);
+                requires forall (element_index0: usize) {
+                    element_index0 < model::limit(bag) implies drop_ready<T>(model::pick(element_index0, bag))
+                };
+            }
+            impl Destruct for items::Flag {
+                fn drop_glue(self) { requires self != items::Flag::Pending; }
+            }",
+            &[
+                (&["Vec", "drop"], &[&flag], &["row"]),
+                (&["Vec", "drop"], &[&row], &["rows"]),
+            ],
+        );
+        // The outer projection supplies both the inner bound and the
+        // receiver of the inner projection. Neither captures the index.
+        assert_eq!(written.matches("model `::` limit").count(), 3, "{written}");
+        assert_eq!(written.matches("model `::` pick").count(), 4, "{written}");
+        assert!(
+            written.contains("pick `(` element_index0 `,` rows `)`"),
+            "{written}"
+        );
+        assert_eq!(
+            written.matches("element_index0 `:`").count(),
+            2,
+            "{written}"
+        );
+        assert!(!written.contains("bag"), "{written}");
+    }
+
+    #[test]
+    fn composing_a_drop_cannot_discard_an_additional_requirement() {
+        let err = try_expand(
+            "fn Vec::drop<T>(v: Vec<T>) {
+                consumes Vec<T>(v);
+                requires forall (i: usize) { i < len(v) implies drop_ready<T>(get(v, i)) };
+                requires false;
+            }
+            impl Destruct for Flag { fn drop_glue(self) { ensures true; } }",
+            &[(&["Vec", "drop"], &["Flag"], &["v"])],
+        )
+        .unwrap_err();
+        assert!(
+            err.report().contains("one indexed drop_ready requirement"),
+            "{}",
+            err.report()
+        );
     }
 
     #[test]

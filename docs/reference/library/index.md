@@ -12313,8 +12313,10 @@ At an enum with a [custom destructor](../rust.md#dropping-owned-elements)
 this expands to the value preconditions of `Destruct::drop_glue` at `x`.
 For a surrounding enum it matches the active variant and requires
 each field to be ready. In `Vec<Option<T>>`, only the `Some` slots
-need evidence about `T`. Popping a value removes its slot from the
-obligation, even if the value itself was not ready to drop.
+need evidence about `T`. A nested vector uses the same contract at
+its own element type. For `Vec<Option<Vec<T>>>`, each present row
+needs evidence for every index below that row's length. Popping or
+removing a value transfers its cleanup obligation to the result.
 
 Shared borrows grant a view.
 Both index operations require an in-bounds index. A shared loan projects
