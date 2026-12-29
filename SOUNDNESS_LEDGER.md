@@ -624,6 +624,8 @@ local libc++ copy, which is not included.
 | 518 | on master and #7710: a visible owned piece beside a call taking a hidden, only partly owned block with its free right is accepted (refused when the pointer is visible); a verified callee can't free it, no false claim found | lane 14 | listed; 20 and 23 try it with 14's next hash |
 | 519 | FALSE REFUSAL (old): `int *p = a + 1; p[i] = 1;` with `owns a[0..6]` and a uint64 i < 4 stops at missing resource; int i and `a[1 + i]` verify | `pointer_access_in_range` wants one 32-bit distance (lane 27, from reading) | open: size asked; check 24ac490847 first |
 | 520 | FALSE REFUSAL (before and after #8207): local array, owner with its unwritten part in a NESTED resource, loop body opens and refolds it: 'loop state join changes heap allocation lifetime' | lane 13 | open: cause + size asked |
+| 521 | after `lock; x = b->p; unlock;` the old x can still be compared with null though another thread may have freed the block (mutex protects its owner); visible or hidden pointer; on master | lane 14 | 437 kind; lane 12 asked for size |
+| 522 | same after pthread_create(worker, b) + join, worker's contract `owns bx(b)` may replace the block (hidden form tried); on master | lane 14 | 437 kind; lane 12 asked for size |
 
 ## Large findings
 
@@ -4841,3 +4843,5 @@ generated in resource bodies. Speed not measured.
 - 19:20 (real, 12-29): 3: **#8207 fully clean** (imports 1,167/1,172, same 5 as master). Next: 9383d66c67, then 430+437 (conflict in HeapMemory's comparison: add made_by_calls).
 - 19:24 (real, 12-29): 27: all on aaca432d5a: overflow-constants cure 9787187724 (24 lines, path_facts.rs), 517 = 056ecb6cce on top, printers+h2 a88abd52b1, 515 54988ba389, C 26e219aa42; gates + audits several hours. 516 approved to fix.
 - 19:30 (real, 12-29): 14: #7710 repair committed locally, Clippy/units/mdtests running; closed a lost mark at `branch ensuring`. To add: (4) field-bearing resource hiding a block: call counts as may-free (else refuse as master); (1) required origin Made/Renews in the instance constructor.
+
+- 19:35 (real, 12-29): 14: (4) refuse at the CALL that is given a field-bearing hiding resource; guard = clause starts unmarked and must be marked (20-40 lines, measured after push). Rows 521, 522 new, to 12.
