@@ -675,6 +675,14 @@ pub struct DeclarationBody {
     pub(in crate::surface) proof_clauses: Vec<ProofClauseSpan>,
 }
 
+impl DeclarationBody {
+    /// A resource inferred from a parameter or return type points into the
+    /// signature. It has no clause terminator inside the contract to edit.
+    pub(super) fn in_signature(&self, position: &SourcePosition) -> bool {
+        self.open.as_ref().is_some_and(|open| position < open)
+    }
+}
+
 impl PartialEq for DeclarationBody {
     fn eq(&self, _: &Self) -> bool {
         true
@@ -2428,6 +2436,7 @@ impl Parser {
                 positions,
                 &function_instances,
                 &impl_instances,
+                &layouts.rust_enums,
                 &mut parser.interface_callbacks,
             )?;
             // A generic resource is written out at each type argument list
