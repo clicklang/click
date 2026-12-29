@@ -4544,3 +4544,4 @@ generated in resource bodies. Speed not measured.
 - 03:21 (real, 12-29): OPENED the string fix (1aa531303d + master 6534df660e; branch string-lengths-per-path); approved 00:50. Lane 1: 330 gate runs, then 6b plant.
 - 03:21 (real, 12-29): #8182 = string fix, testing. **451 READY = 7a61db2963** (via f11ff9ac92; pr-lower-base): +19 correct, -2, 0 of 4,030 false; not soundness: USER. 430+437: 252 correct loop/call programs, 250 verify, the 2 refused before too (421's area).
 - 03:24 (real, 12-29): C AGAINST COMPILERS on master 6534df660e (lane 29): 2,140 false claims + 417 bounds programs all refused; 6 of 1,602 undefined accepted, all row 417. No wrong value.
+- 03:30 (real, 12-29): 425 follow-ups = d41824d187 on 6534df660e: gate, Clippy ok; sets and audit left. 463 = fee5f27a5d, gate next (USER). 464 drafted (+17/-6): own PR on master, standing approval if no loss.
