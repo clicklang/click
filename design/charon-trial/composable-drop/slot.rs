@@ -68,3 +68,26 @@ pub fn recover_slot<T>(x: Option<Cleanup<T>>) -> Option<Option<Cleanup<T>>> {
     a.push(x);
     a.pop()
 }
+
+pub fn nested_batch<V>(a: Vec<Option<Vec<Cleanup<V>>>>) {
+    drop(a);
+}
+
+pub fn groups<V>(a: Vec<Vec<Option<Vec<Cleanup<V>>>>>) {
+    let _ = a;
+}
+
+pub fn packed_row<T>(x: Cleanup<T>) {
+    let mut row = Vec::new();
+    row.push(x);
+    let mut a = Vec::new();
+    a.push(Some(row));
+    drop(a);
+}
+
+pub fn recover_row<T>(x: Option<Vec<Cleanup<T>>>) -> Option<Vec<Cleanup<T>>> {
+    let mut a: Vec<Option<Vec<Cleanup<T>>>> = Vec::new();
+    a.push(x);
+    a.push(None);
+    a.remove(0)
+}
