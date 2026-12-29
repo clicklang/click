@@ -1717,7 +1717,14 @@ impl<'a> MachineOperandView<'a> {
     #[track_caller]
     pub fn observe(self, ty: MachineIntegerType) -> Option<IntegerTerm> {
         if let Some(literal) = self.written_literal() {
-            return Some(IntegerTerm::constant(literal.constant_at(ty)?.to_integer()));
+            // Another reading of the same bits is that reading's value.
+            let (source, _) = literal.written_bits();
+            let constant = if source.bits() == ty.bits() {
+                literal.constant_at(source)?.convert_modulo(ty)
+            } else {
+                literal.constant_at(ty)?
+            };
+            return Some(IntegerTerm::constant(constant.to_integer()));
         }
         if let Self::Shared(term) = self
             && matches!(
