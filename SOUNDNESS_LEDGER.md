@@ -4922,3 +4922,4 @@ generated in resource bodies. Speed not measured.
 - 22:08 (real, 12-29): **20: 475+476 READY d203e02b09c63c81ff32baa03350ee6c987953cc** (+619/-14, 24 files; 2 audits + design not repeated on the merge). ASKED THE USER: merge + Clippy PR + block headers second.
 
 - 22:09 (real, 12-29): 13: row 534 found; row 532 fixed in its sets, new padding hash later. 7: 440 fbb42db43c: 0 wrong of ~3,900, 0 lost; fact stability left → USER.
+- 22:10 (real, 12-29): **14: #7710 design**: every hiding resource carries all earlier pointers its blocks may have had; hand-over: everything returned gets the lists of everything given; no list = anything; a block's end kills all on its list unless held or shown elsewhere. +150..250 lines on f32e451cf3. Approved as the LAST design round (one function each, shared sets, scaling, all earlier sets before a hash). Next hole that master refuses → recommend closing #7710.
