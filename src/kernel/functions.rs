@@ -4792,7 +4792,7 @@ fn execute_verified_function_applications_with_suspension(
                 .filter(|block| matches!(block, AddressBase::Temporary(_)))
                 .collect::<Vec<_>>();
             post_state.complete_staged_memory_as_call_effect(created, &received);
-            post_state.note_kept_since(caller_state, &transfer.caller_resources_after_requirements);
+            post_state.note_kept_since(caller_state, &kept_by_caller(&transfer));
         }
         // A `produces` binder owns nothing at entry: the call creates the
         // instance under the identity the caller's `let` introduced. It is
@@ -5612,7 +5612,7 @@ fn execute_verified_function_applications_with_suspension(
             post_state.complete_staged_memory();
         } else {
             post_state.complete_staged_memory_at_new_point();
-            post_state.note_kept_since(caller_state, &transfer.caller_resources_after_requirements);
+            post_state.note_kept_since(caller_state, &kept_by_caller(&transfer));
         }
         produced_word_equations(&post_state, &produced_words, &mut facts, budget);
         // A consumed allocation named through a pointer proven equal to it,
@@ -16518,6 +16518,15 @@ fn escrowed_owners(transfer: &FunctionResourceTransfer) -> &[ResourceFact] {
         .as_ref()
         .map(|plan| plan.escrowed_owners())
         .unwrap_or_default()
+}
+
+/// What the call leaves unchanged for its caller: the resources it is not
+/// given, and those it is only lent to read.
+fn kept_by_caller(transfer: &FunctionResourceTransfer) -> ResourceContext {
+    transfer
+        .caller_resources_after_requirements
+        .clone()
+        .unchecked_with_facts(escrowed_owners(transfer).iter().cloned())
 }
 
 /// What the caller keeps owning while the call runs, which nothing the call
