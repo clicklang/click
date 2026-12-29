@@ -3528,22 +3528,16 @@ one for an `Item`.
 Each nested vector contributes its own live indices. For
 `Vec<Option<Vec<Cleanup<V>>>>`,
 [`nested_batch`](https://github.com/clicklang/click/blob/master/design/charon-trial/composable-drop/slot.click#L251-L260)
-requires the following condition.
+matches `vec::get(a, j)` for each `j < vec::len(a)`. In the
+`Option::Some(row)` arm, prove
+`k < vec::len(row) implies vec::get(row, k) != composable_drop::Cleanup<V>::Pending`.
+The length belongs to that row. Neither `None` nor an empty row needs
+evidence about a `Cleanup` value.
 
-```click
-requires forall (j: usize) { j < vec::len(a) implies forall (k: usize) {
-    match vec::get(a, j) {
-        Option::None => true,
-        Option::Some(row) => (k < vec::len(row) implies vec::get(row, k) != composable_drop::Cleanup<V>::Pending),
-    }
-} };
-```
-
-Quantify `k` outside the match because a match arm needs a Boolean
+Quantify `k` just outside the match because each arm needs a Boolean
 value. Keep the bound on `k` inside `Some`, where the row is in scope.
-Rows can have different lengths. Neither `None` nor an empty row needs
-evidence about a `Cleanup` value. For two adjacent vectors, put the
-inner quantifier under the outer bound, as in `groups`.
+For two adjacent vectors, put the inner quantifier under the outer
+bound, as in `groups`.
 
 In `packed_row`, a push initializes a local row. Fold the option around
 the current row before moving it into the outer vector. In `recover_row`,
