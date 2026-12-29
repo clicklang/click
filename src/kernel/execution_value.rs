@@ -187,6 +187,24 @@ impl LoadKind {
 }
 
 impl ExecutionValue {
+    /// Whether this integer is a constant or a parameter's value, neither of
+    /// which can be part of a pointer to a block made since entry.
+    pub(in crate::kernel) fn is_a_constant_or_parameter(&self) -> bool {
+        self.clone()
+            .into_native()
+            .written_integer_operand()
+            .is_some_and(|(_, operand)| {
+                operand.written_literal().is_some()
+                    || operand
+                        .written_producer()
+                        .variable()
+                        .is_some_and(|variable| {
+                            variable.is_ordinary()
+                                && variable.0 < crate::kernel::ExecutionBudget::KERNEL_VARIABLE_BASE
+                        })
+            })
+    }
+
     pub fn shared(&self) -> Option<&KernelTerm> {
         match self {
             Self::Shared(root) => Some(root),
