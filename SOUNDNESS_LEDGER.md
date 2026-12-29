@@ -4648,3 +4648,4 @@ generated in resource bodies. Speed not measured.
 - 07:58 (real, 12-29): **#8198 OPEN: 481** (5c6f76a5fc + 88fd73790f, auto-merge). #7710 option A = e36a9ac08f (14 local): one NEW loss not on the page: resource whose only link is `n == 1 implies q != x`: USER.
 - 07:59 (real, 12-29): #8197 MERGED (39 of ours).
 - 08:06 (real, 12-29): 490 fix works (7, +75/-16 on 36494e76de): 72 -> 0 of 360 wrong, 0 lost so far; size-unreadable shapes: 430+437 closes one, the other open. Lands after 421.
+- 08:09 (real, 12-29): **446 READY = 2a73eae1f8 + 9890f25263** (19, base e8f845681a): +412, -18 (two names, 15 with way round, 3 none), 0 of 4,030 false, 1 expected message: lane 23 attacks, then USER. 494 is on master too.
