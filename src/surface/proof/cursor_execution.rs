@@ -2287,7 +2287,7 @@ fn step_runtime_error(
             .with_kind(kind)
             .with_proof_refusal(crate::surface::ProofRefusal::Tactic);
     }
-    ClickError::new(format!(
+    let refusal = ClickError::new(format!(
         "`{claim_label}` tactic {tactic_index}: `{tactic_name}` {description}: {}\n  C operation: {}{}{}\n{}",
         detail,
         describe_statement_head(step_statement),
@@ -2303,7 +2303,18 @@ fn step_runtime_error(
     ))
     .with_kind(kind)
     .with_runtime_missing_resource(error)
-    .with_proof_refusal(crate::surface::diagnostics::runtime_proof_refusal(error))
+    .with_proof_refusal(crate::surface::diagnostics::runtime_proof_refusal(error));
+    // What a call needs before it runs is a goal at this frontier: smart
+    // stepping proves it here and runs the statement again.
+    match error {
+        crate::kernel::RuntimeError::PendingCallObligations(pending)
+            if let Some(obligation) = pending.first()
+                && obligation.refused_call_state().is_none() =>
+        {
+            refusal.with_unresolved_requirement(obligation)
+        }
+        _ => refusal,
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

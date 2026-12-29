@@ -2120,6 +2120,9 @@ void unordered(int32 *a, int32 i, int32 j, int32 n) {
 }
 ```
 
+`close()` also proves that `have`. Where the call runs in the implicit tail, as
+when no proof is written, the tail proves it and no `have` is needed.
+
 An element the call only `views` must be separate from each one it `owns`, in
 the same way. Two viewed elements may be one cell and need no such fact. When
 the call returns a resource that keeps a view of an element, the element's
