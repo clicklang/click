@@ -4888,3 +4888,4 @@ generated in resource bodies. Speed not measured.
 - 21:02 (real, 12-29): 3 on a6b9ae4998: expansion, fact stability, raise-lower (29 against 37), 2,026 clean; 526: UB only, 46 wrong value claims refused on both builds. Nightly picks running.
 - 21:03 (real, 12-29): 13 pushed b4cfee7e1e (branch tip f753b6e59f has notes: PR from b4cfee7e1e only); mutex, forall owners refused; C++/Rust: padding not reachable by the ways tried.
 - 21:04 (real, 12-29): 19 pushed a6b9ae4998; final hash = + one test commit; loss count 0 in 17's 2,244 (21 counts its sets).
+- 21:06 (real, 12-29): **14: #7710 REPAIRED = f32e451cf3** (source 2e7c540bc6; claude/soundness-14-private-merge): units, mdtests, Clippy ok; own sets nothing false beyond 518's 12 forms + 2 self-contradicting contracts. 20, 21, 23 attack first; 14 merges 58c23e2643 + page. Then NEW question to the user.
