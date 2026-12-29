@@ -2259,7 +2259,13 @@ such as a composite resource `fact`. The axiom
 stating that the expression's root operation reaches a value rather than
 undefined behavior, with its operands taken as values. Click elaborates the
 operation with the kernel's C expression semantics, so signed overflow,
-division, shifts, and memory-load conditions share the same rules as execution.
+division and shifts share the same rules as execution. For a read,
+`defined(p[i])` claims that the address is in live storage holding an
+initialized value of the type read. It does not claim that `p` may reach it: C
+code also refuses a read outside the member or array `p` was formed from, so
+`defined((&d->x)[1])` can hold where the C read `(&d->x)[1]` is refused
+(`mdtests/a_one_past_scalar_member_pointer_cannot_read_its_sibling.md`). A
+memory clause such as `views p[0..n]` shows that `p` reaches its range.
 An operand's own domain is not part of the claim: it is owed wherever the
 expression is written, as for any term. So `defined(a + b + c)` claims that
 adding `c` to the value of `a + b` is defined and owes `a + b`'s domain
