@@ -6959,6 +6959,13 @@ impl SymbolicMemory {
             || !self.heap.zeroed_prefix_allocations.is_empty()
     }
 
+    /// Whether any storage here may be unwritten, under whatever pointer: a
+    /// block, or an allocation or object recorded so. Three lookups.
+    pub(in crate::kernel) fn may_hold_unwritten_storage(&self) -> bool {
+        !self.blocks.is_empty()
+            || self.may_hold_unwritten_storage_for(&AddressBase::ExternalArgument)
+    }
+
     /// The part of a `width`-byte read at `pointer` that lies in the unwritten
     /// object its parameter names, where both are placed, as an offset from
     /// `pointer` and a length: the bytes beside that object are other memory.

@@ -1710,3 +1710,44 @@ fn forgetting_writes_named_by_an_index_visits_only_what_is_stated_from_its_point
         assert!(pair[1] <= 2 * pair[0], "{samples:?}");
     }
 }
+
+/// A clause taken by a `fold` is found under its own name, whatever other
+/// pointers equal it: with no storage they could name, and beside a local.
+#[test]
+fn a_fold_of_a_held_clause_ignores_equal_pointers() {
+    let literal = |value: i32| crate::kernel::test_terms::int32_literal(value as u32);
+    for beside_a_local in [false, true] {
+        let samples = [2u64, 16, 128].map(|aliases| {
+            let _session = crate::kernel::VerificationSession::enter();
+            let base = parameter_address(990_000);
+            let element =
+                MemoryRange::new(base.clone(), &literal(3), &literal(4)).claimed_written(true);
+            let mut memory = SymbolicMemory::new();
+            if beside_a_local {
+                memory = memory.with_block("local:t", 4);
+            }
+            let state = ExecutionState::new()
+                .with_resource_context(
+                    ResourceContext::new()
+                        .unchecked_with_facts([ResourceFact::own_memory(element.clone())]),
+                )
+                .with_memory(memory);
+            let assumptions = (0..aliases).fold(PureFactContext::new(), |facts, index| {
+                facts.assume_condition_field(
+                    StoredConditionTerm::address_equal(
+                        &parameter_address(1_000_000 + index),
+                        &base,
+                    ),
+                    true,
+                )
+            });
+            let (written, work) = crate::instrumentation::measure_deterministic_work(|| {
+                clause_can_be_folded_as_written(&state, &element, &[], &assumptions)
+            });
+            assert!(written);
+            work
+        });
+        assert_eq!(samples[0], samples[1], "{samples:?}");
+        assert_eq!(samples[1], samples[2], "{samples:?}");
+    }
+}

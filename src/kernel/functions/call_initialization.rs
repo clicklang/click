@@ -696,7 +696,9 @@ fn held_bytes_are_written(
             assumptions,
         )
     };
-    (state.memory().has_unwritten_objects() && one_clause_claims_written(state, range, assumptions))
+    // The clause that holds them is one lookup, asked before their other names.
+    (state.memory().may_hold_unwritten_storage()
+        && one_clause_claims_written(state, range, assumptions))
         || (check_range_initialization(
             state.memory(),
             &point,
@@ -2232,15 +2234,17 @@ fn may_hold_unwritten_storage(
             returned_by,
             assumptions,
         )
-        || super::unwritten_overlap::spellings_on_its_line(&start, assumptions)
-            .iter()
-            .skip(1)
-            .any(|alias| {
-                // The question above placed the objects of the range's block.
-                memory.written_block_may_be_uninitialized(alias, heap_width)
-                    || (alias.base != start.base
-                        && memory.written_storage_may_be_uninitialized(alias, heap_width))
-            })
+        // An equal pointer matters only where some storage may be unwritten.
+        || (memory.may_hold_unwritten_storage()
+            && super::unwritten_overlap::spellings_on_its_line(&start, assumptions)
+                .iter()
+                .skip(1)
+                .any(|alias| {
+                    // The question above placed the objects of the range's block.
+                    memory.written_block_may_be_uninitialized(alias, heap_width)
+                        || (alias.base != start.base
+                            && memory.written_storage_may_be_uninitialized(alias, heap_width))
+                }))
 }
 
 fn check_range_initialization(
