@@ -745,7 +745,7 @@ impl AnnotationLowerer<'_> {
         environment: &SpecElaborationContext,
     ) -> Result<SpecProposition, String> {
         let denied = self.denied;
-        let lowered = self.lower_signed_surface_proposition(proposition, environment);
+        let lowered = self.lower_signed_surface_proposition(proposition, environment, false);
         self.denied = denied;
         lowered
     }
@@ -757,7 +757,7 @@ impl AnnotationLowerer<'_> {
         environment: &SpecElaborationContext,
     ) -> Result<SpecProposition, String> {
         let denied = std::mem::replace(&mut self.denied, true);
-        let lowered = self.lower_surface_proposition(condition, environment);
+        let lowered = self.lower_signed_surface_proposition(condition, environment, true);
         self.denied = denied;
         lowered
     }
@@ -768,6 +768,7 @@ impl AnnotationLowerer<'_> {
         &mut self,
         proposition: &SurfaceProposition,
         environment: &SpecElaborationContext,
+        as_condition: bool,
     ) -> Result<SpecProposition, String> {
         enum Frame<'p> {
             /// A part, and whether the clause denies it.
@@ -836,7 +837,11 @@ impl AnnotationLowerer<'_> {
                 // proposition: the name holds the lowered value in the body.
                 SurfaceProposition::Let { name, value, body } => {
                     let body_environment = self.let_body_environment(name, value, environment)?;
-                    lowered.push(self.lower_surface_proposition(body, &body_environment)?);
+                    lowered.push(self.lower_signed_surface_proposition(
+                        body,
+                        &body_environment,
+                        as_condition,
+                    )?);
                 }
                 // Checks definedness: the operand is
                 // lowered in a context that checks its operations.
@@ -1014,7 +1019,22 @@ impl AnnotationLowerer<'_> {
                 // at, as elaborated there.
                 SurfaceProposition::At { selector, body, .. } => {
                     let scope = self.proposition_point_scope(selector, environment)?;
-                    lowered.push(self.lower_surface_proposition(body, &scope)?);
+                    lowered.push(self.lower_signed_surface_proposition(
+                        body,
+                        &scope,
+                        as_condition,
+                    )?);
+                }
+                // A term's guard needs a Boolean value. A quantifier is a
+                // proposition only. Catch it on the existing connective walk
+                // before evaluation loses the path containing the conditional.
+                SurfaceProposition::Quantified { .. } | SurfaceProposition::Range { .. }
+                    if as_condition =>
+                {
+                    return Err(
+                        "a quantified proposition cannot be the condition of an `if` expression"
+                            .into(),
+                    );
                 }
                 // A quantifier binds as written and lowers the body
                 // elaboration gave it.
