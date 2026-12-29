@@ -1245,11 +1245,16 @@ impl FunctionContractInterface {
         &self.resource_requires
     }
 
+    /// Whether it may copy unwritten bytes over memory it borrows.
+    pub(crate) fn has_raw_outputs(&self) -> bool {
+        !self.resource_transfer_rule.raw_outputs.is_empty()
+    }
+
     /// Whether some memory is borrowed as `uninitialized(...)` by a contract
     /// that takes no initialization away, so its caller still counts on what
     /// it wrote there. One that also borrows a raw view may take it away.
     pub fn borrows_memory_its_caller_may_have_written(&self) -> bool {
-        self.resource_transfer_rule.raw_outputs.is_empty()
+        !self.has_raw_outputs()
             && self.resource_requires.iter().any(|resource| {
                 resource.role() == ResourceTransferRole::Borrow
                     && !resource.is_view()
