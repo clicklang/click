@@ -133,6 +133,12 @@ path has deallocated by the current point: the exact base, or an offset into it.
 Copies count too, so a pointer restored through a byte-representation copy
 is refused in the same way.
 
+A call that takes a resource and does not return its block frees the block,
+whether the resource owns it directly, beside a `field`
+(`mdtests/a_block_owned_through_a_field_is_not_usable_after_a_call_frees_it.md`),
+or through a named child
+(`mdtests/a_block_owned_through_a_named_child_is_not_usable_after_a_call_frees_it.md`).
+
 A block may also be named from a pointer that lies in it. After
 `consumes allocation(x - 1, 8)`, `x` counts as freed
 (`mdtests/a_pointer_into_the_middle_of_a_freed_block_is_unusable.md`), and so
@@ -284,6 +290,11 @@ This does not yet cover:
 - a cell read after a store into the same array, such as `a[i]` after `a[0] = r`;
 - an owned cell read after a loop that neither declares its resources nor states
   the cell's value. `invariant b->p == p` keeps the value, and the use is refused;
+- a cell whose value only a folded resource's own `fact` states, such as
+  `fact q->next == t` when `t` is freed. Unfold the resource, and any resource
+  inside it that owns the cell, after the last call before the block is freed, and
+  the use is refused. Unfolding only for an earlier read, or stating `q->next` in
+  the contract, is not always enough;
 - a cell a call may write, when its contract does not state the cell's new
   value, such as `b->p` after a call that takes `*(b->p)`, its allocation and
   `owns b->p`. With `views b->p`, or `ensures b->p == old(b->p)`, the use is

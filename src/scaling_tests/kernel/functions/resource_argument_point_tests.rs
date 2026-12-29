@@ -67,3 +67,37 @@ fn a_specification_division_uses_only_its_own_domain() {
         assert_eq!((miss, hit), *baseline.get_or_insert((miss, hit)));
     }
 }
+
+#[test]
+fn abstract_argument_reads_index_the_recorded_object_on_hits_and_misses() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let ty = abstract_parameter("T");
+    let pointer = |i: u64| Address::symbolic(Variable(942_000 + i));
+    let mut baseline = None;
+    for n in [16, 64, 256] {
+        let mut resources = ResourceContext::new();
+        for i in 0..n {
+            resources = resources.unchecked_with_fact(ResourceFact::view_memory(
+                MemoryRange::access(pointer(i), ty),
+            ));
+        }
+        let entry = ExecutionState::new()
+            .with_memory(SymbolicMemory::new())
+            .with_resource_context(resources);
+        let context = PureFactContext::new();
+        let evaluate = |i| {
+            let goal = abstract_access(&entry, &pointer(i), ty);
+            crate::instrumentation::measure_deterministic_work(|| {
+                argument_reads_abstract_object(&entry, &entry, &goal, &context)
+            })
+        };
+        let (present, hit) = evaluate(n - 1);
+        let (missing, miss) = evaluate(n);
+        assert!(present && !missing, "n={n}");
+        let (first_hit, first_miss) = *baseline.get_or_insert((hit, miss));
+        assert!(
+            hit <= first_hit + 16 && miss <= first_miss + 16,
+            "n={n} hit={hit} miss={miss}"
+        );
+    }
+}

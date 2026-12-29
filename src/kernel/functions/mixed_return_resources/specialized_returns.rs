@@ -286,6 +286,12 @@ pub(super) fn construct(
                 .ok()?
                 .ok()?
         };
+        evaluation = call_initialization::with_evaluated_body_clause(
+            evaluation,
+            spec,
+            &fact,
+            &evaluation_assumptions,
+        );
         let transferred = if let Some(admission) = admission.as_deref_mut() {
             admission.admit(&fact, assumptions)?
         } else {

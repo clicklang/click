@@ -22,7 +22,7 @@
 //! current memory: a missing extension loses facts and never keeps a false
 //! one.
 use super::opened_extent::{OpenedExtent, OpenedKey};
-use super::program_point::ProgramPointId;
+use super::program_point::{PathLink, ProgramPointId};
 use super::{
     CompositeResourceDefinition, ExecutionState, MemoryDerivation, ProgramPoint, Resource,
     ResourceContext, ResourceFact, ResourceMoment, ResourceOccurrenceId, SharedMemory, SpecPoint,
@@ -85,7 +85,7 @@ impl HeldSince {
     fn starting_at(state: &ExecutionState) -> Self {
         let base = ResourceMoment::current(state);
         let mut started = Self {
-            reached: base.place(),
+            reached: ResourceMoment::place_of(state),
             here: base.clone(),
             written: base.memory.clone(),
             produced: PersistentMap::default(),
@@ -100,13 +100,13 @@ impl HeldSince {
         started
     }
 
-    /// Name `now` as the place the record is extended to.
-    fn reach(&mut self, now: &ResourceMoment) {
-        if now.memory != self.reached.0 && !writes_only_private_locals(&self.reached.0, &now.memory)
-        {
-            self.written = now.memory.clone();
+    /// Extend the record to `state`, which `now` names.
+    fn reach(&mut self, state: &ExecutionState, now: &ResourceMoment) {
+        let place = ResourceMoment::place_of(state);
+        if place.0 != self.reached.0 && !writes_only_private_locals(&self.reached.0, &place.0) {
+            self.written = place.0.clone();
         }
-        self.reached = now.place();
+        self.reached = place;
         self.here = now.clone();
     }
 
@@ -263,14 +263,23 @@ fn writes_only_private_locals(before: &SharedMemory, after: &SharedMemory) -> bo
 }
 
 impl ResourceMoment {
-    pub(in crate::kernel) fn place(&self) -> (SharedMemory, Option<ProgramPointId>) {
-        (self.memory.clone(), self.point.id())
+    /// The memory and point `state` stands at.
+    pub(in crate::kernel) fn place_of(
+        state: &ExecutionState,
+    ) -> (SharedMemory, Option<ProgramPointId>) {
+        (intern_memory_ref(state.memory()), state.program_point_id())
     }
 
+    /// The moment that names `state`. A proof-only view of a point's state is
+    /// named as that state, which descriptions made before the view name.
     pub(in crate::kernel) fn current(state: &ExecutionState) -> Self {
+        Self::viewed_at(intern_memory_ref(state.memory()), state.memory_point())
+    }
+
+    fn viewed_at(memory: SharedMemory, point: PathLink) -> Self {
         Self {
-            memory: intern_memory_ref(state.memory()),
-            point: state.memory_point(),
+            memory: point.state_viewed_as(memory),
+            point,
             while_held: false,
         }
     }
@@ -299,10 +308,8 @@ impl StateDescription {
         let held = held.and_then(|held| held.0.clone()).filter(|record| {
             point.id().is_some() && record.reached == (memory.clone(), point.id())
         });
-        Self::reached_by(held, || ResourceMoment {
-            memory,
-            point: point.path_link().clone(),
-            while_held: false,
+        Self::reached_by(held, || {
+            ResourceMoment::viewed_at(memory, point.path_link().clone())
         })
     }
 
@@ -563,7 +570,7 @@ impl ExecutionState {
         HeldRecord(self.held_since.clone())
     }
 
-    fn live_held_since(&self) -> Option<&Arc<HeldSince>> {
+    pub(super) fn live_held_since(&self) -> Option<&Arc<HeldSince>> {
         self.held_since.as_ref().filter(|record| {
             !self.has_staged_steps()
                 && record.reached.1.is_some()
@@ -666,8 +673,8 @@ impl ExecutionState {
         }
         let mut record = before.held_since_here();
         let after = ResourceMoment::current(self);
-        let same_memory = after.memory == record.reached.0;
-        record.reach(&after);
+        let same_memory = ResourceMoment::place_of(self).0 == record.reached.0;
+        record.reach(self, &after);
         record.see(self.resources(), &after, same_memory);
         record.see_scopes(&self.population_access, &after);
         self.held_since = Some(Arc::new(record));
@@ -845,7 +852,7 @@ impl ExecutionState {
             .and_then(|record| record.withheld.as_deref())
             .map(|frame| {
                 let mut frame = frame.clone();
-                frame.reach(&ResourceMoment::current(self));
+                frame.reach(self, &ResourceMoment::current(self));
                 Arc::new(frame)
             });
     }
@@ -892,7 +899,7 @@ impl ExecutionState {
         }
         // An interface join installs what this state holds later, so the next
         // use of the record takes the changes from the arms, not this.
-        joined.reach(&now);
+        joined.reach(self, &now);
         self.held_since = Some(Arc::new(joined));
     }
 
@@ -919,7 +926,7 @@ impl ExecutionState {
         let head = ResourceMoment::current(top);
         let outer = entry.held_since_here();
         let mut record = outer.clone();
-        record.reach(&head);
+        record.reach(top, &head);
         if may_write {
             match withheld {
                 Some(withheld) => {
@@ -947,7 +954,7 @@ impl ExecutionState {
             inside = record.clone();
             inside.see(body.resources(), &head, true);
         }
-        inside.reach(&ResourceMoment::current(body));
+        inside.reach(body, &ResourceMoment::current(body));
         top.held_since = Some(Arc::new(record));
         body.held_since = Some(Arc::new(inside));
     }
@@ -1000,6 +1007,40 @@ mod tests {
             intern_memory_ref(state.memory())
         );
         assert_eq!(view.description().current, state.description().current);
+    }
+
+    #[test]
+    fn a_view_named_by_its_point_alone_is_described_as_the_state() {
+        // A predicate's argument carries a point and no record.
+        let _session = crate::kernel::VerificationSession::enter();
+        let state = ExecutionState::new().with_memory(SymbolicMemory::new());
+        let slot = Address::symbolic(Variable(910_002));
+        let view = state
+            .clone()
+            .with_initialization_view([], [(slot.clone(), 4)]);
+        let point = view.program_point();
+        assert_ne!(point.seen_memory(), intern_memory_ref(state.memory()));
+        assert_eq!(
+            StateDescription::at_point(&point).current,
+            state.description().current
+        );
+        assert_eq!(
+            ExecutionState::at_point(&point).description().current,
+            state.description().current
+        );
+        // Memory that is not known to be a view of the point's state is not
+        // taken for that state.
+        let other = state
+            .memory()
+            .clone()
+            .store(slot, crate::kernel::test_terms::int32_literal_value(1));
+        let other = state
+            .clone()
+            .with_materialized_memory_at_current_point(other);
+        assert_ne!(
+            StateDescription::at_point(&other.program_point()).current,
+            state.description().current
+        );
     }
 
     #[test]
