@@ -5014,6 +5014,11 @@ fn execute_verified_function_applications_with_suspension(
                 None => site.introduction(),
             };
             post_state.record_mint(Some(site.mint_id), origins);
+            if !application.statement_free
+                && let Some(binder) = resource.instance_binder()
+            {
+                post_state.record_handed_back(site.mint_id, binder, produced);
+            }
             let references =
                 match evaluate_resource_reference_arguments(&entry_contract_state, resource) {
                     Ok(references) => references,
@@ -5081,6 +5086,11 @@ fn execute_verified_function_applications_with_suspension(
                     fresh_resource_instance_fields(before.schema(), site, &mut variables, budget)?;
                 let introduction = site.introduction();
                 post_state.record_mint(Some(site.mint_id), origins);
+                if !application.statement_free
+                    && let Some(binder) = resource.instance_binder()
+                {
+                    post_state.record_handed_back(site.mint_id, binder, before.identity);
+                }
                 let mut after = before.clone().introduced(introduction);
                 after.fields = fields;
                 after

@@ -13497,6 +13497,116 @@ fn a_mint_is_named_and_found_in_constant_work_as_recorded_states_and_mints_grow(
     }
 }
 
+/// `R.resource(name)` is found by the call and the callee contract's name
+/// for the instance, however many calls handed back one of the same name
+/// before. A call nested in a wider region keeps the name whichever of the
+/// two the path recorded first.
+#[test]
+fn a_call_names_the_resource_it_hands_back_in_constant_work_as_calls_grow() {
+    use crate::kernel::model_fields::{MintId, ModelMint};
+    use crate::kernel::{
+        AlgebraicValue, InstanceId, InstanceIntroduction, IntegerTerm, Resource, ResourceContext,
+        ResourceFact, ResourceFieldSchema, ResourceFieldType, ResourceInstance, Variable,
+    };
+    let id = |n: u64| InstanceId::from_variable(Variable(n));
+    let by_call = ModelMint::Produced {
+        callee: "bind".into(),
+        by_proof_step: false,
+    };
+    let instance = |identity: InstanceId, mint: MintId| {
+        ResourceInstance::new(
+            identity,
+            "box".into(),
+            vec![].into(),
+            ResourceFieldSchema::new(vec![("tag".into(), ResourceFieldType::Integer)]).unwrap(),
+            vec![AlgebraicValue::Integer(IntegerTerm::constant_i64(0))].into(),
+        )
+        .unwrap()
+        .introduced(InstanceIntroduction::at(
+            ExecutionState::new().program_point().id(),
+            &by_call,
+            Some(mint),
+        ))
+    };
+    let point = |region: usize, kind: ProgramPointKind| ProgramPointRef {
+        region: CodeRegionRef::Region(region),
+        kind,
+    };
+    let mut recordings = Vec::new();
+    let mut lookups = Vec::new();
+    for size in [16u64, 64, 256] {
+        let mut recorded_states = RecordedStates::new();
+        let mut context = ResourceContext::new();
+        let mut state = ExecutionState::new();
+        let mut call = |recorded_states: &mut RecordedStates,
+                        index: u64,
+                        widened: Option<usize>| {
+            let mint = MintId::for_test(800_000 + index);
+            let entry = state.clone().with_resource_context(context.clone());
+            context = context
+                .clone()
+                .unchecked_with_fact(ResourceFact::own(Resource::Instance(instance(
+                    id(810_000 + index),
+                    mint,
+                ))));
+            state.record_mint(Some(mint), []);
+            state.record_handed_back(mint, "c", id(810_000 + index));
+            let exit = state.clone().with_resource_context(context.clone());
+            for region in widened.into_iter().chain([index as usize]) {
+                recorded_states.insert(point(region, ProgramPointKind::Entry), entry.clone());
+                recorded_states.insert(point(region, ProgramPointKind::Exit), exit.clone());
+            }
+        };
+        for index in 0..size {
+            call(&mut recorded_states, index, None);
+        }
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            call(&mut recorded_states, size, None);
+        });
+        recordings.push(work);
+        for index in [0, size / 2, size] {
+            let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
+                recorded_states
+                    .region_resource(&CodeRegionRef::Region(index as usize), "c")
+                    .map(ResourceInstance::identity)
+            });
+            assert_eq!(found, Ok(id(810_000 + index)), "{size}");
+            lookups.push(work);
+        }
+        assert!(
+            recorded_states
+                .region_resource(&CodeRegionRef::Region(0), "o")
+                .is_err(),
+            "{size}: a name the contract does not use"
+        );
+        // Of two regions that made the same mint the later one is the
+        // nested one; here the wider one is recorded first.
+        let nested = size + 2;
+        call(&mut recorded_states, nested, Some(nested as usize - 1));
+        assert_eq!(
+            recorded_states
+                .region_resource(&CodeRegionRef::Region(nested as usize), "c")
+                .map(ResourceInstance::identity),
+            Ok(id(810_000 + nested)),
+            "{size}"
+        );
+        let wide = CodeRegionRef::Region(nested as usize - 1);
+        assert_eq!(
+            recorded_states.region_resource(&wide, "c").is_ok(),
+            false,
+            "{size}: one region names the mint"
+        );
+    }
+    assert!(
+        recordings.windows(2).all(|pair| pair[0] == pair[1]),
+        "recording a call grew with earlier calls: {recordings:?}"
+    );
+    assert!(
+        lookups.iter().all(|work| *work == lookups[0]),
+        "finding a call's resource grew with earlier calls: {lookups:?}"
+    );
+}
+
 /// A recorded point names the proof-step mints its path made since the state
 /// recorded before it, where the point's state still holds the instance of
 /// that very mint: one made again before the point is not named. Recording

@@ -5008,7 +5008,7 @@ What a point is, every region selector (`function`, `statement(i)` chains,
 `region(N)`, `loop(i)`, `call(f, j)`, `call(j)`, `.test()`, `.assignment`,
 `.read`, `.and`, `.or`, `.ternary`), the points of a region (`.entry`,
 `.exit`, `.effect`, `.head`), the values a region names (`R.result`,
-`R.parameter(p)`, `R.read_event(i).result`, `R.allocation`, `R.footprint`),
+`R.parameter(p)`, `R.resource(c)`, `R.read_event(i).result`, `R.allocation`, `R.footprint`),
 point names (`let name = <point>;`), scoping at joins and in loops, and how a
 read at a point relates to its version point are in
 [Program points](../program-points.md).
