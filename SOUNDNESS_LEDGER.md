@@ -4733,3 +4733,4 @@ generated in resource bodies. Speed not measured.
 - 12:56 (real, 12-29): **485 READY 057774c3fa + 93886b7163** (23 local, on 6b8974c502); text pr-member-address-loops; 485 x 430 same function in loops.rs. design/ not swept: do it before the PR.
 - 13:09 (real, 12-29): 446 + repairs + 17's prototype 8bc9bea2cc: 25 losses -> 6 (4 = row 507; j2/1140, R7_463 with one-line proof way round). Full round then 23's attack, then USER.
 - 13:10 (real, 12-29): 459 gap 2 prototype (17): 8bc9bea2cc + f5565681be, +373 correct of 6,800, 0 lost, 0 wrong; goes in with 446; 17 attacks the combination.
+- 13:10 (real, 12-29): **#7710 BLOCKED: any held views + call with a resource hiding a pointer = internal error (all 4 builds; master verifies).** 14 repairs, adds bystander sets. 506 fix local 902205fb61 (20, ~100 lines, on 5b08925049), unfinished.
