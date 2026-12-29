@@ -1,0 +1,25 @@
+{
+  "units": {
+    "enum_composition": {
+      "language": "rust",
+      "sources": {
+        "slot.rs": {}
+      },
+      "crate": {
+        "name": "enum_composition",
+        "edition": "2021",
+        "features": [],
+        "roots": [
+          "enum_composition::collect",
+          "enum_composition::unpack",
+          "enum_composition::dispose",
+          "enum_composition::pack",
+          "enum_composition::take"
+        ],
+        "files": [
+          "slot.rs"
+        ]
+      }
+    }
+  }
+}

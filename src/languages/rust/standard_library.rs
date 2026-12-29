@@ -93,6 +93,7 @@ const LIBRARY_FUNCTIONS: &[(&[&str], &str)] = &[
     (&["Iter", "next", "on_expiry"], BORROWED_LIBRARY),
     (&["IterMut", "next"], BORROWED_LIBRARY),
     (&["IterMut", "next", "on_expiry"], BORROWED_LIBRARY),
+    (&["Vec", "drop"], CORE_LIBRARY),
     (&["Vec", "new"], CORE_LIBRARY),
     (&["Vec", "with_capacity"], CORE_LIBRARY),
     (&["Vec", "push"], CORE_LIBRARY),
@@ -128,12 +129,14 @@ pub(super) const BOX_DROP: &str = "Box::drop";
 /// The `core_method` of `core::mem::drop`, the abstract drop of a value.
 pub(super) const MEM_DROP: &str = "mem::drop";
 
-/// The importer name of the library's `Box` function `method` at the crate
-/// struct `record`, `Box::new<R>`.
-pub(super) fn box_function(method: &str, record: &str) -> String {
-    let (ty, name) = method.split_once("::").expect("a `Box::` method");
+/// The consuming vector cleanup contract for checked element glue.
+pub(super) const VEC_DROP: &str = "Vec::drop";
+
+/// The importer name of a library owner operation at one type argument.
+pub(super) fn owner_function(method: &str, argument: &str) -> String {
+    let (ty, name) = method.split_once("::").expect("a qualified owner method");
     let mut function = super::names::qualified_name([ty, name]);
-    super::names::push_type_argument(&mut function, record);
+    super::names::push_type_argument(&mut function, argument);
     function
 }
 

@@ -12213,6 +12213,11 @@ and [Rust import tests](https://github.com/clicklang/click/blob/master/tests/rus
 type Vec<T> {
     abstract;
 }
+fn Vec::drop<T>(v: Vec<T>) {
+    consumes Vec<T>(v);
+    requires forall (i: usize) { i < click::rust::vec::len(v) implies drop_ready<T>(click::rust::vec::get(v, i)) };
+}
+
 fn Vec::new<T>() -> Vec<T> {
     produces Vec<T>(result);
     ensures click::rust::vec::len(result) == 0u64;
@@ -12308,8 +12313,17 @@ element's resource through `Some` and leaves the shorter vector with the
 caller. Popping an empty vector returns `None`. Removing an element at
 `index` requires `index < v.len()`. It returns the selected element and
 its resource, leaves the earlier elements in place and shifts every later
-element left by one. Drop consumes the remaining
-vector, including any elements still in it. Shared borrows grant a view.
+element left by one.
+
+Drop consumes the vector and its remaining elements. For an element
+with a [custom destructor](../rust.md#dropping-owned-elements),
+`drop_ready<T>(x)` in the library template expands to the value
+preconditions of the checked `Destruct::drop_glue` method at `x`.
+The caller proves them for every initialized position. An empty
+vector satisfies this requirement even if the last value popped
+from it would fail the check.
+
+Shared borrows grant a view.
 Both index operations require an in-bounds index. A shared loan projects
 read access to the element cell and its value's type resource. It also
 keeps a view of the vector so other readers can borrow a slot while the

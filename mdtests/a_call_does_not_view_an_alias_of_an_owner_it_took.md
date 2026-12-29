@@ -30,5 +30,5 @@ void f(int32* a, int32* b, int32* c, int32 n) {
 ```
 
 ```expect
-fail: cannot prepare the call's borrow for `views c[0..n]`
+fail: separate(memory((b as (int32 *))[0..n]), memory((c as (int32 *))[0..n]))
 ```

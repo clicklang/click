@@ -522,6 +522,24 @@ impl Resource {
         }
     }
 
+    /// This description, which names a resource of `state`, as a fact made in
+    /// `state` states it. Replacing an argument can leave a resource described
+    /// in the current memory that has been held, under its new arguments,
+    /// since an earlier one. A constant number of indexed lookups per operand.
+    pub(in crate::kernel) fn restated_in(&self, state: &StateDescription) -> Self {
+        match self {
+            Self::Star(pair) => Self::star(pair.0.restated_in(state), pair.1.restated_in(state)),
+            _ => match self.moment() {
+                Some(moment) if moment.while_held && moment.memory == state.current.memory => {
+                    let plain = self.undescribed();
+                    let moment = state.moment_of(&plain, true);
+                    plain.with_moment(Some(moment))
+                }
+                _ => self.clone(),
+            },
+        }
+    }
+
     /// The resource of `state` that this description names: a description of
     /// other bytes names none, and stays as it is.
     pub fn held_in(&self, state: &StateDescription) -> Self {
