@@ -12712,7 +12712,9 @@ fn apply_verified_heap_allocation_delta(
     // the call, so this call has nothing to claim for it.
     for fact in output.owned_allocation_tokens() {
         if let Some(coverage) = fact.allocation_bounds_fact(&allocation_assumptions) {
-            effects.push(ExecutionPureFact::new(coverage));
+            // The call supplies these bounds. They are not a condition of the
+            // path on which its arguments are safe to evaluate.
+            effects.push(ExecutionPureFact::certified(coverage));
         }
         let Some((pointer, bytes)) = fact.allocation_size() else {
             continue;
