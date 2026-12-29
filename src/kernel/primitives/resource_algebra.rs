@@ -9037,12 +9037,19 @@ impl ResourceContext {
 
     /// Records, for each object a call left unwritten, what its caller holds as
     /// the call returns. `after` is the call's own state, where they were noted.
-    pub(in crate::kernel) fn retake_unwritten_holdings(&mut self, before: &Self, after: &Self) {
+    /// `apart` is what it held before pieces the call gave back rejoined: there
+    /// each clause is still held by itself.
+    pub(in crate::kernel) fn retake_unwritten_holdings(
+        &mut self,
+        before: &Self,
+        after: &Self,
+        apart: Option<&Self>,
+    ) {
         let (before, after) = (before.held_when_unwritten(), after.held_when_unwritten());
         let mut held = None;
         for (start, _, noted) in before.changed_entries(&after) {
             let Some(noted) = noted else { continue };
-            let held = held.get_or_insert_with(|| self.unwritten_holdings());
+            let held = held.get_or_insert_with(|| apart.unwrap_or(self).unwritten_holdings());
             let held = noted.is_some().then(|| held.clone());
             let recorded = &mut self.past_holdings_mut().held_when_unwritten;
             recorded.insert(start.clone(), held);
@@ -10634,13 +10641,16 @@ impl ResourceContext {
     /// left over that range's base: a call given `a[1..5]` as `a + 1` gives
     /// back `a[1..5]`, not `(a + 1)[0..4]`.
     ///
-    /// `produced` are seeds too. Two of them that meet at a symbolic edge stay
-    /// apart: the contract states them as two, and a caller that hands them on
-    /// could not find the edge again in their join.
+    /// `produced` are seeds too, each with the caller's range it was taken from
+    /// when the call gives back exactly a range it consumed. Such a piece
+    /// rejoins at symbolic edges as well, up to the ends of that range: the
+    /// caller held it so before the call. Any other join at a symbolic edge
+    /// would hide an edge the contract states, which a caller that goes on from
+    /// there could not find again.
     pub(crate) fn rejoined_memory_around(
         mut self,
         seeds: &[ResourceFact],
-        produced: &[ResourceFact],
+        produced: &[(ResourceFact, Option<MemoryRange>)],
         suppliers: &BTreeMap<Address, (Address, MemoryRange)>,
         assumptions: &PureFactContext,
     ) -> (Self, Option<Self>) {
@@ -10653,12 +10663,11 @@ impl ResourceContext {
             })
         };
         let mut separate = None;
-        // The entries that hold produced memory, through the joins below.
-        let mut holds_produced = produced
+        let seeds = seeds.iter().map(|seed| (seed, None));
+        let produced = produced
             .iter()
-            .filter_map(|seed| unsupported_entry(&self, seed))
-            .collect::<BTreeSet<_>>();
-        for seed in seeds.iter().chain(produced) {
+            .map(|(seed, taken_from)| (seed, Some(taken_from.as_ref())));
+        for (seed, produced) in seeds.chain(produced) {
             if seed.memory_own_range().is_none() {
                 continue;
             }
@@ -10684,8 +10693,18 @@ impl ResourceContext {
             };
             let mut joined_any = false;
             loop {
-                let kept_apart = |candidate: &ResourceEntryId| {
-                    holds_produced.contains(&entry) && holds_produced.contains(candidate)
+                let kept_apart = |candidate: &ResourceEntryId| match produced {
+                    None => false,
+                    Some(None) => true,
+                    // What lies past the range it was taken from.
+                    Some(Some(whole)) => {
+                        self.fact(*candidate)
+                            .memory_own_range()
+                            .is_none_or(|beside| {
+                                beside.end_pointer() == whole.start_pointer()
+                                    || beside.start_pointer() == whole.end_pointer()
+                            })
+                    }
                 };
                 let abutting = |fact: &ResourceFact| {
                     self.abutting_constant_memory(entry, fact, assumptions)
@@ -10712,16 +10731,11 @@ impl ResourceContext {
                 if symbolic && separate.is_none() {
                     separate = Some(self.clone());
                 }
-                let joins_produced =
-                    holds_produced.remove(&entry) | holds_produced.remove(&neighbour);
                 self.remove_entry(entry);
                 if self.storage.facts.contains_key(&neighbour) {
                     self.remove_entry(neighbour);
                 }
                 entry = self.storage.next_entry_id;
-                if joins_produced {
-                    holds_produced.insert(entry);
-                }
                 self.insert_fact(merged);
                 self = self
                     .restore_supported_projection_pairs(supported)
@@ -10731,7 +10745,9 @@ impl ResourceContext {
                 .zip(self.fact(entry).memory_own_range())
                 .filter(|((_, supplier), range)| {
                     // A piece that met nothing keeps the name it came back with.
-                    joined_any || range.base().object_base() == supplier.base().object_base()
+                    joined_any
+                        || (range.base().object_base() == supplier.base().object_base()
+                            && constant_memory_coordinates(range).is_some())
                 })
                 .and_then(|((start, supplier), range)| {
                     range_as_supplied(range, start, supplier, assumptions)
@@ -10740,11 +10756,7 @@ impl ResourceContext {
                 let mut supported = Vec::new();
                 let mut expansions = Vec::new();
                 if self.collect_removed_support(entry, &mut supported, &mut expansions) {
-                    let was_produced = holds_produced.remove(&entry);
                     self.remove_entry(entry);
-                    if was_produced {
-                        holds_produced.insert(self.storage.next_entry_id);
-                    }
                     self.insert_fact(ResourceFact::own_memory(restated));
                     self = self
                         .restore_supported_projection_pairs(supported)

@@ -2113,9 +2113,22 @@ void at_variable(uint8 *a, int32 i, int32 n) {
 }
 ```
 
-Two subranges one contract produces side by side stay two where they meet at a
-symbolic index: after `produces p[0..n]; produces p[n..8];` the caller holds
-both, not `p[0..8]`.
+At a symbolic index, only a range given back exactly as it was taken rejoins.
+One given back in pieces or in part keeps its edges there, against the other
+pieces and against what the caller held beside it: after
+`consumes c[i..k]; produces c[i..j]; produces c[j..k];` on `a[0..n]` the caller
+holds `a[0..i]`, `a[i..j]`, `a[j..k]` and `a[k..n]`, so `a[k]` is found by its
+index. At constant indices every piece rejoins.
+
+<!-- verified-example: mdtests/pieces_a_call_gives_back_at_variable_indices_are_found_again.md -->
+```click
+extern void split(int32* c, int32 l, int32 m, int32 h) {
+    requires 0 <= l and l <= m and m <= h;
+    consumes c[l..h];
+    produces c[l..m];
+    produces c[m..h];
+}
+```
 
 One call can borrow several elements of an array at positions in no known
 order. Each must be inside the array the caller held before the call, and no
