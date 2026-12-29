@@ -4508,3 +4508,4 @@ generated in resource bodies. Speed not measured.
 - 01:07 (real, 12-29): **437 NEW = 4e90438bd6562f70c5c355b8bef7e26438890dfe** (a05a1bb74f must not land: refused a correct false-condition fold); PR text: 'Five mdtests', add 'and a pointer stays usable after a call that takes a resource whose condition is false'. Gate, Clippy, wide run pending. Duplicate early return with 458: drop one.
 - 01:08 (real, 12-29): MERGED #8175 (455 docs; 24 of ours).
 - 01:10 (real, 12-29): lane 3: 46/95 (58aa2b1fea) SCANS on an indexed fold: saved_iterated_base_... 342/396/504, master 258 flat: MUST be fixed first (lane 13 told). 430: preserve_body_steps... 17.5 per statement vs limit 16 (master 16): lane 23 to remove the extra walk. No limits raised.
+- 01:11 (real, 12-29): MERGED #8176 (item 25; 25 of ours). No PR of ours open except #7710.
