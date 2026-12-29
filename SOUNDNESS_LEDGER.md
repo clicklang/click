@@ -4650,3 +4650,4 @@ generated in resource bodies. Speed not measured.
 - 08:06 (real, 12-29): 490 fix works (7, +75/-16 on 36494e76de): 72 -> 0 of 360 wrong, 0 lost so far; size-unreadable shapes: 430+437 closes one, the other open. Lands after 421.
 - 08:09 (real, 12-29): **446 READY = 2a73eae1f8 + 9890f25263** (19, base e8f845681a): +412, -18 (two names, 15 with way round, 3 none), 0 of 4,030 false, 1 expected message: lane 23 attacks, then USER. 494 is on master too.
 - 08:14 (real, 12-29): #8198 (481) MERGED (40 of ours); master 5976a08b98.
+- 08:15 (real, 12-29): 421 FINAL CANDIDATE = cb9f3ec0e8 (with master 5976a08b98), round running; on 36494e76de: gate, Clippy, design/ ok; 683 of 708 wrong refused, 87 of 947 correct lost (66+21), arena +3.9% (calls +42%). Page must reconcile with lane 12's causes.
