@@ -2831,6 +2831,16 @@ impl SourceExecutionLayout {
         self.data.sites.get(&index)
     }
 
+    /// The declarations visible where each statement starts and ends.
+    pub(in crate::surface) fn source_scopes(
+        &self,
+    ) -> impl Iterator<Item = &syntax::CSourceBindings> {
+        self.data
+            .sites
+            .values()
+            .flat_map(|site| site.scope().into_iter().chain(site.end_scope()))
+    }
+
     /// The declaration the C spelling `name` names at every point of
     /// `region`'s statement, from the scopes the front end recorded where
     /// the statement starts and ends; `None` where the statement itself

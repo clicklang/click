@@ -8620,6 +8620,9 @@ pub enum ProofTactic {
     /// closes its claims. It occupies no source position, so the tactics
     /// the author wrote keep their source indices; indexing unwraps it.
     Synthetic(Box<ProofTactic>),
+    /// One written step read once for each combination of C objects its names
+    /// can mean. The state the step runs in selects the reading.
+    Readings(std::sync::Arc<ProofReadings>),
     SmartExecute,
     ExecuteUntil(ExecutionPoint),
     Reveal(SyntaxProposition),
@@ -8714,6 +8717,90 @@ pub enum ProofTactic {
     /// rejected, and admissions are reported loudly and rejected by
     /// `click audit`, `click expand`, and the gate.
     Sorry,
+}
+
+/// The readings of one proof step that names a C object whose spelling the
+/// function gives to objects of different types.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProofReadings {
+    names: parser::StatementNames,
+    /// The spellings that select a reading.
+    read: BTreeSet<String>,
+    /// Never empty, and at least one parsed.
+    readings: Vec<ProofReading>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct ProofReading {
+    meanings: parser::NameMeanings,
+    tactic: Result<ProofTactic, ClickError>,
+}
+
+impl ProofReadings {
+    /// A reading that parsed. Every reading has the same source text and the
+    /// same nested steps.
+    pub(crate) fn written(&self) -> &ProofTactic {
+        self.readings
+            .iter()
+            .find_map(|reading| reading.tactic.as_ref().ok())
+            .expect("a step keeps readings only when one parsed")
+    }
+
+    /// The reading for the objects `state` binds the names to; without a
+    /// state, the names are read outside the body.
+    pub(crate) fn select(
+        &self,
+        state: Option<&crate::kernel::ExecutionState>,
+    ) -> Result<&ProofTactic, ClickError> {
+        let meanings = self
+            .read
+            .iter()
+            .filter_map(|name| {
+                let local = state?.locals().visible_local_declaration(name)?;
+                Some((name.clone(), self.names.declaration_type(local)?))
+            })
+            .collect::<parser::NameMeanings>();
+        self.readings
+            .iter()
+            .find(|reading| reading.meanings == meanings)
+            .map(|reading| reading.tactic.as_ref().map_err(Clone::clone))
+            .unwrap_or_else(|| {
+                Err(ClickError::new(format!(
+                    "Click does not know which objects {} name here",
+                    self.read
+                        .iter()
+                        .map(|name| format!("`{name}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )))
+            })
+    }
+
+    /// Transform each reading. One that does not transform is refused only
+    /// where a state selects it.
+    pub(crate) fn map(
+        &self,
+        mut transform: impl FnMut(&ProofTactic) -> Result<ProofTactic, ClickError>,
+    ) -> Result<ProofTactic, ClickError> {
+        let readings = self
+            .readings
+            .iter()
+            .map(|reading| ProofReading {
+                meanings: reading.meanings.clone(),
+                tactic: reading.tactic.clone().and_then(|tactic| transform(&tactic)),
+            })
+            .collect::<Vec<_>>();
+        if let Some(Err(error)) = readings.first().map(|reading| reading.tactic.clone())
+            && readings.iter().all(|reading| reading.tactic.is_err())
+        {
+            return Err(error);
+        }
+        Ok(ProofTactic::Readings(std::sync::Arc::new(ProofReadings {
+            names: self.names.clone(),
+            read: self.read.clone(),
+            readings,
+        })))
+    }
 }
 
 /// Whether these tactics are exactly one complete `sorry` body: a whole
@@ -9225,6 +9312,7 @@ impl ProofTactic {
                     .map(|entry| Obligation(Source(&entry.have.proof)))
                     .collect(),
             },
+            Self::Readings(readings) => readings.written().children(),
             Self::Have(have) => vec![Obligation(Source(&have.proof))],
             Self::IntroBlock { body, .. } => vec![Obligation(Script(body))],
             Self::Open(open) => vec![Continuing(Script(&open.tactics))],
@@ -9301,15 +9389,26 @@ impl ProofTactic {
                 hypothesis,
             } => vec![parameter, hypothesis],
             Self::Synthetic(inner) => inner.introduced_names(),
+            Self::Readings(readings) => readings.written().introduced_names(),
             _ => Vec::new(),
         }
     }
 }
 
 impl ProofTactic {
+    /// The step itself: a reading that parsed, for a step that keeps several.
+    /// For questions every reading answers alike.
+    pub(crate) fn written(&self) -> &Self {
+        match self {
+            Self::Readings(readings) => readings.written(),
+            tactic => tactic,
+        }
+    }
+
     pub fn class(&self) -> TacticClass {
         match self {
             Self::Synthetic(inner) => inner.class(),
+            Self::Readings(readings) => readings.written().class(),
             Self::PointLet { .. } => TacticClass::Simple(SimpleTactic::PointLet),
             Self::Step | Self::StepBind(_) | Self::StepContract(_) | Self::StepCall(_) => {
                 TacticClass::Simple(SimpleTactic::StatementTransition)

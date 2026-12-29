@@ -4734,6 +4734,22 @@ impl<'a> Proof<'a> {
     /// linear script runner computed for the written tactic it is about to
     /// check, or one a phase driver restores. Diagnostic addressing only,
     /// like [`Self::at_source_tactic`].
+    /// The state whose bindings a step's C names mean, or `None` where the
+    /// body's locals have left scope.
+    pub(in crate::surface::proof) fn naming_state(&self) -> Option<&ExecutionState> {
+        if let Some(execution) = self.execution() {
+            return (!execution.core.frontier.is_at_function_exit())
+                .then_some(&execution.core.state);
+        }
+        match self.context.as_ref() {
+            ProofContext::FixedState(context) => {
+                let frame = &context.fixed_state;
+                (frame.result.is_none() && !frame.at_exceptional_exit).then_some(frame.state)
+            }
+            ProofContext::Pure(_) | ProofContext::Execution(_) => None,
+        }
+    }
+
     pub(in crate::surface::proof) fn at_site(&self, site: &ProofStepSite) -> Self {
         Self {
             site: site.clone(),

@@ -4466,6 +4466,7 @@ fn block_tactic_entries(
             smart_container_alias_entries(tokens, token_range.clone(), tactic, &entry, entries);
             continue;
         }
+        let tactic = tactic.written();
         let arms: Option<Vec<&[ProofTactic]>> = match tactic {
             ProofTactic::IntroBlock { body, .. } => Some(vec![body]),
             ProofTactic::If(proof_if) => Some(vec![&proof_if.then_tactics, &proof_if.else_tactics]),
@@ -4549,7 +4550,7 @@ fn smart_container_alias_entries(
 ) {
     let body = |range: Range<usize>| tokens.child_blocks(&range).first().copied();
     let mut blocks: Vec<((usize, usize), &[ProofTactic])> = Vec::new();
-    match tactic {
+    match tactic.written() {
         ProofTactic::Have(have) => match &have.proof {
             SourceProof::Script(script) => {
                 if let Some(block) = body(tactic_tokens) {
@@ -5133,7 +5134,7 @@ fn collect_tactic_block_spans<'t>(
         spans.push(FlatSourceTactic {
             span: tokens[token_range.start].span.start..tokens[token_range.end - 1].span.end,
             tokens: token_range.clone(),
-            tactic: FlatTactic::Written(tactic),
+            tactic: FlatTactic::Written(tactic.written()),
         });
         match tactic {
             ProofTactic::Open(proof_open) => {

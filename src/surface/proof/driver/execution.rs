@@ -492,6 +492,9 @@ fn deferred_region_with_bindings(
             InternalProofNode::Done => {}
             InternalProofNode::Linear { tactics, .. } => {
                 for indexed in tactics {
+                    // An outcome reads its names outside the body.
+                    let outside = indexed.read_in(None).map_err(|_| Decline::Shape)?;
+                    let indexed = outside.as_ref();
                     let tactic = flat_post_execution_tactic(&indexed.tactic)
                         .or_else(|| {
                             // Keep the site of a step written in an outcome

@@ -1866,6 +1866,8 @@ fn expand_declared_resource_tactic(
     resource_definitions: &DeclaredResourceScope,
 ) -> Result<ProofTactic, ClickError> {
     match tactic {
+        ProofTactic::Readings(readings) => readings
+            .map(|reading| expand_declared_resource_tactic(reading.clone(), resource_definitions)),
         tactic @ (ProofTactic::ApplyTheorem(_)
         | ProofTactic::Witness(_)
         | ProofTactic::ApplyInduction { .. }

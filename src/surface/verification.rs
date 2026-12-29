@@ -466,7 +466,7 @@ pub(in crate::surface) struct AppliedProofs {
 
 fn collect_applied_theorems(tactics: &[ProofTactic], applied: &mut AppliedProofs) {
     for tactic in tactics {
-        match tactic {
+        match tactic.written() {
             ProofTactic::ApplyTheorem(application) => {
                 applied.theorems.insert(application.name.clone());
             }
@@ -1054,7 +1054,7 @@ pub(in crate::surface) fn tactic_procedure_ending_len(block: &FunctionBlock) -> 
 /// The first tactic in `tactics`, at any depth of proof control, that runs
 /// C or addresses a C control-flow point, by its source name.
 fn first_executing_tactic(tactics: &[ProofTactic]) -> Option<&'static str> {
-    tactics.iter().find_map(|tactic| match tactic {
+    tactics.iter().find_map(|tactic| match tactic.written() {
         ProofTactic::Step
         | ProofTactic::StepBind(_)
         | ProofTactic::StepContract(_)

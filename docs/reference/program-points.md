@@ -504,6 +504,12 @@ inside the statement that declares the local, such as one of its calls, does
 not tell which, and the name is refused there; `statement(i).entry` and
 `statement(i).exit` do.
 
+Outside `at(...)`, a bare C name in a proof step means the object it names
+where that step runs: the local while the local is in scope, and the global
+before its declaration and after the function's exit. The proof nested in a
+`have` runs where the `have` does and reads its names the same way
+(`mdtests/a_name_in_a_proof_step_means_the_object_visible_there.md`).
+
 A read never grants ownership: `at(point, name)` used as a resource names the
 instance's value, not a resource the proof holds
 (`mdtests/a_consumed_resource_instance_is_named_at_call_entry.md`,

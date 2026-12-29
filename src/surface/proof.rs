@@ -1442,6 +1442,23 @@ fn build_cases_node(
 const SYNTHETIC_CASES_SOURCE_INDEX_BASE: usize = usize::MAX / 4 * 3;
 const MAX_SYNTHETIC_CASES_DEPTH: usize = 1 << 16;
 
+impl IndexedTactic {
+    /// This step with its names read in `state`, or outside the body.
+    fn read_in(
+        &self,
+        state: Option<&ExecutionState>,
+    ) -> Result<std::borrow::Cow<'_, Self>, ClickError> {
+        let ProofTactic::Readings(readings) = &self.tactic else {
+            return Ok(std::borrow::Cow::Borrowed(self));
+        };
+        Ok(std::borrow::Cow::Owned(Self {
+            index: self.index,
+            source_index: self.source_index,
+            tactic: readings.select(state)?.clone(),
+        }))
+    }
+}
+
 fn indexed_linear_tactics(
     tactics: &[ProofTactic],
     index_offset: usize,
