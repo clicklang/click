@@ -627,7 +627,8 @@ local libc++ copy, which is not included.
 | 521 | after `lock; x = b->p; unlock;` the old x can still be compared with null though another thread may have freed the block (mutex protects its owner); visible or hidden pointer; on master | lane 14 | own small change after 430+437: ~15 lines in kernel/pthread.rs unlock step (estimate); loops with lock/unlock = main risk of losses |
 | 522 | same after pthread_create(worker, b) + join, worker's contract `owns bx(b)` may replace the block (hidden form tried); on master | lane 14 | CURED by lane 12's 430+437 (bbd1dfbbf0 local: 4 of 4 refused, 4 of 4 correct verify) |
 | 523 | a pointer local that only one branch arm set to p, compared after the arms join and p is freed, is accepted (UB; no wrong value found); on master 5976a08b98, no loop/call/resource needed; also a call result that is one of two values | at a join the local gets a fresh value and nothing records the arms' values | lane 26: record per joined pointer local which arm values it came from (100-150 lines guess); 508 needs it too |
-| 524 | a struct's padding byte is read after a call that may have left it unwritten, accepted when the struct went to the call inside a folded resource and is read before the unfold; UB, no wrong value proved; one form on master since before, the memset form opened between 9e5555f7cd and 66031a8638 (likely #8207, OURS) | lane 21 | TOP: lane 13 bisects, sizes, fixes |
+| 524 | a struct's padding byte is read after a call that may have left it unwritten, accepted when the struct went to the call inside a folded resource and is read before the unfold; UB, no wrong value proved; one form on master since before, the memset form opened between 9e5555f7cd and 66031a8638 (likely #8207, OURS) | lane 21 | cause: #8207's memset line widened it; a call returning a folded resource doesn't mark the padding of structs inside; lane 13's fix +157/-19 in 7 files building -> USER (over 150 lines, loses padding reads of a zeroed struct held folded) |
+| 525 | REGRESSION OF OURS (#8207): `memset(a, 0, sizeof *a)` then a loop with `owns *a` whose body folds, calls, unfolds is refused ('leaves memory uninitialized that was initialized at the loop head') | lane 13 | 21's loop-head repair (split off 319) to be tried alone; lands first |
 
 ## Large findings
 
@@ -4856,3 +4857,5 @@ generated in resource bodies. Speed not measured.
 - 19:46 (real, 12-29): 13 confirms 524: 6 of 18 false accepted on 9e5555f7cd, 15 on 66031a8638 (memset now hands its bytes back as written, #8207); 6/6 correct verify; likely cause: caller forgets own writes only for `uninitialized(...)` bodies, not for a plain clause over a padded struct. Fixing.
 - 19:50 (real, 12-29): **item 11 (test split) DROPPED: user's #8210 contains the same split (ed5e9135a0).** 7: 490, 440, 462, 460+467 dry-merge clean on 58c23e2643; rechecking 460/467/462 there. Typed text for 7 must lose 6b8e45aa55.
 - 19:56 (real, 12-29): 27: 516 fixed, stack re-split (hashes above replace 9787187724, 056ecb6cce); gates queued one at a time.
+
+- 19:59 (real, 12-29): 13: 520's ~20 lines cure all 22, 0 false in 5 loop sets.
