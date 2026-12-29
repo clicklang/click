@@ -4739,3 +4739,4 @@ generated in resource bodies. Speed not measured.
 - 13:25 (real, 12-29): correction (12): 45 of 70 refused, 25 accepted (20 unknown case, 5 witness); documented.
 - 13:27 (real, 12-29): 46/95: raise-lower cause fixed in held_since.rs, full round running; new hash comes (3815c52e9e not final).
 - 13:27 (real, 12-29): 46/95 repair = 55a0689017 (13 local), full round running; pr.md holds no complete false program: ok as is.
+- 13:28 (real, 12-29): **#7710 = 2b81da9b3c** (views loss repaired, 14/14; safe part of 506 included; new loss: resource owning only part of hidden block, lent beside a view, no proof way round). Full run + 20's attack running; bystander sets asked.
