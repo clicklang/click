@@ -14,6 +14,10 @@ int one_name(int *a, int i) {
 int two_names(int *a, int *q, int i) {
     return a[4];
 }
+
+int at_most_none(int *a, int *e, int i) {
+    return e[1];
+}
 ```
 
 ```click
@@ -34,6 +38,12 @@ int32 two_names(int32* a, int32* q, int32 i) {
     requires i == 7;
     owns a[4..7];
     views q[8..(i + 1)];
+}
+int32 at_most_none(int32* a, int32* e, int32 i) {
+    requires e == a + 1;
+    requires i <= 4;
+    owns e[1..3];
+    views a[4..i];
 }
 ```
 

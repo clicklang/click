@@ -736,6 +736,15 @@ const DISPLACED_STEPS: usize = 4;
 /// the start, and then all of them stand on the same one.
 pub(in crate::kernel) fn undisplaced_in(graph: &EqualityGraph, base: &Address) -> (Address, i128) {
     let mut place = undisplaced(base);
+    if !graph
+        .state
+        .lock()
+        .expect("equality graph")
+        .terms
+        .retains_sums()
+    {
+        return place;
+    }
     let mut term = graph.register_address(&place.0);
     let mut passed = Vec::new();
     for _ in 0..DISPLACED_STEPS {
@@ -2697,6 +2706,11 @@ impl EqualityGraph {
     pub(in crate::kernel) fn record_stated_pointer(&self, pointer: &Address) {
         let root = pointer.object_base();
         let computed = (root != *pointer).then_some(&root);
+        let displacement = pointer.offset_from_base(&root);
+        if displacement.and_then(|offset| offset.as_const()).is_none() {
+            let mut state = self.state.lock().expect("equality graph");
+            state.terms.record_indexed_from(&root, pointer);
+        }
         for pointer in std::iter::once(pointer).chain(computed) {
             let address = self.register_address(pointer);
             let mut state = self.state.lock().expect("equality graph");
@@ -2721,6 +2735,31 @@ impl EqualityGraph {
     pub(in crate::kernel) fn has_stated_pointers(&self) -> bool {
         let state = self.state.lock().expect("equality graph");
         state.terms.has_stated_endpoints()
+    }
+
+    /// Whether a stated pointer equality names an address computed from
+    /// `root` by an index. One at a constant distance is found from `root`
+    /// itself ([`Self::aliased_pointers_on_line_of`]).
+    pub(in crate::kernel) fn states_equality_by_index_from(&self, root: &Address) -> bool {
+        let state = self.state.lock().expect("equality graph");
+        state.terms.indexed_from(root).is_some()
+    }
+
+    pub(in crate::kernel) fn has_pointers_stated_by_index(&self) -> bool {
+        let state = self.state.lock().expect("equality graph");
+        state.terms.has_indexed_endpoints()
+    }
+
+    /// The addresses computed from `root` by an index that stated pointer
+    /// equalities name.
+    pub(in crate::kernel) fn pointers_stated_by_index_from(&self, root: &Address) -> Vec<Address> {
+        let state = self.state.lock().expect("equality graph");
+        let pointers = state.terms.indexed_from(root);
+        pointers
+            .into_iter()
+            .flat_map(|pointers| pointers.iter().cloned())
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+            .collect()
     }
 
     /// The endpoints of stated pointer equalities in an address class.

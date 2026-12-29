@@ -9,7 +9,7 @@ int f(int *p, int **pp, int **qq, int *z) { return *z; }
 ```
 
 ```click
-resource cell(a: int32*) { owns *a; }
+resource cell(a: int32*) { owns uninitialized(*a); }
 verifying "t.c";
 int32 f(int32* p, int32** pp, int32** qq, int32* z) {
     requires pp[0] == p;

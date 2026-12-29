@@ -132,7 +132,7 @@ fn a_chain_of_constant_steps_is_followed_a_fixed_way() {
             let ((near, far), work) = crate::instrumentation::measure_deterministic_work(|| {
                 (
                     graph.pointer_at_base(&external(1_200_000 + size - 3), &last),
-                    graph.pointer_at_base(&external(1_200_000), &last),
+                    graph.constant_gap(&external(1_200_000), &last),
                 )
             });
             (near, far, work)
