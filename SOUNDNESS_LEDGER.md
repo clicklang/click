@@ -4592,3 +4592,4 @@ generated in resource bodies. Speed not measured.
 - 05:28 (real, 12-29): **468 READY = 1f07d087e3d46ab88607db426693b8782c0d4835** (+337/-46 src, gate 11,481, Clippy, corpus audits same as master, design/ 0 lost, 0 of 314 false, +47 true, 0 lost): USER item 8. 475: 45 probes, no false contract; lost proofs only. Lane 20 next: 475+476 draft.
 - 05:36 (real, 12-29): 472 b670022e5e gate passed 11,479; audits being read. 473 gate running.
 - 05:37 (real, 12-29): **472 READY = b670022e5e** (gate, Clippy, audits as master; no nightly): USER item 1. 480 docs text saved; I confirmed the gap and the way round.
+- 05:37 (real, 12-29): **USER: OK to all eight** (458+463+460/467+462+469+472; option A in #7710; merge #7710 after 481+A+full run+design/; docs 417+480; nightly test; 436; 451; 468).
