@@ -633,6 +633,7 @@ local libc++ copy, which is not included.
 | 527 | FALSE REFUSAL (old): a Rust generic method inside a generic impl is refused: signature mismatch `H<T>` against `H<u32>` | lane 29 | cause + size, local fix if small |
 | 528 | internal message 'execution identity beside a live state' when a popped `Result` whose payload has a Drop is ignored; `match` in the proof avoids it (old) | lane 29 | cause + size; wording to the user |
 | 529 | SEVERE, wrong value (old): two instances of a generic function without self inside a generic Rust impl get one name when only the method's own type arguments differ, and both calls use the types recorded last; a truncated value verifies | lane 29: `qualified_function_name_at` (languages/rust/charon.rs) omits the method's own type arguments; complete program: do not push | lane 29 fixes with 527 -> standing approval if small |
+| 530 | in a generic resource a C field named like the type parameter (`p->T`) is replaced by the type argument, and `<` ... `>>` in an expression pairs as a type list so a value named like a parameter is renamed: the resource says something else than it reads; no false `ensures` about C (every use misreads alike); correct ones refused too; old | lane 23: surface/parser/contract_bindings.rs | lane 23 fixes (a few lines) -> standing approval |
 
 ## Large findings
 
@@ -4874,3 +4875,5 @@ generated in resource bodies. Speed not measured.
 - 20:31 (real, 12-29): **12: 430+437 = 5f2aed9254** on 58c23e2643, gate 11,562 ok; audits, design, wide sample running; witness fix 8266b95f28 local (+78/-7; compare with #7710 first). 26 rebases, 23 attacks.
 
 - 20:35 (real, 12-29): 29: 469, 472, 473 hashes stay on 58c23e2643 (dry merge clean); **489 new hash ccf725c9b6**, gate running.
+
+- 20:37 (real, 12-29): 23: #8210 kernel/C++/generics: only row 530 (old); ~4,000 random generic resources right; stored programs running.
