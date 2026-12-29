@@ -1,0 +1,73 @@
+{
+  "schema": 1,
+  "units": {
+    "fixture": {
+      "language": "c++",
+      "lock": {
+        "c++": {
+          "sources": {
+            "sink.cpp": {
+              "compilation_database_sha256": "474cee38c1e5acf15edbabda8808f63308deecbbc680cfab6232139aebc41a77",
+              "dependencies": {},
+              "logical_source_sha256": "4a46e5c9815fde51ebab880c0019831caa5eb87bb8d4345cda05fa69b600caa3",
+              "prepared_roots": [
+                "$unit",
+                "$project"
+              ],
+              "profile": {
+                "compilation_command": [
+                  "clang++",
+                  "-x",
+                  "c++",
+                  "-std=c++20",
+                  "--target=x86_64-unknown-linux-gnu",
+                  "-fno-exceptions",
+                  "-fno-rtti",
+                  "-O2",
+                  "-fno-strict-aliasing",
+                  "-funsigned-char",
+                  "-ffreestanding",
+                  "-nostdinc",
+                  "-nostdinc++",
+                  "-c",
+                  "sink.cpp",
+                  "-o",
+                  "sink.cpp.o"
+                ],
+                "compilation_directory": "$unit",
+                "compilation_file": "sink.cpp",
+                "exceptions": false,
+                "frontend": "clang",
+                "frontend_version": "clang version 19.1.7",
+                "rtti": false,
+                "standard": "c++20",
+                "target": "x86_64-unknown-linux-gnu"
+              },
+              "schema": 6,
+              "source_sha256": "4a46e5c9815fde51ebab880c0019831caa5eb87bb8d4345cda05fa69b600caa3"
+            }
+          }
+        },
+        "envelope": 1,
+        "frontend": {
+          "identity": "51c3885986555be5dec0b181e2d107fdeae84d1f6854a4315edadbe463b7c6fc",
+          "name": "clang"
+        },
+        "sources": {
+          "sink.cpp": {
+            "artifact": {
+              "bytes": 9223,
+              "path": ".click/captures/fixture/sink.cpp.click-cpp.json",
+              "sha256": "737f065d88aee208286fcd97cc4da2a1ab26cfd180ea57c82f001d492efee8f1"
+            },
+            "identity": "813ec2c108d61455dc6b0147cb30233fd2a72e3361b9d76dc360b974c5ffb2f0",
+            "inputs": {
+              "$unit/sink.cpp": "4a46e5c9815fde51ebab880c0019831caa5eb87bb8d4345cda05fa69b600caa3"
+            }
+          }
+        },
+        "unit": "ab37719cd310073898ff7212c3642fa1150def5b833f9750d0ca1e9cf2857fa2"
+      }
+    }
+  }
+}

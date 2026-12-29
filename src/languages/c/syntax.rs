@@ -2282,6 +2282,11 @@ impl CStatementSite {
         self.scope.as_ref()
     }
 
+    /// The declarations visible where this statement ends; see the field.
+    pub fn end_scope(&self) -> Option<&CSourceBindings> {
+        self.end_scope.as_ref()
+    }
+
     /// The declaration `name` names at every point inside this statement:
     /// the one visible both where the statement starts and where it ends.
     /// `None` when the statement itself declares `name`, or a scope is not

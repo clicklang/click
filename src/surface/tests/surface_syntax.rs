@@ -4254,6 +4254,19 @@ fn a_rust_sidecar_states_its_signature_in_rust_syntax() {
             "verifying \"cells.rs\"; impl cells::Cell<i32> { fn get(&self) -> i32 { ensures result == 0; } }",
             "a generic struct's methods are written once",
         ),
+        // None has a body at these types that a proof could be checked against.
+        (
+            "verifying \"cells.rs\"; impl<U> Destruct for cells::Cell<Box<U>> { fn drop_glue(self) { ensures true; } }",
+            "a generic type's destructor is written once",
+        ),
+        (
+            "verifying \"cells.rs\"; impl Drop for cells::Cell<i32> { fn drop(&mut self) { ensures true; } }",
+            "a generic type's destructor is written once",
+        ),
+        (
+            "verifying \"cells.rs\"; impl Destruct for cells::Cell<i32> { fn drop_glue(self) { ensures true; } }",
+            "a generic type's destructor is written once",
+        ),
     ] {
         let error = parser::parse(source).expect_err("the signature is refused");
         assert!(error.message.contains(expected), "{source}: {error:?}");
@@ -6212,4 +6225,36 @@ fn equality_of_values_whose_type_owns_a_cell_compares_the_cells() {
     assert!(conjuncts(&generic_cast).is_none(), "{generic_cast:?}");
     let references = ensures("fn same(a: &u32, c: &u32) -> bool { ensures a == c; }");
     assert!(conjuncts(&references).is_none(), "{references:?}");
+}
+
+/// An instance borrows its generic function's parameter names, so nothing
+/// else marks it as a declaration without a body.
+#[test]
+fn an_instance_of_a_generic_function_is_not_a_proof_target() {
+    use crate::languages::SourceLanguage;
+    use crate::languages::interface::{ImportedFunction, InterfaceType};
+    let function = |generic: Option<&str>| {
+        ImportedFunction::external(InterfaceType::Int32, "read".into(), vec![])
+            .with_generic_instance(generic.map(Into::into))
+    };
+    let check = |head: &str, generic| {
+        let file = parser::parse(&format!(
+            "verifying \"add.rs\"; {head} fn read() -> i32 {{ ensures result == 0; }}"
+        ))
+        .unwrap();
+        let blocks = file
+            .function_blocks()
+            .iter()
+            .map(|block| (block.signature().name(), block))
+            .collect();
+        verification::named_by_extern_head(&blocks, &function(generic), SourceLanguage::Rust)
+            .map(|_| ())
+    };
+    check("extern", Some("generic")).unwrap();
+    check("", None).unwrap();
+    let error = check("", Some("generic")).unwrap_err();
+    assert!(
+        error.message.contains("has no body of its own to verify"),
+        "{error:?}"
+    );
 }

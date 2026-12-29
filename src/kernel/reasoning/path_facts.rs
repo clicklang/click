@@ -119,8 +119,8 @@ pub enum LoweringIntroduction {
     WrittenImplication,
     /// A `Not` written as a spec, and therefore Surface, negation.
     WrittenNegation,
-    /// A `Not` introduced by lowering a written `!=` comparison. The source
-    /// has no separate negation connective to consume.
+    /// A `Not` introduced by a comparison, including an algebraic equality
+    /// compared to `false`. There is no written negation to consume.
     ComparisonNegation,
     /// A `ForAll` written as a spec, and therefore Surface, universal.
     /// `name` is the written binder spelling and `variable` is the exact

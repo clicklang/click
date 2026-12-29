@@ -1003,6 +1003,10 @@ The chosen value goes in the ordinary call map. A map containing only
 values preserves a bare call's implicit input and output instances.
 Transfer checks the resource at that value, including its other facts and
 ownership conditions.
+Paths of one call can have different lengths, as `c ? "abc" : "a"` does.
+Each is checked at its own, and the step then has several successors, so the
+implicit tail splits the proof on their condition and plans each case again.
+A step that ends with one path but two lengths is refused, naming both.
 Checked-only replay has no planner. If the shape is unsupported or the
 literal is ambiguous, the caller can supply the parameter explicitly.
 
