@@ -85,7 +85,6 @@ Verifier source: +6,014 / -614 lines. 223 new mdtests.
 
 ## How far to trust it
 
-The full suite, Clippy and the fact-stability audit pass. Lanes 20 and 21 attacked
-a46e26b70e last, this version before two merges with master and one small fix they needed, and got no
-false program accepted. But "no false proof found" has been wrong seventeen times on this
+The full suite, Clippy and the fact-stability audit pass. Lane 20
+attacked this commit last, and lane 21 the version before it. Neither got a false program accepted. But "no false proof found" has been wrong seventeen times on this
 branch, most recently on 28 December. Rust loops and generic values are the least tested part.

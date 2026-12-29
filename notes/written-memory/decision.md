@@ -194,10 +194,11 @@ come from an earlier version, and measuring them again changed none of them.
   the fact-stability audit finds no failure.
 - Of the 243 nightly tests I picked as closest to the change, 242 pass. The other,
   `charon_vector_loan_proofs_expand_and_replay`, fails on that master too, with the same error.
-- Lane 20 rechecked a46e26b70e, before two merges with master and a small fix they needed: no false program accepted, no correct one newly lost. Of its 82 mutex
+- Lane 20 rechecked this version: no false program accepted, none lost against a46e26b70e, the version
+  before two merges with master and a small fix they needed. On that version, of its 82 mutex
   programs, 17 verdicts changed. All 82 now match master, checked on one version before and
   one after the master this is based on.
-- Lane 21 rechecked it too, the coordinator reports: no false program accepted, none lost.
+- Lane 21 rechecked a46e26b70e too, the coordinator reports: no false program accepted, none lost.
 - The second repair below was attacked only with changed contracts of one Rust example. Lane 20 could not
   reach it from C++.
 
@@ -223,6 +224,8 @@ new test for "the same memory under another name" skipped memory held as `uninit
 | Lane 20, random, on 58aa2b1fea | 720 | 0 |
 | Lane 20, C++ templates and C, on a46e26b70e, alone and with its row 432 fix | 1,170 and 40 older ones | 0 |
 | Lane 20, changed contracts of a Rust enum's drop, on a46e26b70e | 9 | 0 |
+| Lane 20, two names for one array around calls, on 3815c52e9e | 636 | 0 |
+| Lane 20, C++ templates and C again, and observed counts, on 3815c52e9e | 1,184 | 0 |
 | Lane 21, new C loops, on 58aa2b1fea | 847 | 0 |
 | Lane 20, on 028ce2bd57 with its row 432 fix | 2,810 | 0 |
 | Lane 21, generic C++ objects and loops, on 028ce2bd57 | part of 940 programs | 0 (13e667f89e: 112) |
