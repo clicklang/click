@@ -4748,3 +4748,4 @@ generated in resource bodies. Speed not measured.
 - 13:50 (real, 12-29): **430+437 = ccf7284c4b** (12 local; witness loss repaired; 20 of 70 field-only wrong ones left, documented); full checks restarted.
 - 13:54 (real, 12-29): design/ sweep clean for 484 and 485; texts updated. 444 rule 1 waits for 12's final hash.
 - 13:57 (real, 12-29): **#7710 2b81da9b3c REJECTED: new hole (bytes owned under an undecided condition beside a view; ASan-confirmed w/ extern) + mdtest two_returned_resources_may_borrow_one_input fails.** 14 repairs. 506 rest (threads, wording) = 20 after #7710.
+- 14:10 (real, 12-29): 430+437: raise-lower repaired in the change (facts stated after the marks; 11 files 0 failing), 26's wrong program refused, scaling linear in depth and cases; full audits + round running; hash to come.
