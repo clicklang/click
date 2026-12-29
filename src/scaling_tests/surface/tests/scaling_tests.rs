@@ -14568,12 +14568,13 @@ void f(int32* z, int32* d, int32 len, int32 cap) {{
 }
 
 /// A given resource whose size has a value only under what its fold knew is
-/// read by visiting each of its clauses once more.
+/// read by visiting each of its clauses once more, and each clause of the
+/// field-free resources it owns.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: a debug verify per size"]
 fn a_call_given_a_resource_with_an_unbounded_size_is_linear_in_its_clauses() {
-    let work = |clauses: usize| {
+    let work = |clauses: usize, nested: bool| {
         let list = |part: &dyn Fn(usize) -> String| pointers(clauses, "", part);
         let c = format!(
             "void drop(long *d, int n{0});\n\
@@ -14583,6 +14584,7 @@ fn a_call_given_a_resource_with_an_unbounded_size_is_linear_in_its_clauses() {
         );
         let click = format!(
             r#"verifying "probe.c";
+resource longs(q: int64*, n: int32) {{ owns q[0..n]; }}
 resource buf(d: int64*, n: int32{}) {{
     field v: int32;
     owns allocation(d, n * 8);
@@ -14600,17 +14602,23 @@ void f(int32* z, int64* d, int32 n{2}) {{
     close();
 }}"#,
             list(&|i| format!(", p{i}: int64*")),
-            list(&|i| format!("owns p{i}[0..n];\n    ")),
+            list(&|i| if nested {
+                format!("owns longs(p{i}, n);\n    ")
+            } else {
+                format!("owns p{i}[0..n];\n    ")
+            }),
             list(&|i| format!(", int64* p{i}")),
             list(&|i| format!(", p{i}")),
         );
         verified_work_of(&c, &click, |name| name == "step")
     };
-    let [first, second, third] = [4, 8, 16].map(work);
-    assert!(
-        first > 0 && third - second <= 3 * (second - first) + 64,
-        "{first} {second} {third}"
-    );
+    for nested in [false, true] {
+        let [first, second, third] = [4, 8, 16].map(|clauses| work(clauses, nested));
+        assert!(
+            first > 0 && third - second <= 3 * (second - first) + 64,
+            "nested {nested}: {first} {second} {third}"
+        );
+    }
 }
 
 /// Work to verify `program` over one owned int beside `size` resources of

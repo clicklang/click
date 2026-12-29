@@ -10477,7 +10477,13 @@ fn open_plain_instance_body(
         .assume_entry_clause_spans()
         .assume_held_resource_domains();
     evaluated_plain_body(&evaluation, definition, definitions, &assumptions).or_else(|| {
-        let assumptions = with_held_clause_domains(&evaluation, &definition.contains, &assumptions);
+        let assumptions = with_held_clause_domains(
+            &evaluation,
+            definition,
+            definitions,
+            &assumptions,
+            &mut Vec::new(),
+        );
         let stated = lowered_body_facts(
             &evaluation,
             &definition.contains,
@@ -10496,17 +10502,25 @@ fn open_plain_instance_body(
 /// `assumptions` with what the clauses of a held body need to have values, such
 /// as that `n * 8` does not overflow. The fold that made the body evaluated
 /// them, so each has its one defined value; an expression with several values,
-/// and a clause whose guard is not known to hold, add nothing. Visits each
-/// clause once.
-fn with_held_clause_domains(
+/// and a clause whose guard is not known to hold, add nothing. A field-free
+/// resource the body owns was folded too, so its clauses count when its body is
+/// decided. Visits each clause of that tree once; `inside` holds the families
+/// being read, so that a recursive one is not entered again.
+fn with_held_clause_domains<'a>(
     evaluation: &ExecutionState,
-    contains: &[ResourceSpec],
+    definition: &'a CompositeResourceDefinition,
+    definitions: &'a [CompositeResourceDefinition],
     assumptions: &PureFactContext,
+    inside: &mut Vec<&'a str>,
 ) -> PureFactContext {
+    if inside.contains(&definition.name()) {
+        return assumptions.clone();
+    }
+    inside.push(definition.name());
     let mut budget = ExecutionBudget::beside_live_state();
     let mut evaluation = evaluation.clone();
     let mut assumptions = assumptions.clone();
-    for clause in contains {
+    for clause in &definition.contains {
         crate::instrumentation::record_deterministic_work(1);
         if !matches!(
             resource_spec_guard_is_active(
@@ -10532,6 +10546,7 @@ fn with_held_clause_domains(
             }
             _ => continue,
         };
+        let mut values = Vec::new();
         for expression in expressions {
             let Ok(paths) = crate::kernel::spec::evaluate_resource_child_argument_paths(
                 &evaluation,
@@ -10549,6 +10564,34 @@ fn with_held_clause_domains(
             if let (Some(path), None) = (defined.next(), defined.next()) {
                 assumptions =
                     assumptions_with_path_context(&assumptions, &path.facts, &path.obligations);
+                if let ExpressionOutcome::Value(value) = &path.outcome {
+                    values.push(value.native().into_owned());
+                }
+            }
+        }
+        if let ResourceTerm::Composite { name, .. } = clause.term()
+            && let Some(nested) = resource_definition(definitions, name)
+            && nested.matched.is_none()
+            && nested.payloads.is_none()
+            && nested.witnesses.is_empty()
+            && nested.parameters.len() == values.len()
+        {
+            let mut body = ExecutionState::at_state(&evaluation);
+            body.resources = evaluation.resources.clone();
+            for (parameter, value) in nested.parameters.iter().zip(values) {
+                body.locals.set_typed(
+                    parameter.binding_name().clone(),
+                    value,
+                    parameter.program_type(),
+                );
+            }
+            let decided = nested.condition.as_ref().is_none_or(|condition| {
+                evaluate_guarded_contract_condition(condition, &body, &assumptions, &mut budget)
+                    == Some(true)
+            });
+            if decided {
+                assumptions =
+                    with_held_clause_domains(&body, nested, definitions, &assumptions, inside);
             }
         }
         // A later clause may read a pointer or a size from this one's cells.
@@ -10559,6 +10602,7 @@ fn with_held_clause_domains(
             evaluation.resources = evaluation.resources.unchecked_with_facts([cells]);
         }
     }
+    inside.pop();
     assumptions
 }
 
