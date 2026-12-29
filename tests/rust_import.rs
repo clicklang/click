@@ -8666,7 +8666,6 @@ fn charon_collection_drop_cannot_hide_recursive_cleanup() {
     }
 }
 
-#[cfg(not(feature = "fast-gate"))]
 const INDEXED_OWNERS: &str = include_str!("../design/charon-trial/indexed-owners/items.click");
 
 #[test]

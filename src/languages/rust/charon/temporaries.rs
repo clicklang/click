@@ -4253,10 +4253,10 @@ fn tested_then_read(
     }
 }
 
-/// Recover the written Vec receiver of a compiler-selected slice call.
+/// Recover the source receiver of a compiler-selected slice call.
 /// Keep receiver evaluation before argument evaluation, including when
 /// an argument calls an observer. Return the splits of existing handles.
-pub(super) fn vector_receivers(
+pub(super) fn slice_receivers(
     locals: &mut Vec<Place>,
     blocks: &mut [MirBlock],
     temporaries: &BTreeSet<MirLocalId>,
@@ -4451,7 +4451,7 @@ pub(super) fn vector_receivers(
                 arguments[0] = value;
                 removed.insert(local);
             } else {
-                // Save the vector pointer where the conversion ran. A
+                // Save the owner pointer where the conversion ran. A
                 // later argument must never cause it to be re-evaluated.
                 let [parameter] = methods[name].parameters.as_slice() else {
                     return Err(refused());

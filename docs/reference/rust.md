@@ -2683,9 +2683,10 @@ consumes `Option<Box<borrowed_boxes::Cell>>(*o)` and leaves `None`.
 A box can hold a record with a `Drop` implementation, as in `latched`
 above. Import refuses a struct that has both its own `Drop` implementation
 and compiler-generated drop glue for its fields
-("destructor of a struct holding a box"). A struct with its own `Drop`
-that holds a vector is refused too ("destructor of a struct holding a
-vector").
+("destructor of a struct holding a box"). The same restriction applies
+to a struct with its own `Drop` and a field holding a `Vec` or `VecDeque`,
+including through nested `Option` and `Result` payloads. The refusal names
+the indexed owner in the field.
 
 ## Option values
 

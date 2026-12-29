@@ -1791,6 +1791,15 @@ impl Adapter<'_> {
                         Type::Parameter { .. } | Type::Record { .. } | Type::Box { .. }
                     ))
     }
+    /// In the imported library enums (Option and Result), each type
+    /// argument is one possible payload. Crate types require their
+    /// declared fields instead. Never look through an opaque owner.
+    fn library_payloads<'t>(&self, ty: &'t a::Ty) -> &'t [a::Ty] {
+        match ty.kind() {
+            a::TyKind::Adt(r) if self.library_enum(ty) => r.generics.types.as_raw_slice(),
+            _ => &[],
+        }
+    }
     /// A record containing an owning field needs its compiler drop glue.
     fn record_holds_box(&self, id: a::TypeDeclId) -> Result<bool, String> {
         Ok(self
@@ -1800,14 +1809,18 @@ impl Adapter<'_> {
     }
     fn holds_box(&self, ty: &a::Ty) -> bool {
         matches!(ty.kind(), a::TyKind::Adt(b) if b.builtin == Some(a::BuiltinAdt::Box))
-            || self.option_payload(ty).is_some_and(|p| self.holds_box(p))
-            || self
-                .result_payloads(ty)
-                .is_some_and(|(a, b)| self.holds_box(a) || self.holds_box(b))
+            || self.library_payloads(ty).iter().any(|p| self.holds_box(p))
+    }
+    fn held_collection(&self, ty: &a::Ty) -> Option<super::standard_library::IndexedOwner> {
+        self.indexed_type(ty).map(|(owner, _)| owner).or_else(|| {
+            self.library_payloads(ty)
+                .iter()
+                .find_map(|p| self.held_collection(p))
+        })
     }
     /// Whether a drop of a value of `ty` is the abstract drop: `ty` is a
     /// crate struct with no `Drop` of its own and no glue the import checks,
-    /// one of whose fields is a value of a type parameter or holds a vector.
+    /// one of whose fields is a parameter value or holds an indexed owner.
     fn drops_abstractly(&self, ty: &a::Ty) -> Result<bool, String> {
         let Ok(id) = self.struct_id(ty) else {
             return Ok(false);
@@ -1821,15 +1834,9 @@ impl Adapter<'_> {
             return Ok(false);
         }
         Ok(self.fields(id)?.iter().any(|field| {
-            matches!(field.ty.kind(), a::TyKind::TypeVar(_)) || self.holds_vec(&field.ty)
+            matches!(field.ty.kind(), a::TyKind::TypeVar(_))
+                || self.held_collection(&field.ty).is_some()
         }))
-    }
-    fn holds_vec(&self, ty: &a::Ty) -> bool {
-        self.indexed_type(ty).is_some()
-            || self.option_payload(ty).is_some_and(|p| self.holds_vec(p))
-            || self
-                .result_payloads(ty)
-                .is_some_and(|(a, b)| self.holds_vec(a) || self.holds_vec(b))
     }
     /// The drop of the value of type `ty` in a box, before the box is
     /// freed: the drop a local of that type has. A record runs its
@@ -4388,12 +4395,15 @@ pub(super) fn decode_with_interfaces(
         if adapter.enums.contains_key(id) {
             continue;
         }
-        if adapter
+        if let Some(owner) = adapter
             .fields(*id)?
             .iter()
-            .any(|field| adapter.holds_vec(&field.ty))
+            .find_map(|field| adapter.held_collection(&field.ty))
         {
-            return Err(unsupported("destructor of a struct holding a vector"));
+            return Err(unsupported(&format!(
+                "destructor of a struct holding `{}`",
+                owner.name
+            )));
         }
     }
     let mut records = Vec::new();
@@ -4929,7 +4939,7 @@ pub(super) fn decode_with_interfaces(
         // Dead pure writes, such as a drop flag or a discriminant the
         // branch re-tests, would otherwise hide a call result's shape.
         temporaries::remove_unused(&mut locals, &mut blocks, &temporaries);
-        let nested = temporaries::vector_receivers(
+        let nested = temporaries::slice_receivers(
             &mut locals,
             &mut blocks,
             &temporaries,

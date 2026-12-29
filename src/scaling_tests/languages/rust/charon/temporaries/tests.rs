@@ -254,11 +254,11 @@ fn vector_receivers_require_an_isolated_conversion() {
         let mut reused = blocks.clone();
         reused[2 * n].statements.push(assign("other", local("s0")));
         assert!(
-            super::super::vector_receivers(&mut locals.clone(), &mut reused, &temps, &methods)
+            super::super::slice_receivers(&mut locals.clone(), &mut reused, &temps, &methods)
                 .is_err()
         );
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-            super::super::vector_receivers(&mut locals, &mut blocks, &temps, &methods).unwrap();
+            super::super::slice_receivers(&mut locals, &mut blocks, &temps, &methods).unwrap();
         });
         assert!(locals.is_empty());
         assert!(
@@ -353,11 +353,11 @@ fn vector_receiver_survives_a_chain_of_observers_at_its_original_site() {
         let mut reused = blocks.clone();
         reused[n + 2].statements.push(assign("other", local(saved)));
         assert!(
-            super::super::vector_receivers(&mut locals.clone(), &mut reused, &temps, &methods)
+            super::super::slice_receivers(&mut locals.clone(), &mut reused, &temps, &methods)
                 .is_err()
         );
         let (nested, work) = crate::instrumentation::measure_deterministic_work(|| {
-            super::super::vector_receivers(&mut locals, &mut blocks, &temps, &methods).unwrap()
+            super::super::slice_receivers(&mut locals, &mut blocks, &temps, &methods).unwrap()
         });
         assert!(nested.is_empty());
         assert_eq!(locals.len(), 1);
