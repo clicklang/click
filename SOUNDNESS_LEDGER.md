@@ -558,6 +558,7 @@ local libc++ copy, which is not included.
 | 452 | 21 | crash (`scalar cell read kind`) on `owns *this;` for a C++ template record with a plain array before the generic field | entry setup gives the array one value, not one per element | crash on master, not soundness | open; lane 21 writes ~10 lines after 319, user's yes needed |
 | 453 | 7 | a kept cell that overlaps the freed block isn't noticed when the block's address is read from a cell (`k == *p`) and the call gives up the allocation without all its bytes | lookup of kept resources by the block's name (guess) | yes, master and 421; only through an assumed extern contract | open, low; lane 7 looks for the cause |
 | 454 | 7 | `owns v->d[v->len + 1..v->cap]` in a resource body: "internal error: Click did not classify this verifier failure" | like 440, in a resource body | yes, master | open, after 440 |
+| 455 | 21 | `clear()` runs `delete head;` with `owns this->head` and doesn't state its new value; the caller may then use `l.head` (null check, copy, return), a freed pointer; plain C too | what a callee left in an owned cell isn't known to be possibly freed | yes, old; UB only (comparing with a new block is refused) | open; docs line drafted by lane 21; ask whether 437 covers it |
 
 ## Large findings
 
@@ -4474,3 +4475,4 @@ generated in resource bodies. Speed not measured.
 - 23:53 (real, 12-28): MERGED #8171 (423, item 18). OPENED item 21 (branch claude/soundness-byte-copies). #8165 pushed 5a31d79200.
 - 23:54 (real, 12-28): #8165 synced (5a31d79200, checks run), auto-merge on. #8174 = item 21. 436's cheaper version 48c12158a7 regains 0 of lane 19's 155 of 2,163 (146 = a loop copying a pointer between cells, smallest `h = h;`): lane 23 to look. 451 = b20eb57e27 local, building.
 - 00:00 (real, 12-29): **46/95 NEW = 58aa2b1fea5acb013ce63e4fa32a0936b3762308** (on 11bbb1953e): 11,470 ok, Clippy, 158 nightly, audit; 0 of 6,690 + 982 + 512 false; page 4b77cc087e. Lanes 20, 21 recheck its 3 changes; lane 13 merges master (then + #8165, #8174); then USER with 432, 440, 319.
+- 00:06 (real, 12-29): C++ ATTACK on master 17c24ee38e (lane 21, ~270 new + old sets): 0 new false, 0 lost. #8165, #8174 queued.
