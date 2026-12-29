@@ -334,7 +334,7 @@ fn exact_displacement_rewrite_visits_shared_subexpressions_once() {
     let _session = VerificationSession::enter();
     for depth in [4, 8, 12, 16] {
         let from = AddressOffset::variable(Variable(1008500 + depth as u64));
-        let to = AddressOffset::constant(1);
+        let to = AddressOffset::variable(Variable(1008600 + depth as u64));
         let doubling_chain = |leaf: &AddressOffset| {
             let mut root = leaf.shared().clone();
             for _ in 0..depth {
