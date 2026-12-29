@@ -134,6 +134,14 @@ fn read_fold<'a>(
             );
         }
     }
+    // A fold whose condition is known to be false owns nothing.
+    if definition.condition.as_ref().is_some_and(|condition| {
+        let mut budget = ExecutionBudget::beside_live_state();
+        evaluate_guarded_contract_condition(condition, &evaluation, assumptions, &mut budget)
+            == Some(false)
+    }) {
+        return;
+    }
     let children = definition.children.iter().map(|child| (child, certain));
     let in_arms = arms.iter().flat_map(|arm| &arm.children);
     for (child, certain) in children.chain(in_arms.map(|child| (child, false))) {
