@@ -708,7 +708,11 @@ struct EntryUpdate<'a> {
 }
 
 enum Registration {
-    Memory(RangeClasses, symbolic::EdgeClasses),
+    Memory(
+        RangeClasses,
+        symbolic::EdgeClasses,
+        Option<symbolic::UndisplacedClass>,
+    ),
     Shape(shape_points::RegisteredShape),
 }
 
@@ -731,7 +735,11 @@ impl<'a> EntryUpdate<'a> {
             } else {
                 Default::default()
             };
-            Some(Registration::Memory(classes, edges))
+            let undisplaced = self
+                .insert
+                .then(|| symbolic::UndisplacedClass::register(range, graph))
+                .flatten();
+            Some(Registration::Memory(classes, edges, undisplaced))
         } else {
             shape_points::ShapePoints::register(self.fact, graph).map(Registration::Shape)
         };
@@ -751,10 +759,10 @@ impl<'a> EntryUpdate<'a> {
             registered,
         } = self;
         match registered {
-            Some(Registration::Memory(classes, edges)) => {
+            Some(Registration::Memory(classes, edges, undisplaced)) => {
                 symbolic.update_edges(entry, insert, edges, graph);
                 points.update(entry, insert, fact, graph, &classes);
-                symbolic.update(entry, insert, fact, graph, classes);
+                symbolic.update(entry, insert, fact, graph, classes, undisplaced);
             }
             Some(Registration::Shape(shape)) => shapes.update(entry, insert, shape, graph),
             None => {}
@@ -997,12 +1005,20 @@ impl MemoryAccessCandidates {
                             * i128::from(range.element_width());
                         let end = i128::from(range.signed_constant_end()?)
                             * i128::from(range.element_width());
-                        let query = self.index.graph.canonical_pointer(&self.query)?;
-                        let base = self.index.graph.canonical_pointer(range.base())?;
-                        if query.representative != base.representative {
-                            return None;
-                        }
-                        let offset = query.offset.constant_difference(&base.offset)?;
+                        let graph = &self.index.graph;
+                        let affine = || {
+                            let query = graph.canonical_pointer(&self.query)?;
+                            let base = graph.canonical_pointer(range.base())?;
+                            (query.representative == base.representative)
+                                .then(|| query.offset.constant_difference(&base.offset))?
+                        };
+                        // Equal pointers need not share an affine class.
+                        let offset = affine().or_else(|| {
+                            let (query, from) = symbolic::undisplaced_in(graph, &self.query);
+                            let (base, to) = symbolic::undisplaced_in(graph, range.base());
+                            let class = |root| graph.address_class(graph.register_address(root));
+                            (class(&query) == class(&base)).then(|| from - to)
+                        })?;
                         let bytes = i128::from(bytes);
                         Some(start <= offset && offset.checked_add(bytes)? <= end)
                     };
@@ -1382,7 +1398,7 @@ impl MemoryFactEntries {
             if let Some(mut entries) =
                 index
                     .symbolic
-                    .relative_entries(range, self.owned, &index.query)
+                    .relative_entries(range, self.owned, &index.query, &index.graph)
                 && let Some(entry) = entries.next()
             {
                 return Some(entry);
@@ -1523,7 +1539,10 @@ impl MemoryFactEntries {
             streams.push(Box::new(entries.owned_values()));
         }
         if index.points_initialized
-            && let Some(entries) = index.symbolic.relative_entries(range, owned, &index.query)
+            && let Some(entries) =
+                index
+                    .symbolic
+                    .relative_entries(range, owned, &index.query, &index.graph)
         {
             streams.push(entries);
         }
@@ -2987,6 +3006,23 @@ impl ResourceContext {
         let mut base = pointer.clone();
         let mut displacement = 0_i128;
         let bytes = i128::from(bytes);
+        let through_equal_sum = || {
+            let (root, displacement) = symbolic::undisplaced_in(&index.graph, pointer);
+            let class = index
+                .graph
+                .address_class(index.graph.register_address(&root));
+            let entries = index.symbolic.relative_byte_entries(
+                class,
+                AddressCoordinate(AffineOffset::constant(displacement)),
+                AddressCoordinate(AffineOffset::constant(displacement.checked_add(bytes)?)),
+                owned,
+            )?;
+            let mut entries = entries.peekable();
+            entries
+                .peek()
+                .is_some()
+                .then(|| MemoryAccessEntries::Relative(Box::new(entries)))
+        };
         loop {
             if let Some(entries) = index.symbolic.relative_byte_entries(
                 index.query.class(&base)?,
@@ -3004,12 +3040,14 @@ impl ResourceContext {
                     if let Some(bytes) = right.as_const() {
                         (left.clone(), bytes)
                     } else {
-                        let bytes = left.as_const()?;
+                        let Some(bytes) = left.as_const() else {
+                            return through_equal_sum();
+                        };
                         (right.clone(), bytes)
                     }
                 }
                 OffsetView::Constant(bytes) if bytes != 0 => (AddressOffset::constant(0), bytes),
-                _ => return None,
+                _ => return through_equal_sum(),
             };
             base.set_offset(prefix);
             displacement = displacement.checked_add(i128::from(bytes))?;

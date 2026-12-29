@@ -2100,9 +2100,10 @@ After `get(a + i)` returns, the caller holds `owns a[0..n]` again and can call
 `put(a + j)`. A piece still under a borrow stays apart until that borrow ends.
 
 A subrange a call consumes and produces again rejoins as well, with or without
-its values, and also when the call was given it through an equal pointer. It
-comes back written the way the caller held it: a call given `a[1..5]` as
-`a + 1` gives back `a[1..5]`.
+its values, and also when the call was given it through an equal pointer, or
+one a constant distance into the array (`d == a + 1`). It comes back written
+the way the caller held it: a call given `a[1..5]` as `a + 1` gives back
+`a[1..5]`. The array can then be used through either pointer.
 
 <!-- verified-example: mdtests/memory_a_call_gives_back_rejoins_its_array.md -->
 ```click
