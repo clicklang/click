@@ -587,6 +587,8 @@ local libc++ copy, which is not included.
 | 481 | 14 | HOLE WE CAUSED (#8179, c842144ac8): a call that frees `p` and says `result != x` where `p == x` is known no longer retires the block, so a use of the freed pointer is accepted (I confirmed it on 6534df660e; the exact name `result != p` is still refused) | allocations_stated_apart looks the fact up by exact name, not through equalities | undefined use; no wrong value yet | lane 14 repairs (standing approval if nothing true is lost); lane 29 reviews |
 | 482 | 3 | HOLE, C++, old: a pure virtual method's contract written without `extern` is proved against an empty body, so a false `ensures` reaches callers with no assumption listed | as 478 | yes: false contract, false caller result | fixed with 478 by one general guard (lane 3), gate running; standing approval |
 | 483 | 3 | crash (old): a call that keeps a folded resource whose bytes are displaced from its argument: "a state at no state has no memory or point"; 15 correct programs | not looked | no, crash | fixed by lane 3 as a separate commit: USER |
+| 484 | 23 | a bare `0` for an int64 resource parameter is refused, in a contract as an internal error; `(0 : int64)` works | not looked | no, diagnostic/conversion | lane 23 reduces: USER |
+| 485 | 23 | `fill(&s->data[0], 5)` in a loop with `owns *s` refused ("pointer arithmetic left the pointed-to object"); `s->data` works | not looked | no, correct program refused | lane 23 sizes: USER |
 
 ## Large findings
 
@@ -4599,3 +4601,4 @@ generated in resource bodies. Speed not measured.
 - 05:45 (real, 12-29): OPENED with auto-merge: #8187 docs 417+480; #8188 468; #8189 nightly test; #8190 464; #8191 458; #8192 451; #8193 436. Waiting on typed push messages: 7, 27, 29; 21 cJSON.
 - 05:48 (real, 12-29): lane 3: #8172 clean (0 wrong of 5,500+2,040; +15; 0 lost), #8173 only 478.
 - 05:54 (real, 12-29): design/ sweep on 458+436+451+468+nightly test over master 4ab9574c9b: 0 lost (28 fail as before); Clippy ok. Queue: 8187, 8192, 8191.
+- 05:55 (real, 12-29): #8147, #8170, #8183 CLEAN (lane 23): 0 of 978 wrong; ~250 correct verify; 0 lost. Lane 23 next: #8186, #8185.
