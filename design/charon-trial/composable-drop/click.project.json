@@ -1,0 +1,26 @@
+{
+  "units": {
+    "composable_drop": {
+      "language": "rust",
+      "sources": {
+        "slot.rs": {}
+      },
+      "crate": {
+        "name": "composable_drop",
+        "edition": "2021",
+        "features": [],
+        "roots": [
+          "composable_drop::optional",
+          "composable_drop::parcel",
+          "composable_drop::batch",
+          "composable_drop::wrapped",
+          "composable_drop::singleton",
+          "composable_drop::recover"
+        ],
+        "files": [
+          "slot.rs"
+        ]
+      }
+    }
+  }
+}

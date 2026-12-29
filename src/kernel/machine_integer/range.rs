@@ -59,7 +59,7 @@ pub fn range(ty: MachineIntegerType) -> (BigInt, BigInt) {
 /// widening's value lies in its operand's range, so
 /// `to_integer(x as uint32) <= 65535` for a `uint16` `x`. The observation
 /// is stated as written.
-pub(crate) fn range_fact(value: &SharedMachineIntegerTerm, upper: bool) -> Proposition {
+pub fn range_fact(value: &SharedMachineIntegerTerm, upper: bool) -> Proposition {
     let (min, max) = observation_range(value);
     let observed = IntegerTerm::Machine(value.clone());
     let condition = if upper {

@@ -906,29 +906,6 @@ pub(super) fn authority_returned_control(
     Some(clause)
 }
 
-/// Guard transfers move the right to open an existing escrow. Their
-/// ordinary payload clauses must meet the same population checks as any
-/// other input or output. Borrowed use and lifetime inputs stay intact.
-fn authority_admits_mutex_resources(interface: &FunctionContractInterface) -> bool {
-    interface.resource_transfer_rule.guards.refusal.is_none()
-        && interface
-            .resource_requires()
-            .iter()
-            .chain(interface.resource_ensures())
-            .filter(|spec| spec_contains_mutex_authority(interface, spec))
-            .all(|spec| {
-                (spec.family() == ResourceFamily::MutexGuard
-                    || (matches!(
-                        spec.family(),
-                        ResourceFamily::MutexUse | ResourceFamily::MutexLive
-                    ) && spec.role() == ResourceTransferRole::Borrow))
-                    && spec.access() == ResourceAccessMode::Own
-                    && spec.quantity() == &ResourceQuantity::One
-                    && spec.guard().is_none()
-                    && !spec.is_view()
-            })
-}
-
 pub(super) fn authority_preserves_resource_contract(interface: &FunctionContractInterface) -> bool {
     conserves_population_companions(interface, None)
 }
@@ -940,13 +917,7 @@ fn conserves_population_companions(
     interface: &FunctionContractInterface,
     changes: Option<&summary_transfer::AcquiredMemberTransfers>,
 ) -> bool {
-    if !interface.resource_constructors().is_empty()
-        || (interface
-            .resource_requires()
-            .iter()
-            .chain(interface.resource_ensures())
-            .any(|spec| spec_contains_mutex_authority(interface, spec))
-            && !authority_admits_mutex_resources(interface))
+    if !interface.resource_constructors().is_empty() || guard_contract_refusal(interface).is_some()
     {
         return false;
     }
@@ -1565,12 +1536,7 @@ pub(super) fn authority_supports_resource_contract(interface: &FunctionContractI
     if !interface.resource_constructors().is_empty() {
         return false;
     }
-    if interface
-        .resource_requires()
-        .iter()
-        .chain(interface.resource_ensures())
-        .any(|spec| spec_contains_mutex_authority(interface, spec))
-    {
+    if preserves_mutex_protocols(interface) || guard_contract_refusal(interface).is_some() {
         return conserves_population_companions(
             interface,
             Some(&interface.resource_transfer_rule.acquired_members),
