@@ -13,6 +13,7 @@ use overwritten_locals::{
 use crate::kernel::{CompareRelation, LoopEntryGoal, MachineIntegerType};
 
 mod head_locals;
+mod new_blocks_moved;
 mod overwritten_locals;
 
 #[cfg(test)]
@@ -2254,6 +2255,31 @@ fn abstract_loop_exit_states(
         starts.extend(more_starts);
         possibly_new.extend(more_possibly_new);
     }
+    // A joined value may be the pointer to a new block that an exit holds there.
+    let joined_locals = locals.iter().filter_map(|(name, _, _)| {
+        rebound
+            .iter()
+            .any(|exit| exit.local_may_hold_a_new_block(name))
+            .then(|| successor.locals.get(name)?.pointer().cloned())
+            .flatten()
+    });
+    let written = writes.iter().map(|(cell, value)| (cell, value.clone()));
+    let kept = cells.iter().filter_map(|cell| {
+        let value = successor.memory().known_value(cell)?;
+        Some((cell, value))
+    });
+    let joined_cells = written.chain(kept).filter_map(|(cell, value)| {
+        let pointer = value.pointer().cloned()?;
+        rebound
+            .iter()
+            .any(|exit| exit.cell_may_hold_a_new_block(cell))
+            .then_some(pointer)
+    });
+    possibly_new.extend(
+        joined_locals
+            .chain(joined_cells)
+            .map(|pointer| pointer.address().clone()),
+    );
     if !starts.is_empty() || !possibly_new.is_empty() {
         let memory = successor.memory().clone();
         successor.set_memory(memory.with_returned_pointers(starts, possibly_new));
@@ -5993,6 +6019,7 @@ pub(super) fn prepare_loop_top_state(
         },
     );
     let has_a_new_block = entry_state.memory().has_a_new_block();
+    let moved = new_blocks_moved::new_blocks_moved(body, entry_state, &escaped);
     let mut top_state = havoc_loop_modified_locals(
         &havoc_entry,
         body,
@@ -6002,11 +6029,12 @@ pub(super) fn prepare_loop_top_state(
         loop_havoc_ranges.as_deref(),
         kept,
         LoopNewBlocks {
-            unnamed: may_leave_a_block
-                || has_a_new_block && statement_may_store_a_new_block(body, entry_state, &escaped),
+            unnamed: may_leave_a_block || moved.stored,
             stored: may_leave_a_block
                 || has_a_new_block && statement_may_store_a_pointer(body, entry_state, &escaped),
+            assigned: Vec::new(),
         },
+        &moved.assigned,
     )?;
     let mut overwritten = BTreeMap::new();
     for name in pointers_overwritten_before_read(
@@ -9032,7 +9060,8 @@ pub(super) fn havoc_loop_modified_locals(
     budget: &mut ExecutionBudget,
     mutable_ranges: Option<&[MemoryRange]>,
     kept_by_function: Option<CallKeptRanges>,
-    new_blocks: LoopNewBlocks,
+    mut new_blocks: LoopNewBlocks,
+    possibly_new: &BTreeSet<BindingName>,
 ) -> ExecutionResult<ExecutionState> {
     let mut names = BTreeSet::new();
     collect_loop_modified_locals(body, &mut names);
@@ -9046,6 +9075,11 @@ pub(super) fn havoc_loop_modified_locals(
     let locals = head_locals::LoopHeadLocals::new(state, names, variables, budget)?;
     let booleans = locals.booleans(escaped);
     let mut state = locals.prepare();
+    new_blocks.assigned = possibly_new
+        .iter()
+        .filter_map(|name| state.locals.get(name)?.pointer().cloned())
+        .map(|pointer| pointer.address().clone())
+        .collect();
     let memory = if may_write_memory {
         // Keep only scalar stack local cells (constructed above); every other
         // concrete cell could have been
@@ -9066,6 +9100,11 @@ pub(super) fn havoc_loop_modified_locals(
                 kept_by_function,
                 new_blocks,
             )
+    } else if !new_blocks.assigned.is_empty() {
+        state
+            .memory()
+            .clone()
+            .with_returned_pointers(Vec::new(), new_blocks.assigned)
     } else {
         state.memory().clone()
     };
@@ -9264,44 +9303,6 @@ fn returns_no_block(environment: &ExecutionEnvironment, name: &str) -> bool {
                         })
                 })
             })
-}
-
-/// Whether running `statement` can put a pointer to a block of `entry_state` in
-/// memory: it stores a pointer or copies an object, or it calls a function with
-/// a new block's pointer.
-fn statement_may_store_a_new_block(
-    statement: &ProgramStatement,
-    entry_state: &ExecutionState,
-    escaped: &BTreeSet<BindingName>,
-) -> bool {
-    let entry_pointer = |name: &BindingName| {
-        entry_state
-            .locals()
-            .get(name)
-            .and_then(|value| value.pointer().cloned())
-    };
-    match statement {
-        ProgramStatement::CopyAggregate { .. } => true,
-        ProgramStatement::Store { pointer, .. } => {
-            super::eval::program_expression_pointee_type(entry_state, pointer)
-                .is_none_or(|stored| stored.is_pointer())
-        }
-        ProgramStatement::TypedStore { value_type, .. } => value_type.is_pointer(),
-        ProgramStatement::Assign { name, .. } => {
-            escaped.contains(name) && entry_pointer(name).is_some()
-        }
-        ProgramStatement::CallConstruct { arguments, .. }
-        | ProgramStatement::Call { arguments, .. }
-        | ProgramStatement::CallResult { arguments, .. } => arguments.iter().any(|argument| {
-            matches!(argument, ProgramExpression::Variable(name)
-            if entry_pointer(name).is_some_and(|pointer| {
-                entry_state.memory().may_be_a_named_new_block(pointer.address())
-            }))
-        }),
-        _ => any_statement_child(statement, |child| {
-            statement_may_store_a_new_block(child, entry_state, escaped)
-        }),
-    }
 }
 
 /// Whether running `statement` can write any pointer but null to memory, whole

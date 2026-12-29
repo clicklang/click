@@ -112,3 +112,69 @@ fn literal_storage_uses_exact_byte_extents_including_empty() {
         );
     }
 }
+
+/// The interval ends just after the length. A different index, an
+/// overflowing bound or an offset past the object supplies no such proof.
+#[test]
+fn literal_defined_interval_checks_the_offset_bound_and_binder() {
+    use crate::kernel::literal_bytes::check;
+    use crate::kernel::test_terms as t;
+    use SpecExpression as E;
+    use SpecIntegerExpression as I;
+    use SpecProposition as P;
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let k = Variable(117_703);
+    let ty = MachineIntegerType::UInt64;
+    let clause = |index| P::ForAllMachineInteger {
+        variable: k,
+        name: "k".into(),
+        integer_type: ty,
+        written_range: false,
+        body: Box::new(P::Implies(
+            Box::new(P::IntegerComparison {
+                left: I::Term(IntegerTerm::Machine(t::shared_machine(ty, t::uint64_var(k))).into()),
+                operator: IntegerComparisonOperator::LessThan,
+                right: I::FromMachine(Box::new(E::Add(
+                    Box::new(E::ProgramExpression(ProgramExpression::Variable(
+                        "n".into(),
+                    ))),
+                    Box::new(E::uint64_literal(1)),
+                ))),
+            }),
+            Box::new(P::OperationDefined(E::MemoryLoad {
+                point: SpecPoint::Current,
+                value_type: ProgramType::UInt8,
+                exact: false,
+                pointer: Box::new(E::PointerOffset {
+                    pointer: Box::new(E::ProgramExpression(ProgramExpression::Variable(
+                        "p".into(),
+                    ))),
+                    elements: Box::new(E::value(t::uint64_value(t::uint64_var(index)))),
+                    byte_width: 1,
+                }),
+            })),
+        )),
+    };
+    let address =
+        SymbolicMemory::string_literal_pointer(&StringLiteralId::new("bytes", 0), b"ab\0");
+    let state = |offset, n| {
+        ExecutionState::new()
+            .with_local(
+                "p",
+                ProgramValue::typed_pointer(
+                    address.with_offset(AddressOffset::constant(offset)),
+                    ProgramType::UInt8.ptr(),
+                ),
+            )
+            .with_local("n", t::uint64_value(t::uint64_literal(n)))
+    };
+    let defined = clause(k);
+    assert_eq!(check(&state(1, 1), &defined), Some(true));
+    assert_eq!(check(&state(1, 2), &defined), Some(false));
+    assert_eq!(check(&state(2, 0), &defined), Some(true));
+    assert_eq!(check(&state(3, 0), &defined), Some(false));
+    assert_eq!(check(&state(-1, 1), &defined), None);
+    assert_eq!(check(&state(0, u64::MAX), &defined), None);
+    assert_eq!(check(&state(0, 2), &clause(Variable(117_704))), None);
+}

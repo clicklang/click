@@ -1841,6 +1841,9 @@ fn value_drop(
 ) -> Result<ProgramStatement, String> {
     match action {
         ValueDrop::Nothing => Ok(program_skip()),
+        ValueDrop::Consume { function } => {
+            Ok(program_call(function.clone(), vec![cx.expr(place)?]))
+        }
         ValueDrop::Box {
             record, contents, ..
         } => {
@@ -1849,7 +1852,7 @@ fn value_drop(
         }
         ValueDrop::Abstract { value_type } => {
             let name = super::super::charon::boxed_type_name(value_type);
-            let function = super::super::standard_library::box_function(
+            let function = super::super::standard_library::owner_function(
                 super::super::standard_library::MEM_DROP,
                 &name,
             );
@@ -1915,7 +1918,7 @@ fn box_drop(
     (owner, block, depth): (&LocalFunctionId, usize, u32),
 ) -> Result<ProgramStatement, String> {
     let free = program_call(
-        super::super::standard_library::box_function(
+        super::super::standard_library::owner_function(
             super::super::standard_library::BOX_DROP,
             record,
         ),
@@ -1923,7 +1926,9 @@ fn box_drop(
     );
     let drop = match contents {
         ValueDrop::Nothing => return Ok(free),
-        ValueDrop::Enum { .. } => return Err("an enum in a box needs a typed place".into()),
+        ValueDrop::Enum { .. } | ValueDrop::Consume { .. } => {
+            return Err("a boxed owner needs a typed place".into());
+        }
         ValueDrop::Destructor { record } => {
             let missing = "box contents' destructor missing from prepared Rust input";
             let name = destructor_name(cx, record, missing)?.ok_or(missing)?;
@@ -1933,7 +1938,7 @@ fn box_drop(
         // abstract drop, `mem::drop<T>(*b)`, which consumes what it owns,
         // `T(*b)`.
         ValueDrop::Abstract { value_type } => {
-            let function = super::super::standard_library::box_function(
+            let function = super::super::standard_library::owner_function(
                 super::super::standard_library::MEM_DROP,
                 record,
             );
