@@ -4893,3 +4893,4 @@ generated in resource bodies. Speed not measured.
 
 - 21:09 (real, 12-29): 21: **319 (53ae4a7ae1): full 7,471: 0 lost, 4 gained**; conflicts with b4cfee7e1e in call_initialization.rs.
 - 21:07 (real, 12-29): 12: witness fix 8266b95f28 is NOT covered by #7710 for joins (row 522) and maybe loops: stays candidate after 430+437 + 504, tested together with #7710; 5f2aed9254: small sets, scaling, Clippy ok; wide sample, audits running.
+- 21:08 (real, 12-29): 29: **527+529 = 36d502d649** (local claude/row-527 on 58c23e2643; 2 wrong contracts refused, 12/12 true ones verify, 5 gained), **528 = 9e80e2eacd** (local; → USER); full checks queued. **489 = 1cf5aadcb1** (ccf725c9b6 doesn't compile its tests: must not land). #8210 cures none of 469/472/473/489.
