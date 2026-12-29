@@ -6770,7 +6770,7 @@ fn with_owner_read_authority_rederived(
                     .unchecked_with_fact(owner.clone()),
                 owner,
                 definitions,
-                Some(&head.program_point()),
+                &head.program_point(),
                 assumptions,
             )
             .map(|(_, children, _)| {
@@ -9592,7 +9592,14 @@ pub(super) fn address_escaped_locals(
     assumptions: &PureFactContext,
 ) -> BTreeSet<BindingName> {
     let mut escaped = BTreeSet::new();
-    collect_address_taken_locals(body, &mut escaped);
+    let mut loaded = BTreeSet::new();
+    collect_address_taken_locals(body, &mut escaped, &mut loaded);
+    escaped.extend(loaded.into_iter().filter(|name| {
+        !matches!(
+            state.locals.binding(name),
+            Some(LocalBinding::Object { .. } | LocalBinding::UninitializedObject { .. })
+        )
+    }));
 
     let record_address = |pointer: &Address, escaped: &mut BTreeSet<BindingName>| {
         if let Some(name) = state.locals.name_for_slot(pointer) {
@@ -9858,30 +9865,68 @@ pub(super) fn visit_direct_expressions<'a>(
     }
 }
 
-pub(crate) fn collect_address_taken_locals(
+/// The variables an address in `statement` may expose. `direct` holds those
+/// whose own storage an `&` names. `loaded` holds those an `&` names only
+/// beneath a load: `&s->field` is computed from the value of a pointer `s`
+/// and exposes no storage of `s`, but an aggregate or array named there
+/// stands for its own address, so the caller decides by the kind of binding.
+fn collect_address_taken_locals(
     statement: &ProgramStatement,
-    names: &mut BTreeSet<BindingName>,
+    direct: &mut BTreeSet<BindingName>,
+    loaded: &mut BTreeSet<BindingName>,
 ) {
     for_each_statement_expression(statement, IndirectCallees::Skip, &mut |expression| {
-        collect_address_taken_in_expression(expression, names);
+        collect_address_taken_in_expression(expression, AddressPosition::Value, direct, loaded);
     });
 }
 
-pub(super) fn collect_address_taken_in_expression(
+#[derive(Clone, Copy)]
+enum AddressPosition {
+    /// Outside every `&`.
+    Value,
+    /// In the operand of an `&`.
+    Operand,
+    /// In the operand of an `&`, beneath a load.
+    Loaded,
+}
+
+fn collect_address_taken_in_expression(
     expression: &ProgramExpression,
-    names: &mut BTreeSet<BindingName>,
+    position: AddressPosition,
+    direct: &mut BTreeSet<BindingName>,
+    loaded: &mut BTreeSet<BindingName>,
 ) {
-    match expression {
-        // `&target`: any local reachable in the target may have its address
-        // escape, so conservatively record every variable it mentions.
-        ProgramExpression::AddressOf(target)
-        | ProgramExpression::CheckedObjectAddress(_, target) => {
-            collect_variable_names(target, names)
-        }
-        _ => crate::kernel::program_expression::for_each_child(expression, |child| {
-            collect_address_taken_in_expression(child, names)
-        }),
+    if !matches!(position, AddressPosition::Value) {
+        crate::instrumentation::record_deterministic_work(1);
     }
+    let position = match expression {
+        ProgramExpression::Variable(name) => {
+            match position {
+                AddressPosition::Value => {}
+                AddressPosition::Operand => {
+                    direct.insert(name.clone());
+                }
+                AddressPosition::Loaded => {
+                    loaded.insert(name.clone());
+                }
+            }
+            return;
+        }
+        ProgramExpression::AddressOf(_) | ProgramExpression::CheckedObjectAddress(..) => {
+            AddressPosition::Operand
+        }
+        ProgramExpression::Load(_)
+        | ProgramExpression::TypedLoad { .. }
+        | ProgramExpression::Index(..)
+            if matches!(position, AddressPosition::Operand) =>
+        {
+            AddressPosition::Loaded
+        }
+        _ => position,
+    };
+    crate::kernel::program_expression::for_each_child(expression, |child| {
+        collect_address_taken_in_expression(child, position, direct, loaded)
+    });
 }
 
 pub(super) use crate::kernel::program_expression::collect_variables as collect_variable_names;

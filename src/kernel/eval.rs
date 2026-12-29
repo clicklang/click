@@ -3,7 +3,9 @@ use super::prelude::*;
 mod byte_view;
 pub(super) mod expression;
 mod retained_expression;
-pub(in crate::kernel) use retained_expression::evaluate_expression_value_paths;
+pub(in crate::kernel) use retained_expression::{
+    evaluate_expression_value_paths, retain_read_for_signed_widening,
+};
 mod memory_loads;
 pub(in crate::kernel) use memory_loads::{
     ComparisonMemo, copied_boolean_member, may_be_a_new_block, operand_mentions_a_memory_load,

@@ -4235,7 +4235,7 @@ pub(super) fn validate_type_application(
 
 /// The note on a refused arithmetic argument that its conversion is
 /// written: one that can change the value is never implicit.
-fn written_conversion_hint(actual: InterfaceType, expected: InterfaceType) -> String {
+pub(super) fn written_conversion_hint(actual: InterfaceType, expected: InterfaceType) -> String {
     if actual.is_c_arithmetic() && expected.is_c_arithmetic() {
         format!(
             "; a conversion that can change the value is written, as in `({}) ...`",
