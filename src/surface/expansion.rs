@@ -1741,7 +1741,12 @@ impl<'a> DeclarationSources<'a> {
             clauses
                 .iter()
                 .map(|clause| {
-                    let clause = self.token_at(clause.as_ref()?, None)?;
+                    let position = clause.as_ref()?;
+                    if body.in_signature(position) {
+                        // A later written clause owns its own proof.
+                        return None;
+                    }
+                    let clause = self.token_at(position, None)?;
                     Some((clause, proofs.after(clause, body_close).ok()?))
                 })
                 .collect()

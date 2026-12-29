@@ -9,7 +9,23 @@ use std::sync::{Arc, Mutex};
 #[derive(Clone, Debug)]
 pub struct CallValuePlan {
     function: String,
-    inferred: Arc<Mutex<BTreeMap<String, StoredProgramValue>>>,
+    inferred: Arc<Mutex<BTreeMap<String, InferredValue>>>,
+}
+
+/// A parameter's value on the first path, and the first other value a later
+/// path of the same call has. Each path is checked at its own value.
+#[derive(Clone, Debug)]
+struct InferredValue {
+    value: StoredProgramValue,
+    other: Option<StoredProgramValue>,
+}
+
+/// One written call map can't give a parameter two values. A caller that
+/// ends with one path must refuse this. Several paths split the proof first.
+#[derive(Clone, Debug)]
+pub struct ConflictingCallValues {
+    pub parameter: String,
+    pub values: [StoredProgramValue; 2],
 }
 
 // A plan belongs to one statement attempt. Clones of that attempt share
@@ -39,13 +55,38 @@ impl CallValuePlan {
         &self.function
     }
 
-    pub fn arguments(&self) -> Vec<(String, StoredProgramValue)> {
+    pub fn arguments(&self) -> Result<Vec<(String, StoredProgramValue)>, ConflictingCallValues> {
         self.inferred
             .lock()
             .unwrap()
             .iter()
-            .map(|(name, value)| (name.clone(), value.clone()))
+            .map(|(name, inferred)| match &inferred.other {
+                None => Ok((name.clone(), inferred.value.clone())),
+                Some(other) => Err(ConflictingCallValues {
+                    parameter: name.clone(),
+                    values: [inferred.value.clone(), other.clone()],
+                }),
+            })
             .collect()
+    }
+
+    fn record(&self, parameter: &str, value: &StoredProgramValue) {
+        let mut inferred = self.inferred.lock().unwrap();
+        match inferred.get_mut(parameter) {
+            None => {
+                inferred.insert(
+                    parameter.to_owned(),
+                    InferredValue {
+                        value: value.clone(),
+                        other: None,
+                    },
+                );
+            }
+            Some(first) if first.other.is_none() && first.value != *value => {
+                first.other = Some(value.clone());
+            }
+            Some(_) => {}
+        }
     }
 
     pub(in crate::kernel) fn infer(
@@ -92,12 +133,10 @@ impl CallValuePlan {
         let count = prefix_length(bytes.get(offset..)?, marker)?;
         let constant = MachineIntegerConstant::from_unsigned(format, count as u128)?;
         let value: StoredProgramValue = format.constant_value(constant)?.into();
-        let mut inferred = self.inferred.lock().unwrap();
-        let selected = inferred
-            .entry(parameter.name().to_owned())
-            .or_insert_with(|| value.clone());
-        // Expansion has one map for the entire statement.
-        (selected == &value).then_some(value)
+        // Paths of one call can pass different literals, as `c ? "abc" : "a"`
+        // does. Each is checked at its own length.
+        self.record(parameter.name(), &value);
+        Some(value)
     }
 }
 
@@ -149,3 +188,28 @@ fn first_marker(
 #[cfg(test)]
 #[path = "../../scaling_tests/kernel/search/call_values.rs"]
 mod scaling_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_plan_with_two_values_for_a_parameter_gives_no_call_map() {
+        let length = |bits: u64| StoredProgramValue::from(ProgramValue::uint64_literal(bits));
+        let plan = CallValuePlan::new("measure");
+        plan.record("n", &length(3));
+        plan.record("m", &length(2));
+        plan.record("n", &length(3));
+        let same = plan.arguments().expect("the paths agree");
+        assert_eq!(
+            same,
+            [("m".to_owned(), length(2)), ("n".to_owned(), length(3))]
+        );
+        for bits in [1, 4, 3] {
+            plan.record("n", &length(bits));
+        }
+        let conflict = plan.arguments().expect_err("one map has one value for `n`");
+        assert_eq!(conflict.parameter, "n");
+        assert_eq!(conflict.values, [length(3), length(1)]);
+    }
+}

@@ -5606,6 +5606,8 @@ pub(in crate::kernel) struct LoopNewBlocks {
     pub(in crate::kernel) unnamed: bool,
     /// Leave one in memory, and not only in a local.
     pub(in crate::kernel) stored: bool,
+    /// Leave parts of one in these cells.
+    pub(in crate::kernel) parts: Vec<MemoryRange>,
     /// Leave one in these locals' values at the head.
     pub(in crate::kernel) assigned: Vec<Address>,
 }
@@ -8010,6 +8012,7 @@ impl SymbolicMemory {
                     variable,
                     mutable_ranges: mutable_ranges.map(|ranges| ranges.to_vec()),
                     kept_by_function,
+                    new_block_parts: new_blocks.parts,
                 },
             );
         }
