@@ -7724,7 +7724,7 @@ fn addresses_in(value: &ProgramValue, assumptions: &PureFactContext, into: &mut 
         ) && reads < INTEGER_READS_FOLLOWED
         {
             reads += 1;
-            for stored in recent_values_possibly_read(&read, assumptions) {
+            for stored in recent_values_possibly_read(read.address(), read.point(), assumptions) {
                 match stored {
                     ProgramValue::Pointer(pointer) => into.push(pointer.address().clone()),
                     stored => pending.extend(term_of(&stored)),
@@ -7732,6 +7732,20 @@ fn addresses_in(value: &ProgramValue, assumptions: &PureFactContext, into: &mut 
             }
         }
     }
+}
+
+/// The addresses that integers the last writes may have left in the cell a
+/// pointer was read from were made from.
+fn integers_possibly_read_as(pointer: &Address, assumptions: &PureFactContext) -> Vec<Address> {
+    let mut found = Vec::new();
+    if let AddressBase::Load(load) = &pointer.base {
+        for stored in recent_values_possibly_read(load.cell(), load.point(), assumptions) {
+            if stored.pointer().is_none() {
+                addresses_in(&stored, assumptions, &mut found);
+            }
+        }
+    }
+    found
 }
 
 /// Whether an operation takes integers made from a new block's pointer and from
@@ -7819,6 +7833,9 @@ fn compares_with_possibly_stale_pointer(
                 && assumptions
                     .pointer_in_block(pointer, &AddressBase::ExternalArgument)
                     .is_none()
+            || integers_possibly_read_as(pointer, assumptions)
+                .iter()
+                .any(is_new)
         {
             return Some(pointer.clone());
         }
