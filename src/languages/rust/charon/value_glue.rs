@@ -12,11 +12,11 @@ impl Adapter<'_> {
         (self.enums.contains_key(&r.id) && self.drop_types.explicit.contains(&r.id)).then_some(r.id)
     }
 
-    /// A container can move such a value when it also has a rule to
-    /// discharge the element cleanup. Arbitrary generic calls retain
-    /// the stricter abstract-drop rule.
+    /// A collection transfers an enum together with the active payload.
+    /// Its cleanup is checked at the collection's drop, including through
+    /// other enum fields. Arbitrary generic calls still use type_argument.
     pub(super) fn collection_element(&self, ty: &a::Ty) -> Result<Type, String> {
-        if self.owned_enum_method(ty).is_some() {
+        if self.imported_enum(ty) {
             self.ty(ty)
         } else {
             self.type_argument(ty)
@@ -28,15 +28,45 @@ impl Adapter<'_> {
         ty: &a::Ty,
         element: &Type,
     ) -> Result<Option<out::ValueDrop>, String> {
+        use super::super::standard_library::{VEC_DROP, owner_function};
         let Some(item) = self.vec_element(ty) else {
             return Err(unsupported("missing collection element"));
         };
-        if self.consuming_glue(item)?.is_none() {
+        if !self.drop_runs_crate_code(item) {
             return Ok(None);
         }
-        let function =
-            self.owner_library_function(super::super::standard_library::VEC_DROP, element);
+        let function = owner_function(VEC_DROP, &boxed_type_name(element));
+        if !self.core_methods.borrow().contains_key(&function) {
+            self.register_element_glue(item)?;
+            self.owner_library_function(VEC_DROP, element);
+        }
         Ok(Some(out::ValueDrop::Consume { function }))
+    }
+
+    /// Register the callbacks for one collection instance. A checked method
+    /// consumes the entire value, including its fields. Otherwise follow the
+    /// instantiated enum fields. The contract selects the active variant.
+    fn register_element_glue(&self, item: &a::Ty) -> Result<(), String> {
+        let mut pending = vec![item.clone()];
+        let mut seen = BTreeSet::new();
+        while let Some(ty) = pending.pop() {
+            crate::instrumentation::record_deterministic_work(1);
+            if !seen.insert(ty.clone()) || !self.drop_runs_crate_code(&ty) {
+                continue;
+            }
+            if self.consuming_glue(&ty)?.is_some() {
+                continue;
+            }
+            if !self.imported_enum(&ty) {
+                return Err(unsupported(&format!(
+                    "collection element cleanup through `{}` requires an enum payload",
+                    self.describe_type(&ty)
+                )));
+            }
+            let (_, variants) = self.enum_variants(&ty)?;
+            pending.extend(variants.into_iter().flat_map(|variant| variant.fields));
+        }
+        Ok(())
     }
 
     /// Define one body at the method's own binders. A differently named

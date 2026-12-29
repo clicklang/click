@@ -1132,7 +1132,7 @@ impl<'a> Proof<'a> {
             }
         };
         if let Some(plan) = plan {
-            self.retain_call_values(step, context, plan);
+            self.retain_call_values(step, context, plan)?;
         }
         Ok(Self {
             site: self.site.clone(),
@@ -1153,10 +1153,21 @@ impl<'a> Proof<'a> {
         step: &mut ProofStep,
         context: &ExecutionProofContext<'_>,
         plan: &CallValuePlan,
-    ) {
-        let values = plan.arguments();
+    ) -> Result<(), ClickError> {
+        let values = plan.arguments().map_err(|conflict| {
+            let [first, second] = conflict.values.map(|value| {
+                crate::surface::diagnostics::describe_contract_expression(&SyntaxTerm::ProgramExpression(
+                    ProgramExpression::Value(value),
+                ))
+            });
+            self.step_error(format!(
+                "the call to `{}` needs `{}` to be `{first}` on one path and `{second}` on another; a call map gives one value, so split the proof on the condition that chooses the argument first, then step each case",
+                plan.function(),
+                conflict.parameter,
+            ))
+        })?;
         if values.is_empty() {
-            return;
+            return Ok(());
         }
         let values = values.into_iter().map(|(name, value)| {
             (
@@ -1167,7 +1178,7 @@ impl<'a> Proof<'a> {
         let result = match step {
             ProofStep::StepCall(call) => {
                 call.value_arguments.extend(values);
-                return;
+                return Ok(());
             }
             ProofStep::Step => None,
             ProofStep::StepBind(name) => Some(name.clone()),
@@ -1197,6 +1208,7 @@ impl<'a> Proof<'a> {
             value_arguments: values.collect(),
             result,
         });
+        Ok(())
     }
 
     /// `name(args, { binder: instance })`: one application of a user-defined

@@ -77,6 +77,9 @@ pub(super) fn raise_slice(
         return Some(retyped(named, named_string, string));
     }
     let data = raise_slice_data(thin.address(), parameter_binding, state, bound_variables)?;
+    // The call's element type is inferred from this operand, which reads
+    // the type of a sum as the parser writes one.
+    let data = super::pointer_sum_operand(data);
     let count = raise_written_word(count, parameter_binding, state, bound_variables)?;
     Some(retyped(
         slice_call(crate::surface::RUST_SLICE_FROM_RAW_PARTS, vec![data, count]),
