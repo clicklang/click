@@ -9314,8 +9314,19 @@ fn raise_kernel_term_dispatch(
             {
                 SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.into()))
             } else {
-                let (parameter, argument) =
-                    parameter_binding.naming?.float_source(*ty, *variable)?;
+                let Some((parameter, argument)) = parameter_binding
+                    .naming
+                    .and_then(|naming| naming.float_source(*ty, *variable))
+                else {
+                    // Any other float variable is a recorded call's result.
+                    return SYNTHESIS_RECORDED_POINTS.with(|points| {
+                        let region = points
+                            .borrow()
+                            .as_ref()?
+                            .call_result_naming_float(*ty, *variable)?;
+                        Some(SyntaxTerm::RegionResult(region))
+                    });
+                };
                 let name = crate::surface::surface_parameter_binding(parameter.binding_name());
                 let expression = program_operand(ProgramExpression::Variable(name.clone()));
                 if parameter_names_its_argument(&name, argument, state) {

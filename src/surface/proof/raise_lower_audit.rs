@@ -2320,6 +2320,55 @@ void check(struct link* node, struct sized* other) {
         );
     }
 
+    /// Asserts that every record round-trips and that `raised` was written.
+    fn assert_round_trips(records: &[Vec<String>], raised: &[&str]) {
+        for raised in raised {
+            assert!(
+                records.iter().any(|row| row[7].contains(raised)),
+                "{raised}: {records:#?}"
+            );
+        }
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    /// Each float result is named by its own call, at either width, though the
+    /// first is also held by a local.
+    #[test]
+    fn a_float_call_result_raises_by_its_call() {
+        let records = round_trip_records(
+            "float_results.md",
+            r#"# Float results
+
+```c filename=float_results.c
+double same(double x) { return x; }
+float narrow(float x) { return x; }
+double twice(double x, double z) { double y = same(x); return y + same(z); }
+float once(float x) { return -narrow(x); }
+```
+
+```click
+verifying "float_results.c";
+double same(double x) { ensures result == x; }
+float narrow(float x) { ensures result == x; }
+double twice(double x, double z) { ensures result == x + z; }
+float once(float x) { ensures result == -x; }
+```
+
+```expect
+pass
+```
+"#,
+        );
+        assert_round_trips(
+            &records,
+            &[
+                "statement(0).call(same, 0).result == x",
+                "statement(1).call(same, 0).result == z",
+                "statement(0).call(narrow, 0).result == x",
+            ],
+        );
+    }
+
     fn round_trip_field(name: &str, text: &str, field: usize) -> Vec<(String, String)> {
         round_trip_records(name, text)
             .into_iter()
