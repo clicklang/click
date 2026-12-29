@@ -12577,25 +12577,34 @@ fn synthesize_cell_place(
                 )
             })
         };
-        if let Some(indexed) = indexed(pointer) {
-            return Some((indexed, value_type));
-        }
         // `(p + i)[k]` lowers to the element address of `p[i]` plus a
         // constant displacement kept as its own addition. Spell it as the
-        // source writes it: the displaced pointer, indexed by `k`.
+        // source writes it: the displaced pointer, indexed by `k`. One index
+        // `i + k` would lower to one step.
+        let width = i64::from(value_type.byte_width());
         if let OffsetView::Add(inner, tail) = pointer.offset.view()
             && let OffsetView::Constant(bytes) = tail.view()
             && bytes > 0
+            && width != 0
+            && bytes % width == 0
+            && let OffsetView::Add(_, step) = inner.view()
+            && matches!(
+                step.view(),
+                OffsetView::Int32Scaled { .. } | OffsetView::Int64Scaled { .. }
+            )
             && let Some(SyntaxTerm::Index(origin, index)) =
                 indexed(&pointer.with_offset(inner.clone()))
         {
             return Some((
                 SyntaxTerm::Index(
                     Box::new(SyntaxTerm::Add(origin, index)),
-                    Box::new(SyntaxTerm::IntegerLiteral(bytes.to_string())),
+                    Box::new(SyntaxTerm::IntegerLiteral((bytes / width).to_string())),
                 ),
                 value_type,
             ));
+        }
+        if let Some(indexed) = indexed(pointer) {
+            return Some((indexed, value_type));
         }
     }
     if let Some(element) = synthesize_local_array_element(
