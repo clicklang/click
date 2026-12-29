@@ -2742,6 +2742,7 @@ mod struct_member_values;
 mod surface_syntax;
 mod tactic_call_syntax;
 mod tactic_tests;
+mod wide_member_index_tests;
 mod width_uniformity;
 
 #[test]
