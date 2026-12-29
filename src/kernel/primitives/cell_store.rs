@@ -520,9 +520,9 @@ impl CellRun {
         IndexIntervals::full(self.count).difference(&self.holes)
     }
 
-    /// Bound all live slots with two hole-index lookups. Internal holes stay
-    /// inside this conservative footprint; neither holes nor slots are walked.
-    pub(crate) fn live_byte_footprint(&self) -> Option<(Address, u32)> {
+    /// The first live slot and the end of the last one, with two hole-index
+    /// lookups. Internal holes stay inside; neither holes nor slots are walked.
+    pub(crate) fn live_bounds(&self) -> Option<(u32, u32)> {
         let last = self.count.checked_sub(1)?;
         crate::instrumentation::record_deterministic_work(2);
         let first = self.holes.interval_of(0).map_or(0, |(_, end)| end);
@@ -530,8 +530,13 @@ impl CellRun {
             .holes
             .interval_of(last)
             .map_or(self.count, |(start, _)| start);
-        let slots = end.checked_sub(first)?.checked_sub(1)?;
-        let bytes = slots
+        (first < end).then_some((first, end))
+    }
+
+    /// Bound all live slots' bytes ([`Self::live_bounds`]).
+    pub(crate) fn live_byte_footprint(&self) -> Option<(Address, u32)> {
+        let (first, end) = self.live_bounds()?;
+        let bytes = (end - first - 1)
             .checked_mul(self.element_width)?
             .checked_add(self.value_width())?;
         Some((self.slot_pointer(first), bytes))

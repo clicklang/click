@@ -3704,6 +3704,16 @@ fn representation_copy_arguments(
     ))
 }
 
+/// The bytes a call under `effect` copies.
+fn copied_bytes(values: &[ProgramValue], effect: RepresentationCopyEffect) -> Option<CopiedBytes> {
+    let (destination, source, bytes) = representation_copy_arguments(values, effect)?;
+    Some(CopiedBytes::new(
+        destination.clone(),
+        source.clone(),
+        constant_representation_copy_count(bytes),
+    ))
+}
+
 fn constant_representation_copy_count(bytes: &ProgramValue) -> Option<i64> {
     match bytes {
         ProgramValue::UInt64(_) => {
@@ -4524,6 +4534,11 @@ fn execute_verified_function_applications_with_suspension(
                 handed_over.as_ref(),
                 &taken_statics,
                 resource_bound,
+                application
+                    .interface
+                    .representation_copy
+                    .and_then(|effect| copied_bytes(argument_values.native_values()?, effect))
+                    .map(Arc::new),
             );
             // Writes there say nothing once the call returns bytes unwritten.
             if returns_unwritten_bytes(interface) {
@@ -9998,6 +10013,7 @@ fn forget_produced_memory(
             None,
             &[],
             None,
+            None,
         )
     };
     // Memory whose place is read from memory the call hands back is at another
@@ -10027,6 +10043,7 @@ fn forget_produced_memory(
         None,
         None,
         &[],
+        None,
         None,
     );
     // A record passed by value is an object of the caller's, and a contract
