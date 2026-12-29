@@ -622,6 +622,7 @@ local libc++ copy, which is not included.
 | 516 | FALSE REFUSAL: padding before the array (int, long[4]) + variable index + a second memory clause: refused as not initialized; verifies with a constant index or one clause | lane 27 | open: cause being sought |
 | 517 | FALSE REFUSAL (old): ANY uint64/uint32/int64 index into an array inside a struct is refused, reads too, even after `if (i < 4)` or in a bounded loop; int32/uint8 and plain arrays work | `subobject_bounds_guards` (kernel/eval/operators.rs) wants the byte offset as int32; fall back to `subobject_position_guards` (~4 lines), local struct needs `address_base_bounds` too; write under `owns *s` = own cause, unknown | lane 27 commits locally, 23 attacks -> USER |
 | 518 | on master and #7710: a visible owned piece beside a call taking a hidden, only partly owned block with its free right is accepted (refused when the pointer is visible); a verified callee can't free it, no false claim found | lane 14 | listed; 20 and 23 try it with 14's next hash |
+| 519 | FALSE REFUSAL (old): `int *p = a + 1; p[i] = 1;` with `owns a[0..6]` and a uint64 i < 4 stops at missing resource; int i and `a[1 + i]` verify | `pointer_access_in_range` wants one 32-bit distance (lane 27, from reading) | open: size asked; check 24ac490847 first |
 
 ## Large findings
 
@@ -4823,3 +4824,5 @@ generated in resource bodies. Speed not measured.
 - 18:35 (real, 12-29): master = **aaca432d5a** = user's #8208 (`R.resource(name)` for a handed-back resource; raise-lower 33 -> 25): cures 27's cause a; told 27, 14.
 
 - 18:38 (real, 12-29): 14: hand-over mark alone let 2 false programs through (also 42a22a37ea) -> built mark-at-free with 'succeeds' links after all; ~140 own programs right; losses: loop needs invariant `b->p == x`; `x[0]` after a branch/unrelated free (unfold/fold after the call). Next mutex/realloc/break/nesting, all checks, hash.
+
+- 18:44 (real, 12-29): 27: 517 = 93175390d4 local, gates queued; size-16 refusal reaches the search limit (1.6 s): to cure first. All 4 new raise-lower failures = row 515. h2 f4fe34a6e6, 515 85a21be192 on 66031a8638.
