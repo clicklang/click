@@ -4905,8 +4905,42 @@ impl ResourceContext {
         assumptions: &PureFactContext,
     ) -> Option<(ResourceOccurrenceId, &ResourceFact)> {
         crate::instrumentation::record_deterministic_work(1);
-        let singleton = |entries: &ResourceEntryIds| {
-            (entries.len() == 1).then(|| *entries.iter().next().expect("singleton entry"))
+        // One owner beside the view it supports is one source: a call that
+        // produces several units publishes that view with them.
+        let nominated = |entries: &ResourceEntryIds| {
+            let mut entries_in_order = entries.iter().copied();
+            match entries.len() {
+                1 => entries_in_order.next(),
+                2 => {
+                    let [first, second] = [entries_in_order.next()?, entries_in_order.next()?];
+                    let supports = |owner: ResourceEntryId, view: ResourceEntryId| {
+                        self.storage.support_occurrence_by_projection.get(&view)
+                            == Some(&self.occurrence(owner))
+                    };
+                    if supports(first, second) {
+                        Some(first)
+                    } else {
+                        supports(second, first).then_some(second)
+                    }
+                }
+                _ => None,
+            }
+        };
+        // Several owners of one resource may each hold a count. A view of it
+        // names the owner that supports it.
+        let viewed_owner = || {
+            let view = required
+                .is_own()
+                .then(|| ResourceFact::View(required.resource().clone()))?;
+            let view = *self
+                .storage
+                .nonmemory_projections_by_fact
+                .get(&view)?
+                .iter()
+                .next()?;
+            let support = self.storage.support_occurrence_by_projection.get(&view)?;
+            let owner = *self.storage.entry_by_occurrence.get(support)?;
+            (self.fact(owner).resource() == required.resource()).then_some(owner)
         };
         let unit_owner = required
             .is_view()
@@ -4924,12 +4958,14 @@ impl ResourceContext {
             // Equal facts are indexed witnesses. Choosing one retains that
             // occurrence's own support, rather than merging their authority.
             *entries.iter().next()?
+        } else if let Some(owner) = viewed_owner() {
+            owner
         } else if let Some(entries) = self.storage.index.by_resource.get(required.resource()) {
-            singleton(entries)?
+            nominated(entries)?
         } else if let Some(entries) = self.class_shape_candidates(required, assumptions) {
-            singleton(&entries)?
+            nominated(&entries)?
         } else {
-            singleton(self.direct_match_candidate_positions(required)?)?
+            nominated(self.direct_match_candidate_positions(required)?)?
         };
         let candidate = self.fact(entry);
         if !resource_fact_entails(candidate, required, assumptions) {
