@@ -984,7 +984,6 @@ fn consumed_memory_suppliers(
         .transferred_ownership
         .iter()
         .zip(&plan.transferred_ownership_sources)
-        .filter(|(checked, _)| checked.role == ResourceTransferRole::Consume)
     {
         let Some(range) = checked.fact.memory_own_range() else {
             continue;

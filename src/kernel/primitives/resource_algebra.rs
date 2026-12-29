@@ -10720,7 +10720,6 @@ impl ResourceContext {
                     .restore_cached_support_expansions(expansions);
             }
             let restated = supplier
-                .filter(|_| holds_produced.contains(&entry))
                 .zip(self.fact(entry).memory_own_range())
                 .filter(|(supplier, range)| {
                     // A piece that met nothing keeps the name it came back with.
@@ -10731,9 +10730,11 @@ impl ResourceContext {
                 let mut supported = Vec::new();
                 let mut expansions = Vec::new();
                 if self.collect_removed_support(entry, &mut supported, &mut expansions) {
-                    holds_produced.remove(&entry);
+                    let was_produced = holds_produced.remove(&entry);
                     self.remove_entry(entry);
-                    holds_produced.insert(self.storage.next_entry_id);
+                    if was_produced {
+                        holds_produced.insert(self.storage.next_entry_id);
+                    }
                     self.insert_fact(ResourceFact::own_memory(restated));
                     self = self
                         .restore_supported_projection_pairs(supported)
