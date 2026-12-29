@@ -580,6 +580,7 @@ local libc++ copy, which is not included.
 | 474 | 29 | `&o->v[1]` as a call argument: "array of struct values are only supported through field access"; `o->v + 1` works | a front-end limit | refuses, old | open, low |
 | 475 | 20 | a bare `s.b` in a PROOF STEP uses the hiding local's layout before its declaration, after its block and after the return (also two locals `s` of different types) | the parser doesn't know the statement a tactic runs at | wrong `have` facts; lane 20 tries to carry one into a contract | open; larger change, decision |
 | 476 | 20 | since the user's #8178, 29 of 90 verifying proofs about hidden names fail when expanded (0 of 90 before, but misread then) | expansion writes a bare `s->b` after the return = 475 | tooling | open, with 475; USER told |
+| 477 | 1 | HOLE, old: `(unsigned char *)y + i * 4` with `i` up to 9 (even 1000) and only y[0..8] owned forms a pointer outside the object and verifies | pointer_offset_by_elements_paths puts the undecided bound only on refused paths, which the step drops after proving the defined path's other fact (no overflow) | undefined behaviour; no false ensures or access yet | lane 1: own small fix on master (standing approval if no loss), then looks for the same shape elsewhere. My two reproductions didn't parse; not confirmed by me |
 
 ## Large findings
 
@@ -4571,3 +4572,4 @@ generated in resource bodies. Speed not measured.
 - 04:16 (real, 12-29): 470 cause confirmed (spell_names replaces names where only an identifier parses: after struct/union and after a file qualifier); repair drafted by lane 27 (keeps the internal name there): USER when tested. Rust enum now a130b5865e on master f52c89c422, checks running. #8184 queued.
 - 04:20 (real, 12-29): 421 candidate 9bc86f110f NOT FINAL: refuses 16 correct programs master verifies (n * 8 block in a nested resource, caller doesn't know n's range; way round: state it); lane 26 fixes. d891ccda60 passes all but the known scaling test.
 - 04:21 (real, 12-29): ATTACK on #8178 done: 0 of 1,200 false integer claims, +15 true, none lost; 30 false hidden-name claims, all 468.
+- 04:26 (real, 12-29): MERGED #8184 (425 follow-ups; 30 of ours).
