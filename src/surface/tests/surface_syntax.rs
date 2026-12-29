@@ -4254,7 +4254,11 @@ fn a_rust_sidecar_states_its_signature_in_rust_syntax() {
             "verifying \"cells.rs\"; impl cells::Cell<i32> { fn get(&self) -> i32 { ensures result == 0; } }",
             "a generic struct's methods are written once",
         ),
-        // Neither has a body at `i32` that a proof could be checked against.
+        // None has a body at these types that a proof could be checked against.
+        (
+            "verifying \"cells.rs\"; impl<U> Destruct for cells::Cell<Box<U>> { fn drop_glue(self) { ensures true; } }",
+            "a generic type's destructor is written once",
+        ),
         (
             "verifying \"cells.rs\"; impl Drop for cells::Cell<i32> { fn drop(&mut self) { ensures true; } }",
             "a generic type's destructor is written once",

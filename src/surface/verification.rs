@@ -5749,7 +5749,10 @@ pub(in crate::surface) fn named_by_extern_head(
              write the contract once, on the generic function",
         )
     } else if function.is_pure_virtual() {
-        Some("is a pure virtual method and has no body to verify; state its contract with `extern`")
+        Some(
+            "is a pure virtual method and has no body to verify; state its contract with \
+             `extern`, or write the contract on the override",
+        )
     } else {
         None
     };

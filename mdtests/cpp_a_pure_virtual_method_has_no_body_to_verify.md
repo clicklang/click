@@ -25,5 +25,5 @@ int call(Sink& sink) {
 ```
 
 ```expect
-fail: is a pure virtual method and has no body to verify; state its contract with `extern`
+fail: is a pure virtual method and has no body to verify; state its contract with `extern`, or write the contract on the override
 ```
