@@ -9967,11 +9967,19 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 selector,
                 proposition: Box::new(surface_goal.clone()),
             };
-            match crate::surface::proof::ProofSearch::try_fixed_state_fact_transport(
+            // Both lookups use exactly this point on the same immutable input.
+            let Ok(source_fact) =
+                search_input.lower_surface_proposition(&source, "known transport source")
+            else {
+                check_verification_deadline()?;
+                continue;
+            };
+            match Self::fact_transport_candidate_search(
                 search_input,
                 &source,
                 surface_goal,
                 std::iter::once(source.clone()),
+                &source_fact,
             ) {
                 Ok(Some(proof)) if proof.is_complete() => return Ok(Some(proof)),
                 Ok(_) => {}
@@ -9981,7 +9989,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             }
             if let Some(proof) = crate::surface::proof::ProofSearch::try_projected_state_transport(
                 search_input,
-                &source,
+                &source_fact,
                 surface_goal,
             )? {
                 return Ok(Some(proof));
@@ -10001,20 +10009,14 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// the selected conjunct and records the steps for expansion.
     pub(in crate::surface::proof) fn try_projected_state_transport(
         search_input: &Proof<'a>,
-        source: &SyntaxProposition,
+        lowered: &Proposition,
         surface_goal: &SyntaxProposition,
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_projected_state_transport");
-        let Ok(lowered) =
-            search_input.lower_surface_proposition(source, "smart projected transport source")
-        else {
-            check_verification_deadline()?;
-            return Ok(None);
-        };
         let Some(full) = search_input
             .facts()
-            .quantified_conjunct_projection_source(&lowered)
+            .quantified_conjunct_projection_source(lowered)
         else {
             return Ok(None);
         };
