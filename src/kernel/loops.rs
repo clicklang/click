@@ -3765,10 +3765,6 @@ fn loop_exit_residual_difference(
         witness = witness.with_resource_context(resources.unchecked_with_fact(held_fact.clone()));
         seated = seated.with_resource_context(exit_resources.unchecked_with_fact(held_fact));
     }
-    // The successor takes every exit's record of the pointers calls returned.
-    witness
-        .memory_mut()
-        .take_returned_pointers_of(seated.memory());
     for name in uninitialized {
         // This exit's own binding, initialized or not, is what the successor
         // left without a value.
@@ -3791,6 +3787,12 @@ fn loop_exit_residual_difference(
             false,
         );
     }
+    // The successor takes every exit's record of the pointers calls returned.
+    // Restoring a local above may have added to it, by storing a new block's
+    // pointer.
+    witness
+        .memory_mut()
+        .take_returned_pointers_of(seated.memory());
     if bookkeeping {
         witness.next_local_frame = seated.next_local_frame;
         witness.next_local_lifetime = seated.next_local_lifetime;
