@@ -559,6 +559,7 @@ local libc++ copy, which is not included.
 | 453 | 7 | a kept cell that overlaps the freed block isn't noticed when the block's address is read from a cell (`k == *p`) and the call gives up the allocation without all its bytes | lookup of kept resources by the block's name (guess) | yes, master and 421; only through an assumed extern contract | open, low; lane 7 looks for the cause |
 | 454 | 7 | `owns v->d[v->len + 1..v->cap]` in a resource body: "internal error: Click did not classify this verifier failure" | like 440, in a resource body | yes, master | open, after 440 |
 | 455 | 21 | `clear()` runs `delete head;` with `owns this->head` and doesn't state its new value; the caller may then use `l.head` (null check, copy, return), a freed pointer; plain C too | what a callee left in an owned cell isn't known to be possibly freed | yes, old; UB only (comparing with a new block is refused) | open; docs line drafted by lane 21; ask whether 437 covers it |
+| 456 | 20 | `memcpy` carries an unwritten word into a local array and it counts as written, if an earlier call split ownership of that array; no loop, no extern | not confirmed (lane 13 has a lead) | yes, master a430638ab4 and 58aa2b1fea; no wrong value known; program stays local | open; lane 13 includes a small fix in 46/95's last round, else follow-up |
 
 ## Large findings
 
@@ -4478,3 +4479,4 @@ generated in resource bodies. Speed not measured.
 - 00:06 (real, 12-29): C++ ATTACK on master 17c24ee38e (lane 21, ~270 new + old sets): 0 new false, 0 lost. #8165, #8174 queued.
 - 00:14 (real, 12-29): Rust enum fix: HALF OF IT is in the user's #8173 (merged); rest = ~10 lines + tests + rust.md, on d1803b95f6, rerunning (lane 27); e94c609dcc superseded; tell the user. 46/95 merged with master locally d17f37886e, first round running; waits for #8165, #8174.
 - 00:17 (real, 12-29): MERGED #8165 (item 26; 22 of ours). #8174 still queued; then tell lanes 13, 23, 26, 3 master is settled.
+- 00:18 (real, 12-29): lane 20 on 58aa2b1fea: 0 of 720 false, 362 of 720 correct (+5, 0 lost); found 456.
