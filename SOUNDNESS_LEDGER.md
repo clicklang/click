@@ -4722,3 +4722,4 @@ generated in resource bodies. Speed not measured.
 - 12:16 (real, 12-29): 430+437: nested loss understood + repaired (reads inner resources); gap in 437 (contract keeps pointer, not the case; master too) being closed in the same change, losses measured. 669b8d8543 will be superseded.
 - 12:17 (real, 12-29): **421: second case weaker than master** (nested replace loop, s from the pass before): master refused by accident, correct twin too. In page + PR text. 421 back in the question. 26's repair drafted on 669b8d8543.
 - 12:20 (real, 12-29): **501 E READY 7273213ed2** (27 local, on 5976a08b98; raise-lower 33->31; text to come) -> NEXT USER list. **502: option 1 cheap version PROVES FALSE; full version loses 28 containers -> recommend option 2 (docs sentence), NEXT USER list.** C: 27 measures fix 1.
+- 12:20 (real, 12-29): 501 E text saved (pr-generic-byte-offset).
