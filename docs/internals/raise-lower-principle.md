@@ -205,6 +205,10 @@ Review frontend and lowering changes against these checks.
   allocation on, and any fact about it, a separation goal for the copy's
   write included, raises to that spelling. The source-backed requirement
   Surface form substitutes `R.parameter(name)` for the parameter.
+  A resource instance the call hands back keeps its contract's name for it in
+  the path's mint log (`MintLog::handed_back`). The recorded states index it by
+  call and name and by mint, so an instance the proof binds to no name raises to
+  `<region>.resource(name)`.
   In the function's own proof the parameter is the input itself: the entry
   declares its object holding its own entry values
   (`kernel::program_function_input_objects_state`), so `p.f` names the value and

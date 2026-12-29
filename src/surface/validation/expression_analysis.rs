@@ -195,6 +195,7 @@ impl<'a> AnalysisInput<'a> {
             T::RegionResult(_)
             | T::RegionAllocation(_)
             | T::RegionParameter { .. }
+            | T::RegionResource { .. }
             | T::IntegerLiteral(_)
             | T::ResourceField(_)
             | T::TypeValue(_)
@@ -212,7 +213,8 @@ fn search_expression(expression: &SyntaxTerm, search: ExpressionSearch<'_>) -> b
     match expression {
         SyntaxTerm::RegionResult(_)
         | SyntaxTerm::RegionAllocation(_)
-        | SyntaxTerm::RegionParameter { .. } => return matches!(search, ExpressionSearch::At(_)),
+        | SyntaxTerm::RegionParameter { .. }
+        | SyntaxTerm::RegionResource { .. } => return matches!(search, ExpressionSearch::At(_)),
         SyntaxTerm::Old(_) if matches!(search, ExpressionSearch::Old) => return true,
         SyntaxTerm::ResourceCount(_) if matches!(search, ExpressionSearch::Count) => return true,
         SyntaxTerm::At { selector, .. } if search.matches_selector(selector) => return true,
@@ -498,7 +500,9 @@ fn search_resource_subject(resource: &ResourceSubject, search: ExpressionSearch<
         }
         ResourceSubject::Emp => false,
         ResourceSubject::Star(left, right) => recur(left) || recur(right),
-        ResourceSubject::Footprint(_) | ResourceSubject::ParameterObject { .. } => {
+        ResourceSubject::Footprint(_)
+        | ResourceSubject::ParameterObject { .. }
+        | ResourceSubject::RegionResource { .. } => {
             matches!(search, ExpressionSearch::At(_))
         }
         ResourceSubject::Parameter { .. }
@@ -705,6 +709,7 @@ pub(super) fn try_for_each_resource_input<'a, E>(
         ResourceSubject::Emp
         | ResourceSubject::Footprint(_)
         | ResourceSubject::ParameterObject { .. }
+        | ResourceSubject::RegionResource { .. }
         | ResourceSubject::Parameter { .. }
         | ResourceSubject::Shadowed { .. }
         | ResourceSubject::Instance { .. }

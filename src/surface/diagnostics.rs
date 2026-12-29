@@ -2460,6 +2460,9 @@ pub(super) fn describe_resource_subject(resource: &ResourceSubject) -> String {
         ResourceSubject::Footprint(region) => {
             format!("{}.footprint", describe_code_region_ref(region))
         }
+        ResourceSubject::RegionResource { region, name } => {
+            format!("{}.resource({name})", describe_code_region_ref(region))
+        }
         ResourceSubject::ParameterObject { region, name } => {
             format!(
                 "memory({}.parameter({name}))",
@@ -8801,6 +8804,9 @@ fn describe_expression_in_context(
         SyntaxTerm::RegionParameter { region, name } => {
             format!("{}.parameter({name})", describe_code_region_ref(region))
         }
+        SyntaxTerm::RegionResource { region, name } => {
+            format!("{}.resource({name})", describe_code_region_ref(region))
+        }
         SyntaxTerm::Lambda {
             parameters, body, ..
         } if let Some(name) = lambdas::forwarded_callback(parameters, body) => name.to_owned(),
@@ -9067,7 +9073,9 @@ fn describe_expression_in_context(
         SyntaxTerm::Field { base, field, .. }
             if matches!(
                 base.as_ref(),
-                SyntaxTerm::RegionParameter { .. } | SyntaxTerm::RegionResult(_)
+                SyntaxTerm::RegionParameter { .. }
+                    | SyntaxTerm::RegionResource { .. }
+                    | SyntaxTerm::RegionResult(_)
             ) =>
         {
             let field = field

@@ -4323,7 +4323,9 @@ pub(in crate::surface) fn c_statement_calls(
 }
 
 impl parser::FunctionLocals {
-    fn for_function(function: &crate::languages::interface::ImportedFunction) -> Self {
+    pub(in crate::surface) fn for_function(
+        function: &crate::languages::interface::ImportedFunction,
+    ) -> Self {
         // Resolve a bare spelling only if all its declarations agree. A
         // qualified reference retains the exact type even across shadowing.
         let mut types: BTreeMap<String, Option<InterfaceType>> = BTreeMap::new();
@@ -4350,9 +4352,23 @@ impl parser::FunctionLocals {
             .filter(|(name, _)| types.contains_key(*name))
             .map(|(name, declaration)| (name.to_owned(), declaration))
             .collect::<BTreeMap<_, _>>();
+        let disagreeing = types
+            .iter()
+            .filter(|(_, ty)| ty.is_none())
+            .map(|(name, _)| name.clone())
+            .collect::<BTreeSet<_>>();
+        let contested = !hidden_objects.is_empty()
+            || !disagreeing.is_empty()
+            || (function.parameters().iter()).any(|parameter| types.contains_key(parameter.name()));
+        let statement_names = contested
+            .then(|| lowering::SourceExecutionLayout::for_function(function).ok())
+            .flatten()
+            .map(|layout| parser::StatementNames::new(layout, function.shared_local_types()));
         Self {
             execution_name: Some(function.name().to_string()),
             hidden_objects: hidden_objects.into(),
+            disagreeing: disagreeing.into(),
+            statement_names,
             types: types
                 .into_iter()
                 .filter_map(|(name, ty)| Some((name, ty?)))
@@ -4365,6 +4381,23 @@ impl parser::FunctionLocals {
                 .collect::<BTreeSet<_>>()
                 .into(),
             loop_iterators: function.loop_iterators().to_vec(),
+        }
+    }
+
+    /// Whether the objects `name` means in different parts of the function
+    /// differ in type, so that a read depends on which one it means.
+    pub(in crate::surface) fn contests(
+        &self,
+        name: &str,
+        parameter: Option<InterfaceType>,
+    ) -> bool {
+        let Some(&local) = self.types.get(name) else {
+            return self.disagreeing.contains(name);
+        };
+        match (parameter, self.hidden_objects.get(name)) {
+            (Some(parameter), _) => parameter != local,
+            (None, Some(&hidden)) => hidden != StorageDeclaration::Complete(local.to_kernel_type()),
+            (None, None) => false,
         }
     }
 
@@ -5703,19 +5736,36 @@ fn record_never_address_taken_locals(
 
 /// Names a prepared declaration's positional parameters from its sidecar
 /// contract. The head is still checked against the imported types.
-fn named_by_extern_head(
+pub(in crate::surface) fn named_by_extern_head(
     blocks: &BTreeMap<&str, &FunctionBlock>,
     function: &crate::languages::interface::ImportedFunction,
     language: crate::languages::SourceLanguage,
 ) -> Result<crate::languages::interface::ImportedFunction, ClickError> {
-    if !function.has_positional_parameters() {
+    // Neither has a body here. Executing its empty stand-in would prove
+    // whatever doing nothing establishes.
+    let bodyless = if function.generic_instance().is_some() {
+        Some(
+            "is an instance of a generic function and has no body of its own to verify; \
+             write the contract once, on the generic function",
+        )
+    } else if function.is_pure_virtual() {
+        Some(
+            "is a pure virtual method and has no body to verify; state its contract with \
+             `extern`, or write the contract on the override",
+        )
+    } else {
+        None
+    };
+    if bodyless.is_none() && !function.has_positional_parameters() {
         return Ok(function.clone());
     }
     let Some(block) = blocks.get(function.source_name()) else {
         return Ok(function.clone());
     };
     if !block.is_external() {
-        let reason = if language == crate::languages::SourceLanguage::Rust {
+        let reason = if let Some(reason) = bodyless {
+            reason
+        } else if language == crate::languages::SourceLanguage::Rust {
             "is declared in an `extern` block and has no body to verify; state its contract with `extern fn`"
         } else {
             "is an external declaration and has no body to verify; state its contract with `extern`"

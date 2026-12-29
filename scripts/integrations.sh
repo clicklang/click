@@ -7,7 +7,8 @@
 # Each PROOF is one `verify.sh` run: `cjson`, `json-c-version`,
 # `json-c-array-list`, `json-c-array-index`, `json-c-array-delete-tail`,
 # `json-c-array-delete-invalid`, `json-c-string-length`, `json-c-string-data`,
-# or `json-c-string-getter`.
+# `json-c-string-getter`, `json-c-printbuf`, `json-c-encode-null`,
+# `json-c-encode-boolean`, or `json-c-encode-string-plain`.
 # With none, all of them run.
 # The upstream repositories are fetched at their pinned commits into
 # `$CLICK_INTEGRATION_CACHE` (default `~/.cache/click/integrations`), which
@@ -33,6 +34,10 @@ proofs=(
     "json-c-string-length|json-c|https://github.com/json-c/json-c.git|05180c1fa385eb39274cf0a17223da1b82832773|json-c/verify.sh string-length"
     "json-c-string-data|json-c|https://github.com/json-c/json-c.git|05180c1fa385eb39274cf0a17223da1b82832773|json-c/verify.sh string-data"
     "json-c-string-getter|json-c|https://github.com/json-c/json-c.git|05180c1fa385eb39274cf0a17223da1b82832773|json-c/verify.sh string-getter"
+    "json-c-printbuf|json-c|https://github.com/json-c/json-c.git|05180c1fa385eb39274cf0a17223da1b82832773|json-c/verify.sh printbuf"
+    "json-c-encode-null|json-c|https://github.com/json-c/json-c.git|05180c1fa385eb39274cf0a17223da1b82832773|json-c/verify.sh encode-null"
+    "json-c-encode-boolean|json-c|https://github.com/json-c/json-c.git|05180c1fa385eb39274cf0a17223da1b82832773|json-c/verify.sh encode-boolean"
+    "json-c-encode-string-plain|json-c|https://github.com/json-c/json-c.git|05180c1fa385eb39274cf0a17223da1b82832773|json-c/verify.sh encode-string-plain"
 )
 
 selected=("$@")

@@ -561,13 +561,37 @@ definitions carry their logical facts into the kernel, and fold/unfold,
 viewability, separation, and post-resource checks are performed against the
 exact definition rather than accepted as caller assertions.
 
-Applying a verified function rule lowers the callee's ensures twice when
-allocation lifetime effects depend on an outcome: once provisionally to select
-the lifetime transition, then against the final memory to publish the public
-postconditions. Non-exact viewability needed to state either ensure remains an
-explicit certified path obligation. The call rule does not invoke the general
-contextual prover to rediscover those range proofs during lowering; their
-authority is the already certified callee contract.
+Applying a verified function rule publishes the callee's postconditions at
+the final memory state. Earlier, a call that returns resources can use selected
+comparisons and separation facts to match those resources to their inputs.
+The call also needs to decide which allocations continue before it can
+construct the final state.
+
+The transfer and return checks describe what remains to be inspected in
+their respective parts of the call. A checked body made entirely of ranges
+whose addresses and sizes come from arguments cannot expose an allocation.
+When these checks cover both sides and no sealed memory can be opened, the
+call skips heap inspection. A flat body of ranges that read memory still has
+to open successfully. Inputs open at entry and outputs at the effect point.
+
+When allocations are possible, the call lowers all remaining guarantees
+in declaration order. A later universal can discharge the premise of an
+earlier guarded alias, even without instantiating the universal. More
+general bodies and possible openings of sealed memory also keep the full
+provisional pass. Provisional facts remain local to the heap check.
+A guarded identity can be necessary for the call itself to succeed, so
+the heap check uses the full stated-goal rule. For example,
+a stated `Q` suffices to discharge the guard `P implies Q`. Non-exact
+viewability needed to state a guarantee remains an explicit certified path
+obligation.
+
+The caller receives a conditional guarantee as an implication. It also
+receives the consequence when the kernel can settle the leading premises
+from constants or stated facts. The exit check uses exact membership and
+canonical load names for conditions and predicates. A miss on such an atom
+does not build the index of earlier propositions. Quantified guards retain
+matching up to binder renaming. A proof can still apply the implication
+explicitly.
 
 When two certified execution paths use different memory states, resource
 representation comparison unfolds each composite against its own state.
