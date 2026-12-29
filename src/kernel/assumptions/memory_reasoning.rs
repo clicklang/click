@@ -3967,25 +3967,7 @@ impl PureFactContext {
         right_bytes: u32,
     ) -> bool {
         let covers = |fact: &MemoryRange, base: &Address, bytes: u32| {
-            let Some(delta) = fact
-                .base()
-                .exact_element_delta_from_base(base, 1, Some(self))
-            else {
-                return false;
-            };
-            if !delta.is_constant() {
-                return false;
-            }
-            let bounds = (|| {
-                let start = i64::from(fact.constant_start()? as i32)
-                    .checked_mul(i64::from(fact.element_width()))?
-                    .checked_add(delta.constant)?;
-                let end = i64::from(fact.constant_end()? as i32)
-                    .checked_mul(i64::from(fact.element_width()))?
-                    .checked_add(delta.constant)?;
-                Some(start <= 0 && i64::from(bytes) <= end && start < end)
-            })();
-            bounds == Some(true)
+            self.stated_range_covers_bytes(fact, base, bytes)
         };
         self.memory_separation_candidates(&left.base, &right.base)
             .any(|(proposition, fact_left, fact_right)| {
@@ -3998,6 +3980,56 @@ impl PureFactContext {
                 }
                 entails
             })
+    }
+
+    /// As [`Self::proves_stated_byte_separation`], for a range whose length is
+    /// not constant: one side of the statement contains the range, the other
+    /// covers the byte span.
+    pub(in crate::kernel) fn proves_stated_range_separation(
+        &self,
+        range: &MemoryRange,
+        bytes_at: &Address,
+        bytes: u32,
+    ) -> bool {
+        let wanted = Resource::Memory(range.clone());
+        self.memory_separation_candidates(&range.base().base, &bytes_at.base)
+            .any(|(proposition, left, right)| {
+                let entails = [(left, right), (right, left)]
+                    .into_iter()
+                    .any(|(holder, other)| {
+                        self.stated_range_covers_bytes(other, bytes_at, bytes)
+                            && self.proves_resource_contains(
+                                &Resource::Memory(holder.clone()),
+                                &wanted,
+                            )
+                    });
+                if entails {
+                    record_implicit_consulted_premises(self, proposition);
+                }
+                entails
+            })
+    }
+
+    fn stated_range_covers_bytes(&self, fact: &MemoryRange, base: &Address, bytes: u32) -> bool {
+        let Some(delta) = fact
+            .base()
+            .exact_element_delta_from_base(base, 1, Some(self))
+        else {
+            return false;
+        };
+        if !delta.is_constant() {
+            return false;
+        }
+        let bounds = (|| {
+            let start = i64::from(fact.constant_start()? as i32)
+                .checked_mul(i64::from(fact.element_width()))?
+                .checked_add(delta.constant)?;
+            let end = i64::from(fact.constant_end()? as i32)
+                .checked_mul(i64::from(fact.element_width()))?
+                .checked_add(delta.constant)?;
+            Some(start <= 0 && i64::from(bytes) <= end && start < end)
+        })();
+        bounds == Some(true)
     }
 
     pub(crate) fn proves_resource_separate(&self, left: &Resource, right: &Resource) -> bool {

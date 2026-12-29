@@ -10188,6 +10188,26 @@ impl AllocationSize {
         )
     }
 
+    /// The block's range in the elements its size is written in: `base[0..n]` at
+    /// width `w` for a written `n * w`. `None` for a size that is not a product
+    /// with a constant width. `w` bytes for each of `n` elements are at least the
+    /// `n * w` bytes of the size, so an owner of this range owns the whole block.
+    pub(in crate::kernel) fn written_element_range(&self, base: Address) -> Option<MemoryRange> {
+        use crate::kernel::{MachineBinaryOp, WrittenMachineLeaf};
+
+        let bytes = self.byte_operand();
+        let (_, MachineBinaryOp::Multiply, operands) = bytes.binary()? else {
+            return None;
+        };
+        let width = operands.into_iter().rev().find_map(|operand| {
+            let Some(WrittenMachineLeaf::Literal(_, width)) = operand.written_leaf() else {
+                return None;
+            };
+            u32::try_from(width).ok().filter(|width| *width > 0)
+        })?;
+        Some(self.range_with_stored_count(base, self.stored_element_count(width)?, width))
+    }
+
     pub(crate) fn byte_range(&self, base: Address) -> MemoryRange {
         self.range_with_stored_count(base, self.bytes.clone(), 1)
     }

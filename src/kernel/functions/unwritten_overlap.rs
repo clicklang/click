@@ -734,29 +734,16 @@ fn proven_apart(
                 && bytes(first)
                     .is_some_and(|first| object_start.saturating_add(i64::from(size)) <= first);
     }
+    // `z + k` with `k <= 1`, asked by the bounds the facts give its index.
     if let (Some(first), Some(last)) = (range.signed_constant_start(), range.signed_constant_end())
+        && let Some(displacement) = base.offset_from_base(object)
+        && let Some((low, high)) =
+            indexed_byte_bounds(&object.with_offset(displacement), 0, assumptions)
     {
-        let bounded = size != SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN;
-        let bounds = |from: &Address, to: &Address| {
-            let displacement = to.offset_from_base(from)?;
-            indexed_byte_bounds(&from.with_offset(displacement), 0, assumptions)
-        };
         let at = |bound: i64, index: i64| bound.checked_add(index.checked_mul(i64::from(width))?);
-        // `z + k` with `k <= 1`, asked by the bounds the facts give its index.
-        if let Some((low, high)) = bounds(object, base)
-            && (at(high, last).is_some_and(|end| end <= 0)
-                || bounded && at(low, first).is_some_and(|start| start >= i64::from(size)))
-        {
-            return true;
-        }
-        // The same from the range's side: the object at `z + k` beside `z[0..3]`.
-        if let Some((low, high)) = bounds(base, object)
-            && (at(0, last).is_some_and(|end| end <= low)
-                || bounded
-                    && high
-                        .checked_add(i64::from(size))
-                        .zip(at(0, first))
-                        .is_some_and(|(end, start)| end <= start))
+        if at(high, last).is_some_and(|end| end <= 0)
+            || size != SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN
+                && at(low, first).is_some_and(|start| start >= i64::from(size))
         {
             return true;
         }

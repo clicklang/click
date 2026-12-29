@@ -3158,12 +3158,7 @@ fn a_borrow_bound_view_beside_an_owner_is_not_absorbed_by_normalization() {
             for restored in [
                 adjacent.clone().normalized(&facts),
                 adjacent
-                    .rejoined_memory_around(
-                        std::slice::from_ref(&neighbour),
-                        &[],
-                        &BTreeMap::new(),
-                        &facts,
-                    )
+                    .rejoined_memory_around(std::slice::from_ref(&neighbour), &facts)
                     .0,
             ] {
                 assert!(restored.borrow_dependency(borrowed_occurrence).is_some());
