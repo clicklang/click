@@ -16640,21 +16640,7 @@ impl Parser {
         // struct's end), so ownership covers trailing alignment padding:
         // padding belongs to the object and no one else can own it.
         let slot_end_bytes = match (usage, field.offset().bytes()) {
-            // A fixed-prefix field of a symbolic layout ends its slot at the
-            // next field at a number, else at its own bytes: the fields
-            // after it are at terms.
-            (FieldUse::Resource, Some(offset)) => layout
-                .fields()
-                .values()
-                .filter_map(|other| other.offset().bytes())
-                .filter(|other| *other > offset)
-                .min()
-                .unwrap_or_else(|| {
-                    layout
-                        .size()
-                        .bytes()
-                        .unwrap_or_else(|| offset + field.extent().bytes().unwrap_or(0))
-                }),
+            (FieldUse::Resource, Some(_)) => layout.field_slot_end(field).unwrap_or(0),
             _ => 0,
         };
         Ok(ResolvedField {

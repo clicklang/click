@@ -5050,7 +5050,7 @@ pub(in crate::surface) fn diagnostic_aggregate_parameter_load_cell(
             continue;
         };
         let mut fields = layout.typed_leaf_fields().filter(|(_, at, ty)| {
-            *at == offset
+            at.bytes() == Some(offset)
                 && crate::kernel::LoadKind::of_type(ty.to_kernel_type())
                     .is_some_and(|read| read.reads_word_of(kind))
         });

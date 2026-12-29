@@ -827,9 +827,9 @@ pub(in crate::surface) fn visit_struct_object_cells(
     mut memory: SymbolicMemory,
     mut visit: impl FnMut(SymbolicMemory, Address, ProgramType) -> SymbolicMemory,
 ) -> SymbolicMemory {
-    for (_, offset_bytes, interface_type) in layout.typed_leaf_fields() {
+    for (_, offset, interface_type) in layout.typed_leaf_fields() {
         memory = visit_typed_cells(
-            element_pointer.offset_by_bytes(offset_bytes),
+            element_pointer.offset_by_layout(offset),
             interface_type.to_kernel_type(),
             memory,
             &mut visit,
@@ -3763,7 +3763,7 @@ pub(in crate::surface) fn set_resource_record_layout(
         .map(|(_, offset, ty)| {
             let ty = ty.to_kernel_type();
             let (ty, count) = ty.flat_array_parts().unwrap_or((ty, 1));
-            (offset, ty, count)
+            (offset.concrete(), ty, count)
         })
         .collect();
     fields.sort_by_key(|&(offset, _, _)| offset);
