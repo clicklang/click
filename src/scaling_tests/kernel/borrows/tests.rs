@@ -2347,7 +2347,7 @@ fn unordered_elements_are_lent_without_reading_unrelated_owners_or_separations()
         left: Box::new(left.resource().clone()),
         right: Box::new(right.resource().clone()),
     };
-    let measure = |owners: u64, separations: u64| {
+    let measure = |owners: u64, separations: u64, last_is_viewed: bool| {
         let _session = crate::kernel::VerificationSession::enter();
         let mut assumptions = PureFactContext::new();
         let requirements = [element(82_000), element(82_001), element(82_002)];
@@ -2383,7 +2383,10 @@ fn unordered_elements_are_lent_without_reading_unrelated_owners_or_separations()
                 )));
         }
         resources.admit_memory_input(&assumptions);
-        let requirements = requirements.map(checked);
+        let mut requirements = requirements.map(checked);
+        if last_is_viewed {
+            requirements[2].fact = ResourceFact::View(requirements[2].fact.resource().clone());
+        }
         let (ledger, caller, callee) = participants();
         let run = || {
             plan_stable_view_transfer(
@@ -2401,6 +2404,7 @@ fn unordered_elements_are_lent_without_reading_unrelated_owners_or_separations()
         let plan = plan.unwrap();
         assert_eq!(plan.set_aside_owners.len(), 1);
         assert_eq!(plan.set_aside_owners[0].fact(), &owner);
+        assert_eq!(plan.set_aside_owners[0].backs_a_view(), last_is_viewed);
         assert!(
             !plan
                 .caller_resources_after_requirements
@@ -2408,10 +2412,15 @@ fn unordered_elements_are_lent_without_reading_unrelated_owners_or_separations()
         );
         work
     };
-    let owners = [4, 32, 256].map(|count| measure(count, 0));
-    let separations = [4, 32, 256].map(|count| measure(0, count));
-    for curve in [owners, separations] {
-        assert!(curve[2] <= curve[0] + 32, "{owners:?} {separations:?}");
+    for last_is_viewed in [false, true] {
+        let owners = [4, 32, 256].map(|count| measure(count, 0, last_is_viewed));
+        let separations = [4, 32, 256].map(|count| measure(0, count, last_is_viewed));
+        for curve in [owners, separations] {
+            assert!(
+                curve[2] <= curve[0] + 32,
+                "viewed {last_is_viewed}: {owners:?} {separations:?}"
+            );
+        }
     }
 }
 

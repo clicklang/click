@@ -10224,6 +10224,19 @@ pub enum ProgramPointSelector {
     ProgramPoint(ProgramPointRef),
 }
 
+impl ProgramPointSelector {
+    /// Whether this is the verified function's own entry.
+    pub(crate) fn is_function_entry(&self) -> bool {
+        matches!(
+            self,
+            Self::ProgramPoint(ProgramPointRef {
+                region: CodeRegionRef::Function,
+                kind: ProgramPointKind::Entry,
+            })
+        )
+    }
+}
+
 #[cfg(test)]
 impl ProgramPointSelector {
     pub(crate) fn test_entry(label: String) -> Self {
@@ -13392,10 +13405,9 @@ impl FunctionBlock {
     }
 
     /// The one proof of every claim without its own `by`: the written
-    /// grouped proof, or the implicit tail when two or more claims omit theirs. Each
-    /// claim with its own `by` keeps that proof. A single claim without one
-    /// keeps its per-claim default, which is the same proof over the same
-    /// single execution.
+    /// grouped proof, or the implicit tail when several claims omit theirs
+    /// or a claim has no written clause to attach a proof to. A single
+    /// written claim without a proof keeps its per-claim default.
     pub fn covering_proof(&self) -> Option<&SourceProof> {
         static IMPLICIT_SOLVE: SourceProof = SourceProof::Tactic(SmartTactic::ImplicitTail);
         if let Some(proof) = &self.grouped_proof {
@@ -13413,12 +13425,26 @@ impl FunctionBlock {
 
     fn claims_need_covering_proof(&self) -> bool {
         let mut has_omitted_proof = false;
-        for clause in self.ensures.iter().chain(&self.exceptional_ensures) {
+        for (index, clause) in self
+            .ensures
+            .iter()
+            .chain(&self.exceptional_ensures)
+            .enumerate()
+        {
             if clause.refinement.is_some() {
                 return true;
             }
             if matches!(clause.proof, SourceProof::Default) {
                 if has_omitted_proof {
+                    return true;
+                }
+                // Even a lone inferred resource needs the contract's proof
+                // site. Its signature location is not a written postcondition.
+                if index < self.ensures.len()
+                    && let Some(Some(position)) =
+                        self.body.clauses.get(self.ensure_source_clause(index))
+                    && self.body.in_signature(position)
+                {
                     return true;
                 }
                 has_omitted_proof = true;

@@ -3509,8 +3509,25 @@ In `recover`, a pop transfers the value and its resource to the returned
 option. Even `Pending` can move out this way. The vector is empty at
 scope exit.
 
-A vector element with custom cleanup must itself be a crate enum
-implementing `Drop`. Its consuming method can have zero or more
+For `Vec<Option<Cleanup<U>>>`,
+[`optional_batch`](https://github.com/clicklang/click/blob/master/design/charon-trial/composable-drop/slot.click#L136-L143)
+uses the same bound on `j` and matches `vec::get(a, j)`. The arms are
+`Option::None => true` and
+`Option::Some(x) => (x != composable_drop::Cleanup<U>::Pending)`.
+Write them in declaration order. Parenthesize a comparison or conjunction
+used as a Boolean arm value.
+
+For an enum without its own `Drop`, Click matches the active variant
+and combines the requirements of its fields. This applies recursively
+to `Option`, `Result` and crate enums. At an enum with its own `Drop`,
+the consuming method takes over.
+It checks the method call and destruction of the resulting fields.
+For example, `parcels` proves both conditions for a `Pair` but only
+one for an `Item`. A second collection along the same ownership path,
+as in `Vec<Option<Vec<Cleanup<T>>>>`, still needs a separate rule for
+its own live indices and is refused.
+
+Each consuming method reached by vector cleanup can have zero or more
 `requires` clauses. Each must be `true`, `false` or a comparison of
 `self` by `==` or `!=` with a fully qualified fieldless variant of its
 type. If the type resource is empty, add `ensures true;` to give the
