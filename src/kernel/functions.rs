@@ -903,9 +903,10 @@ pub(super) fn transfer_population_call_facts<'a>(
 }
 
 /// Rejoins returned owned pieces with their immediate indexed neighbours.
-/// `recovered` names the owners stable-view recovery restored, which come back
-/// the same way. A piece still under a borrow keeps its own occurrence. The
-/// caller frame is not rebuilt. The second result is the partition held before
+/// `recovered` names the owners stable-view recovery restored, and `produced`
+/// the memory the contract gives the caller, which come back the same way. A
+/// piece still under a borrow keeps its own occurrence. The caller frame is
+/// not rebuilt. The second result is the partition held before
 /// a join at a symbolic edge (`ResourceContext::rejoined_memory_around`).
 ///
 /// An owner the call set aside comes back in place of its returned pieces.
@@ -913,8 +914,10 @@ pub(super) fn transfer_population_call_facts<'a>(
 /// call produced is checked against it here.
 fn rejoin_borrowed_memory(
     mut resources: ResourceContext,
+    caller: &ResourceContext,
     transfer: &FunctionResourceTransfer,
     recovered: Vec<ResourceFact>,
+    produced: &[ResourceFact],
     boundary: &EscrowRecoveryBoundary,
     assumptions: &PureFactContext,
 ) -> Result<(ResourceContext, Option<ResourceContext>), RuntimeError> {
@@ -943,11 +946,53 @@ fn rejoin_borrowed_memory(
         .map(|input| input.fact.clone())
         .chain(recovered)
         .collect::<Vec<_>>();
-    if seeds.is_empty() {
+    if seeds.is_empty() && produced.is_empty() {
         return Ok((resources, separate));
     }
-    let (resources, joined) = resources.rejoined_memory_around(&seeds, assumptions);
+    let suppliers = consumed_memory_suppliers(caller, transfer, assumptions);
+    let (resources, joined) =
+        resources.rejoined_memory_around(&seeds, produced, &suppliers, assumptions);
     Ok((resources, separate.or(joined)))
+}
+
+/// The caller's ranges this call consumed memory from over another base, by
+/// the object the call named it over. At most one entry per consumed input; a
+/// range held under another name goes before one held over another base.
+fn consumed_memory_suppliers(
+    caller: &ResourceContext,
+    transfer: &FunctionResourceTransfer,
+    assumptions: &PureFactContext,
+) -> BTreeMap<Address, MemoryRange> {
+    let Some(plan) = &transfer.stable_view_plan else {
+        return BTreeMap::new();
+    };
+    let mut suppliers = BTreeMap::new();
+    for (checked, source) in plan
+        .transferred_ownership
+        .iter()
+        .zip(&plan.transferred_ownership_sources)
+        .filter(|(checked, _)| checked.role == ResourceTransferRole::Consume)
+    {
+        let Some(range) = checked.fact.memory_own_range() else {
+            continue;
+        };
+        let Some(supplier) = source
+            .and_then(|source| caller.owned_fact_for_occurrence(source))
+            .and_then(ResourceFact::memory_own_range)
+        else {
+            continue;
+        };
+        let named = range.base().object_base();
+        let object = supplier.base().object_base();
+        if named == object {
+            if range.base() != supplier.base() {
+                suppliers.entry(named).or_insert_with(|| supplier.clone());
+            }
+        } else if assumptions.pointers_known_equal(&named, &object) {
+            suppliers.insert(named, supplier.clone());
+        }
+    }
+    suppliers
 }
 
 /// `output_assumptions` carries the call's certified output facts (the
@@ -957,6 +1002,7 @@ fn rejoin_borrowed_memory(
 /// `return_resources` and `transfer.candidate_output_views` come from the same
 /// contract-return construction: the latter names every newly declared view.
 /// The unchanged frame and supported owner projections need no new authority.
+/// `produced` is the memory the contract gives the caller, for it to rejoin.
 /// The last result is the partition the return held before its pieces rejoined,
 /// for the caller to record (`joined_partition_facts`).
 fn recover_candidate_stable_view_resources(
@@ -964,6 +1010,7 @@ fn recover_candidate_stable_view_resources(
     callee_state: &ExecutionState,
     transfer: &FunctionResourceTransfer,
     return_resources: ResourceContext,
+    produced: Vec<ResourceFact>,
     escrow_boundary: EscrowRecoveryBoundary,
     assumptions: &PureFactContext,
     output_assumptions: &PureFactContext,
@@ -997,8 +1044,10 @@ fn recover_candidate_stable_view_resources(
         }
         let (return_resources, separate) = rejoin_borrowed_memory(
             return_resources,
+            caller_state.resources(),
             transfer,
             Vec::new(),
+            &produced,
             &escrow_boundary,
             assumptions,
         )?;
@@ -1036,8 +1085,10 @@ fn recover_candidate_stable_view_resources(
     {
         let (return_resources, separate) = rejoin_borrowed_memory(
             return_resources,
+            caller_state.resources(),
             transfer,
             Vec::new(),
+            &produced,
             &escrow_boundary,
             assumptions,
         )?;
@@ -1347,8 +1398,10 @@ fn recover_candidate_stable_view_resources(
     };
     let (recovered_resources, separate) = rejoin_borrowed_memory(
         recovered_resources,
+        caller_state.resources(),
         transfer,
         returned_memory,
+        &produced,
         &escrow_boundary,
         assumptions,
     )?;
@@ -1360,6 +1413,27 @@ fn recover_candidate_stable_view_resources(
         Some(borrow_evidence),
         separate,
     ))
+}
+
+/// The owned memory among a call's checked outputs that the contract produces.
+/// The outputs also hold what the call borrowed, under the caller's name for
+/// it. That is not new memory, and it comes back as a borrow does.
+fn produced_memory(
+    output_resources: &ResourceContext,
+    transfer: &FunctionResourceTransfer,
+) -> Vec<ResourceFact> {
+    let borrowed = transfer
+        .canonical_borrowed_owners
+        .iter()
+        .map(|(_, caller)| caller)
+        .chain(transfer.borrowed_inputs.iter().map(|input| &input.fact))
+        .collect::<BTreeSet<_>>();
+    output_resources
+        .facts()
+        .iter()
+        .filter(|fact| fact.memory_own_range().is_some() && !borrowed.contains(fact))
+        .cloned()
+        .collect()
 }
 
 /// The facts of the partition a call's return held before its pieces rejoined.
@@ -5981,6 +6055,7 @@ fn execute_verified_function_applications_with_suspension(
             &post_state,
             &transfer,
             return_resources,
+            produced_memory(&output_resources, &transfer),
             escrow_boundary,
             &effective_assumptions,
             return_assumptions,
@@ -6560,6 +6635,7 @@ fn exceptional_direct_function_path(
 
     let post_assumptions = assumptions_with_path_context(effective_assumptions, &facts, &[]);
     let ContractReturnResources {
+        output_resources,
         return_resources,
         escrow_boundary,
         ensured_views,
@@ -6601,6 +6677,7 @@ fn exceptional_direct_function_path(
             &post_state,
             &transfer,
             return_resources,
+            produced_memory(&output_resources, &transfer),
             escrow_boundary,
             effective_assumptions,
             &post_assumptions,
@@ -25670,6 +25747,8 @@ fn function_outcome_from_body_with_resource_transfer(
         &state,
         &transfer,
         return_resources,
+        // The return's own outputs are checked already; nothing here uses them.
+        Vec::new(),
         escrow_boundary,
         assumptions,
         assumptions,
