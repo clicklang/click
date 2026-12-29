@@ -248,9 +248,10 @@ still need their own selection rules.
    [Consuming destructors](charon-trial/composable-drop/slot.click)
    package both steps for a projected payload. Each initialized vector
    position requires the preconditions of the consuming methods reached
-   through its active variants. For `Vec<Option<Cleanup<T>>>` this checks
-   the payload of each `Some`. Popping an element transfers its cleanup
-   obligation to the result.
+   through its active variants and nested collections. For
+   `Vec<Option<Vec<Cleanup<T>>>>` this checks every live element of
+   each present row against that row's own length. Popping or removing
+   a row transfers its cleanup obligation to the result.
 4. [Swap](charon-trial/generic-swap/swap.click) moves an opaque `T`
    between initialized cells. [Pop and remove](charon-trial/vector-removal/slots.click)
    return the selected value with its owner. [Iteration](charon-trial/iterator-loans/slots.click)

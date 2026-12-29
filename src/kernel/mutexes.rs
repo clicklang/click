@@ -581,7 +581,9 @@ impl MutexStorageIndex {
                             mutex,
                             *bytes,
                         )
-                    }));
+                    }))
+                    || (allocation.constant_end().is_none()
+                        && assumptions.proves_stated_range_separation(allocation, mutex, *bytes));
             if disjoint != Some(true) && !stated_separation {
                 return Some(if disjoint == Some(false) {
                     super::RuntimeError::MutexStorageInUse {
