@@ -573,6 +573,7 @@ local libc++ copy, which is not included.
 | 467 | 7 | `click expand` fails on 32 correct generic C++ programs (22 before 460 too): writes `&(&o)->a`, which doesn't parse; `rewrite(p, (this as (int32 *)))` isn't an exact fact | raising | tooling, old | open; lane 7 sizes cause 1 |
 | 468 | 20 | HOLE, OLDER THAN #8178 (also on f77ae569a6 with a precondition that names no field): `at(function.exit, s.b)`, in a contract or proof step, reads another member when a local of another struct type hides the global `s`. #8178 only exposed it by fixing `requires` | the layout comes from the local although the name means the global at that point | yes: the function's own contract; no false caller found | lane 20: layout follows the object the name means at the point; standing approval if small |
 | 469 | 29 | "internal error: Click could not raise the generated statement safety obligation" when a call's argument may overflow, reads memory, and the call returns a new block | the goal's "subobject bounds" part has no source form | diagnostic, old; still refuses | lane 29 fixes locally; USER before merging |
+| 470 | 27 | REGRESSION on master from the user's #8173 (6c8649fc3d): three live Rust tests fail, `click expand` writes text that doesn't parse ("algebraic datatype arguments must be value types"; string literal "resumed.rs") | likely spell_names in src/surface/printing.rs rewriting every imported Rust name; being confirmed | tooling, nightly only | USER told; lane 27 drafts a repair |
 
 ## Large findings
 
@@ -4555,3 +4556,4 @@ generated in resource bodies. Speed not measured.
 - 03:46 (real, 12-29): 421 costs for its page: +150 units per block allowed in its own new test; arena example +4.5% overall, its calls +45%; loss: keep blk(r, n) while giving blk(p, n), way round `fact 4 <= n`.
 - 03:47 (real, 12-29): check-in done, re-armed 06:50 UTC. Lane 21 attacks #8181; lane 3 attacks #8172, #8173 while waiting.
 - 03:50 (real, 12-29): design/ sweep of 436 + 451 on 175ea2e9f8: 164 of 192 verify, 0 lost; 28 fail with master's build too (same 28 as lane 13).
+- 03:51 (real, 12-29): Rust enum fix NOT at fault for the 3 live failures; lane 27 merges current master into it and redoes gate, Clippy, Rust tests.
