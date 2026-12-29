@@ -21,8 +21,8 @@ type Vec<T> {
     abstract;
 }
 
-// Each live element selects its checked cleanup through the active
-// enum fields. The vector owns the backing storage and those values.
+// Follow active enum fields and the live elements of nested collections
+// to checked cleanup. The vector owns the backing storage and those values.
 fn Vec::drop<T>(v: Vec<T>) {
     consumes Vec<T>(v);
     requires forall (i: usize) { i < click::rust::vec::len(v) implies drop_ready<T>(click::rust::vec::get(v, i)) };

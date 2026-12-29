@@ -212,7 +212,10 @@ a `Seq<int64>`. A pure function's or predicate's argument and a pure
 function's result follow the same rule: `byte_plus_one(256)` with a `uint8`
 parameter is refused, and `byte_plus_one(256 as uint8)` passes `0`. The
 `bytes::` predicates measure ranges in `size_t`, so a C `int32` length is
-passed as `n as uint64`.
+passed as `n as uint64`. A resource's argument follows it too, wherever the
+resource is written: with `resource slot(k: int64)` and `i: int32`, `slot(i)` is
+`slot(i as int64)` and `slot(0)` is `slot(0i64)`
+(`mdtests/a_resource_argument_takes_its_parameters_integer_type.md`).
 
 ### Casts
 
@@ -4594,7 +4597,10 @@ theorem three_is_in_range() {
   one comparison. Only this body, and the branches of its `if`, `match` and
   `let`, read a proposition as a value; everywhere else a comparison is a
   proposition, and C fragments keep C's `int` comparisons. A quantifier or
-  predicate call is not a `Bool` value. An integer anywhere the body can
+  predicate call is not a `Bool` value. A value-level `if` cannot test a
+  quantified proposition. Put the quantifier around the claim that uses
+  the conditional, as in [dropping owned elements](../rust.md#dropping-owned-elements).
+  An integer anywhere the body can
   produce a value is a type error
   (`mdtests/an_integer_body_for_a_bool_function_is_refused.md`).
 - **Reasoning.** A `Bool` application is a term of the kernel's logical sort:
