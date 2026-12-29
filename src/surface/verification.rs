@@ -5736,19 +5736,36 @@ fn record_never_address_taken_locals(
 
 /// Names a prepared declaration's positional parameters from its sidecar
 /// contract. The head is still checked against the imported types.
-fn named_by_extern_head(
+pub(in crate::surface) fn named_by_extern_head(
     blocks: &BTreeMap<&str, &FunctionBlock>,
     function: &crate::languages::interface::ImportedFunction,
     language: crate::languages::SourceLanguage,
 ) -> Result<crate::languages::interface::ImportedFunction, ClickError> {
-    if !function.has_positional_parameters() {
+    // Neither has a body here. Executing its empty stand-in would prove
+    // whatever doing nothing establishes.
+    let bodyless = if function.generic_instance().is_some() {
+        Some(
+            "is an instance of a generic function and has no body of its own to verify; \
+             write the contract once, on the generic function",
+        )
+    } else if function.is_pure_virtual() {
+        Some(
+            "is a pure virtual method and has no body to verify; state its contract with \
+             `extern`, or write the contract on the override",
+        )
+    } else {
+        None
+    };
+    if bodyless.is_none() && !function.has_positional_parameters() {
         return Ok(function.clone());
     }
     let Some(block) = blocks.get(function.source_name()) else {
         return Ok(function.clone());
     };
     if !block.is_external() {
-        let reason = if language == crate::languages::SourceLanguage::Rust {
+        let reason = if let Some(reason) = bodyless {
+            reason
+        } else if language == crate::languages::SourceLanguage::Rust {
             "is declared in an `extern` block and has no body to verify; state its contract with `extern fn`"
         } else {
             "is an external declaration and has no body to verify; state its contract with `extern`"

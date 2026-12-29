@@ -1056,7 +1056,7 @@ impl ImportedFunction {
     }
 
     /// An instance of the generic function `generic`.
-    pub(crate) fn with_generic_instance(mut self, generic: Option<String>) -> Self {
+    pub fn with_generic_instance(mut self, generic: Option<String>) -> Self {
         self.generic_instance = generic;
         self
     }
