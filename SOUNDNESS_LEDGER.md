@@ -581,6 +581,7 @@ local libc++ copy, which is not included.
 | 475 | 20 | a bare `s.b` in a PROOF STEP uses the hiding local's layout before its declaration, after its block and after the return (also two locals `s` of different types) | the parser doesn't know the statement a tactic runs at | wrong `have` facts; lane 20 tries to carry one into a contract | open; larger change, decision |
 | 476 | 20 | since the user's #8178, 29 of 90 verifying proofs about hidden names fail when expanded (0 of 90 before, but misread then) | expansion writes a bare `s->b` after the return = 475 | tooling | open, with 475; USER told |
 | 477 | 1 | HOLE, old: `(unsigned char *)y + i * 4` with `i` up to 9 (even 1000) and only y[0..8] owned forms a pointer outside the object and verifies | pointer_offset_by_elements_paths puts the undecided bound only on refused paths, which the step drops after proving the defined path's other fact (no overflow) | undefined behaviour; no false ensures or access yet | lane 1: own small fix on master (standing approval if no loss), then looks for the same shape elsewhere. My two reproductions didn't parse; not confirmed by me |
+| 478 | 3 | HOLE, Rust: a contract written for a concrete instance of a generic destructor (`impl Drop for Q<u32>`, since #8173 also `impl Destruct for Q<u32>`) is checked against an EMPTY body and reported as proved: skipped panics, false `ensures` on the destructor | the imported instance has no MIR, it points at the generic function; Rust impl heads aren't refused as C++ templates are | yes (panic not reported; false destructor contract); needs a type that owns nothing | lane 3 fixes on master; standing approval if small |
 
 ## Large findings
 
@@ -4573,3 +4574,4 @@ generated in resource bodies. Speed not measured.
 - 04:20 (real, 12-29): 421 candidate 9bc86f110f NOT FINAL: refuses 16 correct programs master verifies (n * 8 block in a nested resource, caller doesn't know n's range; way round: state it); lane 26 fixes. d891ccda60 passes all but the known scaling test.
 - 04:21 (real, 12-29): ATTACK on #8178 done: 0 of 1,200 false integer claims, +15 true, none lost; 30 false hidden-name claims, all 468.
 - 04:26 (real, 12-29): MERGED #8184 (425 follow-ups; 30 of ours).
+- 04:34 (real, 12-29): lane 3 on #8172 so far: 2,500 string programs, 0 wrong, +15 correct, 0 lost.
