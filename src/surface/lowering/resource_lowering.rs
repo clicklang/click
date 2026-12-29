@@ -1321,17 +1321,25 @@ fn materialize_access_segment_cells(
         // state's, and `state` stands at that view.
         let fallback = state.program_point();
         for field in 0..layout.field_count() {
-            let Some(field_type) = layout
-                .field_type(field)
-                .filter(|field_type| seeds_symbolic_field_cell(*field_type))
-            else {
+            let Some(field_type) = layout.field_type(field) else {
                 continue;
             };
             let pointer = base.offset_by_layout(layout.field_offset(field));
-            if !matches!(memory.load(&pointer), ExpressionOutcome::Value(_)) {
-                let source = entry_cell_source(&entry, &fallback, &pointer, field_type);
-                memory = memory.materialize_cell_at(pointer, field_type, source);
-            }
+            // An array field is one cell for each of its elements.
+            memory = visit_typed_cells(
+                pointer,
+                field_type,
+                memory,
+                &mut |memory, pointer, element_type| {
+                    if !seeds_symbolic_field_cell(element_type)
+                        || matches!(memory.load(&pointer), ExpressionOutcome::Value(_))
+                    {
+                        return memory;
+                    }
+                    let source = entry_cell_source(&entry, &fallback, &pointer, element_type);
+                    memory.materialize_cell_at(pointer, element_type, source)
+                },
+            );
         }
         return Ok(memory);
     }
