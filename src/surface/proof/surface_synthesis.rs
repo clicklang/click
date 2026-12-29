@@ -12122,12 +12122,29 @@ fn in_four_byte_units(
     parameter: Option<&ImportedParameter>,
 ) -> ProgramExpression {
     let Some(parameter) = parameter else {
-        return base;
+        return match written_pointer_step(&base) {
+            Some(step) if step != 4 => as_four_byte_carrier(base),
+            _ => base,
+        };
     };
     if parameter_element_size(parameter).and_then(|size| size.bytes()) == Some(4) {
         base
     } else {
         as_four_byte_carrier(base)
+    }
+}
+
+/// The bytes `+ 1` moves a raised pointer expression by, where its own text
+/// gives the pointee: `&s->data` steps by the whole array, not an element.
+fn written_pointer_step(pointer: &ProgramExpression) -> Option<u32> {
+    match pointer {
+        ProgramExpression::Cast { target_type, .. } => target_type.pointee_width(),
+        ProgramExpression::TypedLoad { value_type, .. } => value_type.pointee_width(),
+        ProgramExpression::AddressOf(place) => match place.as_ref() {
+            ProgramExpression::TypedLoad { value_type, .. } => Some(value_type.byte_width()),
+            _ => None,
+        },
+        _ => None,
     }
 }
 
@@ -12363,10 +12380,42 @@ fn raise_pointer_offset<'a>(
                     Box::new(index),
                 )))
             };
+            // An element of another width: the base cast to a pointer that
+            // steps by it.
+            let element_pointer = |base: &AddressOffset, index: &AddressOffset| {
+                let step = match index.view() {
+                    OffsetView::Int32Scaled { byte_width: 1, .. } => ProgramType::UInt8,
+                    OffsetView::Int32Scaled { byte_width: 2, .. } => ProgramType::Int16,
+                    OffsetView::Int32Scaled { byte_width: 8, .. } => ProgramType::Int64,
+                    _ => return None,
+                };
+                let OffsetView::Int32Scaled { index: word, .. } = index.view() else {
+                    return None;
+                };
+                let (mut base, _) =
+                    raise_pointer_offset(base, parameter_binding, state, bound_variables)?;
+                // A direct cast to a character pointer views the whole
+                // allocation; through `Pointer` it keeps the member's view.
+                if step == ProgramType::UInt8 {
+                    base = synthesize_observation_operand(base, ProgramType::Opaque.ptr())?;
+                }
+                let word = raise_written_word(
+                    word.operand_view(),
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )?;
+                Some(SyntaxTerm::Add(
+                    Box::new(synthesize_observation_operand(base, step.ptr())?),
+                    Box::new(word),
+                ))
+            };
             indexed_pointer(left, right)
                 .or_else(|| indexed_pointer(right, left))
                 .or_else(|| dynamically_indexed_pointer(left, right))
                 .or_else(|| dynamically_indexed_pointer(right, left))
+                .or_else(|| element_pointer(left, right))
+                .or_else(|| element_pointer(right, left))
         }
         // An element index names its scaled offset, as for `int32` above:
         // `values[x]` for an unsigned `x` scales `(uint64)x`, and two such

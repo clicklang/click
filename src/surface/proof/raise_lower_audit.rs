@@ -2320,6 +2320,58 @@ void check(struct link* node, struct sized* other) {
         );
     }
 
+    /// `&s->data` steps by the whole array, so an element of the member is
+    /// that address cast to its element type and then indexed. The view of
+    /// `s->len` makes the step state the containment it could not write.
+    #[test]
+    fn an_element_of_a_member_array_raises_at_the_element_step() {
+        for (c, click) in [
+            ("unsigned char", "uint8"),
+            ("short", "int16"),
+            ("int", "int32"),
+            ("long", "int64"),
+        ] {
+            for held in ["owns *s", "views s->len;\n    owns s->data[0..4]"] {
+                let records = round_trip_records(
+                    "member_array.md",
+                    &format!(
+                        r#"# Member array
+
+```c filename=member_array.c
+struct cell {{ {c} len; {c} data[4]; {c} tail; }};
+void fill({c} *p, {c} v);
+{c} f(struct cell *s, int i) {{
+    fill(&s->data[i], 5);
+    return s->data[i];
+}}
+```
+
+```click
+verifying "member_array.c";
+extern void fill({click}* p, {click} v) {{
+    owns p[0..1];
+    ensures p[0] == v;
+}}
+{click} f(struct cell* s, int32 i) {{
+    {held};
+    requires 0 <= i and i < 4;
+    ensures result == 5;
+}}
+```
+
+```expect
+pass
+```
+"#
+                    ),
+                );
+                assert!(!records.is_empty());
+                let failing = records.iter().filter(|row| row[0] != "same");
+                assert_eq!(failing.count(), 0, "{c}, {held}: {records:#?}");
+            }
+        }
+    }
+
     fn round_trip_field(name: &str, text: &str, field: usize) -> Vec<(String, String)> {
         round_trip_records(name, text)
             .into_iter()
