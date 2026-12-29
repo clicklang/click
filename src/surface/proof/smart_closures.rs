@@ -3157,6 +3157,7 @@ impl<'a> Proof<'a> {
             self.claim_label(),
             self.describe_goal_version_mismatch()
                 .or_else(|| self.describe_goal_decided_false())
+                .or_else(|| self.describe_pointer_distance_needs())
                 .map(|mismatch| format!("\n  {mismatch}"))
                 .unwrap_or_default(),
         ))
@@ -3182,6 +3183,26 @@ impl<'a> Proof<'a> {
              `have false by { deduce(a, b); }`."
                 .to_string()
         })
+    }
+
+    /// `defined(b - a)` is one claim, so for two offsets from one pointer say
+    /// what it needs of them.
+    fn describe_pointer_distance_needs(&self) -> Option<String> {
+        let (not_null, known) = self.facts().pointer_distance_origin(self.goal()?)?;
+        if !known {
+            let written = self.structural_proposition_candidate(&not_null)?;
+            return Some(format!(
+                "both pointers are offsets from one pointer, and the available facts do not \
+                 show `{}`",
+                crate::surface::printing::source_click_proposition(&written)
+            ));
+        }
+        Some(
+            "both pointers are offsets from one pointer, so it needs facts that bound the \
+             offsets: their distance in bytes must be from -9223372036854775808 to \
+             9223372036854775807, and a whole number of elements"
+                .to_string(),
+        )
     }
 
     /// The one explanation for "the goal and an available fact spell alike

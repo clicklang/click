@@ -916,6 +916,10 @@ the negation of a range conjunction on an overflowing execution branch.
 taken as values (`kernel::spec::operation_defined`): the same kernel
 conditions the whole expression's evaluation owes for that operation, so each
 per-operation domain raises as `defined(l op r)` and lowers back to itself.
+A pointer subtraction's domain is the one fact `defined(b - a)`, also where both
+pointers are offsets from one pointer: an equality can rewrite either pointer to
+an offset, and the rewritten claim must lower to itself. A subtraction the
+program performs still owes bounds on such offsets.
 It does not stand for a single overflow component of division or shift. The
 kernel's own `SpecProposition::Defined`, which its producers state for a term
 they evaluate, is the whole evaluation domain: the conjunction of each
