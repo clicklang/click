@@ -4613,3 +4613,4 @@ generated in resource bodies. Speed not measured.
 - 06:10 (real, 12-29): #8190 examples 1/2 hung while LISTING tests (click_verifier --list), before any example: runner trouble; re-run once; local examples run too.
 - 06:13 (real, 12-29): #8193 merged. #8185 attacked (lane 27, live Charon): only row 478's hole (12 of 146 false, all it; #8185 widens its reach to Vec<Option<..>>); lane 3 told.
 - 06:13 (real, 12-29): **460+467 READY = 079a0dc759** (lane 7 local; all checks), waits for typed push. 462 = 3d901c3dc6, gate running.
+- 06:19 (real, 12-29): #8189 merged. **446 works**: with 451 +406..430 correct, 18-20 lost, 0 false of 4,030; one soundness mdtest needs a new expected message (still refused): lane 19 rebases on current master (66bfaaba67's commit), then lane 23 attacks, then USER.
