@@ -616,6 +616,7 @@ local libc++ copy, which is not included.
 | 510 | `click expand` writes a proof that doesn't parse ("algebraic datatype arguments must be value types"): charon_stack_transport_repairs, charon_vector_loan_proofs; on master | lane 3 | expansion defect, open: 3 looks, first against 470 |
 | 511 | `click expand` of adler_resumed::resumed writes a string literal where a contract expression is expected; on master | lane 3 | expansion defect, open: 3 looks |
 | 512 | `2 of c(x)` whose body hides the right to free x's block is accepted beside `views` of x (one `c(x)` is refused); `n of` too on 2b81da9b3c (lane 20, on master) | - | OPEN, fix in #7710 (14) |
+| 513 | freed pointer read from a cell of a folded resource with a VISIBLE body stays usable when a store or an owning call comes between the read and the consuming call that frees it; refused without the store | lane 23, on master 5976a08b98 | open: 23 traces the cause; perhaps cured with #7710's tie repair |
 
 ## Large findings
 
@@ -4788,3 +4789,4 @@ generated in resource bodies. Speed not measured.
 - 16:16 (real, 12-29): 12: 430+437 being merged with 9e5555f7cd (one conflict, loops.rs with 485); candidate push after gate; *_prev loops stay a gap until 508.
 - 16:17 (real, 12-29): 21 on 42a22a37ea: 13 of 221 everyday callers lost (all hide a pointer; 0 of 42 plain): A free of a separate block 8 (way round), E value read then a call taking another owner 3 (none), C loop lend 2 (invariant); mutex kind repaired. A and E must be repaired before the user.
 - 16:22 (real, 12-29): 19: index checks part of 446/459 CAN stand alone (+540/-39, 181 scaling tests, + 17's ~270 incl. tests): clean commit on 9e5555f7cd first, then USER. Rejoining: rejoin only what the call gave back exactly; 15b5ba1e02 superseded (must not land).
+- 16:28 (real, 12-29): 23 on 42a22a37ea: one cause (tie between x and b's hidden block dropped by any owning call, lock or loop) gives the false acceptances and 8 of 948 lost. 14 asked: keep the tie (frame rule), plan and size first. Row 513 new.
