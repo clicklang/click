@@ -4799,3 +4799,4 @@ generated in resource bodies. Speed not measured.
 - 16:50 (real, 12-29): 17 on 15b5ba1e02: 0 of 13,069 false; +2,769/-10; ordinary set of 2,244: 1,383 -> 1,865, 2 lost; one single-name loss left (a[0..n], 5 <= n, split at i). Index part first.
 - 16:55 (real, 12-29): 23: its field hole = 421, refused on 9e5555f7cd in all forms. 513 still open there. Design final: soundness-pr-texts/folded-values-design.md -> USER (with 500's design), build after #7710.
 - 16:57 (real, 12-29): 27: C 7ea08a21e2 READY for the user (610 moves = run-to-run noise: two base runs differ on 697; gate, design ok). Printer fixes b e f h1 local on soundness-27-small-printer-fixes (d4e2df1d1a e2c8e7b029 6162688317 59d70b5076, base 8270dcc63f), gate + audit running; h2 next on C.
+- 16:59 (real, 12-29): 19: index part = 24ac490847 (four commits on master 045d7bb565, +1,053/-39 incl. tests), nothing lost so far; round + attacks 17, 23 running; then USER. Rejoining: 4 of 23's 80 still lost.
