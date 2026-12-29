@@ -4952,3 +4952,4 @@ generated in resource bodies. Speed not measured.
 - 23:30 (real, 12-29): opened **PR #8213** (530, head 8daa78340e; design = the same 28 known failures); #8212 in the merge queue.
 - 23:31 (real, 12-29): 3: the 5 proofs were missed because no gate was run and its audit script hid '4 proof containers did not verify as expected': **RULE: every candidate round includes the gate, or that audit list.** 531 = 0ac0a7d06f on e5aa9c014d (105 net src lines, 0 lost, 2 gained; full round running; lands AFTER the 446 index part).
 - 23:34 (real, 12-29): **#8212 MERGED; master = f5dee1ea18** (Clippy clean again).
+- 23:40 (real, 12-29): **7: 440 READY fbb42db43c** (+207/-47 all; audits clean) → USER. 460+467 first audits + imports + design clean; mdtest audits ~2 h. #8213 in the queue.
