@@ -179,6 +179,13 @@ fn read_fold<'a>(
             );
         }
     }
+    if definition.condition.as_ref().is_some_and(|condition| {
+        let mut budget = ExecutionBudget::beside_live_state();
+        evaluate_guarded_contract_condition(condition, &evaluation, assumptions, &mut budget)
+            == Some(false)
+    }) {
+        return;
+    }
     let in_arms = arms.iter().flat_map(|arm| &arm.children);
     for child in definition.children.iter().chain(in_arms) {
         crate::instrumentation::record_deterministic_work(1);
