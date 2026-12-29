@@ -4355,8 +4355,17 @@ fn pointer_offset_by_elements_paths(
     // been materialized in the byte map yet. Let that explicit memory range
     // extend the concrete materialization bound; it is still only consulted
     // when the result (including a range endpoint) is provably in the range.
-    let membership =
+    let mut membership =
         held_range_membership(state, assumptions, &facts, &pointer, &checked, byte_width);
+    // Asked only here, so a step the ranges place costs nothing more. An entry
+    // clause is read beside the cells it states itself, so those show only that
+    // a declared array is there, never that the clause names an address.
+    if matches!(membership, HeldRangeMembership::Outside)
+        && (!assumptions.should_assume_entry_clause_spans() || value.bounds().is_some())
+        && held_beyond(state, &pointer, &checked)
+    {
+        membership = HeldRangeMembership::Inside;
+    }
     if !matches!(membership, HeldRangeMembership::Inside) {
         let Some(bounds) = address_base_bounds(state, &checked, byte_width, assumptions) else {
             return Vec::new();
@@ -5542,6 +5551,37 @@ fn held_range_membership(
         }
     }
     survey.membership()
+}
+
+/// Whether the state holds, now, a byte of the pointer's block at or after
+/// `pointer`, which is itself at or after `operand`, all at constant
+/// distances. An object is contiguous, so a valid `operand` and a held byte
+/// put everything between them in it. A result past the held bytes, or before
+/// the operand, learns nothing here, and neither does a cell that was held
+/// earlier: its block may have ended since.
+fn held_beyond(state: &ExecutionState, operand: &Address, pointer: &Address) -> bool {
+    use crate::kernel::primitives::offset_stem_and_constant;
+    let (stem, at) = offset_stem_and_constant(&pointer.offset);
+    let (first, from) = offset_stem_and_constant(&operand.offset);
+    if operand.base != pointer.base || first != stem || from > at {
+        return false;
+    }
+    state
+        .resources()
+        .memory_facts_in_block(&pointer.base)
+        .filter_map(|fact| fact.memory_range())
+        .any(|range| {
+            let (start, end) = range.retained_bounds();
+            let (Some(start), Some(end)) = (start.as_const(), end.as_const()) else {
+                return false;
+            };
+            let (last, base) = offset_stem_and_constant(&range.base().offset);
+            let (start, end) = (i64::from(start as i32), i64::from(end as i32));
+            let past = end
+                .checked_mul(i64::from(range.element_width()))
+                .and_then(|bytes| base.checked_add(bytes));
+            last == stem && start < end && past.is_some_and(|past| at < past)
+        })
 }
 
 fn pointer_index_from_base(
@@ -9041,6 +9081,12 @@ mod held_range_scaling_tests {
              (size, work, compositions surveyed): {samples:?}"
         );
     }
+}
+
+#[cfg(test)]
+mod held_beyond_scaling_tests {
+    use super::*;
+    include!("../../scaling_tests/kernel/eval/operators/held_beyond.rs");
 }
 
 #[cfg(test)]
