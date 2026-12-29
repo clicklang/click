@@ -16315,18 +16315,24 @@ pub(in crate::kernel) fn contract_entry_memory_overlap(
                         })
             })
     };
-    if wide
+    let overlaps = if wide
         || (constant_memory_coordinates(owned).is_some()
             && constant_memory_coordinates(viewed).is_some())
     {
-        return compare(owned, viewed);
-    }
-    // The byte form keeps the selected start address available to the index
-    // when a symbolic range's bounds are written in different element units.
-    compare(
-        &byte_normalized_memory_range(owned),
-        &byte_normalized_memory_range(viewed),
-    )
+        compare(owned, viewed)
+    } else {
+        // The byte form keeps the selected start address available to the index
+        // when a symbolic range's bounds are written in different element units.
+        compare(
+            &byte_normalized_memory_range(owned),
+            &byte_normalized_memory_range(viewed),
+        )
+    };
+    // A range the facts leave no byte overlaps nothing, wherever it starts.
+    overlaps
+        && ![owned, viewed]
+            .into_iter()
+            .any(|range| memory_range_is_proven_empty(range, assumptions))
 }
 
 /// Exact geometry in a shared coordinate system. None means the bases or

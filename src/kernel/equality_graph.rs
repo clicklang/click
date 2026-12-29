@@ -726,18 +726,45 @@ fn undisplaced(base: &Address) -> (Address, i128) {
     (root, displacement)
 }
 
-/// [`undisplaced`], through the one sum the address left over is registered as
-/// equal to: with `e == a + 1`, `e + 2` is three elements into `a`.
+/// The most sums [`undisplaced_in`] follows.
+const DISPLACED_STEPS: usize = 4;
+
+/// [`undisplaced`], through the sums the addresses left over are registered as
+/// equal to: with `e == a + 1` and `a == q + 2`, `e + 2` is five elements into
+/// `q`. One lookup for each of at most [`DISPLACED_STEPS`] steps. Pointers
+/// stated from each other, as `e == a + 1` beside `a == e - 1`, lead back to
+/// the start, and then all of them stand on the same one.
 pub(in crate::kernel) fn undisplaced_in(graph: &EqualityGraph, base: &Address) -> (Address, i128) {
-    let (root, displacement) = undisplaced(base);
-    let term = graph.register_address(&root);
-    graph
-        .additive_address_for_term(&root, term)
-        .and_then(|sum| {
-            let (root, bytes) = undisplaced(&sum);
-            Some((root, displacement.checked_add(bytes)?))
-        })
-        .unwrap_or((root, displacement))
+    let mut place = undisplaced(base);
+    let mut term = graph.register_address(&place.0);
+    let mut passed = Vec::new();
+    for _ in 0..DISPLACED_STEPS {
+        let Some(sum) = graph.additive_address_for_term(&place.0, term) else {
+            break;
+        };
+        let (root, bytes) = undisplaced(&sum);
+        let Some(displacement) = place.1.checked_add(bytes) else {
+            break;
+        };
+        let class = graph.address_class(term);
+        let next_term = graph.register_address(&root);
+        let next = graph.address_class(next_term);
+        if next == class {
+            // Another spelling of the same address.
+            return (root, displacement);
+        }
+        passed.push((class, place));
+        place = (root, displacement);
+        term = next_term;
+        if let Some(start) = passed.iter().position(|(class, _)| *class == next) {
+            let around = passed.drain(start..);
+            let (_, first) = around
+                .min_by_key(|(class, _)| *class)
+                .expect("the start of the way around");
+            return first;
+        }
+    }
+    place
 }
 
 /// `offset` as a sum's symbolic part and its constant part, `0` for an offset
@@ -1828,10 +1855,8 @@ impl EqualityGraph {
         )))
     }
 
-    /// How many bytes `pointer` is after `base`, where the two name places in
-    /// one block by different symbolic offsets and the graph knows both from a
-    /// common one: `q + 12` is 16 after `p` when `q = p + 4`. Each symbolic part
-    /// is replaced at most once, by the one sum its class retains. A distance
+    /// [`Self::constant_gap`] where the two name places in one block by different
+    /// symbolic offsets: `q + 12` is 16 after `p` when `q = p + 4`. A distance
     /// with a symbolic part is not looked for, so no index loses its bounds.
     fn constant_distance(&self, pointer: &Address, base: &Address) -> Option<i64> {
         // One already written from `base` keeps its own index: a range cut at
@@ -1839,31 +1864,15 @@ impl EqualityGraph {
         if pointer.base != base.base || pointer.offset_from_base(base).is_some() {
             return None;
         }
-        let (pointer_part, pointer_step) = constant_part(&pointer.offset);
-        let (base_part, base_step) = constant_part(&base.offset);
+        let (pointer_part, _) = constant_part(&pointer.offset);
+        let (base_part, _) = constant_part(&base.offset);
         if pointer_part == base_part
             || pointer_part.as_const().is_some()
             || base_part.as_const().is_some()
         {
             return None;
         }
-        let place = |part: AddressOffset, step: i64| {
-            let place = pointer.with_offset(part);
-            if let Some(spelling) = self.additive_address(&place)
-                && spelling.base == place.base
-                && let (part, more) = constant_part(&spelling.offset)
-                && more != 0
-            {
-                return Some((place.with_offset(part), step.checked_add(more)?));
-            }
-            Some((place, step))
-        };
-        let (pointer_place, pointer_step) = place(pointer_part, pointer_step)?;
-        let (base_place, base_step) = place(base_part, base_step)?;
-        if !self.are_equal(&pointer_place, &base_place) {
-            return None;
-        }
-        pointer_step.checked_sub(base_step)
+        self.constant_gap(pointer, base)
     }
 
     /// How many bytes `pointer` is after `base`, whichever names they are written
