@@ -140,4 +140,73 @@ The non-string fallback uses `printbuf_new` and `printbuf_reset`. Both
 external contracts require `false`, so any path reaching either call would
 fail verification.
 
+## Print buffer
+
+```sh
+integrations/json-c/verify.sh json-c printbuf
+```
+
+The [printbuf proof](printbuf.click) verifies `printbuf_reset` and
+`printbuf_free` against unchanged `printbuf.c` with those two functions as the
+capture roots.
+
+- `printbuf_reset` zeroes `p->bpos`, writes the leading NUL byte `p->buf[0]`,
+  and preserves `p->buf` and `p->size`.
+- `printbuf_free` consumes an `owned_printbuf(p)` resource for both null and
+  nonnull pointers, freeing both `p->buf` and `p` when nonnull.
+
+`printbuf_new` and `printbuf_extend` (and therefore `printbuf_memappend`) use
+assignment-expression `malloc`/`realloc` forms that Click's C frontend does not
+yet import, so callers in `json_object.c` model `printbuf_memappend` through an
+`extern` contract.
+
+## Encoding null and booleans
+
+```sh
+integrations/json-c/verify.sh json-c encode-null
+integrations/json-c/verify.sh json-c encode-boolean
+```
+
+- [Null](encode-null.click) verifies `json_object_to_json_string_length` on
+  `jso == NULL`: it stores `4` into `*length` and returns a pointer to the
+  readable five-byte string `"null\0"`. Its `printbuf_new` and `printbuf_reset`
+  extern contracts require `false`.
+- [Boolean](encode-boolean.click) and
+  [boolean top-level](encode-boolean-top.click) share a multi-file capture of
+  `printbuf.c` (`printbuf_reset`, `printbuf_free`) and `json_object.c`
+  (`json_object_boolean_to_json_string`, `json_object_to_json_string_length`).
+  - `encode-boolean.click` verifies `json_object_boolean_to_json_string` (with
+    `JSON_C_TO_STRING_COLOR` unset) against an `extern` `printbuf_memappend`
+    contract: it appends `"true\0"` (returning `4`) or `"false\0"` (returning
+    `5`), advances `pb->bpos`, and preserves `pb->buf[0..old(pb->bpos)]`.
+  - `encode-boolean-top.click` verifies `json_object_to_json_string_length` on
+    a nonnull boolean object with an existing print buffer and a serializer
+    satisfying `BooleanSerializer`, composing the verified `printbuf_reset`
+    implementation from `printbuf.click` with the serializer contract to prove
+    the returned buffer bytes (`"true\0"` / `"false\0"`) and stored `*length`
+    (`4` / `5`).
+
+## Encoding plain strings
+
+```sh
+integrations/json-c/verify.sh json-c encode-string-plain
+```
+
+The [plain-string encoder proof](encode-string-plain.click) captures
+`json_object.c` rooted at `json_object_string_to_json_string` (pulling in
+`json_escape_str` and `get_string_component`) and verifies both functions
+against an `extern` `printbuf_memappend` contract:
+
+- `json_escape_str` handles arbitrary lengths `len <= INT_MAX` whose bytes all
+  satisfy `plain_json_byte` (`32 <= b`, and not `"`, `\`, or `/`): it returns
+  `0`, advances `pb->bpos` by `len`, preserves `pb->buf[0..old(pb->bpos)]`,
+  copies `str[0..len]` verbatim into `pb->buf[old(pb->bpos)..]`, and
+  NUL-terminates when `len > 0`.
+- `json_object_string_to_json_string` (with `JSON_C_TO_STRING_COLOR` unset and
+  a heap-backed plain string `s->len < 0`) calls `printbuf_memappend` for the
+  opening and closing quotes around the verified `json_escape_str`, proving
+  `result == 0`, `pb->bpos == old(pb->bpos) + n + 2`, surrounding `"` bytes,
+  verbatim payload bytes in `pb->buf[init_bpos + 1..init_bpos + 1 + n]`, and
+  the trailing NUL byte.
+
 [release]: https://github.com/json-c/json-c/tree/05180c1fa385eb39274cf0a17223da1b82832773

@@ -5955,9 +5955,11 @@ fn recent_stores_kept_new_blocks_out_of(
                         }
                         if !older
                             && !path.overwritten.contains(written)
-                            && !crate::kernel::reasoning::pointers_proven_distinct_for_memory_resolution(
+                            && !store_misses_cell(
                                 written,
+                                value.value().byte_width(),
                                 cell,
+                                bytes,
                                 assumptions,
                             )
                         {
@@ -6059,6 +6061,23 @@ fn is_older_than_new_blocks(pointer: &Address, memory: &SymbolicMemory) -> bool 
             || pointer.base.is_static_storage_block())
 }
 
+/// Whether a store of `width` bytes at `written` leaves `cell` as it was: at
+/// another address, and not one shown to be inside the same bytes.
+fn store_misses_cell(
+    written: &Address,
+    width: u32,
+    cell: &Address,
+    bytes: u32,
+    assumptions: &PureFactContext,
+) -> bool {
+    crate::kernel::reasoning::pointers_proven_distinct_for_memory_resolution(
+        written,
+        cell,
+        assumptions,
+    ) && access_byte_overlap(written, width, cell, bytes, assumptions)
+        != AccessByteOverlap::Overlaps
+}
+
 /// The values the last stores may have left in the 8-byte `cell` as `point`
 /// reads it, when the read did not resolve to one of them. Looks at a fixed
 /// number of the last steps, past calls shown not to write the cell and in each
@@ -6096,11 +6115,7 @@ pub(in crate::kernel) fn recent_values_possibly_read(
                     if !overwritten
                         .iter()
                         .any(|(later, bytes)| later == written && *bytes >= width)
-                        && !crate::kernel::reasoning::pointers_proven_distinct_for_memory_resolution(
-                            written,
-                            &cell,
-                            assumptions,
-                        )
+                        && !store_misses_cell(written, width, &cell, bytes, assumptions)
                     {
                         found.push(value.value().clone().into_native());
                     }

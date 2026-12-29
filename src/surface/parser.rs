@@ -3,6 +3,8 @@ use crate::languages::c::syntax::offset_field_pointer as offset_c_field_pointer;
 pub(in crate::surface) mod transfers;
 use crate::languages::interface::row_major_index_path;
 mod bound_items;
+mod contract_bindings;
+mod contract_types;
 mod cpp_class_objects;
 mod cpp_generic_templates;
 mod cpp_model;
@@ -1262,9 +1264,9 @@ pub(super) enum Token {
     /// A library view label local to the returned loan. The label is
     /// distinct from the getter's parameters and authored view names.
     RustLoanSource(String),
-    /// The dereference in an inferred loan's entry observation. It reads
-    /// the parameter without replacing the authority its type grants.
-    RustLoanRead,
+    /// A computed loan origin, already bound to the entry parameters.
+    /// Its reads do not transfer authority over those parameters.
+    RustLoanInput(std::sync::Arc<rust_generic_functions::BoundInput>),
     /// An intact move through a compiler-identified forwarding body.
     RustLoanMove,
     /// A private composite family selected by a shared Rust binding.
@@ -1336,6 +1338,23 @@ impl std::fmt::Display for Token {
 }
 
 impl Token {
+    /// The ordinary parser and contract binder must both stop treating a
+    /// less-than sign as a possible type application at the same boundary.
+    fn ends_type_argument_list(&self) -> bool {
+        matches!(
+            self,
+            Self::LBrace
+                | Self::RBrace
+                | Self::FatArrow
+                | Self::Equal
+                | Self::EqualEqual
+                | Self::BangEqual
+                | Self::LessEqual
+                | Self::GreaterEqual
+        ) || matches!(self, Self::Ident(word) if matches!(word.as_str(),
+                "and" | "or" | "implies" | "by" | "using" | "else" | "if" | "produces"))
+    }
+
     fn continues_expression(&self) -> bool {
         matches!(
             self,
@@ -1407,7 +1426,7 @@ impl Token {
             | Self::ByteString(_) => "",
             Self::SharedObjectView => "shared object view",
             Self::RustLoanSource(_) => "returned loan source",
-            Self::RustLoanRead => "*",
+            Self::RustLoanInput(_) => "returned loan argument",
             Self::RustLoanMove => "produces",
             Self::RustSharedReferenceLoan(_) => "Rust shared reference loan",
             Self::CppVirtualInterface => "virtual method interface",
@@ -1689,10 +1708,10 @@ struct Parser {
     /// of an abstract type, `value: &T` or `p: *mut T`: `*value` is that
     /// value's whole object, `sizeof(T)` bytes.
     abstract_pointer_params: BTreeMap<String, crate::kernel::TypeParameterName>,
-    /// The `Vec` parameters of the Rust signature being parsed, and
-    /// `result` when it returns one: each reads `v.len()` and `v[i]`, through
-    /// `*v` when the parameter is a reference (`true`).
-    rust_vec_params: BTreeMap<String, bool>,
+    /// Indexed parameters and results, with implicit dereference on
+    /// references. The registered owner supplies both projections.
+    rust_indexed_params:
+        BTreeMap<String, (bool, crate::languages::rust::standard_library::IndexedOwner)>,
     /// The Rust types the signature being parsed gives its parameters, and
     /// `result`, as written: `==` on a value of a type that owns a cell
     /// through itself compares that cell's value too.
@@ -2590,23 +2609,15 @@ impl Parser {
                     &parser.object_models.resource_instances(imported_models),
                 )?;
             parser.resource_bounds = requirements;
-            // A reference parameter's type grants the authority a safe
-            // caller holds over its referent.
-            let (tokens, positions, written) =
-                rust_reference_authority::derive_reference_authority(
-                    tokens,
-                    positions,
-                    written,
-                    &parser.struct_layouts,
-                    &parser.rust_enum_types,
-                )?;
-            // A box or option-of-box place holds its value's type resource.
+            // Derive moves and reference authority at the specialized
+            // signature using the same lookup as explicit type resources.
             let (tokens, positions, written) = rust_type_resources::write_type_resources(
                 tokens,
                 positions,
                 written,
                 &parser.struct_layouts,
                 &layouts.rust_enums,
+                &parser.rust_enum_types,
                 copy,
             )?;
             parser.matching_parentheses = validate_parenthesis_nesting(&tokens, &positions)?;
@@ -2682,13 +2693,15 @@ impl Parser {
             )?;
             // A generic resource is written out at each type argument list
             // its uses name, the written method instances' included.
+            parser.record_spellings = layouts.record_spellings;
+            let objects = parser.object_models.resource_instances(imported_models);
             let (tokens, positions, written, requirements) =
                 generic_resources::expand_generic_resources(
                     tokens,
                     positions,
                     written,
-                    generic_resources::Frontend::Cpp,
-                    &parser.object_models.resource_instances(imported_models),
+                    generic_resources::Frontend::Cpp(&mut parser),
+                    &objects,
                 )?;
             parser.resource_bounds = requirements;
             parser.matching_parentheses = validate_parenthesis_nesting(&tokens, &positions)?;
@@ -2698,7 +2711,6 @@ impl Parser {
             parser.rust_trait_implementations = layouts.virtual_overrides;
             parser.cpp_dispatches = layouts.virtual_dispatches;
             parser.cpp_receiver_calls = layouts.receiver_calls;
-            parser.record_spellings = layouts.record_spellings;
         }
         Ok(parser)
     }
@@ -2895,7 +2907,7 @@ impl Parser {
             int64_t_rank: LongRank::Long,
             exact_long_rank: false,
             abstract_pointer_params: BTreeMap::new(),
-            rust_vec_params: BTreeMap::new(),
+            rust_indexed_params: BTreeMap::new(),
             rust_declared_values: BTreeMap::new(),
             rust_loop_iterators: Vec::new(),
             loop_block_depth: 0,
@@ -3942,7 +3954,7 @@ impl Parser {
         self.expect_ident_spelling("spec")?;
         self.expect_ident_spelling("enum")?;
         let (name, type_parameters) = self.parse_algebraic_type_head()?;
-        if super::LIBRARY_PRIMITIVE_TYPES.contains(&name.as_str()) {
+        if super::is_library_primitive(&name) {
             return Err(self.error(format!(
                 "`{name}` is a Click library primitive type; a `spec enum` cannot redeclare it"
             )));
@@ -4077,10 +4089,8 @@ impl Parser {
         }
         self.expect_ident_spelling("type")?;
         let (name, type_parameters) = self.parse_algebraic_type_head()?;
-        if !super::LIBRARY_PRIMITIVE_TYPES.contains(&name.as_str()) {
-            return Err(self.error(format!(
-                "`{name}` is not a Click library primitive type; list it in `LIBRARY_PRIMITIVE_TYPES`"
-            )));
+        if !super::is_library_primitive(&name) {
+            return Err(self.error(format!("`{name}` is not a Click library primitive type")));
         }
         self.expect(Token::Semicolon)?;
         Ok(AlgebraicTypeDefinition {
@@ -7446,7 +7456,7 @@ impl Parser {
                 rust_shared_result: false,
             });
         }
-        self.rust_vec_params.clear();
+        self.rust_indexed_params.clear();
         self.rust_declared_values.clear();
         if self.peek_ident() == Some("fn") {
             return self.parse_rust_function_signature();
@@ -7749,7 +7759,7 @@ impl Parser {
             return Ok(component);
         }
         self.refuse_unknown_loop_value(&name)?;
-        if let Some(expression) = self.take_rust_vec_method(&name)? {
+        if let Some(expression) = self.take_rust_indexed_method(&name)? {
             return Ok(expression);
         }
         if let Some(declaration) = self.c_library_values.get(&name)
@@ -19704,6 +19714,7 @@ impl Parser {
                     }
                 }
             }
+            Some(Token::RustLoanInput(input)) => input.term(self),
             // Keep unsuffixed specification numerals contextual until typing.
             // A surrounding conversion or Integer-valued expression may supply
             // that context even when the enclosing theorem has only C params.
@@ -20089,22 +20100,7 @@ self.parse_tuple_components(|parser| {
                 Token::RParen | Token::RBracket if enclosed == 0 => return None,
                 Token::RParen | Token::RBracket => enclosed -= 1,
                 Token::Semicolon if enclosed == 0 => return None,
-                Token::LBrace
-                | Token::RBrace
-                | Token::FatArrow
-                | Token::Equal
-                | Token::EqualEqual
-                | Token::BangEqual
-                | Token::LessEqual
-                | Token::GreaterEqual => return None,
-                Token::Ident(word)
-                    if matches!(
-                        word.as_str(),
-                        "and" | "or" | "implies" | "by" | "using" | "else" | "if" | "produces"
-                    ) =>
-                {
-                    return None;
-                }
+                token if token.ends_type_argument_list() => return None,
                 Token::LessThan => nested += 1,
                 Token::GreaterThan => {
                     nested -= 1;
