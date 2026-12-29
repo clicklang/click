@@ -605,6 +605,7 @@ local libc++ copy, which is not included.
 | 499 | 20 | links between a hidden pointer and a caller's pointer written with `exists`, `forall`, a `function` or an `if` count are never noticed, so a block a call may free stays usable (`fact q == idp(x)`) | unrecognised forms are ignored (the accepting side); also address(q) - address(x) == 0, <= both ways, integer addresses; fix would refuse a call when any other fact mentions the hidden and another pointer | undefined use; no false value; old | after #7710 |
 | 500 | 20 | `put(p); drop(); p`: a call takes p's block into a resource that hides it, a second call may free it, p is still used | lane 29 looks | undefined use; no false value; old | after #7710 |
 | 501 | 27 | 31 raise-lower failures on master sorted: 9 differs (5 distance on one base; 1 same address, other origin; 2 member bounds dropped in the text; 1 local's address), 6 unlowered (2 locals, 2 bytes of a generic C++ value named one T too far, 2 base-class refs), 16 unraised (8 unnamed produced instances, 5 float results, 3 parameter reads) | printing/reading of goals | no soundness hole found by reading; not attacked | 27 attacks origin/bounds kinds, then fixes E and C locally: USER |
+| 502 | 27 | `ensures defined((&d->x)[1])` proves although the C read leaves the member (reference: `defined` follows the same rules as execution); also `defined(a->v[2])` for `int v[2]` | `defined` of a read checks the memory, not member bounds | false contract claim; no way found to use it for C; negation doesn't prove | USER decides: check bounds, or correct the reference; 27 measures |
 
 ## Large findings
 
@@ -4683,3 +4684,4 @@ generated in resource bodies. Speed not measured.
 - 10:05 (real, 12-29): 490 = 52a4ea0932 gate 11,496, Clippy ok; audits, design/, older sets left. 498 built on 490+430+437 (WIP): 44->0 of 64 wrong, 0 lost.
 - 10:14 (real, 12-29): 498 = a4ede11677 (7 local on the trial merge; +105/-99 kernel: over the standing limit -> USER after 430+437).
 - 10:16 (real, 12-29): text pr-contract-errors for 5d97fdd877; lane 20 needs the user's typed word to push it. #7710 spellings on 19be ok; ca27453ca5 being tested (20).
+- 10:25 (real, 12-29): 27 attacked raise-lower kinds B/C: no UB or wrong result; 502 found.
