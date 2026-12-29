@@ -2061,20 +2061,49 @@ pub(in crate::kernel) fn with_opaque_objects_claimed_written(
     head.with_resource_context(resources)
 }
 
-/// Whether every byte the first state records as written still is in the
-/// second, by its record or by the clause that holds it.
+/// Whether every byte the first state, a loop head, records as written still
+/// is in the second, by its record or by the clause that holds it. A call that
+/// takes bytes ends their record, and need not make one when it returns them.
+/// What the head itself holds by a plain clause needs none: every pass has to
+/// return it, and bytes that come back unwritten are marked, which the caller
+/// compares by itself. So is padding, by
+/// [`super::unwritten_overlap::loop_body_loses_written_padding`].
+///
+/// Only a missing record is looked up, and the bodies of what the head holds
+/// folded are read once, for the first one no clause of its own holds.
 pub(in crate::kernel) fn loop_body_keeps_written_records(
     head: &ExecutionState,
     end: &ExecutionState,
+    definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
 ) -> bool {
+    let folded = std::cell::LazyCell::new(|| {
+        let owners = head.resources().facts().iter().filter(|fact| {
+            fact.is_own()
+                && fact.memory_range().is_none()
+                && fact.has_proven_positive_quantity(assumptions)
+        });
+        let held = owners
+            .flat_map(|owner| certainly_held_ranges(owner, definitions, head, assumptions))
+            .map(ResourceFact::own_memory);
+        ResourceContext::new_with_equalities(assumptions).unchecked_with_facts(held)
+    });
+    let copied = head.memory().holds_copied_unwritten() || end.memory().holds_copied_unwritten();
     end.memory()
         .keeps_initialization_of(head.memory(), |start, bytes| {
             let literal = |value: u32| {
                 KernelTerm::machine_word(MachineIntegerType::UInt64, u128::from(value))
             };
             let range = MemoryRange::new_wide(start.clone(), &literal(0), &literal(bytes), 1);
-            one_clause_claims_written(end, &range, assumptions)
+            let held_by_the_head = || {
+                let resources = head.resources();
+                let authority = resources.designated_memory_read(start, None, bytes, assumptions);
+                authority.held && !authority.promises_no_value()
+                    || folded
+                        .owned_memory_member_covering_access(start, bytes, assumptions)
+                        .is_some()
+            };
+            one_clause_claims_written(end, &range, assumptions) || (!copied && held_by_the_head())
         })
 }
 
