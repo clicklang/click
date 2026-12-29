@@ -4945,3 +4945,4 @@ generated in resource bodies. Speed not measured.
 - 23:12 (real, 12-29): **#8211 MERGED; master = fed275219f** (47 of our PRs). Candidates on 58c23e2643 need only a trivial merge (one file, syntax.rs).
 
 - 23:14 (real, 12-29): 12 pushed b7419973a4 to claude/soundness-12-loops; round running.
+- 23:16 (real, 12-29): **19: a6b9ae4998 must not land** (broke 5 checked-in proofs, several names for one array); **446 index part = e5aa9c014d**: 2,840 new programs 0 false, 0 lost, 240 gained; its full round running; 17 and 3 repeat short sets.
