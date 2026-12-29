@@ -4481,3 +4481,4 @@ generated in resource bodies. Speed not measured.
 - 00:17 (real, 12-29): MERGED #8165 (item 26; 22 of ours). #8174 still queued; then tell lanes 13, 23, 26, 3 master is settled.
 - 00:18 (real, 12-29): lane 20 on 58aa2b1fea: 0 of 720 false, 362 of 720 correct (+5, 0 lost); found 456.
 - 00:18 (real, 12-29): MERGED #8174 (item 21, byte copies; 23 of ours). MASTER SETTLED f77ae569a6; only #7710 open. Told lanes 13, 26, 23, 3, 14. Item 20/9/10/25/435 wait on typed permissions.
+- 00:21 (real, 12-29): ORDER 421 -> 430 (+ lane 12's 7-line repair: facts argument) -> 437. 437's PR TEXT: drop 'the same 242 refusals as without this change' until lane 12 confirms. 421 being finished by lane 26 on f77ae569a6 (two-resource loss fixed); wait for its final hash.
