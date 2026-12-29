@@ -13,6 +13,7 @@ mod name_table;
 mod object_model;
 mod packages;
 mod result_binders;
+mod rust_drop_contracts;
 mod rust_generic_functions;
 mod rust_generic_states;
 mod rust_generic_traits;
@@ -1577,6 +1578,8 @@ struct Parser {
     resource_bounds: bounds::ResourceBounds,
     /// See [`ProgramLayouts::rust_copy_parameters`].
     rust_copy_parameters: BTreeMap<String, BTreeSet<String>>,
+    /// Callees specified by the imported library interfaces.
+    interface_callbacks: InterfaceCallbacks,
     /// The generic Rust function instances the import declares, as the
     /// layouts give them.
     rust_generic_instances: Vec<GenericInstance>,
@@ -1828,14 +1831,6 @@ pub(super) fn is_c_type_keyword(name: &str) -> bool {
             name,
             "Bool" | UNTYPED_POINTER_TYPE | "int128" | "uint128" | "const"
         )
-}
-
-/// The datatype a crate enum's qualified path names. The path reads as the
-/// enum's program type, which a binder needs. A datatype's argument or field
-/// is instead the logical value, as the imported schema has it: `Option` of
-/// the program type is not the `Option` that `t::Bit::Z` is a payload of.
-fn imported_enum(ty: InterfaceType) -> Option<ClickType> {
-    AlgebraicTypeApplication::of_enum_interface_type(ty).map(ClickType::Algebraic)
 }
 
 pub(in crate::surface) fn algebraic_field_c_type_supported(interface_type: InterfaceType) -> bool {
@@ -2425,6 +2420,7 @@ impl Parser {
                 positions,
                 &function_instances,
                 &impl_instances,
+                &mut parser.interface_callbacks,
             )?;
             // A generic resource is written out at each type argument list
             // its uses name, the written function instances' included.
@@ -2756,6 +2752,7 @@ impl Parser {
             rust_copy_bounds: BTreeSet::new(),
             resource_bounds: Default::default(),
             rust_copy_parameters: BTreeMap::new(),
+            interface_callbacks: InterfaceCallbacks::new(),
             rust_generic_instances: Vec::new(),
             cpp_overloads: BTreeMap::new(),
             cpp_signatures: Default::default(),
@@ -3552,6 +3549,7 @@ impl Parser {
                         }))
                         .collect(),
                 ),
+                interface_callbacks: std::mem::take(&mut self.interface_callbacks).into(),
                 program_function_names: std::sync::Arc::new(program_function_names),
                 imports,
                 library_imports,
@@ -3797,7 +3795,10 @@ impl Parser {
             &mut self.rust_abstract_type_parameters,
             type_parameters.iter().cloned().collect(),
         );
-        let variants = self.parse_algebraic_variants(&type_parameters);
+        let rust_enum = self.verifies_rust()
+            && (self.rust_enum_types.contains_key(&name)
+                || crate::languages::rust::names::is_rust_name(&name));
+        let variants = self.parse_algebraic_variants(&type_parameters, rust_enum);
         self.rust_abstract_type_parameters = saved;
         Ok(AlgebraicTypeDefinition {
             name,
@@ -3811,6 +3812,7 @@ impl Parser {
     fn parse_algebraic_variants(
         &mut self,
         type_parameters: &[String],
+        rust_enum: bool,
     ) -> Result<Vec<AlgebraicVariantDefinition>, ClickError> {
         self.expect(Token::LBrace)?;
         let mut variants = Vec::new();
@@ -3821,7 +3823,7 @@ impl Parser {
                 self.position += 1;
                 if self.peek() != Some(&Token::RParen) {
                     loop {
-                        fields.push(self.parse_algebraic_field_type(type_parameters)?);
+                        fields.push(self.parse_algebraic_field_type(type_parameters, rust_enum)?);
                         match self.peek() {
                             Some(Token::Comma) => self.position += 1,
                             Some(Token::RParen) => break,
@@ -3963,6 +3965,7 @@ impl Parser {
     fn parse_algebraic_field_type(
         &mut self,
         type_parameters: &[String],
+        rust_enum: bool,
     ) -> Result<AlgebraicFieldType, ClickError> {
         if let Some(slice) = self
             .take_rust_slice_value_type()?
@@ -4015,17 +4018,26 @@ impl Parser {
                     "algebraic datatype fields must be C scalar, data-pointer, or algebraic values",
                 ));
             }
-            if let Some(field) = imported_enum(parsed.interface_type)
-                .as_ref()
-                .and_then(Self::pattern_type)
+            // A crate enum's path reads as its program type. A field holds
+            // the logical value instead, as the imported schema has it.
+            if let Some(field) =
+                AlgebraicTypeApplication::of_enum_interface_type(parsed.interface_type)
+                    .map(ClickType::Algebraic)
+                    .as_ref()
+                    .and_then(Self::pattern_type)
             {
                 return Ok(field);
             }
-            // Only a declared `struct tag*` records a tag: a bare
-            // `struct tag` is not a pointer to a laid-out object and a
-            // `struct tag**` does not point at one either, so neither is a
-            // memory base in a match arm.
-            let object_class = self.declared_object_class(&parsed);
+            // Imported Rust enum fields have the same carrier as the
+            // program declaration. Nominal pointer classes come from
+            // InterfaceType::algebraic_value_type. Adding a C declaration
+            // class here would give a fixed Box<u32> two different schemas
+            // when a nested owner projects it from an Option.
+            let object_class = if rust_enum {
+                None
+            } else {
+                self.declared_object_class(&parsed)
+            };
             return Ok(AlgebraicFieldType::C {
                 interface_type: parsed.interface_type,
                 object_class,
@@ -4062,7 +4074,7 @@ impl Parser {
         self.position += 1;
         let mut arguments = Vec::new();
         loop {
-            arguments.push(self.parse_algebraic_field_type(type_parameters)?);
+            arguments.push(self.parse_algebraic_field_type(type_parameters, false)?);
             match self.peek() {
                 Some(Token::Comma) => self.position += 1,
                 Some(Token::GreaterThan) => {
@@ -19877,10 +19889,18 @@ self.parse_tuple_components(|parser| {
             {
                 return Err(self.error("algebraic datatype arguments must be value types"));
             }
-            arguments.push(match argument {
-                ClickType::Program(ty) if datatype => imported_enum(ty).unwrap_or(argument),
-                _ => argument,
-            });
+            // A bare Rust enum has a program carrier in a signature, but
+            // contributes its algebraic type as a payload, just like an
+            // explicitly applied generic enum.
+            if datatype
+                && self.verifies_rust()
+                && let ClickType::Program(ty) = &argument
+                && let Some(application) = AlgebraicTypeApplication::of_enum_interface_type(*ty)
+            {
+                arguments.push(ClickType::Algebraic(application));
+            } else {
+                arguments.push(argument);
+            }
             match self.peek() {
                 Some(Token::Comma) => self.position += 1,
                 Some(Token::GreaterThan) => {

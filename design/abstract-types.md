@@ -439,7 +439,10 @@ places a crate enum at offset 4 between two integers. Both `sizeof` and
 method, then drops the fields selected by its post-call discriminant.
 An abstract `mem::drop<T>` cannot model the method's effects. The importer
 refuses such a type argument, including an owner that reaches the method
-through its fields.
+through its fields. [Consuming destructors](charon-trial/composable-drop/slot.click)
+give a variant field or vector element a checked by-value operation
+that runs the method and drops the remaining fields. Vector cleanup
+requires the operation's preconditions over the initialized prefix.
 
 For `Vec<T>` start with the [owned range cases](#borrowing-an-owned-range).
 

@@ -162,7 +162,9 @@ supplies the format length, field plan, and lengths of `%s` arguments.
 A gap is a missing feature in an interface that follows the principles:
 
 - The [`Vec<T>` owner](../reference/rust.md#vec-values) covers the buffer
-  and initialized elements opaquely. The indexing contracts lend a single
+  and initialized elements opaquely. For [custom element cleanup](../reference/rust.md#dropping-owned-elements),
+  the drop contract requires each live element to satisfy its consuming
+  destructor's preconditions. The indexing contracts lend a single
   element through `&v[i]` or `&mut v[i]`. The [borrowed iterator contracts](../reference/library/index.md#borrowed-vector-iteration)
   track the source sequence, cursor position and remaining count.
   Each mutable loan writes back one element at its saved index. A user function can

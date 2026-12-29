@@ -69,6 +69,7 @@ fn loop_head_havoc_ignores_private_scalar_slots() {
                 None,
                 None,
                 LoopNewBlocks::default(),
+                &BTreeSet::new(),
             )
             .unwrap()
         });

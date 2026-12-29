@@ -8407,18 +8407,20 @@ fn charon_enum_drop_calls_the_checked_method_before_dropping_fields() {
         "{}",
         error.report()
     );
-    // Cleanup inspects the value *after* the call. Its old value alone
-    // cannot justify the choice of fields to drop.
+    // Both the generic method and its concrete instance take &mut self.
+    // Only a postcondition can justify matching on the original value.
     let weak = source
         .replace("ensures *self == old(*self);", "ensures true;")
-        .replacen("match a {", "have a == old(a);\n    match a {", 1);
-    let error = verify_rust_proof_after(&weak, &prepared, "fn enum_drop::dispose<")
-        .expect_err("the called contract no longer preserves the discriminant");
-    let report = error.report();
-    assert!(
-        report.contains("could not establish") && report.contains("old(a)"),
-        "{report}"
-    );
+        .replace("match a {", "have a == old(a);\n    match a {");
+    for head in ["fn enum_drop::dispose<", "fn enum_drop::explicit("] {
+        let error = verify_rust_proof_after(&weak, &prepared, head)
+            .expect_err("the called contract no longer preserves the discriminant");
+        let report = error.report();
+        assert!(
+            report.contains("could not establish") && report.contains("old(a)"),
+            "{report}"
+        );
+    }
 
     let (_, callers) = source.split_once("fn enum_drop::dispose").unwrap();
     let absent = format!("verifying \"slot.rs\";\nfn enum_drop::dispose{callers}");
@@ -8431,6 +8433,199 @@ fn charon_enum_drop_calls_the_checked_method_before_dropping_fields() {
             report.contains("no contract") && report.contains("Drop>::drop"),
             "{report}"
         );
+    }
+}
+
+const COMPOSABLE_DROP: &str = include_str!("../design/charon-trial/composable-drop/slot.click");
+
+// Both containers and all type arguments share one checked body. The
+// replay test below separately exercises pop and the live-element guard.
+#[test]
+fn charon_composable_drop_reuses_one_consuming_body() {
+    use click::languages::rust::names::display_rust_names;
+
+    let p = Project::from_fixture("design/charon-trial/composable-drop");
+    fs::write(p.root.join("borrow.click"), COMPOSABLE_DROP).unwrap();
+    let prepared = p.prepared().unwrap();
+    let functions = &prepared.export().functions;
+    let glue = |ty: &str| {
+        let label = format!("<composable_drop::Cleanup<{ty}> as Destruct>::drop_glue");
+        functions
+            .iter()
+            .find(|f| display_rust_names(&f.name) == label)
+            .unwrap_or_else(|| panic!("missing {label}"))
+    };
+    let generic = glue("T");
+    assert!(generic.mir.is_some());
+    assert!(generic.instance_of.is_none());
+    for instance in [glue("U"), glue("u32")] {
+        assert!(instance.mir.is_none());
+        assert_eq!(instance.instance_of.as_ref(), Some(&generic.name));
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: composing a consuming destructor with enum and collection owners"]
+fn charon_composable_drop_checks_the_active_payload_and_every_live_element() {
+    let source = COMPOSABLE_DROP;
+    let prepared = replay_rust_functions(
+        "composable-drop",
+        source,
+        &[
+            "optional",
+            "parcel",
+            "batch",
+            "wrapped",
+            "singleton",
+            "recover",
+        ],
+    );
+    verify_and_replay_rust_contract(
+        source,
+        &prepared,
+        "requires self != composable_drop::Cleanup<T>::Pending;\n    } ‸by {",
+    );
+    let records = check_rust_round_trip("design/charon-trial/composable-drop", "slot.click");
+    assert!(
+        records
+            .lines()
+            .any(|row| row.contains("Pending") && row.contains("vec::get"))
+    );
+    for (function, before, after, expected) in [
+        // Losing the condition on the glue must fail inside its proof.
+        (
+            "fn drop_glue(",
+            "requires self != composable_drop::Cleanup<T>::Pending;",
+            "",
+            "precondition clause",
+        ),
+        (
+            "fn composable_drop::parcel<",
+            "requires x != composable_drop::Cleanup<U>::Pending;",
+            "",
+            "precondition clause",
+        ),
+        (
+            "fn composable_drop::batch<",
+            "j < vec::len(a) implies",
+            "j < 0u64 implies",
+            "precondition clause",
+        ),
+        (
+            "fn composable_drop::wrapped(",
+            "requires forall (j: usize) { j < vec::len(a) implies vec::get(a, j) != composable_drop::Cleanup<u32>::Pending };",
+            "",
+            "precondition clause",
+        ),
+        (
+            "fn composable_drop::optional<",
+            "requires a != Option<composable_drop::Cleanup<T>>::Some(composable_drop::Cleanup<T>::Pending);",
+            "",
+            "could not establish",
+        ),
+        // A container cannot supply a second copy of its element's owner.
+        (
+            "fn composable_drop::batch<",
+            "fn drop_glue(self) {",
+            "fn drop_glue(self) { consumes composable_drop::Cleanup<T>(self);",
+            "collection element cleanup requires",
+        ),
+    ] {
+        let invalid = source.replacen(before, after, 1);
+        assert_ne!(invalid, source);
+        let error = verify_rust_proof_after(&invalid, &prepared, function)
+            .expect_err("a consumer needs the whole element cleanup proof");
+        let report = error.report();
+        assert!(report.contains(expected), "{function}: {report}");
+    }
+    let (drop, rest) = source.split_once("impl<T> Destruct").unwrap();
+    let (glue, users) = rest.split_once("// Scope exit").unwrap();
+    let missing_glue = format!("{drop}// Scope exit{users}");
+    let error = verify_rust_proof_after(&missing_glue, &prepared, "fn composable_drop::batch<")
+        .expect_err("the collection needs a checked element contract");
+    assert!(
+        error.report().contains("missing consuming Destruct"),
+        "{}",
+        error.report()
+    );
+
+    let missing_method = format!(
+        "import click::rust::vec;\nverifying \"slot.rs\";\nimpl<T> Destruct{glue}// Scope exit{users}"
+    );
+    let error = verify_rust_proof_after(&missing_method, &prepared, "fn drop_glue(")
+        .expect_err("the consuming glue must call the user method");
+    assert!(error.report().contains("no contract"), "{}", error.report());
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: live Charon extraction of a collection destructor callback"]
+fn charon_collection_drop_cannot_hide_recursive_cleanup() {
+    const PROOF: &str = r#"import click::rust::vec;
+        verifying "borrow.rs";
+        impl Drop for Item {
+            fn drop(&mut self) { ensures *self == old(*self); }
+        }
+        impl Destruct for Item {
+            fn drop_glue(self) {} by {
+                step_until(call(Item::drop, 0).entry);
+                step();
+                match self {
+                    Item::Heap(b) => {
+                        unfold(Item(self));
+                        unfold(Box<u32>(b));
+                        step_until(function.exit);
+                    },
+                    Item::End => { step_until(function.exit); },
+                }
+            }
+        }
+        impl Drop for Flag {
+            fn drop(&mut self) { ensures *self == old(*self); }
+        }
+        impl Destruct for Flag {
+            fn drop_glue(self) { ensures true; }
+        }
+        fn release(v: Vec<Item>, flags: Vec<Flag>) -> Option<Item> {}
+    "#;
+    // The enum names in these single-file instances are concrete types.
+    // Flag's resource is empty. Its cleanup still runs user code, so it
+    // must appear in the termination graph even with a trivial guard.
+    for body in ["", "let mut v = Vec::new(); v.push(Flag::Done); drop(v);"] {
+        let p = Project::new(&format!(
+            "pub enum Item {{ Heap(Box<u32>), End }}
+             impl Drop for Item {{ fn drop(&mut self) {{}} }}
+             pub enum Flag {{ Done, Active }}
+             impl Drop for Flag {{ fn drop(&mut self) {{ {body} }} }}
+             pub fn release(mut v: Vec<Item>, flags: Vec<Flag>) -> Option<Item> {{ drop(flags); v.pop() }}"
+        ));
+        fs::write(p.root.join("borrow.click"), PROOF).unwrap();
+        let output = p.cli(&["verify"]);
+        let report =
+            String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
+        if body.is_empty() {
+            // Returning a bare enum inside an option must preserve the same
+            // payload schema as the vector. The remaining elements use the
+            // consuming method even when it has no explicit preconditions.
+            assert!(output.status.success(), "{report}");
+            assert!(
+                report.lines().any(|line| {
+                    line.contains("release ->")
+                        && line.contains("Vec::drop<Flag>")
+                        && line.contains("Vec::drop<Item>")
+                        && line.contains("Box::drop<u32>")
+                }),
+                "{report}"
+            );
+        } else {
+            assert!(!output.status.success(), "{report}");
+            assert!(
+                report.contains("could not certify termination")
+                    && report.contains("same call again"),
+                "{report}"
+            );
+        }
     }
 }
 
@@ -9279,9 +9474,16 @@ fn charon_generic_code_refuses_types_whose_drop_runs_crate_code() {
             "pub fn caller<T>(x: Cleanup<T>) { discard(x); }",
             "`Cleanup<T>`",
         ),
+        // The unused default could be dropped within this library call.
         (
-            "pub fn caller<T>(xs: Vec<Cleanup<T>>) { let _ = xs; }",
+            "pub fn caller<T>(x: Option<Cleanup<T>>, y: Cleanup<T>) -> Cleanup<T> {
+                x.unwrap_or(y)
+            }",
             "`Cleanup<T>`",
+        ),
+        (
+            "pub fn caller<T>(xs: Vec<Cleanup<T>>) { discard(xs); }",
+            "`Vec<Cleanup<T>",
         ),
         (
             "pub fn caller<T>(xs: Vec<Envelope<T>>) { let _ = xs; }",
@@ -9294,12 +9496,6 @@ fn charon_generic_code_refuses_types_whose_drop_runs_crate_code() {
             "{body}: {error}"
         );
     }
-
-    // A projection has no standalone receiver for a user destructor.
-    let error = project("pub fn caller<T>(x: Envelope<T>) { let _ = x; }")
-        .refresh()
-        .unwrap_err();
-    assert!(error.contains("requires an addressable payload"), "{error}");
 
     let p =
         project("pub fn caller(slot: &mut i32) { *slot = 5; let g = Guard { slot }; drop(g); }");
