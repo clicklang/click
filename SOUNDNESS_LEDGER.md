@@ -4834,3 +4834,4 @@ generated in resource bodies. Speed not measured.
 - 19:02 (real, 12-29): **319 HOLD, QUESTION WITHDRAWN**: 21's 7,471 programs: 32 correct lost, all `while { poke(a) }` (owner lent in a loop); needs a repair (21). #8209 (user's json-c targets) is on master: candidates should also run its four integrations.
 
 - 19:10 (real, 12-29): 13: #8207 keeps all `while { poke(a) }` loops (599 + follow-ups: 0 lost, 0 false, 343/430 correct against 116 before). json-c targets running on 9258d7c97b.
+- 19:10 (real, 12-29): 13: 319 loses 16 more loops (nested unwritten part, owner lent in the loop); likely one cause with 21's 32: 319 changed how a call's returned owner is recorded, not the loop head. 21 repairs.
