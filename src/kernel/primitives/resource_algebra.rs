@@ -10612,29 +10612,69 @@ impl ResourceContext {
     /// A join at a symbolic edge also returns the partition held before it.
     /// Its members say which bytes the call was lent and which it was not.
     /// Constant bounds say so themselves, but a symbolic edge need not.
+    ///
+    /// `suppliers` gives, by the object a consumed piece was named over, the
+    /// caller's range it was taken from. A returned piece that meets nothing
+    /// under its own name is joined under that range's, and produced memory is
+    /// left over that range's base: a call given `a[1..5]` as `a + 1` gives
+    /// back `a[1..5]`, not `(a + 1)[0..4]`.
+    ///
+    /// `produced` are seeds too. Two of them that meet at a symbolic edge stay
+    /// apart: the contract states them as two, and a caller that hands them on
+    /// could not find the edge again in their join.
     pub(crate) fn rejoined_memory_around(
         mut self,
         seeds: &[ResourceFact],
+        produced: &[ResourceFact],
+        suppliers: &BTreeMap<Address, MemoryRange>,
         assumptions: &PureFactContext,
     ) -> (Self, Option<Self>) {
-        let mut separate = None;
-        for seed in seeds {
-            if seed.memory_own_range().is_none() {
-                continue;
-            }
-            let Some(mut entry) = self.storage.index.exact.get(seed).and_then(|entries| {
+        let unsupported_entry = |context: &Self, seed: &ResourceFact| {
+            context.storage.index.exact.get(seed).and_then(|entries| {
                 entries
                     .iter()
                     .copied()
-                    .find(|entry| self.storage.supported_by.get(entry).is_none())
-            }) else {
+                    .find(|entry| context.storage.supported_by.get(entry).is_none())
+            })
+        };
+        let mut separate = None;
+        // The entries that hold produced memory, through the joins below.
+        let mut holds_produced = produced
+            .iter()
+            .filter_map(|seed| unsupported_entry(&self, seed))
+            .collect::<BTreeSet<_>>();
+        for seed in seeds.iter().chain(produced) {
+            if seed.memory_own_range().is_none() {
+                continue;
+            }
+            let Some(mut entry) = unsupported_entry(&self, seed) else {
                 continue;
             };
+            let supplier = seed
+                .memory_own_range()
+                .and_then(|range| suppliers.get(&range.base().object_base()));
+            // What the entry holds, named over the object the supplier is.
+            let supplied = |fact: &ResourceFact| {
+                let (range, supplier) = (fact.memory_own_range()?, supplier?);
+                (range.base().object_base() != supplier.base().object_base())
+                    .then(|| range_over_supplier(range, supplier))?
+                    .map(ResourceFact::own_memory)
+            };
+            let mut joined_any = false;
             loop {
-                let constant = self.abutting_constant_memory(entry, assumptions);
-                let symbolic = constant.is_none();
-                let Some((neighbour, merged)) =
-                    constant.or_else(|| self.abutting_symbolic_memory(entry, assumptions))
+                let kept_apart = |candidate: &ResourceEntryId| {
+                    holds_produced.contains(&entry) && holds_produced.contains(candidate)
+                };
+                let abutting = |fact: &ResourceFact| {
+                    self.abutting_constant_memory(entry, fact, assumptions)
+                        .map(|joined| (joined, false))
+                        .or_else(|| {
+                            self.abutting_symbolic_memory(entry, fact, kept_apart, assumptions)
+                                .map(|joined| (joined, true))
+                        })
+                };
+                let Some(((neighbour, merged), symbolic)) =
+                    abutting(self.fact(entry)).or_else(|| abutting(&supplied(self.fact(entry))?))
                 else {
                     break;
                 };
@@ -10646,18 +10686,45 @@ impl ResourceContext {
                     // Coalescing must not retire an outstanding borrow.
                     break;
                 }
+                joined_any = true;
                 if symbolic && separate.is_none() {
                     separate = Some(self.clone());
                 }
+                let joins_produced =
+                    holds_produced.remove(&entry) | holds_produced.remove(&neighbour);
                 self.remove_entry(entry);
                 if self.storage.facts.contains_key(&neighbour) {
                     self.remove_entry(neighbour);
                 }
                 entry = self.storage.next_entry_id;
+                if joins_produced {
+                    holds_produced.insert(entry);
+                }
                 self.insert_fact(merged);
                 self = self
                     .restore_supported_projection_pairs(supported)
                     .restore_cached_support_expansions(expansions);
+            }
+            let restated = supplier
+                .filter(|_| holds_produced.contains(&entry))
+                .zip(self.fact(entry).memory_own_range())
+                .filter(|(supplier, range)| {
+                    // A piece that met nothing keeps the name it came back with.
+                    joined_any || range.base().object_base() == supplier.base().object_base()
+                })
+                .and_then(|(supplier, range)| range_as_supplied(range, supplier, assumptions));
+            if let Some(restated) = restated {
+                let mut supported = Vec::new();
+                let mut expansions = Vec::new();
+                if self.collect_removed_support(entry, &mut supported, &mut expansions) {
+                    holds_produced.remove(&entry);
+                    self.remove_entry(entry);
+                    holds_produced.insert(self.storage.next_entry_id);
+                    self.insert_fact(ResourceFact::own_memory(restated));
+                    self = self
+                        .restore_supported_projection_pairs(supported)
+                        .restore_cached_support_expansions(expansions);
+                }
             }
         }
         (self, separate)
@@ -10690,12 +10757,15 @@ impl ResourceContext {
     /// its symbolic edge: a call on `a + i` splits `a[0..n]` into `a[0..i]`,
     /// the lent `(a + i)[0..1]` and `a[i + 1..n]`. Two selections of a fixed
     /// number of lookups; the join decides that the pieces meet.
+    /// `fact` is what `entry` holds, or a restatement of it. An entry that is
+    /// `kept_apart` is passed over.
     fn abutting_symbolic_memory(
         &self,
         entry: ResourceEntryId,
+        fact: &ResourceFact,
+        kept_apart: impl Fn(&ResourceEntryId) -> bool,
         assumptions: &PureFactContext,
     ) -> Option<(ResourceEntryId, ResourceFact)> {
-        let fact = self.fact(entry);
         let range = fact.memory_own_range()?;
         if fact.owned_quantity() != Some(1) {
             return None;
@@ -10707,7 +10777,9 @@ impl ResourceContext {
             .into_iter()
             .flatten()
             .filter(|candidate| {
-                *candidate != entry && self.storage.supported_by.get(candidate).is_none()
+                *candidate != entry
+                    && self.storage.supported_by.get(candidate).is_none()
+                    && !kept_apart(candidate)
             })
             .find_map(|candidate| {
                 crate::instrumentation::record_deterministic_work(1);
@@ -10728,12 +10800,13 @@ impl ResourceContext {
             })
     }
 
+    /// The same through the constant-range index.
     fn abutting_constant_memory(
         &self,
         entry: ResourceEntryId,
+        fact: &ResourceFact,
         assumptions: &PureFactContext,
     ) -> Option<(ResourceEntryId, ResourceFact)> {
-        let fact = self.fact(entry);
         let range = fact.memory_own_range()?;
         let (origin, start, end) = constant_memory_coordinates(range)?;
         let key = (origin, true, start, end);
@@ -17353,6 +17426,49 @@ pub(in crate::kernel) fn int32_range_fits_one_span(
             quantity_condition_holds(assumptions, condition)
         }
         _ => false,
+    })
+}
+
+/// `range` named over the object `supplier` is. The caller has shown that the
+/// two objects start at one place, and `range` was taken from `supplier`.
+fn range_over_supplier(range: &MemoryRange, supplier: &MemoryRange) -> Option<MemoryRange> {
+    let displacement = range.base().offset_from_base(&range.base().object_base())?;
+    let object = supplier.base().object_base();
+    let offset = AddressOffset::add(object.offset.clone(), displacement);
+    Some(
+        range
+            .with_base(object.with_offset(offset))
+            .with_carrier_of(supplier),
+    )
+}
+
+/// `range`, made of memory taken from `supplier`, over the base `supplier` is
+/// written over. `None` when it already is, or would start below that base.
+fn range_as_supplied(
+    range: &MemoryRange,
+    supplier: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> Option<MemoryRange> {
+    if range.base() == supplier.base()
+        || [range, supplier]
+            .iter()
+            .any(|range| range.has_wide_bounds() || range.has_holes())
+    {
+        return None;
+    }
+    let renamed = (range.base().object_base() != supplier.base().object_base())
+        .then(|| range_over_supplier(range, supplier));
+    let named = match &renamed {
+        Some(renamed) => renamed.as_ref()?,
+        None => range,
+    };
+    if named.base() == supplier.base() {
+        return renamed.flatten();
+    }
+    memory_range_rebased(named, supplier.base(), assumptions).filter(|restated| {
+        restated
+            .signed_constant_start()
+            .is_some_and(|start| start >= 0)
     })
 }
 
