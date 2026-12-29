@@ -5662,7 +5662,13 @@ fn execute_verified_function_applications_with_suspension(
             })
             .cloned();
         memory = memory.with_returned_pointers(returned, argument.into_iter().collect());
-        if token_free(&transfer.callee_resources) {
+        // Given nothing that may own a block, the call made those it hands back.
+        let given = &transfer.callee_resources;
+        if !opens_sealed
+            && !given.has_owned_allocation_tokens()
+            && !given.has_folded_composites()
+            && given.owned_folded_of_families(owns_blocks).next().is_none()
+        {
             memory = memory.with_blocks_made_by_a_call(blocks_held(
                 output_resources.facts(),
                 interface.composite_resource_definitions(),
