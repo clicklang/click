@@ -872,11 +872,15 @@ impl Parser {
     }
 
     pub(super) fn local_operand_type(&self, name: &str) -> Option<InterfaceType> {
-        if let Some(hidden) = self.hidden_object(name) {
-            return match hidden {
-                StorageDeclaration::Complete(ty) if !ty.is_aggregate() => Some(ty.into()),
-                _ => None,
-            };
+        match self.contested_object(name) {
+            Some(NamedObject::Local(ty)) => return Some(ty),
+            Some(NamedObject::FileScope(StorageDeclaration::Complete(ty)))
+                if !ty.is_aggregate() =>
+            {
+                return Some(ty.into());
+            }
+            Some(NamedObject::FileScope(_)) => return None,
+            None => {}
         }
         self.locals_by_function
             .get(self.reference_binding_function.as_ref()?)?
@@ -894,6 +898,12 @@ impl Parser {
         }
         if let Some(binding) = self.let_operands.get(name) {
             return binding.ty;
+        }
+        // A local in scope at the point read hides a parameter of its name.
+        if self.names.program_parameter_types.contains_key(name)
+            && let Some(NamedObject::Local(ty)) = self.contested_object(name)
+        {
+            return Some(ty);
         }
         self.names
             .program_parameter_types
