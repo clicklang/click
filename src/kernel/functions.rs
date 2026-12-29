@@ -10457,9 +10457,10 @@ fn open_unmatched_instance_body(
 
 /// The clauses of an instance's unmatched, witness-free body, evaluated at
 /// `state` with the field-free composites among them expanded. A clause may
-/// have a value only where the body's own facts hold, such as a size `n * 8`
-/// under `fact n < 1000`. A held instance's facts hold, so a body that does not
-/// evaluate is read once more under those that can be stated.
+/// have a value only under a bound, such as a size `n * 8`, that the reader
+/// need not know: the body's own facts may state it, or only the code that
+/// folded the instance had it. Both hold while the instance is held, so a body
+/// that does not evaluate is read once more under them.
 fn open_plain_instance_body(
     instance: &ResourceInstance,
     definition: &CompositeResourceDefinition,
@@ -10476,9 +10477,7 @@ fn open_plain_instance_body(
         .assume_entry_clause_spans()
         .assume_held_resource_domains();
     evaluated_plain_body(&evaluation, definition, definitions, &assumptions).or_else(|| {
-        if definition.facts.is_empty() {
-            return None;
-        }
+        let assumptions = with_held_clause_domains(&evaluation, &definition.contains, &assumptions);
         let stated = lowered_body_facts(
             &evaluation,
             &definition.contains,
@@ -10492,6 +10491,75 @@ fn open_plain_instance_body(
         });
         evaluated_plain_body(&evaluation, definition, definitions, &stated)
     })
+}
+
+/// `assumptions` with what the clauses of a held body need to have values, such
+/// as that `n * 8` does not overflow. The fold that made the body evaluated
+/// them, so each has its one defined value; an expression with several values,
+/// and a clause whose guard is not known to hold, add nothing. Visits each
+/// clause once.
+fn with_held_clause_domains(
+    evaluation: &ExecutionState,
+    contains: &[ResourceSpec],
+    assumptions: &PureFactContext,
+) -> PureFactContext {
+    let mut budget = ExecutionBudget::beside_live_state();
+    let mut evaluation = evaluation.clone();
+    let mut assumptions = assumptions.clone();
+    for clause in contains {
+        crate::instrumentation::record_deterministic_work(1);
+        if !matches!(
+            resource_spec_guard_is_active(
+                &evaluation,
+                &evaluation,
+                clause,
+                &assumptions,
+                &mut budget
+            ),
+            Ok(Ok(true))
+        ) {
+            continue;
+        }
+        let of_segment;
+        let expressions = match clause.term() {
+            ResourceTerm::Memory(segment) => {
+                of_segment = [&segment.base, &segment.start, &segment.end]
+                    .map(|expression| SpecExpression::ProgramExpression(expression.clone()));
+                of_segment.as_slice()
+            }
+            ResourceTerm::Composite { arguments, .. } | ResourceTerm::Token { arguments, .. } => {
+                arguments.as_slice()
+            }
+            _ => continue,
+        };
+        for expression in expressions {
+            let Ok(paths) = crate::kernel::spec::evaluate_resource_child_argument_paths(
+                &evaluation,
+                expression,
+                &assumptions,
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+                &mut budget,
+            ) else {
+                continue;
+            };
+            let mut defined = paths
+                .into_iter()
+                .filter(|path| matches!(path.outcome, ExpressionOutcome::Value(_)));
+            if let (Some(path), None) = (defined.next(), defined.next()) {
+                assumptions =
+                    assumptions_with_path_context(&assumptions, &path.facts, &path.obligations);
+            }
+        }
+        // A later clause may read a pointer or a size from this one's cells.
+        if matches!(clause.term(), ResourceTerm::Memory(_))
+            && let Ok(Ok(cells)) =
+                evaluate_function_resource_spec(&evaluation, clause, &assumptions, &mut budget)
+        {
+            evaluation.resources = evaluation.resources.unchecked_with_facts([cells]);
+        }
+    }
+    assumptions
 }
 
 fn evaluated_plain_body(
