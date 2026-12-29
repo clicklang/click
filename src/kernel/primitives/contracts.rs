@@ -2847,6 +2847,27 @@ impl CompositeResourceDefinition {
             })
     }
 
+    /// Every member is a range selected independently of the guarantees
+    /// of a call. Its address and size can still read memory, so the
+    /// projection must still be checked at the corresponding program point.
+    pub(in crate::kernel) fn has_unconditional_range_body(&self) -> bool {
+        !self.may_own_allocation()
+            && !self.has_conditional_body()
+            && self.matched.is_none()
+            && self.instance_schema.is_none()
+            && !self.is_sealed()
+            && self.witnesses.is_empty()
+            && !self.contains.is_empty()
+            && self.contains.iter().all(|member| {
+                crate::instrumentation::record_deterministic_work(1);
+                member.guard().is_none()
+                    && member.view_iteration.is_none()
+                    && member.quantity() == &ResourceQuantity::One
+                    && member.resource_arguments().is_empty()
+                    && matches!(member.term(), ResourceTerm::Memory(range) if range.guard.is_none())
+            })
+    }
+
     /// Whether the memory this body owns is a function of the composite's
     /// arguments alone: no condition, matched arm, witness, recursion,
     /// population authority or instance schema, and every clause an
