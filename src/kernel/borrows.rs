@@ -22,8 +22,8 @@ use super::functions::CheckedResourceFact;
 use super::primitives::memory_ranges_proven_overlapping;
 use super::primitives::{
     Address, AddressBase, MemorySplitOrigins, OwnedMemberKey, ResourceMemoryIntervalNode,
-    memory_interval_ancestors, memory_interval_nodes, memory_range_covers,
-    memory_range_is_proven_empty,
+    contract_entry_memory_overlap, memory_interval_ancestors, memory_interval_nodes,
+    memory_range_covers, memory_range_is_proven_empty,
 };
 use super::{
     AllocationSize, ExecutionState, MemoryRange, Proposition, PureFactContext, Resource,
@@ -4207,20 +4207,24 @@ pub(crate) fn plan_stable_view_transfer_with_guard_inputs(
                     if covering_piece(&item.fact).is_some() {
                         continue;
                     }
-                    let overlaps = |piece: &ResourceFact| {
-                        piece
-                            .memory_range()
-                            .zip(item.fact.memory_range())
-                            .is_some_and(|(piece, view)| {
-                                concrete_memory_union(piece, view).is_some()
-                            })
-                    };
-                    if lent.pieces.iter().any(overlaps) {
-                        return Err(StableViewPlanError::ConflictingRequirement(
-                            item.fact.clone(),
-                        ));
-                    }
-                    lent.require_separate(&item.fact, assumptions)?;
+                    lent.require_separate(&item.fact, assumptions)
+                        .map_err(|error| {
+                            // Two ranges known to overlap have no separation
+                            // to ask for.
+                            let overlaps = lent.pieces.iter().any(|piece| {
+                                piece
+                                    .memory_range()
+                                    .zip(item.fact.memory_range())
+                                    .is_some_and(|(piece, view)| {
+                                        contract_entry_memory_overlap(piece, view, assumptions)
+                                    })
+                            });
+                            if overlaps {
+                                StableViewPlanError::ConflictingRequirement(item.fact.clone())
+                            } else {
+                                error
+                            }
+                        })?;
                 }
                 lent.set_owner_aside(
                     origin_support,
