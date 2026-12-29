@@ -14994,7 +14994,7 @@ impl Parser {
                 let field = self.resolve_union_field_metadata(base_union_name, &field_name)?;
                 dereferences_pointer = field.interface_type.is_thin_pointer();
                 field_type = field.value_type();
-                let pointer = self.union_member_pointer(base, &field);
+                let pointer = self.member_field_pointer(base, &field);
                 let field_memory_pointer = field_has_direct_memory_place(&field);
                 scalar_field = field_memory_pointer
                     && matches!(
@@ -16820,18 +16820,6 @@ impl Parser {
         }
     }
 
-    fn union_member_pointer(
-        &self,
-        base: ProgramExpression,
-        field: &ResolvedField,
-    ) -> ProgramExpression {
-        if field.is_flat_array() {
-            self.member_field_pointer(base, field)
-        } else {
-            crate::kernel::program_expression::pointer_offset_bytes(base, field.offset)
-        }
-    }
-
     /// Recognizes `( [const] struct name [const] * )` at the cursor without
     /// consuming it. Contracts retain the explicit target layout through
     /// object-pointer conversions via `void *`.
@@ -18146,7 +18134,7 @@ impl Parser {
                     {
                         let field =
                             self.resolve_union_field_metadata(base_union_name, &field_name)?;
-                        let pointer = self.union_member_pointer(base, &field);
+                        let pointer = self.member_field_pointer(base, &field);
                         place_type = Some(field.interface_type);
                         struct_array_element_width = None;
                         struct_array_type = None;
