@@ -4752,3 +4752,4 @@ generated in resource bodies. Speed not measured.
 - 14:10 (real, 12-29): 430+437: raise-lower repaired in the change (facts stated after the marks; 11 files 0 failing), 26's wrong program refused, scaling linear in depth and cases; full audits + round running; hash to come.
 - 14:11 (real, 12-29): 12's fold error is cured by #7710 (regression test ordered). Row 509 = naming the witness in fold, feature.
 - 14:12 (real, 12-29): 26 advises AGAINST row 13's cure in 421 (would accept 3 wrong ones that 421 refuses; needs 430): stays page row; cure on 12's final hash. 443 narrow: gate, 7,000 random, design, fact stability clean.
+- 14:18 (real, 12-29): 440 (4e483e1106 on 3815c52e9e): gate ok except the slow #8157 test; repeats on 13's new hash.
