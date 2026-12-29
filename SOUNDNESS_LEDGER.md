@@ -4849,3 +4849,4 @@ generated in resource bodies. Speed not measured.
 
 - 19:41 (real, 12-29): 26: repair + 508 ported onto 916025c86e (~820 lines): 30/30 wrong loops refused, 3 correct lost, comparison running; 508 not closed until 523's join record exists.
 - 19:39 (real, 12-29): master = **58c23e2643** = user's #8210 (generic contracts by declaration, +5,970/-2,104, 79 files). Attack: 29 (Rust), 23 (kernel symbolic reads, C++/Click generics). 7 rechecks 460/467/462 on it.
+- 19:41 (real, 12-29): 12: 916025c86e NOT final: hole in own loop rule (field-less list whose block sits under an if, freed and replaced each pass: exit took it for untouched; as master) fixed + 2 mdtests; aaca432d5a merged; uninitialized(...) ok; R.resource(name) ok; front-growing list needs a one-pass loop: rare. Checks running.
