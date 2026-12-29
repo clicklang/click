@@ -17,6 +17,7 @@ use crate::kernel::{
 };
 use crate::kernel::{OffsetTree, OffsetView};
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 #[cfg(test)]
@@ -4504,9 +4505,21 @@ fn execute_verified_function_applications_with_suspension(
             .flatten();
             let taken_statics =
                 taken_static_objects(&transfer.consumed_footprint, &effective_assumptions);
+            let Some(written) = writes_under_the_caller_s_names(
+                &transfer,
+                &interface.composite_resource_definitions,
+                caller_state,
+                &entry_state,
+                &effective_assumptions,
+            ) else {
+                paths.push(resource_call_failure(
+                    "could not inspect input allocation effects at call",
+                ));
+                continue;
+            };
             let memory = entry_state.memory().clone().with_bounded_call_memory_havoc(
                 memory_identity,
-                &transfer.memory_effects,
+                &written,
                 &effective_assumptions,
                 Some(&kept),
                 initialization.as_ref(),
@@ -12925,6 +12938,88 @@ pub(in crate::kernel) fn hidden_pointer_block(address: &Address) -> Option<Varia
     is_hidden_pointer(*variable).then_some(*variable)
 }
 
+/// Whether `resources` own the allocation of a block a resource hides.
+fn hides_a_block(resources: &ResourceContext) -> bool {
+    resources.owned_allocation_tokens().any(|fact| {
+        fact.allocation_size()
+            .is_some_and(|(pointer, _)| hidden_pointer_block(pointer.address()).is_some())
+    })
+}
+
+/// What a call was handed, opened at its entry, and what the opened bodies say.
+/// The caller may know the pointer of an instance it hands over, from opening
+/// it or folding it.
+fn open_handed_over_resources(
+    input: &ResourceContext,
+    definitions: &[CompositeResourceDefinition],
+    caller_state: &ExecutionState,
+    entry_state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Option<(ResourceContext, Vec<Proposition>)> {
+    let handed_over = input
+        .clone()
+        .supplied_by(caller_state.resources())
+        .with_known_units(assumptions);
+    let projection_state = caller_state
+        .clone()
+        .with_memory_of(entry_state)
+        .with_resource_context(handed_over.clone());
+    expand_all_composite_resource_facts_and_propositions_at_state(
+        &handed_over,
+        definitions,
+        &projection_state,
+        assumptions,
+    )
+}
+
+/// What the call writes, with a hidden block it is handed written the way its
+/// free will be, by the caller's name. A cell apart from the writes is then
+/// known to be apart from the free, as it is for a block the caller names
+/// itself.
+fn writes_under_the_caller_s_names<'a>(
+    transfer: &'a FunctionResourceTransfer,
+    definitions: &[CompositeResourceDefinition],
+    caller_state: &ExecutionState,
+    entry_state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Option<Cow<'a, [MemoryRange]>> {
+    let writes = &transfer.memory_effects;
+    if !writes
+        .iter()
+        .any(|range| hidden_pointer_block(range.base()).is_some())
+    {
+        return Some(Cow::Borrowed(writes));
+    }
+    let (opened, facts) = open_handed_over_resources(
+        &transfer.callee_resources,
+        definitions,
+        caller_state,
+        entry_state,
+        assumptions,
+    )?;
+    if !hides_a_block(&opened) {
+        return Some(Cow::Borrowed(writes));
+    }
+    let known = facts
+        .iter()
+        .cloned()
+        .fold(assumptions.clone(), |known, fact| {
+            known.assume_proposition(fact)
+        });
+    let hidden_pointers = HiddenPointerTies::of(&facts, &known, assumptions);
+    Some(Cow::Owned(
+        writes
+            .iter()
+            .map(|range| {
+                crate::instrumentation::record_deterministic_work(1);
+                hidden_pointer_block(range.base())
+                    .and_then(|_| hidden_pointers.names_of(range.base()).0.into_iter().next())
+                    .map_or_else(|| range.clone(), |name| range.with_base(name.address))
+            })
+            .collect(),
+    ))
+}
+
 fn apply_verified_heap_allocation_delta(
     entry_state: &ExecutionState,
     input_resources: &ResourceContext,
@@ -13011,36 +13106,42 @@ fn apply_verified_heap_allocation_delta(
     // A consumed resource says where a block it hides is, and nothing else
     // does. Its facts are read in the opening that names the block.
     let mut hidden_block_facts = Vec::new();
-    if input.owned_allocation_tokens().any(|fact| {
-        fact.allocation_size()
-            .is_some_and(|(pointer, _)| hidden_pointer_block(pointer.address()).is_some())
-    }) {
-        // The caller may know the pointer of the instance it hands over, from
-        // opening it or folding it.
-        let handed_over = input_resources
-            .clone()
-            .supplied_by(mutex_state.resources())
-            .with_known_units(assumptions);
-        let projection_state = mutex_state
-            .clone()
-            .with_memory_of(entry_state)
-            .with_resource_context(handed_over.clone());
-        let (opened, facts) = expand_all_composite_resource_facts_and_propositions_at_state(
-            &handed_over,
+    if hides_a_block(&input) {
+        let (opened, facts) = open_handed_over_resources(
+            input_resources,
             interface.composite_resource_definitions(),
-            &projection_state,
+            mutex_state,
+            entry_state,
             assumptions,
         )
         .ok_or_else(uninspected_input)?;
         input = opened;
         hidden_block_facts = facts;
     }
-    let output =
-        expand_allocations(output_resources, output_state, output_state).ok_or_else(|| {
-            VerifiedAllocationDeltaError::Runtime(RuntimeError::FunctionContract(
-                "could not inspect output allocation effects at call".to_string(),
-            ))
-        })?;
+    let uninspected_output = || {
+        VerifiedAllocationDeltaError::Runtime(RuntimeError::FunctionContract(
+            "could not inspect output allocation effects at call".to_string(),
+        ))
+    };
+    let mut output = expand_allocations(output_resources, output_state, output_state)
+        .ok_or_else(uninspected_output)?;
+    // What the call gives back says the same of the block it hides, so a block
+    // that returns to a pointer the caller names is known to have come back.
+    let mut returned_block_facts = Vec::new();
+    if !hidden_block_facts.is_empty() && hides_a_block(&output) {
+        let handed_back = output_resources.clone().with_known_units(assumptions);
+        let projection_state = output_state
+            .clone()
+            .with_resource_context(handed_back.clone());
+        (output, returned_block_facts) =
+            expand_all_composite_resource_facts_and_propositions_at_state(
+                &handed_back,
+                interface.composite_resource_definitions(),
+                &projection_state,
+                assumptions,
+            )
+            .ok_or_else(uninspected_output)?;
+    }
     // Expansion can fail even when neither side contains an allocation.
     // Only after both inspections succeed can we skip deriving the facts
     // used to compare allocation identities.
@@ -13056,6 +13157,12 @@ fn apply_verified_heap_allocation_delta(
         .into_iter()
         .chain(hidden_block_facts.iter().cloned())
         .fold(assumptions.clone(), |assumptions, fact| {
+            assumptions.assume_proposition(fact)
+        });
+    // Used only to compare a consumed block with a returned one.
+    let continuity_assumptions = returned_block_facts
+        .into_iter()
+        .fold(allocation_assumptions.clone(), |assumptions, fact| {
             assumptions.assume_proposition(fact)
         });
     let mut possibly_freed = Vec::new();
@@ -13218,7 +13325,7 @@ fn apply_verified_heap_allocation_delta(
                     bytes,
                     output.address(),
                     size,
-                    &allocation_assumptions,
+                    &continuity_assumptions,
                 ),
                 AllocationContinuity::Same
             )
@@ -13275,7 +13382,7 @@ fn apply_verified_heap_allocation_delta(
                             bytes,
                             output_base,
                             output_bytes,
-                            &allocation_assumptions,
+                            &continuity_assumptions,
                         ),
                         AllocationContinuity::Same
                     )
@@ -13302,7 +13409,7 @@ fn apply_verified_heap_allocation_delta(
                     bytes,
                     output_base,
                     output_bytes,
-                    &allocation_assumptions,
+                    &continuity_assumptions,
                 ) {
                     AllocationContinuity::Same => {
                         retained = true;
@@ -13421,11 +13528,15 @@ fn apply_verified_heap_allocation_delta(
             }
         };
         let allocation_range = bytes.byte_range(base.clone());
-        if let Some(error) = super::mutexes::storage_retirement_refusal(
-            mutex_state,
-            &allocation_range,
-            &allocation_assumptions,
-        ) {
+        // Ownership of every byte keeps the block off live mutexes too, as it
+        // does for those same writes.
+        if !apart_from_views
+            && let Some(error) = super::mutexes::storage_retirement_refusal(
+                mutex_state,
+                &allocation_range,
+                &allocation_assumptions,
+            )
+        {
             return Err(VerifiedAllocationDeltaError::Runtime(error));
         }
 
