@@ -43,8 +43,10 @@ All of these use a resource with a field. Of the random correct programs master 
 |---|---|
 | A call both views a cell and consumes a block: `views o[0]; consumes h: blk(x);` (76 of the 87) | Just before the call, `let { m: mm } = unfold(h); let h = fold(blk(q), { m: mm });`, or state the separation in the caller's contract. Works for 60 of the 76 |
 | A cell's block is replaced, then a call frees one block and gives another back, then the cell is used (11 of the 87) | None in general; unfolding and folding worked for 2 of the 11 |
-| A loop stores a new block on each pass through a call whose contract says `ensures o->p == q`. Refused with "loop state join changes heap allocation lifetime" | Say it through the resource's field: `ensures b.t == q`, where the body has `fact o->p == t`. Click then no longer catches a use of the old block after such a loop: that is the loop gap listed under what isn't covered. In one nested form this change accepts a wrong loop that master refuses. Master refused the correct version as well. |
+| A loop stores (or swaps in) a new block on each pass through a call whose contract says `ensures o->p == q`. Refused with "loop state join changes heap allocation lifetime" | Say it through the resource's field: `ensures b.t == q`, where the body has `fact o->p == t`. Click then no longer catches a use of the old block after such a loop: that is the loop gap listed under what isn't covered. In one nested form this change accepts a wrong loop that master refuses. Master refused the correct version as well. |
 | A call gives back a block owned under a condition that reads a cell (`if (k != 0)` at `o->k`), and the contract keeps the condition only through a field | Say it about the cell: `ensures o->k == old(o->k)` |
+| An owner with an optional member; a call swaps a block in and gives the old one back, and the contract names only the field | Also state the cell: `ensures o->p == q` |
+| The caller requires `a->p != 0` of a closed owner with an optional member, writes to its own block, then a helper frees that block | Unfold and fold the owner after the write, just before the call; or state it through the field in the helpers and the caller |
 | The caller only has `views *q`, or a C++ reference, and reads it after a call frees `p` | `requires separate(memory(*p), memory(*q))`; `p != q` is not enough. `owns *q` is unaffected |
 | The caller keeps a resource that views something inside `if o != 0 { ... }` | State the condition, such as `requires &r != 0` |
 | The caller keeps a second resource with a field whose body only `views` memory | `requires separate(memory(p[0..4]), memory(q[0..1]))` for the freed block and the viewed memory |
@@ -57,7 +59,7 @@ All of these use a resource with a field. Of the random correct programs master 
 | A block given partly under an equal pointer's name, beside kept memory | Give it under one name |
 | Bounds stated only in another resource's body | State them in the freed resource's body or on the path |
 
-In all, a way round works for 62 of the 87. The other 25 are refused on master too when the resource has no field. The loop row is not among the 87: it was found afterwards, in 6 correct programs written by hand. My versions of that loop are refused on master without a field too.
+In all, a way round works for 62 of the 87. The other 25 are refused on master too when the resource has no field. A separate set of 4,381 everyday correct programs, compared with master `5976a08b98`: master accepts 2,321, this refuses 38 of those (28 of them the loop row), and accepts 1,178 that master refuses. The loop row is not among the 87: it was found afterwards, in 6 correct programs written by hand. My versions of that loop are refused on master without a field too.
 
 ## Cost
 

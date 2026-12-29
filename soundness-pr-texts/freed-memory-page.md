@@ -1,6 +1,6 @@
 # Freeing a block through a resource with a named value (#421)
 
-`cb9f3ec0e8` on `claude/soundness-26-differential-fuzz`. It contains master `5976a08b98`.
+`a1df1bc66d` on `claude/soundness-26-differential-fuzz` (tested as `cb9f3ec0e8`; the last commit changes one docs page). It contains master `5976a08b98`.
 
 **The hole.** You can give a resource a named value (a `field`). When a call took a block through such a resource, Click treated the call as freeing nothing, so the caller could go on using the old pointer. Without a field, the same program was refused correctly.
 
@@ -16,6 +16,16 @@
 | False, variable-size blocks | 172 of 177 |
 | Correct, fixed-size blocks | **66 of 803** |
 | Correct, variable-size blocks | **21 of 144** |
+
+**A separate check with everyday programs.** Session 21, which didn't write this change, generated 4,381 correct heap programs (setters, swaps, optional members, nested owners, buffers, loops) and compared them with master `5976a08b98`:
+
+| | Programs |
+|---|---|
+| Master accepts | 2,321 |
+| Of those, now refused | **38** (1.6%): 28 loops of row 12, 8 of row 1, 1 each of rows 14 and 15 |
+| Newly accepted | **1,178** that master refuses |
+
+The gains are mostly using a pointer after a setter stored it, and freeing one block while holding another owner. The random programs above were built around frees and calls that may clash, so their loss rate is higher.
 
 It also accepts 11 correct variable-size programs that master refuses. 3,000 list programs and 377 everyday ones (C, loops, C++) give the same answers as an earlier master (`f77ae569a6`).
 
@@ -36,8 +46,10 @@ All use a resource with a field. The first two causes explain all 87 random prog
 | 9 | A block handed over partly under another name for the same pointer | Found by hand | Yes, but unusual | Hand it over under one name |
 | 10 | The caller only has a view of something (`views *q`, or a C++ reference) and reads it after a call frees another block | 10 found by session 21 from C++ | Yes | `requires separate(memory(*p), memory(*q))`. `p != q` isn't enough. With `owns *q` nothing is lost |
 | 11 | The caller keeps a resource whose body is under a condition, such as `if o != 0 { ... }`, with a view inside | 1 found by session 21 | Yes | State the condition: `requires &r != 0` |
-| 12 | A loop stores a new block on each pass through a call whose contract says `ensures o->p == q` | 6 found by session 21 (11 of its 12 wrong ones are refused now too) | Yes, a common shape | Say it through the field: `ensures g.q == q`. Without a field, master refuses it too. Click then no longer catches a use of the old block after such a loop (12 of 12 wrong ones accepted; master accepts 11): the known loop gap. In one nested form this change accepts a wrong loop that master refuses. Master refused the correct version as well. |
+| 12 | A loop stores a new block on each pass through a call whose contract says `ensures o->p == q` | 28 of 679 everyday loops, 54 of 81 aimed at it (session 21) | Yes, in its most ordinary form: `malloc`, fill in, `set(a, t)`. Swapping the new block in and freeing the old one is lost too | Say it through the field: `ensures g.q == q`. Without a field, master refuses it too. Click then no longer catches a use of the old block after such a loop (12 of 12 wrong ones accepted; master accepts 11): the known loop gap. In one nested form this change accepts a wrong loop that master refuses. Master refused the correct version as well. |
 | 13 | A call gives back a block owned under a condition that reads a cell (`if (k != 0)` at `o->k`), and the contract keeps the condition only through a field | Found by session 12 | Yes | Say it about the cell: `ensures o->k == old(o->k)` |
+| 14 | An owner with an optional member (`owns mb(o->p)`, body `if x != 0 { ... }`); a call swaps a block in and gives the old one back, and the contract names only the field | 1 of 1,585 random; 10 of 10 aimed at it | Yes | Also state the cell: `ensures o->p == q` |
+| 15 | The caller requires `a->p != 0` of a closed owner with an optional member, writes to its own block, then a helper frees that block | 1 of 1,585 random; 32 of 60 aimed at it | Yes | Unfold and fold the owner after the write, just before the call; or state it through the field (`h.q != 0`) in the helpers and the caller |
 
 *Cause 1.* Click can't see that `o[0]` is outside the folded block:
 
