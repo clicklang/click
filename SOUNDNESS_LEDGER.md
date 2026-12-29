@@ -597,7 +597,7 @@ local libc++ copy, which is not included.
 | 491 | 20 | a contract with both `owns mutex_use(&c->mu, contents(c))` and `owns mutex_use(&c->mu)` ends in an internal error ("declared twice") | not looked | no, diagnostic | lane 20 notes the cause: USER |
 | 492 | 26/12 | SAME AS 442 (withdrawn) | - | - | see 442 |
 | 493 | 20 | two `mutex_use` clauses for one mutex with different contents (or the plain one first) end in "internal error: could not establish stable authority ..." | not recognised as duplicates | diagnostic; refused | 20-30 lines + tests, contract entry only (permission can be shared elsewhere); after 491 |
-| 494 | 7 | after a loop that replaces a block, with `invariant i == 1 implies r != p`, the old `p` may still be used | the exit doesn't conclude `r != p` from the implication | undefined use; no wrong value; old | lane 7 looks after 490 |
+| 494 | 7 | after a loop that replaces a block, with `invariant i == 1 implies r != p`, the old `p` may still be used | the exit doesn't conclude `r != p` from the implication | undefined use; no wrong value; old | one-case form closed by 430+437, match form needs 490 too (lane 7 tests both together) |
 
 ## Large findings
 
@@ -4653,3 +4653,4 @@ generated in resource bodies. Speed not measured.
 - 08:15 (real, 12-29): 421 FINAL CANDIDATE = cb9f3ec0e8 (with master 5976a08b98), round running; on 36494e76de: gate, Clippy, design/ ok; 683 of 708 wrong refused, 87 of 947 correct lost (66+21), arena +3.9% (calls +42%). Page must reconcile with lane 12's causes.
 - 08:21 (real, 12-29): **479 READY = 9438526dc3** (21 local, all checks; text pr-union-member): USER asked. 319's loop set clean. Lane 21 attacks 421 cb9f3ec0e8 from C++/Rust.
 - 08:25 (real, 12-29): 421 LOSSES reconciled (26): of 947 correct: 76 = call looks at one cell while it takes a block (common shape; unfold/fold before the call or state separation: 60 have way round); 11 = replaced cell block then free/give back (2 have). The 25 without: refused on master too without the field. + lane 12's 288/2/2. Cost: linear, 457 vs 221 units per kept resource. #7710 candidate 010dad06b0 (claude/soundness-14-private-merge), run going, lane 20 attacks total_of_units.
+- 08:35 (real, 12-29): d5415386a1 (421+481+430+437) gate, Clippy ok; size sets 240->0, loops 36->0, 0 lost beyond 421.
