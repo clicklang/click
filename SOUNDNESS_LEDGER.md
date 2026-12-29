@@ -4931,3 +4931,4 @@ generated in resource bodies. Speed not measured.
 
 - 22:30 (real, 12-29): 26: short 508: S1 out (3 wrong accepted), S2 (~250..300 lines est. instead of ~810): all wrong refused, 168 kept, 4 more correct loop kinds lost than N5; S3 being tried. LOSS in 5f2aed9254: pass replaces a block by a call, then break → 12 repairs before the user is asked.
 - 22:38 (real, 12-29): **12: 5f2aed9254 superseded (must not land)**: break-after-replacement loss repaired (~20 lines: exits join = possibly freed); 46 programs ok, 2 lost with a way round; audits on 5f2aed9254 were clean; new hash + gate + sample + audits + loss counts follow. 23's attack should wait for the new hash.
+- 22:40 (real, 12-29): **20: 475+476 d203e02b09 fully audited** (raise-lower 29 = master's, fact stability 0, design identical): waits only for the user's yes (merge) + typed push.
