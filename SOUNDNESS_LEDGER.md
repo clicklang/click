@@ -5101,3 +5101,4 @@ generated in resource bodies. Speed not measured.
 - 06:20 (real, 12-30): 473 = 3c65af8c66: sweep identical on 378 files; I read the diff (ok), merge e706a443aa in p-473, Clippy running; waits for 21's rerun, then open (text pr-473). 560 = 589c039443 local (29), checks started. #8258, #8259 queued.
 - 06:24 (real, 12-30): merged #8258 539. #8259 fell out of the queue: conflict with the user's #8256, which has the same fix for item 2 (predicate storage argument); kept master's, retesting. 473 Clippy clean.
 - 06:40 (real, 12-30): #8259 conflict resolved and pushed (209 raise-lower tests + Clippy ok), auto-merge on.
+- 06:43 (real, 12-30): 542 = 2daefddbb0 (20): read, merged 5c5a8d1817, Clippy ok, PR opened (see next line). 543 needs one more part (a static whose name an earlier, finished block's local had), then #8215's repair must learn about statics.
