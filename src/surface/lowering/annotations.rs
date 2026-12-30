@@ -1159,8 +1159,15 @@ pub(in crate::surface) fn lower_composite_resource_body(
                 arguments: child
                     .arguments
                     .iter()
-                    .map(|argument| {
-                        if !resource_argument_has_division(argument)
+                    .enumerate()
+                    .map(|(index, argument)| {
+                        let steps_a_record = resources
+                            .get(&child.resource)
+                            .and_then(|definition| definition.parameters().get(index))
+                            .and_then(|parameter| parameter.click_type().interface_type())
+                            .is_some_and(|ty| resource_argument_steps_a_record(argument, ty));
+                        if !steps_a_record
+                            && !resource_argument_has_division(argument)
                             && let Ok(expression) =
                                 resource_argument_to_program_expression(argument)
                         {
@@ -2701,6 +2708,7 @@ pub(in crate::surface) fn lower_fixed_state_program_fragment(
     entry_values: ProgramValueBindings,
     current_values: ProgramValueBindings,
     result: Option<FixedStateResult<'_>>,
+    definitions: Option<SpecDefinitions<'_>>,
 ) -> Result<SpecExpression, String> {
     let retained_states = RecordedStates::new();
     let predicates = PredicateEnvironment::new(&[]);
@@ -2713,7 +2721,7 @@ pub(in crate::surface) fn lower_fixed_state_program_fragment(
         current_values,
         result,
         &retained_states,
-        SpecDefinitions::without_structs(&predicates, &functions),
+        definitions.unwrap_or(SpecDefinitions::without_structs(&predicates, &functions)),
         BTreeSet::new(),
     );
     // A state the fragment enters reads only the names it reads.
@@ -5703,7 +5711,10 @@ impl AnnotationLowerer<'_> {
             .ok_or("only C quantifier binders are currently supported")?
             .to_kernel_type();
         let value = match program_type {
-            ProgramType::Parameter(parameter) if parameter.has_abstract_size() => {
+            // A program value has the same algebraic sort in a quantified
+            // contract whether or not its byte layout is known. In particular,
+            // specializing a parameter at a Rust enum can supply its layout.
+            ProgramType::Parameter(parameter) => {
                 crate::surface::program_parameter_variable(parameter.algebraic_type(), variable)
             }
             program_type
