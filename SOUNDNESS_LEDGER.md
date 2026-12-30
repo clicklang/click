@@ -4979,3 +4979,4 @@ generated in resource bodies. Speed not measured.
 - 01:01 (real, 12-30): 540: design = same 28; merged with f5097ca6c2 = 6c39532979 (w-540), fmt + Clippy clean; waits for 21's fact stability, then openp.sh w-540 pr-loop-copy-padding loop-copy-padding (fill CHECKS line).
 - 01:01 (real, 12-30): 12: text updated with 23's losses (2 no way round). json-c/cJSON refused in 12 by auto mode (needs the user's yes, or nightly after merge). 12 runs merge with 91c09b3507 + rbtree + gate.
 - 01:12 (real, 12-30): 27: 515 → 3af355af73; printers+h2 rebased 6d5ab6c22f on f5097ca6c2; 519 = 400b07a4e3; C 26e219aa42 27 rows; trial merge of all on ceef78829a gate+Clippy OK, new one 48af928df8 unbuilt; 519 round first.
+- 01:13 (real, 12-30): 23: its Clippy + first scaling run for 444 on b7419973a4 invalid (shared build dir), redoing; gate stands. 530 unaffected in effect: #8213's CI (incl. quality) passed.
