@@ -1484,7 +1484,9 @@ pub struct PredicateDefinition {
     type_bounds: TypeBounds,
     type_parameters: Vec<String>,
     parameters: Vec<FunctionParameter>,
-    body: SyntaxProposition,
+    // A bound declares a signature. Only its chosen implementation
+    // has a body that a proof can reveal.
+    body: Option<SyntaxProposition>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -11180,7 +11182,10 @@ impl<'a> SpecDefinitions<'a> {
     /// carries, so that its application stands at the whole state.
     fn predicate_reads_whole_state(self, name: &str) -> bool {
         self.predicates_reading_whole_state()
-            .contains(generic_instance_source_name(name))
+            .contains(predicate_declaration_name(
+                &self.predicates.definitions,
+                name,
+            ))
     }
 
     /// Whether this predicate reads memory while no parameter of it can
@@ -11570,6 +11575,7 @@ impl ClickFunctionEnvironment {
         self.theorem_callbacks
             .get(name)
             .or_else(|| self.definitions.get(name))
+            .or_else(|| self.bounds.observation(name))
     }
 
     /// Whether this function's result is a function of its argument *values*
@@ -11583,6 +11589,20 @@ impl ClickFunctionEnvironment {
             || self
                 .memory_independent
                 .contains(generic_instance_source_name(name))
+    }
+}
+
+/// Some predicate instances have a declaration of their own, with its
+/// own memory footprint. A generic instantiation without a separate
+/// definition inherits the observations of its template.
+fn predicate_declaration_name<'a>(
+    definitions: &BTreeMap<String, PredicateDefinition>,
+    name: &'a str,
+) -> &'a str {
+    if name.contains("::<") && !definitions.contains_key(name) {
+        generic_instance_source_name(name)
+    } else {
+        name
     }
 }
 
@@ -11604,9 +11624,23 @@ enum MemoryScan {
     Reads,
 }
 
-struct MemoryCalls {
+struct MemoryCalls<'a> {
     mode: MemoryScan,
     names: Vec<String>,
+    /// A law can discharge the memory check for an abstract predicate
+    /// at each instance. Elsewhere a predicate conservatively reads state.
+    predicate_bindings: Option<&'a bounds::Catalog>,
+}
+
+impl MemoryCalls<'_> {
+    fn record(&mut self, name: &str, arguments: &CallArguments) -> Result<(), ClickError> {
+        let target = match self.predicate_bindings {
+            Some(catalog) => catalog.predicate_dependency(name, arguments)?,
+            None => name,
+        };
+        self.names.push(target.to_owned());
+        Ok(())
+    }
 }
 
 /// Click functions whose bodies, transitively, read no C memory.
@@ -11653,6 +11687,7 @@ fn memory_independent_click_functions(
         let mut callees = MemoryCalls {
             mode,
             names: Vec::new(),
+            predicate_bindings: None,
         };
         let reads = contract_expression_reads_memory(body, &mut callees);
         let unknown_callee = mode == MemoryScan::Conservative
@@ -11688,7 +11723,10 @@ fn memory_independent_click_functions(
     candidates
 }
 
-fn contract_expression_reads_memory(expression: &SyntaxTerm, callees: &mut MemoryCalls) -> bool {
+fn contract_expression_reads_memory(
+    expression: &SyntaxTerm,
+    callees: &mut MemoryCalls<'_>,
+) -> bool {
     match expression {
         SyntaxTerm::Resource(_)
         | SyntaxTerm::ProgramExpression(
@@ -11752,14 +11790,16 @@ fn contract_expression_reads_memory(expression: &SyntaxTerm, callees: &mut Memor
         | SyntaxTerm::Old(_)
         | SyntaxTerm::Exact(_)
         | SyntaxTerm::At { .. } => return true,
-        SyntaxTerm::Call { name, .. }
+        SyntaxTerm::Call { name, arguments }
             // Numeric conversions and exact integer operations are pure;
             // any memory read remains visible in their explicit arguments.
             if !integer_conversions::is_integer_conversion(name)
                 && !integer_truncation::is_integer_truncation(name)
                 && name != "to_nat"
             => {
-                callees.names.push(name.clone());
+                if callees.record(name, arguments).is_err() {
+                    return true;
+                }
             }
         _ => {}
     }
@@ -11768,10 +11808,15 @@ fn contract_expression_reads_memory(expression: &SyntaxTerm, callees: &mut Memor
 
 fn click_proposition_reads_memory(
     proposition: &SyntaxProposition,
-    callees: &mut MemoryCalls,
+    callees: &mut MemoryCalls<'_>,
 ) -> bool {
     match proposition {
-        SyntaxProposition::PredicateCall { name, .. } if name != "ieee_eq" => true,
+        SyntaxProposition::PredicateCall { name, arguments } if name != "ieee_eq" => {
+            if callees.predicate_bindings.is_none() || callees.record(name, arguments).is_err() {
+                return true;
+            }
+            input_reads_memory(validation::AnalysisInput::Proposition(proposition), callees)
+        }
         // Resource separation, containment, loadability, states, and
         // predicates all observe the C state.
         SyntaxProposition::Separate { .. }
@@ -11783,7 +11828,7 @@ fn click_proposition_reads_memory(
     }
 }
 
-fn input_reads_memory(input: validation::AnalysisInput<'_>, callees: &mut MemoryCalls) -> bool {
+fn input_reads_memory(input: validation::AnalysisInput<'_>, callees: &mut MemoryCalls<'_>) -> bool {
     use validation::AnalysisInput;
     input.any_child(|child| match child {
         AnalysisInput::Term(term) => contract_expression_reads_memory(term, callees),
@@ -12833,8 +12878,8 @@ impl PredicateDefinition {
         &self.type_parameters
     }
 
-    pub fn body(&self) -> &SyntaxProposition {
-        &self.body
+    pub fn body(&self) -> Option<&SyntaxProposition> {
+        self.body.as_ref()
     }
 }
 

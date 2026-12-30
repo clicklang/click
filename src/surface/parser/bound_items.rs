@@ -12,6 +12,7 @@ impl Parser {
         &mut self,
         catalog: &mut bounds::Catalog,
         functions: &mut Vec<ClickFunctionDefinition>,
+        predicates: &mut Vec<PredicateDefinition>,
         theorems: &mut Vec<TheoremDefinition>,
     ) -> Result<(), ClickError> {
         self.expect_ident_spelling("bound")?;
@@ -49,10 +50,22 @@ impl Parser {
         }
         self.object_models.bound_names.insert(name.clone());
         let mut slots = TypeBound::new();
-        while self.peek_ident() == Some("function") {
+        let mut predicate_slots = BTreeMap::new();
+        while matches!(self.peek_ident(), Some("function" | "predicate")) {
+            if self.peek_ident() == Some("predicate") {
+                let predicate = self.parse_predicate_definition(Some((&name, &parameter)))?;
+                let (_, slot) = predicate.name().split_once("::").unwrap();
+                if slots.contains(slot) || predicate_slots.contains_key(slot) {
+                    return Err(self.error(format!("duplicate operation `{name}::{slot}`")));
+                }
+                let value = FunctionEntry::Template(Box::new(predicate.opaque_observation()));
+                predicate_slots.insert(slot.to_owned(), std::sync::Arc::new(value));
+                predicates.push(predicate);
+                continue;
+            }
             let operation = self.parse_click_function_definition(Some((&name, &parameter)))?;
             let (_, slot) = operation.name().split_once("::").unwrap();
-            if !slots.insert(slot.to_owned()) {
+            if predicate_slots.contains_key(slot) || !slots.insert(slot.to_owned()) {
                 return Err(self.error(format!("duplicate operation `{name}::{slot}`")));
             }
             if operation
@@ -70,7 +83,11 @@ impl Parser {
         self.bound_members = Some(Members {
             owner: name.clone(),
             parameter: parameter.clone(),
-            operations: slots,
+            operations: slots
+                .iter()
+                .chain(predicate_slots.keys())
+                .cloned()
+                .collect(),
         });
         let mut laws = TypeBound::new();
         while self.peek_ident() == Some("law") {
@@ -88,14 +105,15 @@ impl Parser {
             }
             theorems.push(law);
         }
-        let functions = self.bound_members.take().unwrap().operations;
+        self.bound_members = None;
         self.expect(Token::RBrace)?;
         catalog.declare(
             name,
             bounds::Bound {
                 parameter,
                 parents,
-                functions,
+                functions: slots,
+                predicates: predicate_slots,
                 laws,
             },
         )
@@ -122,15 +140,40 @@ impl Parser {
         }
         self.expect(Token::LBrace)?;
         let mut functions = BTreeMap::new();
-        while self.peek_ident() == Some("function") {
+        let mut predicates = BTreeMap::new();
+        while let Some(kind @ ("function" | "predicate")) = self.peek_ident() {
+            let predicate = kind == "predicate";
             self.position += 1;
             let slot = self.expect_ident("operation name")?;
             self.expect(Token::Equal)?;
-            let implementation = self.expect_reference_name("implementation name")?;
+            let implementation = if predicate
+                && self.peek_ident() == Some("requires")
+                && self.peek_next() == Some(&Token::LParen)
+            {
+                self.position += 2;
+                let operation =
+                    if self.verifies_rust() && self.peek_next() == Some(&Token::ColonColon) {
+                        self.expect_rust_path_name("operation name")?
+                    } else if self.verifies_cpp() && self.peek_next() == Some(&Token::ColonColon) {
+                        self.parse_cpp_declarator(false)?.name
+                    } else {
+                        self.expect_c_declaration_ident("operation name")?
+                    };
+                self.expect(Token::RParen)?;
+                catalog.bind_preconditions(&name, &slot, &types[0], operation)
+            } else {
+                self.expect_reference_name("implementation name")?
+            };
             self.expect(Token::Semicolon)?;
-            if functions.insert(slot.clone(), implementation).is_some() {
+            if functions.contains_key(&slot) || predicates.contains_key(&slot) {
                 return Err(self.error(format!("duplicate binding for `{name}::{slot}`")));
             }
+            let bindings = if predicate {
+                &mut predicates
+            } else {
+                &mut functions
+            };
+            bindings.insert(slot, implementation);
         }
         let mut laws = BTreeMap::new();
         while self.peek_ident() == Some("law") {
@@ -148,6 +191,7 @@ impl Parser {
             name,
             bounds::Instance {
                 functions,
+                predicates,
                 laws,
                 sealed_after: None,
                 ty: types.pop().unwrap(),
@@ -157,15 +201,15 @@ impl Parser {
     }
 }
 
-// A bound qualifier is a lexical name. Join it before constructor and
-// library recognition so F::value<T>(x) has the ordinary generic-call AST.
+// A bound qualifier is a lexical name. Join it before constructor
+// recognition so F::value<T>(x) has the ordinary generic-call AST.
 // Retain the source position of the first token, as for a library path.
 pub(super) fn qualify(
     tokens: Vec<Token>,
     positions: Vec<SourcePosition>,
-    imported: &BTreeSet<String>,
+    in_scope: impl Fn(&str) -> bool,
 ) -> (Vec<Token>, Vec<SourcePosition>) {
-    let mut local = BTreeSet::from(["IntRange".to_owned(), "uintn".to_owned(), "intn".to_owned()]);
+    let mut local = BTreeSet::new();
     let mut depth = 0usize;
     for (i, token) in tokens.iter().enumerate() {
         match token {
@@ -179,12 +223,11 @@ pub(super) fn qualify(
             _ => {}
         }
     }
-    if local.len() == 3
-        && imported.is_empty()
-        && !tokens
-            .iter()
-            .any(|token| matches!(token, Token::Ident(name) if local.contains(name)))
-    {
+    let recognized = |owner: &str| local.contains(owner) || in_scope(owner);
+    if !tokens.windows(3).any(|window| {
+        matches!(window,
+        [Token::Ident(owner), Token::ColonColon, Token::Ident(_)] if recognized(owner))
+    }) {
         return (tokens, positions);
     }
     crate::instrumentation::record_deterministic_work(tokens.len());
@@ -199,7 +242,7 @@ pub(super) fn qualify(
             Token::Ident(name),
             ..,
         ] = &tokens[index..]
-            && (local.contains(owner) || imported.contains(owner))
+            && recognized(owner)
             && !matches!(
                 index.checked_sub(1).map(|i| &tokens[i]),
                 Some(Token::Ident(word))

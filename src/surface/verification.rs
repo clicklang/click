@@ -714,6 +714,11 @@ pub(in crate::surface) fn verify_standard_library_range(
             .map_err(ClickError::new)?,
     )?;
     bounds::validate_functions(library, library, &functions, &independent)?;
+    let predicates = predicate_definitions
+        .iter()
+        .map(|p| (p.name(), p))
+        .collect();
+    bounds::validate_predicates(library, library, &predicates)?;
     bounds::check_implementation_cycles(&library.bounds, &functions)?;
     bounds::validate_laws(
         library,
@@ -5385,11 +5390,11 @@ fn reject_pure_bodies_reading_c_objects(
         }
     }
     for definition in spec_definitions.predicates.definitions.values() {
+        let Some(body) = definition.body() else {
+            continue;
+        };
         let mut referenced = BTreeSet::new();
-        super::lowering::collect_click_proposition_referenced_names(
-            definition.body(),
-            &mut referenced,
-        );
+        super::lowering::collect_click_proposition_referenced_names(body, &mut referenced);
         if let Some(object) = read_object(definition.parameters(), referenced, file_scope_objects) {
             return Err(pure_body_reads_c_object(
                 "predicate",
@@ -6939,7 +6944,9 @@ fn functions_that_call_back<'a>(
     };
     for predicate in predicates {
         let mut names = BTreeSet::new();
-        collect_called_predicates(predicate.body(), &mut names);
+        if let Some(body) = predicate.body() {
+            collect_called_predicates(body, &mut names);
+        }
         record(predicate.name(), names);
     }
     for resource in resources {
