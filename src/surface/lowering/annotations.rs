@@ -5703,7 +5703,10 @@ impl AnnotationLowerer<'_> {
             .ok_or("only C quantifier binders are currently supported")?
             .to_kernel_type();
         let value = match program_type {
-            ProgramType::Parameter(parameter) if parameter.has_abstract_size() => {
+            // A program value has the same algebraic sort in a quantified
+            // contract whether or not its byte layout is known. In particular,
+            // specializing a parameter at a Rust enum can supply its layout.
+            ProgramType::Parameter(parameter) => {
                 crate::surface::program_parameter_variable(parameter.algebraic_type(), variable)
             }
             program_type

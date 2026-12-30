@@ -36,3 +36,8 @@ pub fn round_trip(x: u32) -> Option<u32> {
     stack.push(x);
     stack.pop()
 }
+
+pub fn drop_singleton<T>(x: T) {
+    let mut stack = Stack::new();
+    stack.push(x);
+}
