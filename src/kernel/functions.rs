@@ -13064,8 +13064,8 @@ mod given_up_folds;
 pub(in crate::kernel) use given_up_folds::{
     AllocationsByAddress, KeptByLoop, allocations_given_up, at_equal_fields, blocks_by_case,
     blocks_held, blocks_left_unowned, blocks_not_shown_held, blocks_of_folds,
-    blocks_others_may_free, describe_after_marks, folds_given_back, held_with_given,
-    owns_only_definite_blocks, with_fold_facts, with_other_names,
+    blocks_others_may_free, describe_after_marks, facts_of_folds, folds_given_back,
+    held_with_given, owns_only_definite_blocks, with_fold_facts, with_other_names,
 };
 mod heap_retirement;
 pub(in crate::kernel) use heap_retirement::{
@@ -13250,32 +13250,24 @@ fn apply_verified_heap_allocation_delta(
         };
     // A block an instance's body owns is consumed or returned with the
     // instance, just as one a field-free composite owns.
-    let open_allocations = |resources: &ResourceContext,
-                            state: &ExecutionState,
-                            memory_of: &ExecutionState,
-                            facts: Option<&mut Vec<Proposition>>| {
-        with_instances_opened(
-            resources,
-            interface.composite_resource_definitions(),
-            CompositeResourceDefinition::may_own_allocation,
-            || state.clone().with_memory_of(memory_of),
-            assumptions,
-            facts,
-        )
-    };
+    let open_allocations =
+        |resources: &ResourceContext, state: &ExecutionState, memory_of: &ExecutionState| {
+            with_instances_opened(
+                resources,
+                interface.composite_resource_definitions(),
+                CompositeResourceDefinition::may_own_allocation,
+                || state.clone().with_memory_of(memory_of),
+                assumptions,
+                None,
+            )
+        };
     let expand_allocations =
         |resources: &ResourceContext, state: &ExecutionState, memory_of: &ExecutionState| {
-            let (opened, _) = open_allocations(resources, state, memory_of, None);
+            let (opened, _) = open_allocations(resources, state, memory_of);
             expand_composites(&opened, state, memory_of)
         };
     // A consumed body that does not evaluate may own a block the call freed.
-    let mut stated_by_input = Vec::new();
-    let (opened_input, unread) = open_allocations(
-        input_resources,
-        mutex_state,
-        entry_state,
-        Some(&mut stated_by_input),
-    );
+    let (opened_input, unread) = open_allocations(input_resources, mutex_state, entry_state);
     if let Some(name) = unread {
         return Err(VerifiedAllocationDeltaError::Runtime(
             RuntimeError::FunctionContract(format!(
@@ -13456,7 +13448,17 @@ fn apply_verified_heap_allocation_delta(
                 "kernel",
                 "verified call",
                 "names of freed blocks",
-                || BlockNamesInBodies::stated_by(&stated_by_input, &allocation_assumptions),
+                || {
+                    let state = mutex_state.clone().with_memory_of(entry_state);
+                    let given = input_resources.facts().iter();
+                    let stated = facts_of_folds(
+                        assumptions,
+                        given,
+                        interface.composite_resource_definitions(),
+                        &state,
+                    );
+                    BlockNamesInBodies::stated_by(&stated, &allocation_assumptions)
+                },
             )
         })
     };
