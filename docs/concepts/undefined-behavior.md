@@ -228,7 +228,13 @@ says that the block at `x` did not come back, so it counts as freed
 (`mdtests/a_pointer_is_not_usable_after_a_call_returns_another_block.md`,
 `mdtests/a_pointer_stays_usable_beside_a_call_that_returns_another_block.md`),
 unless the call also gives back a resource that names `x` and may hold the block
-(`mdtests/a_pointer_stays_usable_while_a_named_resource_may_keep_its_block.md`).
+(`mdtests/a_pointer_stays_usable_while_a_named_resource_may_keep_its_block.md`,
+`mdtests/a_block_stays_usable_when_the_resource_that_names_it_may_hold_it.md`,
+`mdtests/a_block_stays_usable_when_the_resource_that_names_it_owns_it.md`). It may
+not when the contract gives the case it is in and that case owns nothing, or when
+the only blocks it owns are others
+(`mdtests/a_block_is_not_usable_when_the_resource_that_names_it_is_in_an_empty_case.md`,
+`mdtests/a_block_is_not_usable_when_the_resource_that_names_it_owns_another.md`).
 A call that takes the blocks at `x` and `y` and says that the one it gives back
 is `y` has not given back the one at `x`
 (`mdtests/a_block_is_not_usable_after_a_call_stores_the_other_one_it_took.md`,
@@ -428,6 +434,11 @@ one that a borrowed resource owned before the call, or that a resource owns unde
 The resource may have fields
 (`mdtests/a_pointer_read_before_a_call_that_kept_its_box_with_a_field_is_not_usable_after_the_free.md`,
 `mdtests/a_pointer_read_before_a_call_that_kept_its_box_with_a_field_outlives_another_box.md`).
+A call that takes the resource and promises `ensures b->p == old(b->p)` keeps the
+older pointers to the block as well, with any stores or other such calls between
+(`mdtests/a_pointer_read_before_a_store_and_a_call_that_promises_it_is_not_usable_after_the_free.md`,
+`mdtests/a_pointer_read_before_stores_and_calls_that_promise_it_is_not_usable_after_the_free.md`,
+`mdtests/a_pointer_read_before_calls_that_promise_it_outlives_another_box.md`).
 This only refuses uses, and tells a proof nothing more about `b->p`. After an
 `if`, a value `b->p` had on one path counts as freed on both. Where one arm
 replaced `b->p` and the old pointer is used only under the same condition, split
@@ -506,6 +517,13 @@ This does not yet cover:
   another parameter follow the copy. Click looks back through at most 16 memory
   steps for where the pointer came from. After fewer such writes, after writes
   to `s` itself, or after `s[0] = p`, the use is refused;
+- the same `s[0]` after a call whose contract keeps it only as a number,
+  `ensures s[0] as uint64 == old(s[0]) as uint64`, when the proof has not applied
+  `bytes::decode_pointer` to the copy. After `ensures s[0] == old(s[0])` the use is
+  refused
+  (`mdtests/a_copied_pointer_kept_by_a_contract_is_not_compared_after_the_free.md`).
+  A pointer that such promises or copies carry through more than eight reads counts
+  as freed after any free, unless something shows it live or null;
 - a pointer whose block a call may have freed through an abstract resource, such
   as `p` after `fin(p)` under `consumes own(p)`, where `own` is abstract. Click
   cannot see that `own` holds the block. If the contract also takes

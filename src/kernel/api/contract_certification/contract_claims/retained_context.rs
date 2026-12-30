@@ -519,7 +519,7 @@ mod tests {
                 &outcome,
                 &entry.closing_entry.assumptions,
             )
-            .is_some()
+            .is_ok()
         );
         // The independent API keeps its established clause-evaluation route.
         let (independent, attempts) =
