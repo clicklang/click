@@ -45,5 +45,5 @@ int32 f(struct pool* a) {
 ```
 
 ```expect
-fail: conversion to an integer of a pointer to a block that is not shown to be still live
+fail: use of a pointer into a freed allocation
 ```
