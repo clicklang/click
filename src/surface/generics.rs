@@ -1510,6 +1510,12 @@ fn instantiate_proof_tactic(
             binder: binder.clone(),
             body: instantiate_proof_tactics(body, substitution, algebraic_parameters)?,
         },
+        ProofTactic::Readings(readings) => readings
+            .map(|reading| {
+                instantiate_proof_tactic(reading, substitution, algebraic_parameters)
+                    .map_err(ClickError::new)
+            })
+            .map_err(|error| error.to_string())?,
         ProofTactic::Have(have) => ProofTactic::Have(ProofHave {
             name: have.name.clone(),
             proposition: proposition(&have.proposition)?,

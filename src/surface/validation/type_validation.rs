@@ -3305,6 +3305,10 @@ fn validate_pure_theorem_tactics(
 ) -> Result<(), ClickError> {
     for tactic in tactics {
         match tactic {
+            ProofTactic::Readings(readings) => validate_pure_theorem_tactics(
+                theorem_name,
+                std::slice::from_ref(readings.written()),
+            )?,
             ProofTactic::Synthetic(inner) => {
                 validate_pure_theorem_tactics(theorem_name, std::slice::from_ref(inner))?;
             }
@@ -3409,6 +3413,7 @@ pub(in crate::surface) fn tactic_name(tactic: &ProofTactic) -> &'static str {
     match tactic {
         ProofTactic::ApplyFact(_) | ProofTactic::ApplyFactUsing { .. } => "apply",
         ProofTactic::Synthetic(inner) => tactic_name(inner),
+        ProofTactic::Readings(readings) => tactic_name(readings.written()),
         ProofTactic::PointLet { .. } => "let",
         ProofTactic::Step
         | ProofTactic::StepBind(_)
