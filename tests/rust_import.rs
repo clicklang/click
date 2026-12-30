@@ -7330,7 +7330,8 @@ fn generic_stack_prepared() -> click::languages::rust::PreparedRustImport {
 
 /// `Stack<T>`'s `new`, `push`, `pop` and `size`, and the drop glue of
 /// `Node<T>` and `Stack<T>`, are verified once for every `T`, over a
-/// `nodes<T>` resource holding a `List<T>`; `round_trip` uses them at `u32`.
+/// `nodes<T>` resource holding a `List<T>`. `round_trip` pops the element
+/// at `u32` and `drop_singleton` leaves an abstract `T` to be dropped.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 6.2s in the parallel gate"]
@@ -7353,6 +7354,53 @@ fn charon_generic_stack_verifies_once_for_every_type() {
     }
     ProgramVerificationSession::new_program_prepared(GENERIC_STACK_SIDECAR, &prepared)
         .unwrap_or_else(|error| panic!("{error:?}"));
+
+    // The compiler's recursive glue must actually call mem::drop<T>
+    // on the node's value. Both its resource and its guard are needed.
+    // A pop moves the same resource out of the node instead.
+    for (method, clause, expected) in [
+        (
+            "fn drop_glue(",
+            "requires Destruct::ready<T>(self.value);",
+            "precondition clause 2 of `mem::drop<T>`",
+        ),
+        (
+            "fn drop_glue(",
+            "consumes T(self.value);",
+            "missing resource fact `owns T(",
+        ),
+        ("fn pop(", "owns T(p.value);", "missing resource fact `T("),
+    ] {
+        let invalid = GENERIC_STACK_SIDECAR.replacen(clause, "", 1);
+        assert_ne!(invalid, GENERIC_STACK_SIDECAR);
+        let error = verify_rust_proof_after(&invalid, &prepared, method)
+            .expect_err("each element needs its own transfer or destruction");
+        let report = error.report();
+        let report = click::languages::rust::names::display_rust_names(&report);
+        assert!(report.contains(expected), "{clause}: {report}");
+    }
+
+    // Without the element's guard and its proof, the push still goes
+    // through. The first unmet obligation is at the stack's scope exit.
+    let mut pending =
+        GENERIC_STACK_SIDECAR.replacen("requires Destruct::ready<T>(x);", "ensures true;", 1);
+    let proof = pending
+        .find("    have forall (y: T) { listed(pushed.values, y)")
+        .unwrap();
+    let step = pending[proof..]
+        .find("    step_until(function.exit);")
+        .unwrap();
+    pending.replace_range(proof..proof + step, "");
+    let error = verify_rust_proof_after(&pending, &prepared, "fn generic_stack::drop_singleton")
+        .expect_err("the nonempty stack requires readiness");
+    let report = error.report();
+    let report = click::languages::rust::names::display_rust_names(&report);
+    assert!(
+        report.contains(
+            "precondition clause 4 of `<generic_stack::Stack<T> as Destruct>::drop_glue`"
+        ),
+        "{report}"
+    );
 }
 
 /// A Rust function's statements as written name its points, as a C
@@ -7440,7 +7488,28 @@ fn charon_generic_container_verifies_through_a_dyn_container() {
 #[ignore = "nightly: 3.6s in the parallel gate"]
 fn charon_generic_container_refuses_a_stronger_put_and_a_false_caller() {
     let prepared = generic_container_prepared();
+    // The interface passes ownership of the value to the implementation.
+    // Removing it leaves the implementation unable to call push.
+    let missing = GENERIC_CONTAINER_SIDECAR.replacen("consumes T(value);", "", 1);
+    let error = verify_rust_proof_after(
+        &missing,
+        &prepared,
+        "function size(self) -> usize { self.len }\n    fn put(",
+    )
+    .expect_err("put needs the value's type resource");
+    assert!(
+        error
+            .report()
+            .contains("missing resource fact `owns T(value)`"),
+        "{error}"
+    );
+
     for (before, after, expected) in [
+        (
+            "produces Option<T>(result);",
+            "produces T(result);",
+            "the type resources of its by-value arguments and result",
+        ),
         (
             "    fn put(&mut self, value: T) {\n    }\n    fn take",
             "    fn put(&mut self, value: T) {\n        requires length(state.values) == 0;\n    }\n    fn take",
@@ -8034,6 +8103,7 @@ fn charon_a_dropped_owner_is_not_unchanged_at_a_reused_address() {
 fn borrow::g<T>(p: &mut T, x: T, n: u32) -> Box<u32> {
     owns *p;
     consumes T(*p);
+    requires Destruct::ready<T>(*p);
     produces T(*p);
     produces Box<u32>(result);
     ensures *result == n;
@@ -8099,6 +8169,7 @@ fn charon_a_match_on_a_dropped_option_gives_a_caller_no_contents() {
     let source = r#"verifying "borrow.rs";
 fn borrow::g<T>(o: Option<T>, n: u32) -> Box<u32> {
     consumes Option<T>(o);
+    requires Destruct::ready<Option<T>>(o);
     produces Box<u32>(result);
     ensures *result == n;
     ensures match o { Option::None => true, Option::Some(v) => (v == old(v)) };
@@ -8630,7 +8701,7 @@ fn charon_composable_drop_checks_the_active_payload_and_every_live_element() {
     verify_and_replay_rust_contract(
         source,
         &prepared,
-        "requires self != composable_drop::Cleanup<T>::Pending;\n    } ‸by {",
+        "requires forall (p: Box<T>) { self == composable_drop::Cleanup<T>::Value(p) implies Destruct::ready<T>(*p) };\n    } ‸by {",
     );
     let records = check_rust_round_trip("design/charon-trial/composable-drop", "slot.click");
     assert!(
@@ -8672,8 +8743,8 @@ fn charon_composable_drop_checks_the_active_payload_and_every_live_element() {
         ),
         (
             "fn composable_drop::optional_batch<",
-            "Option::Some(x) => (x != composable_drop::Cleanup<U>::Pending),",
-            "Option::Some(x) => true,",
+            "Option::Some(x) => (x != composable_drop::Cleanup<U>::Pending",
+            "Option::Some(x) => (true",
             "precondition clause",
         ),
         // A present row has its own length and an independent index.
@@ -8699,8 +8770,8 @@ fn charon_composable_drop_checks_the_active_payload_and_every_live_element() {
         // Neither field of Pair can stand in for the other one.
         (
             "fn composable_drop::parcels<",
-            "Option::Some(y) => (y != composable_drop::Cleanup<U>::Pending),",
-            "Option::Some(y) => true,",
+            "y == composable_drop::Cleanup<U>::Value(w) implies Destruct::ready<U>(*w)",
+            "true",
             "precondition clause",
         ),
         (
@@ -8713,14 +8784,15 @@ fn charon_composable_drop_checks_the_active_payload_and_every_live_element() {
         (
             "fn composable_drop::batch<",
             "fn drop_glue(self) {",
-            "fn drop_glue(self) { consumes composable_drop::Cleanup<T>(self);",
+            "fn drop_glue(self) { consumes composable_drop::Cleanup<T>(self); consumes composable_drop::Cleanup<T>(self);",
             "consuming cleanup requires",
         ),
     ] {
         let invalid = source.replacen(before, after, 1);
-        assert_ne!(invalid, source);
-        let error = verify_rust_proof_after(&invalid, &prepared, function)
-            .expect_err("a consumer needs the whole element cleanup proof");
+        assert_ne!(invalid, source, "{function}: could not find {before}");
+        let Err(error) = verify_rust_proof_after(&invalid, &prepared, function) else {
+            panic!("{function}: verified after replacing {before} with {after}");
+        };
         let report = error.report();
         assert!(report.contains(expected), "{function}: {report}");
     }
@@ -9505,6 +9577,7 @@ fn charon_vector_proofs_expand_and_replay() {
             "boxed",
             "owners",
             "pop_wrap",
+            "discard",
             "move_one",
         ],
     );
@@ -9805,12 +9878,12 @@ fn charon_owned_generics_move_what_a_value_owns() {
     );
     // Dropping a `Wrap<T>` consumes what it owns, `T(w.value)`, so
     // `discard_wrap` cannot also hand it back.
-    let wrapped = "fn owned_generics::discard_wrap<T>(w: owned_generics::Wrap<T>) {\n}";
+    let wrapped = "fn owned_generics::discard_wrap<T>(w: owned_generics::Wrap<T>) {";
     assert!(OWNED_GENERICS_SIDECAR.contains(wrapped));
     let (verified, output) = verify(&OWNED_GENERICS_SIDECAR.replacen(
         wrapped,
         "fn owned_generics::discard_wrap<T>(w: owned_generics::Wrap<T>) {\n    \
-         consumes owned_generics::Wrap<T>(w);\n    produces T(old(w.value));\n}",
+         consumes owned_generics::Wrap<T>(w);\n    produces T(old(w.value));",
         1,
     ));
     assert!(
@@ -12731,6 +12804,7 @@ mod capturing_closures;
 mod closures;
 #[path = "rust_import/core_methods.rs"]
 mod core_methods;
+#[cfg(not(feature = "fast-gate"))]
 #[path = "rust_import/destructor_effects.rs"]
 mod destructor_effects;
 #[path = "rust_import/early_exits.rs"]
@@ -13307,6 +13381,17 @@ fn charon_stack_transport_repairs_expand_and_replay() {
                 .map_err(|error| error.report())
         })
         .unwrap_or_else(|error| panic!("{directory}: {error}\n{expanded}"));
+        // Both recursive calls need the payload that unpacking the link
+        // named. The executable enum projection has no proof spelling.
+        if directory == "generic-stack" {
+            for proof in [
+                "decreases rest;\n    } ‸by {",
+                "listed(rest.values, x) implies Destruct::ready<T>(x) };\n    } ‸by {",
+                "requires Destruct::ready<T>(x);\n} ‸by {",
+            ] {
+                assert_cli(&p, &["expand", "--claim", &p.claim(proof)]);
+            }
+        }
     }
 }
 

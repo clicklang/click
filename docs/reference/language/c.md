@@ -2052,7 +2052,14 @@ agents changing memory between accesses.
 
 Taking the address of a supported volatile object and accessing it through
 `*p` or `p[i]` are supported, including sequential stores shaped like Linux
-`WRITE_ONCE` pointer-cell updates. Qualifiers below the immediate pointee,
+`WRITE_ONCE` pointer-cell updates. An implicit conversion never drops
+`volatile` from what a pointer points to: initializing, assigning, returning or
+passing such a pointer where a pointer to nonvolatile storage is expected is
+rejected, as it is for `const`. An explicit cast such as `(int *)&v` may drop
+it, and an access through the result is an ordinary, nonvolatile one. C leaves
+that access undefined when the object itself was declared `volatile`, which
+Click [does not check](../../concepts/undefined-behavior.md#a-cast-that-drops-volatile-is-not-checked).
+Qualifiers below the immediate pointee,
 volatile struct or union storage, volatile array objects, volatile struct
 fields, and volatile function-pointer objects remain rejected. Threads,
 atomics, fences, signals, and device protocols require separate semantic
@@ -2060,6 +2067,7 @@ rules. See the [concurrency model](../../internals/concurrency-contracts-and-dia
 
 <!-- verified-example: mdtests/c_volatile_pointer_accesses.md -->
 <!-- verified-example: mdtests/c_volatile_pointer_objects.md -->
+<!-- verified-example: mdtests/a_cast_may_drop_volatile_and_an_implicit_conversion_may_add_it.md -->
 
 ## Checked sequential kernel access primitives
 
