@@ -2186,7 +2186,8 @@ impl super::SymbolicMemory {
     /// Whether `proposition` separates two ranges that lie in different
     /// blocks, once a base known to equal a live local's address is read as
     /// that local. The range must lie within the local: a pointer one past the
-    /// end of one object can be the address of the next.
+    /// end of one object can be the address of the next. Where neither base is
+    /// read so, the separation is one a proof can state, and it is not decided.
     pub fn separates_known_locals(
         &self,
         proposition: &super::Proposition,
@@ -2198,16 +2199,18 @@ impl super::SymbolicMemory {
         let in_storage = |range: &MemoryRange| {
             let storage = assumptions.equality_graph.storage_address(range.base());
             if storage.base == range.base().base {
-                return Some(storage);
+                return Some((storage, false));
             }
             (storage.base.is_local_block()
                 && !self.is_ended_local_address(&storage)
                 && block_storage_covers(self, &range.with_base(storage.clone()), assumptions))
-            .then_some(storage)
+            .then_some((storage, true))
         };
-        in_storage(left)
-            .zip(in_storage(right))
-            .is_some_and(|(left, right)| left.blocks_proven_distinct(&right))
+        in_storage(left).zip(in_storage(right)).is_some_and(
+            |((left, left_read), (right, right_read))| {
+                (left_read || right_read) && left.blocks_proven_distinct(&right)
+            },
+        )
     }
 }
 

@@ -235,6 +235,7 @@ fn a_pointer_equal_to_a_local_is_apart_from_others_only_inside_it() {
                 memory.separates_known_locals(&separate(&written, &range(base, start, end)), &facts)
             };
             assert!(apart(&memory, &pointer, 0, 1));
+            assert!(!apart(&memory, &x, 0, 1));
             assert!(!apart(&memory, &pointer, 0, 2));
             assert!(!apart(&memory, &pointer, 1, 2));
             assert!(!apart(&memory, &past, 0, 1));
