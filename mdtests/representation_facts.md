@@ -32,6 +32,7 @@ int example(void) {
 ```
 
 ```click
+import click::bytes;
 verifying "facts.c";
 
 spec enum Saved { Bytes(Representation) }
@@ -73,7 +74,17 @@ void checked(uint8* d, const uint8* s, uint64 n) {
     ensures representation(d[0..n]) == old(representation(s[0..n]));
 }
 
-int32 example() { ensures result == 42; }
+int32 example() {
+    ensures result == 42;
+} by {
+    step_until(call(copy_size, 0).entry);
+    apply(bytes::decode_pointer(&p));
+    step();
+    apply(bytes::decode_pointer(&q));
+    have q == &x by { close(); }
+    step();
+    close();
+}
 ```
 
 ```expect

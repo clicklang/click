@@ -28,14 +28,29 @@ uint32_t copy_field(uint32_t value) {
 ```
 
 ```click
+import click::bytes;
 verifying "copy_u32.c";
 
 uint32_t copy_u32(uint32_t value) {
     ensures result == value;
+} by {
+    step_until(call(memcpy, 0).entry);
+    apply(bytes::decode_unsigned(&value));
+    step();
+    apply(bytes::decode_unsigned(&out));
+    step();
+    close();
 }
 
 uint32_t copy_field(uint32_t value) {
     ensures result == value;
+} by {
+    step_until(call(memcpy, 0).entry);
+    apply(bytes::decode_unsigned(&source.right));
+    step();
+    apply(bytes::decode_unsigned(&out));
+    step();
+    close();
 }
 ```
 

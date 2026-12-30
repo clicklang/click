@@ -3754,104 +3754,6 @@ fn constant_representation_copy_count(bytes: &ProgramValue) -> Option<i64> {
     }
 }
 
-/// Recovers complete initialized cells justified by a snapshot postcondition.
-///
-/// Only a cell whose complete byte representation lies inside the copied
-/// source range moves, and only when both endpoints are constant so the offset
-/// mapping and the alignment test are exact. A cell the copy would split, a
-/// symbolic range, or a misaligned destination is left alone: the destination
-/// keeps its post-havoc state. The representation equality justifies the
-/// transferred observations. Numeric byte equality alone cannot supply them.
-pub(in crate::kernel) fn transfer_representation_copy_cells(
-    entry_memory: &SymbolicMemory,
-    argument_values: &[ProgramValue],
-    memory: SymbolicMemory,
-    effect: RepresentationCopyEffect,
-) -> SymbolicMemory {
-    representation_copy_cell_moves(entry_memory, argument_values, effect)
-        .into_iter()
-        .fold(memory, |memory, (pointer, value)| {
-            memory.store(pointer, value)
-        })
-}
-
-/// The destination cells a recognized byte copy plants, in source order.
-///
-/// The source cells are found with one bounded range query, so this work is
-/// the copied span's cell count plus one, independent of every other cell
-/// in memory.
-pub(in crate::kernel) fn representation_copy_cell_moves(
-    entry_memory: &SymbolicMemory,
-    argument_values: &[ProgramValue],
-    effect: RepresentationCopyEffect,
-) -> Vec<(Address, ProgramValue)> {
-    let Some((destination, source, bytes)) = representation_copy_arguments(argument_values, effect)
-    else {
-        return Vec::new();
-    };
-    let bytes = constant_representation_copy_count(bytes);
-    let (Some(source_offset), Some(destination_offset), Some(bytes)) = (
-        source.offset.as_const(),
-        destination.offset.as_const(),
-        bytes,
-    ) else {
-        return Vec::new();
-    };
-    if bytes <= 0 {
-        return Vec::new();
-    }
-    if destination_offset.checked_add(bytes).is_none() {
-        return Vec::new();
-    }
-    // The ranges may overlap: each cell is read here from the entry memory,
-    // and stored only after the call has dropped the destination's cells.
-    // Constant offsets order before every other offset form and among
-    // themselves by value, and a copied cell of positive width starts in
-    // `source_offset .. source_offset + bytes`. This range is therefore
-    // exactly the candidate cells. A cell at `i64::MAX` cannot fit its
-    // positive width, so saturating the end loses no candidate.
-    let start = source.with_offset(AddressOffset::constant(source_offset));
-    let end = source.with_offset(AddressOffset::constant(source_offset.saturating_add(bytes)));
-    crate::instrumentation::record_deterministic_work(1);
-    let mut moves = Vec::new();
-    for (cell, value) in entry_memory.cells.range(start..end) {
-        crate::instrumentation::record_deterministic_work(1);
-        let Some(cell_offset) = cell.offset.as_const() else {
-            continue;
-        };
-        let width = i64::from(value.byte_width());
-        if width == 0 {
-            continue;
-        }
-        let relative = cell_offset - source_offset;
-        if relative < 0 || relative + width > bytes {
-            continue;
-        }
-        let destination_cell_offset = destination_offset + relative;
-        // A byte copy may write any declared object, but it cannot make a
-        // source cell readable through an incompatible declared scalar type.
-        // The byte equality postcondition alone does not change that type.
-        if let Some(declared) = entry_memory
-            .blocks
-            .get(&destination.base)
-            .and_then(|block| block.declared_scalar_type)
-            && !declared.accepts(value)
-        {
-            continue;
-        }
-        // The copied bytes preserve the source value, but a typed observation
-        // at a misaligned destination is not a defined load.
-        if destination_cell_offset % width != 0 {
-            continue;
-        }
-        moves.push((
-            destination.with_offset(AddressOffset::constant(destination_cell_offset)),
-            value.clone(),
-        ));
-    }
-    moves
-}
-
 fn resource_case_argument(
     state: &ExecutionState,
     argument: &ProgramExpression,
@@ -4594,19 +4496,6 @@ fn execute_verified_function_applications_with_suspension(
         } else {
             None
         };
-        // Transfer only the typed cells covered by the snapshot equality.
-        let with_copied_cells = |memory| match application.interface.representation_copy {
-            Some(effect) => transfer_representation_copy_cells(
-                entry_state.memory(),
-                argument_values
-                    .native_values()
-                    .expect("representation copy arguments"),
-                memory,
-                effect,
-            ),
-            None => memory,
-        };
-        let memory = with_copied_cells(memory);
         let memory = if mutex_storage_effects.is_empty() {
             memory
         } else {
@@ -4848,9 +4737,7 @@ fn execute_verified_function_applications_with_suspension(
                 )?
             };
         if !produced_effects.is_empty() {
-            // The snapshot equality holds when the call returns, so it also
-            // gives the copied cells back where the forgetting took them.
-            post_state.stage_memory(with_copied_cells(memory));
+            post_state.stage_memory(memory);
             worker_effects.extend(produced_effects.iter().cloned());
         }
         // Every value the call writes is in place: the call's effect point,

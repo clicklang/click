@@ -22,16 +22,33 @@ int replaced_key(struct node *p, struct node *next) {
 ```
 
 ```click
+import click::bytes;
+
 verifying "copy.c";
 
 int32 copied_key(struct node *p) {
     views p->key;
     ensures result == p->key;
+} by {
+    step_until(call(memcpy, 0).entry);
+    apply(bytes::decode_pointer(&p));
+    step();
+    apply(bytes::decode_pointer(&copy));
+    have copy == p by { close(); }
+    step();
+    close();
 }
 
 int32 replaced_key(struct node *p, struct node *next) {
     views next->key;
     ensures result == next->key;
+} by {
+    step();
+    apply(bytes::decode_pointer(&next));
+    apply(bytes::decode_pointer(&p));
+    have p == next by { close(); }
+    step();
+    close();
 }
 ```
 

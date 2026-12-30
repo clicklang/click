@@ -14,9 +14,19 @@ int answer(void) {
 ```
 
 ```click
+import click::bytes;
 verifying "copy.c";
 
-int32 answer() { ensures result == 5; }
+int32 answer() {
+    ensures result == 5;
+} by {
+    step_until(call(memcpy, 0).entry);
+    apply(bytes::decode_signed(&y));
+    step();
+    apply(bytes::decode_signed(&x));
+    step();
+    close();
+}
 ```
 
 ```expect

@@ -17,8 +17,19 @@ int answer(void) {
 ```
 
 ```click
+import click::bytes;
 verifying "copy.c";
-int32 answer() { ensures result == 47; }
+int32 answer() {
+    ensures result == 47;
+} by {
+    step_until(call(memcpy, 0).entry);
+    have source[0] == 42u8 by { close(); }
+    step();
+    apply(bytes::representation_byte(dest + 1, at(call(memcpy, 0).entry, source), 0u64, 2u64, 0u64));
+    have dest[1] == 42u8 by { close(); }
+    step_until(function.exit);
+    close();
+}
 ```
 
 ```expect

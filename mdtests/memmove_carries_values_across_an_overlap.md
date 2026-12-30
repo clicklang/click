@@ -33,34 +33,91 @@ int padded(void) {
 ```
 
 ```click
+import click::bytes;
+
 verifying "move.c";
 
 int32 down() {
     ensures result == 2344;
 } by {
     step_until(statement(5).entry);
+    apply(bytes::representation_shift((a + 1) as (uint8*), 0u64, 4u64));
+    apply(bytes::decode_signed(a + 1));
+    apply(bytes::representation_shift((a + 1) as (uint8*), 4u64, 4u64));
+    apply(bytes::decode_signed(a + 2));
+    apply(bytes::representation_shift((a + 1) as (uint8*), 8u64, 4u64));
+    apply(bytes::decode_signed(a + 3));
     step(memmove, { before: 0u64, after: 4u64 });
+    apply(bytes::representation_slice((a + 0) as (uint8*), at(statement(5).entry, (a + 1) as (uint8*)), 0u64, 12u64, 0u64, 4u64));
+    apply(bytes::representation_shift((a + 0) as (uint8*), 0u64, 4u64));
+    apply(bytes::decode_signed(a + 0));
+    have a[0] == at(statement(5).entry, a[1]) by { close(); }
+    apply(bytes::representation_slice((a + 0) as (uint8*), at(statement(5).entry, (a + 1) as (uint8*)), 0u64, 12u64, 4u64, 8u64));
+    apply(bytes::representation_shift((a + 0) as (uint8*), 4u64, 4u64));
+    apply(bytes::decode_signed(a + 1));
+    have a[1] == at(statement(5).entry, a[2]) by { close(); }
+    apply(bytes::representation_slice((a + 0) as (uint8*), at(statement(5).entry, (a + 1) as (uint8*)), 0u64, 12u64, 8u64, 12u64));
+    apply(bytes::representation_shift((a + 0) as (uint8*), 8u64, 4u64));
+    apply(bytes::decode_signed(a + 2));
+    have a[2] == at(statement(5).entry, a[3]) by { close(); }
+    step_until(function.exit);
+    close();
 }
 
 int32 up() {
     ensures result == 1123;
 } by {
     step_until(statement(4).entry);
+    apply(bytes::representation_shift((a + 0) as (uint8*), 0u64, 4u64));
+    apply(bytes::decode_signed(a + 0));
+    apply(bytes::representation_shift((a + 0) as (uint8*), 4u64, 4u64));
+    apply(bytes::decode_signed(a + 1));
+    apply(bytes::representation_shift((a + 0) as (uint8*), 8u64, 4u64));
+    apply(bytes::decode_signed(a + 2));
     step(memmove, { before: 4u64, after: 0u64 });
+    apply(bytes::representation_slice((a + 1) as (uint8*), at(statement(4).entry, (a + 0) as (uint8*)), 0u64, 12u64, 0u64, 4u64));
+    apply(bytes::representation_shift((a + 1) as (uint8*), 0u64, 4u64));
+    apply(bytes::decode_signed(a + 1));
+    have a[1] == at(statement(4).entry, a[0]) by { close(); }
+    apply(bytes::representation_slice((a + 1) as (uint8*), at(statement(4).entry, (a + 0) as (uint8*)), 0u64, 12u64, 4u64, 8u64));
+    apply(bytes::representation_shift((a + 1) as (uint8*), 4u64, 4u64));
+    apply(bytes::decode_signed(a + 2));
+    have a[2] == at(statement(4).entry, a[1]) by { close(); }
+    apply(bytes::representation_slice((a + 1) as (uint8*), at(statement(4).entry, (a + 0) as (uint8*)), 0u64, 12u64, 8u64, 12u64));
+    apply(bytes::representation_shift((a + 1) as (uint8*), 8u64, 4u64));
+    apply(bytes::decode_signed(a + 3));
+    have a[3] == at(statement(4).entry, a[2]) by { close(); }
+    step_until(function.exit);
+    close();
 }
 
 int32 over_a_hole() {
     ensures result == 6;
 } by {
     step_until(statement(3).entry);
+    apply(bytes::representation_shift((a + 1) as (uint8*), 4u64, 4u64));
+    apply(bytes::decode_signed(a + 2));
     step(memmove, { before: 0u64, after: 4u64 });
+    apply(bytes::representation_slice((a + 0) as (uint8*), at(statement(3).entry, (a + 1) as (uint8*)), 0u64, 8u64, 4u64, 8u64));
+    apply(bytes::representation_shift((a + 0) as (uint8*), 4u64, 4u64));
+    apply(bytes::decode_signed(a + 1));
+    have a[1] == at(statement(3).entry, a[2]) by { close(); }
+    step_until(function.exit);
+    close();
 }
 
 int32 padded() {
     ensures result == 7;
 } by {
     step_until(statement(3).entry);
+    apply(bytes::representation_shift((a + 1) as (uint8*), 4u64, 4u64));
+    apply(bytes::decode_signed(&a[1].value));
     step(memmove, { before: 8u64, after: 0u64 });
+    apply(bytes::representation_slice(a as (uint8*), at(statement(3).entry, (a + 1) as (uint8*)), 0u64, 8u64, 4u64, 8u64));
+    apply(bytes::representation_shift(a as (uint8*), 4u64, 4u64));
+    apply(bytes::decode_signed(&a[0].value));
+    step_until(function.exit);
+    close();
 }
 ```
 
