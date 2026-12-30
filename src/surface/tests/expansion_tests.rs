@@ -14454,6 +14454,47 @@ fn source_expander_lowers_smart_apply_inside_have() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: expands and rechecks a guarded, quantified theorem application"]
+fn prepared_theorem_premises_keep_their_guards_and_avoid_capture() {
+    let sources = [("use.c", "void use_it(int a) {}")];
+    let source = r#"
+verifying "use.c";
+theorem recall(n: int32) {
+    requires n != 0;
+    requires truncating_quotient(7, to_integer(n)) == truncating_quotient(7, to_integer(n));
+    requires forall (a: int32) { a == n implies n == a };
+    ensures n != 0 by close();
+}
+void use_it(int32 a) {
+    requires a > 0;
+    ensures a != 0;
+} by {
+    apply(recall(a));
+    step_until(function.exit);
+    close();
+}
+"#;
+    let expanded = expand_function_proof_source(source, &sources, "use_it")
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    let guard = expanded.find("have a != 0 by").unwrap();
+    let binder = expanded.find("have forall (").unwrap();
+    let application = expanded.find("apply(recall(a))").unwrap();
+    assert!(guard < binder && binder < application, "{expanded}");
+    assert!(
+        expanded[binder..application].contains(" == a implies a == "),
+        "{expanded}"
+    );
+    crate::surface::proof::without_implicit_solve(|| verify_c_sources(&expanded, &sources))
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    let invalid = source.replace("requires a > 0;", "");
+    let error = verify_c_sources(&invalid, &sources).unwrap_err().report();
+    assert!(error.contains("unproved obligation"), "{error}");
+    assert!(error.contains("a != 0"), "{error}");
+}
+
+#[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_49")]
 fn fixed_state_have_bare_apply_retains_and_checks_its_exact_premise() {
     let c_source = r#"

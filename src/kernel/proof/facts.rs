@@ -1750,12 +1750,16 @@ impl PureFactStore {
                                 term,
                                 &constructor,
                             );
-                        instance = match &instance {
+                        let rewritten = match &instance {
                             Proposition::Equal(left, right) => {
-                                Proposition::Equal(rewrite.term(left), rewrite.term(right))
+                                let sides =
+                                    Proposition::Equal(rewrite.term(left), rewrite.term(right));
+                                rewrite.refusal().map_or(Ok(sides), Err)
                             }
                             leaf => rewrite.proposition(leaf),
                         };
+                        // Without a rewritten form the fact stays as it is.
+                        instance = rewritten.unwrap_or(instance);
                     }
                 }
             }
@@ -1777,7 +1781,8 @@ impl PureFactStore {
                             &instance,
                             variable,
                             &constructor,
-                        );
+                        )
+                        .unwrap_or(instance);
                 }
             }
             if instance != *fact && !instances.contains(&instance) {
