@@ -2674,6 +2674,73 @@ fn fixed_state_application_proves_premises_and_replays_explicitly() {
     }
 }
 
+/// A single application checks all conclusions, including any already known.
+/// A hidden `have` would replace both deltas with its own last conclusion.
+#[test]
+fn theorem_conclusions_stay_on_one_checked_step() {
+    let predicates = PredicateEnvironment::new(&[]);
+    let functions = ClickFunctionEnvironment::new(&[]);
+    let definitions = SpecDefinitions::new(&predicates, &functions);
+    let context = pure_identity_fixture();
+    let application = TheoremApplication {
+        name: "bounds".into(),
+        arguments: vec![SyntaxTerm::ProgramExpression(ProgramExpression::value(
+            t::int32_variable_value(8_920_000),
+        ))]
+        .into(),
+    };
+    let mut work = Vec::new();
+    for (count, unrelated) in [(2, 0), (4, 0), (8, 0), (8, 64)] {
+        let clauses = (0..count)
+            .map(|i| format!("ensures n == {i} implies n == {i};\n"))
+            .collect::<String>();
+        let file =
+            crate::surface::parse(&format!("theorem bounds(n: int32) {{ {clauses} }}")).unwrap();
+        let theorems = TheoremEnvironment::new(file.theorem_definitions());
+        let facts = (0..unrelated).map(indexed_fact).collect::<Vec<_>>();
+        let root = Proof::for_pure_goal(
+            crate::surface::ClaimId::test("theorem conclusions"),
+            &facts,
+            indexed_fact(100),
+            &context,
+            definitions,
+            &theorems,
+        );
+        let steps = [
+            ProofStep::ApplyTheorem(application.clone()),
+            ProofStep::ApplyPlannedTheorem {
+                application: application.clone(),
+                premises: Vec::new(),
+            },
+        ];
+        work.push(steps.map(|step| {
+            take_checked_have_operations();
+            let (result, units) = crate::instrumentation::measure_deterministic_work(|| {
+                root.driver().apply_step(step.clone())
+            });
+            let applied = result.unwrap();
+            assert_eq!(take_checked_have_operations(), 1);
+            assert_eq!(applied.checked_facts().len(), count);
+            assert_eq!(applied.added_facts(), applied.checked_facts());
+            assert!(matches!(
+                applied.certificate().steps(),
+                [ProofStep::ApplyTheorem(_)]
+            ));
+            let again = applied.driver().apply_step(step).unwrap();
+            assert_eq!(again.checked_facts(), applied.checked_facts());
+            assert!(again.added_facts().is_empty());
+            units
+        }));
+    }
+    for mode in 0..2 {
+        assert!(
+            work[0][mode] > 0 && work[..3].windows(2).all(|w| w[1][mode] <= 3 * w[0][mode]),
+            "{work:?}"
+        );
+        assert!(work[3][mode] <= work[2][mode] + 32, "{work:?}");
+    }
+}
+
 // A planned application records a bare apply after checking its selected
 // premises and confirming that ambient facts cover every replay obligation.
 // Generated and authoritative script checking take the same path.

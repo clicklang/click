@@ -92,6 +92,7 @@ pub(super) enum CallKind {
     Definition,
     Function,
     Predicate,
+    Condition,
     Theorem,
 }
 
@@ -154,6 +155,8 @@ impl SavedTypes {
 }
 
 struct Declarations {
+    bounds: Arc<bounds::Catalog>,
+    imports: Option<Arc<bounds::Catalog>>,
     datatypes: BTreeMap<String, AlgebraicTypeDefinition>,
     variants: BTreeMap<(String, String), usize>,
     functions: BTreeMap<String, Signature>,
@@ -166,6 +169,16 @@ struct Declarations {
     /// Skip constructor inference when no datatype takes arguments.
     /// Machine calculations still need signatures and lexical bindings.
     generic_datatypes: bool,
+}
+
+impl Declarations {
+    /// A forwarded predicate has a Boolean value in a term position,
+    /// such as a match arm or a comparison raised from a proof state.
+    fn value_signature(&self, name: &str) -> Option<&Signature> {
+        self.functions
+            .get(name)
+            .or_else(|| self.predicates.get(name).filter(|p| p.result.is_some()))
+    }
 }
 
 impl ConstructorTypes {
@@ -229,6 +242,8 @@ impl ConstructorTypes {
         }
         Self {
             declarations: Arc::new(Declarations {
+                bounds: Default::default(),
+                imports: None,
                 datatypes,
                 variants,
                 functions,
@@ -236,10 +251,12 @@ impl ConstructorTypes {
                 predicates: predicates
                     .into_iter()
                     .map(|definition| {
-                        (
-                            definition.name().to_string(),
-                            Signature::new(definition.type_parameters(), definition.parameters()),
-                        )
+                        let mut signature =
+                            Signature::new(definition.type_parameters(), definition.parameters());
+                        if definition.body().is_none() {
+                            signature.result = Some(ClickType::Program(InterfaceType::Bool));
+                        }
+                        (definition.name().to_string(), signature)
                     })
                     .collect(),
                 theorems: theorems
@@ -256,6 +273,42 @@ impl ConstructorTypes {
             variables: Default::default(),
             program: Default::default(),
         }
+    }
+
+    pub(super) fn with_bounds(mut self, file: &ClickFile, imports: Option<&ClickFile>) -> Self {
+        let declarations = Arc::get_mut(&mut self.declarations).expect("new declaration scope");
+        declarations.bounds = file.bounds.clone();
+        declarations.imports = imports.map(|file| file.bounds.clone());
+        self
+    }
+
+    /// Resolve a concrete predicate to its checked definition before
+    /// resource footprint analysis and reveal. A forwarded call retains
+    /// its signature for selection when a generic theorem is instantiated.
+    pub(super) fn resolve_predicate(
+        &self,
+        kind: CallKind,
+        mut name: String,
+        mut arguments: CallArguments,
+    ) -> Result<SyntaxProposition, ClickError> {
+        if let Some(substitution) = self.resolve_call(kind, &name, &mut arguments)? {
+            // A guard, like a match arm, needs the member's Boolean
+            // value. Retain the slot for both concrete and late selection.
+            if matches!(kind, CallKind::Condition) {
+                return Ok(bool_truth(SyntaxTerm::Call { name, arguments }));
+            }
+            if !substitution.is_empty()
+                && let Some(target) = self
+                    .declarations
+                    .bounds
+                    .predicate_binding(self.declarations.imports.as_deref(), &name, &substitution)
+                    .map_err(ClickError::new)?
+            {
+                name = target.to_owned();
+                arguments.types = Box::default();
+            }
+        }
+        Ok(SyntaxProposition::PredicateCall { name, arguments })
     }
 
     /// Begin a declaration whose parameters are `parameters`.
@@ -542,7 +595,7 @@ impl ConstructorTypes {
                     .cloned()
             }
             SyntaxTerm::Call { name, arguments } => {
-                let signature = self.declarations.functions.get(name)?;
+                let signature = self.declarations.value_signature(name)?;
                 let result = signature.result.as_ref()?;
                 if signature.type_parameters.is_empty() {
                     return Some(result.clone());
@@ -788,37 +841,47 @@ impl ConstructorTypes {
 
     /// Resolve a written list against the declaration, even when no
     /// constructor needs a hint. This also checks phantom parameters before
-    /// a use can erase them. Later validation still checks every operand.
+    /// a use can erase them. For predicate members, also return the
+    /// substitution so the proposition can select its implementation.
     pub(super) fn resolve_call(
         &self,
         kind: CallKind,
         name: &str,
         arguments: &mut CallArguments,
-    ) -> Result<(), ClickError> {
+    ) -> Result<Option<TypeSubstitution>, ClickError> {
         let explicit = !arguments.types.is_empty();
+        let member = !matches!(kind, CallKind::Theorem)
+            && name.contains("::")
+            && self
+                .declarations
+                .predicates
+                .get(name)
+                .is_some_and(|p| p.result.is_some());
         let pending =
             self.declarations.generic_datatypes && arguments.iter().any(|arg| self.pending(arg));
         // Give even a single numeral its selected domain before an
         // argument validator can ask for a native type (it may have none).
         let calculation = integer_inference::contextual;
-        if !explicit && !pending && !arguments.iter().any(calculation) {
-            return Ok(());
+        if !member && !explicit && !pending && !arguments.iter().any(calculation) {
+            return Ok(None);
         }
         let (kind, signature) = match kind {
             CallKind::Definition if self.declarations.predicates.contains_key(name) => {
                 ("predicate", self.declarations.predicates.get(name))
             }
             CallKind::Definition | CallKind::Function => {
-                ("function", self.declarations.functions.get(name))
+                ("function", self.declarations.value_signature(name))
             }
-            CallKind::Predicate => ("predicate", self.declarations.predicates.get(name)),
+            CallKind::Predicate | CallKind::Condition => {
+                ("predicate", self.declarations.predicates.get(name))
+            }
             CallKind::Theorem => ("theorem", self.declarations.theorems.get(name)),
         };
         let Some(signature) = signature else {
             return if explicit {
                 Err(ClickError::new(format!("unknown generic {kind} `{name}`")))
             } else {
-                Ok(())
+                Ok(None)
             };
         };
 
@@ -844,7 +907,8 @@ impl ConstructorTypes {
         } else if signature.type_parameters.is_empty() {
             TypeSubstitution::new()
         } else if signature.parameters.len() == arguments.len()
-            && (pending
+            && (member
+                || pending
                 || signature
                     .parameters
                     .iter()
@@ -853,7 +917,7 @@ impl ConstructorTypes {
         {
             self.infer_arguments(kind, name, signature, arguments)?
         } else {
-            return Ok(());
+            return Ok(None);
         };
         for (parameter, argument) in signature.parameters.iter().zip(arguments.iter_mut()) {
             if (self.pending(argument) || (explicit && calculation(argument)))
@@ -863,7 +927,17 @@ impl ConstructorTypes {
                 self.push_expected(argument, &expected)?;
             }
         }
-        Ok(())
+        // A guard or match arm can be instantiated later, after lowering
+        // has substituted a program pointer for a typed binder. Preserve
+        // the inferred receiver here, just like a written type argument.
+        if member
+            && !explicit
+            && let [parameter] = signature.type_parameters.as_slice()
+            && let Some(ty) = substitution.get(parameter)
+        {
+            arguments.types = Box::new([ty.clone()]);
+        }
+        Ok(member.then_some(substitution))
     }
 
     fn validate_type_argument(&self, ty: &ClickType, name: &str) -> Result<(), ClickError> {

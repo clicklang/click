@@ -164,7 +164,7 @@ impl Operations<'_> {
                     if !projection.active.insert(ty.clone()) {
                         return Err(error_at(
                             projection.position,
-                            "recursive Destruct::ready precondition",
+                            format!("recursive {} precondition", self.member.name()),
                         ));
                     }
                     let before = out.len();
@@ -300,7 +300,7 @@ impl Operations<'_> {
                         }
                         Some(ValueShape::Parameter) => {
                             out.extend([
-                                projection.word(ABSTRACT),
+                                projection.word(self.member.name()),
                                 projection.token(LessThan),
                                 projection.word(&ty),
                                 projection.token(GreaterThan),
@@ -347,7 +347,14 @@ impl Operations<'_> {
                     }
                 }
                 Clause(requirement, receiver, first) => {
-                    projection.clause(requirement, &receiver, first, out, &mut pending)?;
+                    projection.clause(
+                        self.member,
+                        requirement,
+                        &receiver,
+                        first,
+                        out,
+                        &mut pending,
+                    )?;
                 }
                 Text(tokens) => out.extend(tokens),
                 EndClause {
@@ -438,6 +445,7 @@ fn missing(position: &SourcePosition, ty: &str) -> ClickError {
 impl Projection<'_> {
     fn clause(
         &mut self,
+        member: Member<'_>,
         requirement: &Requirement,
         receiver: &[Spanned],
         first: usize,
@@ -489,14 +497,11 @@ impl Projection<'_> {
         // A clause can contain several ordinary operations. Keep its other
         // terms intact, including the left-hand side of implications.
         let base = pending.len();
-        let mut at = 0;
         let mut next = 0;
         let mut consequent = None;
-        while at < body.len() {
-            let Some(call) = Operation::at(&body, at)? else {
-                at += 1;
-                continue;
-            };
+        for call in member.applications(&body, 0..body.len(), type_at) {
+            let call = call?;
+            let at = call.start;
             let tail = next == 0
                 && call.end == body.len()
                 && (at == 0
@@ -520,8 +525,7 @@ impl Projection<'_> {
                     Context::Expression
                 },
             });
-            at = call.end;
-            next = at;
+            next = call.end;
         }
         if next == 0 {
             out.extend(body);

@@ -21,11 +21,15 @@ fn readiness_uses_the_arguments_written_in_the_contract() {
             }
             text.push('}');
             let (tokens, positions) = tokenizer::tokenize(&text, None).unwrap();
+            let (tokens, positions) = rust_drop_contracts::qualify_calls(tokens, positions);
             let len = tokens.len();
             let source = tokens.into_iter().zip(positions).collect::<Vec<_>>();
             let mut callbacks = InterfaceCallbacks::new();
             let mut drops = DropContracts::default();
             drops.implementations.push(0);
+            // Resolve the shared library signature before measuring
+            // the selected contract, just as the parser does.
+            let types = DropTypes::default();
             let (output, work) = measure_deterministic_work(|| {
                 drops
                     .instance("release".into(), "release", &[], &[], head..len)
@@ -35,7 +39,7 @@ fn readiness_uses_the_arguments_written_in_the_contract() {
                         source,
                         BTreeSet::new(),
                         &EnumInstances::new(),
-                        Default::default(),
+                        types,
                         &mut callbacks,
                     )
                     .unwrap()
@@ -72,6 +76,7 @@ fn project_only_the_nontrivial_guards_of_a_shared_destructor() {
         let records = BTreeMap::new();
         let enums = EnumInstances::new();
         let operations = Operations {
+            member: consuming_predicate().unwrap(),
             methods: BTreeMap::from([(owner.clone(), method)]),
             ownership: Ownership::new(&source, &records, &enums, BTreeSet::new()),
             destructors: DropTypes::default().destructors,
