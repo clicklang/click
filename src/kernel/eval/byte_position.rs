@@ -316,6 +316,12 @@ pub(in crate::kernel) fn position_order(
     terms.sort_by_key(|term| term.coefficient);
     match terms.as_slice() {
         [] => Some(StoredConditionTerm::constant(constant >= 0)),
+        // The unsigned reading of a signed word can show its sign.
+        [scaled]
+            if scaled.coefficient > 0 && constant >= 0 && index_is_nonnegative(scaled, decide) =>
+        {
+            Some(StoredConditionTerm::constant(true))
+        }
         [scaled] => nonnegative(scaled, constant),
         [lower, upper]
             if upper.format == lower.format && upper.coefficient == -lower.coefficient =>
@@ -332,6 +338,13 @@ pub(in crate::kernel) fn position_order(
                 relation,
                 [lower.index.operand_view(), upper.index.operand_view()],
             );
+            // Two signed readings of words the facts bound as unsigned.
+            if upper.format == MachineIntegerType::Int64
+                && decide(&order) != Some(true)
+                && sum_is_nonnegative(lower, upper, constant, decide)
+            {
+                return Some(StoredConditionTerm::constant(true));
+            }
             // `lower <= upper + 1` and beyond have no comparison of the two
             // indices. `lower <= upper` shows them where it is known.
             if slack <= 0 {
@@ -344,6 +357,15 @@ pub(in crate::kernel) fn position_order(
             .then(|| StoredConditionTerm::constant(true)),
         _ => None,
     }
+}
+
+/// Whether the facts decide `index <= most`.
+fn index_is_at_most(term: &Scaled, most: i128, decide: &Decide<'_>) -> bool {
+    let negated = Scaled {
+        coefficient: -1,
+        ..term.clone()
+    };
+    nonnegative(&negated, most).is_some_and(|condition| decide(&condition) == Some(true))
 }
 
 /// Whether the facts decide `0 <= first + second + constant` for two indices
@@ -385,15 +407,16 @@ fn sum_is_nonnegative(
     } else {
         first.format
     };
-    let kept = |term: &Scaled, common| {
+    let kept = |term: &Scaled, common, least_matters: bool| {
         let limits = limits(term.format).zip(limits(common));
         term.format == common
             || limits.is_some_and(|((from, to), (least, greatest))| {
-                to <= greatest && (from >= least || nonnegative_index(term))
+                (to <= greatest || index_is_at_most(term, greatest, decide))
+                    && (from >= least || !least_matters || nonnegative_index(term))
             })
     };
-    let ordered = |common, recast: bool| {
-        let [low, high] = [first, second].map(|term| {
+    let ordered = |common, recast: [bool; 2]| {
+        let convert = |term: &Scaled, recast: bool| {
             if term.format == common {
                 term.index.clone()
             } else if term.format.bits() == common.bits() && !recast {
@@ -401,25 +424,50 @@ fn sum_is_nonnegative(
             } else {
                 term.index.checking_cast_operand(common)
             }
-        });
+        };
+        let [low, high] = [convert(first, recast[0]), convert(second, recast[1])];
         let order = condition_for_operand_views(
             common,
             relation,
             [low.operand_view(), high.operand_view()],
         );
-        decide(&order) == Some(true)
+        // A stated comparison keeps the cast it was written with.
+        let written = || {
+            let sides = [(first, recast[0]), (second, recast[1])].map(|(term, recast)| {
+                let index = term.index.producer();
+                if recast {
+                    index.checking_legacy_machine_conversion(term.format, common)
+                } else {
+                    index.with_machine_observation_type(common)
+                }
+            });
+            let sides = [&sides[0], &sides[1]].map(MachineOperandView::Shared);
+            StoredConditionTerm::machine_compare_views(common, relation, sides)
+        };
+        decide(&order) == Some(true) || recast.contains(&true) && decide(&written()) == Some(true)
     };
     let shown = |common| {
         // The facts name a word in its own format, or cast to the other.
-        let same_width =
-            first.format != second.format && first.format.bits() == second.format.bits();
-        kept(first, common)
-            && kept(second, common)
-            && (ordered(common, false) || same_width && ordered(common, true))
+        let spellings = |term: &Scaled| {
+            let both = term.format != common && term.format.bits() == common.bits();
+            if both { &[false, true][..] } else { &[false] }
+        };
+        // A negative `x` converts to a word above it, so `x <= y` still holds.
+        kept(first, common, false)
+            && kept(second, common, true)
+            && spellings(first).iter().any(|low| {
+                spellings(second)
+                    .iter()
+                    .any(|high| ordered(common, [*low, *high]))
+            })
     };
-    // A step back reads an unsigned index as signed, so the facts can bound
-    // its unsigned reading.
+    // A step back reads an unsigned index as signed, and a bound can be
+    // written in either 64-bit format.
+    let wide = |format: MachineIntegerType| format.bits() == 64;
     (second.coefficient == step || nonnegative_index(second))
         && (shown(common)
-            || common == MachineIntegerType::Int64 && shown(MachineIntegerType::UInt64))
+            || wide(common)
+                && [MachineIntegerType::UInt64, MachineIntegerType::Int64]
+                    .into_iter()
+                    .any(|format| format != common && shown(format)))
 }
