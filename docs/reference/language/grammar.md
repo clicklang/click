@@ -249,7 +249,7 @@ bound-operation      := "function" identifier parameters "->" type ";"
                       | "predicate" identifier parameters ";"
 bound-law            := "law" identifier parameters "{" ("requires" proposition ";")* ("ensures" proposition ";")+ "}"
 parent               := identifier "<" identifier ">"
-bound-instance       := "instance" identifier "<" type ">" "{" operation-binding* law-binding* "}"
+bound-instance       := "instance" generic-parameters? identifier "<" type ">" "{" operation-binding* law-binding* "}"
 operation-binding    := "function" identifier "=" binding-reference ";"
                       | "predicate" identifier "=" (binding-reference | "requires" "(" binding-reference ")") ";"
 law-binding          := "law" identifier "=" binding-reference ";"
@@ -482,15 +482,17 @@ permissions.
 `instance Labeled<int32> {}` satisfies it for `int32` and its aliases.
 Write `T: Labeled + Packable` to require both capabilities. A user
 bound alone grants no permission to pack a value, use machine arithmetic
-or assume a property. Bounds apply to functions, predicates and theorems.
+or assume a property. Bounds apply to functions, predicates, theorems,
+resources, callback contracts and instance parameters.
 
 `bound Indexed<T> extends Labeled<T>, Packable<T> {}` forwards both
-parents. Each concrete instance must already meet the parent requirements.
+parents. Each instance must meet the parent requirements at its receiver.
 Use one level of parents with the same type parameter. Cycles, repeated
 parents and missing instances are errors. Click checks unused declarations
-too. Only the module defining the bound or the concrete type may declare an
+too. Only the module defining the bound or the receiver datatype may declare an
 instance. A second instance for the same logical type is a conflict,
-including across imports. Click supplies all `intn`, `uintn` and `Packable` evidence.
+including across imports. Click supplies all `intn`, `uintn`, `Packable`,
+[`Copy` and `TrivialDrop`](#resource-bounds) evidence.
 
 Click checks the requirements after resolving the generic arguments.
 A proof of a type equality cannot supply a bound. See
@@ -501,7 +503,7 @@ A bound can declare pure functions, for example
 `bound Label<T> { function value(x: T) -> Integer; }`.
 Write `instance Label<Direction> { function value = displacement; }`.
 Give each function member exactly one ordinary function definition with the
-signature obtained by substituting the concrete type. The implementation
+signature obtained by substituting the receiver type. The implementation
 must be independent of memory. A call through an operation cannot introduce
 a recursive dependency, including through a generic helper.
 
@@ -540,6 +542,38 @@ requirements remain separate obligations of the call. Neither the
 implementation nor its postconditions supply facts to the predicate.
 See [the contract of `read`](https://github.com/clicklang/click/blob/master/mdtests/bound_predicate_requires.md).
 
+### Conditional instances
+
+One instance can cover a datatype whenever its arguments meet the
+instance's bounds. In the [checked example](https://github.com/clicklang/click/blob/master/mdtests/bound_conditional_instance.md)
+the `Some` arm asks for the payload's operation and the `None` arm
+returns `true`.
+
+<!-- verified-example: mdtests/bound_conditional_instance.md -->
+```click
+instance<T: Destruct> Destruct<Maybe<T>> {
+    predicate ready = maybe_ready;
+}
+```
+
+At `Maybe<Maybe<Flag>>` this requires the instance for `Flag`. At
+`Maybe<A>` a caller can forward `A: Destruct`. The requirement applies
+even when the value is `None` or the implementation ignores its argument.
+Use the usual member call and `reveal` syntax at either receiver.
+
+Write one datatype applied to all the instance's distinct parameters
+in declaration order, such as `Pair<A, B>`. Parameters may have different
+bounds. A bare parameter, a repeated argument, a concrete argument or
+a nested pattern in a generic head is an error. An instance for the
+whole constructor conflicts with every exact instance for that bound
+and constructor, in either declaration order.
+
+Each function, predicate and law witness takes the instance parameters
+in the same order. Names may differ. Its signature must match after
+substitution, and its bounds must follow from the instance premises.
+Bind a generic predicate to a named definition. The `requires(f)` form
+projects a selected program contract at a concrete receiver.
+
 ### Bound laws
 
 See the [checked order](https://github.com/clicklang/click/blob/master/examples/ordered-keys/order.click) for a complete declaration,
@@ -554,7 +588,10 @@ nullary operations. The bound supplies their type argument. Give each law
 an existing proof in each instance. A law may use the bound's predicates
 and those of a parent. Qualify a parent's predicate by the declaring bound.
 The implementation of each predicate it uses must be independent of
-memory, including through helper calls.
+memory, including through helper calls. A generic witness may observe a
+payload predicate when the payload's own bounds already require that
+observation to be independent of memory. A law proof cannot use the
+instance it is establishing, even through another constructor.
 
 ```text
 bound Shared<T> {
@@ -624,7 +661,7 @@ value parameters still apply.
 
 ### Resource bounds
 
-Use `T: Copy` when a resource requires a copyable value and
+Use `T: Copy` when a declaration requires a copyable value and
 `T: TrivialDrop` when it requires a value with no automatic cleanup.
 An unbounded parameter has neither guarantee. In the supported profiles
 `Copy` implies `TrivialDrop`. A resource can forward a requirement from
@@ -646,8 +683,11 @@ never copy a permission or run a destructor.
 For a pointer, the bound concerns the pointer value. Copying its address
 leaves the allocation permission with its owner. Use an unbounded
 resource for a payload that needs destruction and account for its
-ownership in the destructor contract. These built-in resource checks
-are separate from [pure bounds](#generic-calls) and their instances.
+ownership in the destructor contract. The same bound checker handles
+generic calls and resource uses. A user bound can extend `Copy<T>` or
+`TrivialDrop<T>`. The [key example](https://github.com/clicklang/click/blob/master/mdtests/bound_copy_evidence.md)
+uses one parent to satisfy both a predicate and a nested resource.
+The source language still determines which program values may be copied.
 
 ### User-defined bounds on resources
 
