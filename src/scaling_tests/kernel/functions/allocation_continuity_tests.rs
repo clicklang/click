@@ -491,7 +491,8 @@ fn folded_owners_of_a_family_ignore_members_of_other_families() {
         assert_eq!(absent, 0);
         work_by_size.push((work, absence_work));
     }
-    assert_eq!(work_by_size, [(1, 0); 3]);
+    // One step for each of the two families, and one for the member asked for.
+    assert_eq!(work_by_size, [(3, 2); 3]);
 }
 
 /// Freeing a block this function allocated does not visit the others held by

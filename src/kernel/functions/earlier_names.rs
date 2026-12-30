@@ -14,7 +14,7 @@
 //! out.
 
 use super::*;
-use crate::kernel::eval::names_before_kept_calls;
+use crate::kernel::eval::reads_before_kept_step;
 use crate::kernel::program_point::{InstanceOrigin, PathLink};
 use std::collections::HashMap;
 use std::collections::btree_map::Entry;
@@ -167,6 +167,8 @@ impl EarlierNames {
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Earlier {
     Block(Address),
+    /// What this cell held before a step that kept it.
+    Read(Address),
     /// What this instance hides, at any depth.
     In(HeldInstance),
     /// What any instance of the path hides.
@@ -305,13 +307,8 @@ impl ExecutionState {
                         .collect();
                     // What was read there before a call, a loop or a store that
                     // kept the cell is of the same block.
-                    for (read, held) in same
-                        .iter()
-                        .flat_map(|read| held.iter().map(move |held| (read, held)))
-                    {
-                        let before = names_before_kept_calls(read, held, assumptions);
-                        found.extend(before.into_iter().map(Earlier::Block));
-                    }
+                    let reads = same.iter().filter(|read| read.as_loaded_value().is_some());
+                    found.extend(reads.map(|read| Earlier::Read((*read).clone())));
                     let hidden: BTreeSet<_> =
                         same.into_iter().filter_map(hidden_pointer_block).collect();
                     for variable in hidden {
@@ -329,6 +326,20 @@ impl ExecutionState {
                         found.push(Earlier::In(outermost));
                         let before = link.kept_from(variable).iter().cloned();
                         found.extend(before.map(Earlier::Block));
+                    }
+                }
+                Earlier::Read(read) => {
+                    let steps = held
+                        .iter()
+                        .flat_map(|held| reads_before_kept_step(&read, held, assumptions));
+                    for before in steps {
+                        // The free that recorded this one looked further back.
+                        if before.read != before.value
+                            && !self.memory().is_recorded_freed(&before.value)
+                        {
+                            found.push(Earlier::Read(before.read));
+                        }
+                        found.push(Earlier::Block(before.value));
                     }
                 }
                 Earlier::In(instance) => {

@@ -6353,67 +6353,98 @@ pub(in crate::kernel) fn names_before_kept_calls(
     held: &ResourceContext,
     assumptions: &PureFactContext,
 ) -> Vec<Address> {
+    let mut pending = vec![pointer.clone()];
+    let mut seen = Vec::new();
+    let mut names = Vec::new();
+    for _ in 0..KEPT_CALLS_CHECKED {
+        let Some(read) = pending.pop() else {
+            break;
+        };
+        for before in reads_before_kept_step(&read, held, assumptions) {
+            if seen.contains(&before.read) {
+                continue;
+            }
+            seen.push(before.read.clone());
+            names.push(before.value);
+            pending.push(before.read);
+        }
+    }
+    names
+}
+
+/// A cell read before a call, a join, a loop or a store that kept it.
+pub(in crate::kernel) struct ReadBefore {
+    /// The read there, from which one can look further back.
+    pub(in crate::kernel) read: Address,
+    /// What the cell held there: the read itself, unless that is known.
+    pub(in crate::kernel) value: Address,
+}
+
+/// One step of [`names_before_kept_calls`]: the reads before the last call,
+/// join, loop or store that `pointer`'s cell was kept across.
+pub(in crate::kernel) fn reads_before_kept_step(
+    pointer: &Address,
+    held: &ResourceContext,
+    assumptions: &PureFactContext,
+) -> Vec<ReadBefore> {
     let Some(read) = pointer.as_loaded_value() else {
         return Vec::new();
     };
+    crate::instrumentation::record_deterministic_work(1);
     let cell = &read.defining_address;
+    let point = &read.point;
     let bytes = crate::kernel::primitives::C_POINTER_BYTE_WIDTH;
     let holds = |kept: &crate::kernel::primitives::CallKeptRanges| {
         kept.range_holding(assumptions, None, cell, bytes).is_some()
             || kept.folded_clause_holds(assumptions, cell, bytes)
     };
-    let mut pending = vec![read.point.clone()];
-    let mut seen = Vec::new();
-    let mut names = Vec::new();
-    for _ in 0..KEPT_CALLS_CHECKED {
-        let Some(point) = pending.pop() else {
-            break;
-        };
-        let before = point.arms_joined_here().unwrap_or_else(|| {
-            kept_read_source_point(&point, cell, &holds)
-                .or_else(|| {
-                    point
-                        .loop_entry_keeping(&holds)
-                        .filter(|_| !cell.base.is_local_block())
+    let before = point.arms_joined_here().unwrap_or_else(|| {
+        kept_read_source_point(point, cell, &holds)
+            .or_else(|| {
+                point
+                    .loop_entry_keeping(&holds)
+                    .filter(|_| !cell.base.is_local_block())
+            })
+            .or_else(|| {
+                point.before_store(&|written, width| {
+                    held.member_keeping_access(
+                        cell,
+                        crate::kernel::AccessExtent::Bytes(bytes),
+                        Some((written, width)),
+                        None,
+                        assumptions,
+                    )
+                    .is_some()
                 })
-                .or_else(|| {
-                    point.before_store(&|written, width| {
-                        held.member_keeping_access(
-                            cell,
-                            crate::kernel::AccessExtent::Bytes(bytes),
-                            Some((written, width)),
-                            None,
-                            assumptions,
-                        )
-                        .is_some()
-                    })
-                })
-                .into_iter()
-                .collect()
-        });
-        for before in before {
-            let version = before
-                .place_read_version(cell, ProgramType::Void.ptr())
-                .unwrap_or_else(|| before.pointer_read_point(cell));
-            let id = version.memory_point_id();
-            if seen.contains(&id) {
-                continue;
-            }
-            seen.push(id);
-            let held = before
-                .seen_memory()
-                .memory()
-                .known_value(cell)
-                .and_then(|value| value.pointer().map(|held| held.address().clone()))
-                .unwrap_or_else(|| Load::at(version.clone(), cell).address());
-            names.push(held.with_offset(AddressOffset::raw_add(
-                held.offset.clone(),
-                read.displacement.clone(),
-            )));
-            pending.push(version);
+            })
+            .into_iter()
+            .collect()
+    });
+    let at_displacement = |address: Address| {
+        // Without a zero, which would give each step's name a new spelling.
+        address.with_offset(AddressOffset::add(
+            address.offset.clone(),
+            read.displacement.clone(),
+        ))
+    };
+    let mut reads = Vec::new();
+    for before in before {
+        let version = before
+            .place_read_version(cell, ProgramType::Void.ptr())
+            .unwrap_or_else(|| before.pointer_read_point(cell));
+        if version.memory_point_id() == point.memory_point_id() {
+            continue;
         }
+        let known = before
+            .seen_memory()
+            .memory()
+            .known_value(cell)
+            .and_then(|value| value.pointer().map(|held| held.address().clone()));
+        let read = at_displacement(Load::at(version, cell).address());
+        let value = known.map_or_else(|| read.clone(), at_displacement);
+        reads.push(ReadBefore { read, value });
     }
-    names
+    reads
 }
 
 /// [`call_kept_read_source_point`], where `holds` says whether a call's kept
