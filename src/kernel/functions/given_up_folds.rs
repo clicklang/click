@@ -429,62 +429,127 @@ fn at_arguments(
     evaluation
 }
 
-/// Binds each witness of `definition` that is not bound yet and that a fact
-/// `cell == witness` gives a value. Whether there was one.
-fn bind_stated_witnesses(
+/// What the facts of `definition` say a witness is: the witness of
+/// `cell == witness + 1` is `cell - 1`. One entry for each side of an equality
+/// that names a witness, each fact read once.
+fn stated_witnesses(
     definition: &CompositeResourceDefinition,
+) -> Vec<(&ProgramParameter, SpecExpression)> {
+    if definition.witnesses().is_empty() {
+        return Vec::new();
+    }
+    let witnesses: BTreeMap<_, _> = definition
+        .witnesses()
+        .iter()
+        .map(|witness| (witness.binding_name(), witness))
+        .collect();
+    let mut stated = Vec::new();
+    let mut facts: Vec<_> = definition.facts().iter().rev().collect();
+    while let Some(fact) = facts.pop() {
+        crate::instrumentation::record_deterministic_work(1);
+        match fact {
+            SpecProposition::And(left, right) => facts.extend([&**right, &**left]),
+            SpecProposition::Comparison {
+                left,
+                operator: ComparisonOperator::Equal,
+                right,
+            } => {
+                for (side, other) in [(left, right), (right, left)] {
+                    if let Some((name, value)) = solved_for_a_variable(side, other)
+                        && let Some(witness) = witnesses.get(name)
+                    {
+                        stated.push((*witness, value));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    stated
+}
+
+/// The variable `side` is, or is a constant number of bytes from, and its value
+/// when `side` equals `other`.
+fn solved_for_a_variable<'a>(
+    mut side: &'a SpecExpression,
+    other: &SpecExpression,
+) -> Option<(&'a BindingName, SpecExpression)> {
+    fn is_constant(count: &SpecExpression) -> bool {
+        match count {
+            SpecExpression::Value(_)
+            | SpecExpression::ProgramExpression(ProgramExpression::Value(_)) => true,
+            SpecExpression::Negate(count) => is_constant(count),
+            SpecExpression::Subtract(left, right) => is_constant(left) && is_constant(right),
+            _ => false,
+        }
+    }
+    let mut back = Vec::new();
+    while let SpecExpression::PointerOffset {
+        pointer,
+        elements,
+        byte_width,
+    } = side
+        && is_constant(elements)
+    {
+        back.push((elements, *byte_width));
+        side = pointer;
+    }
+    let SpecExpression::ProgramExpression(ProgramExpression::Variable(name)) = side else {
+        return None;
+    };
+    let value = back
+        .into_iter()
+        .fold(other.clone(), |pointer, (elements, byte_width)| {
+            SpecExpression::PointerOffset {
+                pointer: Box::new(pointer),
+                elements: Box::new(SpecExpression::Subtract(
+                    Box::new(SpecExpression::int32_literal(0)),
+                    elements.clone(),
+                )),
+                byte_width,
+            }
+        });
+    Some((name, value))
+}
+
+/// Binds each witness in `stated` whose value can be read at `evaluation`, and
+/// drops its entries. Whether there was one.
+fn bind_stated_witnesses(
+    stated: &mut Vec<(&ProgramParameter, SpecExpression)>,
     evaluation: &mut ExecutionState,
     assumptions: &PureFactContext,
 ) -> bool {
     let mut any = false;
-    for witness in definition.witnesses() {
+    stated.retain(|(witness, value)| {
+        crate::instrumentation::record_deterministic_work(1);
         if evaluation.locals.get(witness.binding_name()).is_some() {
-            continue;
+            return false;
         }
-        let is_witness = |side: &SpecExpression| {
-            matches!(side, SpecExpression::ProgramExpression(ProgramExpression::Variable(name))
-                if name == witness.binding_name())
+        let Ok(paths) = crate::kernel::spec::evaluate_resource_child_argument_paths(
+            evaluation,
+            value,
+            assumptions,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &mut ExecutionBudget::beside_live_state(),
+        ) else {
+            return true;
         };
-        let stated = definition.facts().iter().find_map(|fact| {
-            crate::instrumentation::record_deterministic_work(1);
-            let SpecProposition::Comparison {
-                left,
-                operator: ComparisonOperator::Equal,
-                right,
-            } = fact
-            else {
-                return None;
-            };
-            let other = match (is_witness(left), is_witness(right)) {
-                (true, false) => right,
-                (false, true) => left,
-                _ => return None,
-            };
-            let mut budget = ExecutionBudget::beside_live_state();
-            let paths = crate::kernel::spec::evaluate_resource_child_argument_paths(
-                evaluation,
-                other,
-                assumptions,
-                &BTreeMap::new(),
-                &BTreeMap::new(),
-                &mut budget,
-            )
-            .ok()?;
-            let mut values = paths.into_iter().filter_map(|path| match path.outcome {
-                ExpressionOutcome::Value(value) => Some(value.native().into_owned()),
-                _ => None,
-            });
-            values.next().filter(|_| values.next().is_none())
+        let mut values = paths.into_iter().filter_map(|path| match path.outcome {
+            ExpressionOutcome::Value(value) => Some(value.native().into_owned()),
+            _ => None,
         });
-        if let Some(value) = stated {
-            evaluation.locals.set_typed(
-                witness.binding_name().clone(),
-                value,
-                witness.program_type(),
-            );
-            any = true;
-        }
-    }
+        let (Some(value), None) = (values.next(), values.next()) else {
+            return true;
+        };
+        evaluation.locals.set_typed(
+            witness.binding_name().clone(),
+            value,
+            witness.program_type(),
+        );
+        any = true;
+        false
+    });
     any
 }
 
@@ -695,6 +760,7 @@ fn read_fold<'a>(
         // The cells the clauses below may read a pointer from.
         let in_arms = arms.iter().flat_map(|arm| &arm.contains);
         let mut clauses: Vec<_> = definition.contains.iter().chain(in_arms).collect();
+        let mut stated = stated_witnesses(definition);
         loop {
             clauses.retain(|clause| {
                 crate::instrumentation::record_deterministic_work(1);
@@ -715,7 +781,7 @@ fn read_fold<'a>(
             });
             // A witness is the pointer its `where` clause equates it with, which
             // may be in one of those cells. Each round binds one or is the last.
-            if !bind_stated_witnesses(definition, &mut evaluation, assumptions) {
+            if !bind_stated_witnesses(&mut stated, &mut evaluation, assumptions) {
                 break;
             }
         }

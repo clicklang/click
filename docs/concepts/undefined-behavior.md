@@ -405,8 +405,10 @@ This does not yet cover:
   resource owns memory through a witness (`let t: … where`). Otherwise the use is refused
   (`mdtests/a_pointer_a_call_returned_is_not_usable_after_another_replaces_its_block.md`);
 - a pointer saved from a cell of a resource that names its block through a witness,
-  as `let q: int32* where b->p == q` does, when a call, a loop or a joined worker may
-  free the block;
+  when a call, a loop or a joined worker may free the block and no `where` or `fact`
+  equates the witness, or the witness plus or minus a constant, with a value read from
+  the resource. With `let q: int32* where b->p == q` the use is refused
+  (`mdtests/a_call_may_replace_a_block_its_resource_names_by_a_witness.md`);
 - a use of a pointer in the pass that frees its block, when the pass then returns
   from the function and frees the block through another local, one that the loop
   assigns;
