@@ -29,6 +29,73 @@ void probe(int32 a[], int32 n) {{
     (c_source, click_source)
 }
 
+/// The work of the lookups that ask one folded resource about `q->next`, in a
+/// function that frees `p` when `frees` and keeps `held` other folded resources.
+fn folded_owner_fact_work(held: usize, facts: usize, frees: bool) -> Vec<usize> {
+    use crate::instrumentation::{VerificationEvent, collect};
+
+    let kept = |text: &dyn Fn(usize) -> String| (0..held).map(text).collect::<String>();
+    let fields = (0..facts)
+        .map(|index| format!(" long w{index};"))
+        .collect::<String>();
+    let c = format!(
+        "#include <stdlib.h>\nstruct s {{ struct s *next;{fields} }};\nint f(struct s *p, struct s *q{}) {{\n{}    return q->next == 0;\n}}\n",
+        kept(&|index| format!(", struct s *k{index}")),
+        if frees { "    free(p);\n" } else { "" },
+    );
+    let click = format!(
+        "verifying \"t.c\";\nresource body(q: struct s*) {{\n    field t: struct s*;\n    owns *q;\n    fact q->next == t;\n{}}}\nint32 f(struct s* p, struct s* q{}) {{\n    {}\n    owns b: body(q);\n    requires b.t == 0;\n{}    ensures 0 == 0;\n}} by {{ step_until(function.exit); close(); }}\n",
+        (0..facts)
+            .map(|index| format!("    fact q->w{index} == 1;\n"))
+            .collect::<String>(),
+        kept(&|index| format!(", struct s* k{index}")),
+        if frees {
+            "consumes allocation(p, sizeof(struct s)); consumes *p;"
+        } else {
+            ""
+        },
+        kept(&|index| format!("    owns b{index}: body(k{index});\n")),
+    );
+    let (verified, events) = collect(|| verify_c_sources(&click, &[("t.c", &c)]));
+    verified.unwrap_or_else(|error| panic!("held {held}, facts {facts}: {}", error.message()));
+    events
+        .iter()
+        .filter_map(|event| match event {
+            VerificationEvent::OperationFinished { name, work, .. }
+                if name == "folded owner facts" =>
+            {
+                Some(*work)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// A pointer read from a folded resource's cell after a free asks that resource
+/// alone: the work ignores the others held, grows with its own facts at most in
+/// proportion, and is not done where nothing was freed.
+#[test]
+fn a_freed_pointer_check_reads_only_the_folded_owner_of_its_cell() {
+    let most = |held, facts| {
+        folded_owner_fact_work(held, facts, true)
+            .into_iter()
+            .max()
+            .expect("the check asked the folded resource")
+    };
+    let held = [0, 4, 16].map(|held| most(held, 1));
+    assert!(
+        held.iter().all(|work| *work <= held[0] + 16),
+        "work beside 0, 4 and 16 other folded resources: {held:?}"
+    );
+    let facts = [2, 4, 8, 16].map(|facts| most(0, facts));
+    let per_fact = (facts[1] - facts[0]).div_ceil(2);
+    assert!(
+        facts[3] - facts[2] <= 8 * per_fact * 5 / 4,
+        "work for 2, 4, 8 and 16 facts: {facts:?}"
+    );
+    assert!(folded_owner_fact_work(4, 1, false).is_empty());
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.3s in the parallel gate"]
