@@ -3476,6 +3476,21 @@ pass
         assert!(widened.iter().all(|row| row[0] == "same"), "{widened:#?}");
     }
 
+    /// A stored parameter read before the first statement is read where the
+    /// statement starts.
+    #[test]
+    fn a_stored_parameter_read_before_the_first_statement_has_a_name() {
+        let lines = round_trips(
+            "a_first_statement_passes_the_address_of_a_parameter.md",
+            include_str!("../../../mdtests/a_first_statement_passes_the_address_of_a_parameter.md"),
+        );
+        assert!(!lines.is_empty());
+        assert!(
+            lines.iter().all(|(result, _)| result == "same"),
+            "{lines:#?}"
+        );
+    }
+
     #[test]
     fn a_statement_entry_names_the_read_of_a_copied_parameter() {
         let records = round_trip_records(
