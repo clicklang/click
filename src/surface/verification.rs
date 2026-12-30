@@ -3619,7 +3619,7 @@ fn required_functions(
             if crate::languages::c::thread_runtime::is_publication_operation(&name) {
                 return Err(ClickError::new(format!(
                     "`{name}` is declared by Click's `<stdatomic.h>` projection, but one-shot publication requires the modeled-pthread runtime"
-                )));
+                )).with_kind(ClickErrorKind::Type));
             }
             return Err(undefined_callee(&name));
         };
