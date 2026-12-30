@@ -15535,3 +15535,249 @@ fn static_definitions_of_functions_compilers_call_implicitly_are_refused() {
         }
     }
 }
+
+#[test]
+fn leading_and_interleaved_gnu_function_attributes_are_accepted() {
+    parse_import_with(
+        r#"
+        __attribute__((noreturn, cold)) static void abort_now(const char *msg);
+        __attribute__((unused)) static inline int add_one(int x) { return x + 1; }
+        static __attribute__((always_inline)) inline int double_it(int x) { return x + x; }
+        __attribute__((nothrow)) extern int ext_fn(int x);
+
+        int driver(int x) {
+            extern __attribute__((unused)) int block_decl(int);
+            return add_one(double_it(x));
+        }
+        "#,
+        syntax::PromiseAttributes::Accept,
+    )
+    .expect("leading and interleaved GNU function attributes should parse");
+
+    syntax::validate_header_with_interfaces(
+        r#"
+        __attribute__((unused)) static inline int hdr_add(int x) { return x + 1; }
+        static __attribute__((always_inline)) inline int hdr_double(int x) { return x + x; }
+        __attribute__((nothrow)) extern int hdr_ext(int x);
+        "#,
+        &source::ExpandedLineMap::empty(),
+        target::CTarget::X86_64LinuxUserspace,
+        &std::collections::BTreeSet::new(),
+        || Err("variadic library types not needed in header syntax test".to_string()),
+    )
+    .expect("leading and interleaved GNU function attributes in headers should parse");
+
+    let error = parse_import_with(
+        "__attribute__((unused)) static extern void bad(void);",
+        syntax::PromiseAttributes::Accept,
+    )
+    .expect_err("static and extern together must be rejected");
+    assert!(
+        error
+            .to_string()
+            .contains("either `static` or `extern`, not both"),
+        "{error}"
+    );
+
+    let error = parse_import_with(
+        "__attribute__((always_inline)) void bad(void) {}",
+        syntax::PromiseAttributes::Accept,
+    )
+    .expect_err("always_inline without static inline must be rejected");
+    assert!(
+        error.to_string().contains("requires `static inline`"),
+        "{error}"
+    );
+}
+
+#[test]
+fn call_result_postfix_lvalue_statements_are_supported() {
+    let parse_tu = |code: &str| {
+        syntax::parse_translation_unit_for_source(
+            code,
+            "call_lvalue.c",
+            &source::ExpandedLineMap::empty(),
+        )
+    };
+    let unit = parse_tu(
+        r#"
+        struct box {
+            int value;
+            void (*cb)(int);
+        };
+
+        static inline struct box *unwrap_box(struct box *b) {
+            return b;
+        }
+
+        static inline int *unwrap_arr(int *p) {
+            return p;
+        }
+
+        void mutate_box(struct box *b, int *arr, int v) {
+            unwrap_box(b)->value = v;
+            unwrap_box(b)->value += 1;
+            unwrap_box(b)->value++;
+            ++unwrap_box(b)->value;
+            unwrap_arr(arr)[0] = v;
+            for (int i = 0; i < 2; unwrap_box(b)->value++) {
+                i = i + 1;
+            }
+            unwrap_box(b)->cb(v);
+        }
+        "#,
+    )
+    .expect("call-result postfix lvalues and indirect calls should parse and lower");
+    assert_eq!(unit.functions.len(), 3);
+
+    let error = parse_tu(
+        r#"
+        struct box { int value; };
+        static inline const struct box *unwrap_const(const struct box *b) { return b; }
+        void bad(const struct box *b) {
+            unwrap_const(b)->value = 1;
+        }
+        "#,
+    )
+    .map(|_| ())
+    .expect_err("writing through a const call-result pointer must remain rejected");
+    assert!(
+        error.message().contains("const"),
+        "expected const-write refusal, got: {}",
+        error.message()
+    );
+
+    let error = parse_tu(
+        r#"
+        struct box { int value; };
+        void *malloc(unsigned long);
+        void bad(void) {
+            ((struct box *)malloc(4))->value = 1;
+        }
+        "#,
+    )
+    .map(|_| ())
+    .expect_err("allocator call in postfix lvalue must remain rejected");
+    assert!(
+        error.message().contains("statement form"),
+        "expected statement-form allocator refusal, got: {}",
+        error.message()
+    );
+}
+
+#[test]
+fn character_array_string_literal_initializers_are_supported() {
+    let parse_tu = |code: &str| {
+        syntax::parse_translation_unit_for_source(
+            code,
+            "char_init.c",
+            &source::ExpandedLineMap::empty(),
+        )
+    };
+    let unit = parse_tu(
+        r#"
+        static const char json_null_str[] = "null";
+        static const int json_null_str_len = sizeof(json_null_str) - 1;
+        static const char joined[] = "nu" "ll";
+        static const char braced[] = {"ok"};
+        static const char empty[] = "";
+        static const char exact[4] = "null";
+        static const char padded[6] = "null";
+        static const unsigned char ubytes[] = "\xff";
+        static const signed char sbytes[] = "\xff";
+
+        int check_locals(void) {
+            static const char static_local[] = "hi";
+            static const char static_fixed[3] = "hi";
+            char local_inferred[] = "hi";
+            char local_fixed[4] = "hi";
+            const char local_const[] = {"ok"};
+            return json_null_str_len
+                + (int)sizeof(joined)
+                + (int)sizeof(braced)
+                + (int)sizeof(empty)
+                + (int)sizeof(exact)
+                + (int)sizeof(padded)
+                + (int)sizeof(static_local)
+                + (int)sizeof(static_fixed)
+                + (int)sizeof(local_inferred)
+                + (int)sizeof(local_fixed)
+                + (int)sizeof(local_const)
+                + (int)ubytes[0]
+                + (int)sbytes[0];
+        }
+        "#,
+    )
+    .expect("character-array string-literal initializers should parse");
+
+    let null_arr = unit
+        .global_arrays
+        .get("json_null_str")
+        .expect("json_null_str global array");
+    assert_eq!(null_arr.length(), 5);
+    assert_eq!(
+        null_arr.initializer().expect("initializer").dense_values(),
+        vec![
+            syntax::CExpression::Int32Literal(u32::from(b'n')),
+            syntax::CExpression::Int32Literal(u32::from(b'u')),
+            syntax::CExpression::Int32Literal(u32::from(b'l')),
+            syntax::CExpression::Int32Literal(u32::from(b'l')),
+            syntax::CExpression::Int32Literal(0),
+        ]
+    );
+    assert_eq!(
+        unit.globals
+            .get("json_null_str_len")
+            .and_then(|global| global.initializer()),
+        Some(&syntax::CExpression::Int32Literal(4))
+    );
+    assert_eq!(unit.global_arrays.get("joined").unwrap().length(), 5);
+    assert_eq!(unit.global_arrays.get("braced").unwrap().length(), 3);
+    assert_eq!(unit.global_arrays.get("empty").unwrap().length(), 1);
+    assert_eq!(unit.global_arrays.get("exact").unwrap().length(), 4);
+    assert_eq!(unit.global_arrays.get("padded").unwrap().length(), 6);
+    assert_eq!(
+        unit.global_arrays
+            .get("ubytes")
+            .unwrap()
+            .initializer()
+            .unwrap()
+            .dense_values(),
+        vec![
+            syntax::CExpression::UInt32Literal(255),
+            syntax::CExpression::Int32Literal(0),
+        ]
+    );
+    assert_eq!(
+        unit.global_arrays
+            .get("sbytes")
+            .unwrap()
+            .initializer()
+            .unwrap()
+            .dense_values(),
+        vec![
+            syntax::CExpression::Int32Literal((-1i32) as u32),
+            syntax::CExpression::Int32Literal(0),
+        ]
+    );
+
+    for (source, expected) in [
+        (
+            r#"static const char too_short[3] = "null";"#,
+            "too many initializers",
+        ),
+        (r#"static const int ints[] = "null";"#, "expected `{`"),
+        (
+            r#"int f(void) { char too_short[2] = "abc"; return 0; }"#,
+            "too many initializers",
+        ),
+        (r#"static const char two[] = { "a", "b" };"#, "expected `}`"),
+    ] {
+        let error = parse_tu(source).map(|_| ()).expect_err(source);
+        assert!(
+            error.message().contains(expected),
+            "{source}: expected `{expected}`, got: {}",
+            error.message()
+        );
+    }
+}

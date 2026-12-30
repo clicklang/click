@@ -1625,6 +1625,36 @@ fn zero_initializer(interface_type: InterfaceType) -> CExpression {
     }
 }
 
+pub(super) fn is_character_element_type(interface_type: InterfaceType) -> bool {
+    matches!(
+        interface_type,
+        InterfaceType::Char(_) | InterfaceType::Int8 | InterfaceType::UInt8
+    )
+}
+
+pub(super) fn character_byte_initializer(element_type: InterfaceType, byte: u8) -> CExpression {
+    match element_type {
+        InterfaceType::Int8 | InterfaceType::Char(PlainChar::Signed) => {
+            CExpression::Int32Literal(i32::from(byte as i8) as u32)
+        }
+        InterfaceType::UInt8 | InterfaceType::Char(PlainChar::Unsigned) => {
+            CExpression::UInt32Literal(u32::from(byte))
+        }
+        _ => unreachable!("validated character element type"),
+    }
+}
+
+#[derive(Default)]
+struct FunctionPrefixSpecifiers {
+    is_extern: bool,
+    is_static: bool,
+    is_inline: bool,
+    has_always_inline_attribute: bool,
+    weak: bool,
+    returns_twice: bool,
+    opaque: bool,
+}
+
 /// A function-local aggregate with stable storage shared by every invocation
 /// of its owning function.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -9027,14 +9057,35 @@ impl Parser {
         true
     }
 
-    fn parse_function_modifiers(&mut self) -> (bool, bool, bool) {
-        let is_extern = self.consume_ident("extern");
-        let is_static = self.consume_ident("static");
-        let is_inline = self.peek_inline_specifier();
-        if is_inline {
-            self.position += 1;
+    fn parse_function_prefix_specifiers(
+        &mut self,
+    ) -> Result<FunctionPrefixSpecifiers, CSyntaxError> {
+        let mut specifiers = FunctionPrefixSpecifiers::default();
+        loop {
+            if self.consume_ident("extern") {
+                specifiers.is_extern = true;
+            } else if self.consume_ident("static") {
+                specifiers.is_static = true;
+            } else if self.peek_inline_specifier() {
+                self.position += 1;
+                specifiers.is_inline = true;
+            } else if self.peek_ident() == Some("__attribute__") {
+                let (always_inline, weak, returns_twice, opaque) =
+                    self.consume_function_attributes()?;
+                specifiers.has_always_inline_attribute |= always_inline;
+                specifiers.weak |= weak;
+                specifiers.returns_twice |= returns_twice;
+                specifiers.opaque |= opaque;
+            } else {
+                break;
+            }
         }
-        (is_extern, is_static, is_inline)
+        if specifiers.is_extern && specifiers.is_static {
+            return Err(self.error_here(
+                "function declarations may use either `static` or `extern`, not both",
+            ));
+        }
+        Ok(specifiers)
     }
 
     fn parse_translation_unit(mut self) -> Result<CTranslationUnit, CSyntaxError> {
@@ -9042,9 +9093,15 @@ impl Parser {
         let mut functions = Vec::new();
         while self.peek().is_some() {
             self.checkpoint()?;
-            let (is_extern, is_static, is_inline) = self.parse_function_modifiers();
-            let (has_always_inline_attribute, prefix_weak, prefix_returns_twice, prefix_opaque) =
-                self.consume_function_attributes()?;
+            let FunctionPrefixSpecifiers {
+                is_extern,
+                is_static,
+                is_inline,
+                has_always_inline_attribute,
+                weak: prefix_weak,
+                returns_twice: prefix_returns_twice,
+                opaque: prefix_opaque,
+            } = self.parse_function_prefix_specifiers()?;
             if is_inline && !is_static {
                 return Err(self.error_here(
                     "inline function definitions require `static inline` or `static __always_inline` in this slice",
@@ -9143,9 +9200,15 @@ impl Parser {
         self.header_mode = true;
         self.parse_declarations()?;
         while self.peek().is_some() {
-            let (is_extern, is_static, is_inline) = self.parse_function_modifiers();
-            let (has_always_inline_attribute, prefix_weak, prefix_returns_twice, prefix_opaque) =
-                self.consume_function_attributes()?;
+            let FunctionPrefixSpecifiers {
+                is_extern,
+                is_static,
+                is_inline,
+                has_always_inline_attribute,
+                weak: prefix_weak,
+                returns_twice: prefix_returns_twice,
+                opaque: prefix_opaque,
+            } = self.parse_function_prefix_specifiers()?;
             if is_inline && !is_static {
                 return Err(self.error_here(
                     "inline function definitions in headers require `static inline` or `static __always_inline`",
@@ -10058,6 +10121,126 @@ impl Parser {
         Ok(())
     }
 
+    /// Whether `static` is followed (optionally across GNU `__attribute__`
+    /// groups) by an inline specifier.
+    fn static_inline_ahead(&self) -> bool {
+        if self.peek_ident() != Some("static") {
+            return false;
+        }
+        let mut offset = 1;
+        while matches!(self.peek_n(offset), Some(Token::Ident(name)) if name == "__attribute__") {
+            offset += 1;
+            let Some(after) = self.skip_balanced_tokens(offset, Token::LParen, Token::RParen)
+            else {
+                return false;
+            };
+            offset = after;
+        }
+        self.peek_n(offset).is_some_and(Self::is_inline_specifier)
+    }
+
+    fn skip_balanced_tokens(
+        &self,
+        start_offset: usize,
+        open: Token,
+        close: Token,
+    ) -> Option<usize> {
+        if self.peek_n(start_offset) != Some(&open) {
+            return None;
+        }
+        let mut offset = start_offset;
+        let mut depth = 0usize;
+        loop {
+            match self.peek_n(offset) {
+                Some(token) if *token == open => depth += 1,
+                Some(token) if *token == close => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(offset + 1);
+                    }
+                }
+                None => return None,
+                _ => {}
+            }
+            offset += 1;
+        }
+    }
+
+    /// If a call expression starting at `offset` (`ident(...)`) is immediately
+    /// followed by postfix member/index syntax (`->`, `.`, `[`), returns
+    /// `Some(true)` when the postfix chain ends in a call `(...)` before `;`
+    /// (an indirect call statement) and `Some(false)` otherwise (a memory
+    /// lvalue assignment or update statement).
+    fn call_postfix_statement_at(&self, offset: usize) -> Option<bool> {
+        if !matches!(self.peek_n(offset), Some(Token::Ident(_)))
+            || self.peek_n(offset + 1) != Some(&Token::LParen)
+        {
+            return None;
+        }
+        let mut cursor = self.skip_balanced_tokens(offset + 1, Token::LParen, Token::RParen)?;
+        if !matches!(
+            self.peek_n(cursor),
+            Some(Token::Arrow | Token::Dot | Token::LBracket)
+        ) {
+            return None;
+        }
+        let mut last_was_call = false;
+        loop {
+            match self.peek_n(cursor) {
+                Some(Token::Arrow | Token::Dot)
+                    if matches!(self.peek_n(cursor + 1), Some(Token::Ident(_))) =>
+                {
+                    cursor += 2;
+                    last_was_call = false;
+                }
+                Some(Token::LBracket) => {
+                    cursor = self.skip_balanced_tokens(cursor, Token::LBracket, Token::RBracket)?;
+                    last_was_call = false;
+                }
+                Some(Token::LParen) => {
+                    cursor = self.skip_balanced_tokens(cursor, Token::LParen, Token::RParen)?;
+                    last_was_call = true;
+                }
+                _ => break,
+            }
+        }
+        Some(last_was_call && self.peek_n(cursor) == Some(&Token::Semicolon))
+    }
+
+    /// Parses a character-array string-literal initializer (`"abc"`, `"a" "b"`,
+    /// or `{"abc"}`) per C11 6.7.9p14 when `element_type` is a character type
+    /// (`char`, `signed char`, or `unsigned char`).
+    pub(super) fn try_parse_string_array_initializer_bytes(
+        &mut self,
+        element_type: InterfaceType,
+    ) -> Result<Option<Vec<u8>>, CSyntaxError> {
+        if !is_character_element_type(element_type) {
+            return Ok(None);
+        }
+        let braced = if self.peek() == Some(&Token::LBrace)
+            && matches!(self.peek_next(), Some(Token::StringLiteral(_)))
+        {
+            self.position += 1;
+            true
+        } else if matches!(self.peek(), Some(Token::StringLiteral(_))) {
+            false
+        } else {
+            return Ok(None);
+        };
+        let mut bytes = Vec::new();
+        while let Some(Token::StringLiteral(piece)) = self.peek().cloned() {
+            self.position += 1;
+            bytes.extend(piece);
+        }
+        if braced {
+            if self.peek() == Some(&Token::Comma) && self.peek_next() == Some(&Token::RBrace) {
+                self.position += 1;
+            }
+            self.expect(Token::RBrace)?;
+        }
+        Ok(Some(bytes))
+    }
+
     fn parse_declarations(&mut self) -> Result<(), CSyntaxError> {
         while self.peek().is_some() {
             self.checkpoint()?;
@@ -10067,10 +10250,7 @@ impl Parser {
                 self.position += 1;
                 continue;
             }
-            if (self.peek_ident() == Some("static")
-                && self.peek_n(1).is_some_and(Self::is_inline_specifier))
-                || self.peek_inline_specifier()
-            {
+            if self.static_inline_ahead() || self.peek_inline_specifier() {
                 break;
             } else if self.peek_ident() == Some("static") {
                 if !self.header_mode && self.static_function_declarator_ahead() {
@@ -11678,7 +11858,7 @@ impl Parser {
     }
 
     fn parse_block_scope_function_header(&mut self) -> Result<CFunctionHeader, CSyntaxError> {
-        let (prefix_inline, prefix_weak, prefix_returns_twice, prefix_opaque) =
+        let (mut prefix_inline, mut prefix_weak, mut prefix_returns_twice, mut prefix_opaque) =
             self.consume_function_attributes()?;
         if self.peek_ident() != Some("extern") {
             return Err(self.error_here(
@@ -11686,6 +11866,12 @@ impl Parser {
             ));
         }
         self.position += 1;
+        let (after_inline, after_weak, after_returns_twice, after_opaque) =
+            self.consume_function_attributes()?;
+        prefix_inline |= after_inline;
+        prefix_weak |= after_weak;
+        prefix_returns_twice |= after_returns_twice;
+        prefix_opaque |= after_opaque;
         if !self.is_type_start() {
             return Err(
                 self.error_here("expected a function declaration after block-scope `extern`")
@@ -12053,6 +12239,30 @@ impl Parser {
                     })
                 }
                 Some(other) => {
+                    if let Some(is_indirect_call) = self.call_postfix_statement_at(0) {
+                        if is_indirect_call {
+                            if let CExpression::IndirectCall {
+                                function,
+                                signature,
+                                arguments,
+                                position,
+                            } = self.parse_expression()?
+                            {
+                                self.expect(Token::Semicolon)?;
+                                return Ok(CStatement::IndirectCall {
+                                    function: *function,
+                                    signature,
+                                    arguments,
+                                    position,
+                                    site: CSite::NONE,
+                                });
+                            }
+                            return Err(self.error_here("expected indirect call statement"));
+                        }
+                        let statement = self.parse_memory_lvalue_statement("statement", None)?;
+                        self.expect(Token::Semicolon)?;
+                        return Ok(statement);
+                    }
                     let is_call = self.peek_next() == Some(&Token::LParen);
                     if is_call && let Some(signature) = self.function_pointer_object(other) {
                         let function = CExpression::Variable(self.resolve_name(other));
@@ -12373,27 +12583,53 @@ impl Parser {
             }
             let mut inferred_initializer = None;
             if incomplete_array {
-                if self.peek() != Some(&Token::Equal) || self.peek_next() != Some(&Token::LBrace) {
-                    return Err(
-                        self.error_here("inferred local arrays require a brace initializer")
-                    );
-                }
-                self.position += 1;
-                self.incomplete_array_names.insert(name.clone());
                 let mut shape = interface_type.array_shape().expect("incomplete array");
                 let mut written = Vec::new();
-                let mut next = 0;
-                shape[0] = self.parse_array_initializer_elements(
-                    name.source_name(),
-                    None,
-                    &shape[1..],
-                    &mut written,
-                    &mut next,
-                )?;
-                if shape[0] == 0 {
-                    return Err(
-                        self.error_here("inferred local arrays require a non-empty initializer")
-                    );
+                if shape.len() == 1
+                    && is_character_element_type(parsed_type.interface_type)
+                    && self.peek() == Some(&Token::Equal)
+                    && (matches!(self.peek_next(), Some(Token::StringLiteral(_)))
+                        || (self.peek_next() == Some(&Token::LBrace)
+                            && matches!(self.peek_n(2), Some(Token::StringLiteral(_)))))
+                {
+                    self.position += 1;
+                    let bytes = self
+                        .try_parse_string_array_initializer_bytes(parsed_type.interface_type)?
+                        .expect("peeked string array initializer");
+                    shape[0] = u32::try_from(bytes.len())
+                        .ok()
+                        .and_then(|len| len.checked_add(1))
+                        .ok_or_else(|| {
+                            self.error_here("inferred local array dimensions are too large")
+                        })?;
+                    written.extend(bytes.into_iter().enumerate().map(|(index, byte)| {
+                        (
+                            index as u32,
+                            character_byte_initializer(parsed_type.interface_type, byte),
+                        )
+                    }));
+                } else {
+                    if self.peek() != Some(&Token::Equal)
+                        || self.peek_next() != Some(&Token::LBrace)
+                    {
+                        return Err(
+                            self.error_here("inferred local arrays require a brace initializer")
+                        );
+                    }
+                    self.position += 1;
+                    self.incomplete_array_names.insert(name.clone());
+                    let mut next = 0;
+                    shape[0] = self.parse_array_initializer_elements(
+                        name.source_name(),
+                        None,
+                        &shape[1..],
+                        &mut written,
+                        &mut next,
+                    )?;
+                    if shape[0] == 0 {
+                        return Err(self
+                            .error_here("inferred local arrays require a non-empty initializer"));
+                    }
                 }
                 let length = array_shape_element_count(&shape)
                     .filter(|length| {
@@ -13282,6 +13518,7 @@ impl Parser {
                     self.peek_next(),
                     Some(Token::LBracket | Token::Dot | Token::Arrow)
                 )
+            || self.call_postfix_statement_at(0) == Some(false)
         {
             return self.parse_memory_lvalue_statement(context, None);
         }
@@ -13432,7 +13669,11 @@ impl Parser {
     fn prefix_starts_memory_lvalue(&self) -> bool {
         self.peek_n(1) == Some(&Token::Star)
             || matches!(self.peek_n(1), Some(Token::Ident(_)))
-                && matches!(self.peek_n(2), Some(Token::LBracket | Token::Arrow))
+                && matches!(
+                    self.peek_n(2),
+                    Some(Token::LBracket | Token::Arrow | Token::Dot)
+                )
+            || self.call_postfix_statement_at(1) == Some(false)
             || self.peek_n(1) == Some(&Token::LParen)
                 && !self.parenthesized_identifier_at(1)
                 && !self.is_type_start_at(2)
