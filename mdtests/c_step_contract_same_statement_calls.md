@@ -1,10 +1,9 @@
-# A second call cannot search an ambiguous owner/view bucket for its result alias
+# A contract chosen for one call does not choose the next one's
 
-The first call returns a value equal to `x`. Its owned and observed `Permit(x)`
-entries are not an exact match for the second call's `Permit(result)`. Direct
-support selection declines this non-singleton bucket rather than searching it.
-The exact-resource sibling fixture separately checks that contract selection
-does not leak between calls.
+The first call returns a value equal to `x`. Its owned `Permit(x)`, beside the view
+that it supports, is one source for the second call's `Permit(result)`, so both
+contracts fit that call. Naming `First` for the first call does not choose between
+them. The exact-resource sibling fixture checks the same without the equality.
 
 ```c filename=joint.c
 int32 invoke(int32 (*callback)(int32), int32 x) {
@@ -26,5 +25,5 @@ int32 invoke(int32 (*callback)(int32), int32 x) {
 ```
 
 ```expect
-fail: missing resource fact `owns Permit(statement(0).call(callback, 0).result)`
+fail: ambiguous callback resource transition; use step(Contract) to select one
 ```
