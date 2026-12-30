@@ -841,7 +841,7 @@ fn certified_transitions_from_execution(
                 // as the object `pthread_create` fills.
                 if !rejected_contract_call
                     && live_view_write == Some(false)
-                    && state.memory().separates_known_locals(proposition, executed_under)
+                    && state.write_misses_view(proposition, executed_under)
                 {
                     continue;
                 }

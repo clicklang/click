@@ -1258,6 +1258,7 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
         return Some(UndefinedBehavior::ReallocatedPointerUse);
     }
     freed_allocation_at(state, &address, assumptions)
+        .or_else(|| freed_allocation_holding_open_place(state, &address, assumptions))
         .or_else(|| {
             crate::instrumentation::measure_operation(
                 "kernel",
@@ -1278,16 +1279,40 @@ fn known_ended_local_at(
     address: &Address,
     assumptions: &PureFactContext,
 ) -> bool {
-    let place = assumptions.equality_graph.storage_address(address);
+    let graph = &assumptions.equality_graph;
+    let mut place = graph.storage_address(address);
+    let mut start = place.offset.as_const() == Some(0);
+    if place.base == address.base
+        && let Some(open) = graph.open_place(address)
+    {
+        place = graph.storage_address(&open);
+        start = true;
+    }
     if place.base == address.base || !state.memory().is_ended_local_block(&place.base) {
         return false;
     }
-    let edge = FreedPlace {
-        start: place.offset.as_const() == Some(0),
-        end: true,
-    };
+    let edge = FreedPlace { start, end: true };
     !super::points_into_live_object(state, address, edge, assumptions)
         && !known_null(address.clone(), assumptions)
+}
+
+/// The freed allocation that a fact puts `address` in without naming the place,
+/// as `exists k { result == p + k }` does. A live object can have the address
+/// of its start or end, so one shown to hold `address` excludes it.
+fn freed_allocation_holding_open_place(
+    state: &ExecutionState,
+    address: &Address,
+    assumptions: &PureFactContext,
+) -> Option<Address> {
+    let object = assumptions.equality_graph.open_place(address)?;
+    let anywhere = FreedPlace {
+        start: true,
+        end: true,
+    };
+    known_freed_allocation_at(state, &object, assumptions).filter(|_| {
+        !super::points_into_live_object(state, address, anywhere, assumptions)
+            && !known_null(address.clone(), assumptions)
+    })
 }
 
 /// [`freed_allocation_at`] for a pointer read from a cell of a folded resource,
@@ -1356,7 +1381,8 @@ fn known_reallocating_block_at(
 
 /// The block `known` gives for `address`, or for a pointer that one of the last
 /// writes to the cell it was read from may have left there, as a `memcpy` of a
-/// pointer does. Follows at most [`COPIES_FOLLOWED`] pointers, each through a
+/// pointer does, or for one that a fact states to be the same pointer, as a
+/// contract's `a[1] == old(a[1])` does. Follows at most [`COPIES_FOLLOWED`] pointers, each through a
 /// fixed number of steps; when there are more, `any` block is the answer unless
 /// the pointer is shown live or null.
 fn ended_through_copies(
@@ -1376,14 +1402,22 @@ fn ended_through_copies(
         *shown.get_or_init(|| super::operators::is_shown_live_or_null(state, address, assumptions))
     };
     let mut pending = vec![address.clone()];
-    let mut followed = 0;
+    let mut seen = pending.clone();
     while let Some(read) = pending.pop() {
-        for copied in super::operators::addresses_written_where_read(&read, assumptions) {
-            if followed == COPIES_FOLLOWED {
+        let mut copies = super::operators::addresses_written_where_read(&read, assumptions);
+        let Some(stated) = assumptions.few_stated_same_reads(&read, COPIES_FOLLOWED) else {
+            return any().filter(|_| !shown());
+        };
+        copies.extend(stated.cloned());
+        for copied in copies {
+            if seen.contains(&copied) {
+                continue;
+            }
+            if seen.len() > COPIES_FOLLOWED {
                 // One of the others may be to an ended block.
                 return any().filter(|_| !shown());
             }
-            followed += 1;
+            seen.push(copied.clone());
             if let Some(ended) = known(&copied)
                 && !shown()
                 && !known_different(address, &copied, assumptions)

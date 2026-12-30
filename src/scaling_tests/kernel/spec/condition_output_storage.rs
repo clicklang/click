@@ -287,8 +287,7 @@ fn float_identity_rewrite_visits_shared_arithmetic_once() {
         );
         let (rewritten, work) =
             crate::instrumentation::measure_deterministic_work(|| rewrite.proposition(&goal));
-        assert!(rewrite.refusal().is_none());
-        assert_eq!(rewritten, proposition(expected));
+        assert_eq!(rewritten.unwrap(), proposition(expected));
         assert!(work <= 128 * size + 256, "size={size} work={work}");
     }
 }

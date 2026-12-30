@@ -93,6 +93,60 @@ fn parameter_types(theorem: &TheoremDefinition) -> Vec<ClickType> {
         .collect()
 }
 
+/// A predicate may occur directly as a proposition or as the Boolean
+/// value of a guard or match arm. Both depend on the same declaration.
+fn law_predicates<'a>(
+    propositions: impl IntoIterator<Item = &'a SyntaxProposition>,
+    definitions: SpecDefinitions<'_>,
+    independent: &BTreeSet<String>,
+) -> Result<Vec<String>, &'static str> {
+    let mut calls = MemoryCalls {
+        mode: MemoryScan::Reads,
+        names: Vec::new(),
+        predicate_bindings: Some(&definitions.functions.bounds),
+    };
+    for proposition in propositions {
+        if click_proposition_reads_memory(proposition, &mut calls) {
+            return Err("must be independent of memory");
+        }
+    }
+    let mut predicates = Vec::new();
+    for name in calls.names {
+        if definitions.predicates.get(&name).is_some() {
+            predicates.push(name);
+        } else if !independent.contains(generic_instance_source_name(&name)) {
+            return Err("calls an operation that can read memory");
+        }
+    }
+    Ok(predicates)
+}
+
+/// Follow each predicate implementation and its helpers once across
+/// all local instances. Return the name that can observe memory.
+fn check_predicate_memory(
+    root: &str,
+    definitions: SpecDefinitions<'_>,
+    independent: &BTreeSet<String>,
+    checked: &mut BTreeSet<String>,
+) -> Result<(), String> {
+    let mut pending = vec![root.to_owned()];
+    while let Some(name) = pending.pop() {
+        if !checked.insert(name.clone()) {
+            continue;
+        }
+        instrumentation::record_deterministic_work(1);
+        let Some(body) = definitions
+            .predicates
+            .get(&name)
+            .and_then(PredicateDefinition::body)
+        else {
+            return Err(name);
+        };
+        pending.extend(law_predicates([body], definitions, independent).map_err(|_| name)?);
+    }
+    Ok(())
+}
+
 pub(in crate::surface) fn validate_laws<'a>(
     file: &ClickFile,
     local: &ClickFile,
@@ -110,16 +164,19 @@ pub(in crate::surface) fn validate_laws<'a>(
         return Ok(());
     }
     let theorems = theorems.map(|t| (t.name(), t)).collect::<BTreeMap<_, _>>();
-    for law in local
-        .theorem_definitions()
-        .iter()
-        .filter(|t| t.is_bound_law())
-    {
-        let mut calls = MemoryCalls {
-            mode: MemoryScan::Reads,
-            names: Vec::new(),
-        };
-        for proposition in law
+    // Check a schema once, including imported schemas receiving local
+    // instances. Only members actually mentioned in a law need to be
+    // independent of memory. A different slot may observe a program state.
+    let mut required = BTreeMap::<&str, BTreeSet<String>>::new();
+    let mut checked = BTreeSet::new();
+    for law in theorems.values().filter(|t| t.is_bound_law()) {
+        let (owner, _) = law.name().split_once("::").expect("qualified law");
+        if !local.bounds.declarations.contains_key(owner)
+            && !local.bounds.instances.contains_key(owner)
+        {
+            continue;
+        }
+        let propositions = law
             .requires()
             .iter()
             .filter_map(|r| match r {
@@ -129,30 +186,40 @@ pub(in crate::surface) fn validate_laws<'a>(
             .chain(law.ensures().iter().filter_map(|e| match e.ensure() {
                 Ensure::Proposition(p) => Some(p),
                 _ => None,
-            }))
-        {
-            if click_proposition_reads_memory(proposition, &mut calls) {
-                return Err(ClickError::new(format!(
-                    "law `{}` must be independent of memory",
-                    law.name()
-                )));
+            }));
+        let predicates = law_predicates(propositions, definitions, independent)
+            .map_err(|reason| ClickError::new(format!("law `{}` {reason}", law.name())))?;
+        for name in predicates {
+            if file.bounds.observation(&name).is_some() {
+                // A forwarded member may be declared on a parent.
+                required.entry(owner).or_default().insert(name);
+            } else {
+                check_predicate_memory(&name, definitions, independent, &mut checked).map_err(
+                    |callee| {
+                        ClickError::new(format!(
+                            "law `{}` must be independent of memory, but `{callee}` can read it",
+                            law.name()
+                        ))
+                    },
+                )?;
             }
-        }
-        if calls
-            .names
-            .iter()
-            .any(|name| !independent.contains(generic_instance_source_name(name)))
-        {
-            return Err(ClickError::new(format!(
-                "law `{}` calls an operation that can read memory",
-                law.name()
-            )));
         }
     }
     for (owner, table) in &local.bounds.instances {
         let class = file.bounds.declaration(owner).expect("checked bound");
         for instance in table.values() {
             let ty = &instance.ty;
+            for member in required.get(owner.as_str()).into_iter().flatten() {
+                let target = file
+                    .bounds
+                    .select(Operation::Predicate, member, |_| Some(ty), None)
+                    .map_err(declaration_error)?
+                    .ok_or_else(|| declaration_error(format!("missing predicate `{member}`")))?;
+                check_predicate_memory(target, definitions, independent, &mut checked)
+                    .map_err(|name| ClickError::new(format!(
+                        "`{member}` occurs in a law and must be independent of memory, but `{name}` can read it"
+                    )))?;
+            }
             let substitution =
                 generics::TypeSubstitution::from([(class.parameter.clone(), ty.clone())]);
             for slot in instance.laws.keys() {

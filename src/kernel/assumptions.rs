@@ -4750,26 +4750,48 @@ impl PureFactContext {
         pointer: &'a Address,
     ) -> impl Iterator<Item = &'a Address> {
         crate::instrumentation::record_deterministic_work(1);
-        self.exact_pointer_aliases(pointer).filter(move |alias| {
-            let key = if pointer < *alias {
-                StoredConditionTerm::address_equal(pointer, alias)
-            } else {
-                StoredConditionTerm::address_equal(alias, pointer)
-            };
-            self.equality_graph
-                .admitted
-                .pointer_address_sources
-                .get(&key)
-                .is_some_and(|sources| {
-                    sources.iter().any(|source| {
-                        crate::instrumentation::record_deterministic_work(1);
-                        matches!(
-                            source.pointer_equality(),
-                            Some(crate::kernel::PointerEquality::Pointer(_))
-                        )
-                    })
+        self.exact_pointer_aliases(pointer)
+            .filter(move |alias| self.states_same_pointer(pointer, alias))
+    }
+
+    /// The reads that [`Self::stated_same_pointers`] gives for `pointer`, or
+    /// `None` when equalities join it to more than `limit` pointers.
+    pub(in crate::kernel) fn few_stated_same_reads<'a>(
+        &'a self,
+        pointer: &'a Address,
+        limit: usize,
+    ) -> Option<impl Iterator<Item = &'a Address>> {
+        crate::instrumentation::record_deterministic_work(1);
+        self.exact_pointer_aliases(pointer)
+            .nth(limit)
+            .is_none()
+            .then(|| {
+                self.stated_same_pointers(pointer)
+                    .filter(|alias| matches!(alias.base, AddressBase::Load(_)))
+            })
+    }
+
+    /// Whether a fact states `left` and `right` to be one pointer, not only
+    /// equal addresses as a C comparison does.
+    fn states_same_pointer(&self, left: &Address, right: &Address) -> bool {
+        let key = if left < right {
+            StoredConditionTerm::address_equal(left, right)
+        } else {
+            StoredConditionTerm::address_equal(right, left)
+        };
+        self.equality_graph
+            .admitted
+            .pointer_address_sources
+            .get(&key)
+            .is_some_and(|sources| {
+                sources.iter().any(|source| {
+                    crate::instrumentation::record_deterministic_work(1);
+                    matches!(
+                        source.pointer_equality(),
+                        Some(crate::kernel::PointerEquality::Pointer(_))
+                    )
                 })
-        })
+            })
     }
 
     /// The pointers a chain of recorded cross-block equalities joins to
@@ -5440,6 +5462,66 @@ impl PureFactContext {
         match &self.stated_proposition_index {
             StatedPropositionIndex::Built(index) => Some(index),
             StatedPropositionIndex::Deferred(node) => node.force(),
+        }
+    }
+
+    /// `exists k { ... and result == a + k }` puts `result` in the object of `a`
+    /// for every witness. The displacement stays unknown, so only the object is
+    /// filed, and only checks that refuse an operation read it. The work is
+    /// the size of the fact.
+    fn adjust_open_place(&mut self, proposition: &Proposition) {
+        let mut bound = BTreeSet::new();
+        let mut body = proposition;
+        while let Proposition::Exists {
+            var, body: inner, ..
+        } = body
+        {
+            bound.insert(**var);
+            body = inner;
+        }
+        if bound.is_empty() {
+            return;
+        }
+        let named_inside = |start: &Address| {
+            let mut variables = BTreeSet::new();
+            collect_pointer_bitvector_variables(start, &mut variables);
+            !variables.is_disjoint(&bound)
+        };
+        let mut pending = vec![body];
+        while let Some(part) = pending.pop() {
+            crate::instrumentation::record_deterministic_work(1);
+            match part {
+                Proposition::And(left, right) => pending.extend([left.as_ref(), right.as_ref()]),
+                Proposition::ConditionIs(condition, true) => {
+                    let sides = match condition.operand_view().pointer_equality() {
+                        Some(PointerEquality::Pointer(sides)) => {
+                            sides.each_ref().map(|side| side.node().address.export())
+                        }
+                        Some(PointerEquality::Address(sides)) => {
+                            sides.each_ref().map(|side| side.export())
+                        }
+                        _ => continue,
+                    };
+                    let [Ok(left), Ok(right)] = sides.map(|side| side.map(|at| at.object_base()))
+                    else {
+                        continue;
+                    };
+                    if left.base == right.base || named_inside(&left) || named_inside(&right) {
+                        continue;
+                    }
+                    for (placed, base) in [(&left, &right), (&right, &left)] {
+                        if matches!(
+                            placed.base,
+                            AddressBase::Symbolic(_)
+                                | AddressBase::Load(_)
+                                | AddressBase::PureFunctionApplication(_)
+                        ) {
+                            self.equality_graph.admit_open_place(&placed.base, base);
+                        }
+                    }
+                }
+                _ => {}
+            }
         }
     }
 
@@ -6795,6 +6877,7 @@ impl PureFactContext {
             self.adjust_nonmemory_separation_fact(proposition);
             self.adjust_resource_contains_fact(proposition);
             self.adjust_pointer_class_fact(proposition);
+            self.adjust_open_place(proposition);
             self.content_fingerprint ^= Self::fingerprint(2, &proposition);
             let closed_if =
                 crate::kernel::proof::fact_reasoning::closed_algebraic_if_comparison(proposition);
@@ -8998,7 +9081,8 @@ impl PureFactContext {
         let reduced =
             crate::kernel::proof::term_rewrite::TermRewrite::for_decided_guards(&native, &logical)
                 .with_machine_citations(&machine_citations)
-                .proposition(proposition);
+                .proposition(proposition)
+                .ok()?;
         (&reduced != proposition).then_some(reduced)
     }
 

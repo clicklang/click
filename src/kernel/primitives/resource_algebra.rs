@@ -2027,6 +2027,21 @@ impl ReadAuthority<'_> {
         if self.object_claims_written {
             return !memory.holds_copied_unwritten();
         }
+        let in_windows = |range: &MemoryRange, pointer: &Address| {
+            range.claimed_windows().any(|part| {
+                if part.has_wide_bounds() {
+                    assumptions.pointer_access_in_wide_range(pointer, width, &part)
+                } else {
+                    assumptions.kept_range_holds_access(&part, pointer, width)
+                        || crate::kernel::functions::constant_range_holds_access(
+                            &part,
+                            pointer,
+                            width,
+                            assumptions,
+                        )
+                }
+            })
+        };
         self.held
             && !memory.holds_copied_unwritten()
             && self.supplier.is_some_and(|(resources, entry)| {
@@ -2036,19 +2051,15 @@ impl ReadAuthority<'_> {
                     .is_some_and(|range| match &range.written {
                         WrittenPart::Unknown => false,
                         WrittenPart::All => true,
-                        WrittenPart::Windows(..) => range.claimed_windows().any(|part| {
-                            if part.has_wide_bounds() {
-                                assumptions.pointer_access_in_wide_range(pointer, width, &part)
-                            } else {
-                                assumptions.kept_range_holds_access(&part, pointer, width)
-                                    || crate::kernel::functions::constant_range_holds_access(
-                                        &part,
-                                        pointer,
-                                        width,
-                                        assumptions,
-                                    )
-                            }
-                        }),
+                        // The windows count from the entry's base, which the
+                        // read may name by another pointer.
+                        WrittenPart::Windows(..) => {
+                            in_windows(range, pointer)
+                                || assumptions
+                                    .equality_graph
+                                    .pointer_at_base(pointer, range.base())
+                                    .is_some_and(|aligned| in_windows(range, &aligned))
+                        }
                     })
             })
     }
@@ -6781,9 +6792,19 @@ impl ResourceContext {
         let owner_claims =
             owner.is_some_and(|owner| !matches!(owner.written, WrittenPart::Unknown));
         let beside: Vec<_> = holder.memory_ranges_beside(range).collect();
-        // An owner found under another name has no window that can be read here.
+        // An owner found under another name has only the windows that can be read
+        // at a constant distance.
         let mut every = match owner {
-            Some(owner) => !owner_claims || beside.contains(&owner),
+            Some(owner) if owner_claims && !beside.contains(&owner) => {
+                match range.claims_at_distance_of(owner, assumptions) {
+                    Some(claims) => {
+                        self = claims.iter().fold(self, Self::with_claimed_written);
+                        true
+                    }
+                    None => false,
+                }
+            }
+            Some(_) => true,
             None => false,
         };
         for held in beside {
@@ -9527,7 +9548,7 @@ impl ResourceContext {
         }
     }
 
-    fn holds_exactly(&self, required: &MemoryRange) -> bool {
+    pub(in crate::kernel) fn holds_exactly(&self, required: &MemoryRange) -> bool {
         self.contains_exact_representation(&ResourceFact::view_memory(required.clone()))
             || self.contains_exact_representation(&ResourceFact::own_memory(required.clone()))
     }
@@ -17310,6 +17331,16 @@ pub(in crate::kernel) fn contract_entry_memory_overlap(
         && ![owned, viewed]
             .into_iter()
             .any(|range| range.is_empty_under(assumptions))
+}
+
+/// Whether one range is based on a local whose address the function never takes
+/// and the other on a different object. No pointer value reaches such a local,
+/// so it can be thought of as lying far from every other object, before and
+/// after either one ends.
+pub(in crate::kernel) fn hidden_local_is_apart(left: &MemoryRange, right: &MemoryRange) -> bool {
+    let hidden =
+        |range: &MemoryRange| super::block_is_never_address_taken_local(&range.base().base);
+    (hidden(left) || hidden(right)) && left.base().blocks_proven_distinct(right.base())
 }
 
 /// Exact geometry in a shared coordinate system. None means the bases or
