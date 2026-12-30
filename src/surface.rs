@@ -6252,8 +6252,8 @@ impl RecordedStates {
         let state = self
             .get(&ProgramPointSelector::ProgramPoint(point))
             .ok_or("`.allocation` names an allocation this proof has not executed yet")?;
-        let result_value = state.locals().get(&local);
-        let Some(result) = result_value.and_then(|value| value.pointer()) else {
+        let result_value = state.assigned_value(&local);
+        let Some(result) = result_value.as_ref().and_then(|value| value.pointer()) else {
             return Err("allocation result was not recorded at its exit".to_string());
         };
         state
@@ -7288,10 +7288,10 @@ impl RecordedStates {
             return;
         };
         let result = |state: &ExecutionState| {
-            let value = state.locals().get(local)?.pointer()?;
+            let value = state.assigned_value(local)?;
             state
                 .memory()
-                .fresh_allocation_identity(value)
+                .fresh_allocation_identity(value.pointer()?)
                 .map(|value| value.address().clone())
         };
         let region = CodeRegionRef::Region(*index);
@@ -7517,10 +7517,8 @@ impl RecordedStates {
                             .map(|value| RetainedProgramValue::from(value.clone().into_value())),
                         None => {
                             let local = layout.call_result_local(*index)?;
-                            if let Some(value) = state.locals().get(local) {
-                                return Some(RetainedProgramValue::from(
-                                    value.clone().into_value(),
-                                ));
+                            if let Some(value) = state.assigned_value(local) {
+                                return Some(RetainedProgramValue::from(value));
                             }
                             local.local_id().filter(|id| id.is_temporary())?;
                             let address = state.locals().aggregate_object_pointer(local)?;

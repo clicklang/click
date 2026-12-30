@@ -291,6 +291,11 @@ resource, whatever its cases
 `mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_returns_another_block.md`,
 `mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_returns_the_node_it_took.md`,
 `mdtests/a_pointer_to_a_list_stays_usable_while_a_returned_node_may_be_its_first.md`).
+The block's size need not be known, since blocks are told apart by where they
+start: it may be a value of the resource's case, or be kept in the block
+(`mdtests/a_block_is_not_usable_after_a_call_frees_it_with_a_size_from_its_case.md`,
+`mdtests/a_block_is_not_usable_after_a_call_returns_another_with_its_size_inside.md`,
+`mdtests/a_block_stays_usable_when_a_call_returns_it_with_another_size.md`).
 A resource handed over with `moves_in` is not freed
 (`mdtests/a_pointer_to_a_list_stays_usable_after_it_is_moved_into_an_abstract_owner.md`).
 Any other list given back could, and the block is not looked at again if that
@@ -639,7 +644,9 @@ are refused until `q` is compared with null
 So are they on a pointer that a known equality ties to `p`, such as the result of
 a call
 (`mdtests/a_pointer_a_call_returned_cannot_be_compared_while_its_realloc_is_undecided.md`,
-`mdtests/a_pointer_a_call_stored_in_a_field_cannot_be_offset_while_its_realloc_is_undecided.md`).
+`mdtests/a_pointer_a_call_stored_in_a_field_cannot_be_offset_while_its_realloc_is_undecided.md`),
+and on a copy that `memcpy` left in a cell
+(`mdtests/a_byte_copy_of_a_pointer_is_not_compared_while_its_realloc_is_undecided.md`).
 On the path where `q` is null, the block is still alive and `p` keeps its
 ordinary meaning.
 
