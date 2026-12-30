@@ -667,9 +667,13 @@ pub(super) fn with_equal_pointers_freed(
 /// Why a pass ending in `state` may not return to `head`: it leaves freed a
 /// local that a pass may read before assigning it. A local whose value at the
 /// head is marked already may end the pass freed for the same reasons.
+///
+/// Nor may a pass that frees a block it did not make, if the body may read a
+/// local whose block the loop held at entry and is not known to hold now.
 pub(super) fn freed_local_read_next_pass(
     head: &LoopHead,
     state: &ExecutionState,
+    definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
 ) -> Option<String> {
     let name = head
@@ -691,10 +695,47 @@ pub(super) fn freed_local_read_next_pass(
                         FreedMark::either(Some(at_head.clone()), mark) != *at_head
                     })
                 })
-        })?;
+        })
+        .or_else(|| read_local_left_unheld(head, state, definitions, assumptions))?;
     Some(format!(
         "the next pass of the loop may read the local `{name}`, which this pass leaves pointing into a freed allocation"
     ))
+}
+
+fn read_local_left_unheld<'a>(
+    head: &'a LoopHead,
+    state: &ExecutionState,
+    definitions: &[CompositeResourceDefinition],
+    assumptions: &PureFactContext,
+) -> Option<&'a BindingName> {
+    let before = head.body.memory();
+    if head.read.is_empty() || state.memory().frees_only_blocks_made_since(before) {
+        return None;
+    }
+    // A pass holds only what the loop declares. What the function keeps beside
+    // the loop is in the head's own state, unchanged since the entry.
+    let (entered, top) = (head.entry.resources(), head.top.resources());
+    let (body, now) = (head.body.resources(), state.resources());
+    let mut given = entered.facts_added_since(top);
+    let taken = body.facts_added_since(now).into_iter();
+    given.extend(taken.filter(|fact| entered.contains_exact_representation(fact)));
+    let mut held = now.facts_added_since(body);
+    let kept = top.facts_added_since(entered).into_iter();
+    held.extend(kept.filter(|fact| now.contains_exact_representation(fact)));
+    let mut after = state.clone();
+    after.note_possibly_freed(blocks_not_held_since_entry(
+        head,
+        (given, held),
+        definitions,
+        state,
+        assumptions,
+    ));
+    head.read.iter().find(|name| {
+        crate::instrumentation::record_deterministic_work(1);
+        !head.overwritten.contains_key(*name)
+            && local_freed_mark(&after, name, assumptions).is_some()
+            && local_freed_mark(&head.body, name, assumptions).is_none()
+    })
 }
 
 /// The overwritten locals of a loop's head that its passes leave freed.

@@ -12,42 +12,42 @@ impl Adapter<'_> {
         (self.enums.contains_key(&r.id) && self.drop_types.explicit.contains(&r.id)).then_some(r.id)
     }
 
-    /// A collection transfers an enum together with the active payload.
-    /// Its cleanup is checked at the collection's drop, including through
-    /// other enum fields. Arbitrary generic calls still use type_argument.
-    pub(super) fn collection_element(&self, ty: &a::Ty) -> Result<Type, String> {
-        if self.imported_enum(ty) {
+    /// An enum transfers its active payload and a collection its live
+    /// elements. Accept either where a drop selects consuming contracts.
+    /// An opaque drop still requires the ordinary type_argument check.
+    pub(super) fn composable_type(&self, ty: &a::Ty) -> Result<Type, String> {
+        if self.imported_enum(ty) || self.indexed_type(ty).is_some() {
             self.ty(ty)
         } else {
             self.type_argument(ty)
         }
     }
 
+    /// Register each collection contract once and follow its live
+    /// element type. A checked method consumes the entire value, including
+    /// its fields. Otherwise the contracts select the active variants and
+    /// live indices of its children.
     pub(super) fn collection_drop(
         &self,
         ty: &a::Ty,
         element: &Type,
     ) -> Result<Option<out::ValueDrop>, String> {
-        use super::super::standard_library::{VEC_DROP, owner_function};
-        let Some(item) = self.vec_element(ty) else {
+        use super::super::standard_library::owner_function;
+        let Some((owner, item)) = self.indexed_type(ty) else {
             return Err(unsupported("missing collection element"));
         };
         if !self.drop_runs_crate_code(item) {
             return Ok(None);
         }
-        let function = owner_function(VEC_DROP, &boxed_type_name(element));
-        if !self.core_methods.borrow().contains_key(&function) {
-            self.register_element_glue(item)?;
-            self.owner_library_function(VEC_DROP, element);
-        }
+        self.register_cleanup(ty)?;
+        let function = owner_function(owner.cleanup, &boxed_type_name(element));
         Ok(Some(out::ValueDrop::Consume { function }))
     }
 
-    /// Register the callbacks for one collection instance. A checked method
-    /// consumes the entire value, including its fields. Otherwise follow the
-    /// instantiated enum fields. The contract selects the active variant.
-    fn register_element_glue(&self, item: &a::Ty) -> Result<(), String> {
-        let mut pending = vec![item.clone()];
+    /// The same ownership paths apply to a generic function's dropped
+    /// input and to a projected element of a collection.
+    pub(super) fn register_cleanup(&self, root: &a::Ty) -> Result<(), String> {
+        let mut pending = vec![root.clone()];
         let mut seen = BTreeSet::new();
         while let Some(ty) = pending.pop() {
             crate::instrumentation::record_deterministic_work(1);
@@ -57,9 +57,21 @@ impl Adapter<'_> {
             if self.consuming_glue(&ty)?.is_some() {
                 continue;
             }
+            if let Some((child, inner)) = self.indexed_type(&ty) {
+                let element = self.composable_type(inner)?;
+                let function = super::super::standard_library::owner_function(
+                    child.cleanup,
+                    &boxed_type_name(&element),
+                );
+                if !self.core_methods.borrow().contains_key(&function) {
+                    self.owner_library_function(child.cleanup, &element);
+                    pending.push(inner.clone());
+                }
+                continue;
+            }
             if !self.imported_enum(&ty) {
                 return Err(unsupported(&format!(
-                    "collection element cleanup through `{}` requires an enum payload",
+                    "consuming cleanup through `{}` requires an enum or collection",
                     self.describe_type(&ty)
                 )));
             }

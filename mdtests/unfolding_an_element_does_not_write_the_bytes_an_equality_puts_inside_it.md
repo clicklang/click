@@ -8,7 +8,7 @@ int f(int *p, unsigned char *x, unsigned char *z) { return *p; }
 ```
 
 ```click
-resource box(q: int32*) { owns *q; }
+resource box(q: int32*) { owns uninitialized(*q); }
 verifying "t.c";
 int32 f(int32* p, uint8* x, uint8* z) {
     consumes x[0..2];

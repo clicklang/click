@@ -539,6 +539,10 @@ id = "language.word.at"
 path = "reference/language/grammar.md#word-index"
 
 [[item]]
+id = "language.word.atomic"
+path = "reference/language/grammar.md#word-index"
+
+[[item]]
 id = "language.word.auto"
 path = "reference/language/grammar.md#word-index"
 
@@ -964,6 +968,10 @@ path = "reference/language/index.md#packages"
 [[item]]
 id = "primitive.type.any"
 path = "reference/language/index.md#packages"
+
+[[item]]
+id = "language.word.shares"
+path = "reference/language/grammar.md#word-index"
 
 [[item]]
 id = "language.word.sizeof"
@@ -3228,6 +3236,14 @@ id = "library.extern.strlen"
 path = "reference/library/index.md#strlen"
 
 [[item]]
+id = "library.resource.atomic_cell"
+path = "reference/library/index.md#atomic_cell"
+
+[[item]]
+id = "library.extern.atomic_exchange"
+path = "reference/library/index.md#atomic_exchange"
+
+[[item]]
 id = "library.extern.__errno_location"
 path = "reference/library/index.md#__errno_location"
 
@@ -3686,6 +3702,50 @@ path = "reference/library/index.md#borrowed-vector-iteration"
 [[item]]
 id = "library.function.vec::position_mut"
 path = "reference/library/index.md#borrowed-vector-iteration"
+
+[[item]]
+id = "library.rust.VecDeque::drop"
+path = "reference/library/index.md#vecdequet-methods"
+
+[[item]]
+id = "library.rust.VecDeque::index"
+path = "reference/library/index.md#vecdequet-methods"
+
+[[item]]
+id = "library.rust.VecDeque::index::on_expiry"
+path = "reference/library/index.md#vecdequet-methods"
+
+[[item]]
+id = "library.rust.VecDeque::index_mut"
+path = "reference/library/index.md#vecdequet-methods"
+
+[[item]]
+id = "library.rust.VecDeque::index_mut::on_expiry"
+path = "reference/library/index.md#vecdequet-methods"
+
+[[item]]
+id = "library.rust.VecDeque::len"
+path = "reference/library/index.md#vecdequet-methods"
+
+[[item]]
+id = "library.rust.VecDeque::new"
+path = "reference/library/index.md#vecdequet-methods"
+
+[[item]]
+id = "library.rust.VecDeque::pop_back"
+path = "reference/library/index.md#vecdequet-methods"
+
+[[item]]
+id = "library.rust.VecDeque::pop_front"
+path = "reference/library/index.md#vecdequet-methods"
+
+[[item]]
+id = "library.rust.VecDeque::push_back"
+path = "reference/library/index.md#vecdequet-methods"
+
+[[item]]
+id = "library.rust.VecDeque::push_front"
+path = "reference/library/index.md#vecdequet-methods"
 
 [[item]]
 id = "library.rust.Vec::drop"
@@ -6131,6 +6191,18 @@ path = "reference/library/index.md#stru32_value"
 [[item]]
 id = "library.predicate.str::trimmed_ascii"
 path = "reference/library/index.md#strtrimmed_ascii"
+
+[[item]]
+id = "library.type.VecDeque"
+path = "reference/library/index.md#clickrustdeque"
+
+[[item]]
+id = "library.function.deque::count"
+path = "reference/library/index.md#clickrustdeque"
+
+[[item]]
+id = "library.function.deque::item"
+path = "reference/library/index.md#clickrustdeque"
 
 [[item]]
 id = "library.type.Vec"

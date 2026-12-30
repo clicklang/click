@@ -5,6 +5,9 @@ declaration in the `library/` modules a checked use. The documentation
 inventory separately checks that the source registry and library reference
 remain complete.
 
+The [shared bit](shared_atomic_exchange.md) calls `atomic_exchange`
+with the `atomic_cell` held by its invariant.
+
 The [native range fixture](int_range_native.md) and the
 [Direction instance](bound_direction.md) use the range operations and laws.
 The native instances in [the library](../library/int_range.click) bind the
@@ -425,6 +428,7 @@ import click::rust::u16;
 import click::rust::u32;
 import click::rust::u64;
 import click::rust::usize;
+import click::rust::deque;
 import click::rust::vec;
 import click::rust::slice;
 import click::rust::str;
@@ -2441,6 +2445,10 @@ theorem use_separation_empty(A: Resource) {
         apply(separation::separate_emp(A));
         apply(separation::separate_symm(separation::emp, A));
     }
+}
+theorem use_deque(q: VecDeque<uint32>, i: uint64) {
+    requires i < deque::count(q);
+    ensures deque::item(q, i) == deque::item(q, i);
 }
 theorem use_borrowed_ranges(s: SliceRef<uint32>, m: SliceMut<uint32>, r: Iter<uint32>, w: IterMut<uint32>) {
     ensures vec::len(vec::read_elements(s)) == vec::len(vec::read_elements(s));

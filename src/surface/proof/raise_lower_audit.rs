@@ -1183,8 +1183,10 @@ pass
     #[test]
     fn a_rewritten_word_through_a_loaded_address_keeps_its_version() {
         let records = round_trip_records(
-            "a_parent_word_frames_across_a_child_store_in_a_loop.md",
-            include_str!("../../../mdtests/a_parent_word_frames_across_a_child_store_in_a_loop.md"),
+            "a_parent_word_frames_when_the_loop_addresses_its_pointer.md",
+            include_str!(
+                "../../../mdtests/a_parent_word_frames_when_the_loop_addresses_its_pointer.md"
+            ),
         );
         let comparison = records.iter().find(|row| {
             row[1] == "goal"
@@ -2166,6 +2168,24 @@ void caller(struct node* child, int32* slot) {
     /// The round trips `fixture` records, as `(outcome, original)` pairs.
     fn round_trips(name: &str, text: &str) -> Vec<(String, String)> {
         round_trip_field(name, text, 6)
+    }
+
+    #[test]
+    fn the_facts_of_an_opened_body_round_trip_beside_unwritten_memory() {
+        // The body's `defined(*p)` spoke of the memory before `unfold` said
+        // which of its bytes are written, which no point names.
+        let records = round_trip_records(
+            "a_body_opened_beside_unwritten_memory_states_its_facts_there.md",
+            include_str!(
+                "../../../mdtests/a_body_opened_beside_unwritten_memory_states_its_facts_there.md"
+            ),
+        );
+        let opened = records
+            .iter()
+            .filter(|row| row[2] == "MemoryReadDefined" && row[4] == "unfold")
+            .collect::<Vec<_>>();
+        assert!(!opened.is_empty(), "{records:#?}");
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
     }
 
     #[test]
@@ -6492,6 +6512,96 @@ struct node* list_prepend(int32 value, struct node* tail) {
     }
 
     #[test]
+    fn what_an_opened_resource_contained_round_trips() {
+        // `unfold` records which bytes the body holds written before it
+        // states what the resource contained. That writes nothing, so the
+        // resource is still the one the point before it held.
+        let records = round_trip_records(
+            "a_loop_may_exchange_the_lengths_of_two_resources.md",
+            include_str!("../../../mdtests/a_loop_may_exchange_the_lengths_of_two_resources.md"),
+        );
+        let opened = records
+            .iter()
+            .filter(|row| row[2] == "ResourceContains" && row[4] == "unfold")
+            .collect::<Vec<_>>();
+        assert!(!opened.is_empty(), "{records:#?}");
+        assert!(opened.iter().all(|row| row[0] == "same"), "{opened:#?}");
+    }
+
+    #[test]
+    fn a_resource_described_before_an_unfold_at_its_point_round_trips() {
+        // `unfold(vec(v))` records which bytes the body holds written, at the
+        // point where `vec(v)` was folded. Revealing `apart(v)` there describes
+        // `vec(v)` from the point alone, and must name the state beneath the
+        // view the `unfold` left.
+        let records = round_trip_records(
+            "a_predicate_does_not_carry_a_separation_past_a_changed_length.md",
+            include_str!(
+                "../../../mdtests/a_predicate_does_not_carry_a_separation_past_a_changed_length.md"
+            ),
+        );
+        assert!(
+            records.iter().any(|row| row[4] == "reveal"
+                && row[7].contains("separate(at(statement(6).entry, vec(v))")),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
+    fn what_a_returned_unwritten_resource_contains_round_trips() {
+        // The call marks the bytes its resource may hold unwritten. What the
+        // resource contains is described at the point the call reaches.
+        let records = round_trip_records(
+            "a_write_does_not_survive_a_call_that_takes_its_resource.md",
+            include_str!(
+                "../../../mdtests/a_write_does_not_survive_a_call_that_takes_its_resource.md"
+            ),
+        );
+        let returned = records
+            .iter()
+            .filter(|row| row[2] == "ResourceContains" && row[4] == "step")
+            .collect::<Vec<_>>();
+        assert!(!returned.is_empty(), "{records:#?}");
+        assert!(returned.iter().all(|row| row[0] == "same"), "{returned:#?}");
+    }
+
+    #[test]
+    fn a_defined_ensure_over_a_returned_unwritten_range_round_trips() {
+        // The ensure was lowered before the caller's memory marked what the
+        // returned resource holds unwritten, so it named a memory that its
+        // raised form, lowered where the caller continues, did not.
+        let lines = round_trip_records(
+            "a_call_returns_unwritten_bytes_reached_through_two_pointers.md",
+            include_str!(
+                "../../../mdtests/a_call_returns_unwritten_bytes_reached_through_two_pointers.md"
+            ),
+        );
+        assert!(
+            lines.iter().any(|line| line[2] == "MemoryReadDefined"),
+            "{lines:#?}"
+        );
+        assert!(lines.iter().all(|line| line[0] == "same"), "{lines:#?}");
+    }
+
+    #[test]
+    fn a_defined_fact_about_a_recorded_view_of_the_current_point_round_trips() {
+        // The unfold names a cell of the memory at the store's exit, which is
+        // still the current point. The fact is about the memory recorded
+        // there, without that name, so it is raised at that exit.
+        let lines = round_trip_records(
+            "a_recorded_exit_state_is_named_after_an_unfold.md",
+            include_str!("../../../mdtests/a_recorded_exit_state_is_named_after_an_unfold.md"),
+        );
+        assert!(
+            lines.iter().any(|line| line[2] == "MemoryReadDefined"
+                && line[7].starts_with("at(statement(1).entry, defined(")),
+            "{lines:#?}"
+        );
+        assert!(lines.iter().all(|line| line[0] == "same"), "{lines:#?}");
+    }
+
+    #[test]
     fn a_loop_head_value_stored_in_a_field_round_trips() {
         // After the loop, `out->end = i` stores the head's `i`, and the
         // fold carries it in `outcome.model`. That model names the exact
@@ -7828,6 +7938,24 @@ theorem leaf_depth(left: Tree) {
                 "{member}: {records:#?}"
             );
         }
+    }
+
+    /// Rewriting both pointers onto one base writes a distance no `ptrdiff_t`
+    /// holds. The goal is false, and still lowers back to itself.
+    #[test]
+    fn a_literal_distance_past_the_limit_round_trips() {
+        let records = round_trip_records(
+            "pointers_in_one_allocation_can_be_too_far_apart_to_subtract.md",
+            include_str!(
+                "../../../mdtests/pointers_in_one_allocation_can_be_too_far_apart_to_subtract.md"
+            ),
+        );
+        let raised = "defined(((p + 5000000000000000000u64) - (p + -5000000000000000000i64)))";
+        assert!(
+            records.iter().any(|row| row[7].contains(raised)),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
     }
 
     /// Opening a resource with a hidden pointer leaves its block's coverage

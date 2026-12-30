@@ -69,6 +69,7 @@ fn allocating_call_does_not_expand_the_callers_kept_objects() {
                     &PureFactContext::new(),
                     &state,
                     &state,
+                    &[],
                 )
             });
             let VerifiedAllocationDelta {
@@ -179,6 +180,7 @@ fn consuming_call_does_not_expand_unrelated_folded_allocations() {
                 &assumptions,
                 &state,
                 &state,
+                &[],
             )
         };
         let (retired, work) = crate::instrumentation::measure_deterministic_work(|| apply(&kept));
@@ -217,6 +219,7 @@ fn consuming_call_does_not_expand_unrelated_folded_allocations() {
                 &assumptions,
                 &state,
                 &state,
+                &[],
             )
             .unwrap()
         };
@@ -250,6 +253,7 @@ fn consuming_call_does_not_expand_unrelated_folded_allocations() {
                 &assumptions,
                 &sealed,
                 &sealed,
+                &[],
             )
             .unwrap()
         });

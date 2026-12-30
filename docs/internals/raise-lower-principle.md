@@ -205,6 +205,10 @@ Review frontend and lowering changes against these checks.
   allocation on, and any fact about it, a separation goal for the copy's
   write included, raises to that spelling. The source-backed requirement
   Surface form substitutes `R.parameter(name)` for the parameter.
+  A resource instance the call hands back keeps its contract's name for it in
+  the path's mint log (`MintLog::handed_back`). The recorded states index it by
+  call and name and by mint, so an instance the proof binds to no name raises to
+  `<region>.resource(name)`.
   In the function's own proof the parameter is the input itself: the entry
   declares its object holding its own entry values
   (`kernel::program_function_input_objects_state`), so `p.f` names the value and
@@ -912,6 +916,10 @@ the negation of a range conjunction on an overflowing execution branch.
 taken as values (`kernel::spec::operation_defined`): the same kernel
 conditions the whole expression's evaluation owes for that operation, so each
 per-operation domain raises as `defined(l op r)` and lowers back to itself.
+A pointer subtraction's domain is the one fact `defined(b - a)`, also where both
+pointers are offsets from one pointer: an equality can rewrite either pointer to
+an offset, and the rewritten claim must lower to itself. A subtraction the
+program performs still owes bounds on such offsets.
 It does not stand for a single overflow component of division or shift. The
 kernel's own `SpecProposition::Defined`, which its producers state for a term
 they evaluate, is the whole evaluation domain: the conjunction of each
@@ -1087,19 +1095,20 @@ lowering records that it was written as a range
 `close()`'s frame rule takes its code regions from the kernel goal's
 reads and memory states (the recorded point that names each read, and the
 region that wrote the memory it reads) and selects a resource field by
-lowering the goal's raised spelling. `intro` takes the binder name, range
-bounds and C typing from the raised goal: a binder whose written name the
-body could capture raises as a generated binder that records the written
-name (`written_name`), so `intro()` still introduces that name and the
-shadowed value stays reachable as `outer.<name>`. The copy's remaining
-structural readers are the goal-refining steps themselves, which keep it
-current for messages: `intro` peels the written connective, and `all`
-hands each conjunct its written half. The antecedent a written
-implication introduces is spelled into the local spelling index
-(`ProofLocals::surface_facts`) by raising the kernel fact, and a citation of
-it is matched by its kernel term. Where lowering recorded no head chain,
-`intro` binds the introduced name from the raised goal's binder and the
-kernel binder's sort. No proof decision reads the copy. The expanded `both` step labels each arm with its
+lowering the goal's raised spelling. `intro` takes the binder name and sort from
+the introduction record and the kernel universal. A rename, a shadowed
+binder, a parameter type or a goal without a recorded origin can require
+the binder's structural spelling. A freshened binder keeps the written
+name so `intro()` can introduce that name while `outer.<name>` denotes the
+shadowed value. For an unnamed binder or a generated replacement for the
+reserved name `result`, introduction returns the chosen name to the driver
+for replay. The driver does not need to spell the universal a second time.
+An implication introduction retains the checked hypothesis
+under the current bindings. A later citation raises the selected hypothesis
+in that scope. Introducing it does not require spelling and lowering a
+copy of the antecedent. The goal-refining steps keep the message text
+current as `intro` peels a written connective and `all` hands each conjunct
+its written half. The expanded `both` step labels each arm with its
 conjunct raised from the kernel goal. A diagnostic names a goal as its
 author wrote it when there is written text, and by its raised form
 otherwise.

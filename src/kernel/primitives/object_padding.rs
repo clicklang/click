@@ -181,6 +181,21 @@ impl PaddedObjects {
         }
         self.placed(pointer, assumptions)
             .is_none_or(|(low, high)| self.padding.meets(low, high, width))
+            && !assumptions.is_some_and(|assumptions| self.lie_apart(pointer, width, assumptions))
+    }
+
+    /// Whether every place the bounds of its indices give `pointer` is before
+    /// these objects or past the last of them. [`Self::placed`] is up to whole
+    /// objects, so it cannot tell.
+    fn lie_apart(&self, pointer: &Address, width: u32, assumptions: &PureFactContext) -> bool {
+        self.count.is_some()
+            && pointer
+                .offset_from_base(&self.start)
+                .and_then(|offset| assumptions.indexed_byte_displacement(&offset))
+                .is_some_and(|(low, high)| {
+                    high.saturating_add(i64::from(width)) <= 0
+                        || (low >= 0 && self.misses_the_objects(low, width))
+                })
     }
 
     /// Whether every gap byte of `offset..offset + width` was written. The
@@ -888,6 +903,26 @@ impl SymbolicMemory {
         for name in crate::kernel::functions::padded_object_spellings(self, pointer, assumptions) {
             self.write_padding(&name, width);
         }
+    }
+
+    /// The same for a clause that returns the `width` bytes at `start`
+    /// written, as `memset` returns a struct a call was lent before.
+    pub(in crate::kernel) fn with_padding_written_under_every_name(
+        mut self,
+        start: &Address,
+        width: u32,
+        assumptions: &PureFactContext,
+    ) -> Self {
+        if self.heap.padded_objects.is_empty() {
+            return self;
+        }
+        let base = intern_derivation_base(&mut self);
+        let before = self.heap.clone();
+        self.write_padding_under_every_name(start, width, assumptions);
+        if !Arc::ptr_eq(&before, &self.heap) {
+            record_memory_derivation(&mut self, MemoryDerivation::CellObserved { base });
+        }
+        self
     }
 
     /// Whether the `bytes` bytes at `start` may be left unwritten: a local or

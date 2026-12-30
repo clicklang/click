@@ -1169,14 +1169,20 @@ impl<'a> Proof<'a> {
                     let substitutions = contract_expression_referenced_names(argument)
                         .into_iter()
                         .filter_map(|name| {
-                            state.locals().get(&name).map(|value| {
-                                (
-                                    name,
-                                    SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                                        value.clone().into_native(),
-                                    )),
-                                )
-                            })
+                            // An address-taken enum or abstract local keeps
+                            // its value in memory. Capture that same read as
+                            // `have` before building a constructor such as
+                            // Some(row). A bare aggregate denotes its address
+                            // inside a program expression.
+                            let value = state
+                                .locals()
+                                .get(&name)
+                                .map(|value| value.clone().into_native())
+                                .or_else(|| state.held_local_value(&name))?;
+                            Some((
+                                name,
+                                SyntaxTerm::ProgramExpression(ProgramExpression::value(value)),
+                            ))
                         })
                         .collect::<BTreeMap<_, _>>();
                     if !substitutions.is_empty() {

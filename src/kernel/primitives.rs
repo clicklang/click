@@ -419,6 +419,7 @@ pub use held_since::{DescriptionDefinitions, HeldRecord, SpecResourceMoment, Sta
 mod memory_state;
 pub(crate) use observed_population_families::ObservedPopulationFamilies;
 mod persistent_map;
+mod unwritten_objects;
 pub(crate) use memory_state::BlockMembership;
 pub(in crate::kernel) use memory_state::LoopNewBlocks;
 pub use memory_state::RecordedInteger;
@@ -426,17 +427,17 @@ pub(in crate::kernel) use memory_state::ResourceParameterRefusal;
 pub(crate) use memory_state::StepResults;
 pub(in crate::kernel) use memory_state::held_kernel_term_fingerprint;
 pub(crate) use memory_state::held_read_fingerprint;
-pub(in crate::kernel) use memory_state::indexed_byte_bounds;
 pub(in crate::kernel) use memory_state::local_byte_can_be_written;
 pub(crate) use memory_state::placing_kept_range;
 pub(in crate::kernel) use memory_state::{
-    DroppedBytes, dropped_ranges_entering, join_dropped_objects,
+    DroppedBytes, WholeUnwrittenObject, dropped_ranges_entering, join_dropped_objects,
 };
+pub(in crate::kernel) use memory_state::{byte_offset_bounds, indexed_byte_bounds};
 pub use memory_state::{
     held_operand_fingerprint, held_operand_read_identity, recorded_integer_of, value_holds_operand,
 };
+pub(crate) use unwritten_objects::{UnwrittenLines, UnwrittenObjects};
 mod statement_sequence;
-pub(in crate::kernel) use memory_state::CallKeptOwnership;
 pub use memory_state::CallKeptRanges;
 pub(crate) use memory_state::{
     BlockRegistriesState, block_is_never_address_taken_local, capture_block_registries,
@@ -444,6 +445,7 @@ pub(crate) use memory_state::{
     never_address_taken_locals_key, register_aggregate_argument_source, registered_block_alignment,
     registered_block_alignment_charged, restore_block_registries,
 };
+pub(in crate::kernel) use memory_state::{CallKeptOwnership, HandedOverBytes};
 pub use memory_state::{
     register_block_alignment, registered_aggregate_argument_source, set_never_address_taken_locals,
     withdraw_never_address_taken_locals,
@@ -2416,6 +2418,17 @@ impl Pointer {
     /// metadata is compared separately through its written term structure.
     pub(in crate::kernel) fn retained_nonaddress_metadata(&self) -> RetainedPointerMetadata<'_> {
         self.shared().retained_nonaddress_metadata()
+    }
+
+    /// Whether this pointer is a constant number of bytes past the start of
+    /// its own bounds. A pointer without bounds has no such distance to vary.
+    pub fn is_constant_distance_into_bounds(&self) -> bool {
+        self.bounds().is_none_or(|bounds| {
+            let (address, start) = (self.address(), bounds.start());
+            address.base == start.base
+                && cell_store::offset_stem_and_constant(&address.offset).0
+                    == cell_store::offset_stem_and_constant(&start.offset).0
+        })
     }
 
     pub fn bounds(&self) -> Option<&SubobjectBounds> {
@@ -6044,6 +6057,105 @@ impl Ord for SegmentValueRuns {
     }
 }
 
+/// The bytes of a held range that a plain memory clause claims are written.
+/// A contract's plain clause claims it at function entry and at a call's
+/// return, a resource body's at its unfold, and a loop's where the state before the
+/// loop shows it; each was checked where the claim was made. Written bytes
+/// stay written while the range holds them, except under a copy of unwritten
+/// bytes, which [`HeapMemory::holds_copied_unwritten`] records. Bytes taken
+/// out of the range may come back unwritten, so a claim ends with the range:
+/// see [`MemoryRange::written_parts`].
+#[derive(Clone, Debug, Default)]
+pub(super) enum WrittenPart {
+    #[default]
+    Unknown,
+    /// Every byte, so also every byte of any part of the range.
+    All,
+    /// The elements between each two endpoints, read as the range's own bounds
+    /// are: at least one pair and at most [`WrittenPart::WINDOW_LIMIT`]. They
+    /// may lie outside the range, and then the claim covers only those inside
+    /// it.
+    Windows(Arc<[Window]>),
+}
+
+/// The two endpoints of a written stretch.
+type Window = (StoredMachineTerm, StoredMachineTerm);
+
+impl WrittenPart {
+    /// How many written stretches one range keeps apart. Joining clauses over
+    /// one array copies them, so the number is bounded; a further one is lost,
+    /// which only refuses its bytes.
+    pub(super) const WINDOW_LIMIT: usize = 4;
+
+    /// A bound that is a small constant: read as signed or unsigned, it is the
+    /// same number.
+    fn constant_place(bound: &StoredMachineTerm) -> Option<i32> {
+        let bound = match bound.as_const() {
+            Some(bound) => u64::from(bound),
+            None => bound.operand_view().written_unsigned64_constant()?,
+        };
+        i32::try_from(bound).ok()
+    }
+
+    /// The windows both of two claims about one range make: each pair named
+    /// alike, and what two with constant bounds have in common.
+    fn shared_windows(ours: &[Window], theirs: &[Window]) -> Self {
+        let place = Self::constant_place;
+        // The bound of the two that `is_ours` picks by their places.
+        let either = |ours: &StoredMachineTerm,
+                      theirs: &StoredMachineTerm,
+                      is_ours: fn(&i32, &i32) -> bool| {
+            let (our_place, their_place) = (place(ours)?, place(theirs)?);
+            Some(if is_ours(&our_place, &their_place) {
+                (ours.clone(), our_place)
+            } else {
+                (theirs.clone(), their_place)
+            })
+        };
+        let mut shared = Self::Unknown;
+        for ours in ours {
+            for theirs in theirs {
+                crate::instrumentation::record_deterministic_work(1);
+                if ours == theirs {
+                    shared = shared.with_window(&ours.0, &ours.1);
+                } else if let Some((start, low)) = either(&ours.0, &theirs.0, i32::ge)
+                    && let Some((end, high)) = either(&ours.1, &theirs.1, i32::le)
+                    && low < high
+                {
+                    shared = shared.with_window(&start, &end);
+                }
+            }
+        }
+        shared
+    }
+
+    /// These windows and the one from `start` to `end`, which stands for any
+    /// other from the same start and extends the last one where that ends at
+    /// `start`. One that lies, by its constants, inside a window held already
+    /// adds nothing. Past the limit the oldest is lost.
+    fn with_window(&self, start: &StoredMachineTerm, end: &StoredMachineTerm) -> Self {
+        let held = match self {
+            Self::Windows(windows) => &windows[..],
+            Self::Unknown | Self::All => &[],
+        };
+        let place = Self::constant_place;
+        if let (Some(low), Some(high)) = (place(start), place(end))
+            && held.iter().any(|(from, to)| {
+                place(from).is_some_and(|from| from <= low)
+                    && place(to).is_some_and(|to| high <= to)
+            })
+        {
+            return self.clone();
+        }
+        let mut windows: Vec<_> = held.iter().filter(|(from, _)| from != start).collect();
+        let met = windows.pop_if(|(_, to)| to == start);
+        let added = (met.map_or(start, |(from, _)| from).clone(), end.clone());
+        windows.push(&added);
+        let first = windows.len().saturating_sub(Self::WINDOW_LIMIT);
+        Self::Windows(windows[first..].iter().copied().cloned().collect())
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct MemoryRange {
     pub(super) base: Address,
@@ -6073,6 +6185,14 @@ pub struct MemoryRange {
     /// Parent-member bounds established while evaluating this footprint.
     /// Evidence only: it never changes the identity or authority of the range.
     pub(super) formation_coverage: Arc<[Proposition]>,
+    /// The clause that named the range was `uninitialized(...)`: it promises
+    /// nothing about the bytes, so whoever reads, lends or returns them through
+    /// this range needs evidence of a write. Like the coverage, no part of the
+    /// identity.
+    pub(super) promises_no_value: bool,
+    /// Which of the range's bytes a checked claim says are written. Evidence
+    /// only, and no part of the identity: see [`WrittenPart`].
+    pub(super) written: WrittenPart,
     /// For the whole object of a symbolic layout, `[p, p + sizeof(L))`, the
     /// fields of `L` taken out of it, sorted: the range holds the object's
     /// bytes but theirs. Empty for every other range. Only the field rules
@@ -7216,6 +7336,12 @@ pub struct CompositeResourceDefinition {
     /// Whether an instance can own a heap allocation, itself or through a
     /// contained family. Computed when definitions are installed.
     pub(super) may_own_allocation: bool,
+    /// Whether the body has an `uninitialized(...)` clause, itself or through
+    /// a contained family. Computed when definitions are installed.
+    pub(super) may_hold_unwritten: bool,
+    /// Whether some family of the same definition set may hold unwritten
+    /// bytes. Computed when definitions are installed.
+    pub(super) beside_unwritten: bool,
     /// Whether the owned footprint reaches memory no clause instance names:
     /// the definition is on a cycle of families, binds an existential witness
     /// in an instance body, or contains or names a child of such a
@@ -10205,6 +10331,26 @@ impl AllocationSize {
         )
     }
 
+    /// The block's range in the elements its size is written in: `base[0..n]` at
+    /// width `w` for a written `n * w`. `None` for a size that is not a product
+    /// with a constant width. `w` bytes for each of `n` elements are at least the
+    /// `n * w` bytes of the size, so an owner of this range owns the whole block.
+    pub(in crate::kernel) fn written_element_range(&self, base: Address) -> Option<MemoryRange> {
+        use crate::kernel::{MachineBinaryOp, WrittenMachineLeaf};
+
+        let bytes = self.byte_operand();
+        let (_, MachineBinaryOp::Multiply, operands) = bytes.binary()? else {
+            return None;
+        };
+        let width = operands.into_iter().rev().find_map(|operand| {
+            let Some(WrittenMachineLeaf::Literal(_, width)) = operand.written_leaf() else {
+                return None;
+            };
+            u32::try_from(width).ok().filter(|width| *width > 0)
+        })?;
+        Some(self.range_with_stored_count(base, self.stored_element_count(width)?, width))
+    }
+
     pub(crate) fn byte_range(&self, base: Address) -> MemoryRange {
         self.range_with_stored_count(base, self.bytes.clone(), 1)
     }
@@ -10279,7 +10425,7 @@ pub(super) struct HeapMemory {
     pub(super) uninitialized_allocations: HashedOrdSet<Address>,
     /// Explicit proof-entry objects whose bytes start unwritten. Unlike heap
     /// allocations these carry neither freshness nor deallocation authority.
-    pub(super) uninitialized_objects: HashedOrdMap<Address, u32>,
+    pub(super) uninitialized_objects: UnwrittenObjects,
     /// The bytes from the start of an object of `uninitialized_objects` that a
     /// call handed back unwritten. The object may have been recorded first as
     /// an input the function never wrote. Only grows: whether the bytes were
@@ -10288,6 +10434,9 @@ pub(super) struct HeapMemory {
     /// The padding of objects a clause names, unwritten until a store meets
     /// it; see [`object_padding`].
     pub(super) padded_objects: PaddedObjectMap,
+    /// Some byte copy may have replaced written bytes by unwritten ones, so
+    /// no held clause is evidence that its bytes are still written.
+    pub(super) holds_copied_unwritten: bool,
     /// Bytes of storage with an initialization history — fresh heap
     /// allocations and automatic (`local:`) objects — that a C store has
     /// initialized, whether or not their cached value survives. A store the
@@ -10312,14 +10461,17 @@ pub(super) struct HeapMemory {
     /// refined. Success then retires it and installs the copied prefix;
     /// failure simply resolves the new result to null.
     pub(super) pending_reallocations: HashedOrdMap<Address, PendingReallocation>,
-    /// The old block of each entry of `pending_reallocations`, to the result
-    /// it waits for. An index of that map, so comparisons and hashes of heap
-    /// states leave it out.
-    pub(super) reallocating_blocks: HashedOrdMap<Address, Address>,
+    /// The old block of each entry of `pending_reallocations`, and its size.
+    /// An index of that map, so comparisons and hashes of heap states leave it
+    /// out.
+    pub(super) reallocating_blocks: HashedOrdMap<Address, AllocationSize>,
     /// The starts of blocks a call returned ownership of, or may have in a
     /// resource it returned about them. An allocation this function makes itself has a heap
     /// block of its own; see [`SymbolicMemory::is_new_heap_object`].
     pub(super) returned_allocations: HashedOrdSet<Address>,
+    /// The starts of blocks a call returned that it was given none to return,
+    /// so that they are none the caller held before the call.
+    pub(super) made_by_calls: HashedOrdSet<Address>,
     /// Pointers a call returned that may be to a new block it was given, and the
     /// records it returned that may hold one. Unlike a pointer in
     /// `returned_allocations`, such a pointer may also be an older one.
@@ -10351,6 +10503,10 @@ impl std::hash::Hash for HeapMemory {
             "returned_allocations".hash(state);
             self.returned_allocations.hash(state);
         }
+        if !self.made_by_calls.is_empty() {
+            "made_by_calls".hash(state);
+            self.made_by_calls.hash(state);
+        }
         if !self.possibly_returned_arguments.is_empty() {
             "possibly_returned_arguments".hash(state);
             self.possibly_returned_arguments.hash(state);
@@ -10379,6 +10535,9 @@ impl std::hash::Hash for HeapMemory {
             "sealed_allocations".hash(state);
             self.sealed_allocations.hash(state);
         }
+        if self.holds_copied_unwritten {
+            "holds_copied_unwritten".hash(state);
+        }
     }
 }
 
@@ -10403,9 +10562,11 @@ impl HeapMemory {
             pending_reallocations,
             reallocating_blocks: _,
             returned_allocations: _,
+            made_by_calls: _,
             possibly_returned_arguments: _,
             effective_types: _,
             sealed_allocations,
+            holds_copied_unwritten: _,
         } = self;
         *live_allocations == other.live_allocations
             && *deallocated_allocations == other.deallocated_allocations
@@ -10421,61 +10582,72 @@ impl HeapMemory {
     /// Equality of two heap states derived from `base`; see
     /// [`HashedOrdMap::eq_relative_to`].
     fn eq_relative_to(&self, other: &Self, base: &Self) -> bool {
-        self.live_allocations
-            .eq_relative_to(&other.live_allocations, &base.live_allocations)
-            && self.deallocated_allocations.eq_relative_to(
+        // Keep this exhaustive: two states the arena takes for one lose
+        // whatever sets them apart.
+        let Self {
+            live_allocations,
+            deallocated_allocations,
+            pending_allocations,
+            pending_object_classes,
+            uninitialized_allocations,
+            uninitialized_objects,
+            dropped_objects,
+            padded_objects,
+            initialized,
+            zeroed_allocations,
+            zeroed_prefix_allocations,
+            zeroed_pending_allocations,
+            pending_reallocations,
+            // An index of `pending_reallocations`.
+            reallocating_blocks: _,
+            returned_allocations,
+            possibly_returned_arguments,
+            made_by_calls,
+            effective_types,
+            sealed_allocations,
+            holds_copied_unwritten,
+        } = self;
+        live_allocations.eq_relative_to(&other.live_allocations, &base.live_allocations)
+            && deallocated_allocations.eq_relative_to(
                 &other.deallocated_allocations,
                 &base.deallocated_allocations,
             )
-            && self
-                .pending_allocations
+            && pending_allocations
                 .eq_relative_to(&other.pending_allocations, &base.pending_allocations)
-            && self
-                .pending_object_classes
+            && pending_object_classes
                 .eq_relative_to(&other.pending_object_classes, &base.pending_object_classes)
-            && self.uninitialized_allocations.eq_relative_to(
+            && uninitialized_allocations.eq_relative_to(
                 &other.uninitialized_allocations,
                 &base.uninitialized_allocations,
             )
-            && self
-                .uninitialized_objects
+            && uninitialized_objects
                 .eq_relative_to(&other.uninitialized_objects, &base.uninitialized_objects)
-            && self
-                .dropped_objects
-                .eq_relative_to(&other.dropped_objects, &base.dropped_objects)
-            && self
-                .padded_objects
-                .eq_relative_to(&other.padded_objects, &base.padded_objects)
-            && self
-                .initialized
-                .eq_relative_to(&other.initialized, &base.initialized)
-            && self
-                .zeroed_allocations
+            && dropped_objects.eq_relative_to(&other.dropped_objects, &base.dropped_objects)
+            && padded_objects.eq_relative_to(&other.padded_objects, &base.padded_objects)
+            && initialized.eq_relative_to(&other.initialized, &base.initialized)
+            && zeroed_allocations
                 .eq_relative_to(&other.zeroed_allocations, &base.zeroed_allocations)
-            && self.zeroed_prefix_allocations.eq_relative_to(
+            && zeroed_prefix_allocations.eq_relative_to(
                 &other.zeroed_prefix_allocations,
                 &base.zeroed_prefix_allocations,
             )
-            && self.zeroed_pending_allocations.eq_relative_to(
+            && zeroed_pending_allocations.eq_relative_to(
                 &other.zeroed_pending_allocations,
                 &base.zeroed_pending_allocations,
             )
-            && self
-                .pending_reallocations
+            && pending_reallocations
                 .eq_relative_to(&other.pending_reallocations, &base.pending_reallocations)
-            && self
-                .returned_allocations
+            && returned_allocations
                 .eq_relative_to(&other.returned_allocations, &base.returned_allocations)
-            && self.possibly_returned_arguments.eq_relative_to(
+            && possibly_returned_arguments.eq_relative_to(
                 &other.possibly_returned_arguments,
                 &base.possibly_returned_arguments,
             )
-            && self
-                .effective_types
-                .eq_relative_to(&other.effective_types, &base.effective_types)
-            && self
-                .sealed_allocations
+            && made_by_calls.eq_relative_to(&other.made_by_calls, &base.made_by_calls)
+            && effective_types.eq_relative_to(&other.effective_types, &base.effective_types)
+            && sealed_allocations
                 .eq_relative_to(&other.sealed_allocations, &base.sealed_allocations)
+            && *holds_copied_unwritten == other.holds_copied_unwritten
     }
 
     /// Whether two heap states have the same allocation lifetime and shape.
@@ -10509,13 +10681,27 @@ impl HeapMemory {
     /// and every `free` needs ownership of the allocation, which the body
     /// consumed, and heap identities are never reused within a proof, so a
     /// head that does not record the tombstone admits no operation the back
-    /// edge refuses. Any other difference is refused as before. Work is the
+    /// edge refuses. A body that unfolds a resource holding
+    /// `uninitialized(...)` memory likewise ends with marks the head lacks,
+    /// which [`super::functions::new_marks_touch_only_folded_memory`] judges
+    /// by what the back edge still holds. Any other difference is refused as before. Work is the
     /// changed entries, found by the maps' structural diff.
     pub(super) fn has_same_allocation_lifetimes_up_to_ended(&self, next: &Self) -> bool {
         self.live_allocations == next.live_allocations
             && self.pending_allocations == next.pending_allocations
             && self.uninitialized_allocations == next.uninitialized_allocations
-            && self.uninitialized_objects == next.uninitialized_objects
+            && self
+                .uninitialized_objects
+                .diff(&next.uninitialized_objects)
+                .all(|change| match change {
+                    HashedOrdMapChange::Added(object) => {
+                        !object.base.is_local_block() && !object.base.is_static_storage_block()
+                    }
+                    // Writing bytes the head takes as unwritten returns more
+                    // than it asks.
+                    HashedOrdMapChange::Removed(_) => true,
+                    _ => false,
+                })
             && self.zeroed_allocations == next.zeroed_allocations
             && self.zeroed_prefix_allocations == next.zeroed_prefix_allocations
             && self.zeroed_pending_allocations == next.zeroed_pending_allocations
@@ -10951,6 +11137,11 @@ pub struct CallRequirementSource {
     pub site: std::sync::Arc<CallRequirementSite>,
     pub requirement_ordinal: usize,
     pub source_requirement_ordinal: Option<usize>,
+    /// A single instantiated source clause, under this many separate
+    /// prerequisite checks. Its body and introductions belong to the clause.
+    /// A check emitted while evaluating it shares the source ordinal, but
+    /// has no clause body of its own. Neither does one path of a split.
+    pub source_clause_guards: Option<usize>,
     /// The checked resource clause that requires a symbolic range's bytes
     /// to be initialized at the call.
     pub initialization_clause: Option<usize>,
@@ -10978,6 +11169,7 @@ impl CallRequirementSource {
             site,
             requirement_ordinal,
             source_requirement_ordinal,
+            source_clause_guards: None,
             initialization_clause: None,
             source_load_state,
             // Generated requirements and contracts without a source registry
@@ -11130,7 +11322,8 @@ pub enum MemoryDerivation {
         /// call output whose value is unknown.
         call_output: Option<LoadKind>,
     },
-    /// `base` with some cached cell values forgotten at one program point:
+    /// `base` with some cached cell values, or some of what is known about
+    /// which bytes were written, forgotten at one program point:
     /// the write path narrows the cell map before storing
     /// (`without_possible_aliasing_cells`), which changes the form but
     /// not the state, so every load still reads exactly what it read in
@@ -12194,6 +12387,8 @@ pub struct ExecutionState {
     /// beside the immutable ledger lets nested candidate calls reuse the
     /// caller's participant when lending a view.
     pub(super) borrow_participant: Option<super::borrows::BorrowParticipantId>,
+    /// A proof-only opening. Only its checked atomic call can spend it.
+    pub(super) shared_opening: Option<super::functions::SharedOpening>,
     /// The views that came out of an owned resource this path opened.
     pub(super) opened_resource_views: OpenedResourceViews,
     /// Since when the resources held here have covered what they cover now.
@@ -12331,6 +12526,7 @@ impl ExecutionState {
             resources,
             borrow_ledger,
             borrow_participant,
+            shared_opening,
             opened_resource_views,
             // The function's own, the same on all its paths.
             resource_definitions: _,
@@ -12367,7 +12563,7 @@ impl ExecutionState {
                 at,
                 resources,
                 borrow_ledger,
-                borrow_participant,
+                (borrow_participant, shared_opening),
                 opened_resource_views,
                 resources.borrow_dependencies.live_identity(),
             ),
@@ -12474,6 +12670,10 @@ pub struct MintLog {
     /// The instance each mint drew its fields for, where they all belong to
     /// one, written by the step that made the mint.
     instances: imbl::HashMap<crate::kernel::model_fields::MintId, InstanceId>,
+    /// The name a called contract gives the resource instance each call mint
+    /// handed back, with that instance: written by the call that made the
+    /// mint. A tactic or lemma application, which runs no call, writes none.
+    handed_back: imbl::HashMap<crate::kernel::model_fields::MintId, (Arc<str>, InstanceId)>,
 }
 
 #[derive(Clone, Debug)]
@@ -12495,6 +12695,15 @@ impl MintLog {
     /// exactly one: one lookup.
     pub fn instance(&self, mint: crate::kernel::model_fields::MintId) -> Option<InstanceId> {
         self.instances.get(&mint).copied()
+    }
+
+    /// The callee contract's name for the resource instance the call mint
+    /// `mint` handed back, with that instance: one lookup.
+    pub fn handed_back(
+        &self,
+        mint: crate::kernel::model_fields::MintId,
+    ) -> Option<&(Arc<str>, InstanceId)> {
+        self.handed_back.get(&mint)
     }
 
     /// What a model-field variable this path minted stands for: one lookup.
@@ -12910,6 +13119,20 @@ impl ExecutionState {
             }
         }
         self.mint_log.record_origins(origins, true);
+    }
+
+    /// Records that the call which made `mint` handed back `identity` as the
+    /// resource its callee's contract names `binder`.
+    pub fn record_handed_back(
+        &mut self,
+        mint: crate::kernel::model_fields::MintId,
+        binder: &str,
+        identity: InstanceId,
+    ) {
+        crate::instrumentation::record_deterministic_work(1);
+        self.mint_log
+            .handed_back
+            .insert(mint, (Arc::from(binder), identity));
     }
 
     /// Stand for a path that went on to `path`: a function-exit frontier
@@ -13734,6 +13957,10 @@ pub(super) struct ResourceContextIndex {
     /// equalities can then find only the facts whose bases they identify,
     /// without scanning every resource in an aliased block.
     pub(super) memory_by_base: PersistentMap<Address, ResourceEntryIds>,
+    /// The same facts keyed by their base and their start bound as written, so
+    /// a clause that claims written bytes is found beside any number of
+    /// others over the same base.
+    pub(super) memory_by_base_start: PersistentMap<(Address, StoredMachineTerm), ResourceEntryIds>,
     /// Ownership-only exact-base buckets. Validity checks must not filter
     /// read observations out of the general memory bucket.
     pub(super) owned_memory_by_base: PersistentMap<Address, ResourceEntryIds>,
@@ -15382,6 +15609,17 @@ impl ResourceViewSource {
     }
 }
 
+/// How a contract can use one named, borrowed instance. An atomic input
+/// is owned for one indivisible library operation. A shared input lends
+/// the right to open the invariant at such an operation.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub enum InstanceAccess {
+    #[default]
+    Exclusive,
+    Shared,
+    Atomic,
+}
+
 /// What establishes preservation of the transferred allocations and bytes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum IntactTransfer {
@@ -15409,6 +15647,7 @@ pub struct ResourceSpec {
     /// An intact transfer changes custody without changing the memory
     /// or retiring the allocations the resource covers.
     pub(in crate::kernel) intact_transfer: Option<IntactTransfer>,
+    instance_access: InstanceAccess,
     state_source: ResourceStateSource,
     /// A pre-state proposition controlling a conditional resource effect.
     /// `None` is the ordinary unconditional clause.
@@ -15569,6 +15808,7 @@ impl ResourceSpec {
             quantity_state_source: ResourceStateSource::Current,
             role,
             intact_transfer: None,
+            instance_access: InstanceAccess::Exclusive,
             state_source,
             guard: None,
             view_iteration: None,
@@ -15893,6 +16133,36 @@ impl ResourceSpec {
 
     pub fn quantity_state_source(&self) -> ResourceStateSource {
         self.quantity_state_source
+    }
+
+    pub fn instance_access(&self) -> InstanceAccess {
+        self.instance_access
+    }
+
+    /// Select the input mode once when linking the contract, including
+    /// assumed contracts that have no separately checked body.
+    pub fn with_instance_access(
+        mut self,
+        access: InstanceAccess,
+        definitions: &PreparedCompositeResourceDefinitions,
+    ) -> Result<Self, &'static str> {
+        if !self.is_instance() || self.role != ResourceTransferRole::Borrow || self.is_view() {
+            return Err("atomic and shared inputs require a named borrowed instance");
+        }
+        if access == InstanceAccess::Shared
+            && !self.contained_definition_name().is_some_and(|name| {
+                super::owned_footprint_reach::supports_shared_input(
+                    name,
+                    &definitions.definitions(),
+                )
+            })
+        {
+            return Err(
+                "`shares` requires one opaque cell at a fixed address and a pure invariant over its value and the resource arguments",
+            );
+        }
+        self.instance_access = access;
+        Ok(self)
     }
 
     pub fn role(&self) -> ResourceTransferRole {
@@ -16268,6 +16538,7 @@ impl PartialEq for ResourceSpec {
             && self.quantity_state_source == other.quantity_state_source
             && self.role == other.role
             && self.intact_transfer == other.intact_transfer
+            && self.instance_access == other.instance_access
             && self.state_source == other.state_source
             && self.guard == other.guard
             && self.view_iteration == other.view_iteration
@@ -16288,6 +16559,7 @@ impl Hash for ResourceSpec {
         self.quantity_state_source.hash(state);
         self.role.hash(state);
         self.intact_transfer.hash(state);
+        self.instance_access.hash(state);
         self.state_source.hash(state);
         self.guard.hash(state);
         self.view_iteration.hash(state);
@@ -16305,7 +16577,7 @@ impl Ord for ResourceSpec {
             self.access,
             &self.quantity,
             self.quantity_state_source,
-            (self.role, self.intact_transfer),
+            (self.role, self.intact_transfer, self.instance_access),
             self.state_source,
             &self.guard,
             &self.view_iteration,
@@ -16319,7 +16591,7 @@ impl Ord for ResourceSpec {
                 other.access,
                 &other.quantity,
                 other.quantity_state_source,
-                (other.role, other.intact_transfer),
+                (other.role, other.intact_transfer, other.instance_access),
                 other.state_source,
                 &other.guard,
                 &other.view_iteration,
@@ -18175,6 +18447,11 @@ impl ReasoningPolicy {
     /// Lower a resource body's members: a computed argument reads a cell as a
     /// plain one does, not only where its value is still cached.
     pub(super) const READ_BODY_CELLS_FROM_STORAGE: Self = Self(1 << 16);
+    /// Evaluate a plain clause as claiming only bytes the state shows written.
+    pub(super) const CHECK_WRITTEN_CLAIMS: Self = Self(1 << 17);
+    /// Evaluate the subtraction `defined(b - a)` claims: one fact, however the
+    /// two pointers are written.
+    pub(super) const CLAIM_POINTER_DISTANCE: Self = Self(1 << 18);
 
     pub(super) fn contains(self, choice: Self) -> bool {
         self.0 & choice.0 != 0
@@ -18187,6 +18464,19 @@ impl ReasoningPolicy {
     pub(super) fn toggle(&mut self, choice: Self) {
         self.0 ^= choice.0;
     }
+}
+
+/// The `defined` facts about one typed cell.
+#[derive(Clone, Debug, Default)]
+pub(super) struct DefinedReadFacts {
+    pub(super) by_view: crate::persistent::PersistentMap<
+        Proposition,
+        crate::persistent::PersistentSet<Proposition>,
+    >,
+    /// The address of a fact about each version of the cell: a version names
+    /// bytes no recorded step wrote since, wherever it is read.
+    pub(super) versions:
+        crate::persistent::PersistentMap<crate::kernel::program_point::ProgramPointId, Address>,
 }
 
 /// Each admitted fact's admission ordinal: one lookup per fact, so a
@@ -18456,13 +18746,8 @@ pub struct PureFactContext {
     pub(super) composition_members: composition_member_index::CompositionMemberIndex,
     /// Memory-view keys for validity checking, with the original point-bound
     /// propositions retained as sources for explicit proof construction.
-    pub(super) memory_read_defined_facts: crate::persistent::PersistentMap<
-        (Address, ProgramType),
-        crate::persistent::PersistentMap<
-            Proposition,
-            crate::persistent::PersistentSet<Proposition>,
-        >,
-    >,
+    pub(super) memory_read_defined_facts:
+        crate::persistent::PersistentMap<(Address, ProgramType), DefinedReadFacts>,
     pub(super) memory_loadable_facts: crate::persistent::PersistentMap<
         AddressBase,
         crate::persistent::PersistentSet<Proposition>,

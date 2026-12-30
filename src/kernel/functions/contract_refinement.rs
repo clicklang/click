@@ -249,6 +249,7 @@ pub(super) fn checked_access_mode_refinement_adapter(
     let ContractReturnResources {
         produced_authorities: _,
         produced_composites: _,
+        output_allocations: _,
         output_resources: _,
         escrow_boundary,
         return_resources: returned,

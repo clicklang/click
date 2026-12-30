@@ -1331,12 +1331,12 @@ fn write_program_lvalue_paths_for_initialization(
             let extent = crate::kernel::AccessExtent::of_type(written_value.program_type());
             if matches!(extent, crate::kernel::AccessExtent::Object(_))
                 && next_memory.has_unwritten_objects()
-                && state.resources().is_unwritten_clause(
+                && let Some(object) = state.resources().whole_unwritten_clause(
                     &written_pointer,
                     &MemoryRange::of_access(&written_pointer, extent),
                 )
             {
-                next_memory = next_memory.without_uninitialized_object(&written_pointer);
+                next_memory = next_memory.without_uninitialized_object(&object);
             }
             let before = state.clone();
             state.set_memory_with_checked_stores(next_memory, true);

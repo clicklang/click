@@ -2993,7 +2993,7 @@ fn resource_contexts_definitionally_equal_ignoring_counts(
                                 evaluate_composite_resource_relation_propositions(
                                     fact,
                                     composite_resource_definitions,
-                                    crate::kernel::functions::CompositeRead::Point(Some(point)),
+                                    crate::kernel::functions::CompositeRead::Point(point),
                                     &crate::kernel::StateDescription::at_point(point),
                                     assumptions,
                                 )

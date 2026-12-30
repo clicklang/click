@@ -2043,12 +2043,21 @@ fn written_pointer_index_domain(
         if range.element_width() != byte_width || inclusive && range.start_pointer() != base {
             return None;
         }
-        match range.wide_bound_operands() {
+        let (lower, upper) = match range.wide_bound_operands() {
             None => narrow_range_bounds(range.start_operand(), range.end_operand())?,
             Some((start, end)) => {
                 written_wide_pointer_index_bounds(format, index, start, end, upper_relation)?
             }
+        };
+        // Constants that exclude the index say it is not in the piece written
+        // over this base. The array may go on in a piece written over another,
+        // so the ordinary formation check, which reads them all, decides.
+        if [&lower, &upper].into_iter().any(|bound| {
+            PureFactContext::decide_intrinsic_operand(bound.producer_view()) == Some(false)
+        }) {
+            return None;
         }
+        (lower, upper)
     } else {
         return None;
     };
@@ -2964,7 +2973,7 @@ pub(super) fn c_shift_paths(
 
 /// Carry the original selected read when program evaluation consumes it in
 /// a signed widening. Standalone reads and descriptor inspection stay cold.
-pub(super) fn retain_read_for_signed_widening(root: KernelTerm) -> KernelTerm {
+pub(in crate::kernel) fn retain_read_for_signed_widening(root: KernelTerm) -> KernelTerm {
     let KernelTermNode::MachineCast {
         encoding,
         source: MachineIntegerType::Int32,

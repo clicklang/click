@@ -342,6 +342,78 @@ fn state_free_condition(condition: &super::SpecProposition) -> bool {
     }
 }
 
+/// No part of the footprint may move with the sampled value. Each
+/// opening supplies only that value and the resource's fixed arguments.
+/// The same restriction applies to every share of this definition.
+pub(super) fn supports_shared_input(
+    name: &str,
+    definitions: &[CompositeResourceDefinition],
+) -> bool {
+    use super::spec::walk::{SpecNode, Visit, spec_tree_all};
+    use super::{ResourceChildField, SpecExpression as E, SpecProposition as P};
+    let lookup = |name: &str| {
+        definitions
+            .binary_search_by(|item| item.name().cmp(name))
+            .ok()
+            .map(|index| &definitions[index])
+    };
+    let Some(definition) = lookup(name) else {
+        return false;
+    };
+    let [child] = definition.children.as_slice() else {
+        return false;
+    };
+    if !definition.contains.is_empty()
+        || !definition.resource_parameters.is_empty()
+        || !definition.witnesses.is_empty()
+        || definition.matched.is_some()
+        || definition.payloads.is_some()
+        || definition.condition.is_some()
+        || definition.reaches_population
+        || definition.facts_read_counts
+        || definition.facts_claim_liveness
+        || definition.footprint_reads_memory
+        || !definition.footprint_reads_only_owned_cells
+        || definition
+            .instance_field_schema()
+            .is_none_or(|schema| schema.fields().len() != 1)
+        || child.field_bindings.as_slice() != [ResourceChildField::Parent(0)]
+        || !lookup(&child.resource).is_some_and(|leaf| leaf.is_sealed())
+    {
+        return false;
+    }
+    // The general footprint analysis considers the addresses in a body.
+    // Here its facts must also be independent of all other state.
+    definition.facts.iter().all(|fact| {
+        spec_tree_all(SpecNode::Proposition(fact), |node| match node {
+            SpecNode::Proposition(
+                P::Truth(_)
+                | P::Comparison { .. }
+                | P::And(..)
+                | P::Or(..)
+                | P::Implies(..)
+                | P::Not(_),
+            )
+            | SpecNode::Expression(
+                E::ResourceField { .. }
+                | E::Value(_)
+                | E::Add(..)
+                | E::Subtract(..)
+                | E::Multiply(..)
+                | E::Negate(_)
+                | E::Cast(..)
+                | E::PointerCoercion(..),
+            ) => Visit::Descend,
+            SpecNode::Expression(E::ProgramExpression(expression))
+                if fixed_program(expression, &OwnedCells::default()) =>
+            {
+                Visit::Skip
+            }
+            _ => Visit::Stop(()),
+        })
+    })
+}
+
 /// Whether the clause's own terms read only `owned` cells. A contained family
 /// is judged by its own definition.
 fn fixed_clause<'a>(spec: &'a super::ResourceSpec, owned: &OwnedCells<'a, '_>) -> bool {

@@ -4,8 +4,7 @@
 
 use super::*;
 
-/// The Click library module that specifies Rust's `Vec<T>`.
-const VEC_MODULE: &str = "library/rust/vec.click";
+use crate::languages::rust::standard_library;
 
 /// The importer name of the crate trait at `path` with type `arguments`:
 /// `traits::Shape`, or `traits::Scale<i32>`.
@@ -29,7 +28,7 @@ pub(super) fn rust_type_instance_name(path: &[String], arguments: &[String]) -> 
     match arguments {
         [argument] if names::is_option_path(&segments) => names::option_type_name(argument),
         [ok, err] if names::is_result_path(&segments) => names::result_type_name(ok, err),
-        [element] if names::is_vec_path(&segments) => names::vec_type_name(element),
+        [element] if let Some(path) = names::indexed_path(&segments) => path.instance(element),
         _ => trait_instance_name(path, arguments),
     }
 }
@@ -180,7 +179,8 @@ impl Parser {
             binding
         } else if self.rust_impl_type.is_some() || self.rust_trait_interface.is_some() {
             // A method's own name; an item inside it, `compute::LIMIT`,
-            // follows as the importer writes path segments.
+            // follows as the importer writes path segments. A generic
+            // method's written instance adds its type arguments below.
             crate::languages::rust::names::method_path_name(
                 &path.iter().map(String::as_str).collect::<Vec<_>>(),
             )
@@ -246,6 +246,7 @@ impl Parser {
                         self.rust_impl_module.as_deref(),
                         &impl_type,
                         &name,
+                        &instance_arguments,
                     )?,
                 }
             }
@@ -325,7 +326,7 @@ impl Parser {
             let type_start = self.position;
             let parsed_type = self.parse_rust_type()?;
             self.record_rust_declared_value(&parameter_name, type_start);
-            self.record_rust_vec_param(&parameter_name, parsed_type.interface_type);
+            self.record_rust_indexed_param(&parameter_name, parsed_type.interface_type);
             let parsed = self.parse_parameter_array_suffix(parameter_name, parsed_type)?;
             parameters.push(parsed.parameter);
             if self.peek() != Some(&Token::Comma) {
@@ -350,7 +351,7 @@ impl Parser {
                 let type_start = self.position;
                 let parsed = self.parse_rust_type()?;
                 self.record_rust_declared_value("result", type_start);
-                self.record_rust_vec_param("result", parsed.interface_type);
+                self.record_rust_indexed_param("result", parsed.interface_type);
                 parsed
             }
         } else {
@@ -825,29 +826,35 @@ impl Parser {
         module: Option<&str>,
         impl_type: &str,
         method: &str,
+        arguments: &[String],
     ) -> Result<String, ClickError> {
-        let Some(module) = module else {
-            return Ok(crate::languages::rust::names::inherent_method_name(
-                None, impl_type, method,
-            ));
-        };
-        Ok(self
-            .rust_imported_inherent_method(impl_type, method)?
-            .unwrap_or_else(|| {
-                crate::languages::rust::names::inherent_method_name(Some(module), impl_type, method)
-            }))
+        if module.is_some()
+            && let Some(name) = self.rust_imported_inherent_method(impl_type, method, arguments)?
+        {
+            return Ok(name);
+        }
+        Ok(
+            crate::languages::rust::names::inherent_method_instance_name(
+                module, impl_type, method, arguments,
+            ),
+        )
     }
 
     /// The imported function that is inherent method `method` of the type
-    /// named `impl_type`, whatever module its `impl` block is in; none when
+    /// named `impl_type`, at the method's own type `arguments`, whatever module its `impl` block is in; none when
     /// the import has no such method.
     fn rust_imported_inherent_method(
         &self,
         impl_type: &str,
         method: &str,
+        arguments: &[String],
     ) -> Result<Option<String>, ClickError> {
-        let suffix =
-            crate::languages::rust::names::inherent_method_name(Some(""), impl_type, method);
+        let suffix = crate::languages::rust::names::inherent_method_instance_name(
+            Some(""),
+            impl_type,
+            method,
+            arguments,
+        );
         let methods = self.rust_inherent_methods.get_or_init(|| {
             let mut methods = BTreeMap::new();
             for name in self.locals_by_function.keys() {
@@ -880,13 +887,13 @@ impl Parser {
         if let [receiver, method] = path
             && self.rust_enum_types.contains_key(receiver)
         {
-            return self.rust_inherent_method(None, receiver, method);
+            return self.rust_inherent_method(None, receiver, method, &[]);
         }
         if let [parent @ .., _, method] = path
             && !parent.is_empty()
         {
             let impl_type = trait_instance_name(&path[..path.len() - 1], &[]);
-            if let Some(name) = self.rust_imported_inherent_method(&impl_type, method)? {
+            if let Some(name) = self.rust_imported_inherent_method(&impl_type, method, &[])? {
                 return Ok(name);
             }
         }
@@ -1031,7 +1038,7 @@ impl Parser {
                         path[..path.len() - 1].iter().map(String::as_str),
                     )
                 });
-                return self.rust_inherent_method(module.as_deref(), &impl_type, &method);
+                return self.rust_inherent_method(module.as_deref(), &impl_type, &method, &[]);
             }
             if self.peek() != Some(&Token::ColonColon) {
                 return self.rust_path_function(&path);
@@ -1126,7 +1133,7 @@ impl Parser {
                     path[..path.len() - 1].iter().map(String::as_str),
                 )
             });
-            let callee = self.rust_inherent_method(module.as_deref(), &impl_type, &method)?;
+            let callee = self.rust_inherent_method(module.as_deref(), &impl_type, &method, &[])?;
             let written = format!("{}::<{}>::{method}", path.join("::"), arguments.join(", "));
             return Ok((callee, Some(written)));
         }
@@ -1391,11 +1398,16 @@ impl Parser {
         let Some(element) = rust_scalar_type(&spelling) else {
             // A generic slice crosses a boundary as the imported loan
             // handle, including when it is a component of a split pair.
-            let mut handle = String::from(if mutable { "SliceMut" } else { "SliceRef" });
+            let constructor = crate::languages::rust::names::slice_handle(mutable);
+            let mut handle = String::from(constructor);
             crate::languages::rust::names::push_type_argument(&mut handle, &spelling);
             if let Some(ty) = self.rust_enum_types.get(&handle).copied() {
                 self.expect(Token::RBracket)?;
-                self.implied_library_modules.insert(VEC_MODULE);
+                self.implied_library_modules.insert(
+                    standard_library::handle_owner(constructor)
+                        .expect("library slice handle")
+                        .module,
+                );
                 return Ok(Some(InterfaceType::Parameter(ty)));
             }
             return Err(self.error(format!(
@@ -1432,7 +1444,7 @@ impl Parser {
 
     /// `*term` as the parser reads `*` on it: a struct's value is its
     /// fields' values, any other value the cell's contents.
-    fn rust_load_of(&mut self, term: &SyntaxTerm) -> Result<SyntaxTerm, ClickError> {
+    pub(super) fn rust_load_of(&mut self, term: &SyntaxTerm) -> Result<SyntaxTerm, ClickError> {
         if let Some(struct_name) = self.contract_expression_struct_name(term)
             && self.struct_layouts.contains_key(struct_name)
         {
@@ -1581,36 +1593,34 @@ impl Parser {
         }
     }
 
-    fn record_rust_vec_param(&mut self, name: &str, interface_type: InterfaceType) {
+    fn record_rust_indexed_param(&mut self, name: &str, interface_type: InterfaceType) {
         let (InterfaceType::Parameter(value_type)
         | InterfaceType::Pointer(interned!(InterfaceType::Parameter(value_type)))) =
             &interface_type
         else {
             return;
         };
-        if !matches!(value_type.primitive_instance(), Some(app) if app.name() == "Vec") {
+        let Some(owner) = value_type
+            .primitive_instance()
+            .and_then(|app| standard_library::indexed_owner(app.name()))
+        else {
             return;
-        }
-        self.rust_vec_params.insert(
-            name.to_string(),
-            matches!(
-                interface_type,
-                InterfaceType::Pointer(interned!(InterfaceType::Parameter(_)))
-            ),
-        );
-        self.implied_library_modules.insert(VEC_MODULE);
+        };
+        let reference = matches!(interface_type, InterfaceType::Pointer(_));
+        self.rust_indexed_params
+            .insert(name.to_string(), (reference, owner));
+        self.implied_library_modules.insert(owner.module);
     }
 
-    /// `v.len()` or `v[i]` of a `Vec` parameter: `vec::len(v)` or
-    /// `vec::get(v, i)`, of `*v` for a reference, as Rust reads through one.
-    pub(super) fn take_rust_vec_method(
+    /// Resolve the Rust shorthands against the nominal receiver type.
+    pub(super) fn take_rust_indexed_method(
         &mut self,
         name: &str,
     ) -> Result<Option<SyntaxTerm>, ClickError> {
-        let Some(&reference) = self.rust_vec_params.get(name) else {
+        let Some(&(reference, owner)) = self.rust_indexed_params.get(name) else {
             return Ok(None);
         };
-        let vector = if reference {
+        let receiver = if reference {
             SyntaxTerm::ProgramExpression(ProgramExpression::Load(Box::new(
                 ProgramExpression::Variable(name.into()),
             )))
@@ -1624,8 +1634,8 @@ impl Parser {
         {
             self.position += 4;
             return Ok(Some(SyntaxTerm::Call {
-                name: "click::rust::vec::len".to_string(),
-                arguments: vec![vector].into(),
+                name: owner.length.to_string(),
+                arguments: vec![receiver].into(),
             }));
         }
         if self.peek() == Some(&Token::LBracket) {
@@ -1633,8 +1643,8 @@ impl Parser {
             let index = self.parse_contract_expression()?;
             self.expect(Token::RBracket)?;
             return Ok(Some(SyntaxTerm::Call {
-                name: "click::rust::vec::get".to_string(),
-                arguments: vec![vector, index].into(),
+                name: owner.element.to_string(),
+                arguments: vec![receiver, index].into(),
             }));
         }
         Ok(None)
@@ -2147,7 +2157,7 @@ impl Parser {
                 let interface_type = component.interface_type;
                 // A borrowed library slice is one opaque program value.
                 let slice_handle = matches!(interface_type, InterfaceType::Parameter(ty)
-                    if !ty.is_type_parameter() && matches!(ty.algebraic_type().name(), "SliceRef" | "SliceMut"));
+                    if !ty.is_type_parameter() && standard_library::is_range_handle(ty.algebraic_type().name()));
                 let scalar_component = matches!(
                     interface_type,
                     InterfaceType::Int8

@@ -1241,7 +1241,52 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
     if state.memory().is_in_reallocating_block(&address) {
         return Some(UndefinedBehavior::ReallocatedPointerUse);
     }
-    freed_allocation_at(state, &address, assumptions).map(|_| UndefinedBehavior::FreedPointerUse)
+    if ended_allocation_at(state, &address, assumptions, |memory, place, is_live| {
+        memory.reallocating_block_equal_to(place, assumptions, is_live)
+    })
+    .is_some()
+    {
+        return Some(UndefinedBehavior::ReallocatedPointerUse);
+    }
+    freed_allocation_at(state, &address, assumptions)
+        .or_else(|| {
+            crate::instrumentation::measure_operation(
+                "kernel",
+                "freed pointer",
+                "folded owner facts",
+                || freed_allocation_told_by_folded_owner(state, &address, assumptions),
+            )
+        })
+        .map(|_| UndefinedBehavior::FreedPointerUse)
+}
+
+/// [`freed_allocation_at`] for a pointer read from a cell of a folded resource,
+/// under what that resource states about its own cells. Its facts are read for
+/// this question only and stay out of the proof.
+///
+/// Two keyed lookups find the resource: the view that holds the cell, and the
+/// owner it was projected from. Only that owner's clauses are read.
+fn freed_allocation_told_by_folded_owner(
+    state: &ExecutionState,
+    address: &Address,
+    assumptions: &PureFactContext,
+) -> Option<Address> {
+    let read = address.as_loaded_value()?;
+    let extent = crate::kernel::AccessExtent::Bytes(crate::kernel::C_POINTER_BYTE_WIDTH);
+    let resources = state.resources();
+    let view =
+        resources.member_keeping_access(&read.defining_address, extent, None, None, assumptions)?;
+    let Resource::Instance(instance) = resources.owner_projecting_view(view)?.resource() else {
+        return None;
+    };
+    let stated = crate::kernel::functions::folded_instance_facts(instance, state, assumptions);
+    if stated.is_empty() {
+        return None;
+    }
+    let told = stated
+        .into_iter()
+        .fold(assumptions.clone(), PureFactContext::assume_proposition);
+    freed_allocation_at(state, address, &told)
 }
 
 /// The freed allocation that `address` is known to point into, if any.
@@ -1249,6 +1294,21 @@ pub(in crate::kernel) fn freed_allocation_at(
     state: &ExecutionState,
     address: &Address,
     assumptions: &PureFactContext,
+) -> Option<Address> {
+    ended_allocation_at(state, address, assumptions, |memory, place, is_live| {
+        memory
+            .deallocated_heap_allocation_holding(place, assumptions)
+            .or_else(|| memory.deallocated_heap_allocation_equal_to(place, assumptions, is_live))
+    })
+}
+
+/// The allocation `find` gives for `address`, or for the pointer it was read
+/// as before the last few steps. `find` takes a test for a live place.
+fn ended_allocation_at(
+    state: &ExecutionState,
+    address: &Address,
+    assumptions: &PureFactContext,
+    find: impl Fn(&SymbolicMemory, &Address, &dyn Fn(FreedPlace) -> bool) -> Option<Address>,
 ) -> Option<Address> {
     // A live object, or its end, can have the address of the freed block's
     // end, or a new block that of its start. A null pointer is on a path where
@@ -1263,16 +1323,11 @@ pub(in crate::kernel) fn freed_allocation_at(
     let mut member = None;
     for _ in 0..=KEPT_STEPS {
         let earlier = place?;
-        let memory = state.memory();
-        let freed = memory
-            .deallocated_heap_allocation_holding(&earlier, assumptions)
-            .or_else(|| {
-                memory.deallocated_heap_allocation_equal_to(&earlier, assumptions, |freed| {
-                    known_apart(address, freed) || known_apart(&earlier, freed)
-                })
-            });
-        if freed.is_some() {
-            return freed;
+        let ended = find(state.memory(), &earlier, &|freed| {
+            known_apart(address, freed) || known_apart(&earlier, freed)
+        });
+        if ended.is_some() {
+            return ended;
         }
         place = state.read_before_kept(&earlier, &mut member, assumptions);
     }
@@ -3053,14 +3108,13 @@ pub(in crate::kernel) fn enum_variant_paths(
     Ok(Ok(paths))
 }
 
-/// `value is variant` as a `bool`, on each path [`enum_variant_paths`]
-/// splits `value` into.
 /// `term is variant` as one `Bool`, without splitting `term` into its
 /// variants: beside a live state a split cannot invent the fields' witnesses
 /// ([`ExecutionBudget::beside_live_state`]). A variant without fields is the
 /// equation with its constructor; when every other variant is without
 /// fields, as `Option::Some` is, it is unequal to each of theirs. `None` for
-/// a type with two variants that carry fields.
+/// a type with two variants that carry fields, whose test is a match
+/// ([`crate::kernel::spec::variant_test_match`]).
 fn enum_is_without_witnesses(term: &AlgebraicTerm, variant: &str) -> Option<StoredConditionTerm> {
     let equals = |name: &str| {
         StoredConditionTerm::algebraic_equal(
@@ -3130,6 +3184,8 @@ fn evaluate_program_slice_component_paths(
     )
 }
 
+/// `value is variant` as a `bool`, on each path [`enum_variant_paths`]
+/// splits `value` into.
 fn evaluate_program_enum_is_paths(
     state: &ExecutionState,
     value: &ProgramExpression,
@@ -3186,10 +3242,20 @@ fn evaluate_program_enum_is_paths(
         };
         if budget.refuses_execution_identities()
             && known_enum_constructor(&term, &facts, assumptions).is_none()
-            && let Some(test) = enum_is_without_witnesses(&term, variant)
+            && let Some(test) = match enum_is_without_witnesses(&term, variant) {
+                Some(test) => Some(ProgramValue::of_stored_bool(test)),
+                None => crate::kernel::spec::variant_test_match(
+                    state,
+                    &term,
+                    variant,
+                    assumptions,
+                    budget,
+                )?
+                .map(ExecutionValue::into_native),
+            }
         {
             paths.push(ExpressionPath {
-                outcome: ExpressionOutcome::Value(ProgramValue::of_stored_bool(test)),
+                outcome: ExpressionOutcome::Value(test),
                 facts,
                 obligations,
             });
@@ -3711,6 +3777,8 @@ pub(super) fn prepare_indexed_read_requirements(
     let plan = indexed_access_plan(state, target, IndexedAccess::Read)?;
     let (base, wide) = match plan.storage {
         IndexedStorage::LocalArray(slot) => (slot, false),
+        // The read itself says what these bytes owe.
+        IndexedStorage::HeldRange { range, .. } if range.promises_no_value => return None,
         IndexedStorage::HeldRange { base, wide, .. } => (base.address(), wide),
     };
     let address = base.offset_by_typed_elements(
@@ -3967,7 +4035,10 @@ pub(super) fn prepare_indexed_entry_value(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Option<ExecutionValuePath>> {
-    if range.has_holes() || base.access_provenance() != range.access_provenance() {
+    if range.has_holes()
+        || range.promises_no_value
+        || base.access_provenance() != range.access_provenance()
+    {
         return Ok(None);
     }
     let width = value_type.byte_width();
@@ -4384,7 +4455,17 @@ fn read_retained_lvalue_paths_without_ranges(
                 let abstract_object = matches!(lvalue.value_type,
                     ProgramType::Parameter(parameter) if parameter.has_abstract_size());
                 let read_authority: ReadAuthority = if !(is_external || require_owned) {
-                    false.into()
+                    // This function's own storage needs no permission, but only
+                    // its clause can say an object without a size is written.
+                    if abstract_object {
+                        let object = MemoryRange::access(pointer.clone(), lvalue.value_type);
+                        state
+                            .resources()
+                            .object_read(&object, &effective_assumptions)
+                            .without_permission()
+                    } else {
+                        false.into()
+                    }
                 } else if returned_aggregate {
                     true.into()
                 } else if !require_owned && assumptions.should_allow_symbolic_contract_loads() {
@@ -4392,14 +4473,10 @@ fn read_retained_lvalue_paths_without_ranges(
                 } else {
                     crate::kernel::api::with_extended_dag_bridging(|| {
                         if abstract_object {
-                            state
-                                .resources()
-                                .permits_object_access(
-                                    &MemoryRange::access(pointer.clone(), lvalue.value_type),
-                                    false,
-                                    &effective_assumptions,
-                                )
-                                .into()
+                            state.resources().object_read(
+                                &MemoryRange::access(pointer.clone(), lvalue.value_type),
+                                &effective_assumptions,
+                            )
                         } else {
                             let mut authority = state.resources().designated_memory_read(
                                 pointer,
@@ -4543,7 +4620,20 @@ fn read_retained_lvalue_paths_without_ranges(
                     }?;
                     Some((entry, point))
                 });
+                let mut obligations = obligations;
                 let mut paths = if let Some((entry, point)) = entry_read {
+                    // Bytes nothing changed since entry may never have been
+                    // written: the entry did not know of a body opened since.
+                    if !SpecificationAccessScope::is_active() {
+                        super::memory_loads::owe_entry_cell_read(
+                            state,
+                            pointer,
+                            lvalue.value_type,
+                            read_authority,
+                            &effective_assumptions,
+                            &mut obligations,
+                        );
+                    }
                     let evaluate = if SpecificationAccessScope::is_active() {
                         super::memory_loads::evaluate_retained_indexed_read
                     } else {

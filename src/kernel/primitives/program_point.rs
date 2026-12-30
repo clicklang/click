@@ -1494,6 +1494,17 @@ impl PathLink {
         self
     }
 
+    /// The state this point recorded, when `memory` is a verified view of it:
+    /// one that names more cells, or says more of which bytes are written. Any
+    /// other memory is its own state. A function entry's setup is no view: the
+    /// entry records its memory without the cells setup names. One lookup.
+    pub(super) fn state_viewed_as(&self, memory: SharedMemory) -> SharedMemory {
+        if self.1 != IndexedView::Materialized(memory.arena_id()) || self.2 != EntrySetup::CLOSED {
+            return memory;
+        }
+        self.node().map_or(memory, |node| node.memory.clone())
+    }
+
     /// The point of a proposition built only to look a fact up by its
     /// memory: lookups compare no point, so it needs none. It goes when
     /// fact indexes are keyed by point.

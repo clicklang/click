@@ -3,7 +3,7 @@ import click::integer;
 import click::separation;
 
 resource maybe_bytes(p: void*, n: uint64) {
-    if p != 0 { owns (p as (uint8*))[0..n]; }
+    if p != 0 { owns uninitialized((p as (uint8*))[0..n]); }
 }
 
 contract void* Allocate(uint64 size) {
