@@ -3259,7 +3259,10 @@ impl Parser {
         let mut resource_definitions = Vec::new();
         let mut theorem_definitions = Vec::new();
         let mut deferred_theorems = Vec::new();
-        let mut bounds = bounds::Catalog::with_resources(std::mem::take(&mut self.resource_bounds));
+        let mut bounds = bounds::Catalog::for_source(
+            std::mem::take(&mut self.resource_bounds),
+            self.rust_copy_parameters.values().flatten(),
+        );
         if let Some(member) = self.program_predicate {
             self.implied_library_modules
                 .insert(member.register(&mut bounds));

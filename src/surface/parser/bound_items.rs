@@ -17,7 +17,7 @@ impl Parser {
     ) -> Result<(), ClickError> {
         self.expect_ident_spelling("bound")?;
         let name = self.expect_ident("bound name")?;
-        if bounds::builtin(&name) && (!self.library_primitives || name == "Packable") {
+        if bounds::automatic(&name) || (!self.library_primitives && bounds::builtin(&name)) {
             return Err(self.error(format!("cannot redefine built-in bound `{name}`")));
         }
         self.expect(Token::LessThan)?;
@@ -128,13 +128,13 @@ impl Parser {
         let (type_parameters, type_bounds) = self.parse_click_type_parameters()?;
         let name = self.expect_ident("instance bound")?;
         generics::validate_type_parameter_list("instance", &name, &type_parameters)?;
-        if bounds::builtin(&name) && (!self.library_primitives || name == "Packable") {
+        if bounds::automatic(&name) || (!self.library_primitives && bounds::builtin(&name)) {
             return Err(self.error(format!(
                 "cannot declare an instance of built-in bound `{name}`"
             )));
         }
         if self.peek() != Some(&Token::LessThan) {
-            return Err(self.error("expected a concrete type in `instance Bound<Type>`"));
+            return Err(self.error("expected a type in `instance Bound<Type>`"));
         }
         let outer = self.names.replace(
             NameKind::TypeParameter,
@@ -144,7 +144,7 @@ impl Parser {
         self.names.replace(NameKind::TypeParameter, outer);
         let mut types = parsed?;
         if types.len() != 1 {
-            return Err(self.error("a bound takes one concrete type argument"));
+            return Err(self.error("a bound takes one type argument"));
         }
         if !type_parameters.is_empty() {
             // One constructor determines the instance. Its argument slots

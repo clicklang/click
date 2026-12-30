@@ -193,40 +193,101 @@ pub(super) fn check_requirements(
     catalog: &bounds::Catalog,
     allowed: &TypeBounds,
 ) -> Result<(), String> {
-    check_visible_requirements(required, ty, || Ok(datatypes), catalog, None, allowed)
+    Evidence {
+        catalog,
+        imports: None,
+        allowed,
+        source: None,
+    }
+    .check(required, ty, || Ok(datatypes))
 }
 
-/// During declaration expansion imported instances are still in their
-/// defining catalog. Use the same evidence check before replacing a member
-/// by its implementation as after linking the modules.
-pub(super) fn check_visible_requirements<'d>(
-    required: &TypeBound,
-    ty: &ClickType,
-    datatypes: impl Fn() -> Result<&'d crate::kernel::DatatypeDeclarations, String>,
-    catalog: &bounds::Catalog,
-    imports: Option<&bounds::Catalog>,
-    allowed: &TypeBounds,
-) -> Result<(), String> {
-    bounds::visit_requirements(required, ty, &mut |name, ty| {
-        match name {
-            "Packable" => check_packable(ty, datatypes()?, allowed)?,
-            "uintn" | "intn" => check_native(ty, Some(allowed), name)?,
-            _ => {
-                if let Some(p) = forwarded_parameter(ty) {
-                    let supplied = matches!(ty, ClickType::Program(InterfaceType::Parameter(_)))
-                        && catalog.program_bounds.contains(name);
-                    if !supplied && !allowed.get(p).is_some_and(|set| set.contains(name)) {
-                        return Err(format!(
-                            "type parameter `{p}` requires the bound `{p}: {name}`"
-                        ));
+/// A logical parameter, an enclosing resource parameter and a compiler
+/// parameter have different scopes. All applications follow the same
+/// instance and parent rules after selecting the caller's evidence.
+pub(super) struct Evidence<'a> {
+    pub catalog: &'a bounds::Catalog,
+    pub imports: Option<&'a bounds::Catalog>,
+    pub allowed: &'a TypeBounds,
+    pub source: Option<&'a bounds::Catalog>,
+}
+
+impl Evidence<'_> {
+    pub(super) fn check<'d>(
+        &self,
+        required: &TypeBound,
+        ty: &ClickType,
+        datatypes: impl Fn() -> Result<&'d crate::kernel::DatatypeDeclarations, String>,
+    ) -> Result<(), String> {
+        bounds::visit_requirements(required, ty, &mut |name, ty| {
+            match name {
+                "Packable" => check_packable(ty, datatypes()?, self.allowed)?,
+                "uintn" | "intn" => check_native(ty, Some(self.allowed), name)?,
+                _ => {
+                    if let Some(p) = forwarded_parameter(ty) {
+                        // A resource parameter may be represented by a program
+                        // type. Its own declaration still takes precedence over
+                        // compiler evidence for an unrelated parameter.
+                        let supplied = if let Some(local) = self.allowed.get(p) {
+                            local.contains(name)
+                        } else if matches!(ty, ClickType::Program(InterfaceType::Parameter(_))) {
+                            let scope = self.source.unwrap_or(self.catalog);
+                            scope.program_bounds.contains(name)
+                                || scope
+                                    .program_parameters
+                                    .get(p)
+                                    .is_some_and(|set| set.contains(name))
+                        } else {
+                            false
+                        };
+                        if !supplied {
+                            return Err(if self.source.is_some() && bounds::automatic(name) {
+                                format!("requires `{p}: {name}`")
+                            } else {
+                                format!("type parameter `{p}` requires the bound `{p}: {name}`")
+                            });
+                        }
+                    } else if matches!(name, "Copy" | "TrivialDrop") {
+                        check_value_bound(
+                            ty,
+                            name,
+                            self.source.is_some_and(|s| s.resources.native),
+                        )?;
+                    } else {
+                        return self
+                            .catalog
+                            .visible_instance(name, ty, self.imports)
+                            .map(Some);
                     }
-                } else {
-                    return catalog.visible_instance(name, ty, imports).map(Some);
                 }
             }
+            Ok(None)
+        })
+    }
+}
+
+/// Copy concerns the scalar value, never the permission to an object it
+/// addresses. Pure mathematical models have no program cleanup, but that
+/// says nothing about the nominal owner in a source language.
+fn check_value_bound(ty: &ClickType, name: &str, native: bool) -> Result<(), String> {
+    let satisfied = match ty {
+        ClickType::Program(t) => {
+            t.is_c_arithmetic()
+                || matches!(t, InterfaceType::Int128 | InterfaceType::UInt128)
+                || (!native && t.is_object_pointer())
         }
-        Ok(None)
-    })
+        ClickType::Integer => !native,
+        ClickType::Algebraic(_) => !native && name == "TrivialDrop",
+        _ => false,
+    };
+    if satisfied {
+        Ok(())
+    } else {
+        Err(format!(
+            "requires `{}: {name}`",
+            validation::describe_click_type(ty)
+        ))
+    }
 }
 
 // Concrete callback and resource arguments can also enter at a proof
@@ -242,6 +303,13 @@ fn check_bound_instances(
             .ok_or_else(|| format!("unresolved type parameter `{name}`"))?;
         if bound.contains("Packable") {
             check_packable_leaf(ty)?;
+        }
+        if forwarded_parameter(ty).is_none() {
+            for name in ["Copy", "TrivialDrop"] {
+                if bound.contains(name) {
+                    check_value_bound(ty, name, false)?;
+                }
+            }
         }
         for family in ["uintn", "intn"] {
             if bound.contains(family) {

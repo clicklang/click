@@ -330,28 +330,27 @@ impl ConstructorTypes {
                 let declarations = &self.declarations;
                 for (p, ty) in target.instance.type_parameters.iter().zip(target.arguments) {
                     if let Some(required) = target.instance.type_bounds.get(p) {
-                        generics::check_visible_requirements(
-                            required,
-                            ty,
-                            || {
-                                declarations
-                                    .packability
-                                    .get_or_init(|| {
-                                        datatype_declarations::compile(
-                                            &declarations
-                                                .datatypes
-                                                .values()
-                                                .cloned()
-                                                .collect::<Vec<_>>(),
-                                        )
-                                    })
-                                    .as_ref()
-                                    .map_err(Clone::clone)
-                            },
-                            &declarations.bounds,
-                            declarations.imports.as_deref(),
-                            &self.variables.borrow().type_bounds,
-                        )
+                        generics::Evidence {
+                            catalog: &declarations.bounds,
+                            imports: declarations.imports.as_deref(),
+                            allowed: &self.variables.borrow().type_bounds,
+                            source: None,
+                        }
+                        .check(required, ty, || {
+                            declarations
+                                .packability
+                                .get_or_init(|| {
+                                    datatype_declarations::compile(
+                                        &declarations
+                                            .datatypes
+                                            .values()
+                                            .cloned()
+                                            .collect::<Vec<_>>(),
+                                    )
+                                })
+                                .as_ref()
+                                .map_err(Clone::clone)
+                        })
                         .map_err(ClickError::new)?;
                     }
                 }

@@ -9689,6 +9689,28 @@ fn charon_resource_bounds_are_local_to_the_binder() {
     let project = Project::from_fixture("design/charon-trial/owned-generics");
     fs::write(project.root.join("borrow.click"), OWNED_GENERICS_SIDECAR).unwrap();
     let prepared = project.prepared().unwrap();
+    // The same compiler evidence applies to calls of ordinary bounded
+    // predicates. Each T here denotes the parameter of its own declaration.
+    let bounded = OWNED_GENERICS_SIDECAR
+        .replace(
+            "import click::separation;",
+            "import click::separation;\npredicate valid<X: Copy>(x: X) { true }",
+        )
+        .replace(
+            "fn owned_generics::duplicate<T: Copy>(x: T, out: &mut T) -> T {",
+            "fn owned_generics::duplicate<T: Copy>(x: T, out: &mut T) -> T { requires valid<T>(x);",
+        );
+    assert!(bounded.contains("requires valid<T>(x);"));
+    ProgramVerificationSession::new_program_prepared(&bounded, &prepared)
+        .unwrap_or_else(|error| panic!("{error}"));
+    let unbounded = bounded.replace(
+        "fn owned_generics::discard<T>(x: T) {",
+        "fn owned_generics::discard<T>(x: T) { requires valid<T>(x);",
+    );
+    let error = ProgramVerificationSession::new_program_prepared(&unbounded, &prepared)
+        .err()
+        .expect("discard has no Copy bound");
+    assert!(error.report().contains("T: Copy"), "{error}");
     for (bound, argument) in [
         ("Copy", "T"),
         ("TrivialDrop", "T"),

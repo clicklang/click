@@ -54,7 +54,7 @@ pub(in crate::surface) fn check_proofs(
     for (parameter, bounds) in required {
         let ty = &substitution[parameter];
         visit_requirements(bounds, ty, &mut |owner, ty| {
-            if generics::forwarded_parameter(ty).is_some() || owner == "Packable" {
+            if generics::forwarded_parameter(ty).is_some() || automatic(owner) {
                 return Ok(None);
             }
             // Only local and imported instances have comparable ranks.

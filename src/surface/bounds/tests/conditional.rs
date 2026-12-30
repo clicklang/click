@@ -61,13 +61,16 @@ fn a_generic_function_binding_only_calls_the_selected_payload_operation() {
     let source = "
         spec enum Maybe<T> { None, Some(T) }
         bound Count<T> { function count(x: T) -> Integer; }
-        function forward<A: Count>(x: A) -> Integer { Count::count(x) }
+        function first<A: Count, B: Count>(x: A, y: B) -> Integer { Count::count(x) }
+        function forward<L: Count, R: Count>(l: L, r: R) -> Integer { first(r, l) }
         function total<U: Count>(m: Maybe<U>) -> Integer {
-            match m { Maybe::None => 0, Maybe::Some(y) => forward(y), }
+            match m { Maybe::None => 0, Maybe::Some(y) => forward(m, y), }
         }
         instance<A: Count> Count<Maybe<A>> { function count = total; }";
     parser::parse(source).unwrap();
-    let error = parser::parse(&source.replace("forward(y)", "forward(m)")).unwrap_err();
+    // The same arguments flow through both helpers. Only the slot ultimately
+    // inspected by Count::count determines whether there is a cycle.
+    let error = parser::parse(&source.replace("first(r, l)", "first(l, r)")).unwrap_err();
     assert!(error.message().contains("circular operation"), "{error}");
 }
 
@@ -89,4 +92,86 @@ fn a_law_can_rely_on_the_same_observation_of_a_strict_child() {
     parser::parse(source).unwrap();
     let error = parser::parse(&source.replace("X: Test", "X: Parent")).unwrap_err();
     assert!(error.message().contains("independent of memory"), "{error}");
+}
+
+#[test]
+fn a_constructor_checks_value_bounds_in_both_logic_and_resource_scopes() {
+    let declarations = "
+        spec enum Maybe<T> { None, Some(T) }
+        bound Key<T> extends Copy<T> {}
+        bound Label<T> {}
+        instance<X: Copy> Label<Maybe<X>> {}
+        predicate labelled<T: Label>(x: T) { true }";
+    for body in [
+        "predicate p<K: Key>(x: Maybe<K>) { labelled(x) }",
+        "abstract resource ticket<T: Label>();
+         resource nested<K: Key>() { owns ticket<Maybe<K>>(); }",
+    ] {
+        project(declarations, body).unwrap();
+        let error = project(declarations, &body.replace("K: Key", "K: TrivialDrop")).unwrap_err();
+        assert!(error.message().contains("K: Copy"), "{error}");
+    }
+    let error =
+        parser::parse(&format!("{declarations} instance Key<Maybe<int32>> {{}}")).unwrap_err();
+    assert!(error.message().contains("Maybe<int32>: Copy"), "{error}");
+}
+
+#[test]
+fn compiler_evidence_is_local_to_a_program_parameter() {
+    let key = String::from("T");
+    let mut file = parser::parse_file_items("").unwrap();
+    file.bounds = Catalog::for_source(ResourceBounds::default(), std::iter::once(&key)).into();
+    resolve(&mut file, None, None).unwrap();
+    let env = ClickFunctionEnvironment::new(&[]);
+    let check = |ty: ClickType, scope: &TypeBounds| {
+        generics::check_requirements(
+            &TypeBound::from(["TrivialDrop".to_owned()]),
+            &ty,
+            env.datatypes().unwrap(),
+            &file.bounds,
+            scope,
+        )
+    };
+    let program = |p| {
+        ClickType::Program(InterfaceType::Parameter(
+            crate::kernel::TypeParameterName::intern(p),
+        ))
+    };
+    check(program("T"), &NO_TYPE_BOUNDS).unwrap();
+    assert!(check(program("U"), &NO_TYPE_BOUNDS).is_err());
+    assert!(check(ClickType::Parameter(key.clone()), &NO_TYPE_BOUNDS).is_err());
+    // A same-named C resource parameter can itself have a program type.
+    let local = TypeBounds::from([(key, TypeBound::new())]);
+    assert!(check(program("T"), &local).is_err());
+}
+
+#[test]
+fn a_law_witness_cannot_obtain_itself_through_another_instance() {
+    let source = "
+        spec enum Maybe<T> { None, Some(T) }
+        bound Id<T> {
+            function id(x: T) -> T;
+            law keep(v: T) { ensures id(v) == v; }
+        }
+        function identity<X>(x: Maybe<X>) -> Maybe<X> { x }
+        bound Outer<T> {}
+        instance<U: Id> Outer<Maybe<U>> {}
+        theorem through<A: Outer>(z: A) { ensures z == z; }
+        theorem holds<Y: Id>(y: Maybe<Y>) {
+            ensures identity(y) == y by { reveal(identity(y)); close(); }
+        }
+        instance<U: Id> Id<Maybe<U>> { function id = identity; law keep = holds; }
+        theorem works<T: Id>(x: Maybe<T>) {
+            ensures Id::id(x) == x by { apply(Id::keep(x)); close(); }
+        }";
+    verification::verify_click_theorems(source).unwrap();
+    let circular = source.replace(
+        "reveal(identity(y));",
+        "apply(through<Maybe<Maybe<Y>>>(Maybe::Some(y))); reveal(identity(y));",
+    );
+    let error = verification::verify_click_theorems(&circular).unwrap_err();
+    assert!(
+        error.message().contains("Id<Maybe<Y>>` is unavailable"),
+        "{error}"
+    );
 }

@@ -61,6 +61,9 @@ impl std::fmt::Debug for InstanceSite {
 /// visible. Keep typed arguments until the ordinary bound checks run.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(super) struct ResourceBounds {
+    /// Native template arguments must meet the source profile. A logical
+    /// representation alone never certifies a Rust or C++ owner.
+    pub native: bool,
     pub scopes: BTreeMap<String, TypeBounds>,
     pub uses: Vec<ResourceUse>,
 }
@@ -81,6 +84,8 @@ pub(super) struct Catalog {
     /// Bounds that the source language supplies at an abstract program
     /// parameter. This evidence never applies to a logical type parameter.
     pub program_bounds: TypeBound,
+    /// Per-binder evidence keyed by the compiler's scoped parameter name.
+    pub program_parameters: TypeBounds,
     /// Program declarations can follow the instance which names them.
     /// Consumed when this module's contracts are linked.
     pub preconditions: BTreeMap<String, String>,
@@ -98,8 +103,14 @@ fn declaration_error(message: impl Into<String>) -> ClickError {
     ClickError::new(message).with_kind(ClickErrorKind::Type)
 }
 
+/// These bounds have no user declarations, members or law witnesses.
+/// Only the verifier and source frontends supply their evidence.
+pub(super) fn automatic(name: &str) -> bool {
+    matches!(name, "Packable" | "Copy" | "TrivialDrop")
+}
+
 pub(super) fn builtin(name: &str) -> bool {
-    matches!(name, "Packable" | "uintn" | "intn")
+    automatic(name) || matches!(name, "uintn" | "intn")
 }
 
 // These two operations have no Click body or user binding. A native
@@ -109,9 +120,15 @@ fn native_width(owner: &str, slot: &str) -> bool {
 }
 
 impl Catalog {
-    pub fn with_resources(resources: ResourceBounds) -> Self {
+    pub fn for_source<'a>(
+        resources: ResourceBounds,
+        copy_parameters: impl Iterator<Item = &'a String>,
+    ) -> Self {
         Self {
             resources,
+            program_parameters: copy_parameters
+                .map(|key| (key.clone(), TypeBound::from(["Copy".into()])))
+                .collect(),
             ..Self::default()
         }
     }
@@ -126,6 +143,7 @@ impl Catalog {
             && self.declarations.is_empty()
             && self.instances.is_empty()
             && self.program_bounds.is_empty()
+            && self.program_parameters.is_empty()
             && self.resources.scopes.is_empty()
     }
 
@@ -177,6 +195,8 @@ impl Catalog {
         self.resources
             .scopes
             .extend(source.resources.scopes.clone());
+        self.program_parameters
+            .extend(source.program_parameters.clone());
         let offset = self.proof_order.len();
         self.proof_order.extend(
             source
@@ -249,6 +269,7 @@ pub(super) fn resolve(
     laws::prepare(file);
     let catalog = std::sync::Arc::make_mut(&mut file.bounds);
     let mut resources = std::mem::take(&mut catalog.resources);
+    let mut program_parameters = std::mem::take(&mut catalog.program_parameters);
     let mut instances = std::mem::take(&mut catalog.instances);
     let visible = |name: &str| {
         file.bounds
@@ -280,6 +301,7 @@ pub(super) fn resolve(
                 .map(|t| &mut t.type_bounds),
         )
         .chain(resources.scopes.values_mut())
+        .chain(std::iter::once(&mut program_parameters))
         .chain(
             instances
                 .values_mut()
@@ -295,6 +317,9 @@ pub(super) fn resolve(
             }
         }
         required.extend(parents);
+        if required.contains("Copy") {
+            required.insert("TrivialDrop".into());
+        }
         // A user bound may itself extend a native family. Expand that
         // family's fixed guarantees here, once on the declaration.
         if required.contains("uintn") || required.contains("intn") {
@@ -306,6 +331,7 @@ pub(super) fn resolve(
     }
     let catalog = std::sync::Arc::make_mut(&mut file.bounds);
     catalog.resources = resources;
+    catalog.program_parameters = program_parameters;
     catalog.instances = instances;
     Ok(())
 }
@@ -321,15 +347,21 @@ pub(super) fn check_parents(
             .owner
             .as_deref()
             .map_or(&NO_TYPE_BOUNDS, |name| local.bounds.resource_scope(name));
-        generics::check_requirements(required, &usage.argument, datatypes, &file.bounds, allowed)
-            .map_err(|error| {
+        generics::Evidence {
+            catalog: &file.bounds,
+            imports: None,
+            allowed,
+            source: Some(&local.bounds),
+        }
+        .check(required, &usage.argument, || Ok(datatypes))
+        .map_err(|error| {
             let site = usage
                 .site
                 .0
                 .as_ref()
                 .map(|pos| format!("{pos}: "))
                 .unwrap_or_default();
-            declaration_error(format!("{site}{} `{}`: {error}", usage.kind, usage.family))
+            declaration_error(format!("{site}{} `{}` {error}", usage.kind, usage.family))
         })?;
     }
     if local.bounds.instances.is_empty() {
@@ -782,7 +814,10 @@ mod tests {
         project(declarations, entry).unwrap();
         for (source, expected) in [
             (entry.replace("int32", "uint32"), "no instance of `Label`"),
-            (entry.replace("K: Label", "K"), "K: Label"),
+            (
+                entry.replace("K: Label", "K"),
+                "requires the bound `K: Label`",
+            ),
             (
                 entry.replace("K: Label", "K: Unknown"),
                 "unknown bound `Unknown`",
@@ -1134,6 +1169,10 @@ mod tests {
             ("bound B<T> {} instance B<Missing> {}", "unknown"),
             ("bound uintn<T> {}", "built-in"),
             ("instance Packable<uint32> {}", "built-in"),
+            ("bound Copy<T> {}", "built-in"),
+            ("bound TrivialDrop<T> {}", "built-in"),
+            ("instance Copy<uint32> {}", "built-in"),
+            ("instance TrivialDrop<uint32> {}", "built-in"),
             (
                 "function f<T: Packable + Packable>(x: T) -> T { x }",
                 "duplicate bound",

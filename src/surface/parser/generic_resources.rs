@@ -41,19 +41,9 @@ struct Block {
     /// Its type parameters' names.
     names: Vec<String>,
     /// Include unbounded parameters so an outer scope cannot supply evidence.
-    bounds: BTreeMap<String, Option<Requirement>>,
-    /// Logical bounds select checked methods, independently of ownership.
-    traits: TypeBounds,
+    bounds: TypeBounds,
     /// Slots in the signature and body, relative to the parameter list.
     bindings: Vec<Binding>,
-}
-
-/// Copyable values in the supported source profiles need no cleanup.
-/// Neither requirement changes a resource's permissions.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Requirement {
-    Copy,
-    TrivialDrop,
 }
 
 impl Block {
@@ -71,20 +61,18 @@ impl Block {
         arguments: &[String],
         owner: Option<&Block>,
         requirements: &mut bounds::ResourceBounds,
-        concrete: impl Fn(usize) -> Result<ClickType, ClickError>,
-    ) -> Result<(), ClickError> {
-        if self.traits.is_empty() {
-            return Ok(());
-        }
+        concrete: impl Fn(usize) -> ClickType,
+    ) {
         for (index, (parameter, argument)) in self.names.iter().zip(arguments).enumerate() {
-            if !self.traits.contains_key(parameter) {
+            crate::instrumentation::record_deterministic_work(1);
+            if self.bounds[parameter].is_empty() {
                 continue;
             }
             let binder = owner.filter(|b| b.bounds.contains_key(argument));
             let mut ty = if binder.is_some() {
                 ClickType::Parameter(argument.clone())
             } else {
-                concrete(index)?
+                concrete(index)
             };
             generics::normalize_argument(&mut ty);
             requirements.uses.push(bounds::ResourceUse {
@@ -96,36 +84,6 @@ impl Block {
                 owner: owner.map(|b| b.family.clone()),
             });
         }
-        Ok(())
-    }
-
-    fn check_arguments(
-        &self,
-        name: &str,
-        arguments: &[String],
-        owner: Option<&Block>,
-        evidence: impl Fn(usize, &str) -> Option<Requirement>,
-        position: &SourcePosition,
-    ) -> Result<(), ClickError> {
-        for (index, (parameter, argument)) in self.names.iter().zip(arguments).enumerate() {
-            crate::instrumentation::record_deterministic_work(1);
-            let Some(required) = self.bounds[parameter] else {
-                continue;
-            };
-            let available = owner
-                .and_then(|block| block.bounds.get(argument).copied())
-                .unwrap_or_else(|| evidence(index, argument));
-            if available != Some(required) && available != Some(Requirement::Copy) {
-                return Err(error_at(
-                    position,
-                    format!(
-                        "{} `{name}` requires `{argument}: {required:?}` for parameter `{parameter}`",
-                        self.kind()
-                    ),
-                ));
-            }
-        }
-        Ok(())
     }
 }
 
@@ -410,38 +368,9 @@ impl Parser {
                 .map(|arg| ContractType::click(arg, leaf))
                 .collect::<Vec<_>>();
             let types = spellings(&args, &self.positions[at])?;
-            block.check_arguments(
-                &name,
-                &types,
-                owner,
-                |i, name| {
-                    if cpp {
-                        cpp_concrete(name).then_some(Requirement::Copy)
-                    } else {
-                        match &arguments[i] {
-                            ClickType::Program(ty)
-                                if ty.is_c_arithmetic()
-                                    || matches!(
-                                        ty,
-                                        InterfaceType::Int128 | InterfaceType::UInt128
-                                    )
-                                    || ty.is_object_pointer() =>
-                            {
-                                Some(Requirement::Copy)
-                            }
-                            ClickType::Integer => Some(Requirement::Copy),
-                            // Pure models have no program destructor. This says
-                            // nothing about permissions associated with a model.
-                            ClickType::Algebraic(_) => Some(Requirement::TrivialDrop),
-                            _ => None,
-                        }
-                    }
-                },
-                &self.positions[at],
-            )?;
             block.record_uses(&self.positions[at], &types, owner, requirements, |i| {
-                Ok(arguments[i].clone())
-            })?;
+                arguments[i].clone()
+            });
             index = self.position;
             uses.insert(at, (name, args, index));
         }
@@ -470,7 +399,10 @@ pub(super) fn expand_generic_resources(
     ),
     ClickError,
 > {
-    let mut requirements = bounds::ResourceBounds::default();
+    let mut requirements = bounds::ResourceBounds {
+        native: !matches!(frontend, Frontend::Click(_)),
+        ..Default::default()
+    };
     let concrete: fn(&str) -> bool = match frontend {
         Frontend::Click(_) => click_builtin,
         Frontend::Rust(_) => rust_concrete,
@@ -544,10 +476,10 @@ pub(super) fn expand_generic_resources(
         blocks
             .iter()
             .map(|(name, block)| {
-                if !block.traits.is_empty() {
+                if block.bounds.values().any(|set| !set.is_empty()) {
                     requirements
                         .scopes
-                        .insert(name.clone(), block.traits.clone());
+                        .insert(name.clone(), block.bounds.clone());
                 }
                 // A C ABI needs concrete types. Check each selected signature
                 // and body as an ordinary named contract, never an abstract ABI.
@@ -654,17 +586,6 @@ pub(super) fn expand_generic_resources(
         if let Frontend::Rust(keys) = &frontend
             && let Some(block) = blocks.get(&name)
         {
-            block.check_arguments(
-                &name,
-                &arguments,
-                containing.map(|(_, (_, owner))| *owner),
-                |_, argument| {
-                    let copy = super::rust_syntax::rust_scalar_type(argument).is_some()
-                        || (containing.is_none() && keys.contains(argument));
-                    copy.then_some(Requirement::Copy)
-                },
-                &source[index].1,
-            )?;
             block.record_uses(
                 &source[index].1,
                 &arguments,
@@ -672,15 +593,20 @@ pub(super) fn expand_generic_resources(
                 &mut requirements,
                 |i| {
                     let arg = &arguments[i];
-                    let ty = super::rust_syntax::rust_scalar_type(arg);
-                    ty.map(ClickType::Program).ok_or_else(|| {
-                        error_at(
-                            &source[index].1,
-                            format!("resource `{name}` lacks bound evidence for `{arg}`"),
-                        )
-                    })
+                    if let Some(scalar) = super::rust_syntax::rust_scalar_type(arg) {
+                        ClickType::Program(scalar)
+                    } else if containing.is_none() && keys.contains(arg) {
+                        // Only an importer-issued key denotes a compiler parameter.
+                        ClickType::Program(InterfaceType::Parameter(
+                            crate::kernel::TypeParameterName::intern(arg),
+                        ))
+                    } else {
+                        // No logical representation for this nominal argument.
+                        // Its spelling must not select a same-named model.
+                        ClickType::Parameter(arg.clone())
+                    }
                 },
-            )?;
+            );
         }
         if containing.is_none()
             && let Some(local) = instances.get_mut(&name)
@@ -743,10 +669,11 @@ pub(super) fn expand_generic_resources(
             for (arguments, types) in &instances[name] {
                 // Forward under the actual binder spelling, including
                 // fresh names and reordered or repeated parameters.
-                if !block.traits.is_empty() {
+                if requirements.scopes.contains_key(name) {
                     let mut scope = TypeBounds::new();
                     for (param, arg) in block.names.iter().zip(arguments) {
-                        if let Some(required) = block.traits.get(param)
+                        if let Some(required) = block.bounds.get(param)
+                            && !required.is_empty()
                             && (if standalone {
                                 free.contains(arg)
                             } else {
@@ -827,8 +754,7 @@ fn block_at(
     let close = matching(source, open)
         .ok_or_else(|| error_at(position, "unterminated resource type parameters"))?;
     let mut names = Vec::new();
-    let mut bounds = BTreeMap::new();
-    let mut traits = TypeBounds::new();
+    let mut bounds = TypeBounds::new();
     let mut at = open + 1;
     let invalid = || {
         error_at(
@@ -844,7 +770,7 @@ fn block_at(
             return Err(invalid());
         }
         at += 1;
-        let mut bound = None;
+        let mut bound = TypeBound::new();
         if source[at].0 == Token::Colon {
             at += 1;
             let mut seen = BTreeSet::new();
@@ -856,19 +782,12 @@ fn block_at(
                     return Err(invalid());
                 }
                 match word.as_str() {
-                    "Copy" => bound = Some(Requirement::Copy),
-                    "TrivialDrop" => {
-                        bound.get_or_insert(Requirement::TrivialDrop);
-                    }
                     // Preserve the existing Rust annotation. Clone alone
                     // supplies neither permission, as on a function head.
                     "Clone" if rust => {}
                     "Clone" => return Err(invalid()),
                     _ => {
-                        traits
-                            .entry(parameter.clone())
-                            .or_default()
-                            .insert(word.clone());
+                        bound.insert(word.clone());
                     }
                 }
                 at += 1;
@@ -918,7 +837,6 @@ fn block_at(
             close,
             names,
             bounds,
-            traits,
             bindings: Vec::new(),
         },
     )))
@@ -1187,14 +1105,23 @@ mod tests {
         let keys = BTreeSet::from(["T".to_owned()]);
         fn check(source: &str, frontend: Frontend<'_>) -> Result<(), ClickError> {
             let (tokens, positions) = tokenizer::tokenize(source, None).unwrap();
-            expand_generic_resources(
+            let copy = match &frontend {
+                Frontend::Rust(keys) => Some(*keys),
+                _ => None,
+            };
+            let (_, _, _, requirements) = expand_generic_resources(
                 tokens,
                 positions,
                 BTreeSet::new(),
                 frontend,
                 &BTreeMap::new(),
-            )
-            .map(|_| ())
+            )?;
+            let mut file = parser::parse_file_items("")?;
+            file.bounds =
+                bounds::Catalog::for_source(requirements, copy.into_iter().flatten()).into();
+            bounds::resolve(&mut file, None, None)?;
+            let env = ClickFunctionEnvironment::new(&[]);
+            bounds::check_parents(&file, &file, env.datatypes().unwrap())
         }
         for (bound, ty) in [("Copy", "T"), ("TrivialDrop", "u32"), ("TrivialDrop", "T")] {
             let source = format!("abstract resource cap<X: {bound}>(); owns cap<{ty}>();");
