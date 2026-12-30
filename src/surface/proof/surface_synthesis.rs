@@ -5327,8 +5327,11 @@ fn synthesize_surface_atomic_proposition(
         let term = operands[index];
         if signed_word
             && relation == CompareRelation::Equal
-            && let Some(sum) =
-                raise_signed_low_word_sum(term, parameter_binding, state, bound_variables)
+            && let Some(sum) = raise_low_word_sum(
+                term,
+                MachineIntegerType::Int32,
+                SynthesisInputs::new(parameter_binding, state, bound_variables),
+            )
         {
             return Some(sum);
         }
@@ -5685,34 +5688,44 @@ fn synthesize_surface_atomic_proposition(
     }
 }
 
-/// Narrow the unsigned sum as a whole. Writing its low-word input as
-/// `uint32` inside the addition makes the whole comparison unsigned.
-fn raise_signed_low_word_sum(
+/// Narrow the 64-bit sum or difference as a whole, as `(i + 2u64) as uint32`.
+/// The 32-bit operation is retained at `int32` whatever `reading` its value has.
+/// Writing its low-word input as `uint32` inside the operation lowers to another.
+fn raise_low_word_sum(
     term: MachineOperandView<'_>,
-    parameter_binding: ParameterBinding<'_>,
-    state: &ExecutionState,
-    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+    reading: MachineIntegerType,
+    inputs: SynthesisInputs<'_>,
 ) -> Option<SyntaxTerm> {
+    let SynthesisInputs {
+        parameter_binding,
+        state,
+        bound_variables,
+    } = inputs;
     // Rewriting a list of field lengths can expose several constants
     // before the last low word. Keep the exact association and side of
     // each addend so reading back the cast recreates that same sum.
     let mut low_word = term;
     let mut addends = Vec::new();
-    while let Some((MachineIntegerType::Int32, MachineBinaryOp::Add, [left, right])) =
-        low_word.binary()
+    while let Some((
+        MachineIntegerType::Int32,
+        operator @ (MachineBinaryOp::Add | MachineBinaryOp::Subtract),
+        [left, right],
+    )) = low_word.binary()
     {
         let (constant, rest, constant_on_left) =
             match (left.word32_constant(), right.word32_constant()) {
-                (Some(constant), None) => (constant, right, true),
+                (Some(constant), None) if operator == MachineBinaryOp::Add => {
+                    (constant, right, true)
+                }
                 (None, Some(constant)) => (constant, left, false),
                 _ => return None,
             };
         crate::instrumentation::record_deterministic_work(1);
         let frame = SurfaceSynthesisFrame::enter("low-word sum")?;
-        addends.push((constant, constant_on_left, frame));
+        addends.push((operator, constant, constant_on_left, frame));
         low_word = rest;
     }
-    if addends.is_empty() {
+    if addends.is_empty() || reading != MachineIntegerType::Int32 && addends.len() > 1 {
         return None;
     }
     let (MachineCastSpelling::UInt32From64, MachineIntegerType::UInt64, _, word) =
@@ -5724,7 +5737,9 @@ fn raise_signed_low_word_sum(
     // offsets. Narrow the innermost sum and keep the remaining additions
     // at their actual width.
     let mut sum = raise_written_word(word, parameter_binding, state, bound_variables)?;
-    for (index, (constant, constant_on_left, _frame)) in addends.into_iter().rev().enumerate() {
+    for (index, (operator, constant, constant_on_left, _frame)) in
+        addends.into_iter().rev().enumerate()
+    {
         let constant = program_operand(ProgramExpression::value(if index == 0 {
             ProgramValue::uint64_literal(u64::from(constant))
         } else {
@@ -5735,9 +5750,13 @@ fn raise_signed_low_word_sum(
         } else {
             (sum, constant)
         };
-        sum = SyntaxTerm::Add(Box::new(left), Box::new(right));
+        sum = if operator == MachineBinaryOp::Add {
+            SyntaxTerm::Add(Box::new(left), Box::new(right))
+        } else {
+            SyntaxTerm::Subtract(Box::new(left), Box::new(right))
+        };
         if index == 0 {
-            sum = synthesize_int32_operand(sum)?;
+            sum = synthesize_observation_operand(sum, reading.program_type())?;
         }
     }
     Some(sum)
@@ -8836,6 +8855,15 @@ fn raise_kernel_term_dispatch(
             }
         }
         Node::MachineObservation { format, operand } => {
+            if format.bits() == 32
+                && let Some(sum) =
+                    raise_low_word_sum(MachineOperandView::Shared(operand), *format, inputs)
+            {
+                return Some(SyntaxTerm::Call {
+                    name: "to_integer".into(),
+                    arguments: vec![sum].into(),
+                });
+            }
             let mut expression = recurse(operand)?;
             // Observe a low word directly at its signed type. Going through
             // uint32 first introduces a second conversion on replay.
@@ -9423,6 +9451,19 @@ fn raise_kernel_term_dispatch(
                 state.locals().names_holding_kernel_integer(term),
             ) {
                 return Some(named);
+            }
+            if source.bits() == 32
+                && destination.bits() == 64
+                && let Some(sum) =
+                    raise_low_word_sum(MachineOperandView::Shared(operand), *source, inputs)
+            {
+                return Some(SyntaxTerm::CUnary {
+                    operand: Box::new(sum),
+                    op: CUnaryOp::Cast(CastShape::new(
+                        destination.program_type(),
+                        crate::kernel::IntegerCastMode::CConversion,
+                    )),
+                });
             }
             let mut expression = recurse(operand)?;
             if *encoding == MachineCastSpelling::UInt64FromInt64
