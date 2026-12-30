@@ -38,5 +38,5 @@ int32 f(uint8* p, int32 n) {
 ```
 
 ```expect
-fail: loop state join changes heap allocation lifetime
+fail: the loop body leaves memory uninitialized that was initialized at the loop head
 ```

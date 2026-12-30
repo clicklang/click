@@ -16,5 +16,5 @@ void clear(uint8* d) {
 ```
 
 ```expect
-fail: representation copy with a possibly uninitialized source
+fail: a call it made returned bytes of it unwritten that the function's caller may have written
 ```

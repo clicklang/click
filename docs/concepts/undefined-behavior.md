@@ -667,9 +667,9 @@ new allocation or does not check the comparison:
   integer member, or was copied to in an arm of an `if`;
 - of integers whose bytes were copied from the pointers one part at a time by
   the program, or by a called function, unless its contract states the copy as
-  `memcpy`'s does: with `owns uninitialized(d[0..n])` and
-  `ensures representation(d[0..n]) == old(representation(s[0..n]))`. Copies by
-  `memcpy` and `memmove` are checked, back through the last 16 writes;
+  `memcpy`'s does, with
+  `ensures representation(d[0..n]) == old(representation(s[0..n]))`. Such copies
+  are checked, back through the last 16 writes;
 - of the two integers after each is converted to floating point, as in
   `(double)(uintptr_t)q == (double)(uintptr_t)n`;
 - of each integer with a third one, as in

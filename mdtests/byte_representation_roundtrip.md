@@ -10,10 +10,10 @@ record, with `memcpy` roundtripping all `sizeof(struct record)` bytes through
 reads back `11`, the pointer field preserves its identity so `*dst->target`
 reads `7`, and all four allocations free cleanly.
 
-Two kernel rules compose to make this work. The representation-copy effect on
-the standard-library `memcpy` declaration transfers each source cell whose
-complete representation lies in the copied range, so the typed reloads see
-the copied values through the untyped buffer. And resource normalization
+The copies' contract says that the two ranges hold the same bytes. The proof
+carries each field across both copies with `bytes::decode_unsigned` and
+`bytes::decode_pointer`, taking its bytes out of the record with
+`bytes::representation_part`. Resource normalization
 never merges `allocation` tokens for structurally distinct blocks, so the
 three live heap authorities stay unique through both copies and all four
 frees. `mdtests/ext_memcpy_allocation_authority.md` pins the latter
@@ -72,10 +72,54 @@ int f(void) {
 ```
 
 ```click
+import click::bytes;
+
 verifying "rep_copy.c";
 
 int f() {
     ensures result == 18 or result == -1;
+} by {
+    step();
+    step();
+    branch {
+        true => { step_until(function.exit); close(); }
+        false => {}
+    }
+    step();
+    step();
+    branch {
+        true => { step_until(function.exit); close(); }
+        false => {}
+    }
+    step();
+    step();
+    branch {
+        true => { step_until(function.exit); close(); }
+        false => {}
+    }
+    step();
+    step();
+    branch {
+        true => { step_until(function.exit); close(); }
+        false => {}
+    }
+    step_until(call(memcpy, 0).entry);
+    apply(bytes::decode_unsigned(&src->tag));
+    apply(bytes::decode_pointer(&src->target));
+    have defined(src->tag) by { close(); }
+    have defined(src->target) by { close(); }
+    step();
+    apply(bytes::representation_part(buf, at(call(memcpy, 0).entry, src as (uint8*)), 16u64, 0u64, 4u64));
+    apply(bytes::representation_part(buf, at(call(memcpy, 0).entry, src as (uint8*)), 16u64, 8u64, 8u64));
+    step();
+    apply(bytes::representation_part(dst as (uint8*), at(call(memcpy, 1).entry, buf), 16u64, 0u64, 4u64));
+    apply(bytes::representation_part(dst as (uint8*), at(call(memcpy, 1).entry, buf), 16u64, 8u64, 8u64));
+    apply(bytes::decode_unsigned(&dst->tag));
+    apply(bytes::decode_pointer(&dst->target));
+    have defined(dst->tag) by { close(); }
+    have defined(dst->target) by { close(); }
+    step_until(function.exit);
+    close();
 }
 ```
 

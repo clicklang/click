@@ -2618,7 +2618,7 @@ The invariant can also hold ordinary abstract tokens. For example,
 and none when it is zero. Exchanging zero for the old bit releases
 `result` permits to the caller. Restoring one requires a permit.
 The coefficient and token arguments must be independent of memory loads.
-See the [nonblocking lock](https://github.com/clicklang/click/blob/master/design/spinlock/spin.click).
+See the [spinlock](https://github.com/clicklang/click/blob/master/design/spinlock/spin.click).
 This form does not transfer protected memory or split the loan between threads.
 
 ### Uninitialized memory
@@ -2674,7 +2674,7 @@ through an equal pointer leaves its unwritten bytes unwritten
 (`mdtests/unfolding_through_an_equal_pointer_does_not_write_its_bytes.md`).
 
 Lending a range with `owns uninitialized` takes no initialization away unless
-the callee also borrows a [raw view](#uninitialized-memory), as `memcpy` does:
+the callee also borrows a [raw view](#uninitialized-memory):
 what the caller wrote before the call it may still read after it. Consuming the
 range and producing it `uninitialized` does take it away. The caller then needs
 a store after the call
@@ -2728,12 +2728,12 @@ An ordinary load still needs evidence of initialization
 (`mdtests/views_uninitialized_read_is_refused.md`). Only a function contract's
 `views`, `owns`, `consumes` and `produces` clauses and a resource body's `owns`
 clauses accept the form. The generated
-`snprintf` contracts, and `memcpy` and `memset` in `click::c::string`, own
+`snprintf` contracts, and `memcpy` and `memset` in `click::c::string`, take
 their destination as `uninitialized(...)`.
 
-When a function borrows both a raw view and a raw writable range, it
+When a function borrows a raw view and takes a raw writable range, it
 can copy unwritten bytes over initialized ones. A representation equality
-lets the caller track exactly which bytes were initialized. Without that
+lets the caller [prove](../../internals/byte-representation.md#reading-what-a-copy-left) which bytes were initialized. Without that
 guarantee a caller must treat the raw output as possibly unwritten, even
 if it had a value before the call
 (`mdtests/representation_weakened_output.md`). A function that only
@@ -4478,7 +4478,8 @@ preserve a complete pointer. Equal numbers alone cannot establish equal
 representations. Neither equality gives permission to access storage.
 To read a typed value from equal snapshots, apply
 [`bytes::decode_signed`](../library/index.md#bytesdecode_signed) or its
-unsigned or pointer counterpart at both pointers.
+unsigned or pointer counterpart at both pointers. It also says whether the
+value was written.
 See [byte representations](../../internals/byte-representation.md).
 
 **Verified use:** [Facts after a call](https://github.com/clicklang/click/blob/master/mdtests/representation_facts.md)
@@ -5684,7 +5685,7 @@ Resource slices of global and static arrays use the array's declared element
 width, so `owns bytes[0..1]` on a `uint8` array covers one byte.
 
 A loop may declare resources of its own beside its invariants, in the same
-`owns` and `views` forms a contract uses:
+`owns`, `views` and `shares` forms a contract uses:
 
 <!-- verified-example: mdtests/loop_owns_preserves_symbolic_index.md -->
 ```click
@@ -5694,6 +5695,28 @@ loop {
     invariant i <= n;
 }
 ```
+
+A loop may carry a [shared input](#sharing-an-invariant) by repeating
+its declaration. The name, resource family and arguments must identify
+the same loan on entry and on every retry. The loop cannot borrow a
+different cell under that name or turn the loan into an exclusive owner.
+It may pass the loan to a helper or use `with` for one atomic operation.
+
+<!-- verified-example: mdtests/loop_shares_retry.md -->
+```click
+loop diverges {
+    shares spin(p) as s;
+    initialize by close();
+    maintain by {
+        step(try_lock, { s: s });
+    }
+}
+```
+
+Here `try_lock` produces as many permits as its return value.
+A zero result repeats the loop with no permit. A returning call to
+`lock` produces one permit because the last attempt succeeded.
+The enclosing function also declares `diverges`.
 
 An unconditional plain-memory clause evaluates its pointer and bounds at loop
 entry, before modified locals are havocked. For example, `views p[0..n]`
