@@ -1729,7 +1729,7 @@ fn blocks_given_up_at_exit(
     exit: &ExecutionState,
     (facts, obligations): (&ExecutionFacts, &[ProofObligation]),
     assumptions: &PureFactContext,
-) -> Vec<(Address, AllocationSize)> {
+) -> Vec<(Address, Option<AllocationSize>)> {
     if !head.passes_free
         && exit
             .memory()
@@ -1766,7 +1766,7 @@ fn blocks_not_held_since_entry(
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
     assumptions: &PureFactContext,
-) -> Vec<(Address, AllocationSize)> {
+) -> Vec<(Address, Option<AllocationSize>)> {
     let blocks = super::functions::blocks_by_case(
         given.iter().copied(),
         definitions,
@@ -9723,6 +9723,7 @@ pub(super) fn statement_may_write_memory(
         | ProgramStatement::CreateClosure { .. }
         | ProgramStatement::BuiltinConstantP { .. }
         | ProgramStatement::Skip
+        | ProgramStatement::DeclareStatic { .. }
         | ProgramStatement::Break
         | ProgramStatement::Continue
         | ProgramStatement::Goto { .. }
@@ -9811,7 +9812,12 @@ pub(super) fn collect_loop_modified_locals(
 ) {
     match statement {
         ProgramStatement::EndAutomaticLifetimes { names: retired, .. } => {
-            names.extend(retired.iter().cloned())
+            // The scope of a static ends without changing the object.
+            names.extend(
+                (retired.iter())
+                    .filter(|name| !matches!(name, BindingName::Static(_)))
+                    .cloned(),
+            )
         }
         ProgramStatement::Update {
             target: ProgramExpression::Variable(name),
@@ -10114,6 +10120,7 @@ pub(super) fn visit_direct_expressions<'a>(
         | ProgramStatement::ThrowOpaque(_)
         | ProgramStatement::BuiltinConstantP { .. }
         | ProgramStatement::Skip
+        | ProgramStatement::DeclareStatic { .. }
         | ProgramStatement::Break
         | ProgramStatement::Continue
         | ProgramStatement::Goto { .. }

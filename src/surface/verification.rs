@@ -4602,6 +4602,7 @@ fn c_statement_calls_recording(
             syntax::CStatement::EndAggregateLifetimes { .. }
             | syntax::CStatement::FillArrayTail { .. }
             | syntax::CStatement::Skip
+            | syntax::CStatement::DeclareStatic { .. }
             | syntax::CStatement::Break
             | syntax::CStatement::Continue
             | syntax::CStatement::Goto { .. }
@@ -4650,6 +4651,7 @@ fn c_statement_calls_recording(
         match statement {
             syntax::CStatement::EndAggregateLifetimes { .. }
             | syntax::CStatement::Skip
+            | syntax::CStatement::DeclareStatic { .. }
             | syntax::CStatement::Break
             | syntax::CStatement::Continue => {}
             syntax::CStatement::BuiltinConstantP { .. } => {
