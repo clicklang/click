@@ -617,6 +617,15 @@ an accounting field to zero does not consume those members. The
 consumes the entry-capacity slot batch, checks the private-object population
 is empty, and retires both authorities while keeping the pool's C storage.
 
+A population counts its members by the name its authority is written with, not
+by equal pointers. A helper that takes or gives a member beside
+`owns authority(R(p))` must write the member as `R(p)`, not as `R(q)` with
+`requires q == p`, and its caller must hold the member under the name it passes
+for the authority. Other calls are refused; this holds for members with and
+without fields. The
+[equal-name fixture](https://github.com/clicklang/click/blob/master/mdtests/a_named_member_held_under_an_equal_name_is_not_spent_rejected.md)
+checks the caller's side.
+
 Ordinary wrappers can package existing members with `owns R(p)` and later
 expose them with `unfold`; these transfers require no authority and do not
 change the population. A wrapper cannot create a missing child or bypass the
@@ -2119,7 +2128,11 @@ pieces and against what the caller held beside it: after
 `consumes c[i..k]; produces c[i..j]; produces c[j..k];` on `a[0..n]` the caller
 holds `a[0..i]`, `a[i..j]`, `a[j..k]` and `a[k..n]`, so `a[k]` is found by its
 index. A range given back `uninitialized` up to a symbolic index keeps them
-too: only that edge tells where the unwritten part ends. At constant indices
+too: only that edge tells where the unwritten part ends. The exception is a range
+taken from memory the caller itself holds as `uninitialized(...)`, which
+[comes back whole](https://github.com/clicklang/click/blob/master/mdtests/a_call_on_part_of_an_unwritten_buffer_gives_the_buffer_back.md).
+The caller then shows with a separation fact that a value it stored outside the
+range is still written. At constant indices
 every piece rejoins. An index the facts bound by constants is then found in
 the piece that holds every place they leave: with `1 <= i and i <= 3`, `a[i]`
 is in `a[0..4]`, whatever other pieces the caller holds.

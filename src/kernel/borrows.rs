@@ -2182,6 +2182,84 @@ pub(in crate::kernel) fn block_storage_covers(
         })
 }
 
+impl ExecutionState {
+    /// Whether `left` and `right` are ranges of two different objects that are
+    /// both alive in this state.
+    ///
+    /// Two objects alive together have different addresses, and an address
+    /// never changes, so the separation stays true after either one ends. Not
+    /// so for an object that has ended: a later one can be given its address.
+    /// A range belongs to the object its base points into. Each question is a
+    /// keyed lookup of the two bases.
+    pub(in crate::kernel) fn separates_living_objects(
+        &self,
+        left: &MemoryRange,
+        right: &MemoryRange,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        let stored = |range: &MemoryRange| {
+            range.with_base(assumptions.equality_graph.storage_address(range.base()))
+        };
+        let (left, right) = (stored(left), stored(right));
+        left.base().blocks_proven_distinct(right.base())
+            && [left, right]
+                .iter()
+                .all(|range| self.names_living_object(range, assumptions))
+    }
+
+    /// Whether a write that must miss a live view does, where the proof has no
+    /// separation to state for it: the two objects are different, and one is
+    /// not shown to be alive. The written range and the view are each checked
+    /// where they are used, so different objects are enough here.
+    pub fn write_misses_view(
+        &self,
+        proposition: &Proposition,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        if self
+            .memory()
+            .separates_known_locals(proposition, assumptions)
+        {
+            return true;
+        }
+        proposition
+            .memory_separation()
+            .is_some_and(|(written, viewed)| {
+                let stored =
+                    |range: &MemoryRange| assumptions.equality_graph.storage_address(range.base());
+                stored(written).blocks_proven_distinct(&stored(viewed))
+                    && !crate::kernel::primitives::hidden_local_is_apart(written, viewed)
+                    && !self.separates_living_objects(written, viewed, assumptions)
+            })
+    }
+
+    /// Whether `range` is based on an object alive in this state: storage the
+    /// state records, or a running call's parameter. Any other pointer names an
+    /// object only through the bytes the function holds there, so the range
+    /// must lie in them: an empty holding says nothing about the pointer.
+    fn names_living_object(&self, range: &MemoryRange, assumptions: &PureFactContext) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        let memory = self.memory();
+        let base = range.base();
+        let recorded = match &base.base {
+            // A parameter lives until its call returns, which marks it ended.
+            // Its storage is recorded only once its address is used.
+            AddressBase::AutomaticLocal { binding, .. } => {
+                binding.is_parameter() || memory.has_block(&base.base)
+            }
+            AddressBase::StaticObject { .. } | AddressBase::Concrete(_) | AddressBase::Heap(_) => {
+                memory.has_block(&base.base)
+            }
+            _ => false,
+        };
+        recorded && !memory.is_ended_local_address(base) && !memory.is_formed_from_freed_block(base)
+            || self.resources().holds_exactly(range)
+            || assumptions
+                .held_member_covering_range(self.resources(), range, true)
+                .is_some()
+    }
+}
+
 impl super::SymbolicMemory {
     /// Whether `proposition` separates two ranges that lie in different
     /// blocks, once a base known to equal a live local's address is read as
@@ -2360,6 +2438,9 @@ pub(crate) struct StableViewTransferPlan {
 
 /// A caller's owned memory a call borrowed several pieces of.
 ///
+/// A piece the call exchanges, as `consumes` and `produces uninitialized` of
+/// one range do, comes back like a borrowed one.
+///
 /// Lending one piece splits its owner into what lies before and after it.
 /// Which of the two holds a second piece is a fact about the order of the two
 /// positions, and separation does not state one. So the owner is not split:
@@ -2374,6 +2455,8 @@ pub(crate) struct SetAsideOwner {
     /// The call also views the owner, which backs that borrow. Recovering the
     /// borrow is then what brings it back.
     backs_a_view: bool,
+    /// The call took a piece and may hand it back unwritten.
+    exchanged: bool,
 }
 
 impl SetAsideOwner {
@@ -2397,11 +2480,18 @@ impl SetAsideOwner {
         resources
             .without_returned_memory_pieces(&self.pieces)
             .map(|resources| {
-                if self.backs_a_view {
-                    Ok(resources)
+                let resources = if self.backs_a_view {
+                    resources
                 } else {
-                    resources.restore_checked_escrow(&self.owner, assumptions)
-                }
+                    resources.restore_checked_escrow(&self.owner, assumptions)?
+                };
+                // Which bytes of the owner the piece is depends on an order
+                // nothing states, so no part of the owner is known written.
+                Ok(if self.exchanged {
+                    resources.without_written_claim_of(self.owner.occurrence())
+                } else {
+                    resources
+                })
             })
             .transpose()
     }
@@ -2416,6 +2506,7 @@ struct LentPieces {
     unrestorable: bool,
     set_aside: bool,
     backs_a_view: bool,
+    exchanged: bool,
 }
 
 impl LentPieces {
@@ -3537,6 +3628,7 @@ pub(crate) fn plan_stable_view_transfer_with_bindings_and_composites_for_worker(
         composite_backings,
         split_reborrowed_views,
         None,
+        &BTreeSet::new(),
     )
 }
 
@@ -3551,7 +3643,15 @@ pub(crate) fn plan_stable_view_transfer_with_guard_inputs(
     composite_backings: &BTreeMap<ResourceOccurrenceId, CompositeBorrowBacking>,
     split_reborrowed_views: bool,
     guard_inputs: Option<&BTreeMap<usize, Arc<MemoryRange>>>,
+    exchanged_inputs: &BTreeSet<usize>,
 ) -> Result<StableViewTransferPlan, StableViewPlanError> {
+    // Whether the caller has this requirement's memory back after the call.
+    let comes_back = |requirement: &CheckedResourceFact| {
+        requirement.role == ResourceTransferRole::Borrow
+            || requirement
+                .section_index
+                .is_some_and(|index| exchanged_inputs.contains(&index))
+    };
     if guard_inputs.is_some() && split_reborrowed_views {
         return Err(StableViewPlanError::InvalidRequirement);
     }
@@ -3857,7 +3957,7 @@ pub(crate) fn plan_stable_view_transfer_with_guard_inputs(
         // the caller held before the call, beside what that owner has lent.
         let set_aside = if direct.is_none()
             && !split_reborrowed_views
-            && requirement.role == ResourceTransferRole::Borrow
+            && comes_back(requirement)
             && requirement.fact.memory_own_range().is_some()
             && let Some((owner, owned)) =
                 caller_resources.directly_supporting_owned_entry(&requirement.fact, assumptions)
@@ -3998,7 +4098,8 @@ pub(crate) fn plan_stable_view_transfer_with_guard_inputs(
         let origin = split_origins.origin_of(occurrence);
         if requirement.fact.memory_own_range().is_some() {
             let lent = lent_pieces.entry(origin).or_default();
-            lent.unrestorable |= requirement.role != ResourceTransferRole::Borrow;
+            lent.unrestorable |= !comes_back(requirement);
+            lent.exchanged |= requirement.role != ResourceTransferRole::Borrow;
             lent.pieces.push(requirement.fact.clone());
         }
         if is_set_aside {
@@ -4832,6 +4933,7 @@ pub(crate) fn plan_stable_view_transfer_with_guard_inputs(
                     ),
                     pieces: lent.pieces,
                     backs_a_view: lent.backs_a_view,
+                    exchanged: lent.exchanged,
                 })
             })
             .collect(),

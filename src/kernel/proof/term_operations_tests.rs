@@ -1079,8 +1079,7 @@ fn predicate_fields_retain_mixed_calls_without_a_native_application() {
     let (from, to) = (word(1083), word(1084));
     without_export("predicate fields", || {
         let mut rewrite = TermRewrite::for_bits_checked(&from, &to);
-        let changed = rewrite.proposition(&source);
-        assert_eq!(rewrite.refusal(), None);
+        let changed = rewrite.proposition(&source).unwrap();
         let expected = proposition_identity_key(&target).unwrap();
         assert_ne!(proposition_identity_key(&source).unwrap(), expected);
         assert_eq!(proposition_identity_key(&changed).unwrap(), expected);
@@ -1454,8 +1453,7 @@ fn datatype_conditions_and_resource_fields_keep_the_same_typed_operands() {
     without_export("datatype condition", || {
         let goal = condition(&initial);
         let mut rewrite = TermRewrite::for_bits_checked(&source, &target);
-        let mapped = rewrite.proposition(&goal);
-        assert_eq!(rewrite.refusal(), None);
+        let mapped = rewrite.proposition(&goal).unwrap();
         assert_eq!(mapped, condition(&expected));
         assert!(memory_erased_proposition_key(&mapped) != memory_erased_proposition_key(&goal));
         let result = substitute_bitvector_variable_in_common_condition(&initial, from, &target);

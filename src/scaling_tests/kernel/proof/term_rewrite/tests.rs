@@ -1139,7 +1139,7 @@ fn native_unsigned_offset_projection_checks_full_width_bounds_and_scopes() {
             true,
         ),
     );
-    assert_eq!(rewrite.proposition(&binder), binder);
+    assert_eq!(rewrite.proposition(&binder).unwrap(), binder);
     assert!(rewrite.refusal().is_none());
     let goal = Proposition::condition_is(
         StoredConditionTerm::address_offset_equal(&native.clone(), &narrow),

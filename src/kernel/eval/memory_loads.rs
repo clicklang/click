@@ -6213,27 +6213,34 @@ fn recent_values(
                     {
                         continue;
                     }
-                    let Some(copied) = copied else {
-                        if mutable_ranges
+                    if copied.is_empty()
+                        && mutable_ranges
                             .iter()
                             .any(|range| assumptions.kept_range_holds_access(range, &cell, bytes))
-                        {
-                            continue 'paths;
-                        }
-                        // The rest of the cell is as it was.
-                        continue;
-                    };
-                    // The copy may be to the same cell under another name.
-                    if crate::kernel::reasoning::pointers_proven_equal_for_memory_resolution(
-                        copied.destination(),
-                        &cell,
-                        assumptions,
-                    ) {
-                        cell = copied.destination().clone();
+                    {
+                        continue 'paths;
                     }
-                    let (held, earlier) = copied.values_reaching(&cell, bytes, base.memory());
-                    if !only_to_the_cell || earlier.as_ref() != Some(&cell) {
-                        found.extend(held);
+                    // Whatever no stated copy covers is as it was.
+                    let mut earlier = Some(cell.clone());
+                    for copied in copied.iter() {
+                        // The copy may be to the same cell under another name.
+                        let named =
+                            crate::kernel::reasoning::pointers_proven_equal_for_memory_resolution(
+                                copied.destination(),
+                                &cell,
+                                assumptions,
+                            );
+                        if named {
+                            cell = copied.destination().clone();
+                        }
+                        let (held, before) = copied.values_reaching(&cell, bytes, base.memory());
+                        if !only_to_the_cell || before.as_ref() != Some(&cell) {
+                            found.extend(held);
+                        }
+                        if before.as_ref() != Some(&cell) {
+                            earlier = before;
+                            break;
+                        }
                     }
                     let Some(earlier) = earlier else {
                         continue 'paths;
@@ -6352,13 +6359,13 @@ pub(in crate::kernel) fn read_predates_unnamed_blocks(
     pending.is_empty()
 }
 
-/// The names `pointer`, read from a cell, had before the last calls and loops
-/// that the function kept the cell across, which its own name does not follow:
-/// inside a folded resource, or at a place only `assumptions` give. Passes a
-/// store to memory `held`, what the function holds now, owns apart from the
-/// cell. Each is one value with `pointer` on some path to the read, so they
-/// serve to refuse uses of a freed block. Looks back over a fixed number of
-/// calls, joins, loops and stores.
+/// The names `pointer`, read from a cell, had before the last calls that the
+/// function kept the cell across, which its own name does not follow: inside a
+/// folded resource, or at a place only `assumptions` give. Passes a store to
+/// memory `held`, what the function holds, owns apart from the cell, and every
+/// loop, as it may not have run. Each is one value with `pointer` on some path
+/// to the read, so they serve to refuse uses of a freed block. Looks back over a
+/// fixed number of calls, joins, loops and stores.
 pub(in crate::kernel) fn names_before_kept_calls(
     pointer: &Address,
     held: &ResourceContext,
@@ -6383,9 +6390,8 @@ pub(in crate::kernel) fn names_before_kept_calls(
         let before = point.arms_joined_here().unwrap_or_else(|| {
             kept_read_source_point(&point, cell, &holds)
                 .or_else(|| {
-                    point
-                        .loop_entry_keeping(&holds)
-                        .filter(|_| !cell.base.is_local_block())
+                    // The loop may not have run, whatever it changed.
+                    point.loop_entry().filter(|_| !cell.base.is_local_block())
                 })
                 .or_else(|| {
                     point.before_store(&|written, width| {

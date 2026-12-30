@@ -517,6 +517,7 @@ mod tests {
             )
             .with_machine_citations(conditions)
             .proposition(&goal)
+            .unwrap()
         };
         let one = crate::kernel::ConditionFacts::default().with_inserted(lower, true);
         let both = one.with_inserted(upper, true);

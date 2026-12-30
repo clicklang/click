@@ -374,6 +374,21 @@ follow the same rule, and each must also be known to lie inside its object: one
 past the end of an object may be the start of another. Saved words with tag bits
 are never decided from the objects.
 
+A stated `separate(memory(a), memory(b))` stays known after either object ends,
+and it decides that their addresses differ. So two different objects prove it
+only while both are alive: storage the function's own state records, a
+parameter, or memory it owns or views. The separation of a live object from a
+freed block or an ended local is refused
+(`mdtests/a_separation_from_a_freed_block_is_refused.md`), as is that of bytes
+outside a view that may be empty
+(`mdtests/a_possibly_empty_view_does_not_make_its_pointer_live.md`). State it
+while both are alive
+(`mdtests/a_separation_of_living_objects_outlives_them.md`), and for an
+element of a viewed range at a symbolic index, state the whole range first
+(`mdtests/an_indexed_element_is_separated_through_the_whole_range.md`). A local
+whose address the function never takes is separate from every other object at
+any point.
+
 A block a call returns under `allocates(result, n)` may be empty when the
 contract allows `n == 0`, and an empty block may share another's address. Such a
 block needs a byte shown at the comparison too: a readable first cell, or a size
@@ -464,13 +479,14 @@ unwritten too. That is recorded per clause, as the objects' start, stride and
 gaps: an access is placed by its offset modulo the stride, and one that keeps
 to the fields owes nothing, whatever its index.
 
-A contract with a raw view and a raw writable borrow can move unwritten
-bytes over initialized ones. With a [representation equality](../internals/byte-representation.md#the-representation-copy-effect)
-such as the one in `memcpy`, each destination byte inherits the initialization
-of the corresponding source byte. Tracking this change needs exact offsets
-and size in automatic or heap storage. A wrapper can also copy into an
-unwritten raw output of its own contract. A weaker summary can leave the
-caller unable to prove initialization of any byte in the affected output.
+A contract with a raw view and a raw writable range can move unwritten
+bytes over initialized ones. With a [representation equality](../internals/byte-representation.md#snapshots-and-copies)
+such as the one in `memcpy`, each destination byte is written where its source byte
+was. The equality is a fact: the proof applies
+[`bytes::copied_bytes`](../reference/library/index.md#bytescopied_bytes) or a law for
+the copied type to read it, at any offset and size and for any function whose
+contract states it. A weaker summary can leave the caller unable to prove
+initialization of any byte in the affected output.
 
 A store the facts cannot place (`a[u] = 7` where `u` may name several
 elements), ordinary call or loop havoc, or a join can forget cached values

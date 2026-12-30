@@ -2687,6 +2687,8 @@ pub struct IteratedResourceClause {
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct ResourceInstanceBinding {
+    /// A shared declaration reuses its input loan at a loop head.
+    shared: bool,
     unnamed: bool,
     /// The spelling of a lexical binder or, for an unnamed instance, its
     /// resource application for presentation.
@@ -5709,6 +5711,20 @@ impl RecordedStates {
         }
         for (selector, scope) in &points.scopes {
             self.scope_at.insert(selector.clone(), scope.clone());
+            // A loop pass records the call's input, but replaying its points
+            // does not run the call binder map again. Restore the name for
+            // the sample that determined the quantity transferred at exit.
+            if let ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                kind: ProgramPointKind::Entry,
+                ..
+            }) = selector
+                && let Some((child, mint)) = self
+                    .get(selector)
+                    .and_then(ExecutionState::shared_opening_sample)
+                && scope.name_of(child).is_some()
+            {
+                self.proof_mint_points.insert(mint, selector.clone());
+            }
         }
         for (index, value) in &points.call_results {
             self.record_call(*index, Some(value.clone()));
@@ -15622,6 +15638,29 @@ impl ClickError {
             Default::default(),
             Some(RequirementSurface::ToLower(surface)),
             Some(context),
+            None,
+        )
+    }
+
+    /// The application already lowered this premise, including its binders.
+    /// Its evaluation conditions precede it in the application's obligations.
+    pub(in crate::surface) fn with_theorem_requirement(
+        self,
+        proposition: Proposition,
+        introductions: crate::kernel::LoweringIntroductions,
+        syntax: SyntaxProposition,
+        context: String,
+        source: TheoremRequirementSource,
+    ) -> Self {
+        self.with_tactic_requirement(
+            proposition,
+            introductions,
+            Some(RequirementSurface::Instantiated {
+                syntax,
+                evaluation: Vec::new(),
+            }),
+            Some(context),
+            Some(source),
         )
     }
 
@@ -15639,6 +15678,7 @@ impl ClickError {
                 evaluation: clause.evaluation.clone(),
             }),
             context,
+            None,
         )
     }
 
@@ -15648,6 +15688,7 @@ impl ClickError {
         introductions: crate::kernel::LoweringIntroductions,
         surface: Option<RequirementSurface>,
         context: Option<String>,
+        theorem_source: Option<TheoremRequirementSource>,
     ) -> Self {
         self.unresolved_requirement = Some(std::sync::Arc::new(UnresolvedRequirement {
             proposition,
@@ -15655,22 +15696,10 @@ impl ClickError {
             introductions,
             call_site: None,
             assertion_condition: None,
-            theorem_source: None,
+            theorem_source: theorem_source.map(std::sync::Arc::new),
             statement_safety: false,
             surface,
         }));
-        self
-    }
-
-    pub(in crate::surface) fn with_theorem_requirement_source(
-        mut self,
-        source: TheoremRequirementSource,
-    ) -> Self {
-        let requirement = self
-            .unresolved_requirement
-            .as_mut()
-            .expect("attached theorem premise");
-        std::sync::Arc::make_mut(requirement).theorem_source = Some(std::sync::Arc::new(source));
         self
     }
 

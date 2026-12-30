@@ -5579,6 +5579,11 @@ impl PureFactContext {
                 .unwrap_or_default()
                 .with_value(proposition.clone());
             facts.by_view = facts.by_view.with_inserted(validity, sources);
+            if value_type.is_thin_pointer() {
+                self.defined_pointer_types = self
+                    .defined_pointer_types
+                    .with_inserted(key.0.clone(), *value_type);
+            }
             self.memory_read_defined_facts =
                 self.memory_read_defined_facts.with_inserted(key, facts);
             return;
@@ -9054,7 +9059,8 @@ impl PureFactContext {
         let reduced =
             crate::kernel::proof::term_rewrite::TermRewrite::for_decided_guards(&native, &logical)
                 .with_machine_citations(&machine_citations)
-                .proposition(proposition);
+                .proposition(proposition)
+                .ok()?;
         (&reduced != proposition).then_some(reduced)
     }
 
