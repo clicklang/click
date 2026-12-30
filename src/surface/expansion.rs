@@ -2508,7 +2508,7 @@ impl ExpansionCapture {
             // These arms have their own claim-wide positions. Bodies of
             // `have`, `intro` and `all` already use relative paths.
             if matches!(
-                tactic,
+                tactic.written(),
                 ProofTactic::If(_) | ProofTactic::Match(_) | ProofTactic::Cases(_)
             ) {
                 for (arm, child) in tactic.children().into_iter().enumerate().rev() {
@@ -4466,6 +4466,7 @@ fn block_tactic_entries(
             smart_container_alias_entries(tokens, token_range.clone(), tactic, &entry, entries);
             continue;
         }
+        let tactic = tactic.written();
         let arms: Option<Vec<&[ProofTactic]>> = match tactic {
             ProofTactic::IntroBlock { body, .. } => Some(vec![body]),
             ProofTactic::If(proof_if) => Some(vec![&proof_if.then_tactics, &proof_if.else_tactics]),
@@ -4549,7 +4550,7 @@ fn smart_container_alias_entries(
 ) {
     let body = |range: Range<usize>| tokens.child_blocks(&range).first().copied();
     let mut blocks: Vec<((usize, usize), &[ProofTactic])> = Vec::new();
-    match tactic {
+    match tactic.written() {
         ProofTactic::Have(have) => match &have.proof {
             SourceProof::Script(script) => {
                 if let Some(block) = body(tactic_tokens) {
@@ -4618,7 +4619,7 @@ fn smart_container_alias_entries(
 /// Whether a smart tactic is written anywhere inside `tactic`.
 fn tactic_contains_smart_tactic(tactic: &ProofTactic) -> bool {
     // A loop proof left out is the default proof, which is smart.
-    if let ProofTactic::Loop(clause) = tactic
+    if let ProofTactic::Loop(clause) = tactic.written()
         && (clause.initialize_proof().is_none() || clause.preserve_proof().is_none())
     {
         return true;
@@ -5133,9 +5134,9 @@ fn collect_tactic_block_spans<'t>(
         spans.push(FlatSourceTactic {
             span: tokens[token_range.start].span.start..tokens[token_range.end - 1].span.end,
             tokens: token_range.clone(),
-            tactic: FlatTactic::Written(tactic),
+            tactic: FlatTactic::Written(tactic.written()),
         });
-        match tactic {
+        match tactic.written() {
             ProofTactic::Open(proof_open) => {
                 let (body_open, body_close) = tokens.body_block(token_range, "with")?;
                 collect_tactic_block_spans(

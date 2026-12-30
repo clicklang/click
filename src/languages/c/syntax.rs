@@ -7820,8 +7820,8 @@ impl Parser {
     /// The objects the innermost scope declared that something can still
     /// reach after it: automatic aggregates, whose names convert to their
     /// address, automatic scalars whose address was taken, and any object
-    /// whose name hides a global or an outer local. Left bound, that object would answer for the
-    /// one its name hid.
+    /// whose name hides a global or an outer local. Left bound, that object
+    /// would answer for the one its name hid.
     fn scope_objects_reachable_after_it(&self) -> Vec<BindingName> {
         self.scopes
             .last()
