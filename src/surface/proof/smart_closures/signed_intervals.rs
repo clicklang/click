@@ -1653,7 +1653,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     for bound in &exact_bounds {
                         let Some(next) = Self::ordinary_integer_fact(
                             &proof,
-                            SelectedFact::Surface(&bound),
+                            SelectedFact::Surface(bound),
                             &proof.cite_premises(&values[*operand].facts(), "interval premise")?,
                         )?
                         else {
@@ -1796,7 +1796,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     for guard in &guards[2..5] {
                         let Some(next) = Self::ordinary_integer_fact(
                             &proof,
-                            SelectedFact::Surface(&guard),
+                            SelectedFact::Surface(guard),
                             &proof.cite_premises(&inputs, "interval premise")?,
                         )?
                         else {
@@ -1871,7 +1871,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         }
                         let Some(next) = Self::ordinary_integer_fact(
                             &proof,
-                            SelectedFact::Surface(&bound),
+                            SelectedFact::Surface(bound),
                             &proof.cite_premises(&inputs, "interval premise")?,
                         )?
                         else {
@@ -1956,7 +1956,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     }
                     let Some(next) = Self::ordinary_integer_fact(
                         &proof,
-                        SelectedFact::Surface(&bound),
+                        SelectedFact::Surface(bound),
                         &proof.cite_premises(&inputs, "interval premise")?,
                     )?
                     else {
