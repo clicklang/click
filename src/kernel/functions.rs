@@ -12627,6 +12627,17 @@ struct HiddenPointerTies {
     /// What is said of one under a condition the call does not decide. The
     /// caller can learn the condition later, and then what the pointer is.
     undecided: BTreeMap<Variable, Vec<Proposition>>,
+    /// Those that a word ties to a pointer of the caller's with tags not known to
+    /// be the same.
+    open: BTreeSet<Variable>,
+}
+
+/// Two addresses an equation speaks of.
+struct StatedAddresses {
+    addresses: [Address; 2],
+    pointers: Option<[Pointer; 2]>,
+    /// The equation makes them equal. Otherwise it only may.
+    certain: bool,
 }
 
 #[derive(Clone)]
@@ -12746,9 +12757,13 @@ impl HiddenPointerTies {
                         self.collect(&case, true, assumptions, caller);
                     }
                 } else if value {
-                    for (addresses, pointers) in stated_equal_addresses(condition, caller) {
-                        Self::tie(&mut self.possible, addresses.clone(), pointers.clone());
-                        Self::tie(&mut self.ties, addresses, pointers);
+                    for stated in stated_equal_addresses(condition, caller) {
+                        if stated.certain {
+                            let (addresses, pointers) =
+                                (stated.addresses.clone(), stated.pointers.clone());
+                            Self::tie(&mut self.ties, addresses, pointers);
+                        }
+                        self.tie_possible(stated);
                     }
                 }
             }
@@ -12822,13 +12837,20 @@ impl HiddenPointerTies {
                         self.collect_possible(&case, true, caller);
                     }
                 } else if value {
-                    for (addresses, pointers) in stated_equal_addresses(condition, caller) {
-                        Self::tie(&mut self.possible, addresses, pointers);
+                    for stated in stated_equal_addresses(condition, caller) {
+                        self.tie_possible(stated);
                     }
                 }
             }
             _ => {}
         }
+    }
+
+    fn tie_possible(&mut self, stated: StatedAddresses) {
+        if !stated.certain {
+            (self.open).extend(stated.addresses.iter().filter_map(hidden_pointer_block));
+        }
+        Self::tie(&mut self.possible, stated.addresses, stated.pointers);
     }
 
     /// What the caller may still learn of a block after the call, given how
@@ -12848,6 +12870,7 @@ impl HiddenPointerTies {
             let Some(variable) = hidden_pointer_block(spelling) else {
                 continue;
             };
+            left_out |= self.open.contains(&variable);
             let named = name.and_then(|name| {
                 let back = opposite_offset(&spelling.offset)?;
                 Some(name.with_offset(AddressOffset::add(name.offset.clone(), back)))
@@ -13050,7 +13073,7 @@ fn decided_side(side: &Proposition, assumptions: &PureFactContext) -> Option<boo
 fn stated_equal_addresses(
     condition: &StoredConditionTerm,
     caller: &PureFactContext,
-) -> Vec<([Address; 2], Option<[Pointer; 2]>)> {
+) -> Vec<StatedAddresses> {
     let view = condition.producer_view();
     let pointers = view.written_pointer_values();
     let integers = || {
@@ -13073,22 +13096,27 @@ fn stated_equal_addresses(
         .or_else(integers);
     let mut equal = Vec::new();
     if let Some(addresses) = addresses {
-        equal.push((addresses, pointers));
+        equal.push(StatedAddresses {
+            addresses,
+            pointers,
+            certain: true,
+        });
     }
     if let Some((format, CompareRelation::Equal, words)) = view.comparison()
         && format.bits() == 64
-        && let Some(addresses) = tagged_addresses(words, caller)
+        && let Some(stated) = tagged_addresses(words, caller)
     {
-        equal.push((addresses, None));
+        equal.push(stated);
     }
     equal
 }
 
-/// The addresses two equal words carry, when both carry the same tag.
+/// The addresses two equal words carry. They are equal when the tags are. With
+/// other tags one can still be in the block at the other.
 fn tagged_addresses(
     words: [MachineOperandView<'_>; 2],
     assumptions: &PureFactContext,
-) -> Option<[Address; 2]> {
+) -> Option<StatedAddresses> {
     use super::eval::pointer_tags::{UsedFacts, same_tag_syntax, tagged_address_form_view};
     let [left, right] =
         words.map(|word| tagged_address_form_view(word, assumptions, &mut UsedFacts::new()));
@@ -13101,7 +13129,11 @@ fn tagged_addresses(
         );
         assumptions.decide_boolean_operand(equation.producer_view()) == Some(true)
     };
-    (same_tag_syntax(&left.tag, &right.tag) || equal()).then_some([left.pointer, right.pointer])
+    Some(StatedAddresses {
+        certain: same_tag_syntax(&left.tag, &right.tag) || equal(),
+        addresses: [left.pointer, right.pointer],
+        pointers: None,
+    })
 }
 
 /// `offset` in the other direction. Linear in its terms.

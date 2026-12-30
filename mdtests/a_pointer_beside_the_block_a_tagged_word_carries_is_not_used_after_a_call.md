@@ -1,7 +1,8 @@
-# A tagged word with another tag names no hidden block
+# A pointer beside the block a tagged word carries is not used after a call
 
-The hidden block starts at `w - 1` and `x` is `w - 4`, so `x` is not in it and
-stays usable after the call frees the block.
+The hidden block starts at `w - 1` and `x` is `w - 4`, so `x` is not in it. The
+program is correct, and refused: a pointer that a word ties to the hidden one with
+another tag may be in the block, and the tags are not compared.
 
 ```c filename=t.c
 void ec(int *x, unsigned long w);
@@ -33,5 +34,5 @@ int32 f(int32* x, uint64 w) {
 ```
 
 ```expect
-pass
+fail: use of a pointer into a freed allocation
 ```
