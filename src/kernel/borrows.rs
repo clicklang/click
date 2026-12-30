@@ -2235,8 +2235,8 @@ pub(crate) struct StableViewTransferPlan {
     /// retains its supplier's carrier on only the requested slice; it never
     /// returns the supplier's larger footprint.
     pub(crate) canonical_transferred_ownership: Vec<Option<ResourceFact>>,
-    /// Selected single source for each transferred ownership clause, in the
-    /// same order. Joins and mutex-use transitions have no single source.
+    /// The caller's occurrence each transferred ownership clause was taken out
+    /// of, in the same order. Joins and mutex-use transitions have no single source.
     pub(crate) transferred_ownership_sources: Vec<Option<ResourceOccurrenceId>>,
     pub(crate) stable_views: Vec<PlannedStableView>,
     pub(crate) memory_effects: Vec<MemoryRange>,
@@ -3971,7 +3971,7 @@ pub(crate) fn plan_stable_view_transfer_with_guard_inputs(
         }
         reserved_ownership_supports.push((requirement.fact.clone(), occurrence));
         canonical_transferred_ownership.push(canonical_caller_fact);
-        transferred_ownership_sources.push(Some(occurrence));
+        transferred_ownership_sources.push(Some(origin));
         transferred_ownership.push(requirement.clone());
     }
     if footprint_pending {
