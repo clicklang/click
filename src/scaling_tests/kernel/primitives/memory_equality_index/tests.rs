@@ -1121,3 +1121,63 @@ fn wide_read_keeps_the_bounded_index_beside_other_wide_aliases() {
     }
     assert!(samples[3] <= samples[0] * 3 + 128, "{samples:?}");
 }
+
+/// `x + k` with `x == p + j` is found in `p[0..4]` by the values of the two
+/// indices, however many other owners, indices and names of `x` there are.
+#[test]
+fn a_cell_at_indices_of_known_value_is_found_by_its_place() {
+    use crate::kernel::test_terms as roots;
+    let index = |identity| roots::int32_variable(identity);
+    for related in [false, true] {
+        let mut samples = Vec::new();
+        for count in [4_u64, 16, 64, 256] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let external = |identity| {
+                Address::new(
+                    AddressBase::ExternalArgument,
+                    roots::scale_int32_root(index(identity), 4),
+                )
+            };
+            let (p, x) = (external(989_300), external(989_301));
+            let (j, k) = (index(989_302), index(989_303));
+            let equal = |facts: PureFactContext, left: &Address, right: &Address| {
+                facts.assume_condition_field(StoredConditionTerm::address_equal(left, right), true)
+            };
+            let valued = |facts: PureFactContext, index: &KernelTerm, value| {
+                facts.assume_condition_field(
+                    roots::conditions::int32_equal(index.clone(), roots::int32_literal(value)),
+                    true,
+                )
+            };
+            let mut facts = equal(
+                PureFactContext::new(),
+                &x,
+                &p.offset_by_elements(roots::view(&j), 4),
+            );
+            facts = valued(valued(facts, &j, 1), &k, 0);
+            let range = |base: &Address| roots::int32_literal_range(base.clone(), 0, 4);
+            let mut held = vec![ResourceFact::own_memory(range(&p))];
+            for other in 0..count {
+                let (name, step) = (external(991_000 + other), index(992_000 + other));
+                if related {
+                    facts = equal(facts, &x, &name.offset_by_elements(roots::view(&step), 4));
+                } else {
+                    facts = valued(facts, &step, 1);
+                    held.push(ResourceFact::own_memory(range(&name)));
+                }
+            }
+            let resources = ResourceContext::new_with_equalities(&facts).unchecked_with_facts(held);
+            let query = x.offset_by_elements(roots::view(&k), 4);
+            let (permitted, work) = crate::instrumentation::measure_deterministic_work(|| {
+                resources.permits_memory_read(&query, 4, &facts)
+            });
+            assert!(permitted);
+            assert!(!resources.permits_memory_read(&query.offset_by_bytes(12), 4, &facts));
+            samples.push(work);
+        }
+        assert!(
+            samples.iter().all(|work| *work <= samples[0] * 2 + 64),
+            "related {related}: {samples:?}"
+        );
+    }
+}
