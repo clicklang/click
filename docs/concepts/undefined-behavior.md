@@ -416,6 +416,11 @@ one that a borrowed resource owned before the call, or that a resource owns unde
 The resource may have fields
 (`mdtests/a_pointer_read_before_a_call_that_kept_its_box_with_a_field_is_not_usable_after_the_free.md`,
 `mdtests/a_pointer_read_before_a_call_that_kept_its_box_with_a_field_outlives_another_box.md`).
+A call that takes the resource and promises `ensures b->p == old(b->p)` keeps the
+older pointers to the block as well, with any stores or other such calls between
+(`mdtests/a_pointer_read_before_a_store_and_a_call_that_promises_it_is_not_usable_after_the_free.md`,
+`mdtests/a_pointer_read_before_stores_and_calls_that_promise_it_is_not_usable_after_the_free.md`,
+`mdtests/a_pointer_read_before_calls_that_promise_it_outlives_another_box.md`).
 This only refuses uses, and tells a proof nothing more about `b->p`. After an
 `if`, a value `b->p` had on one path counts as freed on both. Where one arm
 replaced `b->p` and the old pointer is used only under the same condition, split
