@@ -233,16 +233,21 @@ A call that takes the blocks at `x` and `y` and says that the one it gives back
 is `y` has not given back the one at `x`
 (`mdtests/a_block_is_not_usable_after_a_call_stores_the_other_one_it_took.md`,
 `mdtests/a_block_stays_usable_while_a_call_may_have_stored_it.md`).
+If the contract does not say which one it gives back, each of the two may have
+been freed
+(`mdtests/a_block_is_not_usable_after_a_call_that_may_have_stored_another.md`).
 A block that a returned list or other resource defined by a `match` or an `if`
 could own at its own parameter is not counted as freed, as when a push says
 `ensures result == n` and gives back `list_at(result)`
 (`mdtests/a_node_stays_usable_while_a_returned_list_may_hold_it.md`,
 `mdtests/a_node_is_not_usable_after_a_call_returns_a_list_that_owns_no_block.md`).
-If the contract does not say whether `result` is `x`, pointers into the block at
-`x` are not refused, which is a known unsound gap. Write `ensures result == x`
-or `ensures result != x` where one of them holds. The gap also remains when the
-contract says it by an order, as `(result as uint64) < (x as uint64)` does, or
-of displaced pointers, as `result + 1 != x + 1` does.
+If the contract does not say whether `result` is `x`, the call may have freed the
+block at `x`, and a pointer into it may be copied but not stepped, compared or
+converted. Write `ensures result == x` where it holds
+(`mdtests/a_pointer_is_not_stepped_after_a_call_that_may_return_another_block.md`,
+`mdtests/a_pointer_is_stepped_after_a_call_that_returns_its_block.md`). The same
+holds after a loop whose passes make such a call
+(`mdtests/a_pointer_is_not_usable_after_a_loop_that_may_replace_its_block.md`).
 
 A cell the function owns or views across a free keeps its value, so a pointer
 read from it afterwards is tied to the block as it was before: under
@@ -272,6 +277,18 @@ decide are read
 facts are read for this check only: a proof that needs one unfolds the resource.
 A fact counts here as it would in a `requires`: `fact q->next == t or q->next == 0`
 leaves the cell open, so it refuses nothing.
+
+When a call takes a resource and frees a block it owned, the block is freed under
+every name the resource's `fact`s give it. With `fact o->p == q`, a pointer known
+to be the field `q` is refused too
+(`mdtests/a_pointer_known_by_a_resource_field_is_not_usable_after_a_call_frees_it.md`,
+`mdtests/a_pointer_known_by_a_resource_field_stays_usable_after_a_call_frees_another.md`).
+A name stated only as one side of an `or` is not followed.
+
+The names the block had before stores to other memory are freed as well, when the
+caller held the cell apart from the bytes written until the call took it
+(`mdtests/a_pointer_read_before_a_store_is_not_usable_after_a_call_frees_its_block.md`,
+`mdtests/a_pointer_read_before_a_store_stays_usable_after_a_call_frees_another_block.md`).
 
 A list or other resource defined by a `match` or an `if` has no definite block,
 since it may be empty. When a call takes one, the blocks it could own at the
@@ -305,6 +322,8 @@ node, so this accepts wrong programs, a known unsound gap: after `r = keep(p)`,
 where `keep` takes one list and gives back another, a use of `p` is accepted
 although the first node may have been freed. The same holds after a loop that
 frees nodes only through such calls.
+If the call gives nothing back, the use is refused, also when the list it takes is
+inside another resource.
 
 A resource that a call borrows with `owns`, or takes and gives back at the same
 arguments, may own another block when it comes back. The blocks it could own before
@@ -429,7 +448,8 @@ This does not yet cover:
   given away, when only the resource's own `fact` says what the cell holds.
   Unfold the resource, and any resource inside it that owns the cell, again just
   before giving it away, and the use is refused. Unfolding it only for the read
-  is not enough when a call comes in between;
+  is not enough when a call comes in between, unless the calls keep a field that
+  a `fact` equates with the cell;
 - a cell a call may write, when its contract does not state the cell's new
   value, such as `b->p` after a call that takes `*(b->p)`, its allocation and
   `owns b->p`. With `views b->p`, or `ensures b->p == old(b->p)`, the use is

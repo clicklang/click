@@ -4075,26 +4075,30 @@ impl PureFactContext {
             && self.provenance_equal(left.provenance(), right.provenance())
     }
 
-    fn adjust_pointer_equality(&mut self, proposition: &Proposition) {
-        let pair;
-        let (left, right) = match proposition {
-            Proposition::Equal(
-                term_source_0 @ Term::ProgramValue(_),
-                term_source_1 @ Term::ProgramValue(_),
-            ) if let Some(left) = term_source_0.pointer_value()
-                && let Some(right) = term_source_1.pointer_value() =>
-            {
-                (left, right)
+    /// The two pointers a proposition states equal.
+    pub(in crate::kernel) fn stated_pointer_equality(
+        proposition: &Proposition,
+    ) -> Option<(Pointer, Pointer)> {
+        match proposition {
+            Proposition::Equal(left @ Term::ProgramValue(_), right @ Term::ProgramValue(_)) => {
+                Some((
+                    left.pointer_value()?.clone(),
+                    right.pointer_value()?.clone(),
+                ))
             }
             Proposition::ConditionIs(condition, true) => {
-                let Some(pointers) = condition.producer_view().written_pointer_values() else {
-                    return;
-                };
-                pair = pointers;
-                (&pair[0], &pair[1])
+                let [left, right] = condition.producer_view().written_pointer_values()?;
+                Some((left, right))
             }
-            _ => return,
+            _ => None,
+        }
+    }
+
+    fn adjust_pointer_equality(&mut self, proposition: &Proposition) {
+        let Some((left, right)) = Self::stated_pointer_equality(proposition) else {
+            return;
         };
+        let (left, right) = (&left, &right);
         let key = (left.clone(), right.clone());
         self.equality_graph.admitted.pointer_equalities = self
             .equality_graph

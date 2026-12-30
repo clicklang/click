@@ -96,6 +96,63 @@ fn a_freed_pointer_check_reads_only_the_folded_owner_of_its_cell() {
     assert!(folded_owner_fact_work(4, 1, false).is_empty());
 }
 
+/// The work of the two parts of finding the names of the block a call frees,
+/// beside `held` other resources of the family and with `facts` more
+/// pointers in each.
+fn freed_block_names_work(held: usize, facts: usize) -> [usize; 2] {
+    use crate::instrumentation::{VerificationEvent, collect};
+
+    let each =
+        |count: usize, text: &dyn Fn(usize) -> String| -> String { (0..count).map(text).collect() };
+    let c = format!(
+        "struct s {{ int *p;{} }};\nvoid end(struct s *a);\nvoid f(struct s *a{}) {{\n    end(a);\n}}\n",
+        each(facts, &|index| format!(" int *w{index};")),
+        each(held, &|index| format!(", struct s *k{index}")),
+    );
+    let click = format!(
+        "verifying \"t.c\";\nresource body(o: struct s*) {{\n    field q: int32*;\n    owns *o;\n    owns o->p[0..1];\n    owns allocation(o->p, 4);\n    fact o->p == q;\n{}}}\nextern void end(struct s* a) {{ consumes h: body(a); }}\nvoid f(struct s* a{}) {{\n    consumes h: body(a);\n{}}} by {{ step(end, {{ h: h }}); step_until(function.exit); close(); }}\n",
+        each(facts, &|index| format!("    fact o->w{index} == q;\n")),
+        each(held, &|index| format!(", struct s* k{index}")),
+        each(held, &|index| format!(
+            "    owns b{index}: body(k{index});\n"
+        )),
+    );
+    let (verified, events) = collect(|| verify_c_sources(&click, &[("t.c", &c)]));
+    verified.unwrap_or_else(|error| panic!("held {held}, facts {facts}: {}", error.message()));
+    ["names of freed blocks", "memory held before a freeing call"].map(|operation| {
+        let work = events
+            .iter()
+            .filter_map(|event| match event {
+                VerificationEvent::OperationFinished { name, work, .. } if name == operation => {
+                    Some(*work)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(work.len(), 1, "{operation}: one reading for the call");
+        work[0]
+    })
+}
+
+/// A call that frees a block reads the facts and the memory of the resources it
+/// consumes, once, and none of those the caller keeps.
+#[test]
+fn a_call_that_frees_reads_only_what_it_consumes() {
+    let held = [0, 4, 16].map(|held| freed_block_names_work(held, 1));
+    let facts = [2, 4, 8, 16].map(|facts| freed_block_names_work(0, facts));
+    eprintln!("beside 0, 4 and 16 other resources {held:?}, for 2, 4, 8 and 16 facts {facts:?}");
+    for part in [0, 1] {
+        let held = held.map(|work| work[part]);
+        assert!(held.iter().all(|work| *work <= held[0] + 16), "{held:?}");
+        let facts = facts.map(|work| work[part]);
+        let per_fact = (facts[1] - facts[0]).div_ceil(2);
+        assert!(
+            facts[3] - facts[2] <= 8 * per_fact * 5 / 4,
+            "work for 2, 4, 8 and 16 facts: {facts:?}"
+        );
+    }
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.3s in the parallel gate"]
@@ -15954,6 +16011,75 @@ fn a_call_that_returns_nodes_beside_a_list_reads_only_what_it_is_given() {
         kept[1] <= 2 * kept[0],
         "the record reads the nodes the call is not given: {kept:?}"
     );
+}
+
+/// The work of a call that may return another block than the one it takes, after
+/// `before` such calls and beside `held` other blocks.
+fn work_of_a_call_that_may_free(before: usize, held: usize) -> usize {
+    use crate::instrumentation::{VerificationEvent, collect};
+
+    let each =
+        |count: usize, item: &dyn Fn(usize) -> String| (0..count).map(item).collect::<String>();
+    let c = format!(
+        "int *grow(int *p);\nint *f(int *p0{}) {{\n{}    return p{};\n}}\n",
+        each(held, &|index| format!(", int *x{index}")),
+        each(before + 1, &|index| format!(
+            "    int *p{} = grow(p{index});\n",
+            index + 1
+        )),
+        before + 1,
+    );
+    let owned = each(held, &|index| {
+        format!("    owns x{index}[0..1];\n    owns allocation(x{index}, 4);\n")
+    });
+    let source = format!(
+        r#"verifying "t.c";
+extern int32* grow(int32* p) {{
+    consumes p[0..1];
+    consumes allocation(p, 4);
+    produces result[0..1];
+    produces allocation(result, 4);
+}}
+int32* f(int32* p0{}) {{
+    consumes p0[0..1];
+    consumes allocation(p0, 4);
+{owned}    produces result[0..1];
+    produces allocation(result, 4);
+}} by {{
+{}    step_until(function.exit);
+    close();
+}}
+"#,
+        each(held, &|index| format!(", int32* x{index}")),
+        "    step();\n".repeat(before + 1),
+    );
+    let (verified, events) = collect(|| verify_c_sources(&source, &[("t.c", &c)]));
+    verified.unwrap_or_else(|error| panic!("{before} before, {held} held: {}", error.message()));
+    events
+        .iter()
+        .filter_map(|event| match event {
+            VerificationEvent::TacticFinished { tactic, work, .. }
+                if tactic.tactic_name == "step" =>
+            {
+                Some(*work)
+            }
+            _ => None,
+        })
+        .next_back()
+        .expect("the last call is a step")
+}
+
+#[test]
+fn a_call_that_may_free_a_block_costs_the_same_after_others() {
+    let sizes = [4, 8, 16];
+    let before = sizes.map(|size| work_of_a_call_that_may_free(size, 2));
+    let held = sizes.map(|size| work_of_a_call_that_may_free(2, size));
+    for work in [before, held] {
+        assert!(
+            work[2] <= work[0] + work[0] / 4,
+            "after others {before:?}, beside others {held:?}"
+        );
+    }
 }
 
 /// The work of the steps over a call that takes `taken` blocks and `named` other
