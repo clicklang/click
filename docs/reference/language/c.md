@@ -109,11 +109,12 @@ signed plain `char` (no `__CHAR_UNSIGNED__`), and no `__KERNEL__` predefine. Its
 modeled `<stddef.h>` supplies `NULL`, and its declaration-only `<pthread.h>`
 declares `pthread_create`, `pthread_join`, and `pthread_mutex_init`, `_lock`,
 `_unlock`, and `_destroy`; the kernel target rejects both
-headers. Its declaration-only `<stdatomic.h>` projects the one-shot
-publication subset: an opaque `atomic_int`, the `memory_order` constants, and
+headers. Its declaration-only `<stdatomic.h>` projects an opaque
+`atomic_int`, [atomic exchange](#atomic-exchange), the `memory_order`
+constants and the one-shot publication operations
 `atomic_init`, `atomic_store_explicit` and `atomic_load_explicit` for
 `atomic_int`, with the order passed as an `int`. Only the modeled-pthread
-runtime gives those operations meaning; without it, a proof that reaches one
+runtime gives the three publication operations meaning. Without it, a proof that reaches one
 is refused by name
 (`mdtests/stdatomic_operations_need_the_modeled_pthread_runtime.md`). Selecting this target chooses an include model and an artifact
 identity. It is not an import of a platform's headers, an external contract for any pthread
@@ -161,9 +162,18 @@ contract, as it would for memory reached through a pointer
 (`mdtests/threaded_global_read_without_authority_is_refused.md`). A constant
 object needs neither (`mdtests/threaded_global_reads_with_authority_verify.md`).
 
+### Atomic exchange
+
+Include `<stdatomic.h>` in direct C on the x86-64 Linux user-space target.
+The [C library contract](../library/index.md#atomic_exchange) models
+`atomic_exchange(p, desired)` on an initialized `atomic_int *` without a
+thread runtime. A declaration with the same name in a project header
+does not select the projection. The operation can use an owned cell
+or the cell exposed by [a shared invariant](index.md#sharing-an-invariant).
+
 ### One-shot release/acquire publication
 
-Under the modeled-pthread runtime, Click's `<stdatomic.h>` operations model
+Under the modeled-pthread runtime, the three publication operations model
 one flag that publishes one payload once. A program's own function with one
 of these names is refused rather than modeled.
 
@@ -216,6 +226,8 @@ does. Verifying plain C needs no compiler or system headers; see the
 | `<limits.h>` | all | `CHAR_BIT`, the integer limit macros for LP64, and the `_POSIX_` minimums; `CHAR_MIN`/`CHAR_MAX` follow the target's plain `char` |
 | `<stddef.h>` | user space | `NULL` |
 | `<string.h>` | user space | `memcpy`, `memmove`, `memcmp`, `memset`, `strcmp`, `strlen`, and `NULL` |
+| `<strings.h>` | user space | `strncasecmp` |
+| `<locale.h>` | user space | `locale_t`, `setlocale`, `newlocale`, `duplocale`, `freelocale`, `NULL`, and the `LC_` category constants of C11 and POSIX with the masks of the single categories; `uselocale` is not provided, since no contract can state it yet |
 | `<stdlib.h>` | user space | `malloc`, `calloc`, `realloc`, `free`, and `NULL` |
 | `<assert.h>` | user space | statement-form `assert(condition)`, disabled when `NDEBUG` is defined at the include |
 | `<errno.h>` | user space | the address of the hosted `errno` cell and selected Linux error numbers, including `EDOM`, `EILSEQ`, `ERANGE`, `EINVAL`, and `ENOMEM` |
@@ -225,7 +237,7 @@ does. Verifying plain C needs no compiler or system headers; see the
 | `<sys/types.h>` | user space | `ssize_t` and `off_t`, both `long` on LP64 |
 | `<unistd.h>` | user space | `ssize_t`, `off_t`, `pid_t`, and `STDIN_FILENO`, `STDOUT_FILENO`, and `STDERR_FILENO` |
 | `<pthread.h>` | user space | the modeled pthread subset; see [the modeled binding](#conditional-modeled-pthread-binding) |
-| `<stdatomic.h>` | user space | the one-shot publication subset; see [publication](#one-shot-releaseacquire-publication) |
+| `<stdatomic.h>` | user space | [atomic exchange](#atomic-exchange) and [one-shot publication](#one-shot-releaseacquire-publication) |
 
 Any other system include is refused. The kernel target refuses the hosted
 headers, since kernel code uses its own.
@@ -301,11 +313,15 @@ Clang call these for ordinary object copies, clears and comparisons, even with
 `static` body (`mdtests/a_static_memcpy_is_refused.md`,
 `mdtests/a_static_memset_is_refused.md`).
 
-The modeled `memcpy`, `memmove`, `memcmp` and `memset` take native object
-pointers through their `void *` parameters without source-level byte casts. Lowering supplies
-the byte view their contracts use, retaining pointer provenance, subobject
-bounds and qualifiers. For example, `memcpy(&out, &value, sizeof(out))` copies
-a scalar's representation directly (`mdtests/memcpy_typed_scalar_arguments.md`).
+A pointer to an object converts to a `void *` parameter without a cast, whatever
+function is called. The function's contract may name that parameter as bytes, as the
+contracts of `memcpy`, `memmove`, `memcmp` and `memset` do, and gets the same
+pointer with its provenance, subobject bounds and qualifiers. For example,
+`memcpy(&out, &value, sizeof(out))` copies a scalar's representation directly
+(`mdtests/memcpy_typed_scalar_arguments.md`), and
+[so does another function](https://github.com/clicklang/click/blob/master/mdtests/any_function_can_copy_bytes_like_memcpy.md)
+with such a contract. To read a copied value, a proof applies a
+[law of `click::bytes`](../../internals/byte-representation.md#reading-what-a-copy-left).
 
 Taking `&p` for a pointer parameter `p` selects its local pointer slot.
 `memcpy(&copy, &p, sizeof(copy))` preserves the pointer's declared target,
@@ -908,11 +924,10 @@ another `bool`; its integer value is written `flag as int32`.
 
 Boolean objects use Click's one-byte LP64 layout. A store writes the byte
 `b as uint8`, `1` or `0`, and a read of a byte `β` is the `Bool` `β != 0`.
-A `memcpy` straight into a `bool` object is refused
-(`mdtests/a_bool_cell_is_not_copied_into_as_bytes.md`). A byte write or a copy
-over a struct can leave any byte in a `bool` member, so a read owes that the
-byte is 0 or 1
-([the rule](../../concepts/undefined-behavior.md#a-_bool-read-owes-a-byte-of-0-or-1)). Pointers to boolean
+A byte write or a `memcpy` can leave any byte in a `bool` object or member, so
+a read owes that the byte is 0 or 1
+(`mdtests/a_bool_cell_is_not_copied_into_as_bytes.md`,
+[the rule](../../concepts/undefined-behavior.md#a-_bool-read-owes-a-byte-of-0-or-1)). Pointers to boolean
 objects and boolean pointer arithmetic are not modeled.
 
 ## Supported expressions and statements
@@ -1039,26 +1054,31 @@ Supported C surface includes:
   statement, `S.and(j)`, `S.or(j)` or `S.ternary(j)`, whose `.result` is its
   value (`mdtests/an_operator_value_is_named_by_its_operator.md`)
 - assignment, sequencing, empty blocks, and empty `;` statements
-- scalar declaration initializers such as `int32 i = 0;`, and scalar array
+- scalar declaration initializers such as `int32 i = 0;`, scalar array
   initializers such as `int32 values[3] = {1, 2, 3};` or nested
-  `int32 matrix[2][3] = {{1, 2, 3}, {4, 5, 6}};`
+  `int32 matrix[2][3] = {{1, 2, 3}, {4, 5, 6}};`, and string-literal
+  initializers (including adjacent literal concatenation and optional braces)
+  for one-dimensional fixed-size or inferred-size character arrays (`char`,
+  `signed char`, `unsigned char`) such as `char tag[] = "ok";` and
+  `char fixed[4] = "null";`
 - same-type local declaration lists such as `int32 i = 0, j = 1;`, with each
   declarator lowered in source order; in any declaration list, a later
   declarator that writes another number of pointer `*`s than the first is
   refused (`mdtests/c_later_declarator_without_a_star_rejected.md`)
 - function-local scalar `static` declarations and fixed or inferred
-  scalar `static` arrays such as `static int32 calls = 0;` and
-  `static int32 values[3] = {1, 2};`; the object is initialized once at
-  program startup, retains its stable address across calls, and may be named by
-  the owning function's contracts
+  scalar `static` arrays such as `static int32 calls = 0;`,
+  `static int32 values[3] = {1, 2};`, and `static const char tag[] = "ok";`;
+  the object is initialized once at program startup, retains its stable address
+  across calls, and may be named by the owning function's contracts
 - basic ASCII string literals with the supported escapes; each literal is a
   NUL-terminated read-only `uint8` array whose pointer can be returned,
   indexed, and passed through the existing byte-buffer interfaces
 - scalar statement update sugar: `x++`, `x--`, `++x`, `--x`, `x += expr`, `x -= expr`,
   `x *= expr`, `x /= expr`, `x %= expr`, `x <<= expr`, `x >>= expr`,
-  `x &= expr`, `x |= expr`, and `x ^= expr`; the same read-modify-write forms
-  are supported for indexed and field lvalues such as `a[i] += expr` and
-  `p->count++`, with the lvalue address evaluated once. A parenthesized
+  `x &= expr`, `x |= expr`, and `x ^= expr`; the same assignment and
+  read-modify-write forms are supported for indexed and field lvalues—including
+  those rooted at a function call such as `box(p)->count = v`, `a[i] += expr`,
+  and `p->count++`—with the lvalue address evaluated once. A parenthesized
   target names the object it encloses, as in `(*count)++`, `++(*count)`, and
   `(pos) += n` (`mdtests/a_statement_may_update_a_parenthesized_lvalue.md`);
   `+=`, `-=`, and statement increment or decrement also work on a pointer
@@ -1251,15 +1271,16 @@ Supported C surface includes:
   storage. File-scope `static` definitions use private storage for their
   own source file, so same-named statics in different files are independent;
   `const` scalar objects and scalar tables use stable read-only storage
-- fixed-size file-scope arrays of those scalar types, including fixed
-  multidimensional scalar arrays, with bounded integer constant-expression or
-  zero-filled initializers; compatible `extern` array declarations may be
+- fixed-size and inferred-size file-scope arrays of those scalar types,
+  including fixed multidimensional scalar arrays, with bounded integer
+  constant-expression, zero-filled, or (for one-dimensional character arrays)
+  string-literal initializers; compatible `extern` array declarations may be
   shared through project-local headers, and file-scope `static` arrays use
   private storage for their own source file
 - GNU function attributes `nothrow`, `leaf`, `const`, `nonnull`, `noreturn`,
   `deprecated`, `unused`, `no_instrument_function`, and `access` on prototypes
   and definitions, before the return
-  type (after storage/inline specifiers) or
+  type (before, between, or after storage/inline specifiers) or
   after the parameter list. Supported function attributes may share a
   comma-separated list or appear in repeated `__attribute__((...))` groups.
   These annotations contribute no proof facts in the C model: bodies, calls, memory
@@ -1679,12 +1700,12 @@ destination and subsequent field reads see the new bits. A field write
 initializes only its own bits. Reading a whole byte requires all eight bits
 to have been written, including any padding bits it contains.
 
-The modeled `memcpy` transports values and initialization together. Copying
-a partially written record to a local record or character array retains the
-written fields and replaces initialization in the copied span, even when the
-destination was previously initialized. A copy with unwritten source bits
-requires exact source and destination offsets and an exact byte count. Use
-`sizeof(record)` or `sizeof(struct tag)` for the full representation.
+`memcpy` copies the record's bytes as they are. A proof can read a field from the
+copy when every bit of the bytes it occupies was written. A bit-field in a byte
+whose other bits were never written
+[is not readable](https://github.com/clicklang/click/blob/master/mdtests/c_bit_field_memcpy_partial.md)
+after a `memcpy`, because a snapshot has one record for each byte. Assigning the
+struct does copy its written bits.
 
 Typed field access through pointers still requires a fixed local alias.
 Pointer reassignment for such aliases, addresses or unevaluated operands
@@ -1699,11 +1720,9 @@ embedded members.
 <!-- verified-example: mdtests/c_bit_field_pointer_and_promotion.md -->
 <!-- verified-example: mdtests/c_bit_field_assignment_through_pointers.md -->
 <!-- verified-example: mdtests/c_bit_field_byte_interop.md -->
-<!-- verified-example: mdtests/c_bit_field_memcpy_partial.md -->
-<!-- verified-example: mdtests/c_bit_field_memcpy_roundtrip.md -->
 <!-- verified-example: mdtests/c_bit_field_multiword_update_and_copy.md -->
 <!-- verified-example: mdtests/c_bit_field_multiword_memcpy.md -->
-<!-- verified-example: mdtests/c_bit_field_mixed_layout.md -->
+<!-- verified-example: mdtests/c_bit_field_mixed_layout_assignment.md -->
 <!-- verified-example: mdtests/c_bit_field_mixed_composite_layout.md -->
 <!-- verified-example: mdtests/c_bit_field_unnamed_layout.md -->
 
@@ -2033,7 +2052,14 @@ agents changing memory between accesses.
 
 Taking the address of a supported volatile object and accessing it through
 `*p` or `p[i]` are supported, including sequential stores shaped like Linux
-`WRITE_ONCE` pointer-cell updates. Qualifiers below the immediate pointee,
+`WRITE_ONCE` pointer-cell updates. An implicit conversion never drops
+`volatile` from what a pointer points to: initializing, assigning, returning or
+passing such a pointer where a pointer to nonvolatile storage is expected is
+rejected, as it is for `const`. An explicit cast such as `(int *)&v` may drop
+it, and an access through the result is an ordinary, nonvolatile one. C leaves
+that access undefined when the object itself was declared `volatile`, which
+Click [does not check](../../concepts/undefined-behavior.md#a-cast-that-drops-volatile-is-not-checked).
+Qualifiers below the immediate pointee,
 volatile struct or union storage, volatile array objects, volatile struct
 fields, and volatile function-pointer objects remain rejected. Threads,
 atomics, fences, signals, and device protocols require separate semantic
@@ -2041,6 +2067,7 @@ rules. See the [concurrency model](../../internals/concurrency-contracts-and-dia
 
 <!-- verified-example: mdtests/c_volatile_pointer_accesses.md -->
 <!-- verified-example: mdtests/c_volatile_pointer_objects.md -->
+<!-- verified-example: mdtests/a_cast_may_drop_volatile_and_an_implicit_conversion_may_add_it.md -->
 
 ## Checked sequential kernel access primitives
 
@@ -3261,7 +3288,7 @@ arrays, string initializers, and designated initializers are not supported.
 
 Scalar local arrays may have multiple fixed dimensions, such as
 `int32 matrix[3][4]`. A fixed dimension may also use `sizeof` of a supported
-type or object, as in the bit-field representation-copy example. Click
+type or object, as in the bit-field `memcpy` example. Click
 lowers their storage in row-major order while
 retaining the declared element width and each declared dimension. An access
 such as `matrix[i][j]` therefore carries separate obligations for
@@ -3390,7 +3417,9 @@ writes through a copied data pointer can. Direct whole-struct lvalue loads and
 copies are supported for copyable structs: `dst = *src`, `*dst = *src`, and
 embedded aggregate assignments such as `dst->inner = src->inner` run as one
 step that copies every typed leaf and leaves the destination's padding
-unspecified (`mdtests/a_struct_assignment_leaves_its_padding_unspecified.md`).
+unspecified (`mdtests/a_struct_assignment_leaves_its_padding_unspecified.md`),
+in a loop too
+(`mdtests/a_struct_assignment_in_a_loop_does_not_keep_its_targets_padding.md`).
 It may write the padding, so the writer must own it with the fields:
 `owns *p` does, and an array field's clause leaves out the padding after it
 (`mdtests/a_struct_assignment_needs_its_targets_padding.md`).
@@ -3577,6 +3606,20 @@ must be exactly
 layout calculation as field access and Click's `*item` resource. The
 assignment form `item = malloc(sizeof(struct item));` is supported too.
 
+An allocation call may be cast to its pointer type, returned, stored in a
+pointer member, and assigned inside a condition. The cast, or otherwise the
+target or the function's return type, supplies the pointee type.
+
+<!-- verified-example: mdtests/an_allocation_may_be_assigned_to_a_member_inside_a_condition.md -->
+```c
+b->n = 16;
+if (!(b->p = (char *)malloc(b->n))) return 0;
+```
+
+`free` must be a statement of its own. A call whose pointee type nothing
+supplies, such as `if (malloc(4))`, is refused
+(`mdtests/an_allocation_whose_type_is_unknown_is_refused.md`).
+
 `malloc` returns either null or a fresh base pointer. A normal null check must
 refine that outcome before the function returns. Successful storage is
 uninitialized: every field must be stored before it is read. `free(NULL)` is a
@@ -3624,11 +3667,13 @@ size and transfers the complete allocation authority to the successful
 fresh result. When the source is a pointer-array `calloc`, the retained prefix
 remains initialized to null and any grown tail is uninitialized.
 
-For a live, nonzero allocation held by an integer data pointer of 16 to 128
-bits, a `uint8*`, or a matching `struct T*`, `realloc(data, bytes)` accepts a
-positive byte count, which need not be a whole number of elements
-(`mdtests/arbitrary_layout_realloc.md`); `int8*`, `float*`, and `double*`
-targets are refused. It returns a pending null-or-success result like `malloc`: failure leaves
+For a live, nonzero allocation held by an integer data pointer of 8 to 128
+bits, a `float*`, a `double*`, or a matching `struct T*`, `realloc(data, bytes)`
+accepts a positive byte count, which need not be a whole number of elements
+(`mdtests/arbitrary_layout_realloc.md`,
+`mdtests/realloc_keeps_the_prefix_of_char_and_floating_point_blocks.md`). The
+block may be one the function received with its `allocation` from the caller
+(`mdtests/realloc_takes_a_block_the_function_was_given.md`). It returns a pending null-or-success result like `malloc`: failure leaves
 `data` and its allocation authority unchanged, while success retires the old
 allocation, returns a fresh allocation, and preserves initialized cells whose
 complete elements fit in the new size. When the source is a bounded zeroed
@@ -3637,7 +3682,7 @@ uninitialized. Fixtures exercise `int32*`, `uint8*`, `int32**`, `uint8**`, and
 struct pointers.
 
 This is a modeled C builtin, not general libc compatibility. Zero-size
-allocation, incomplete types, allocator results declared as `void *`,
+allocation, incomplete types, allocator results with no pointee type,
 unmodeled allocator prototypes, and non-concrete zeroed-prefix `realloc` cases
 remain unsupported.
 

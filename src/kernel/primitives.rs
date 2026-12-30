@@ -2417,6 +2417,17 @@ impl Pointer {
         self.shared().retained_nonaddress_metadata()
     }
 
+    /// Whether this pointer is a constant number of bytes past the start of
+    /// its own bounds. A pointer without bounds has no such distance to vary.
+    pub fn is_constant_distance_into_bounds(&self) -> bool {
+        self.bounds().is_none_or(|bounds| {
+            let (address, start) = (self.address(), bounds.start());
+            address.base == start.base
+                && cell_store::offset_stem_and_constant(&address.offset).0
+                    == cell_store::offset_stem_and_constant(&start.offset).0
+        })
+    }
+
     pub fn bounds(&self) -> Option<&SubobjectBounds> {
         self.array_object().bounds()
     }
@@ -5745,6 +5756,9 @@ pub enum ProgramStatement {
         result_type: Option<ProgramType>,
         result_aggregate_layout: Option<AggregateLayout>,
         result_pointee_constant: bool,
+        /// The object a `malloc` or `calloc` here makes a block for: its
+        /// access class, size and alignment, as in `HeapAllocate`.
+        allocated_object: Option<(super::effective_type::CAccessClass, u32, u32)>,
         dispatch: CallDispatch,
         /// The function pointer the call goes through, when it is not a
         /// call of a named function; `function_name` then only describes it.
@@ -5921,6 +5935,12 @@ pub enum ProgramStatement {
     EndAutomaticLifetimes {
         names: Vec<BindingName>,
         steps: Vec<u32>,
+    },
+    /// The declaration of static objects. Their storage exists from the
+    /// program's start; from here to the end of the scope their names mean
+    /// them.
+    DeclareStatic {
+        names: Vec<BindingName>,
     },
 }
 
@@ -6878,7 +6898,8 @@ impl AggregateLayout {
 /// execute (or even inspect) the concrete body.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct FunctionContractInterface {
-    pub(super) representation_copy: Option<RepresentationCopyEffect>,
+    /// The copies its postconditions state, compiled from them.
+    pub(super) stated_copies: Vec<StatedCopy>,
     pub(crate) object_type_requirements: ObjectTypeRequirements,
     pub(crate) return_object_type_guarantee: Option<crate::kernel::effective_type::CAccessClass>,
     pub(crate) return_type: ProgramType,
@@ -7934,53 +7955,26 @@ impl Ord for FunctionContract {
     }
 }
 
-/// An unconditional equality between a final and an entry byte range.
-/// Constructed only after matching the final range to a borrowed raw output,
-/// and the entry range to the parameters.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub struct RepresentationCopyEffect {
-    pub(super) destination_input: usize,
-    pub(super) source: RepresentationCopySource,
-    /// Argument position of the destination byte pointer (`uint8[]`).
-    pub destination_argument: usize,
-    /// Argument position of the source byte pointer (`uint8[]`).
-    pub source_argument: usize,
-    /// Argument position of the runtime byte count (`uint64` in the library contract).
-    pub bytes_argument: usize,
+/// A postcondition `representation(d[a..b]) == old(representation(s[x..y]))`:
+/// the call leaves in one range the bytes another held at entry.
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub(super) struct StatedCopy {
+    pub(super) destination: CopiedRange,
+    pub(super) source: CopiedRange,
 }
 
-/// What the clauses of a representation copy say of its source.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub enum RepresentationCopySource {
-    /// A plain view, checked by the ordinary initialization obligation.
-    Initialized,
-    /// The raw view at this input, whose bytes may be unwritten.
-    RawView(usize),
-    /// Raw views of parts of it alone. The destination may cover the rest, as
-    /// where the ranges of a `memmove` overlap.
-    RawInParts,
+/// One side of a [`StatedCopy`], as the clause writes it.
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub(super) struct CopiedRange {
+    pub(super) pointer: SpecExpression,
+    pub(super) start: SpecExpression,
+    pub(super) end: SpecExpression,
 }
 
 /// Initialization changes to borrowed storage in a call. Ordinary typed
 /// borrows retain initialization. Raw output has no such guarantee.
 pub(super) enum CallInitialization {
-    Copy(RepresentationCopyRange),
-    /// A copy whose source bytes are all written initializes this span.
-    Written {
-        destination: Address,
-        bytes: u32,
-    },
-    /// A copy whose source bytes are all written fills what an earlier call lost
-    /// at this address of borrowed memory.
-    Rewritten(Address),
     Forget(Vec<(Address, u32)>),
-    /// A copy initializes this span but for the bytes of its source's padding
-    /// nothing wrote, given as offsets and lengths.
-    WrittenBut {
-        destination: Address,
-        bytes: u32,
-        unwritten: Vec<(u32, u32)>,
-    },
     /// The callee returns padded objects, whose padding it may have changed.
     Padding {
         objects: Vec<(Address, Option<u32>, ObjectPadding)>,
@@ -7988,21 +7982,13 @@ pub(super) enum CallInitialization {
     },
 }
 
-/// The bytes a call copied, by the contract it was applied under.
+/// The bytes a call copied, by a postcondition of its contract.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CopiedBytes {
     pub(super) destination: Address,
     pub(super) source: Address,
     /// `None` when the count is not a constant.
     pub(super) bytes: Option<i64>,
-}
-
-/// An exact byte span of a checked representation copy whose source may
-/// contain unwritten bytes.
-pub(super) struct RepresentationCopyRange {
-    pub(super) destination: Address,
-    pub(super) source: Address,
-    pub(super) bytes: u32,
 }
 
 /// A contract supplied for a C function whose implementation is outside the
@@ -9457,8 +9443,11 @@ pub struct LocalEnvironment {
     /// The snapshot carried by a direct unsigned-byte load into a private
     /// automatic. Rebinding the local drops it, even for the same number.
     pub(super) byte_origins: PersistentMap<BindingName, StoredAlgebraicTerm>,
-    pub(super) visible_names: PersistentMap<String, PersistentMap<(u32, bool, u32), BindingName>>,
+    pub(super) visible_names: VisibleNames,
 }
+
+/// By source spelling, the declarations of the body in scope, outermost first.
+pub(super) type VisibleNames = PersistentMap<String, PersistentMap<(u32, bool, u32), BindingName>>;
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub(super) enum LocalBinding {
@@ -10384,7 +10373,7 @@ pub(super) struct HeapMemory {
     /// Heap identities are never reused within a proof. These are semantic
     /// tombstones for double-free and stale-pointer diagnostics, not
     /// resources or surviving allocation authority.
-    pub(super) deallocated_allocations: HashedOrdMap<Address, AllocationSize>,
+    pub(super) deallocated_allocations: HashedOrdMap<Address, Option<AllocationSize>>,
     /// A malloc result whose null/success outcome has not yet been refined by
     /// control flow or direct return. Pending allocations carry no authority
     /// until resolved.
@@ -10392,6 +10381,10 @@ pub(super) struct HeapMemory {
     /// Object classes established by a fresh allocation's checked typed binding.
     pub(super) pending_object_classes:
         HashedOrdMap<Address, crate::kernel::effective_type::CAccessClass>,
+    /// The cells each pending allocation's pointer was stored in, which its
+    /// resolution looks at to store the resolved pointer. A cell overwritten
+    /// since stays listed, so resolution checks what it holds.
+    pub(super) pending_allocation_cells: HashedOrdMap<Address, HashedOrdSet<Address>>,
     /// Successful malloc storage remains uninitialized until individual
     /// cells are written. Contract-imported allocations are not placed here.
     pub(super) uninitialized_allocations: HashedOrdSet<Address>,
@@ -10433,14 +10426,17 @@ pub(super) struct HeapMemory {
     /// refined. Success then retires it and installs the copied prefix;
     /// failure simply resolves the new result to null.
     pub(super) pending_reallocations: HashedOrdMap<Address, PendingReallocation>,
-    /// The old block of each entry of `pending_reallocations`, to the result
-    /// it waits for. An index of that map, so comparisons and hashes of heap
-    /// states leave it out.
-    pub(super) reallocating_blocks: HashedOrdMap<Address, Address>,
+    /// The old block of each entry of `pending_reallocations`, and its size.
+    /// An index of that map, so comparisons and hashes of heap states leave it
+    /// out.
+    pub(super) reallocating_blocks: HashedOrdMap<Address, Option<AllocationSize>>,
     /// The starts of blocks a call returned ownership of, or may have in a
     /// resource it returned about them. An allocation this function makes itself has a heap
     /// block of its own; see [`SymbolicMemory::is_new_heap_object`].
     pub(super) returned_allocations: HashedOrdSet<Address>,
+    /// The starts of blocks a call returned that it was given none to return,
+    /// so that they are none the caller held before the call.
+    pub(super) made_by_calls: HashedOrdSet<Address>,
     /// Pointers a call returned that may be to a new block it was given, and the
     /// records it returned that may hold one. Unlike a pointer in
     /// `returned_allocations`, such a pointer may also be an older one.
@@ -10472,6 +10468,10 @@ impl std::hash::Hash for HeapMemory {
             "returned_allocations".hash(state);
             self.returned_allocations.hash(state);
         }
+        if !self.made_by_calls.is_empty() {
+            "made_by_calls".hash(state);
+            self.made_by_calls.hash(state);
+        }
         if !self.possibly_returned_arguments.is_empty() {
             "possibly_returned_arguments".hash(state);
             self.possibly_returned_arguments.hash(state);
@@ -10479,6 +10479,10 @@ impl std::hash::Hash for HeapMemory {
         if !self.pending_object_classes.is_empty() {
             "pending_object_classes".hash(state);
             self.pending_object_classes.hash(state);
+        }
+        if !self.pending_allocation_cells.is_empty() {
+            "pending_allocation_cells".hash(state);
+            self.pending_allocation_cells.hash(state);
         }
         if self.effective_types != HeapEffectiveTypes::default() {
             "effective_types".hash(state);
@@ -10516,6 +10520,7 @@ impl HeapMemory {
             deallocated_allocations,
             pending_allocations,
             pending_object_classes,
+            pending_allocation_cells: _,
             uninitialized_allocations,
             uninitialized_objects,
             dropped_objects: _,
@@ -10527,6 +10532,7 @@ impl HeapMemory {
             pending_reallocations,
             reallocating_blocks: _,
             returned_allocations: _,
+            made_by_calls: _,
             possibly_returned_arguments: _,
             effective_types: _,
             sealed_allocations,
@@ -10553,6 +10559,7 @@ impl HeapMemory {
             deallocated_allocations,
             pending_allocations,
             pending_object_classes,
+            pending_allocation_cells,
             uninitialized_allocations,
             uninitialized_objects,
             dropped_objects,
@@ -10566,6 +10573,7 @@ impl HeapMemory {
             reallocating_blocks: _,
             returned_allocations,
             possibly_returned_arguments,
+            made_by_calls,
             effective_types,
             sealed_allocations,
             holds_copied_unwritten,
@@ -10579,6 +10587,10 @@ impl HeapMemory {
                 .eq_relative_to(&other.pending_allocations, &base.pending_allocations)
             && pending_object_classes
                 .eq_relative_to(&other.pending_object_classes, &base.pending_object_classes)
+            && pending_allocation_cells.eq_relative_to(
+                &other.pending_allocation_cells,
+                &base.pending_allocation_cells,
+            )
             && uninitialized_allocations.eq_relative_to(
                 &other.uninitialized_allocations,
                 &base.uninitialized_allocations,
@@ -10606,6 +10618,7 @@ impl HeapMemory {
                 &other.possibly_returned_arguments,
                 &base.possibly_returned_arguments,
             )
+            && made_by_calls.eq_relative_to(&other.made_by_calls, &base.made_by_calls)
             && effective_types.eq_relative_to(&other.effective_types, &base.effective_types)
             && sealed_allocations
                 .eq_relative_to(&other.sealed_allocations, &base.sealed_allocations)
@@ -10648,7 +10661,14 @@ impl HeapMemory {
     /// which [`super::functions::new_marks_touch_only_folded_memory`] judges
     /// by what the back edge still holds. Any other difference is refused as before. Work is the
     /// changed entries, found by the maps' structural diff.
-    pub(super) fn has_same_allocation_lifetimes_up_to_ended(&self, next: &Self) -> bool {
+    ///
+    /// A local object the pass handed out and got back marked unwritten is
+    /// also accepted where `written` shows every byte of it written there.
+    pub(super) fn has_same_allocation_lifetimes_up_to_ended(
+        &self,
+        next: &Self,
+        written: impl Fn(&Address, u32) -> bool,
+    ) -> bool {
         self.live_allocations == next.live_allocations
             && self.pending_allocations == next.pending_allocations
             && self.uninitialized_allocations == next.uninitialized_allocations
@@ -10657,7 +10677,11 @@ impl HeapMemory {
                 .diff(&next.uninitialized_objects)
                 .all(|change| match change {
                     HashedOrdMapChange::Added(object) => {
-                        !object.base.is_local_block() && !object.base.is_static_storage_block()
+                        !(object.base.is_local_block() || object.base.is_static_storage_block())
+                            || next
+                                .uninitialized_objects
+                                .get(object)
+                                .is_some_and(|size| written(object, *size))
                     }
                     // Writing bytes the head takes as unwritten returns more
                     // than it asks.
@@ -11099,6 +11123,11 @@ pub struct CallRequirementSource {
     pub site: std::sync::Arc<CallRequirementSite>,
     pub requirement_ordinal: usize,
     pub source_requirement_ordinal: Option<usize>,
+    /// A single instantiated source clause, under this many separate
+    /// prerequisite checks. Its body and introductions belong to the clause.
+    /// A check emitted while evaluating it shares the source ordinal, but
+    /// has no clause body of its own. Neither does one path of a split.
+    pub source_clause_guards: Option<usize>,
     /// The checked resource clause that requires a symbolic range's bytes
     /// to be initialized at the call.
     pub initialization_clause: Option<usize>,
@@ -11126,6 +11155,7 @@ impl CallRequirementSource {
             site,
             requirement_ordinal,
             source_requirement_ordinal,
+            source_clause_guards: None,
             initialization_clause: None,
             source_load_state,
             // Generated requirements and contracts without a source registry
@@ -11348,9 +11378,9 @@ pub enum MemoryDerivation {
         /// consumes `list(child)`. The call's write footprint is its
         /// `mutable_ranges`, inside this resource.
         resource_bound: Option<std::sync::Arc<Resource>>,
-        /// The bytes the call copied, when its contract says that a range it
-        /// wrote holds what another held before.
-        copied: Option<std::sync::Arc<CopiedBytes>>,
+        /// The copies its contract states: a range it wrote holds what
+        /// another held before.
+        copied: std::sync::Arc<[CopiedBytes]>,
     },
     /// `base` with a run of seeded cells added: exactly the stores, in
     /// element order, of each slot the run held live when it was seeded
@@ -12343,6 +12373,8 @@ pub struct ExecutionState {
     /// beside the immutable ledger lets nested candidate calls reuse the
     /// caller's participant when lending a view.
     pub(super) borrow_participant: Option<super::borrows::BorrowParticipantId>,
+    /// A proof-only opening. Only its checked atomic call can spend it.
+    pub(super) shared_opening: Option<super::functions::SharedOpening>,
     /// The views that came out of an owned resource this path opened.
     pub(super) opened_resource_views: OpenedResourceViews,
     /// Since when the resources held here have covered what they cover now.
@@ -12480,6 +12512,7 @@ impl ExecutionState {
             resources,
             borrow_ledger,
             borrow_participant,
+            shared_opening,
             opened_resource_views,
             // The function's own, the same on all its paths.
             resource_definitions: _,
@@ -12516,7 +12549,7 @@ impl ExecutionState {
                 at,
                 resources,
                 borrow_ledger,
-                borrow_participant,
+                (borrow_participant, shared_opening),
                 opened_resource_views,
                 resources.borrow_dependencies.live_identity(),
             ),
@@ -13015,7 +13048,19 @@ impl ProgramExpression {
         match self {
             Self::Variable(name) => Some(name),
             Self::Cast { expression, .. } => expression.root_variable(),
-            Self::PointerOffsetBytes { pointer, .. } => pointer.root_variable(),
+            Self::PointerOffsetBytes { pointer, .. }
+            | Self::Subobject { pointer, .. }
+            | Self::TypedLoad {
+                pointer,
+                value_type: ProgramType::Array(..),
+                ..
+            } => pointer.root_variable(),
+            Self::AddressOf(place) => match &**place {
+                Self::Index(pointer, _) | Self::Load(pointer) | Self::TypedLoad { pointer, .. } => {
+                    pointer.root_variable()
+                }
+                _ => None,
+            },
             Self::Add(left, _) | Self::Subtract(left, _) => left.root_variable(),
             _ => None,
         }
@@ -13905,6 +13950,12 @@ pub(super) struct ResourceContextIndex {
     /// a clause that claims written bytes is found beside any number of
     /// others over the same base.
     pub(super) memory_by_base_start: PersistentMap<(Address, StoredMachineTerm), ResourceEntryIds>,
+    /// How many nonempty memory facts with constant bounds end at each byte,
+    /// under their block and the stem of their base's offset. The furthest
+    /// end answers whether a held byte lies beyond an address, without
+    /// visiting the block's facts.
+    pub(super) memory_by_constant_end:
+        PersistentMap<(AddressBase, Option<AddressOffset>), PersistentMap<i64, usize>>,
     /// Ownership-only exact-base buckets. Validity checks must not filter
     /// read observations out of the general memory bucket.
     pub(super) owned_memory_by_base: PersistentMap<Address, ResourceEntryIds>,
@@ -15553,6 +15604,17 @@ impl ResourceViewSource {
     }
 }
 
+/// How a contract can use one named, borrowed instance. An atomic input
+/// is owned for one indivisible library operation. A shared input lends
+/// the right to open the invariant at such an operation.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub enum InstanceAccess {
+    #[default]
+    Exclusive,
+    Shared,
+    Atomic,
+}
+
 /// What establishes preservation of the transferred allocations and bytes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum IntactTransfer {
@@ -15580,6 +15642,7 @@ pub struct ResourceSpec {
     /// An intact transfer changes custody without changing the memory
     /// or retiring the allocations the resource covers.
     pub(in crate::kernel) intact_transfer: Option<IntactTransfer>,
+    instance_access: InstanceAccess,
     state_source: ResourceStateSource,
     /// A pre-state proposition controlling a conditional resource effect.
     /// `None` is the ordinary unconditional clause.
@@ -15736,6 +15799,7 @@ impl ResourceSpec {
             quantity_state_source: ResourceStateSource::Current,
             role,
             intact_transfer: None,
+            instance_access: InstanceAccess::Exclusive,
             state_source,
             guard: None,
             view_iteration: None,
@@ -16060,6 +16124,36 @@ impl ResourceSpec {
 
     pub fn quantity_state_source(&self) -> ResourceStateSource {
         self.quantity_state_source
+    }
+
+    pub fn instance_access(&self) -> InstanceAccess {
+        self.instance_access
+    }
+
+    /// Select the input mode once when linking the contract, including
+    /// assumed contracts that have no separately checked body.
+    pub fn with_instance_access(
+        mut self,
+        access: InstanceAccess,
+        definitions: &PreparedCompositeResourceDefinitions,
+    ) -> Result<Self, &'static str> {
+        if !self.is_instance() || self.role != ResourceTransferRole::Borrow || self.is_view() {
+            return Err("atomic and shared inputs require a named borrowed instance");
+        }
+        if access == InstanceAccess::Shared
+            && !self.contained_definition_name().is_some_and(|name| {
+                super::owned_footprint_reach::supports_shared_input(
+                    name,
+                    &definitions.definitions(),
+                )
+            })
+        {
+            return Err(
+                "`shares` requires one opaque cell at a fixed address and a pure invariant over its value and the resource arguments",
+            );
+        }
+        self.instance_access = access;
+        Ok(self)
     }
 
     pub fn role(&self) -> ResourceTransferRole {
@@ -16435,6 +16529,7 @@ impl PartialEq for ResourceSpec {
             && self.quantity_state_source == other.quantity_state_source
             && self.role == other.role
             && self.intact_transfer == other.intact_transfer
+            && self.instance_access == other.instance_access
             && self.state_source == other.state_source
             && self.guard == other.guard
             && self.view_iteration == other.view_iteration
@@ -16455,6 +16550,7 @@ impl Hash for ResourceSpec {
         self.quantity_state_source.hash(state);
         self.role.hash(state);
         self.intact_transfer.hash(state);
+        self.instance_access.hash(state);
         self.state_source.hash(state);
         self.guard.hash(state);
         self.view_iteration.hash(state);
@@ -16472,7 +16568,7 @@ impl Ord for ResourceSpec {
             self.access,
             &self.quantity,
             self.quantity_state_source,
-            (self.role, self.intact_transfer),
+            (self.role, self.intact_transfer, self.instance_access),
             self.state_source,
             &self.guard,
             &self.view_iteration,
@@ -16486,7 +16582,7 @@ impl Ord for ResourceSpec {
                 other.access,
                 &other.quantity,
                 other.quantity_state_source,
-                (other.role, other.intact_transfer),
+                (other.role, other.intact_transfer, other.instance_access),
                 other.state_source,
                 &other.guard,
                 &other.view_iteration,
@@ -18344,6 +18440,9 @@ impl ReasoningPolicy {
     pub(super) const READ_BODY_CELLS_FROM_STORAGE: Self = Self(1 << 16);
     /// Evaluate a plain clause as claiming only bytes the state shows written.
     pub(super) const CHECK_WRITTEN_CLAIMS: Self = Self(1 << 17);
+    /// Evaluate the subtraction `defined(b - a)` claims: one fact, however the
+    /// two pointers are written.
+    pub(super) const CLAIM_POINTER_DISTANCE: Self = Self(1 << 18);
 
     pub(super) fn contains(self, choice: Self) -> bool {
         self.0 & choice.0 != 0
@@ -18640,6 +18739,9 @@ pub struct PureFactContext {
     /// propositions retained as sources for explicit proof construction.
     pub(super) memory_read_defined_facts:
         crate::persistent::PersistentMap<(Address, ProgramType), DefinedReadFacts>,
+    /// The pointer type of the last such fact at an address. A question about
+    /// bytes names no type, and there is no list of pointer types to try.
+    pub(super) defined_pointer_types: crate::persistent::PersistentMap<Address, ProgramType>,
     pub(super) memory_loadable_facts: crate::persistent::PersistentMap<
         AddressBase,
         crate::persistent::PersistentSet<Proposition>,

@@ -785,6 +785,19 @@ pub(super) fn print_proposition(
             format!("{name}({arguments})")
         }
         SyntaxProposition::PredicateCall { name, arguments } => {
+            // A predicate supplied by a contract has a concrete instance
+            // identity even when the source inferred its type. Spell that
+            // identity like an ordinary bound application on replay.
+            if arguments.types.is_empty()
+                && name.contains("::<")
+                && let Some((head, instance)) = generics::raise_call(name, Vec::new())
+            {
+                return format!(
+                    "{head}{}({})",
+                    instance.type_suffix(),
+                    arguments.spellings().collect::<Vec<_>>().join(", ")
+                );
+            }
             if mode == PropositionSpelling::Source
                 && arguments.types.is_empty()
                 && let Some(application) = source_contract_application(name, arguments)
@@ -1461,6 +1474,20 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize, follow
                 line(output, &body_prefix, &format!("decreases {rendered};"));
             }
             for resource in loop_clause.resources() {
+                if let ResourceClause::Named { binding, resource } = resource
+                    && binding.shared
+                {
+                    line(
+                        output,
+                        &body_prefix,
+                        &format!(
+                            "shares {} as {};",
+                            format_resource_call(resource),
+                            binding.name
+                        ),
+                    );
+                    continue;
+                }
                 if matches!(resource, ResourceClause::Conditional { .. }) {
                     line(output, &body_prefix, &format_resource_target(resource));
                     continue;
@@ -1904,8 +1931,14 @@ fn spell_names(symbols: &names::SymbolTable, source: &str) -> Result<String, Cli
         // Match patterns, type arguments and resource heads can all name
         // an imported datatype. Spell whole paths at the same token boundary
         // as module names, leaving literals and partial method names alone.
+        // A record tag, and a name its file qualifies, are one identifier
+        // in the grammar, so those two places keep the internal name.
         let token = &tokens[index];
+        let one_identifier = index.checked_sub(1).is_some_and(|before| {
+            matches!(tokens[before].text.as_str(), "struct" | "union" | "::")
+        });
         if rust
+            && !one_identifier
             && crate::languages::rust::names::is_rust_name(&token.text)
             && crate::languages::rust::names::call_path_is_whole(&token.text)
             && let Some(path) = crate::languages::rust::names::rust_display_name(&token.text)
@@ -1962,6 +1995,30 @@ pub(super) fn spell_source_names(context: &str, source: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expansion_spells_a_rust_name_only_where_a_path_parses() {
+        use crate::surface::diagnostics::{CapturedRustSpelling, enter_rust_spelling};
+        let node = "__rust_q_I14_recursive_drop_I4_Node";
+        let resumed = "__rust_q_I13_adler_resumed_I7_resumed";
+        let symbols = names::SymbolTable::for_source("").unwrap();
+        let saved = CapturedRustSpelling::capture();
+        let parsed = parser::parse_with_layouts_and_aggregate_objects(
+            r#"verifying "cells.rs"; fn read(x: u32) -> u32 { ensures result == x; }"#,
+            Default::default(),
+        )
+        .unwrap();
+        enter_rust_spelling(Some(parsed.function_blocks()[0].signature()));
+        let spelled = |source: &str| spell_names(&symbols, source).unwrap();
+        let path = spelled(&format!("unfold(Box<{node}>(p));"));
+        // The tag after `struct` and the name after a file are identifiers.
+        let tag = format!("Option<struct {node}*>::None()");
+        let qualified = format!("(&\"resumed.rs\"::{resumed}.local(3)).a");
+        let kept = [spelled(&tag), spelled(&qualified)];
+        saved.install();
+        assert_eq!(path, "unfold(Box<recursive_drop::Node>(p));");
+        assert_eq!(kept, [tag, qualified]);
+    }
 
     #[test]
     fn typed_let_source_preserves_right_associated_sums() {

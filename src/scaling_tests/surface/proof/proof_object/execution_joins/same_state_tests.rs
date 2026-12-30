@@ -38,7 +38,7 @@ fn branch_join_compares_equal_writes_beside_untouched_memory() {
         record_current_statement_entry(
             &frontier,
             &mut recorded_states,
-            &state,
+            &state.clone().into(),
             &file.function_blocks()[0],
             &function,
             &arguments,

@@ -488,7 +488,7 @@ fn collect_loop_exit_claims<'a>(
     use crate::surface::TacticChild;
     let mut bound = std::borrow::Cow::Borrowed(bound);
     for tactic in script {
-        match tactic {
+        match tactic.written() {
             ProofTactic::Have(have) => {
                 let mut read = BTreeSet::new();
                 crate::surface::lowering::collect_click_proposition_referenced_names(
@@ -524,12 +524,12 @@ fn collect_loop_exit_claims<'a>(
     }
 }
 
-/// The points a loop exit's facts are stated at: its entry, its head, where
-/// the invariants hold, and the exit. The proof after the loop records the
-/// same three. The head goes first, so a name the exit shares with it stays
-/// the exit's.
+/// Match the proof after the loop, including the last pass's points
+/// when one recorded path leaves. Record the head before the exit so
+/// a name the two share stays the exit's.
 fn loop_exit_recorded_states(
     loop_index: usize,
+    leaving_points: Option<&RecordedRegionPoints>,
     state: &ExecutionState,
     head: &ExecutionState,
     iterations: &crate::kernel::IntegerTerm,
@@ -555,6 +555,9 @@ fn loop_exit_recorded_states(
             kind,
             state.clone(),
         );
+    }
+    if let Some(points) = leaving_points {
+        recorded_states.record_region_points(points);
     }
     recorded_states.record_loop_iterations(loop_index, iterations);
     recorded_states
@@ -604,9 +607,11 @@ fn loop_exit_scope<'a>(
 }
 
 /// Check the experimental export interface against the actual outer scope.
-/// Exit-private proof locals and historical points are absent from this frame.
+/// Exit-private proof locals stay private. Only points also recorded by the
+/// successor are available to name a fact from the leaving pass.
 pub(super) fn scoped_loop_exit_facts(
     loop_index: usize,
+    leaving_points: Option<&RecordedRegionPoints>,
     state: &ExecutionState,
     head: &ExecutionState,
     iterations: &crate::kernel::IntegerTerm,
@@ -619,8 +624,15 @@ pub(super) fn scoped_loop_exit_facts(
 ) -> (Vec<bool>, Vec<Proposition>) {
     use crate::surface::proof::raise_lower_audit;
 
-    let recorded_states =
-        loop_exit_recorded_states(loop_index, state, head, iterations, context, environment);
+    let recorded_states = loop_exit_recorded_states(
+        loop_index,
+        leaving_points,
+        state,
+        head,
+        iterations,
+        context,
+        environment,
+    );
     // The proof after the loop has the joined exit facts as well as the
     // facts from before it. A value the loop assigned, such as a pointer the
     // body retyped, is described only by those exit facts; lowering a claim
@@ -699,6 +711,7 @@ pub(super) fn scoped_loop_exit_facts(
                 (
                     loop_exit_recorded_states(
                         loop_index,
+                        leaving_points,
                         state,
                         head,
                         iterations,

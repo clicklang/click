@@ -1224,6 +1224,13 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
     if state.memory().is_ended_local_block(address.atom()) {
         return Some(UndefinedBehavior::EndedLocalPointerUse);
     }
+    if state.memory().has_ended_local()
+        && address
+            .export()
+            .is_ok_and(|address| known_ended_local_at(state, &address, assumptions))
+    {
+        return Some(UndefinedBehavior::EndedLocalPointerUse);
+    }
     if !state.maybe_freed.is_empty()
         && state.maybe_freed.contains_key(address.atom())
         && !address
@@ -1238,17 +1245,217 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
     // The freed bases are written addresses; an observation key's inline
     // call block takes its written identity here, as the pointer's export did.
     let address = address.export().expect("retained pointer address");
-    if state.memory().is_in_reallocating_block(&address) {
+    if state.memory().first_reallocating_block().is_some()
+        && ended_through_copies(
+            state,
+            &address,
+            assumptions,
+            &|pointer| known_reallocating_block_at(state, pointer, assumptions),
+            &|| state.memory().first_reallocating_block(),
+        )
+        .is_some()
+    {
         return Some(UndefinedBehavior::ReallocatedPointerUse);
     }
-    freed_allocation_at(state, &address, assumptions).map(|_| UndefinedBehavior::FreedPointerUse)
+    freed_allocation_at(state, &address, assumptions)
+        .or_else(|| freed_allocation_holding_open_place(state, &address, assumptions))
+        .or_else(|| {
+            crate::instrumentation::measure_operation(
+                "kernel",
+                "freed pointer",
+                "folded owner facts",
+                || freed_allocation_told_by_folded_owner(state, &address, assumptions),
+            )
+        })
+        .map(|_| UndefinedBehavior::FreedPointerUse)
 }
 
-/// The freed allocation that `address` is known to point into, if any.
+/// Whether `address` is known to equal a pointer into one local whose lifetime
+/// has ended, as a call's result that its contract equates with the argument.
+/// An object after or before that local can have the address of its end or
+/// start, so a pointer shown to be into a live object, or null, does not count.
+fn known_ended_local_at(
+    state: &ExecutionState,
+    address: &Address,
+    assumptions: &PureFactContext,
+) -> bool {
+    let graph = &assumptions.equality_graph;
+    let mut place = graph.storage_address(address);
+    let mut start = place.offset.as_const() == Some(0);
+    if place.base == address.base
+        && let Some(open) = graph.open_place(address)
+    {
+        place = graph.storage_address(&open);
+        start = true;
+    }
+    if place.base == address.base || !state.memory().is_ended_local_block(&place.base) {
+        return false;
+    }
+    let edge = FreedPlace { start, end: true };
+    !super::points_into_live_object(state, address, edge, assumptions)
+        && !known_null(address.clone(), assumptions)
+}
+
+/// The freed allocation that a fact puts `address` in without naming the place,
+/// as `exists k { result == p + k }` does. A live object can have the address
+/// of its start or end, so one shown to hold `address` excludes it.
+fn freed_allocation_holding_open_place(
+    state: &ExecutionState,
+    address: &Address,
+    assumptions: &PureFactContext,
+) -> Option<Address> {
+    let object = assumptions.equality_graph.open_place(address)?;
+    let anywhere = FreedPlace {
+        start: true,
+        end: true,
+    };
+    known_freed_allocation_at(state, &object, assumptions).filter(|_| {
+        !super::points_into_live_object(state, address, anywhere, assumptions)
+            && !known_null(address.clone(), assumptions)
+    })
+}
+
+/// [`freed_allocation_at`] for a pointer read from a cell of a folded resource,
+/// under what that resource states about its own cells. Its facts are read for
+/// this question only and stay out of the proof.
+///
+/// Two keyed lookups find the resource: the view that holds the cell, and the
+/// owner it was projected from. Only that owner's clauses are read.
+fn freed_allocation_told_by_folded_owner(
+    state: &ExecutionState,
+    address: &Address,
+    assumptions: &PureFactContext,
+) -> Option<Address> {
+    let read = address.as_loaded_value()?;
+    let extent = crate::kernel::AccessExtent::Bytes(crate::kernel::C_POINTER_BYTE_WIDTH);
+    let resources = state.resources();
+    let view =
+        resources.member_keeping_access(&read.defining_address, extent, None, None, assumptions)?;
+    let Resource::Instance(instance) = resources.owner_projecting_view(view)?.resource() else {
+        return None;
+    };
+    let stated = crate::kernel::functions::folded_instance_facts(instance, state, assumptions);
+    if stated.is_empty() {
+        return None;
+    }
+    let told = stated
+        .into_iter()
+        .fold(assumptions.clone(), PureFactContext::assume_proposition);
+    freed_allocation_at(state, address, &told)
+}
+
+/// The most pointers a read is followed to through the writes that may have
+/// left them in its cell.
+const COPIES_FOLLOWED: usize = 8;
+
+/// The freed allocation that `address` is known to point into, or that a copy
+/// left in the cell it was read from does.
 pub(in crate::kernel) fn freed_allocation_at(
     state: &ExecutionState,
     address: &Address,
     assumptions: &PureFactContext,
+) -> Option<Address> {
+    ended_through_copies(
+        state,
+        address,
+        assumptions,
+        &|pointer| known_freed_allocation_at(state, pointer, assumptions),
+        &|| state.memory().first_freed_allocation(),
+    )
+}
+
+/// The block passed to an undecided `realloc` that `address` is known to point
+/// into, if any.
+fn known_reallocating_block_at(
+    state: &ExecutionState,
+    address: &Address,
+    assumptions: &PureFactContext,
+) -> Option<Address> {
+    if state.memory().is_in_reallocating_block(address) {
+        return Some(address.clone());
+    }
+    ended_allocation_at(state, address, assumptions, |memory, place, is_live| {
+        memory.reallocating_block_equal_to(place, assumptions, is_live)
+    })
+}
+
+/// The block `known` gives for `address`, or for a pointer that one of the last
+/// writes to the cell it was read from may have left there, as a `memcpy` of a
+/// pointer does, or for one that a fact states to be the same pointer, as a
+/// contract's `a[1] == old(a[1])` does. Follows at most [`COPIES_FOLLOWED`] pointers, each through a
+/// fixed number of steps; when there are more, `any` block is the answer unless
+/// the pointer is shown live or null.
+fn ended_through_copies(
+    state: &ExecutionState,
+    address: &Address,
+    assumptions: &PureFactContext,
+    known: &dyn Fn(&Address) -> Option<Address>,
+    any: &dyn Fn() -> Option<Address>,
+) -> Option<Address> {
+    let ended = known(address);
+    if ended.is_some() || !matches!(address.base, AddressBase::Load(_)) {
+        return ended;
+    }
+    // Asked only once a copy leads to an ended block.
+    let shown = std::cell::OnceCell::new();
+    let shown = || {
+        *shown.get_or_init(|| super::operators::is_shown_live_or_null(state, address, assumptions))
+    };
+    let mut pending = vec![address.clone()];
+    let mut seen = pending.clone();
+    while let Some(read) = pending.pop() {
+        let mut copies = super::operators::addresses_written_where_read(&read, assumptions);
+        let Some(stated) = assumptions.few_stated_same_reads(&read, COPIES_FOLLOWED) else {
+            return any().filter(|_| !shown());
+        };
+        copies.extend(stated.cloned());
+        for copied in copies {
+            if seen.contains(&copied) {
+                continue;
+            }
+            if seen.len() > COPIES_FOLLOWED {
+                // One of the others may be to an ended block.
+                return any().filter(|_| !shown());
+            }
+            seen.push(copied.clone());
+            if let Some(ended) = known(&copied)
+                && !shown()
+                && !known_different(address, &copied, assumptions)
+            {
+                return Some(ended);
+            }
+            pending.push(copied);
+        }
+    }
+    None
+}
+
+/// Whether the facts of this path say that the two pointers differ.
+fn known_different(left: &Address, right: &Address, assumptions: &PureFactContext) -> bool {
+    let equal = StoredConditionTerm::address_equal(left, right);
+    decide_stored_with_facts(assumptions, &ExecutionFacts::new(), &equal) == Some(false)
+}
+
+/// The freed allocation that `address` is known to point into, if any.
+pub(in crate::kernel) fn known_freed_allocation_at(
+    state: &ExecutionState,
+    address: &Address,
+    assumptions: &PureFactContext,
+) -> Option<Address> {
+    ended_allocation_at(state, address, assumptions, |memory, place, is_live| {
+        memory
+            .deallocated_heap_allocation_holding(place, assumptions)
+            .or_else(|| memory.deallocated_heap_allocation_equal_to(place, assumptions, is_live))
+    })
+}
+
+/// The allocation `find` gives for `address`, or for the pointer it was read
+/// as before the last few steps. `find` takes a test for a live place.
+fn ended_allocation_at(
+    state: &ExecutionState,
+    address: &Address,
+    assumptions: &PureFactContext,
+    find: impl Fn(&SymbolicMemory, &Address, &dyn Fn(FreedPlace) -> bool) -> Option<Address>,
 ) -> Option<Address> {
     // A live object, or its end, can have the address of the freed block's
     // end, or a new block that of its start. A null pointer is on a path where
@@ -1263,16 +1470,11 @@ pub(in crate::kernel) fn freed_allocation_at(
     let mut member = None;
     for _ in 0..=KEPT_STEPS {
         let earlier = place?;
-        let memory = state.memory();
-        let freed = memory
-            .deallocated_heap_allocation_holding(&earlier, assumptions)
-            .or_else(|| {
-                memory.deallocated_heap_allocation_equal_to(&earlier, assumptions, |freed| {
-                    known_apart(address, freed) || known_apart(&earlier, freed)
-                })
-            });
-        if freed.is_some() {
-            return freed;
+        let ended = find(state.memory(), &earlier, &|freed| {
+            known_apart(address, freed) || known_apart(&earlier, freed)
+        });
+        if ended.is_some() {
+            return ended;
         }
         place = state.read_before_kept(&earlier, &mut member, assumptions);
     }
@@ -3053,14 +3255,13 @@ pub(in crate::kernel) fn enum_variant_paths(
     Ok(Ok(paths))
 }
 
-/// `value is variant` as a `bool`, on each path [`enum_variant_paths`]
-/// splits `value` into.
 /// `term is variant` as one `Bool`, without splitting `term` into its
 /// variants: beside a live state a split cannot invent the fields' witnesses
 /// ([`ExecutionBudget::beside_live_state`]). A variant without fields is the
 /// equation with its constructor; when every other variant is without
 /// fields, as `Option::Some` is, it is unequal to each of theirs. `None` for
-/// a type with two variants that carry fields.
+/// a type with two variants that carry fields, whose test is a match
+/// ([`crate::kernel::spec::variant_test_match`]).
 fn enum_is_without_witnesses(term: &AlgebraicTerm, variant: &str) -> Option<StoredConditionTerm> {
     let equals = |name: &str| {
         StoredConditionTerm::algebraic_equal(
@@ -3130,6 +3331,8 @@ fn evaluate_program_slice_component_paths(
     )
 }
 
+/// `value is variant` as a `bool`, on each path [`enum_variant_paths`]
+/// splits `value` into.
 fn evaluate_program_enum_is_paths(
     state: &ExecutionState,
     value: &ProgramExpression,
@@ -3186,10 +3389,20 @@ fn evaluate_program_enum_is_paths(
         };
         if budget.refuses_execution_identities()
             && known_enum_constructor(&term, &facts, assumptions).is_none()
-            && let Some(test) = enum_is_without_witnesses(&term, variant)
+            && let Some(test) = match enum_is_without_witnesses(&term, variant) {
+                Some(test) => Some(ProgramValue::of_stored_bool(test)),
+                None => crate::kernel::spec::variant_test_match(
+                    state,
+                    &term,
+                    variant,
+                    assumptions,
+                    budget,
+                )?
+                .map(ExecutionValue::into_native),
+            }
         {
             paths.push(ExpressionPath {
-                outcome: ExpressionOutcome::Value(ProgramValue::of_stored_bool(test)),
+                outcome: ExpressionOutcome::Value(test),
                 facts,
                 obligations,
             });

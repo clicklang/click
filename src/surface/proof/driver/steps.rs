@@ -495,38 +495,18 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             return driver_proof.driver().apply_bare_statement_step(step);
         }
 
-        // Give a binder with no source name an explicit identity for replay.
-        // An internally freshened binder with a written name still introduces
-        // that written name, just as a cold parse does.
-        // `result` is the exception: a proof reads it as the function's result.
-        let step = if matches!(step, ProofStep::Intro)
-            && matches!(driver_proof.goal(), Some(Proposition::ForAll { .. }))
-        {
-            match driver_proof.goal_spelling().as_ref() {
-                Some(SyntaxProposition::ForAll {
-                    name, written_name, ..
-                })
-                | Some(SyntaxProposition::RangeAll {
-                    item: name,
-                    written_item: written_name,
-                    ..
-                }) if matches!(name, SurfaceBinder::Generated(_))
-                    && written_name
-                        .as_deref()
-                        .is_none_or(|written| written == "result") =>
-                {
-                    ProofStep::IntroBinder(name.clone())
-                }
-                _ => step,
-            }
-        } else {
-            step
-        };
         if let ProofStep::CheckUintn(surfaces) = &step {
             let premises = driver_proof.cite_premises(surfaces, "check_uintn premise")?;
             return self.apply_unsigned_comparison(step, &premises);
         }
-        let evidence_step = step.clone();
+        // Introduction already chooses the binder. Only an otherwise
+        // unnamed binder needs an explicit name in the replay step.
+        let mut replay_binder = None;
+        let mut introduce = |rename| {
+            let (state, generated) = driver_proof.apply_intro(rename)?;
+            replay_binder = generated;
+            Ok(state)
+        };
         let checked_proposition_successor = match &step {
             ProofStep::CheckTerminationLocal(function) => Some(
                 driver_proof.apply_termination_check(crate::kernel::TerminationCheck::Local(
@@ -552,9 +532,9 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     .step_error("arithmetic search must expand into ordinary proof steps"));
             }
 
-            ProofStep::Intro => Some(driver_proof.apply_intro(None)),
-            ProofStep::IntroAs(name) => Some(driver_proof.apply_intro(Some(name.into()))),
-            ProofStep::IntroBinder(name) => Some(driver_proof.apply_intro(Some(name.clone()))),
+            ProofStep::Intro => Some(introduce(None)),
+            ProofStep::IntroAs(name) => Some(introduce(Some(name.into()))),
+            ProofStep::IntroBinder(name) => Some(introduce(Some(name.clone()))),
             ProofStep::Enumerate => Some(driver_proof.apply_enumerate()),
             ProofStep::CloseUnreachable => Some(driver_proof.apply_close_unreachable()),
             ProofStep::Instantiate {
@@ -567,6 +547,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         };
         if let Some(successor) = checked_proposition_successor {
             let successor = successor?;
+            let evidence_step = replay_binder.map(ProofStep::IntroBinder).unwrap_or(step);
             return Ok(Proof {
                 site: driver_proof.site.clone(),
                 context: driver_proof.context.clone(),
@@ -693,17 +674,17 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         let proved = if proof.facts().contains(bounds) {
             proof.clone()
         } else {
-            self.prove_application_obligation(
-                written.clone(),
-                Some(bounds.as_ref().clone()),
-                !super::execution_statements::implicit_solve_disabled(),
-                |_| {
-                    proof.step_error(format!(
-                        "unproved witness range: `{}`",
-                        crate::surface::printing::source_click_proposition(&written)
-                    ))
-                },
-            )?
+            self.open_have_kernel(bounds.as_ref().clone(), written.clone())?
+                .driver()
+                .prove_application_obligation(
+                    !super::execution_statements::implicit_solve_disabled(),
+                    |_| {
+                        proof.step_error(format!(
+                            "unproved witness range: `{}`",
+                            crate::surface::printing::source_click_proposition(&written)
+                        ))
+                    },
+                )?
         };
         let branch = proved.refined_proposition(
             proved.refined_branch_state(proved.facts().clone()),
@@ -739,7 +720,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             crate::surface::proof::theorem_application::with_bare_replay_requirements(|| {
                 driver_proof.check_theorem_with_selected_premises(&application, premises)
             });
-        let (transition, generic_instance) = checked?;
+        let transition = checked?;
         if !requirements.is_some_and(|requirements| {
             requirements
                 .iter()
@@ -749,23 +730,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             // Validate that path before publishing the selected transition.
             self.apply_prepared_theorem(&application, false)?;
         }
-        let step = ProofStep::ApplyTheorem(application.clone());
-        let state = driver_proof.publish_checked_transition(transition)?;
-        let applied = Proof {
-            site: driver_proof.site.clone(),
-            context: driver_proof.context.clone(),
-            state,
-            node: ProofNode::step_child(
-                &driver_proof.node,
-                driver_proof.focused_branch_id(),
-                Arc::new(step),
-            ),
-        };
-        Ok(driver_proof.driver().spell_applied_conclusions(
-            &application,
-            generic_instance.as_deref(),
-            applied,
-        ))
+        driver_proof.publish_theorem_application(transition, application)
     }
 
     pub(in crate::surface::proof) fn apply_step_at(
@@ -809,7 +774,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         let body =
             ProofCertificate::from_validated_steps(vec![step.clone(), ProofStep::CloseByFact]);
         let mut current = driver_proof.clone();
-        for conclusion in driver_proof.theorem_application_surface_conclusions(application, None) {
+        for conclusion in driver_proof.theorem_application_surface_conclusions(application) {
             check_verification_deadline()?;
             if current
                 .lower_surface_proposition(&conclusion, "`apply` conclusion")
@@ -837,61 +802,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 applied.node.step.clone().unwrap_or_else(|| Arc::new(step)),
             ),
         })
-    }
-
-    /// A theorem application publishes its conclusions as kernel facts.
-    /// Spell each conclusion the way the caller would write it
-    /// and record it as a checked `have` closed by `close()`, which finds
-    /// the fact the application just added. The `apply` keeps its own proof
-    /// node: the spelling is an index entry for later premise lookups, not a
-    /// step of the proof, and an expansion writes the `apply` alone. A
-    /// conclusion that does not spell, or whose spelling does not lower to an
-    /// available fact, is left unspelled. So is one whose spelling owes a
-    /// fact only search would prove: the spelling is checked with no implicit
-    /// solve, as the expansion's replay checks it, since a fact proved here
-    /// would reach later steps through no step that an expansion writes.
-    pub(in crate::surface::proof) fn spell_applied_conclusions(
-        &self,
-        application: &TheoremApplication,
-        generic_instance: Option<&TheoremDefinition>,
-        applied: Proof<'a>,
-    ) -> Proof<'a> {
-        let driver_proof = self.proof;
-        if applied.is_complete() || applied.focused_discharged() {
-            return applied;
-        }
-        // An applied fact that is the goal under another spelling of the
-        // same order claim (`0 <= e` for `e >= 0`) is closed next from the
-        // facts this step checked; a spelling step here would hide them.
-        if applied.goal().is_some_and(|goal| {
-            applied.checked_facts().iter().any(|fact| {
-                crate::kernel::proof::fact_reasoning::order_claim_equivalent(fact, goal)
-            })
-        }) {
-            return applied;
-        }
-        let conclusions =
-            driver_proof.theorem_application_surface_conclusions(application, generic_instance);
-        let node = applied.node.clone();
-        let mut spelled = applied;
-        for conclusion in conclusions {
-            let Ok(next) = crate::surface::without_implicit_solve(|| {
-                spelled.driver().apply_step(ProofStep::Have {
-                    name: None,
-                    proposition: conclusion,
-                    proof: Box::new(ProofCertificate::from_validated_steps(vec![
-                        ProofStep::CloseByFact,
-                    ])),
-                })
-            }) else {
-                continue;
-            };
-            spelled = Proof {
-                node: node.clone(),
-                ..next
-            };
-        }
-        spelled
     }
 
     /// Applies one explicit `Have` through the same owned scope operations as

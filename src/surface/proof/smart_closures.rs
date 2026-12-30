@@ -3157,6 +3157,7 @@ impl<'a> Proof<'a> {
             self.claim_label(),
             self.describe_goal_version_mismatch()
                 .or_else(|| self.describe_goal_decided_false())
+                .or_else(|| self.describe_pointer_distance_needs())
                 .map(|mismatch| format!("\n  {mismatch}"))
                 .unwrap_or_default(),
         ))
@@ -3182,6 +3183,26 @@ impl<'a> Proof<'a> {
              `have false by { deduce(a, b); }`."
                 .to_string()
         })
+    }
+
+    /// `defined(b - a)` is one claim, so for two offsets from one pointer say
+    /// what it needs of them.
+    fn describe_pointer_distance_needs(&self) -> Option<String> {
+        let (not_null, known) = self.facts().pointer_distance_origin(self.goal()?)?;
+        if !known {
+            let written = self.structural_proposition_candidate(&not_null)?;
+            return Some(format!(
+                "both pointers are offsets from one pointer, and the available facts do not \
+                 show `{}`",
+                crate::surface::printing::source_click_proposition(&written)
+            ));
+        }
+        Some(
+            "both pointers are offsets from one pointer, so it needs facts that bound the \
+             offsets: their distance in bytes must be from -9223372036854775808 to \
+             9223372036854775807, and a whole number of elements"
+                .to_string(),
+        )
     }
 
     /// The one explanation for "the goal and an available fact spell alike
@@ -3357,10 +3378,6 @@ impl<'a> Proof<'a> {
         }
     }
 
-    /// Continues one checked smart statement after its initial checked attempt
-    /// has reported an unresolved requirement.  Keeping the refused result as
-    /// an input makes the retry core directly testable without changing the
-    /// production checked-step dispatch.
     /// A Surface spelling of `requirement` at this frontier that lowers back
     /// to it, chosen as the smart retry chooses one: the source-backed call
     /// clause first, with the caller's own predicate requirement unfolded when
@@ -3370,15 +3387,50 @@ impl<'a> Proof<'a> {
         &self,
         requirement: &UnresolvedRequirement,
         step: &ProofStep,
-    ) -> Result<Option<RequirementSpelling>, ClickError> {
-        // A tactic that spelled its requirement where it created it is
-        // stated that way, at any frontier.
-        if let Some(surface) = &requirement.surface {
-            return Ok(self
-                .lower_surface_goal(surface, "tactic requirement")
-                .ok()
-                .filter(|lowered| lowered_covers_recorded_requirement(lowered, requirement))
-                .map(|lowered| RequirementSpelling::from_lowered(surface.clone(), lowered)));
+    ) -> Result<Option<RequirementSpelling<'_, 'a>>, ClickError> {
+        if let Some(source) = &requirement.surface {
+            use crate::surface::RequirementSurface;
+            let (surface, goal) = match source {
+                RequirementSurface::Instantiated { syntax, evaluation } => {
+                    // Theorem preparation records evaluation guards separately.
+                    // A fold carries them here so earlier entries can justify them.
+                    if !evaluation.is_empty() {
+                        let view = self.premise_fixed_state_view().ok_or_else(|| {
+                            self.step_error("a resource body requires a fixed state")
+                        })?;
+                        super::fixed_state_proofs::check_body_evaluation(
+                            syntax,
+                            evaluation,
+                            self.facts().assumptions(),
+                            &view,
+                        )
+                        .map_err(|message| self.step_error(message))?;
+                    }
+                    (
+                        syntax,
+                        (
+                            requirement.proposition.clone(),
+                            Some(requirement.introductions.clone()),
+                        ),
+                    )
+                }
+                RequirementSurface::ToLower(surface) => {
+                    let Ok(goal) = self
+                        .lower_surface_goal_recording_introductions(surface, "tactic requirement")
+                    else {
+                        return Ok(None);
+                    };
+                    if !lowered_covers_recorded_requirement(&goal.0, requirement) {
+                        return Ok(None);
+                    }
+                    (surface, goal)
+                }
+            };
+            return Ok(Some(RequirementSpelling::from_lowered(
+                self,
+                surface.clone(),
+                goal,
+            )));
         }
         // Reuse an exact recorded source by its proposition key. This keeps
         // proof-local binders and opaque function calls that structural
@@ -3411,18 +3463,20 @@ impl<'a> Proof<'a> {
         if let Some(surface) = recorded {
             let surface = self.anchor_entry_separation_ranges(surface.clone(), requirement);
             let lowered = self
-                .lower_surface_goal(&surface, "recorded tactic requirement")
+                .lower_surface_goal_recording_introductions(&surface, "recorded tactic requirement")
                 .map_err(|error| error.with_kind(crate::surface::ClickErrorKind::Internal))?;
-            if !lowered_covers_recorded_requirement(&lowered, requirement) {
+            if !lowered_covers_recorded_requirement(&lowered.0, requirement) {
                 return Err(self.step_error(format!(
                     "a recorded tactic requirement does not round-trip (report this as a bug)\nSurface form `{}`",
                     crate::surface::printing::source_click_proposition(&surface),
                 )).with_kind(crate::surface::ClickErrorKind::Internal));
             }
-            return Ok(Some(RequirementSpelling::from_lowered(surface, lowered)));
+            return Ok(Some(RequirementSpelling::from_lowered(
+                self, surface, lowered,
+            )));
         }
         if requirement.call_site.is_none()
-            && let Some(spelling) = literal_requirement_spelling(requirement)
+            && let Some(spelling) = literal_requirement_spelling(self, requirement)
         {
             return Ok(Some(spelling));
         }
@@ -3481,14 +3535,19 @@ impl<'a> Proof<'a> {
                 ))
                 .with_kind(crate::surface::ClickErrorKind::Internal)
             })?;
-            let lowered = self.lower_surface_goal(&surface, "proof definedness requirement")?;
-            if !lowered_states_requirement(&lowered, requirement) {
+            let lowered = self.lower_surface_goal_recording_introductions(
+                &surface,
+                "proof definedness requirement",
+            )?;
+            if !lowered_states_requirement(&lowered.0, requirement) {
                 return Err(self.step_error(format!(
                     "a proof definedness requirement does not round-trip (report this as a bug)\nSurface form `{}`",
                     crate::surface::printing::source_click_proposition(&surface),
                 )).with_kind(crate::surface::ClickErrorKind::Internal));
             }
-            return Ok(Some(RequirementSpelling::from_lowered(surface, lowered)));
+            return Ok(Some(RequirementSpelling::from_lowered(
+                self, surface, lowered,
+            )));
         }
         let ProofContext::Execution(context) = self.context.as_ref() else {
             return Ok(None);
@@ -3506,10 +3565,10 @@ impl<'a> Proof<'a> {
         let admit = |candidate: SyntaxProposition| {
             let candidate = self.anchor_entry_separation_ranges(candidate, requirement);
             let lowered = self
-                .lower_surface_goal(&candidate, "step obligation")
+                .lower_surface_goal_recording_introductions(&candidate, "step obligation")
                 .ok()?;
-            lowered_states_requirement(&lowered, requirement)
-                .then(|| RequirementSpelling::from_lowered(candidate, lowered))
+            lowered_states_requirement(&lowered.0, requirement)
+                .then(|| RequirementSpelling::from_lowered(self, candidate, lowered))
         };
         // An `assert`'s false-path truthiness obligation (`0 == 1`) holds only
         // where that path is unreachable; at the pre-state, the requirement it
@@ -3519,9 +3578,9 @@ impl<'a> Proof<'a> {
         if let Some(condition) = &requirement.assertion_condition {
             let surface = asserted_condition_proposition(condition);
             return Ok(self
-                .lower_surface_goal(&surface, "asserted condition")
+                .lower_surface_goal_recording_introductions(&surface, "asserted condition")
                 .ok()
-                .map(|lowered| RequirementSpelling::from_lowered(surface, lowered)));
+                .map(|lowered| RequirementSpelling::from_lowered(self, surface, lowered)));
         }
         if requirement.call_site.is_some() && !generated_separation {
             // A call requirement must retain its authoritative call source.
@@ -3530,12 +3589,12 @@ impl<'a> Proof<'a> {
             let Some(registry_surface) =
                 source_backed_call_requirement_surface(requirement, step, execution, context)
             else {
-                return Ok(literal_requirement_spelling(requirement));
+                return Ok(literal_requirement_spelling(self, requirement));
             };
             let registry_surface = match registry_surface {
                 Ok(surface) => surface,
                 Err(UnnamedCallResource { callee, binder }) => {
-                    if let Some(literal) = literal_requirement_spelling(requirement) {
+                    if let Some(literal) = literal_requirement_spelling(self, requirement) {
                         return Ok(Some(literal));
                     }
                     return Err(self.step_error(format!(
@@ -3543,23 +3602,39 @@ impl<'a> Proof<'a> {
                     )).with_proof_refusal(crate::surface::ProofRefusal::ImplicitStatementSearch));
                 }
             };
-            let direct_caller =
-                source_backed_direct_caller_requirement(requirement, step, execution, context);
-            let candidate = match &direct_caller {
-                Some((predicate_name, _)) => {
-                    let unfolded = vec![predicate_name.clone()];
-                    unfold_surface_predicates(
-                        context.spec_definitions.predicates,
-                        &registry_surface.proposition,
-                        &unfolded,
-                    )
-                    .map_err(|message| self.step_error(message))?
+            // A tactic passes checked values. Its instantiated clause is
+            // the proof goal. Substitution supplies the certificate's names
+            // and never decides what to prove. A path check can have the
+            // same clause number without being the clause itself.
+            if matches!(step, ProofStep::UserTactic(_))
+                && let Some(goal) = instantiated_call_clause(requirement)
+            {
+                let surface =
+                    self.anchor_entry_separation_ranges(registry_surface.proposition, requirement);
+                return Ok(Some(RequirementSpelling::from_lowered(self, surface, goal)));
+            }
+            // A projected payload is an executable operand. Its downcast
+            // and temporary have no source spelling. Keep the selected
+            // call and clause above, then raise its instantiated goal in
+            // the caller's scope, where the payload has a binder.
+            if !registry_surface.arguments.iter().any(projects_payload) {
+                let direct_caller =
+                    source_backed_direct_caller_requirement(requirement, step, execution, context);
+                let candidate = match &direct_caller {
+                    Some((predicate_name, _)) => {
+                        let unfolded = vec![predicate_name.clone()];
+                        unfold_surface_predicates(
+                            context.spec_definitions.predicates,
+                            &registry_surface.proposition,
+                            &unfolded,
+                        )
+                        .map_err(|message| self.step_error(message))?
+                    }
+                    None => registry_surface.proposition,
+                };
+                if let Some(spelling) = admit(candidate) {
+                    return Ok(Some(spelling));
                 }
-                None => registry_surface.proposition,
-            };
-
-            if let Some(spelling) = admit(candidate) {
-                return Ok(Some(spelling));
             }
         }
         check_verification_deadline()?;
@@ -4030,9 +4105,10 @@ fn asserted_condition_proposition(condition: &ProgramExpression) -> SyntaxPropos
 /// A completely evaluated obligation still goes through an ordinary proof.
 /// Prefer its authoritative source when one exists; this literal is the
 /// complete source for an evaluated inlined call without an outer source clause.
-fn literal_requirement_spelling(
+fn literal_requirement_spelling<'p, 'a>(
+    proof: &'p Proof<'a>,
     requirement: &UnresolvedRequirement,
-) -> Option<RequirementSpelling> {
+) -> Option<RequirementSpelling<'p, 'a>> {
     let (value, polarity) = requirement.proposition.literal_condition()?;
     if requirement.assertion_condition.is_some() {
         return None;
@@ -4041,7 +4117,7 @@ fn literal_requirement_spelling(
     // comparison such as `0 == 1` is retained by lowering instead.
     let literal = SyntaxProposition::Value(crate::surface::bool_literal(value));
     Some(RequirementSpelling {
-        #[cfg(debug_assertions)]
+        proof,
         lowered: None,
         surface: if polarity {
             literal
@@ -4344,6 +4420,12 @@ struct SourceBackedCallSurface {
     proposition: SyntaxProposition,
 }
 
+fn projects_payload(argument: &ProgramExpression) -> bool {
+    crate::instrumentation::record_deterministic_work(1);
+    matches!(argument, ProgramExpression::EnumField { .. })
+        || crate::kernel::program_expression::any_child(argument, projects_payload)
+}
+
 /// Validate the carrier against the current concrete call before any source
 /// declaration is consulted.  The returned owned call is deliberately small:
 /// the statement splitter does not expose borrowed argument storage.
@@ -4409,6 +4491,48 @@ fn with_written_byte_view(argument: &ProgramExpression) -> ProgramExpression {
             crate::kernel::program_expression::cast((**viewed).clone(), ProgramType::Void.ptr());
     }
     written
+}
+
+/// `argument` as the call binds it to a parameter of type `parameter`. A
+/// contract may state a C `void *` parameter over the type its callee converts
+/// it to; the call retypes the pointer to that type and keeps its bounds.
+fn at_the_contract_parameter_type(
+    argument: &ProgramExpression,
+    parameter: Option<ProgramType>,
+) -> std::borrow::Cow<'_, ProgramExpression> {
+    use std::borrow::Cow;
+    let void_pointer = ProgramType::Void.ptr();
+    let Some(parameter) = parameter.filter(|ty| ty.is_object_pointer() && *ty != void_pointer)
+    else {
+        return Cow::Borrowed(argument);
+    };
+    let converted = |expression: &ProgramExpression| {
+        crate::kernel::program_expression::c_source_integer_conversion(
+            crate::kernel::program_expression::cast(expression.clone(), parameter),
+        )
+    };
+    match argument {
+        ProgramExpression::Cast {
+            expression,
+            target_type,
+            ..
+        } if *target_type == void_pointer && points_to_a_typed_object(expression) => {
+            Cow::Owned(converted(expression))
+        }
+        argument
+            if crate::surface::validation::infer_program_expression_type(
+                argument,
+                &BinderMap::default(),
+            )
+            .is_some_and(|ty| ty.to_kernel_type() == void_pointer) =>
+        {
+            Cow::Owned(converted(&crate::kernel::program_expression::cast(
+                argument.clone(),
+                ProgramType::Opaque.ptr(),
+            )))
+        }
+        argument => Cow::Borrowed(argument),
+    }
 }
 
 /// `argument` for a clause that reads the argument's own bounds. C's implicit
@@ -4822,6 +4946,7 @@ fn source_backed_call_requirement_surface(
         .zip(site.source_arguments.iter())
         .enumerate()
         .map(|(index, ((parameter, parameter_type), argument))| {
+            let argument = &*at_the_contract_parameter_type(argument, *parameter_type);
             // An identity cast of a caller parameter is that parameter: the
             // surface names it as the caller's own requirement does, with the
             // C-string bridge elaborated as its explicit byte view.
@@ -6039,49 +6164,113 @@ fn unsigned_order_parts(
     Some((order, operands))
 }
 
-/// A step requirement spelled in Surface syntax.
-pub(in crate::surface::proof) struct RequirementSpelling {
-    pub(in crate::surface::proof) surface: SyntaxProposition,
-    // A literal is spelled directly. Every other spelling was lowered
-    // at selection, in the original pre-state. Only the debug check needs
-    // that result. Opening a have still lowers at the current frontier.
-    #[cfg(debug_assertions)]
-    lowered: Option<Box<Proposition>>,
+/// A selected spelling can include guards absent from the requested fact.
+/// Keep its entire goal and the binder chain from that same lowering.
+type RequirementLowering = (Proposition, Option<crate::kernel::LoweringIntroductions>);
+
+/// Call preparation emits the checks for evaluating a clause first, then
+/// the clause guarded by those same checks. Prove the unguarded body where
+/// expansion states it. The original guarded obligation still belongs to
+/// the prepared step. Keep any introductions *inside* the clause intact.
+fn instantiated_call_clause(requirement: &UnresolvedRequirement) -> Option<RequirementLowering> {
+    let guards = requirement.call_site.as_ref()?.source_clause_guards?;
+    let mut clause = &requirement.proposition;
+    for _ in 0..guards {
+        let Proposition::Implies(_, body) = clause else {
+            unreachable!("a recorded prerequisite guards the call clause");
+        };
+        clause = body;
+    }
+    Some((
+        clause.clone(),
+        Some(requirement.introductions[guards..].to_vec()),
+    ))
 }
 
-impl RequirementSpelling {
-    fn from_lowered(surface: SyntaxProposition, _lowered: Proposition) -> Self {
+pub(in crate::surface::proof) struct RequirementSpelling<'p, 'a> {
+    proof: &'p Proof<'a>,
+    pub(in crate::surface::proof) surface: SyntaxProposition,
+    lowered: Option<Box<RequirementLowering>>,
+}
+
+impl<'p, 'a> RequirementSpelling<'p, 'a> {
+    fn from_lowered(
+        proof: &'p Proof<'a>,
+        surface: SyntaxProposition,
+        lowered: RequirementLowering,
+    ) -> Self {
+        let lowered =
+            (!super::execution_planning::probing_open_obligations()).then(|| Box::new(lowered));
         Self {
+            proof,
             surface,
-            #[cfg(debug_assertions)]
-            lowered: Some(Box::new(_lowered)),
+            lowered,
         }
     }
 
-    /// Expansion writes this spelling in a requires entry. Check it against
-    /// the written-entry matcher using the lowering that selected it.
-    pub(in crate::surface::proof) fn into_implicit_goal(
+    /// Open a generated `have` on the proof that selected this spelling.
+    /// Only a literal or provisional goal still needs the driver's lowering.
+    pub(in crate::surface::proof) fn open_observed(
         self,
-        _proof: &Proof<'_>,
-        _requirement: &UnresolvedRequirement,
-    ) -> SyntaxProposition {
+        requirement: &UnresolvedRequirement,
+    ) -> (SyntaxProposition, Result<ProofScope<'a>, ClickError>) {
+        let proof = self.proof;
+        let (surface, selected) = self.open_if_lowered(requirement, HaveForm::Observed);
+        let scope = selected.unwrap_or_else(|| proof.driver().open_have(surface.clone()));
+        (surface, scope)
+    }
+
+    /// Open the selected goal on the proof that lowered it. Leave literals
+    /// and provisional lowerings to the driver's prerequisite handling.
+    pub(in crate::surface::proof) fn open_if_lowered(
+        self,
+        requirement: &UnresolvedRequirement,
+        form: HaveForm,
+    ) -> (
+        SyntaxProposition,
+        Option<Result<ProofScope<'a>, ClickError>>,
+    ) {
+        // A single `by` supplies a proof with no written proposition.
+        // Reuse only a producer's complete clause there. Other spellings
+        // can still need the driver's prerequisite handling.
+        if matches!(form, HaveForm::Written)
+            && !matches!(
+                requirement.surface,
+                Some(crate::surface::RequirementSurface::Instantiated { .. })
+            )
+        {
+            return (self.surface, None);
+        }
+        let proof = self.proof;
         #[cfg(debug_assertions)]
         crate::instrumentation::uncharged_debug_check(|| {
-            let lowered = match self.lowered {
-                Some(proposition) => Ok(*proposition),
-                None => _proof.lower_surface_goal(&self.surface, "requirement spelling"),
+            let literal;
+            let lowered = match self.lowered.as_deref() {
+                Some((proposition, _)) => Ok(proposition),
+                None => {
+                    literal = proof.lower_surface_goal(&self.surface, "requirement spelling");
+                    literal.as_ref()
+                }
             };
             assert!(
-                lowered.as_ref().is_ok_and(
-                    |proposition| _proof.written_states_requirement(proposition, _requirement)
+                lowered.is_ok_and(
+                    |proposition| proof.written_states_requirement(proposition, requirement)
                 ),
                 "the spelling `{}` of requirement {:?} lowers to {:?}",
                 crate::surface::printing::source_click_proposition(&self.surface),
-                _requirement.proposition,
+                requirement.proposition,
                 lowered.map_err(|error| error.to_string())
             );
         });
-        self.surface
+        let scope = self.lowered.map(|lowered| {
+            let (goal, introductions) = *lowered;
+            let presentation = match form {
+                HaveForm::Observed => observed_native_arithmetic(&goal, &self.surface),
+                HaveForm::Written | HaveForm::Requirement => self.surface.clone(),
+            };
+            proof.begin_lowered_have(presentation, goal, introductions)
+        });
+        (self.surface, scope)
     }
 }
 

@@ -15,11 +15,13 @@ pub(super) mod structural;
 pub(super) mod symbolic;
 pub(in crate::kernel) use read_intervals::ReadIntervals;
 
+use super::offset_stem_and_constant;
 use super::*;
 use crate::kernel::equality_graph::{
     AffineOffset, CallerGraph, CanonicalPointer, ClassCursor, EqualityGraph, PointerClassMerge,
     RangeClasses, RegisteredAddress,
 };
+use crate::kernel::equality_graph::{undisplaced_by_known_indices, undisplaced_in};
 use crate::kernel::{OffsetTree, OffsetView};
 
 /// A selected full-pointer frame can select the same supplier without entering
@@ -708,7 +710,11 @@ struct EntryUpdate<'a> {
 }
 
 enum Registration {
-    Memory(RangeClasses, symbolic::EdgeClasses),
+    Memory(
+        RangeClasses,
+        symbolic::EdgeClasses,
+        Option<symbolic::UndisplacedClass>,
+    ),
     Shape(shape_points::RegisteredShape),
 }
 
@@ -724,6 +730,17 @@ impl<'a> EntryUpdate<'a> {
 
     fn register(&mut self, graph: &EqualityGraph, symbolic: &mut symbolic::RangeSupports) {
         self.registered = if let Some(range) = self.fact.memory_range() {
+            // `p[k..k]` supplies nothing, and is itself owed to nobody: filed at
+            // its address, it would hide the piece that starts there.
+            if !range.has_wide_bounds()
+                && crate::kernel::machine_operand_syntax_cmp(
+                    range.start_operand(),
+                    range.end_operand(),
+                )
+                .is_eq()
+            {
+                return;
+            }
             let classes = symbolic.register(range, graph);
             // A removal finds the edges it was filed under.
             let edges = if self.insert && self.fact.is_own() {
@@ -731,7 +748,11 @@ impl<'a> EntryUpdate<'a> {
             } else {
                 Default::default()
             };
-            Some(Registration::Memory(classes, edges))
+            let undisplaced = self
+                .insert
+                .then(|| symbolic::UndisplacedClass::register(range, graph))
+                .flatten();
+            Some(Registration::Memory(classes, edges, undisplaced))
         } else {
             shape_points::ShapePoints::register(self.fact, graph).map(Registration::Shape)
         };
@@ -751,10 +772,10 @@ impl<'a> EntryUpdate<'a> {
             registered,
         } = self;
         match registered {
-            Some(Registration::Memory(classes, edges)) => {
+            Some(Registration::Memory(classes, edges, undisplaced)) => {
                 symbolic.update_edges(entry, insert, edges, graph);
                 points.update(entry, insert, fact, graph, &classes);
-                symbolic.update(entry, insert, fact, graph, classes);
+                symbolic.update(entry, insert, fact, graph, classes, undisplaced);
             }
             Some(Registration::Shape(shape)) => shapes.update(entry, insert, shape, graph),
             None => {}
@@ -888,6 +909,8 @@ impl AddressPoints {
 pub(super) enum MemoryAccessEntries {
     Intervals(read_intervals::CoveringIntervals),
     Relative(Box<dyn Iterator<Item = ResourceEntryId>>),
+    /// Found where the facts give each index of the access a value.
+    AtKnownPlace(Option<ResourceEntryId>),
     Prefixed(Option<ResourceEntryId>, read_intervals::CoveringIntervals),
     Exact(crate::persistent::OwnedSetValues<ResourceEntryId>),
     SingleSupplier(Option<ResourceEntryId>),
@@ -901,7 +924,7 @@ impl Iterator for MemoryAccessEntries {
             Self::Relative(entries) => entries.next(),
             Self::Prefixed(first, entries) => first.take().or_else(|| entries.next()),
             Self::Exact(entries) => entries.next(),
-            Self::SingleSupplier(entry) => entry.take(),
+            Self::SingleSupplier(entry) | Self::AtKnownPlace(entry) => entry.take(),
             Self::Structural(entries) => entries.next(),
         }
     }
@@ -997,12 +1020,20 @@ impl MemoryAccessCandidates {
                             * i128::from(range.element_width());
                         let end = i128::from(range.signed_constant_end()?)
                             * i128::from(range.element_width());
-                        let query = self.index.graph.canonical_pointer(&self.query)?;
-                        let base = self.index.graph.canonical_pointer(range.base())?;
-                        if query.representative != base.representative {
-                            return None;
-                        }
-                        let offset = query.offset.constant_difference(&base.offset)?;
+                        let graph = &self.index.graph;
+                        let affine = || {
+                            let query = graph.canonical_pointer(&self.query)?;
+                            let base = graph.canonical_pointer(range.base())?;
+                            (query.representative == base.representative)
+                                .then(|| query.offset.constant_difference(&base.offset))?
+                        };
+                        // Equal pointers need not share an affine class.
+                        let offset = affine().or_else(|| {
+                            let (query, from) = undisplaced_in(graph, &self.query);
+                            let (base, to) = undisplaced_in(graph, range.base());
+                            let class = |root| graph.address_class(graph.register_address(root));
+                            (class(&query) == class(&base)).then(|| from - to)
+                        })?;
                         let bytes = i128::from(bytes);
                         Some(start <= offset && offset.checked_add(bytes)? <= end)
                     };
@@ -1056,8 +1087,40 @@ impl MemoryAccessCandidates {
                     .additive_address(&self.query)
                     .unwrap_or_else(|| self.query.clone())
             };
-            self.index.graph.pointer_at_base(&spelling, range.base())
+            let aligned = self.index.graph.pointer_at_base(&spelling, range.base());
+            // A sum of several indices is no index into the range. One alone
+            // stays: what a call takes at `p + i` it gives back under that name.
+            let one_index = |aligned: &Address| {
+                aligned
+                    .offset_from_base(range.base())
+                    .is_some_and(|offset| {
+                        let (index, _) = offset_stem_and_constant(&offset);
+                        !index.is_some_and(|index| matches!(index.view(), OffsetView::Add(..)))
+                    })
+            };
+            if matches!(self.entries, MemoryAccessEntries::AtKnownPlace(_))
+                && !aligned.as_ref().is_some_and(one_index)
+            {
+                return self.at_known_place(range.base());
+            }
+            aligned
         }
+    }
+
+    /// The query a constant distance after `base`, where the facts give each
+    /// index between the two a value.
+    fn at_known_place(&self, base: &Address) -> Option<Address> {
+        let graph = &self.index.graph;
+        let [(query, from), (root, to)] =
+            [&self.query, base].map(|place| undisplaced_by_known_indices(graph, place));
+        let class = |place: &Address| graph.address_class(graph.register_address(place));
+        let bytes = i64::try_from(from.checked_sub(to)?).ok()?;
+        (class(&query) == class(&root)).then(|| {
+            base.with_offset(AddressOffset::add(
+                base.offset.clone(),
+                AddressOffset::constant(bytes),
+            ))
+        })
     }
 }
 
@@ -1382,7 +1445,7 @@ impl MemoryFactEntries {
             if let Some(mut entries) =
                 index
                     .symbolic
-                    .relative_entries(range, self.owned, &index.query)
+                    .relative_entries(range, self.owned, &index.query, &index.graph)
                 && let Some(entry) = entries.next()
             {
                 return Some(entry);
@@ -1422,16 +1485,25 @@ impl MemoryFactEntries {
         if !index.points_initialized {
             return None;
         }
-        self.sole_ordered_start_supplier()
-            .or_else(|| self.owner_by_edge())
-            .or_else(|| {
-                index
-                    .query
-                    .sole_access_supplier(&index.symbolic, &start_pointer, self.owned)
-                    .or_else(|| {
-                        ResourceContext::sole_affine_supplier(index, &start_pointer, self.owned)
-                    })
-            })
+        ResourceContext::entries_at_bounded_place(
+            index,
+            &start_pointer,
+            &end_pointer,
+            self.owned,
+            &self.assumptions,
+        )
+        .and_then(|mut entries| entries.next())
+        .or_else(|| self.sole_ordered_start_supplier())
+        .or_else(|| self.one_sided_owner())
+        .or_else(|| self.owner_by_edge())
+        .or_else(|| {
+            index
+                .query
+                .sole_access_supplier(&index.symbolic, &start_pointer, self.owned)
+                .or_else(|| {
+                    ResourceContext::sole_affine_supplier(index, &start_pointer, self.owned)
+                })
+        })
     }
 
     /// The one supplier that starts where `(x + i)[s..e]` does, spelled as one
@@ -1455,6 +1527,21 @@ impl MemoryFactEntries {
         index
             .symbolic
             .owner_by_edge(&self.range, &index.graph, &index.resources.facts)
+    }
+
+    /// The owned piece that holds a constant range up to a symbolic edge.
+    fn one_sided_owner(&self) -> Option<ResourceEntryId> {
+        let elements = i128::from(self.range.signed_constant_end()?)
+            .checked_sub(i128::from(self.range.signed_constant_start()?))
+            .filter(|elements| *elements > 0)?;
+        let index = &self.index;
+        index.symbolic.one_sided_owner(
+            &self.range.start_pointer(),
+            elements * i128::from(self.range.element_width()),
+            &index.graph,
+            &index.resources.facts,
+            &self.assumptions,
+        )
     }
 
     fn sole_ordered_start_supplier(&self) -> Option<ResourceEntryId> {
@@ -1523,7 +1610,10 @@ impl MemoryFactEntries {
             streams.push(Box::new(entries.owned_values()));
         }
         if index.points_initialized
-            && let Some(entries) = index.symbolic.relative_entries(range, owned, &index.query)
+            && let Some(entries) =
+                index
+                    .symbolic
+                    .relative_entries(range, owned, &index.query, &index.graph)
         {
             streams.push(entries);
         }
@@ -1720,13 +1810,10 @@ impl MemoryFactEntries {
             None
         };
         let mut seen = BTreeSet::new();
-        let beside = std::iter::once_with(|| {
-            index
-                .points_initialized
-                .then(|| self.owner_by_edge())
-                .flatten()
-        })
-        .flatten();
+        let beside = [Self::owner_by_edge, Self::one_sided_owner]
+            .into_iter()
+            .filter(|_| index.points_initialized)
+            .filter_map(|select| select(self));
         Box::new(entries.chain(sole).chain(beside).filter(move |entry| {
             seen.insert(*entry)
                 && (!owned
@@ -2987,6 +3074,23 @@ impl ResourceContext {
         let mut base = pointer.clone();
         let mut displacement = 0_i128;
         let bytes = i128::from(bytes);
+        let through_equal_sum = || {
+            let (root, displacement) = undisplaced_in(&index.graph, pointer);
+            let class = index
+                .graph
+                .address_class(index.graph.register_address(&root));
+            let entries = index.symbolic.relative_byte_entries(
+                class,
+                AddressCoordinate(AffineOffset::constant(displacement)),
+                AddressCoordinate(AffineOffset::constant(displacement.checked_add(bytes)?)),
+                owned,
+            )?;
+            let mut entries = entries.peekable();
+            entries
+                .peek()
+                .is_some()
+                .then(|| MemoryAccessEntries::Relative(Box::new(entries)))
+        };
         loop {
             if let Some(entries) = index.symbolic.relative_byte_entries(
                 index.query.class(&base)?,
@@ -3004,16 +3108,90 @@ impl ResourceContext {
                     if let Some(bytes) = right.as_const() {
                         (left.clone(), bytes)
                     } else {
-                        let bytes = left.as_const()?;
+                        let Some(bytes) = left.as_const() else {
+                            return through_equal_sum();
+                        };
                         (right.clone(), bytes)
                     }
                 }
                 OffsetView::Constant(bytes) if bytes != 0 => (AddressOffset::constant(0), bytes),
-                _ => return None,
+                _ => return through_equal_sum(),
             };
             base.set_offset(prefix);
             displacement = displacement.checked_add(i128::from(bytes))?;
         }
+    }
+
+    /// The piece that holds the access where the facts give each of its indices
+    /// a value. The index files a piece by the bounds it is written with: one
+    /// whose bounds the facts settle must reach the access.
+    fn entry_at_known_place(
+        index: &PairedMemoryIndex,
+        pointer: &Address,
+        bytes: u32,
+        owned: bool,
+        assumptions: &PureFactContext,
+    ) -> Option<MemoryAccessEntries> {
+        if !index.points_initialized {
+            return None;
+        }
+        let graph = &index.graph;
+        let (root, start) = undisplaced_by_known_indices(graph, pointer);
+        let end = start.checked_add(bytes.into())?;
+        let entry = index
+            .symbolic
+            .relative_byte_entries(
+                graph.address_class(graph.register_address(&root)),
+                AddressCoordinate(AffineOffset::constant(start)),
+                AddressCoordinate(AffineOffset::constant(end)),
+                owned,
+            )?
+            .next()?;
+        let range = index.resources.facts.get(&entry)?.memory_range()?;
+        let reaches = range
+            .known_constant_span(assumptions)
+            .is_none_or(|(at, size)| {
+                let base = undisplaced_by_known_indices(graph, range.base()).1;
+                let from = base + i128::from(at);
+                from <= start && end <= from + i128::from(size)
+            });
+        reaches.then_some(MemoryAccessEntries::AtKnownPlace(Some(entry)))
+    }
+
+    /// The pieces that hold every place the facts leave to `start..end`: with
+    /// `i == 2`, `a[i]` is in `a[0..4]` and not in `a[5..6]`. The bounds of the
+    /// two indices, and one lookup.
+    fn entries_at_bounded_place<'a>(
+        index: &'a PairedMemoryIndex,
+        start: &Address,
+        end: &Address,
+        owned: bool,
+        assumptions: &PureFactContext,
+    ) -> Option<impl Iterator<Item = ResourceEntryId> + use<'a>> {
+        use super::memory_state::byte_offset_bounds;
+
+        let object = start.object_base();
+        if start.offset_from_base(&object)?.as_const().is_some() {
+            return None;
+        }
+        let (low, _) = byte_offset_bounds(&start.offset_from_base(&object)?, assumptions)?;
+        let (_, high) = byte_offset_bounds(&end.offset_from_base(&object)?, assumptions)?;
+        let (root, displacement) = undisplaced_in(&index.graph, &object);
+        let class = index
+            .graph
+            .address_class(index.graph.register_address(&root));
+        let at = |bytes: i64| {
+            displacement
+                .checked_add(i128::from(bytes))
+                .map(|bytes| AddressCoordinate(AffineOffset::constant(bytes)))
+        };
+        (low <= high)
+            .then(|| {
+                index
+                    .symbolic
+                    .relative_byte_entries(class, at(low)?, at(high)?, owned)
+            })
+            .flatten()
     }
 
     fn access_entries(
@@ -3053,12 +3231,40 @@ impl ResourceContext {
         // additive syntax tree. Its checked class retains a producer spelling
         // with that base; use it for indexed supplier selection only.
         let selected_pointer = index.query.additive.as_ref().unwrap_or(pointer);
+        // An owner the facts show to reach past the access is not hidden by
+        // another one written over the same base.
+        let mut covers = false;
         let entries = if let Some(entries) =
             Self::indexed_access_entries(&index, pointer, bytes, owned)
                 .or_else(|| Self::partial_start_entries(&index, pointer, bytes, owned))
                 .or_else(|| Self::relative_access_entries(&index, selected_pointer, bytes, owned))
-        {
+                .or_else(|| {
+                    Self::entry_at_known_place(&index, selected_pointer, bytes, owned, assumptions)
+                }) {
             entries
+        } else if index.points_initialized
+            && let Some(entry) = Self::entries_at_bounded_place(
+                &index,
+                selected_pointer,
+                &selected_pointer.offset_by_bytes(bytes),
+                owned,
+                assumptions,
+            )
+            .and_then(|mut entries| entries.next())
+        {
+            covers = true;
+            MemoryAccessEntries::SingleSupplier(Some(entry))
+        } else if index.points_initialized
+            && let Some(entry) = index.symbolic.one_sided_owner(
+                selected_pointer,
+                i128::from(bytes),
+                &index.graph,
+                &index.resources.facts,
+                assumptions,
+            )
+        {
+            covers = true;
+            MemoryAccessEntries::SingleSupplier(Some(entry))
         } else {
             if !index.points_initialized {
                 return None;
@@ -3097,7 +3303,7 @@ impl ResourceContext {
                 index,
                 preferred_owner: None,
             }
-            .prefer_owned_supplier(!owned, bytes),
+            .prefer_owned_supplier(!owned && !covers, bytes),
         )
     }
 

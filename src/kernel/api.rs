@@ -2792,6 +2792,7 @@ pub fn program_call_value(
             result_type: None,
             result_aggregate_layout: None,
             result_pointee_constant: false,
+            allocated_object: None,
             dispatch: CallDispatch::Direct,
             callee: None,
         },
@@ -3074,6 +3075,11 @@ pub fn program_copy_aggregate(
         source,
         layout,
     }
+}
+
+/// The declaration of static objects, which gives their names a meaning.
+pub fn program_declare_static(names: Vec<BindingName>) -> ProgramStatement {
+    ProgramStatement::DeclareStatic { names }
 }
 
 /// Retire automatic storage at a source-language lifetime boundary. Frontends
@@ -3491,6 +3497,7 @@ pub fn try_for_each_statement_child<'a, E>(
         | ProgramStatement::CreateClosure { .. }
         | ProgramStatement::BuiltinConstantP { .. }
         | ProgramStatement::Skip
+        | ProgramStatement::DeclareStatic { .. }
         | ProgramStatement::EndAutomaticLifetimes { .. }
         | ProgramStatement::Break
         | ProgramStatement::Continue
@@ -4664,6 +4671,7 @@ fn program_function_entry_state_with(
     // This API rebinds a proof frontier, including an explicitly unfolded
     // entry representation. It is not the modular call ownership transfer.
     entry.instance_field_scope = caller_state.instance_field_scope.clone();
+    entry.shared_opening = caller_state.shared_opening;
     Ok(entry)
 }
 
@@ -4684,6 +4692,11 @@ pub fn execution_state_with_borrowed_contract_inputs(
         .resource_requires()
         .iter()
         .any(ResourceSpec::is_view);
+    let has_loans = has_views
+        || function
+            .resource_requires()
+            .iter()
+            .any(|spec| spec.instance_access() == super::InstanceAccess::Shared);
     let deferred = function
         .contract_interface()
         .dependent_transfers()
@@ -4693,7 +4706,7 @@ pub fn execution_state_with_borrowed_contract_inputs(
         .resource_requires()
         .iter()
         .any(|spec| spec.family() == super::ResourceFamily::Completion);
-    if !has_views && !state.preserves_mutex_protocols && !has_completions && deferred.is_none() {
+    if !has_loans && !state.preserves_mutex_protocols && !has_completions && deferred.is_none() {
         return Ok(state);
     }
     if state.borrow_ledger().is_some()
@@ -4719,7 +4732,7 @@ pub fn execution_state_with_borrowed_contract_inputs(
         rooted.resources().admit_memory_input(assumptions);
         return Ok(rooted);
     }
-    let mut rooted = if has_views {
+    let mut rooted = if has_loans {
         // The function's own entry clauses (`assume_entry_clause_spans`).
         install_borrowed_contract_inputs(
             state.clone(),
@@ -5041,9 +5054,16 @@ fn install_borrowed_contract_inputs(
         // context separates the two ranges, and the entry partition is
         // exactly a separation of an owned clause from a viewed one. This is
         // the decision that licenses that fact, so it cannot consume it.
-        if let Some((_, owner)) = state
-            .resources()
-            .directly_supporting_owned_entry_ignoring_separation(&viewed, assumptions)
+        //
+        // A view of no element is no right, and an owner that ends where it
+        // starts covers it: `owns a[0..k]; views a[k..n]` with `n <= k`.
+        let of_no_element = viewed
+            .memory_view_range()
+            .is_some_and(|range| range.is_empty_under(assumptions));
+        if !of_no_element
+            && let Some((_, owner)) = state
+                .resources()
+                .directly_supporting_owned_entry_ignoring_separation(&viewed, assumptions)
         {
             let owner = owner.clone();
             return Err(BorrowRefusal::ActiveDependency
@@ -5056,7 +5076,16 @@ fn install_borrowed_contract_inputs(
         selected.entry(occurrence).or_insert(viewed);
     }
 
-    if selected.is_empty() {
+    let mut shared = checked_inputs
+        .iter()
+        .filter(|input| {
+            input
+                .section_index
+                .and_then(|index| function.resource_requires().get(index))
+                .is_some_and(|spec| spec.instance_access() == super::InstanceAccess::Shared)
+        })
+        .peekable();
+    if selected.is_empty() && shared.peek().is_none() {
         return Ok(state);
     }
 
@@ -5064,6 +5093,22 @@ fn install_borrowed_contract_inputs(
     let participant = ledger
         .fresh_participant()
         .map_err(|error| error.diagnostic(BorrowRefusalOperation::Entry))?;
+    for input in shared {
+        let Resource::Instance(instance) = input.fact.resource() else {
+            return Err(RuntimeError::FunctionContract(
+                "a shared input needs a named invariant".into(),
+            ));
+        };
+        let (support, _) = state
+            .resources()
+            .unique_owned_occurrence_for_fact(&input.fact)
+            .ok_or_else(|| {
+                BorrowRefusal::MissingBacking.diagnostic(BorrowRefusalOperation::Entry)
+            })?;
+        ledger = ledger
+            .borrow_shared_input(participant, support, instance)
+            .map_err(|error| error.diagnostic(BorrowRefusalOperation::Entry))?;
+    }
     let mut bindings = BorrowBindings::default();
     for (occurrence, viewed) in selected {
         let (backing, backing_pieces) = if matches!(viewed.resource(), Resource::Composite { .. }) {
@@ -9380,8 +9425,8 @@ pub fn prove_universally_quantified_pure_implication_by_int32_rewrites(
         let [from, to] = equality(&rewrite)?;
         equality(&goal)?;
         let mut step = crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(from, to);
-        let next = step.proposition(&goal);
-        if step.refusal().is_some() || !step.changed || next == goal {
+        let next = step.proposition(&goal).ok()?;
+        if !step.changed || next == goal {
             return None;
         }
         goal = next;

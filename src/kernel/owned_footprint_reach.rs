@@ -61,8 +61,20 @@ impl<'a> OwnedCells<'a, '_> {
         let (Some(start), Some(end)) = (constant(&segment.start), constant(&segment.end)) else {
             return;
         };
-        let (root, offset) = root_and_offset(&segment.base);
         let width = u64::from(segment.element_width);
+        // `owns a[1];` owns what `owns a[1..2];` does.
+        let (array, first) = match &segment.base {
+            super::ProgramExpression::AddressOf(place) => match place.as_ref() {
+                super::ProgramExpression::Index(array, index) => match constant(index) {
+                    Some(index) => (array.as_ref(), index * width),
+                    None => (&segment.base, 0),
+                },
+                _ => (&segment.base, 0),
+            },
+            base => (base, 0),
+        };
+        let (root, offset) = root_and_offset(array);
+        let offset = offset + first;
         if start < end {
             self.cells
                 .entry(root)
@@ -340,6 +352,85 @@ fn state_free_condition(condition: &super::SpecProposition) -> bool {
         P::Not(a) => state_free_condition(a),
         _ => false,
     }
+}
+
+/// No part of the memory footprint may move with the sampled value. Each
+/// opening supplies only that value and the resource's fixed arguments.
+/// The same restriction applies to every share of this definition.
+pub(super) fn supports_shared_input(
+    name: &str,
+    definitions: &[CompositeResourceDefinition],
+) -> bool {
+    use super::spec::walk::{SpecNode, Visit, spec_tree_all};
+    use super::{ResourceChildField, SpecExpression as E, SpecProposition as P};
+    let lookup = |name: &str| {
+        definitions
+            .binary_search_by(|item| item.name().cmp(name))
+            .ok()
+            .map(|index| &definitions[index])
+    };
+    let Some(definition) = lookup(name) else {
+        return false;
+    };
+    let [child] = definition.children.as_slice() else {
+        return false;
+    };
+    // Only ordinary token quantities may move across this boundary.
+    // The existing footprint checks below require unguarded ownership
+    // and no memory loads in the arguments or coefficients. Opening and
+    // closing use the same quantity algebra as unfold and fold.
+    if !definition.contains.iter().all(|spec| {
+        matches!(spec.term(), super::ResourceTerm::Token { name, .. }
+            if name != super::ResourceFact::ALLOCATION_RESOURCE_NAME
+                && !super::primitives::is_reference_loan_family(name))
+    }) || !definition.resource_parameters.is_empty()
+        || !definition.witnesses.is_empty()
+        || definition.matched.is_some()
+        || definition.payloads.is_some()
+        || definition.condition.is_some()
+        || definition.reaches_population
+        || definition.facts_read_counts
+        || definition.facts_claim_liveness
+        || definition.footprint_reads_memory
+        || !definition.footprint_reads_only_owned_cells
+        || definition
+            .instance_field_schema()
+            .is_none_or(|schema| schema.fields().len() != 1)
+        || child.field_bindings.as_slice() != [ResourceChildField::Parent(0)]
+        || !lookup(&child.resource).is_some_and(|leaf| leaf.is_sealed())
+    {
+        return false;
+    }
+    // The general footprint analysis considers the addresses in a body.
+    // Here its facts must also be independent of all other state.
+    definition.facts.iter().all(|fact| {
+        spec_tree_all(SpecNode::Proposition(fact), |node| match node {
+            SpecNode::Proposition(
+                P::Truth(_)
+                | P::Comparison { .. }
+                | P::And(..)
+                | P::Or(..)
+                | P::Implies(..)
+                | P::Not(_),
+            )
+            | SpecNode::Expression(
+                E::ResourceField { .. }
+                | E::Value(_)
+                | E::Add(..)
+                | E::Subtract(..)
+                | E::Multiply(..)
+                | E::Negate(_)
+                | E::Cast(..)
+                | E::PointerCoercion(..),
+            ) => Visit::Descend,
+            SpecNode::Expression(E::ProgramExpression(expression))
+                if fixed_program(expression, &OwnedCells::default()) =>
+            {
+                Visit::Skip
+            }
+            _ => Visit::Stop(()),
+        })
+    })
 }
 
 /// Whether the clause's own terms read only `owned` cells. A contained family

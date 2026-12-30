@@ -61,14 +61,16 @@ pub(super) fn top_level_declarations(tokens: &[Token]) -> Vec<TopLevelDeclaratio
                 }
             }
             Token::Ident(word)
-                if depth == 1 && matches!(word.as_str(), "function" | "law") && bound.is_some() =>
+                if depth == 1
+                    && matches!(word.as_str(), "function" | "predicate" | "law")
+                    && bound.is_some() =>
             {
                 if let (Some(owner), Some(Token::Ident(slot))) = (bound, tokens.get(index + 1)) {
                     declarations.push(TopLevelDeclaration {
-                        kind: if word == "law" {
-                            DeclarationKind::Theorem
-                        } else {
-                            DeclarationKind::Function
+                        kind: match word.as_str() {
+                            "law" => DeclarationKind::Theorem,
+                            "predicate" => DeclarationKind::Predicate,
+                            _ => DeclarationKind::Function,
                         },
                         name: format!("{owner}::{slot}"),
                         at: index + 1,
@@ -361,6 +363,8 @@ const QUALIFIED_MODULES: &[&str] = &[
     "library/int_range.click",
     "library/utf8.click",
     "library/c/string.interface.click",
+    "library/c/strings.interface.click",
+    "library/c/locale.interface.click",
     "library/permutation.click",
     "library/fold.click",
     "library/integer.click",
@@ -380,6 +384,7 @@ const QUALIFIED_MODULES: &[&str] = &[
     "library/rust/usize.click",
     "library/rust/option.click",
     "library/rust/result.click",
+    "library/rust/destruct.click",
     "library/rust/deque.click",
     "library/rust/vec.click",
     "library/rust/slice.click",
@@ -928,6 +933,28 @@ impl SymbolTable {
             };
         }
         Ok(selected.get(&name).cloned().unwrap_or(name))
+    }
+
+    /// Index the qualified members of bundled bounds without making an
+    /// unimported module's binder shadow a local enum or program path.
+    pub(super) fn library_bound_in_scope(&self, owner: &str) -> bool {
+        static MODULES: std::sync::OnceLock<BTreeMap<&str, &str>> = std::sync::OnceLock::new();
+        let modules = MODULES.get_or_init(|| {
+            library_declarations()
+                .iter()
+                .flat_map(|(&module, declarations)| {
+                    declarations.iter().filter_map(move |declaration| {
+                        declaration
+                            .name
+                            .split_once("::")
+                            .map(|(owner, _)| (owner, module))
+                    })
+                })
+                .collect()
+        });
+        modules
+            .get(owner)
+            .is_some_and(|module| self.in_scope.get(short_module_name(module)) == Some(module))
     }
 
     pub(super) fn into_reference_scope(self) -> ReferenceScope {

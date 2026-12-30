@@ -1962,9 +1962,7 @@ fn function_claim_holds_on_prepared_path(
             // that kernel-owned evidence rather than rebuilding the resource
             // transition and its population invariant.
             if *checked_resource_transition
-                && checked_resource_claims
-                    .iter()
-                    .any(|key| key == &FunctionContractClaimKey::Ensure(*index))
+                && checked_resource_claims.iter().any(|key| key == claim.key())
             {
                 return Ok(true);
             }
@@ -2186,6 +2184,7 @@ pub enum EnsureGoalRefusal {
     MissingClause(usize),
     MissingExceptionalClause(usize),
     EntryUnavailable,
+    ExitUnavailable,
     ExpectedThrow,
     Stopped(ExecutionLimit),
     Unavailable(String),
@@ -2204,6 +2203,7 @@ impl std::fmt::Display for EnsureGoalRefusal {
                 )
             }
             Self::EntryUnavailable => formatter.write_str("could not reconstruct the entry view"),
+            Self::ExitUnavailable => formatter.write_str("could not reconstruct the exit view"),
             Self::ExpectedThrow => formatter.write_str("the execution outcome was not a throw"),
             Self::Stopped(limit) => write!(
                 formatter,
@@ -2233,9 +2233,10 @@ impl<'a> FunctionEnsureGoalContext<'a> {
         arguments: &[ProgramExpression],
         outcome: &FunctionOutcome,
         assumptions: &PureFactContext,
-    ) -> Option<Self> {
+    ) -> Result<Self, EnsureGoalRefusal> {
         let mut entry_state = contract_view_of_entry(
-            program_function_entry_state(caller_state, function, arguments)?,
+            program_function_entry_state(caller_state, function, arguments)
+                .ok_or(EnsureGoalRefusal::EntryUnavailable)?,
             function,
             arguments,
         );
@@ -2245,7 +2246,8 @@ impl<'a> FunctionEnsureGoalContext<'a> {
                 function.composite_resource_definitions(),
                 &entry_state,
                 assumptions,
-            )?;
+            )
+            .ok_or(EnsureGoalRefusal::EntryUnavailable)?;
         entry_state = entry_state.with_resource_context(expanded_entry_resources);
         Self::at_entry(
             function,
@@ -2262,7 +2264,7 @@ impl<'a> FunctionEnsureGoalContext<'a> {
         entry: &RetainedClosingEntry,
         outcome: &FunctionOutcome,
         assumptions: &PureFactContext,
-    ) -> Option<Self> {
+    ) -> Result<Self, EnsureGoalRefusal> {
         Self::at_entry(
             function,
             &entry.caller,
@@ -2280,13 +2282,13 @@ impl<'a> FunctionEnsureGoalContext<'a> {
         outcome: &FunctionOutcome,
         assumptions: &PureFactContext,
         retained_entry: Option<&RetainedClosingEntry>,
-    ) -> Option<Self> {
+    ) -> Result<Self, EnsureGoalRefusal> {
         let FunctionOutcome::Return {
             value,
             state: return_state,
         } = outcome
         else {
-            return None;
+            return Err(EnsureGoalRefusal::ExitUnavailable);
         };
         let exit_memory = crate::kernel::functions::function_exit_memory(
             caller_state,
@@ -2294,7 +2296,7 @@ impl<'a> FunctionEnsureGoalContext<'a> {
             value,
             function,
         )
-        .ok()?;
+        .map_err(|_| EnsureGoalRefusal::ExitUnavailable)?;
         let mut claim_return_state = (**return_state).clone().with_memory(exit_memory.clone());
         let resources = match retained_entry {
             Some(entry) => entry.prepare_exit_projection(
@@ -2302,9 +2304,12 @@ impl<'a> FunctionEnsureGoalContext<'a> {
                 return_state,
                 &mut claim_return_state,
                 assumptions,
-            )?,
-            None => expand_certification_exit(function, &claim_return_state, assumptions)?,
-        };
+            ),
+            None => expand_certification_exit(function, &claim_return_state, assumptions),
+        }
+        .ok_or_else(|| {
+            EnsureGoalRefusal::Unavailable("could not expand the resources held at return".into())
+        })?;
         // The exit memory came from the return state, so the post state
         // stands after the return state's point, with the entry's locals.
         let mut post_state = entry_state.clone().with_memory_and_resources_continuing(
@@ -2323,7 +2328,7 @@ impl<'a> FunctionEnsureGoalContext<'a> {
                 function.return_type(),
             );
         }
-        Some(Self {
+        Ok(Self {
             function,
             entry_state,
             post_state,

@@ -20,7 +20,10 @@ use crate::kernel::primitives::{
 pub(super) fn range_may_meet_unwritten_object(
     memory: &SymbolicMemory,
     range: &MemoryRange,
-    returned_by: Option<[&ResourceContext; 2]>,
+    returned_by: Option<(
+        [&ResourceContext; 2],
+        &crate::kernel::program_point::PathLink,
+    )>,
     assumptions: &PureFactContext,
 ) -> bool {
     if !memory.has_unwritten_objects_in_block(&range.base().base) {
@@ -36,14 +39,17 @@ fn range_from_may_meet_unwritten_object(
     memory: &SymbolicMemory,
     bases: Vec<Address>,
     range: &MemoryRange,
-    returned_by: Option<[&ResourceContext; 2]>,
+    returned_by: Option<(
+        [&ResourceContext; 2],
+        &crate::kernel::program_point::PathLink,
+    )>,
     beside: Option<&ResourceContext>,
     assumptions: &PureFactContext,
 ) -> bool {
     let block = &range.base().base;
     let inner = InnerSpellings::of(bases, assumptions);
     let apart_needs_every_object = returned_by.is_some();
-    let mut apart = returned_by.map(|held| apart_by_owners(held, range, assumptions));
+    let mut apart = returned_by.map(|(held, _)| apart_by_owners(held, range, assumptions));
     let mut meets =
         |(object, size): (&Address, u32)| {
             // An equality that places the object settles it, as for a read.
@@ -68,6 +74,12 @@ fn range_from_may_meet_unwritten_object(
                     meets
                     // One written whole since is unwritten nowhere.
                     && !bytes_are_written(memory, std::slice::from_ref(object), size, assumptions)
+                    // A function may state it, as after a copy of written bytes.
+                    && !returned_by.is_some_and(|(_, point)| {
+                        call_initialization::every_value_is_written(
+                            memory, point, object, size, assumptions,
+                        )
+                    })
                 })
         };
     // Without owners to ask, an object under another pointer counts only where
@@ -94,6 +106,7 @@ fn range_from_may_meet_unwritten_object(
 /// both at once, at its return or at its entry, shows them apart for good.
 pub(super) fn returned_range_may_meet_unwritten_object_elsewhere(
     memory: &SymbolicMemory,
+    point: &crate::kernel::program_point::PathLink,
     held: [&ResourceContext; 2],
     range: &MemoryRange,
     assumptions: &PureFactContext,
@@ -102,6 +115,13 @@ pub(super) fn returned_range_may_meet_unwritten_object_elsewhere(
     memory.any_unwritten_object_elsewhere(&range.base().base, |object, size| {
         apart(object, size) != Some(true)
             && !bytes_are_written(memory, std::slice::from_ref(object), size, assumptions)
+            && !call_initialization::every_value_is_written(
+                memory,
+                point,
+                object,
+                size,
+                assumptions,
+            )
     })
 }
 
@@ -559,7 +579,7 @@ pub(in crate::kernel) fn read_meets_unwritten_storage_through_an_alias(
             && !holds_a_stored_cell(written, alias, width)
             && !assumptions.has_memory_read_defined_evidence(written, read_point, alias, value_type)
     }) && !stored_through_it()
-        && !bytes_are_written(written, &spellings, width, assumptions)
+        && !bytes_are_shown_written(written, &spellings, width, assumptions)
 }
 
 /// Whether a store left its value at exactly this spelling, which writes the
@@ -620,7 +640,25 @@ pub(in crate::kernel) fn bytes_are_written_through_an_alias(
     assumptions: &PureFactContext,
 ) -> bool {
     let spellings = base_spellings(pointer, assumptions);
-    spellings.len() > 1 && bytes_are_written(written, &spellings, width, assumptions)
+    spellings.len() > 1 && bytes_are_shown_written(written, &spellings, width, assumptions)
+}
+
+/// [`bytes_are_written`], or a cell held under one of the equal `starts` shows
+/// it, as the record a dropped cell leaves does: no clause names a cell where
+/// another name's bytes are unwritten.
+fn bytes_are_shown_written(
+    memory: &SymbolicMemory,
+    starts: &[Address],
+    bytes: u32,
+    assumptions: &PureFactContext,
+) -> bool {
+    each_byte_is(bytes, |at, width| {
+        starts.iter().any(|start| {
+            let start = start.offset_by_bytes(at);
+            memory.has_initialized_bytes_under(&start, width, assumptions)
+                || (memory.cells.value_width_at(&start)).is_some_and(|held| held >= width)
+        })
+    })
 }
 
 /// Whether the record covers the bytes, as one write or as a write of each:
@@ -632,11 +670,15 @@ pub(super) fn bytes_are_written(
     bytes: u32,
     assumptions: &PureFactContext,
 ) -> bool {
-    let written = |at: u32, width: u32| {
+    each_byte_is(bytes, |at, width| {
         starts.iter().any(|start| {
             memory.has_initialized_bytes_under(&start.offset_by_bytes(at), width, assumptions)
         })
-    };
+    })
+}
+
+/// Whether `written` holds of the bytes, asked of all at once or of each.
+fn each_byte_is(bytes: u32, written: impl Fn(u32, u32) -> bool) -> bool {
     written(0, bytes)
         || ((2..=call_initialization::DEFINED_EVIDENCE_ELEMENT_LIMIT).contains(&bytes)
             && (0..bytes).all(|at| written(at, 1)))
@@ -833,16 +875,29 @@ fn proven_apart(
                 && bytes(first)
                     .is_some_and(|first| object_start.saturating_add(i64::from(size)) <= first);
     }
-    // `z + k` with `k <= 1`, asked by the bounds the facts give its index.
     if let (Some(first), Some(last)) = (range.signed_constant_start(), range.signed_constant_end())
-        && let Some(displacement) = base.offset_from_base(object)
-        && let Some((low, high)) =
-            indexed_byte_bounds(&object.with_offset(displacement), 0, assumptions)
     {
+        let bounded = size != SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN;
+        let bounds = |from: &Address, to: &Address| {
+            let displacement = to.offset_from_base(from)?;
+            indexed_byte_bounds(&from.with_offset(displacement), 0, assumptions)
+        };
         let at = |bound: i64, index: i64| bound.checked_add(index.checked_mul(i64::from(width))?);
-        if at(high, last).is_some_and(|end| end <= 0)
-            || size != SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN
-                && at(low, first).is_some_and(|start| start >= i64::from(size))
+        // `z + k` with `k <= 1`, asked by the bounds the facts give its index.
+        if let Some((low, high)) = bounds(object, base)
+            && (at(high, last).is_some_and(|end| end <= 0)
+                || bounded && at(low, first).is_some_and(|start| start >= i64::from(size)))
+        {
+            return true;
+        }
+        // The same from the range's side: the object at `z + k` beside `z[0..3]`.
+        if let Some((low, high)) = bounds(base, object)
+            && (at(0, last).is_some_and(|end| end <= low)
+                || bounded
+                    && high
+                        .checked_add(i64::from(size))
+                        .zip(at(0, first))
+                        .is_some_and(|(end, start)| end <= start))
         {
             return true;
         }

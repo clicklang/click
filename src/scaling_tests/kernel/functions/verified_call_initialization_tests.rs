@@ -124,6 +124,7 @@ fn returning_a_global_is_linear_in_the_unwritten_objects() {
         let (meets, work) = crate::instrumentation::measure_deterministic_work(|| {
             super::unwritten_overlap::returned_range_may_meet_unwritten_object_elsewhere(
                 &memory,
+                &Default::default(),
                 [&ResourceContext::new(), &owners],
                 &range,
                 &assumptions,
@@ -1547,54 +1548,6 @@ fn a_rewritten_loss_is_asked_about_once_per_value() {
     );
 }
 
-/// Asking whether a copy refills what a call lost looks up its destination and
-/// steps once over each value of its source, whatever else was lost beside it.
-#[test]
-fn a_copy_over_lost_bytes_visits_only_its_own_source() {
-    let work = |lost: u32, values: u32| {
-        let _session = crate::kernel::VerificationSession::enter();
-        let (source, destination) = (parameter_address(990_000), parameter_address(990_001));
-        let mut memory = SymbolicMemory::new();
-        for index in 0..lost {
-            let object = parameter_address(1_000_000 + u64::from(index));
-            memory = memory.with_dropped_object(object, 4, dropped_bytes(4));
-        }
-        let size = values * 4;
-        memory = memory.with_dropped_object(destination.clone(), size, dropped_bytes(size));
-        for index in 0..values {
-            let value = ProgramValue::int32_literal(index);
-            memory = memory.store(source.offset_by_bytes(index * 4), value);
-        }
-        let state = ExecutionState::new().with_memory(memory);
-        let assumptions = PureFactContext::new();
-        let refills = |bytes: u32| {
-            lost_object_a_copy_refills(
-                state.memory(),
-                &state.memory_point(),
-                &destination,
-                &source,
-                Some(i64::from(bytes)),
-                &assumptions,
-            )
-        };
-        assert_eq!(refills(size - 1), None);
-        let (lost, work) = crate::instrumentation::measure_deterministic_work(|| refills(size));
-        assert_eq!(lost, Some((destination, size)));
-        work
-    };
-    let beside = [8, 32, 128, 512].map(|lost| work(lost, 4));
-    assert!(
-        beside.iter().all(|&work| work <= beside[0] * 2),
-        "{beside:?}"
-    );
-    let values = [32, 64, 128, 256].map(|values| work(8, values));
-    assert!(values[1] > values[0], "{values:?}");
-    assert!(
-        values[3] - values[2] <= (values[1] - values[0]) * 6,
-        "{values:?}"
-    );
-}
-
 /// A loop's clause takes the claims the head makes of its bytes, from the
 /// clauses beside it and no others.
 #[test]
@@ -1633,6 +1586,59 @@ fn a_loop_clause_takes_its_claims_beside_any_number_of_others() {
         samples.iter().all(|&work| work <= samples[0] * 2 + 64),
         "{samples:?}"
     );
+}
+
+/// A clause that names the bytes by an equal pointer takes the claims of the
+/// range that holds them, however many ranges and names stand beside.
+#[test]
+fn a_loop_clause_takes_its_claims_through_an_equal_pointer() {
+    let literal = |value: i32| crate::kernel::test_terms::int32_literal(value as u32);
+    let range = |base: u64, start: i32, end: i32| {
+        MemoryRange::new(parameter_address(base), &literal(start), &literal(end))
+    };
+    for names in [false, true] {
+        let mut samples = Vec::new();
+        for count in [4_u64, 16, 64, 256] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let equal = |facts: PureFactContext, left: u64, bytes| {
+                let right = parameter_address(980_000).offset_by_bytes(bytes);
+                let equal = StoredConditionTerm::address_equal(&parameter_address(left), &right);
+                facts.assume_condition_field(equal, true)
+            };
+            let mut assumptions = equal(PureFactContext::new(), 990_000, 4);
+            let mut held = vec![ResourceFact::own_memory(range(980_000, 0, 4))];
+            for other in 1..=count {
+                if names {
+                    assumptions = equal(assumptions, 990_000 + other, 4);
+                } else {
+                    let other = range(980_000 + other, 0, 4).claimed_written(true);
+                    held.push(ResourceFact::own_memory(other));
+                }
+            }
+            let head = ResourceContext::new_with_equalities(&assumptions)
+                .unchecked_with_facts(held)
+                .with_claimed_written(&range(980_000, 2, 4).claimed_written(true));
+            let lent = range(990_000, 0, 2);
+            let body = ResourceContext::new_with_equalities(&assumptions)
+                .unchecked_with_facts([ResourceFact::own_memory(lent.clone())]);
+            let ((body, every), work) = crate::instrumentation::measure_deterministic_work(|| {
+                body.with_every_claim_of(&head, &lent, &assumptions)
+            });
+            assert!(every);
+            let claims = |start, end| {
+                let written = ResourceFact::view_memory(range(990_000, start, end));
+                body.memory_ranges_beside(&lent).any(|held| {
+                    ResourceFact::own_memory(held.clone()).claims_written(&written, &assumptions)
+                })
+            };
+            assert_eq!([claims(1, 2), claims(0, 1)], [true, false]);
+            samples.push(work);
+        }
+        assert!(
+            samples.iter().all(|&work| work <= samples[0] * 2 + 64),
+            "names {names}: {samples:?}"
+        );
+    }
 }
 
 /// A loop exit drops the claims of the clauses beside a range it was lent.

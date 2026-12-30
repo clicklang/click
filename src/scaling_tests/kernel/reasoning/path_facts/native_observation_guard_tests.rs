@@ -130,3 +130,58 @@ fn selected_obligation_lookup_ignores_unrelated_facts() {
         "{samples:?}"
     );
 }
+
+/// `i * 16`, with `i == 2^59` and with no constant known for `i`, beside
+/// `unrelated` other equalities and `equal` other names of `i`.
+#[test]
+fn an_overflow_of_known_constants_costs_the_same_beside_any_facts() {
+    use crate::kernel::test_terms::{int64_literal, int64_var};
+    let ty = MachineIntegerType::Int64;
+    let work = |known: bool, unrelated: u64, equal: u64| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let equals = |left: &crate::kernel::KernelTerm, right: &crate::kernel::KernelTerm| {
+            crate::kernel::Proposition::condition_is(
+                crate::kernel::test_terms::root_condition::written_comparison(
+                    ty,
+                    CompareRelation::Equal,
+                    [left, right],
+                ),
+                true,
+            )
+        };
+        let index = int64_var(Variable(986_001));
+        let mut context = PureFactContext::new();
+        if known {
+            context = context.assume_proposition(equals(&index, &int64_literal(1 << 59)));
+        }
+        for other in 0..unrelated {
+            let name = int64_var(Variable(987_000 + other));
+            context = context.assume_proposition(equals(&name, &int64_literal(other as i64)));
+        }
+        for name in 0..equal {
+            let name = int64_var(Variable(990_000 + name));
+            context = context.assume_proposition(equals(&name, &index));
+        }
+        let sixteen = int64_literal(16);
+        let operands = [&index, &sixteen].map(MachineOperandView::Shared);
+        // The equalities settle into the graph once, whoever asks first.
+        let _ = context.equality_graph.uint64_constant_view(operands[0]);
+        let (decided, work) = crate::instrumentation::measure_deterministic_work(|| {
+            known_constants_overflow(&context, ty, OverflowOperation::Multiply, operands)
+        });
+        assert_eq!(decided, known.then_some(true));
+        work
+    };
+    for known in [true, false] {
+        let expected = work(known, 1, 1);
+        for size in [16, 64, 256] {
+            for (unrelated, equal) in [(size, 1), (1, size)] {
+                let work = work(known, unrelated, equal);
+                assert!(
+                    work <= expected + 8,
+                    "{known} {unrelated} {equal}: {work}, {expected}"
+                );
+            }
+        }
+    }
+}

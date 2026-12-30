@@ -6947,7 +6947,8 @@ fn pointer_association_rejects_wrapping_and_incompatible_displacements() {
     let false_goal = StoredConditionTerm::address_offset_equal(&exact, &wrapped);
     assert_ne!(
         TermRewrite::for_conditions(&HashMap::new())
-            .proposition(&Proposition::condition_is(false_goal, true)),
+            .proposition(&Proposition::condition_is(false_goal, true))
+            .unwrap(),
         Proposition::condition_is(StoredConditionTerm::constant(true), true)
     );
 }

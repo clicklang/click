@@ -66,6 +66,29 @@ impl Parser {
     ) -> Result<(Option<CZeroFill>, CStatement), CSyntaxError> {
         let (element_type, length) = interface_type.flat_array_parts().expect("validated array");
         let dimensions = interface_type.array_shape().expect("validated array");
+        if dimensions.len() == 1
+            && let Some(bytes) = self.try_parse_string_array_initializer_bytes(element_type)?
+        {
+            if bytes.len() > length as usize {
+                return Err(self.error_here(format!(
+                    "too many initializers for local array `{}[{length}]`",
+                    name.source_name()
+                )));
+            }
+            let written = bytes
+                .into_iter()
+                .enumerate()
+                .map(|(index, byte)| (index as u32, character_byte_initializer(element_type, byte)))
+                .collect();
+            return self.finish_local_array_declaration(
+                name,
+                element_type,
+                length,
+                written,
+                compact,
+                constant,
+            );
+        }
         let mut written = Vec::new();
         let mut next = 0u32;
         self.parse_sparse_array_initializer_level(
@@ -686,10 +709,9 @@ impl Parser {
         // one an assignment through a pointer already performs.
         if let Some(expected) = field.interface_type.callback() {
             self.validate_function_pointer_value(expected, &value)?;
-            if !matches!(
-                value,
-                CExpression::Int32Literal(0) | CExpression::FunctionAddress(_)
-            ) {
+            if !is_null_pointer_constant(&value)
+                && !matches!(value, CExpression::FunctionAddress(_))
+            {
                 return Err(self.error_here(
                     "aggregate callback initializers currently support only a function address or the null pointer literal",
                 ));
@@ -700,9 +722,10 @@ impl Parser {
                 value,
             )]);
         }
-        self.reject_discarded_const_pointer(
+        self.reject_discarded_qualifier(
             field.interface_type,
             field.pointee_constant,
+            false,
             &mut value,
         )?;
         validate_aggregate_initializer(self, field.interface_type, &value)?;
@@ -971,9 +994,10 @@ impl Parser {
             FieldShape::Scalar => {}
         }
         let mut value = self.parse_expression()?;
-        self.reject_discarded_const_pointer(
+        self.reject_discarded_qualifier(
             field.interface_type,
             field.pointee_constant,
+            false,
             &mut value,
         )?;
         Ok(vec![field_store(

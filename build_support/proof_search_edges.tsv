@@ -93,7 +93,7 @@ src/surface/proof/driver/obligations.rs	driver	ProofDriver::plan_invariant_bundl
 src/surface/proof/driver/obligations.rs	driver	ProofDriver::prepare_loop_invariant_bundle	driver	1
 src/surface/proof/driver/obligations.rs	driver	ProofDriver::prove_cases_disjunction	driver	3
 src/surface/proof/driver/obligations.rs	driver	ProofDriver::prove_cases_disjunction	try_solve_closure	1
-src/surface/proof/driver/obligations.rs	driver	ProofDriver::prove_obligations_by_solve_or_name_the_first_missed	driver	2
+src/surface/proof/driver/obligations.rs	driver	ProofDriver::prove_obligations_by_solve_or_name_the_first_missed	driver	1
 src/surface/proof/driver/obligations.rs	driver	ProofDriver::prove_obligations_by_solve_or_name_the_first_missed	try_solve_closure	1
 src/surface/proof/driver/obligations.rs	driver	ProofDriver::with_proved_lowering_requirements	driver	1
 src/surface/proof/driver/obligations.rs	driver	ProofDriver::plan_bare_statement_step	driver	3
@@ -156,13 +156,11 @@ src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_step_without_outcome
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_step_without_outcome_wrapping_after_wide	driver	3
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_theorem_at_returned_outcome	driver	2
 src/surface/proof/driver/steps.rs	driver	ProofDriver::finish_have_step	driver	1
-src/surface/proof/driver/steps.rs	driver	ProofDriver::spell_applied_conclusions	driver	1
+src/surface/proof/driver/steps.rs	driver	ProofDriver::finish_range_witness	driver	1
 src/surface/proof/driver/theorems.rs	driver	ProofDriver::apply_selected_theorem_application	driver	1
 src/surface/proof/driver/theorems.rs	driver	ProofDriver::apply_range_fold_steps	driver	2
 src/surface/proof/driver/theorems.rs	driver	ProofDriver::apply_induction_application	driver	2
-src/surface/proof/driver/theorems.rs	driver	ProofDriver::apply_prepared_theorem	driver	1
 src/surface/proof/driver/theorems.rs	driver	ProofDriver::prove_theorem_obligations	driver	1
-src/surface/proof/driver/theorems.rs	driver	ProofDriver::prove_application_obligation	driver	2
 src/surface/proof/driver/theorems.rs	driver	ProofDriver::prove_application_obligation	try_solve_closure	1
 src/surface/proof/driver/theorems.rs	driver	ProofDriver::apply_theorem_application	driver	1
 src/surface/proof/execution_planning/loop_planning.rs	driver	ProofDriver::close_loop_entry	driver	3
@@ -272,6 +270,7 @@ src/surface/proof/signed_definedness/search.rs	search	ProofSearch::try_signed_de
 src/surface/proof/signed_definedness/search.rs	search	ProofSearch::try_signed_definedness_with_operand_definedness	try_signed_definedness_bounds	1
 src/surface/proof/signed_definedness/search.rs	search	ProofSearch::try_signed_definedness_with_operand_definedness	try_solve_closure	1
 src/surface/proof/smart_closures.rs	import	::	plan_solve_certificate	1
+src/surface/proof/smart_closures.rs	mixed	RequirementSpelling::open_observed	driver	1
 src/surface/proof/smart_closures.rs	presentation	Proof::spell_refutation	resolve_solve_premises	1
 src/surface/proof/smart_closures.rs	presentation	Proof::spelled_goal_for_search	available_surface_fact	2
 src/surface/proof/smart_closures.rs	presentation	Proof::unsigned_surface_fact	available_surface_fact	4
@@ -330,7 +329,7 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_connected_fac
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_connected_fact_closure	try_definition_condition_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_connected_fact_closure	try_single_rewrite_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_connected_goal_equality_chain_closure	try_connected_equality_chain_closure	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_constructor_evaluation_closure	driver	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_constructor_evaluation_closure	driver	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_constructor_evaluation_closure	resolve_solve_premises	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_constructor_evaluation_closure	try_direct_logical_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_constructor_guard_refutation	driver	3
@@ -382,6 +381,7 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_goal_conditio
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_goal_operand_constant_equality	driver	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_goal_operand_constant_equality	try_direct_logical_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ground_recursion_closure	driver	8
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ground_recursion_closure	try_rewrite_revealed_equation	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ground_recursion_closure	resolve_solve_premises	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ground_recursion_closure	try_direct_logical_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ground_recursion_closure	try_solve_closure	1
@@ -490,7 +490,8 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_after_direct_with_surfaces_and_function_unfold	try_resource_contains_chain_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_after_direct_with_surfaces_and_function_unfold	try_resource_separation_restriction_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_state_transport_closure	try_state_transport_closure_candidates	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_state_transport_closure_candidates	try_fixed_state_fact_transport	2
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_state_transport_closure_candidates	fact_transport_candidate_search	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_state_transport_closure_candidates	try_fixed_state_fact_transport	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_cell_frame_transport_closure	try_execution_proposition_read_preservation	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_state_transport_closure_candidates	try_projected_state_transport	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure	try_solve_closure_from	1
@@ -795,7 +796,7 @@ src/surface/proof/smart_closures/machine_bridges.rs	search	ProofSearch::rewrite_
 src/surface/proof/smart_closures/machine_bridges.rs	search	ProofSearch::try_conditional_bridge_using	rewrite_conditional_arms_using	1
 src/surface/proof/smart_closures/machine_bridges.rs	search	ProofSearch::try_conditional_bridge_using	try_conditional_bound_using	1
 src/surface/proof/smart_closures/machine_bridges.rs	search	ProofSearch::try_conditional_bound_using	known_bridge_using	1
-src/surface/proof/smart_closures/machine_bridges.rs	search	ProofSearch::try_conditional_bound_using	driver	3
+src/surface/proof/smart_closures/machine_bridges.rs	search	ProofSearch::try_conditional_bound_using	driver	4
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_goal_conditional_closure	rewrite_conditional_arms_using	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_local_checked_closure	try_pointer_translation_using	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_deduce_before_arithmetic	try_pointer_translation_using	1
@@ -998,8 +999,7 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_typed_atomic_solve_from_selected_premises	try_local_checked_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_goal_conditional_closure	try_prove_outcome_conditional_guard	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_strategies	try_conditional_disequality_cases	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_conditional_disequality_cases	driver	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_conditional_disequality_cases	rewrite_conditional_arms_using	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_conditional_disequality_cases	driver	4
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_prove_outcome_conditional_guard	driver	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_prove_outcome_conditional_guard	try_solve_closure	1
 src/surface/proof/driver/scripts.rs	driver	ProofDriver::run_joining_proposition_cases	driver	2
@@ -1032,7 +1032,6 @@ src/surface/proof/driver/scopes.rs	driver	ProofDriver::apply_cited_arithmetic	dr
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_cited_operation_identities	apply_cited_arithmetic	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_deduce	apply_cited_arithmetic	1
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_cited_planned_theorem	driver	1
-src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_planned_theorem_step	driver	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_reveal_function_for_goal	driver	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_rewrite_revealed_equation	driver	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_range_fold_append_closure	driver	1
@@ -1044,7 +1043,6 @@ src/surface/proof/driver/scopes.rs	driver	ProofDriver::plan_function_definition	
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::refute_definition_ends	plan_function_definition	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_strategies	try_footprint_observation	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_deduce_before_arithmetic	try_footprint_observation	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_footprint_observation	driver	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::close_from_separated_range	driver	7
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::close_from_separated_range	indexed_containment_step	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::close_from_separated_range	try_direct_logical_closure	1

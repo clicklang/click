@@ -1557,15 +1557,23 @@ impl PureFactStore {
         let Proposition::ResourceSeparate { left, right } = goal else {
             return self.clone();
         };
+        if self.contains(goal) {
+            return self.clone();
+        }
         let described = state.description();
-        if !self.contains(goal)
-            && state.separates_held_members(&self.assumptions, |resources| {
-                self.assumptions.proves_held_resources_separate(
-                    resources,
-                    &left.held_in(&described),
-                    &right.held_in(&described),
-                )
-            })
+        // What the facts prove by themselves keeps those facts as its reason.
+        let living = || {
+            goal.memory_separation().is_some_and(|(left, right)| {
+                state.separates_living_objects(left, right, &self.assumptions)
+            }) && !self.assumptions.proves_atomic_memory_or_resource(goal)
+        };
+        if state.separates_held_members(&self.assumptions, |resources| {
+            self.assumptions.proves_held_resources_separate(
+                resources,
+                &left.held_in(&described),
+                &right.held_in(&described),
+            )
+        }) || living()
         {
             self.with_fact(goal.clone())
         } else {
@@ -1610,6 +1618,20 @@ impl PureFactStore {
             .assumptions
             .clone()
             .with_prepared_resource_addresses(resources);
+    }
+
+    /// For a refusal of `defined(b - a)` over two offsets from one pointer:
+    /// that this pointer is not null, and whether these facts decide it. Reads
+    /// the two written addresses alone.
+    pub fn pointer_distance_origin(&self, goal: &Proposition) -> Option<(Proposition, bool)> {
+        let (left, right) = crate::kernel::assumptions::pointer_distance_pointers(goal)?;
+        let origin = left.address().object_base();
+        if origin != right.address().object_base() {
+            return None;
+        }
+        let null = crate::kernel::eval::pointer_is_null_condition(origin);
+        let known = self.assumptions().decide(&null) == Some(false);
+        Some((Proposition::condition_is(null, false), known))
     }
 
     pub fn assumptions(&self) -> &PureFactContext {
@@ -1728,12 +1750,16 @@ impl PureFactStore {
                                 term,
                                 &constructor,
                             );
-                        instance = match &instance {
+                        let rewritten = match &instance {
                             Proposition::Equal(left, right) => {
-                                Proposition::Equal(rewrite.term(left), rewrite.term(right))
+                                let sides =
+                                    Proposition::Equal(rewrite.term(left), rewrite.term(right));
+                                rewrite.refusal().map_or(Ok(sides), Err)
                             }
                             leaf => rewrite.proposition(leaf),
                         };
+                        // Without a rewritten form the fact stays as it is.
+                        instance = rewritten.unwrap_or(instance);
                     }
                 }
             }
@@ -1755,7 +1781,8 @@ impl PureFactStore {
                             &instance,
                             variable,
                             &constructor,
-                        );
+                        )
+                        .unwrap_or(instance);
                 }
             }
             if instance != *fact && !instances.contains(&instance) {

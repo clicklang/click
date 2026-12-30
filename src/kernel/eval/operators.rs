@@ -3002,7 +3002,9 @@ pub(in crate::kernel) fn points_into_live_object(
 ) -> bool {
     let storage = assumptions.equality_graph.storage_address(pointer);
     if match &storage.base {
-        AddressBase::Concrete(name) => name != "null",
+        AddressBase::Concrete(name) => {
+            name != "null" && !state.memory().is_ended_local_block(&storage.base)
+        }
         AddressBase::StaticObject { .. } | AddressBase::StringLiteral { .. } => true,
         _ => false,
     } {
@@ -3452,6 +3454,35 @@ fn common_origin_distance_guards<'a>(
     Some(guards)
 }
 
+/// The fact `defined(left - right)` for two pointers into one array whose
+/// written offsets alone put them farther apart than `ptrdiff_t` holds. The
+/// subtraction then has no value, and the fact is its false precondition.
+/// Pointers known to be null or in different arrays have another reason to
+/// have none, which the fact does not say.
+pub(in crate::kernel) fn out_of_range_distance_proposition(
+    left: &Pointer,
+    right: &Pointer,
+) -> Option<Proposition> {
+    if left.program_type() != right.program_type()
+        || left.is_null()
+        || right.is_null()
+        || !matches!(
+            pointer_subtraction_same_array(left, right),
+            SameArray::Holds
+        )
+    {
+        return None;
+    }
+    let (a, b) = pointer_difference_offsets(left.address(), right.address())?;
+    common_origin_distance_guards(a, b)?
+        .iter()
+        .any(|guard| {
+            PureFactContext::decide_intrinsic_operand(guard.condition.producer_view())
+                == Some(!guard.value)
+        })
+        .then(|| pointer_distance_proposition(left, right))
+}
+
 /// Whether C's subtraction precondition for this pair is the retained fact
 /// `defined(left - right)`. Two pointers of one origin state it through their
 /// explicit offsets instead, when those are whole elements as written.
@@ -3522,6 +3553,60 @@ fn apply_pointer_distance_guard(
     }
     keep_consequences(&mut facts);
     apply(facts, obligations)
+}
+
+/// The value of a subtraction whose precondition is being claimed: the
+/// difference of two addresses that are not null, however they are written.
+fn claimed_pointer_difference(
+    left: &Pointer,
+    right: &Pointer,
+    byte_width: u32,
+) -> Option<RetainedInt64> {
+    if [left, right]
+        .iter()
+        .any(|pointer| pointer.address().object_base() == Address::null())
+    {
+        return None;
+    }
+    let distance = symbolic_pointer_difference(left.address(), right.address(), byte_width);
+    RetainedInt64::from_operator_result(distance).ok()
+}
+
+/// Claims `defined(left - right)` as one fact, whatever the operands' origins,
+/// with the conditions that put both in one member array. Two offsets from one
+/// pointer state the same claim as two pointers equal to them, so rewriting
+/// between the two leaves a claim that lowers to itself.
+fn apply_pointer_distance_claim(
+    left: &Pointer,
+    right: &Pointer,
+    value: RetainedInt64,
+    same_array: Vec<StoredConditionTerm>,
+    mut facts: ExecutionFacts,
+    obligations: Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+) -> Vec<ExpressionPath> {
+    if add_path_fact(
+        &mut facts,
+        assumptions,
+        pointer_distance_proposition(left, right),
+    )
+    .is_none()
+    {
+        return Vec::new();
+    }
+    apply_pointer_provenance_guards(
+        same_array,
+        facts,
+        obligations,
+        assumptions,
+        |facts, obligations| {
+            vec![ExpressionPath {
+                outcome: ExpressionOutcome::Value(ProgramValue::Int64(value)),
+                facts,
+                obligations,
+            }]
+        },
+    )
 }
 
 /// The element width a retained distance speaks about, when it is over one
@@ -3971,6 +4056,20 @@ pub(in crate::kernel) fn apply_program_subtract(
                 }
                 SameArray::When(conditions) => Some(conditions),
             };
+            if assumptions.claims_pointer_distance()
+                && !left.address().blocks_proven_distinct(right.address())
+                && let Some(value) = claimed_pointer_difference(&left, &right, byte_width)
+            {
+                return apply_pointer_distance_claim(
+                    &left,
+                    &right,
+                    value,
+                    same_array.unwrap_or_default(),
+                    facts,
+                    obligations,
+                    assumptions,
+                );
+            }
             if has_opaque_distance(&left, &right, byte_width)
                 && !left.address().blocks_proven_distinct(right.address())
             {
@@ -4355,10 +4454,37 @@ fn pointer_offset_by_elements_paths(
     // been materialized in the byte map yet. Let that explicit memory range
     // extend the concrete materialization bound; it is still only consulted
     // when the result (including a range endpoint) is provably in the range.
-    let membership =
-        held_range_membership(state, assumptions, &facts, &pointer, &checked, byte_width);
+    // The range an access there would use is asked first: one lookup, also when
+    // the range is written over an equal pointer. Under the pointer's own name
+    // a call may have given back only a part of the object. A 64-bit index is
+    // not narrowed to meet a range of 32-bit indices written over that name.
+    let mut membership = if displaces
+        && state.resources().permits_designated_pointer_position_in(
+            &checked,
+            &pointer,
+            value.access_provenance(),
+            assumptions,
+            |range| !wide || range.has_wide_bounds() || *range.base() != pointer,
+        ) {
+        HeldRangeMembership::Inside
+    } else {
+        held_range_membership(state, assumptions, &facts, &pointer, &checked, byte_width)
+    };
+    // Asked only here, so a step the ranges place costs nothing more. An entry
+    // clause is read beside the cells it states itself, so those show only that
+    // a declared array is there, never that the clause names an address.
+    if matches!(membership, HeldRangeMembership::Outside)
+        && (!assumptions.should_assume_entry_clause_spans() || value.bounds().is_some())
+        && held_beyond(state, &pointer, &checked)
+    {
+        membership = HeldRangeMembership::Inside;
+    }
     if !matches!(membership, HeldRangeMembership::Inside) {
-        let Some(bounds) = address_base_bounds(state, &checked, byte_width, assumptions) else {
+        let placed = (displaces && !assumptions.should_assume_entry_clause_spans())
+            .then(|| known_place_in_a_sized_block(state, &checked, assumptions))
+            .flatten();
+        let placed = placed.as_ref().unwrap_or(&checked);
+        let Some(bounds) = address_base_bounds(state, placed, byte_width, assumptions) else {
             return Vec::new();
         };
         guards.extend(bounds);
@@ -4520,7 +4646,11 @@ pub(in crate::kernel) fn pointer_offset_by_bytes_paths(
         }];
     }
     let result = pointer.offset_by_layout(bytes);
-    let Some(mut guards) = address_base_bounds(state, &result, 1, assumptions) else {
+    let placed = (result != pointer && !assumptions.should_assume_entry_clause_spans())
+        .then(|| known_place_in_a_sized_block(state, &result, assumptions))
+        .flatten();
+    let placed = placed.as_ref().unwrap_or(&result);
+    let Some(mut guards) = address_base_bounds(state, placed, 1, assumptions) else {
         return Vec::new();
     };
     match subobject_formation_guards(
@@ -4845,6 +4975,26 @@ fn wide_allocation_element_limit(
     KernelTerm::machine_binary_shared(format, MachineBinaryOp::Divide, [bytes, divisor])
 }
 
+/// The place of an executed sum in the one block of recorded size the facts put
+/// it in, when it is written from another base, as a call's result is. A
+/// specification names an address, which may lie outside any object. One lookup
+/// in the equality graph, which answers nothing when two blocks are possible.
+fn known_place_in_a_sized_block(
+    state: &ExecutionState,
+    address: &Address,
+    assumptions: &PureFactContext,
+) -> Option<Address> {
+    let memory = state.memory();
+    if crate::kernel::eval::SpecificationAccessScope::is_active() || memory.has_block(&address.base)
+    {
+        return None;
+    }
+    let place = assumptions.equality_graph.storage_address(address);
+    (memory.block_allocation_size(&place.base).is_some()
+        && !memory.is_ended_local_block(&place.base))
+    .then_some(place)
+}
+
 fn address_base_bounds(
     state: &ExecutionState,
     pointer: &Address,
@@ -4948,6 +5098,17 @@ fn address_base_bounds(
     }
 
     if pointer_offset_contains_int64_scaled(&pointer.offset) {
+        // One wide index at a constant place in a block of constant size is
+        // bounded itself, as in a member; the byte sum below would owe that
+        // its product does not overflow.
+        if let Some(width) = allocation_size
+            .int32_byte_operand()
+            .filter(|size| size.word32_constant().is_some())
+        {
+            let width = KernelTerm::retained_machine_operand(MachineIntegerType::Int32, width);
+            let start = Address::new(pointer.base.clone(), AddressOffset::constant(0));
+            return subobject_position_guards(pointer, 0, &SubobjectBounds::new(start, &width));
+        }
         let mut guards = Vec::new();
         let Some(offset) = exact_pointer_offset_i64_with_guards(&pointer.offset, &mut guards)
         else {
@@ -5542,6 +5703,27 @@ fn held_range_membership(
         }
     }
     survey.membership()
+}
+
+/// Whether the state holds, now, a byte of the pointer's block at or after
+/// `pointer`, which is itself at or after `operand`, all at constant
+/// distances. An object is contiguous, so a valid `operand` and a held byte
+/// put everything between them in it. A result past the held bytes, or before
+/// the operand, learns nothing here, and neither does a cell that was held
+/// earlier: its block may have ended since.
+///
+/// This places the address in its block. A pointer that carries no bounds, such
+/// as a plain parameter, must still show in `subobject_formation_guards` that
+/// the result is in a range held through it: another pointer's cell at a later
+/// address says nothing about where this one's object ends.
+fn held_beyond(state: &ExecutionState, operand: &Address, pointer: &Address) -> bool {
+    use crate::kernel::primitives::offset_stem_and_constant;
+    let (stem, at) = offset_stem_and_constant(&pointer.offset);
+    let (first, from) = offset_stem_and_constant(&operand.offset);
+    operand.base == pointer.base
+        && first == stem
+        && from <= at
+        && state.resources().holds_byte_from(pointer)
 }
 
 fn pointer_index_from_base(
@@ -7748,6 +7930,24 @@ fn integers_possibly_read_as(pointer: &Address, assumptions: &PureFactContext) -
     found
 }
 
+/// The addresses that the last writes to the cell a pointer was read from may
+/// have left there, as pointers or as integers made from them.
+pub(super) fn addresses_written_where_read(
+    pointer: &Address,
+    assumptions: &PureFactContext,
+) -> Vec<Address> {
+    let mut found = Vec::new();
+    if let AddressBase::Load(load) = &pointer.base {
+        for stored in recent_values_written_to(load.cell(), load.point(), assumptions) {
+            match stored {
+                ProgramValue::Pointer(pointer) => found.push(pointer.address().clone()),
+                stored => addresses_in(&stored, assumptions, &mut found),
+            }
+        }
+    }
+    found
+}
+
 /// Whether an operation takes integers made from a new block's pointer and from
 /// one that may have been kept from the freed block it replaced. GCC takes the
 /// two to differ whatever the addresses are, in a comparison or in arithmetic,
@@ -7962,7 +8162,12 @@ fn subobject_bounds_guards(
         .or_else(|| {
             assumptions_with_path_context(assumptions, facts, obligations)
                 .exact_byte_offset_from_base(pointer, bounds.start())
-        })?;
+        });
+    // A 64-bit index has no 32-bit byte offset. Its position is bounded in
+    // the index's own type, so no product or residue is formed.
+    let Some(offset) = offset else {
+        return subobject_position_guards(pointer, bytes, bounds);
+    };
     let start = PointerFormationGuard {
         condition: crate::kernel::assumptions::index_comparison(
             CompareRelation::LessEqual,
@@ -9041,6 +9246,18 @@ mod held_range_scaling_tests {
              (size, work, compositions surveyed): {samples:?}"
         );
     }
+}
+
+#[cfg(test)]
+mod held_beyond_scaling_tests {
+    use super::*;
+    include!("../../scaling_tests/kernel/eval/operators/held_beyond.rs");
+}
+
+#[cfg(test)]
+mod known_place_scaling_tests {
+    use super::*;
+    include!("../../scaling_tests/kernel/eval/operators/known_places.rs");
 }
 
 #[cfg(test)]

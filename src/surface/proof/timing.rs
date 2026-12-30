@@ -62,7 +62,7 @@ pub(in crate::surface) fn source_site_kind(tactic: &ProofTactic) -> SourceSiteKi
             return SourceSiteKind::SimpleOperation;
         }
     }
-    if let ProofTactic::Loop(loop_clause) = tactic
+    if let ProofTactic::Loop(loop_clause) = tactic.written()
         && (loop_clause.initialize_proof().is_none() || loop_clause.preserve_proof().is_none())
     {
         // The loop keyword is the shared source anchor for every omitted

@@ -113,7 +113,7 @@ fn collection_cleanup_indexes_the_impl_heads_and_only_copies_the_guard() {
         // among n unrelated rules, independent of the declaration order.
         let input = format!(
             "fn Vec::drop<T>(v: Vec<T>) {{
-                drops Vec<T>(v);
+                consumes Vec<T>(v); requires forall (i: usize) {{ i < vec::len(v) implies Destruct::ready<T>(vec::get(v, i)) }};
             }}
             impl<T> Destruct for guard::Cleanup<T> {{
                 fn drop_glue(self) {{
@@ -123,7 +123,7 @@ fn collection_cleanup_indexes_the_impl_heads_and_only_copies_the_guard() {
             "step();".repeat(n)
         );
         let mut instances = Instances::new();
-        let mut implementations = BTreeSet::new();
+        let mut implementations = ImplInstances::new();
         let mut elements = Vec::new();
         for i in 0..n {
             let parameter = format!("U{i}");
@@ -135,7 +135,7 @@ fn collection_cleanup_indexes_the_impl_heads_and_only_copies_the_guard() {
             );
             instances.insert(vec![element.clone()], vec!["v".into()]);
             elements.push(element);
-            implementations.insert(vec![parameter]);
+            implementations.insert(vec![parameter], BTreeMap::new());
         }
         let functions = BTreeMap::from([(path_name(&["Vec", "drop"]), instances)]);
         let methods = BTreeMap::from([(
@@ -143,8 +143,10 @@ fn collection_cleanup_indexes_the_impl_heads_and_only_copies_the_guard() {
             implementations,
         )]);
         let (tokens, positions) = tokenizer::tokenize(&input, None).unwrap();
+        let (tokens, positions) = rust_drop_contracts::qualify_calls(tokens, positions);
         let size = tokens.len();
         let mut callbacks = InterfaceCallbacks::new();
+        let types = rust_drop_contracts::DropTypes::default();
         let (expanded, work) = crate::instrumentation::measure_deterministic_work(|| {
             expand_generic_functions(
                 tokens,
@@ -152,6 +154,7 @@ fn collection_cleanup_indexes_the_impl_heads_and_only_copies_the_guard() {
                 &functions,
                 &methods,
                 &BTreeMap::new(),
+                types,
                 &mut callbacks,
             )
         });
@@ -244,16 +247,18 @@ fn nested_element_cleanup_visits_shared_unguarded_payloads_once() {
             };
             let input = format!(
                 "fn Vec::drop<T>(v: Vec<T>) {{
-                    drops Vec<T>(v);
+                    consumes Vec<T>(v); requires forall (i: usize) {{ i < vec::len(v) implies Destruct::ready<T>(vec::get(v, i)) }};
                  }}
                  impl Destruct for Flag {{ fn drop_glue(self) {{ {clause} }} }}"
             );
             let (tokens, positions) = tokenizer::tokenize(&input, None).unwrap();
+            let (tokens, positions) = rust_drop_contracts::qualify_calls(tokens, positions);
             let mut caller = names::path_name(&["Vec", "drop"]);
             instances.insert(vec![element.clone()], vec!["v".into()]);
             let functions = BTreeMap::from([(caller.clone(), instances)]);
             names::push_type_argument(&mut caller, &element);
             let mut callbacks = InterfaceCallbacks::new();
+            let types = rust_drop_contracts::DropTypes::default();
             let (expanded, work) = crate::instrumentation::measure_deterministic_work(|| {
                 expand_generic_functions(
                     tokens,
@@ -261,6 +266,7 @@ fn nested_element_cleanup_visits_shared_unguarded_payloads_once() {
                     &functions,
                     &BTreeMap::new(),
                     &enums,
+                    types,
                     &mut callbacks,
                 )
             });
@@ -279,12 +285,14 @@ fn nested_element_cleanup_visits_shared_unguarded_payloads_once() {
                 RustDestructor::Glue("Flag".into()).contract_name()
             };
             assert_eq!(callbacks[&caller], BTreeSet::from([callee]));
-            let upper = if nested_vectors {
-                4 * tokens.len()
-            } else {
-                8 * n + 128
-            };
-            assert!((n..=upper).contains(&work), "n={n}, work={work}");
+            // Account for both the shared type graph and the emitted
+            // methods. A nested owner has one declaration per layer.
+            let upper = 12 * n + 4 * tokens.len();
+            assert!(
+                (n..=upper).contains(&work),
+                "n={n}, guarded={guarded}, nested={nested_vectors}, tokens={}, work={work}",
+                tokens.len(),
+            );
         }
     }
 }

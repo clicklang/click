@@ -135,6 +135,55 @@ its precondition once. A transfer out removes the child from future
 cleanup of the parent. These rules cover a deque of optional vectors and
 a vector of optional deques without a rule for either nesting.
 
+**Destructors are functions.** Give each consuming operation the same
+contract as any other call. Its ownership clauses say what transfers,
+its preconditions say when it can run, and its memory clauses delimit the
+effects. Check the implementation once, including compiler-inserted calls
+at assignment and scope exit. Specialize the public contract with actual
+types and arguments at the call site. The proof and body stay with the
+definition.
+
+Declare a precondition as a predicate member of a bound. Like a
+function member it has a typed signature, stays opaque at an abstract
+type and selects a definition at a concrete type. The instance can name
+a predicate or project a program contract's value requirements with
+[`requires(f)`](../mdtests/bound_predicate_requires.md). This works even
+when the caller has no access to the body of `f`.
+
+In Rust the compiler selects the consuming operation before a nominal
+owner and a borrowed pointer can acquire the same logical representation.
+The [library](../library/rust/destruct.click) declares the bound
+`Destruct<T>` and its predicate `ready(value: T)`. The [effect declaration](../library/rust/effects.interface.click)
+binds this member to `requires(Destruct::drop_glue)`. A [pure Click
+client](../mdtests/bound_predicate_destruct.md) can import the same
+declaration and supply an instance for its own datatype. At an abstract Rust type
+the library's `mem::drop<T>` consumes `T(x)` and requires
+`Destruct::ready<T>(x)`. The proof needs both.
+
+```click
+fn destructor_effects::discard<T>(x: T) {
+    consumes T(x);
+    requires Destruct::ready<T>(x);
+}
+```
+
+`pass(x)` can transfer the same owner back without requiring readiness.
+`swap` exchanges two initialized places. A conditional consumer can
+require readiness of just the value it will discard on each branch.
+When a precondition is missing, the drop fails in the implementation.
+When a precondition is stronger than necessary, callers still owe it.
+
+At a known type, [specialization](../src/surface/parser/rust_drop_contracts.rs)
+uses the preconditions of its consuming function. A checked
+`Destruct::drop_glue(self)` encapsulates the mutable `Drop::drop` call
+and subsequent field cleanup. For a structural type, follow its fields,
+the active variant or the library's declared owner contract. Retain
+the dependency on each selected operation for termination and assumption
+reporting, even if it has no preconditions. A type argument makes its
+operations available. Only a call or a contract that selects one needs
+its specification. Extra permissions cannot be supplied by a pure
+operation. They require an explicit memory contract.
+
 **Loans.** The opening contract specifies the permission handed out.
 The interface states how to find its backing, what to save at entry,
 whether the result is needed at expiry and which companion restores the
@@ -322,7 +371,10 @@ still need their own selection rules.
    [Nested fields](charon-trial/enum-composition/slot.click) compose a crate
    enum, a vector, library enums, boxes and a record at their declared types.
    The [generic stack](charon-trial/generic-stack/stack.click) stores the
-   enum beside a length. [Stored enum proofs](charon-trial/enum-layouts/slot.click)
+   enum beside a length. Each node holds the element's type resource.
+   Popping transfers it to the result. Dropping a nonempty stack
+   requires readiness of the elements that remain.
+   [Stored enum proofs](charon-trial/enum-layouts/slot.click)
    check distinct compiler sizes and alignments and preserve neighboring fields.
    [Enum destructors](charon-trial/enum-drop/slot.click) verify a generic
    `Drop` method once and apply its contract before selecting the fields
@@ -334,6 +386,11 @@ still need their own selection rules.
    `Vec<Option<Vec<Cleanup<T>>>>` this checks every live element of
    each present row against that row's own length. Popping or removing
    a row transfers its cleanup obligation to the result.
+   [Generic calls](charon-trial/destructor-effects/values.click) move and
+   exchange a `Vec<Option<Cleanup<T>>>` containing arbitrary entries.
+   Dropping it requires each live `Some` payload to be ready. In
+   `keep_first(b, a)`, only `a` needs that proof, even though both
+   arguments have the same type.
 4. [Swap](charon-trial/generic-swap/swap.click) moves an opaque `T`
    between initialized cells. [Pop and remove](charon-trial/vector-removal/slots.click)
    return the selected value with its owner. [Iteration](charon-trial/iterator-loans/slots.click)
@@ -446,9 +503,9 @@ the incoming context.
 consult the [same ownership lookup](../src/surface/parser/rust_type_resources.rs)
 as an explicit transfer. A concrete layout can expose the cells of a
 declared resource when the function needs direct record access.
-[Cleanup](../src/surface/parser/rust_drop_contracts.rs) instantiates the
-library's `drops` clause at the owner, composes the active payload
-guards and retains edges to the methods responsible for each child.
+[Cleanup](../src/surface/parser/rust_drop_contracts.rs) instantiates
+`Destruct::ready` in ordinary function contracts and retains edges to
+the methods responsible for each child.
 A consuming method's value tests are bound on first use. Its callers
 substitute the projected receiver without rereading the method.
 A deque containing a vector uses `deque::item` to select a row and

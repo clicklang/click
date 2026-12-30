@@ -24,7 +24,8 @@ type Vec<T> {
 // Follow active enum fields and the live elements of nested collections
 // to checked cleanup. The vector owns the backing storage and those values.
 fn Vec::drop<T>(v: Vec<T>) {
-    drops Vec<T>(v);
+    consumes Vec<T>(v);
+    requires forall (i: usize) { i < click::rust::vec::len(v) implies Destruct::ready<T>(click::rust::vec::get(v, i)) };
 }
 
 fn Vec::new<T>() -> Vec<T> {
@@ -92,7 +93,8 @@ type VecDeque<T> {
 }
 
 fn VecDeque::drop<T>(v: VecDeque<T>) {
-    drops VecDeque<T>(v);
+    consumes VecDeque<T>(v);
+    requires forall (i: usize) { i < click::rust::deque::count(v) implies Destruct::ready<T>(click::rust::deque::item(v, i)) };
 }
 
 fn VecDeque::new<T>() -> VecDeque<T> {
@@ -219,6 +221,7 @@ fn Option::unwrap_or<T>(o: Option<T>, d: T) -> T {
     consumes Option<T>(o);
     consumes T(d);
     produces T(result);
+    requires o != Option<T>::None implies Destruct::ready<T>(d);
     ensures result == click::rust::option::unwrap_or(o, d);
     ensures forall (v: T) { o == Option<T>::Some(v) implies result == old(v) };
     ensures o == Option<T>::None implies result == d;
@@ -242,11 +245,14 @@ fn Result::expect<T, E>(r: Result<T, E>) -> T {
     ensures forall (v: T) { r == Result<T, E>::Ok(v) implies result == old(v) };
 }
 
-// `Result::unwrap_or(r, d)` is the library's `result::unwrap_or`.
+// Ok moves the payload and drops the default. Err moves the default
+// and drops the error that was stored in the receiver.
 fn Result::unwrap_or<T, E>(r: Result<T, E>, d: T) -> T {
     consumes Result<T, E>(r);
     consumes T(d);
     produces T(result);
+    requires (match r { Result::Ok(v) => true, Result::Err(e) => false }) implies Destruct::ready<T>(d);
+    requires forall (error: E) { r == Result<T, E>::Err(error) implies Destruct::ready<E>(error) };
     ensures result == click::rust::result::unwrap_or(r, d);
     ensures forall (v: T) { r == Result<T, E>::Ok(v) implies result == old(v) };
     ensures (match r { Result::Ok(v) => false, Result::Err(e) => true }) implies result == d;
@@ -287,9 +293,11 @@ fn Box::new<T>(x: T) -> Box<T> {
 // drop: dropping a value of a type parameter or of such a struct is this
 // call, whether the value is a local or the value in a box, which a box's
 // drop drops before `Box::drop` frees the box.
-// Where `T(x)` is nothing, a scalar or a `Copy` type, it states nothing else.
+// Its domain is the same for an explicit call and scope exit. A move
+// transfers the resource without establishing this precondition.
 fn mem::drop<T>(x: T) {
     consumes T(x);
+    requires Destruct::ready<T>(x);
     ensures true;
 }
 

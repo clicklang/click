@@ -355,6 +355,58 @@ tactics](../concepts/smart-and-simple-tactics.md) defines the tactic classes
 including `close()`, `step_until`, the implicit tail and closer, and searches
 that fill elided arguments.
 
+### Search and expansion
+
+**Search consumes kernel propositions. Expansion produces Surface syntax.**
+Lower an authored proposition at its proof site. Pass the resulting term and
+its introduction record through goal selection, case splits, rewrites and
+nested proofs. Test the kernel shape and query the relevant index before
+requesting a spelling. A miss on an unrelated shape should do no raising or
+lowering. A generated proof can retain syntax for its certificate while it
+runs. Its kernel goal is what the producer constructed.
+
+For example, a tactic call supplies checked argument values. Call preparation
+emits the conditions for evaluating a precondition, then its body under those
+guards. A single-path body and its prerequisite checks can all have the same
+source ordinal. Only the body carries `CallRequirementSource::source_clause_guards`.
+The driver proves each prerequisite in order and opens that clause with the
+recorded guard prefix removed from both the term and the introduction chain.
+Expansion spells the instantiated clause at that frontier. Keep the original
+guarded requirement on the prepared step. A path fragment, or a caller
+expression whose substitution would introduce additional obligations, needs
+its own proof.
+
+A `fold` prepares each body clause with its kernel proposition, introduction
+chain and outstanding evaluation conditions. Check those conditions when the
+clause opens, where earlier entries are available. Even a reflexive equality
+can owe a nonzero divisor. For a clause paired with its instantiated source,
+both the implicit closer and a single `by` open the kernel goal directly.
+A written `requires` entry still states its own proposition. Keep the source for
+diagnostics and expansion, including distinct statements for a named predicate
+and its unfolded definition. A spelling recovered from an older fact can
+include extra conjuncts or refer to another state and still needs checking.
+
+Theorem preparation records each instantiated premise and its introduction
+chain. It records the conditions for evaluating the premise first, so the
+application driver can discharge them in order. When a premise needs a
+generated `have`, open that kernel goal directly. Keep its substituted source
+for diagnostics and expansion. The same rule applies when `close()` selects
+the application inside a written `have`. A written statement still goes
+through ordinary lowering. When selection itself must lower a spelling,
+carry that result into the proof on the same state. A provisional lowering
+still needs the driver's prerequisite handling.
+
+Publish a theorem application as one `apply`. Keep all checked conclusions
+in declaration order and report the newly added facts separately. This
+holds for both written applications and premises selected by the planner.
+A synthetic `have` for each conclusion would lower it again and leave
+only the last conclusion in the step's output. A returned path has a
+separate rule for recording evidence a later resource fold can use.
+
+Measure lowering at the operation that does the work. Skipping a spelling in
+one strategy can leave the next strategy paying for the same goal. Verify
+the printed proof with implicit search disabled.
+
 ### Finding a library theorem by statement
 
 Design [`deduce`](../reference/tactics/index.md#simplification-with-selected-premises)

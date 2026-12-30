@@ -2508,7 +2508,7 @@ impl ExpansionCapture {
             // These arms have their own claim-wide positions. Bodies of
             // `have`, `intro` and `all` already use relative paths.
             if matches!(
-                tactic,
+                tactic.written(),
                 ProofTactic::If(_) | ProofTactic::Match(_) | ProofTactic::Cases(_)
             ) {
                 for (arm, child) in tactic.children().into_iter().enumerate().rev() {
@@ -4619,7 +4619,7 @@ fn smart_container_alias_entries(
 /// Whether a smart tactic is written anywhere inside `tactic`.
 fn tactic_contains_smart_tactic(tactic: &ProofTactic) -> bool {
     // A loop proof left out is the default proof, which is smart.
-    if let ProofTactic::Loop(clause) = tactic
+    if let ProofTactic::Loop(clause) = tactic.written()
         && (clause.initialize_proof().is_none() || clause.preserve_proof().is_none())
     {
         return true;
@@ -5136,7 +5136,7 @@ fn collect_tactic_block_spans<'t>(
             tokens: token_range.clone(),
             tactic: FlatTactic::Written(tactic.written()),
         });
-        match tactic {
+        match tactic.written() {
             ProofTactic::Open(proof_open) => {
                 let (body_open, body_close) = tokens.body_block(token_range, "with")?;
                 collect_tactic_block_spans(

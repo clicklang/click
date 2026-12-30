@@ -1088,7 +1088,8 @@ fn declare_library_inventory(
         {
             declarations.insert(format!("bound.{owner}"));
             for member in declaration.lines().skip(1) {
-                let Some((kind @ ("function" | "law"), rest)) = member.trim_start().split_once(' ')
+                let Some((kind @ ("function" | "predicate" | "law"), rest)) =
+                    member.trim_start().split_once(' ')
                 else {
                     continue;
                 };
@@ -1236,6 +1237,10 @@ fn verifier_primitive_declarations_are_in_the_language_reference() {
 
 fn c_interface_function_name(line: &str) -> Option<&str> {
     let (head, _) = line.split_once('(')?;
+    if let Some(record) = head.strip_prefix("struct ") {
+        let (_, name) = record.split_once('*')?;
+        return Some(name.trim());
+    }
     let mut words = head.split_whitespace();
     let ty = words.next()?;
     let name = words.next()?;

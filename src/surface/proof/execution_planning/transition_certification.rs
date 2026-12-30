@@ -98,6 +98,10 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+pub(in crate::surface::proof) fn probing_open_obligations() -> bool {
+    OPEN_OBLIGATION_PROBE.with(|probe| probe.borrow().is_some())
+}
+
 /// Presentation checks are observations, not execution steps. Their missing
 /// prerequisites must reject the candidate, never become debts of a surrounding
 /// step probe or let a candidate pass by deferring its prerequisites.
@@ -829,6 +833,15 @@ fn certified_transitions_from_execution(
                     && live_view_write == Some(false)
                     && !executed_under.contains_assumed_exact(proposition)
                     && executed_under.states_prepared_memory_separation(proposition)
+                {
+                    continue;
+                }
+                // A pointer known to equal a local's address names that local.
+                // The proof cannot always spell what the statement writes, such
+                // as the object `pthread_create` fills.
+                if !rejected_contract_call
+                    && live_view_write == Some(false)
+                    && state.write_misses_view(proposition, executed_under)
                 {
                     continue;
                 }

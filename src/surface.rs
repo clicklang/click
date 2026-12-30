@@ -245,6 +245,7 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "as",
     "assumption",
     "at",
+    "atomic",
     "auto",
     "back_edge",
     "both",
@@ -343,6 +344,7 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "shadowed",
     "float32_from_bits",
     "float64_from_bits",
+    "shares",
     "sizeof",
     "solve",
     "sorry",
@@ -808,8 +810,20 @@ const CLICK_LIBRARY_MODULES: &[(&str, &str)] = &[
         include_str!("../library/c/string.interface.click"),
     ),
     (
+        "library/c/stdatomic.interface.click",
+        include_str!("../library/c/stdatomic.interface.click"),
+    ),
+    (
         "library/c/errno.interface.click",
         include_str!("../library/c/errno.interface.click"),
+    ),
+    (
+        "library/c/strings.interface.click",
+        include_str!("../library/c/strings.interface.click"),
+    ),
+    (
+        "library/c/locale.interface.click",
+        include_str!("../library/c/locale.interface.click"),
     ),
     (
         "library/c/assert.interface.click",
@@ -878,6 +892,10 @@ const CLICK_LIBRARY_MODULES: &[(&str, &str)] = &[
     (
         "library/rust/result.click",
         include_str!("../library/rust/result.click"),
+    ),
+    (
+        "library/rust/destruct.click",
+        include_str!("../library/rust/destruct.click"),
     ),
     (
         "library/rust/deque.click",
@@ -1466,7 +1484,9 @@ pub struct PredicateDefinition {
     type_bounds: TypeBounds,
     type_parameters: Vec<String>,
     parameters: Vec<FunctionParameter>,
-    body: SyntaxProposition,
+    // A bound declares a signature. Only its chosen implementation
+    // has a body that a proof can reveal.
+    body: Option<SyntaxProposition>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1995,6 +2015,9 @@ pub struct FunctionBlock {
     local_object_names: std::sync::Arc<BTreeSet<String>>,
     signature: FunctionSignature,
     external: bool,
+    /// An instance generated from a generic contract. Substitution may
+    /// erase every transfer when the type argument owns no resources.
+    generated_instance: bool,
     /// Internal source grouping for an `executes` theorem's call and return.
     /// The kernel still checks the complete ordinary statement sequence.
     one_call_proof: bool,
@@ -2016,6 +2039,8 @@ pub struct FunctionBlock {
     /// Source clauses that transfer a resource intact. Indices precede
     /// expansion, as for the diagnostic positions.
     moves_in: BTreeSet<usize>,
+    /// Identity survives clause expansion, calls and the implicit return.
+    instance_access: BTreeMap<crate::kernel::InstanceId, crate::kernel::InstanceAccess>,
     moves_out: BTreeMap<usize, crate::kernel::IntactTransfer>,
     /// Bounded read-only families, instantiated when the contract is called.
     iterated_views: Vec<IteratedView>,
@@ -2664,6 +2689,8 @@ pub struct IteratedResourceClause {
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct ResourceInstanceBinding {
+    /// A shared declaration reuses its input loan at a loop head.
+    shared: bool,
     unnamed: bool,
     /// The spelling of a lexical binder or, for an unnamed instance, its
     /// resource application for presentation.
@@ -4385,6 +4412,8 @@ struct RecordedStates {
     /// The call that produced each algebraic value a call returned, a Rust
     /// enum's: the value is spelled `<region>.result`.
     algebraic_call_results: crate::persistent::PersistentMap<StoredProgramValue, usize>,
+    /// Calls by the floating-point variable they returned, at its width.
+    float_call_results: crate::persistent::PersistentMap<(ProgramType, Variable), usize>,
     /// The call that produced each pointer a call returned, by the
     /// pointer's address: the value is spelled `<region>.result`, which
     /// lowers to the exact returned value.
@@ -4669,6 +4698,7 @@ impl Default for RecordedStates {
             read_event_scalar_names: Default::default(),
             read_event_pointer_names: Default::default(),
             algebraic_call_results: crate::persistent::PersistentMap::default(),
+            float_call_results: crate::persistent::PersistentMap::default(),
             pointer_call_results: crate::persistent::PersistentMap::default(),
             pointer_completions: Default::default(),
             loop_iterations: crate::persistent::PersistentMap::default(),
@@ -5319,6 +5349,11 @@ impl RecordedStates {
         matches!(value.program_type(), ProgramType::Parameter(_)).then(|| value.clone().into())
     }
 
+    fn recorded_float_key(value: &RetainedProgramValue) -> Option<(ProgramType, Variable)> {
+        let variable = value.value().float()?.variable()?;
+        Some((value.program_type(), variable))
+    }
+
     fn record_read_retained_event_values(
         &mut self,
         index: usize,
@@ -5678,6 +5713,20 @@ impl RecordedStates {
         }
         for (selector, scope) in &points.scopes {
             self.scope_at.insert(selector.clone(), scope.clone());
+            // A loop pass records the call's input, but replaying its points
+            // does not run the call binder map again. Restore the name for
+            // the sample that determined the quantity transferred at exit.
+            if let ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                kind: ProgramPointKind::Entry,
+                ..
+            }) = selector
+                && let Some((child, mint)) = self
+                    .get(selector)
+                    .and_then(ExecutionState::shared_opening_sample)
+                && scope.name_of(child).is_some()
+            {
+                self.proof_mint_points.insert(mint, selector.clone());
+            }
         }
         for (index, value) in &points.call_results {
             self.record_call(*index, Some(value.clone()));
@@ -5766,6 +5815,11 @@ impl RecordedStates {
                 {
                     self.algebraic_call_results.remove(&key);
                 }
+                if let Some(key) = Self::recorded_float_key(previous)
+                    && self.float_call_results.get(&key) == Some(&index)
+                {
+                    self.float_call_results.remove(&key);
+                }
                 if let Some(pointer) = previous.value().pointer()
                     && self.pointer_call_results.get(pointer.address()) == Some(&index)
                 {
@@ -5793,6 +5847,11 @@ impl RecordedStates {
                     && self.algebraic_call_results.get(&key).is_none()
                 {
                     self.algebraic_call_results.insert(key, index);
+                }
+                if let Some(key) = Self::recorded_float_key(value)
+                    && self.float_call_results.get(&key).is_none()
+                {
+                    self.float_call_results.insert(key, index);
                 }
                 if let Some(pointer) = value.value().pointer()
                     && self.pointer_call_results.get(pointer.address()).is_none()
@@ -6086,6 +6145,20 @@ impl RecordedStates {
             .then(|| self.source_call_region(CodeRegionRef::Region(index)))
     }
 
+    /// The call that returned the floating-point variable `variable` at the
+    /// width of `ty`: one index lookup.
+    fn call_result_naming_float(
+        &self,
+        ty: ProgramType,
+        variable: Variable,
+    ) -> Option<CodeRegionRef> {
+        crate::instrumentation::record_deterministic_work(1);
+        let key = (ty, variable);
+        let index = *self.float_call_results.get(&key)?;
+        (Self::recorded_float_key(self.call_results.get(&index)?)? == key)
+            .then(|| self.source_call_region(CodeRegionRef::Region(index)))
+    }
+
     /// The call returning or collecting this pointer. Each index selects
     /// by address, independently of how many calls the path has taken.
     fn call_result_naming_pointer(
@@ -6204,8 +6277,8 @@ impl RecordedStates {
         let state = self
             .get(&ProgramPointSelector::ProgramPoint(point))
             .ok_or("`.allocation` names an allocation this proof has not executed yet")?;
-        let result_value = state.locals().get(&local);
-        let Some(result) = result_value.and_then(|value| value.pointer()) else {
+        let result_value = state.assigned_value(&local);
+        let Some(result) = result_value.as_ref().and_then(|value| value.pointer()) else {
             return Err("allocation result was not recorded at its exit".to_string());
         };
         state
@@ -6440,7 +6513,9 @@ impl RecordedStates {
         introduced: &crate::kernel::IntroducedAt,
     ) -> Option<(ProgramPointSelector, &ExecutionState)> {
         let mint = introduced.mint_id?;
-        if introduced.minted_by.proof_step_callee().is_some() {
+        if introduced.minted_by.proof_step_callee().is_some()
+            || introduced.minted_by == crate::kernel::model_fields::ModelMint::SharedOpening
+        {
             let selector = self.proof_mint_points.get(&mint)?;
             let state = self.get(selector)?;
             return holds_mint(state, identity, mint).then(|| (selector.clone(), state));
@@ -6485,14 +6560,27 @@ impl RecordedStates {
             if self.scope_binder_at(&selector, identity).is_none() {
                 continue;
             }
-            if let Some(instance) = self
+            let Some(instance) = self
                 .get(&selector)
                 .and_then(|state| state.resource_instance_at_path(identity, &[]))
-                .filter(|instance| instance.introduction().is_none())
-                .cloned()
-            {
-                self.proof_resource_points
-                    .insert(instance, selector.clone());
+            else {
+                continue;
+            };
+            match instance.introduction() {
+                // This opening supplied the call's pre-state. Its result
+                // and the invariant both refer to this very sample.
+                Some(crate::kernel::IntroducedAt {
+                    minted_by: crate::kernel::model_fields::ModelMint::SharedOpening,
+                    mint_id: Some(mint),
+                    ..
+                }) => {
+                    self.proof_mint_points.insert(*mint, selector.clone());
+                }
+                None => {
+                    self.proof_resource_points
+                        .insert(instance.clone(), selector.clone());
+                }
+                Some(_) => {}
             }
         }
     }
@@ -7225,10 +7313,10 @@ impl RecordedStates {
             return;
         };
         let result = |state: &ExecutionState| {
-            let value = state.locals().get(local)?.pointer()?;
+            let value = state.assigned_value(local)?;
             state
                 .memory()
-                .fresh_allocation_identity(value)
+                .fresh_allocation_identity(value.pointer()?)
                 .map(|value| value.address().clone())
         };
         let region = CodeRegionRef::Region(*index);
@@ -7454,10 +7542,8 @@ impl RecordedStates {
                             .map(|value| RetainedProgramValue::from(value.clone().into_value())),
                         None => {
                             let local = layout.call_result_local(*index)?;
-                            if let Some(value) = state.locals().get(local) {
-                                return Some(RetainedProgramValue::from(
-                                    value.clone().into_value(),
-                                ));
+                            if let Some(value) = state.assigned_value(local) {
+                                return Some(RetainedProgramValue::from(value));
                             }
                             local.local_id().filter(|id| id.is_temporary())?;
                             let address = state.locals().aggregate_object_pointer(local)?;
@@ -8877,48 +8963,99 @@ impl ProofReadings {
         &self,
         state: Option<&crate::kernel::ExecutionState>,
     ) -> Result<&ProofTactic, ClickError> {
-        let meanings = self
-            .read
-            .iter()
-            .filter_map(|name| {
-                let local = state?.locals().visible_local_declaration(name)?;
-                Some((name.clone(), self.names.declaration_type(local)?))
-            })
-            .collect::<parser::NameMeanings>();
-        self.readings
-            .iter()
-            .find(|reading| reading.meanings == meanings)
-            .map(|reading| reading.tactic.as_ref().map_err(Clone::clone))
-            .unwrap_or_else(|| {
-                Err(ClickError::new(format!(
+        let selected = self.select_index(state)?;
+        self.readings[selected]
+            .tactic
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
+    /// Each reading, or why it does not parse, in the order
+    /// [`Self::select_index`] counts them.
+    pub(crate) fn each(&self) -> impl Iterator<Item = Result<&ProofTactic, &ClickError>> {
+        self.readings.iter().map(|reading| reading.tactic.as_ref())
+    }
+
+    /// Where the reading for `state` is.
+    pub(crate) fn select_index(
+        &self,
+        state: Option<&crate::kernel::ExecutionState>,
+    ) -> Result<usize, ClickError> {
+        let mut meanings = parser::NameMeanings::new();
+        let mut known = true;
+        for name in &self.read {
+            // A parameter is what its name means outside the body too.
+            let declared = state
+                .and_then(|state| state.locals().visible_declaration(name))
+                .filter(|binding| !binding.local_id().is_some_and(|id| id.is_parameter()));
+            if let Some(declared) = declared {
+                match self.names.declaration_type(declared) {
+                    Some(ty) => drop(meanings.insert(name.clone(), ty)),
+                    None => known = false,
+                }
+            }
+        }
+        (self.readings.iter())
+            .position(|reading| known && reading.meanings == meanings)
+            .ok_or_else(|| {
+                ClickError::new(format!(
                     "Click does not know which objects {} name here",
                     self.read
                         .iter()
                         .map(|name| format!("`{name}`"))
                         .collect::<Vec<_>>()
                         .join(", ")
-                )))
+                ))
             })
     }
 
+    /// The nested steps of every reading.
+    fn bodies_mut(&mut self) -> impl Iterator<Item = &mut Vec<ProofTactic>> {
+        self.readings
+            .iter_mut()
+            .filter_map(|reading| reading.tactic.as_mut().ok())
+            .flat_map(ProofTactic::bodies_mut)
+    }
+
     /// Transform each reading. One that does not transform is refused only
-    /// where a state selects it.
+    /// where a state selects it. The readings of a step that runs C share
+    /// their nested steps, which are transformed once.
     pub(crate) fn map(
         &self,
         mut transform: impl FnMut(&ProofTactic) -> Result<ProofTactic, ClickError>,
     ) -> Result<ProofTactic, ClickError> {
-        let readings = self
+        let mut transform_header = |tactic: &ProofTactic| {
+            let mut header = tactic.clone();
+            for body in header.bodies_mut() {
+                body.clear();
+            }
+            transform(&header)
+        };
+        let mut readings = self
             .readings
             .iter()
             .map(|reading| ProofReading {
                 meanings: reading.meanings.clone(),
-                tactic: reading.tactic.clone().and_then(|tactic| transform(&tactic)),
+                tactic: reading
+                    .tactic
+                    .clone()
+                    .and_then(|tactic| transform_header(&tactic)),
             })
             .collect::<Vec<_>>();
-        if let Some(Err(error)) = readings.first().map(|reading| reading.tactic.clone())
-            && readings.iter().all(|reading| reading.tactic.is_err())
-        {
-            return Err(error);
+        let Some(whole) = readings.iter().position(|reading| reading.tactic.is_ok()) else {
+            return readings.swap_remove(0).tactic;
+        };
+        let mut written = self.readings[whole].tactic.clone()?;
+        if !written.bodies_mut().is_empty() {
+            let mut whole = transform(&written)?;
+            let bodies = whole.bodies_mut();
+            for reading in &mut readings {
+                if let Ok(tactic) = &mut reading.tactic {
+                    for (body, whole) in tactic.bodies_mut().into_iter().zip(&bodies) {
+                        body.clone_from(whole);
+                    }
+                }
+            }
         }
         Ok(ProofTactic::Readings(std::sync::Arc::new(ProofReadings {
             names: self.names.clone(),
@@ -9521,6 +9658,45 @@ impl ProofTactic {
 }
 
 impl ProofTactic {
+    /// The nested steps of a step that runs C between its header and them,
+    /// in source order.
+    fn bodies_mut(&mut self) -> Vec<&mut Vec<ProofTactic>> {
+        match self {
+            Self::Open(open) => vec![&mut open.tactics],
+            Self::If(proof_if) => vec![&mut proof_if.then_tactics, &mut proof_if.else_tactics],
+            Self::Match(proof_match) => std::sync::Arc::make_mut(proof_match)
+                .arms
+                .iter_mut()
+                .map(|arm| &mut arm.tactics)
+                .collect(),
+            Self::Cases(cases) => cases.arms.iter_mut().map(|arm| &mut arm.tactics).collect(),
+            Self::SwitchBranch(branch) => std::sync::Arc::make_mut(branch)
+                .arms
+                .iter_mut()
+                .map(|arm| &mut arm.tactics)
+                .collect(),
+            Self::Branch(branch) => vec![&mut branch.then_tactics, &mut branch.else_tactics],
+            Self::CallOutcomes(outcomes) => {
+                vec![&mut outcomes.returned_tactics, &mut outcomes.threw_tactics]
+            }
+            Self::Loop(clause) => {
+                let clause = &mut **clause;
+                [
+                    &mut clause.initialize_proof,
+                    &mut clause.preserve_proof,
+                    &mut clause.otherwise_proof,
+                ]
+                .into_iter()
+                .filter_map(|proof| match proof {
+                    Some(SourceProof::Script(tactics)) => Some(tactics),
+                    _ => None,
+                })
+                .collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
     /// The step itself: a reading that parsed, for a step that keeps several.
     /// For questions every reading answers alike.
     pub(crate) fn written(&self) -> &Self {
@@ -11195,7 +11371,10 @@ impl<'a> SpecDefinitions<'a> {
     /// carries, so that its application stands at the whole state.
     fn predicate_reads_whole_state(self, name: &str) -> bool {
         self.predicates_reading_whole_state()
-            .contains(generic_instance_source_name(name))
+            .contains(predicate_declaration_name(
+                &self.predicates.definitions,
+                name,
+            ))
     }
 
     /// Whether this predicate reads memory while no parameter of it can
@@ -11585,6 +11764,7 @@ impl ClickFunctionEnvironment {
         self.theorem_callbacks
             .get(name)
             .or_else(|| self.definitions.get(name))
+            .or_else(|| self.bounds.observation(name))
     }
 
     /// Whether this function's result is a function of its argument *values*
@@ -11598,6 +11778,20 @@ impl ClickFunctionEnvironment {
             || self
                 .memory_independent
                 .contains(generic_instance_source_name(name))
+    }
+}
+
+/// Some predicate instances have a declaration of their own, with its
+/// own memory footprint. A generic instantiation without a separate
+/// definition inherits the observations of its template.
+fn predicate_declaration_name<'a>(
+    definitions: &BTreeMap<String, PredicateDefinition>,
+    name: &'a str,
+) -> &'a str {
+    if name.contains("::<") && !definitions.contains_key(name) {
+        generic_instance_source_name(name)
+    } else {
+        name
     }
 }
 
@@ -11619,9 +11813,23 @@ enum MemoryScan {
     Reads,
 }
 
-struct MemoryCalls {
+struct MemoryCalls<'a> {
     mode: MemoryScan,
     names: Vec<String>,
+    /// A law can discharge the memory check for an abstract predicate
+    /// at each instance. Elsewhere a predicate conservatively reads state.
+    predicate_bindings: Option<&'a bounds::Catalog>,
+}
+
+impl MemoryCalls<'_> {
+    fn record(&mut self, name: &str, arguments: &CallArguments) -> Result<(), ClickError> {
+        let target = match self.predicate_bindings {
+            Some(catalog) => catalog.predicate_dependency(name, arguments)?,
+            None => name,
+        };
+        self.names.push(target.to_owned());
+        Ok(())
+    }
 }
 
 /// Click functions whose bodies, transitively, read no C memory.
@@ -11668,6 +11876,7 @@ fn memory_independent_click_functions(
         let mut callees = MemoryCalls {
             mode,
             names: Vec::new(),
+            predicate_bindings: None,
         };
         let reads = contract_expression_reads_memory(body, &mut callees);
         let unknown_callee = mode == MemoryScan::Conservative
@@ -11703,7 +11912,10 @@ fn memory_independent_click_functions(
     candidates
 }
 
-fn contract_expression_reads_memory(expression: &SyntaxTerm, callees: &mut MemoryCalls) -> bool {
+fn contract_expression_reads_memory(
+    expression: &SyntaxTerm,
+    callees: &mut MemoryCalls<'_>,
+) -> bool {
     match expression {
         SyntaxTerm::Resource(_)
         | SyntaxTerm::ProgramExpression(
@@ -11767,15 +11979,14 @@ fn contract_expression_reads_memory(expression: &SyntaxTerm, callees: &mut Memor
         | SyntaxTerm::Old(_)
         | SyntaxTerm::Exact(_)
         | SyntaxTerm::At { .. } => return true,
-        SyntaxTerm::Call { name, .. }
+        SyntaxTerm::Call { name, arguments }
             // Numeric conversions and exact integer operations are pure;
             // any memory read remains visible in their explicit arguments.
             if !integer_conversions::is_integer_conversion(name)
                 && !integer_truncation::is_integer_truncation(name)
                 && name != "to_nat"
-            => {
-                callees.names.push(name.clone());
-            }
+                && callees.record(name, arguments).is_err()
+            => return true,
         _ => {}
     }
     input_reads_memory(validation::AnalysisInput::Term(expression), callees)
@@ -11783,10 +11994,15 @@ fn contract_expression_reads_memory(expression: &SyntaxTerm, callees: &mut Memor
 
 fn click_proposition_reads_memory(
     proposition: &SyntaxProposition,
-    callees: &mut MemoryCalls,
+    callees: &mut MemoryCalls<'_>,
 ) -> bool {
     match proposition {
-        SyntaxProposition::PredicateCall { name, .. } if name != "ieee_eq" => true,
+        SyntaxProposition::PredicateCall { name, arguments } if name != "ieee_eq" => {
+            if callees.predicate_bindings.is_none() || callees.record(name, arguments).is_err() {
+                return true;
+            }
+            input_reads_memory(validation::AnalysisInput::Proposition(proposition), callees)
+        }
         // Resource separation, containment, loadability, states, and
         // predicates all observe the C state.
         SyntaxProposition::Separate { .. }
@@ -11798,7 +12014,7 @@ fn click_proposition_reads_memory(
     }
 }
 
-fn input_reads_memory(input: validation::AnalysisInput<'_>, callees: &mut MemoryCalls) -> bool {
+fn input_reads_memory(input: validation::AnalysisInput<'_>, callees: &mut MemoryCalls<'_>) -> bool {
     use validation::AnalysisInput;
     input.any_child(|child| match child {
         AnalysisInput::Term(term) => contract_expression_reads_memory(term, callees),
@@ -12591,6 +12807,18 @@ pub(in crate::surface) struct TheoremRequirementSource {
     bindings: std::sync::Arc<[(String, SyntaxTerm)]>,
 }
 
+/// A tactic can supply syntax to lower, or the presentation of a whole
+/// clause it has already instantiated. Only the latter can open a proof
+/// with the recorded proposition and its own introduction chain.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::surface) enum RequirementSurface {
+    ToLower(SyntaxProposition),
+    Instantiated {
+        syntax: SyntaxProposition,
+        evaluation: Vec<ProofObligation>,
+    },
+}
+
 /// A required kernel verification condition that a checked execution step
 /// could not discharge through its exact routes.
 ///
@@ -12610,10 +12838,7 @@ pub(in crate::surface) struct UnresolvedRequirement {
     pub(in crate::surface) theorem_source: Option<std::sync::Arc<TheoremRequirementSource>>,
     /// The defined successor of a C operation supplied this safety goal.
     pub(in crate::surface) statement_safety: bool,
-    /// The Surface spelling the tactic that owes this requirement gave it
-    /// where it created it, such as a `fold` body fact with the resource's
-    /// arguments substituted. Proofs state the requirement this way.
-    pub(in crate::surface) surface: Option<SyntaxProposition>,
+    pub(in crate::surface) surface: Option<RequirementSurface>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -12839,8 +13064,8 @@ impl PredicateDefinition {
         &self.type_parameters
     }
 
-    pub fn body(&self) -> &SyntaxProposition {
-        &self.body
+    pub fn body(&self) -> Option<&SyntaxProposition> {
+        self.body.as_ref()
     }
 }
 
@@ -13371,6 +13596,7 @@ impl FunctionBlock {
             ));
         }
         let mut alias = self.external_contract_as(name);
+        alias.generated_instance = true;
         for (parameter, interface_type) in
             alias.signature.parameters.iter_mut().zip(parameter_types)
         {
@@ -15633,33 +15859,78 @@ impl ClickError {
     /// carries: the lowered `proposition`, its Surface spelling, and what
     /// owes it.
     pub(in crate::surface) fn with_spelled_requirement(
-        mut self,
+        self,
         proposition: Proposition,
         surface: SyntaxProposition,
         context: String,
     ) -> Self {
-        self.unresolved_requirement = Some(std::sync::Arc::new(UnresolvedRequirement {
+        self.with_tactic_requirement(
             proposition,
-            context: Some(context),
-            introductions: Default::default(),
-            call_site: None,
-            assertion_condition: None,
-            theorem_source: None,
-            statement_safety: false,
-            surface: Some(surface),
-        }));
-        self
+            Default::default(),
+            Some(RequirementSurface::ToLower(surface)),
+            Some(context),
+            None,
+        )
     }
 
-    pub(in crate::surface) fn with_theorem_requirement_source(
-        mut self,
+    /// The application already lowered this premise, including its binders.
+    /// Its evaluation conditions precede it in the application's obligations.
+    pub(in crate::surface) fn with_theorem_requirement(
+        self,
+        proposition: Proposition,
+        introductions: crate::kernel::LoweringIntroductions,
+        syntax: SyntaxProposition,
+        context: String,
         source: TheoremRequirementSource,
     ) -> Self {
-        let requirement = self
-            .unresolved_requirement
-            .as_mut()
-            .expect("attached theorem premise");
-        std::sync::Arc::make_mut(requirement).theorem_source = Some(std::sync::Arc::new(source));
+        self.with_tactic_requirement(
+            proposition,
+            introductions,
+            Some(RequirementSurface::Instantiated {
+                syntax,
+                evaluation: Vec::new(),
+            }),
+            Some(context),
+            Some(source),
+        )
+    }
+
+    pub(in crate::surface) fn with_body_requirement(
+        self,
+        clause: &crate::kernel::ResourceBodyClauseRecord,
+        syntax: Option<SyntaxProposition>,
+        context: Option<String>,
+    ) -> Self {
+        self.with_tactic_requirement(
+            clause.proposition.clone(),
+            clause.introductions.clone(),
+            syntax.map(|syntax| RequirementSurface::Instantiated {
+                syntax,
+                evaluation: clause.evaluation.clone(),
+            }),
+            context,
+            None,
+        )
+    }
+
+    fn with_tactic_requirement(
+        mut self,
+        proposition: Proposition,
+        introductions: crate::kernel::LoweringIntroductions,
+        surface: Option<RequirementSurface>,
+        context: Option<String>,
+        theorem_source: Option<TheoremRequirementSource>,
+    ) -> Self {
+        self.unresolved_requirement = Some(std::sync::Arc::new(UnresolvedRequirement {
+            proposition,
+            context,
+            introductions,
+            call_site: None,
+            assertion_condition: None,
+            theorem_source: theorem_source.map(std::sync::Arc::new),
+            statement_safety: false,
+            surface,
+        }));
         self
     }
 

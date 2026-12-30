@@ -714,6 +714,11 @@ pub(in crate::surface) fn verify_standard_library_range(
             .map_err(ClickError::new)?,
     )?;
     bounds::validate_functions(library, library, &functions, &independent)?;
+    let predicates = predicate_definitions
+        .iter()
+        .map(|p| (p.name(), p))
+        .collect();
+    bounds::validate_predicates(library, library, &predicates)?;
     bounds::check_implementation_cycles(&library.bounds, &functions)?;
     bounds::validate_laws(
         library,
@@ -1031,6 +1036,14 @@ fn with_unselected_tactic_interfaces(
 /// at the end of each arm instead. Refuted paths have no continuation; keep
 /// their terminal contradiction last so the match checker can certify them.
 fn append_on_every_path(script: &mut Vec<ProofTactic>, suffix: &[ProofTactic]) {
+    if let Some(ProofTactic::Readings(readings)) = script.last_mut()
+        && matches!(readings.written(), ProofTactic::Match(_))
+    {
+        for body in std::sync::Arc::make_mut(readings).bodies_mut() {
+            append_on_every_path(body, suffix);
+        }
+        return;
+    }
     if let Some(ProofTactic::Match(proof_match)) = script.last_mut() {
         for arm in &mut std::sync::Arc::make_mut(proof_match).arms {
             append_on_every_path(&mut arm.tactics, suffix);
@@ -3618,8 +3631,8 @@ fn required_functions(
             }
             if crate::languages::c::thread_runtime::is_publication_operation(&name) {
                 return Err(ClickError::new(format!(
-                    "`{name}` is declared by Click's `<stdatomic.h>` projection, but only the modeled-pthread thread runtime models C11 atomic operations"
-                )));
+                    "`{name}` is declared by Click's `<stdatomic.h>` projection, but one-shot publication requires the modeled-pthread runtime"
+                )).with_kind(ClickErrorKind::Type));
             }
             return Err(undefined_callee(&name));
         };
@@ -4328,46 +4341,51 @@ impl parser::FunctionLocals {
     ) -> Self {
         // Resolve a bare spelling only if all its declarations agree. A
         // qualified reference retains the exact type even across shadowing.
-        let mut types: BTreeMap<String, Option<InterfaceType>> = BTreeMap::new();
-        for (binding, &ty) in function.local_types() {
-            let Some(name) = binding
-                .reference_referent()
-                .unwrap_or(binding)
-                .source_spelling()
-            else {
-                continue;
-            };
+        let by_spelling = |declared: &BTreeMap<crate::kernel::BindingName, InterfaceType>| {
+            let mut types: BTreeMap<String, Option<InterfaceType>> = BTreeMap::new();
+            for (binding, &ty) in declared {
+                let Some(name) = binding
+                    .reference_referent()
+                    .unwrap_or(binding)
+                    .source_spelling()
+                else {
+                    continue;
+                };
+                types
+                    .entry(name.into())
+                    .and_modify(|prior| {
+                        if *prior != Some(ty) {
+                            *prior = None;
+                        }
+                    })
+                    .or_insert(Some(ty));
+            }
             types
-                .entry(name.into())
-                .and_modify(|prior| {
-                    if *prior != Some(ty) {
-                        *prior = None;
-                    }
-                })
-                .or_insert(Some(ty));
-        }
+        };
+        let body_objects = function.body_object_types();
+        let declared = by_spelling(&body_objects);
+        let types = by_spelling(function.local_types());
         let hidden_objects = function
             .global_declarations()
             .named_declarations()
-            .filter(|(name, _)| types.contains_key(*name))
+            .filter(|(name, _)| {
+                types.contains_key(*name)
+                    || declared.contains_key(*name) && function.declares_at_file_scope(name)
+            })
             .map(|(name, declaration)| (name.to_owned(), declaration))
             .collect::<BTreeMap<_, _>>();
-        let disagreeing = types
-            .iter()
-            .filter(|(_, ty)| ty.is_none())
-            .map(|(name, _)| name.clone())
-            .collect::<BTreeSet<_>>();
         let contested = !hidden_objects.is_empty()
-            || !disagreeing.is_empty()
-            || (function.parameters().iter()).any(|parameter| types.contains_key(parameter.name()));
+            || declared.values().any(Option::is_none)
+            || (function.parameters().iter())
+                .any(|parameter| declared.contains_key(parameter.name()));
         let statement_names = contested
             .then(|| lowering::SourceExecutionLayout::for_function(function).ok())
             .flatten()
-            .map(|layout| parser::StatementNames::new(layout, function.shared_local_types()));
+            .map(|layout| parser::StatementNames::new(layout, body_objects));
         Self {
             execution_name: Some(function.name().to_string()),
             hidden_objects: hidden_objects.into(),
-            disagreeing: disagreeing.into(),
+            declared: declared.into(),
             statement_names,
             types: types
                 .into_iter()
@@ -4391,8 +4409,10 @@ impl parser::FunctionLocals {
         name: &str,
         parameter: Option<InterfaceType>,
     ) -> bool {
-        let Some(&local) = self.types.get(name) else {
-            return self.disagreeing.contains(name);
+        let local = match self.declared.get(name) {
+            None => return false,
+            Some(None) => return true,
+            Some(&Some(local)) => local,
         };
         match (parameter, self.hidden_objects.get(name)) {
             (Some(parameter), _) => parameter != local,
@@ -4602,6 +4622,7 @@ fn c_statement_calls_recording(
             syntax::CStatement::EndAggregateLifetimes { .. }
             | syntax::CStatement::FillArrayTail { .. }
             | syntax::CStatement::Skip
+            | syntax::CStatement::DeclareStatic { .. }
             | syntax::CStatement::Break
             | syntax::CStatement::Continue
             | syntax::CStatement::Goto { .. }
@@ -4650,6 +4671,7 @@ fn c_statement_calls_recording(
         match statement {
             syntax::CStatement::EndAggregateLifetimes { .. }
             | syntax::CStatement::Skip
+            | syntax::CStatement::DeclareStatic { .. }
             | syntax::CStatement::Break
             | syntax::CStatement::Continue => {}
             syntax::CStatement::BuiltinConstantP { .. } => {
@@ -5383,11 +5405,11 @@ fn reject_pure_bodies_reading_c_objects(
         }
     }
     for definition in spec_definitions.predicates.definitions.values() {
+        let Some(body) = definition.body() else {
+            continue;
+        };
         let mut referenced = BTreeSet::new();
-        super::lowering::collect_click_proposition_referenced_names(
-            definition.body(),
-            &mut referenced,
-        );
+        super::lowering::collect_click_proposition_referenced_names(body, &mut referenced);
         if let Some(object) = read_object(definition.parameters(), referenced, file_scope_objects) {
             return Err(pure_body_reads_c_object(
                 "predicate",
@@ -5522,6 +5544,7 @@ impl parser::ProgramLayouts {
             struct_layouts: (*execution.layouts).clone(),
             rust_enum_types: execution.rust_types.carriers.clone(),
             rust_enums: execution.rust_types.enums.clone(),
+            rust_destructors: execution.rust_types.destructors.clone(),
             rust_returned_loans: execution.rust_types.returned_loans.clone(),
             rust_copy_parameters: execution.rust_copy_parameters.clone(),
             record_spellings: execution.record_spellings.clone(),
@@ -6936,7 +6959,9 @@ fn functions_that_call_back<'a>(
     };
     for predicate in predicates {
         let mut names = BTreeSet::new();
-        collect_called_predicates(predicate.body(), &mut names);
+        if let Some(body) = predicate.body() {
+            collect_called_predicates(body, &mut names);
+        }
         record(predicate.name(), names);
     }
     for resource in resources {
@@ -7207,7 +7232,7 @@ pub(super) fn function_resource_summary_with_entry_ranges(
     function_block: &FunctionBlock,
     parsed_function: &crate::languages::interface::ImportedFunction,
     spec_definitions: SpecDefinitions<'_>,
-    _resource_environment: &ResourceEnvironment,
+    resource_environment: &ResourceEnvironment,
     mut entry_ranges: Option<&mut BTreeMap<usize, ContractSegment>>,
 ) -> Result<(Vec<ResourceSpec>, Vec<ResourceSpec>), ClickError> {
     // An interface imported as an assumption can also be selected for
@@ -7223,6 +7248,20 @@ pub(super) fn function_resource_summary_with_entry_ranges(
             ClickError::new("moves_in and moves_out require an owned declared resource")
                 .with_kind(ClickErrorKind::Type)
         })
+    };
+    let apply_instance_access = |spec: &mut ResourceSpec| -> Result<(), ClickError> {
+        if let Some(access) = spec
+            .instance_identity()
+            .and_then(|id| function_block.instance_access.get(&id))
+        {
+            let definitions =
+                prepared_composite_resource_definitions(resource_environment, spec_definitions)?;
+            *spec = spec
+                .clone()
+                .with_instance_access(*access, definitions)
+                .map_err(|message| ClickError::new(message).with_kind(ClickErrorKind::Type))?;
+        }
+        Ok(())
     };
     let borrowed_resources = function_block
         .ensures()
@@ -7357,6 +7396,7 @@ pub(super) fn function_resource_summary_with_entry_ranges(
                 .with_role(role)
                 .with_state_source(ResourceStateSource::Entry)
                 .with_clause_position(clause_index, clause_count);
+            apply_instance_access(spec)?;
             if function_block
                 .requirement_source_clauses
                 .get(index)
@@ -7458,6 +7498,7 @@ pub(super) fn function_resource_summary_with_entry_ranges(
                     }
                 };
             }
+            apply_instance_access(&mut spec)?;
             // Instance ownership is identity-borrowed but field-produced: its
             // selected identity comes from entry while its declared fields are
             // checked against the post-call instance.  Keep that exceptional
@@ -8322,7 +8363,8 @@ fn resource_clause_to_resource_spec_with_metadata(
                             lower(inner, result_type)?
                         }
                         (_, Some(Contract(lower) | Body(lower)))
-                            if resource_argument_has_division(inner) =>
+                            if resource_argument_has_division(inner)
+                                || resource_argument_steps_a_record(inner, *ty) =>
                         {
                             lower(inner, result_type)?
                         }

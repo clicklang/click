@@ -207,6 +207,11 @@ pub(super) fn check_requirements(
             "uintn" | "intn" => {}
             _ => {
                 if let Some(p) = forwarded_parameter(ty) {
+                    if matches!(ty, ClickType::Program(InterfaceType::Parameter(_)))
+                        && catalog.program_bounds.contains(name)
+                    {
+                        continue;
+                    }
                     if !allowed.get(p).is_some_and(|set| set.contains(name)) {
                         return Err(format!(
                             "type parameter `{p}` requires the bound `{p}: {name}`"
@@ -665,7 +670,7 @@ pub(super) fn click_type_from_algebraic_value_type(value_type: &AlgebraicValueTy
     }
 }
 
-fn type_identity(ty: &ClickType) -> String {
+pub(super) fn type_identity(ty: &ClickType) -> String {
     match ty {
         // A theorem's abstract pointer element has a program carrier.
         // Keep it distinct from a datatype of the same name on replay.
@@ -997,7 +1002,10 @@ pub(super) fn instantiate_predicate(
             .iter()
             .map(|parameter| instantiate_parameter(parameter, substitution))
             .collect::<Result<Vec<_>, _>>()?,
-        body: instantiate_proposition(definition.body(), substitution)?,
+        body: definition
+            .body()
+            .map(|body| instantiate_proposition(body, substitution))
+            .transpose()?,
     })
 }
 

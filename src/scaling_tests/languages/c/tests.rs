@@ -311,6 +311,9 @@ fn scans_for_addresses_taken_in_loops_read_each_token_once() {
 /// address is looked at once for each loop around it, and nothing else is.
 #[test]
 fn nested_loops_do_not_rescan_their_bodies() {
+    // Build the lazy C prototype catalog before the first measurement.
+    // Its one-time type interning cost is independent of the loop body.
+    let _ = syntax::library_contract_module_named("malloc");
     let work = |depth: usize, statements: usize| {
         let source = format!(
             "int f(int x) {{ int i = 0; {} {} {} return i; }}",
@@ -323,6 +326,8 @@ fn nested_loops_do_not_rescan_their_bodies() {
         parsed.unwrap();
         work
     };
+    // The first parse in a process also builds the library name table.
+    work(1, 1);
     // The cost of 256 more innermost statements must not depend on depth.
     let added = [4usize, 8, 16].map(|depth| work(depth, 320) - work(depth, 64));
     assert_eq!(added, [added[0]; 3]);

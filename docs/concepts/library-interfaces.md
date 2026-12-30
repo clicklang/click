@@ -164,12 +164,21 @@ Ordinary sidecar functions use the language parser as before.
   only to the specified allocator on the supported target. A collection
   without a captured or guaranteed layout contributes only the minimum
   alignment of one byte to an enclosing generic record.
-- The consuming method's sole clause `drops C<T>(v)` consumes the receiver
-  and requires the preconditions of the checked consuming destructors for
-  every initialized element. Each nested collection uses its own bound
-  and projection. A match visits the active variant. A consuming method
-  ends that path and supplies a call edge even when its guard is true.
-  Specialization refuses an extra clause it could lose during composition.
+- The [`Destruct<T>` bound](https://github.com/clicklang/click/blob/master/library/rust/destruct.click)
+  declares a predicate member `ready(value: T)`. The effects file binds
+  it to `requires(Destruct::drop_glue)`. Rust selects the consuming
+  operation for each nominal type. For example `Vec::drop<T>`
+  consumes `Vec<T>(v)` and requires `Destruct::ready<T>(vec::get(v, i))`
+  for each `i < vec::len(v)`. A nested owner supplies its own contract,
+  a sum selects the active payload, and a checked consuming method takes
+  over at its receiver. Each selected operation contributes a call edge
+  even when its guard is true.
+- Moving an owner imposes no readiness condition by itself. `mem::swap`
+  states the permissions and writes for exchanging the two values.
+  `Option::unwrap_or` consumes both inputs and requires readiness of
+  the default only on `Some`. `Result::unwrap_or` requires readiness
+  of the default on `Ok` and the error on `Err`. The ordinary call
+  checks these clauses.
 - `loan` selects a backing and whether the expiry contract needs the result.
   The companion receives the saved inputs and, for a mutable owner, the
   receiver's entry value. An inherited loan also carries the parent's

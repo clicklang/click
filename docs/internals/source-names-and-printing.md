@@ -152,8 +152,10 @@ the readings as `ProofTactic::Readings`. The driver selects one by looking up
 the declaration each name is bound to in the state the step runs in, or by
 reading every name outside the body after the exit. A step that runs no C
 includes its nested proof in its own reading, so nesting adds no readings.
-Facts never select a reading. The header of an `if`, `cases`, `match`, `with`,
-`branch`, `outcomes` or `loop` has one reading only.
+Facts never select a reading. The header of an `if`, `cases`, `match`, `with`
+or `loop` is read in the state the step starts in. Its readings share one parse
+of the nested steps, which have readings of their own. An `ensuring` clause is
+read where the arms rejoin, so one whose readings differ is refused.
 
 Lexical bindings after parsing go through `ScopedNames`
 (`src/surface/scoped_names.rs`): a binding hides an earlier binding of its

@@ -844,11 +844,11 @@ pub(super) fn validate_resource_fields(
     }
     for definition in file.predicate_definitions() {
         crate::surface::enter_ambient_declaration(definition.name());
+        let Some(body) = definition.body() else {
+            continue;
+        };
         let mut names = BTreeSet::new();
-        crate::surface::lowering::collect_click_proposition_referenced_names(
-            definition.body(),
-            &mut names,
-        );
+        crate::surface::lowering::collect_click_proposition_referenced_names(body, &mut names);
         for parameter in definition.parameters() {
             names.remove(parameter.name());
         }
@@ -1109,6 +1109,9 @@ pub(super) fn validate_algebraic_type_uses(
 
     let no_bounds = TypeBounds::new();
     for definition in predicates {
+        let Some(body) = definition.body() else {
+            continue;
+        };
         let mut variables = AlgebraicVariables::definition(definition.parameters());
         AlgebraicValidator {
             catalog,
@@ -1119,7 +1122,7 @@ pub(super) fn validate_algebraic_type_uses(
             definitions: &definitions,
             context: &format!("predicate `{}`", definition.name()),
         }
-        .proposition(definition.body(), &mut variables)?;
+        .proposition(body, &mut variables)?;
         if !definition.type_parameters().is_empty() {
             let click_variables: BinderMap<ClickType> = definition
                 .parameters()
@@ -1134,7 +1137,7 @@ pub(super) fn validate_algebraic_type_uses(
                 context: &format!("predicate `{}`", definition.name()),
             }
             .proposition(
-                definition.body(),
+                body,
                 &mut ScopedTypes::new(click_variables),
                 predicate_types,
             )?;

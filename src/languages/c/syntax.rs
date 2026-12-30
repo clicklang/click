@@ -1038,7 +1038,7 @@ fn kernel_stored_literal_value(
             };
             KernelTerm::written_machine_literal(format, u128::from(bits))
         }
-        InterfaceType::Pointer(_) if matches!(initializer, CExpression::Int32Literal(0)) => {
+        InterfaceType::Pointer(_) if is_null_pointer_constant(initializer) => {
             return Some(
                 crate::kernel::ProgramValue::typed_pointer(
                     crate::kernel::Address::null(),
@@ -1057,7 +1057,7 @@ fn kernel_aggregate_initializer_value(
     initializer: &CExpression,
 ) -> Option<crate::kernel::ProgramValue> {
     match interface_type {
-        InterfaceType::Pointer(_) if matches!(initializer, CExpression::Int32Literal(0)) => {
+        InterfaceType::Pointer(_) if is_null_pointer_constant(initializer) => {
             Some(crate::kernel::ProgramValue::typed_pointer(
                 crate::kernel::Address::null(),
                 interface_type.to_kernel_type(),
@@ -1068,10 +1068,12 @@ fn kernel_aggregate_initializer_value(
         // signature, exactly as a store through a pointer coerces `&f` before
         // writing the cell, so a later load dispatches to the concrete target.
         InterfaceType::Pointer(interned!(InterfaceType::Function(_))) => match initializer {
-            CExpression::Int32Literal(0) => Some(crate::kernel::ProgramValue::typed_pointer(
-                crate::kernel::Address::null(),
-                interface_type.to_kernel_type(),
-            )),
+            _ if is_null_pointer_constant(initializer) => {
+                Some(crate::kernel::ProgramValue::typed_pointer(
+                    crate::kernel::Address::null(),
+                    interface_type.to_kernel_type(),
+                ))
+            }
             CExpression::FunctionAddress(name) => Some(crate::kernel::ProgramValue::typed_pointer(
                 crate::kernel::Address::function(name.clone()),
                 interface_type.to_kernel_type(),
@@ -1623,6 +1625,36 @@ fn zero_initializer(interface_type: InterfaceType) -> CExpression {
         InterfaceType::Float64 => CExpression::Float64Literal(0),
         _ => CExpression::Int32Literal(0),
     }
+}
+
+pub(super) fn is_character_element_type(interface_type: InterfaceType) -> bool {
+    matches!(
+        interface_type,
+        InterfaceType::Char(_) | InterfaceType::Int8 | InterfaceType::UInt8
+    )
+}
+
+pub(super) fn character_byte_initializer(element_type: InterfaceType, byte: u8) -> CExpression {
+    match element_type {
+        InterfaceType::Int8 | InterfaceType::Char(PlainChar::Signed) => {
+            CExpression::Int32Literal(i32::from(byte as i8) as u32)
+        }
+        InterfaceType::UInt8 | InterfaceType::Char(PlainChar::Unsigned) => {
+            CExpression::UInt32Literal(u32::from(byte))
+        }
+        _ => unreachable!("validated character element type"),
+    }
+}
+
+#[derive(Default)]
+struct FunctionPrefixSpecifiers {
+    is_extern: bool,
+    is_static: bool,
+    is_inline: bool,
+    has_always_inline_attribute: bool,
+    weak: bool,
+    returns_twice: bool,
+    opaque: bool,
 }
 
 /// A function-local aggregate with stable storage shared by every invocation
@@ -2333,6 +2365,11 @@ pub enum CStatement {
         steps: Vec<u32>,
         site: CSite,
     },
+    /// A `static` declaration, by the objects it declares.
+    DeclareStatic {
+        names: Vec<BindingName>,
+        site: CSite,
+    },
     Skip,
     Break,
     Continue,
@@ -2398,6 +2435,9 @@ pub enum CStatement {
         result_type: Option<InterfaceType>,
         result_aggregate_layout: Option<RecordLayout>,
         result_pointee_constant: bool,
+        /// The object a `malloc` or `calloc` here makes a block for, as in
+        /// `HeapAllocate`.
+        allocated_object: Option<(crate::kernel::effective_type::CAccessClass, u32, u32)>,
         /// The function pointer the call goes through, when it is not a call
         /// of a named function; `function_name` then describes it as written.
         callee: Option<CCallee>,
@@ -3826,12 +3866,22 @@ impl InterfaceType {
     }
 }
 
+/// Whether `expression` is a call of a modeled allocator.
+fn is_allocation(expression: &CExpression) -> bool {
+    matches!(
+        expression,
+        CExpression::Call { function_name, .. }
+            if function_name != allocator::FREE && allocator::named(function_name).is_some()
+    )
+}
+
 impl CStatement {
     /// Where this statement was written, for a statement kind that records
     /// it; see [`CSite`].
     pub fn site(&self) -> Option<&CSite> {
         match self {
             Self::EndAggregateLifetimes { site, .. }
+            | Self::DeclareStatic { site, .. }
             | Self::Declare { site, .. }
             | Self::StepValue { site, .. }
             | Self::DeclareStructValue { site, .. }
@@ -3869,6 +3919,7 @@ impl CStatement {
         match self {
             Self::EndAggregateLifetimes { site, .. } => Some(site),
             Self::Declare { site, .. }
+            | Self::DeclareStatic { site, .. }
             | Self::StepValue { site, .. }
             | Self::DeclareStructValue { site, .. }
             | Self::Assign { site, .. }
@@ -4000,6 +4051,9 @@ impl CStatement {
                     steps: steps.clone(),
                 }
             }
+            Self::DeclareStatic { names, .. } => {
+                crate::kernel::program_declare_static(names.clone())
+            }
             Self::Skip => crate::kernel::program_skip(),
             Self::Break => crate::kernel::program_break(),
             Self::Continue => crate::kernel::program_continue(),
@@ -4077,6 +4131,7 @@ impl CStatement {
                 result_type,
                 result_aggregate_layout,
                 result_pointee_constant,
+                allocated_object,
                 callee,
                 ..
             } => crate::kernel::ProgramStatement::CallResult {
@@ -4094,6 +4149,7 @@ impl CStatement {
                     .as_ref()
                     .map(RecordLayout::to_kernel_aggregate_layout),
                 result_pointee_constant: *result_pointee_constant,
+                allocated_object: allocated_object.clone(),
                 dispatch: crate::kernel::CallDispatch::Direct,
                 callee: callee.as_ref().map(CCallee::to_kernel),
             },
@@ -4677,7 +4733,7 @@ pub struct CTranslationUnit {
     pub functions: Vec<ImportedFunction>,
     pub function_declarations: BTreeMap<String, CFunctionHeader>,
     pub function_declaration_lines: BTreeMap<String, Vec<usize>>,
-    pub builtin_pthread_declarations: BTreeSet<String>,
+    pub builtin_concurrency_declarations: BTreeSet<String>,
     pub shadowed_pthread_names: BTreeSet<String>,
     pub structs: DeclarationMap<RecordLayout>,
     pub unions: DeclarationMap<CUnionLayout>,
@@ -4795,13 +4851,13 @@ pub fn parse_translation_unit_for_target(
     .with_interfaces(interfaces, variadic_types)
     .with_target(target)
     .parse_translation_unit()?;
-    unit.builtin_pthread_declarations = unit
+    unit.builtin_concurrency_declarations = unit
         .function_declaration_lines
         .iter()
         .filter(|(_, lines)| {
             lines
                 .iter()
-                .any(|line| line_map.is_builtin_pthread_line(*line))
+                .any(|line| line_map.is_builtin_concurrency_line(*line))
         })
         .map(|(name, _)| name.clone())
         .collect();
@@ -5063,6 +5119,7 @@ fn validate_function_returns(
         | CStatement::FillArrayTail { .. }
         | CStatement::BuiltinConstantP { .. }
         | CStatement::Skip
+        | CStatement::DeclareStatic { .. }
         | CStatement::Break
         | CStatement::Continue
         | CStatement::Goto { .. }
@@ -5639,6 +5696,7 @@ fn statement_contains_control_transfer(statement: &CStatement) -> bool {
         | CStatement::FillArrayTail { .. }
         | CStatement::BuiltinConstantP { .. }
         | CStatement::Skip
+        | CStatement::DeclareStatic { .. }
         | CStatement::Declare { .. }
         | CStatement::DeclareStructValue { .. }
         | CStatement::Assign { .. }
@@ -6325,9 +6383,11 @@ fn normalize_static_initializer(
     parser: &Parser,
     interface_type: InterfaceType,
     pointee_constant: bool,
+    pointee_volatile: bool,
     initializer: &CExpression,
     storage: InitializerStorage,
 ) -> Result<CExpression, CSyntaxError> {
+    parser.reject_discarded_volatile(interface_type, pointee_volatile, initializer)?;
     if !is_non_bool_integer_type(interface_type) {
         let initializer = if interface_type.is_pointer() {
             parser.decayed_static_pointer_initializer(initializer)
@@ -6440,8 +6500,8 @@ fn align_up(offset: u32, alignment: u32) -> Option<u32> {
 /// The address of `field` within the struct at `base`. The member is its own
 /// subobject (`design/pointer-subobject-bounds.md`): arithmetic from its
 /// address stays inside it, and an access through it may not reach a sibling
-/// at an adjacent address. A union member is not narrowed; union members
-/// overlap by design.
+/// at an adjacent address. An embedded union is not narrowed as a member of its
+/// struct; each of its members is.
 fn member_pointer(base: CExpression, field: &RecordField) -> CExpression {
     let member = offset_field_pointer(base, field.offset_bytes());
     if field.interface_type.union_name().is_some() || field.byte_width == 0 {
@@ -7392,7 +7452,9 @@ impl CFunctionHeader {
 pub(crate) mod compiler_builtins;
 mod standard_library;
 pub use standard_library::allocator;
-pub use standard_library::{library_contract_module, library_contract_module_named};
+pub use standard_library::{
+    library_contract_module, library_contract_module_named, required_library_header,
+};
 
 /// The `extern` contract a C library declaration of `header` brings, read
 /// with the sidecar as a C++ library interface is: `fprintf`, declared as the
@@ -7750,11 +7812,18 @@ impl Parser {
         self.compound_literal_declarations.push(Default::default());
     }
 
-    /// The automatic objects the innermost scope declared that something can
-    /// still reach after it: aggregates, whose names convert to their address,
-    /// scalars whose address was taken, and any object whose name hides a
-    /// global or an outer local. Left bound, that object would answer for the
-    /// one its name hid.
+    /// Whether the name declared here means another object outside its scope.
+    fn hides_an_object(&self, binding: &ScopeBinding) -> bool {
+        binding.previous_visible.is_some()
+            || (binding.source_name.as_deref())
+                .is_some_and(|source| self.is_file_scope_object(source))
+    }
+
+    /// The objects the innermost scope declared that something can still
+    /// reach after it: automatic aggregates, whose names convert to their
+    /// address, automatic scalars whose address was taken, and any object
+    /// whose name hides a global or an outer local. Left bound, that object
+    /// would answer for the one its name hid.
     fn scope_objects_reachable_after_it(&self) -> Vec<BindingName> {
         self.scopes
             .last()
@@ -7764,18 +7833,14 @@ impl Parser {
             .filter(|binding| {
                 crate::instrumentation::record_deterministic_work(1);
                 let name = &binding.kernel_name;
-                name.local_id().is_some()
-                    && (binding.previous_visible.is_some()
-                        || binding
-                            .source_name
-                            .as_deref()
-                            .is_some_and(|source| self.is_file_scope_object(source))
-                        || self.address_taken_variables.contains(name)
-                        || self.local_bit_fields.contains_key(name)
-                        || self
-                            .variable_types
-                            .get(name)
-                            .is_none_or(|ty| !(ty.is_c_arithmetic() || ty.is_pointer())))
+                self.hides_an_object(binding)
+                    || name.local_id().is_some()
+                        && (self.address_taken_variables.contains(name)
+                            || self.local_bit_fields.contains_key(name)
+                            || self
+                                .variable_types
+                                .get(name)
+                                .is_none_or(|ty| !(ty.is_c_arithmetic() || ty.is_pointer())))
             })
             .map(|binding| binding.kernel_name.clone())
             .collect()
@@ -8347,10 +8412,11 @@ impl Parser {
         }
     }
 
-    fn reject_discarded_const_pointer(
+    fn reject_discarded_qualifier(
         &self,
         declared_type: InterfaceType,
         declared_pointee_constant: bool,
+        declared_pointee_volatile: bool,
         expression: &mut CExpression,
     ) -> Result<(), CSyntaxError> {
         self.validate_char_pointer_assignment(declared_type, expression)?;
@@ -8361,6 +8427,24 @@ impl Parser {
         {
             return Err(
                 self.error_here("cannot discard const qualification from a pointer initializer")
+            );
+        }
+        self.reject_discarded_volatile(declared_type, declared_pointee_volatile, expression)
+    }
+
+    /// C11 6.5.16.1p1: only a cast may drop `volatile` from what is pointed to.
+    fn reject_discarded_volatile(
+        &self,
+        declared_type: InterfaceType,
+        declared_pointee_volatile: bool,
+        expression: &CExpression,
+    ) -> Result<(), CSyntaxError> {
+        if declared_type.is_pointer()
+            && !declared_pointee_volatile
+            && self.expression_pointee_is_volatile(expression)
+        {
+            return Err(
+                self.error_here("cannot discard volatile qualification from a pointer initializer")
             );
         }
         Ok(())
@@ -8772,7 +8856,7 @@ impl Parser {
         let kernel_name = match storage {
             LocalStorage::Automatic => self.new_automatic_binding(Some(name.to_owned())),
             LocalStorage::Static => {
-                let kernel_name: BindingName = StaticBindingId::new(
+                let kernel_name: BindingName = StaticBindingId::new_in_scope(
                     StaticBindingOwner::Function(
                         self.binding_function
                             .clone()
@@ -8780,6 +8864,7 @@ impl Parser {
                     ),
                     self.next_static_binding,
                     name.to_owned(),
+                    self.scopes.len() as u32,
                 )
                 .into();
                 self.next_static_binding = self.next_static_binding.saturating_add(1);
@@ -9011,14 +9096,35 @@ impl Parser {
         true
     }
 
-    fn parse_function_modifiers(&mut self) -> (bool, bool, bool) {
-        let is_extern = self.consume_ident("extern");
-        let is_static = self.consume_ident("static");
-        let is_inline = self.peek_inline_specifier();
-        if is_inline {
-            self.position += 1;
+    fn parse_function_prefix_specifiers(
+        &mut self,
+    ) -> Result<FunctionPrefixSpecifiers, CSyntaxError> {
+        let mut specifiers = FunctionPrefixSpecifiers::default();
+        loop {
+            if self.consume_ident("extern") {
+                specifiers.is_extern = true;
+            } else if self.consume_ident("static") {
+                specifiers.is_static = true;
+            } else if self.peek_inline_specifier() {
+                self.position += 1;
+                specifiers.is_inline = true;
+            } else if self.peek_ident() == Some("__attribute__") {
+                let (always_inline, weak, returns_twice, opaque) =
+                    self.consume_function_attributes()?;
+                specifiers.has_always_inline_attribute |= always_inline;
+                specifiers.weak |= weak;
+                specifiers.returns_twice |= returns_twice;
+                specifiers.opaque |= opaque;
+            } else {
+                break;
+            }
         }
-        (is_extern, is_static, is_inline)
+        if specifiers.is_extern && specifiers.is_static {
+            return Err(self.error_here(
+                "function declarations may use either `static` or `extern`, not both",
+            ));
+        }
+        Ok(specifiers)
     }
 
     fn parse_translation_unit(mut self) -> Result<CTranslationUnit, CSyntaxError> {
@@ -9026,9 +9132,15 @@ impl Parser {
         let mut functions = Vec::new();
         while self.peek().is_some() {
             self.checkpoint()?;
-            let (is_extern, is_static, is_inline) = self.parse_function_modifiers();
-            let (has_always_inline_attribute, prefix_weak, prefix_returns_twice, prefix_opaque) =
-                self.consume_function_attributes()?;
+            let FunctionPrefixSpecifiers {
+                is_extern,
+                is_static,
+                is_inline,
+                has_always_inline_attribute,
+                weak: prefix_weak,
+                returns_twice: prefix_returns_twice,
+                opaque: prefix_opaque,
+            } = self.parse_function_prefix_specifiers()?;
             if is_inline && !is_static {
                 return Err(self.error_here(
                     "inline function definitions require `static inline` or `static __always_inline` in this slice",
@@ -9106,7 +9218,7 @@ impl Parser {
             functions,
             function_declarations: self.function_declarations,
             function_declaration_lines: self.function_declaration_lines,
-            builtin_pthread_declarations: BTreeSet::new(),
+            builtin_concurrency_declarations: BTreeSet::new(),
             shadowed_pthread_names: self.shadowed_pthread_names,
             structs: self.structs,
             unions: self.unions,
@@ -9127,9 +9239,15 @@ impl Parser {
         self.header_mode = true;
         self.parse_declarations()?;
         while self.peek().is_some() {
-            let (is_extern, is_static, is_inline) = self.parse_function_modifiers();
-            let (has_always_inline_attribute, prefix_weak, prefix_returns_twice, prefix_opaque) =
-                self.consume_function_attributes()?;
+            let FunctionPrefixSpecifiers {
+                is_extern,
+                is_static,
+                is_inline,
+                has_always_inline_attribute,
+                weak: prefix_weak,
+                returns_twice: prefix_returns_twice,
+                opaque: prefix_opaque,
+            } = self.parse_function_prefix_specifiers()?;
             if is_inline && !is_static {
                 return Err(self.error_here(
                     "inline function definitions in headers require `static inline` or `static __always_inline`",
@@ -10042,6 +10160,126 @@ impl Parser {
         Ok(())
     }
 
+    /// Whether `static` is followed (optionally across GNU `__attribute__`
+    /// groups) by an inline specifier.
+    fn static_inline_ahead(&self) -> bool {
+        if self.peek_ident() != Some("static") {
+            return false;
+        }
+        let mut offset = 1;
+        while matches!(self.peek_n(offset), Some(Token::Ident(name)) if name == "__attribute__") {
+            offset += 1;
+            let Some(after) = self.skip_balanced_tokens(offset, Token::LParen, Token::RParen)
+            else {
+                return false;
+            };
+            offset = after;
+        }
+        self.peek_n(offset).is_some_and(Self::is_inline_specifier)
+    }
+
+    fn skip_balanced_tokens(
+        &self,
+        start_offset: usize,
+        open: Token,
+        close: Token,
+    ) -> Option<usize> {
+        if self.peek_n(start_offset) != Some(&open) {
+            return None;
+        }
+        let mut offset = start_offset;
+        let mut depth = 0usize;
+        loop {
+            match self.peek_n(offset) {
+                Some(token) if *token == open => depth += 1,
+                Some(token) if *token == close => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(offset + 1);
+                    }
+                }
+                None => return None,
+                _ => {}
+            }
+            offset += 1;
+        }
+    }
+
+    /// If a call expression starting at `offset` (`ident(...)`) is immediately
+    /// followed by postfix member/index syntax (`->`, `.`, `[`), returns
+    /// `Some(true)` when the postfix chain ends in a call `(...)` before `;`
+    /// (an indirect call statement) and `Some(false)` otherwise (a memory
+    /// lvalue assignment or update statement).
+    fn call_postfix_statement_at(&self, offset: usize) -> Option<bool> {
+        if !matches!(self.peek_n(offset), Some(Token::Ident(_)))
+            || self.peek_n(offset + 1) != Some(&Token::LParen)
+        {
+            return None;
+        }
+        let mut cursor = self.skip_balanced_tokens(offset + 1, Token::LParen, Token::RParen)?;
+        if !matches!(
+            self.peek_n(cursor),
+            Some(Token::Arrow | Token::Dot | Token::LBracket)
+        ) {
+            return None;
+        }
+        let mut last_was_call = false;
+        loop {
+            match self.peek_n(cursor) {
+                Some(Token::Arrow | Token::Dot)
+                    if matches!(self.peek_n(cursor + 1), Some(Token::Ident(_))) =>
+                {
+                    cursor += 2;
+                    last_was_call = false;
+                }
+                Some(Token::LBracket) => {
+                    cursor = self.skip_balanced_tokens(cursor, Token::LBracket, Token::RBracket)?;
+                    last_was_call = false;
+                }
+                Some(Token::LParen) => {
+                    cursor = self.skip_balanced_tokens(cursor, Token::LParen, Token::RParen)?;
+                    last_was_call = true;
+                }
+                _ => break,
+            }
+        }
+        Some(last_was_call && self.peek_n(cursor) == Some(&Token::Semicolon))
+    }
+
+    /// Parses a character-array string-literal initializer (`"abc"`, `"a" "b"`,
+    /// or `{"abc"}`) per C11 6.7.9p14 when `element_type` is a character type
+    /// (`char`, `signed char`, or `unsigned char`).
+    pub(super) fn try_parse_string_array_initializer_bytes(
+        &mut self,
+        element_type: InterfaceType,
+    ) -> Result<Option<Vec<u8>>, CSyntaxError> {
+        if !is_character_element_type(element_type) {
+            return Ok(None);
+        }
+        let braced = if self.peek() == Some(&Token::LBrace)
+            && matches!(self.peek_next(), Some(Token::StringLiteral(_)))
+        {
+            self.position += 1;
+            true
+        } else if matches!(self.peek(), Some(Token::StringLiteral(_))) {
+            false
+        } else {
+            return Ok(None);
+        };
+        let mut bytes = Vec::new();
+        while let Some(Token::StringLiteral(piece)) = self.peek().cloned() {
+            self.position += 1;
+            bytes.extend(piece);
+        }
+        if braced {
+            if self.peek() == Some(&Token::Comma) && self.peek_next() == Some(&Token::RBrace) {
+                self.position += 1;
+            }
+            self.expect(Token::RBrace)?;
+        }
+        Ok(Some(bytes))
+    }
+
     fn parse_declarations(&mut self) -> Result<(), CSyntaxError> {
         while self.peek().is_some() {
             self.checkpoint()?;
@@ -10051,10 +10289,7 @@ impl Parser {
                 self.position += 1;
                 continue;
             }
-            if (self.peek_ident() == Some("static")
-                && self.peek_n(1).is_some_and(Self::is_inline_specifier))
-                || self.peek_inline_specifier()
-            {
+            if self.static_inline_ahead() || self.peek_inline_specifier() {
                 break;
             } else if self.peek_ident() == Some("static") {
                 if !self.header_mode && self.static_function_declarator_ahead() {
@@ -11567,9 +11802,10 @@ impl Parser {
             self.parse_expression()?
         };
         self.validate_pointer_assignment(Some(self.current_return_type), &mut expression)?;
-        self.reject_discarded_const_pointer(
+        self.reject_discarded_qualifier(
             self.current_return_type,
             self.current_return_pointee_constant,
+            false,
             &mut expression,
         )?;
         // Check wide-to-int representability at the return statement,
@@ -11662,7 +11898,7 @@ impl Parser {
     }
 
     fn parse_block_scope_function_header(&mut self) -> Result<CFunctionHeader, CSyntaxError> {
-        let (prefix_inline, prefix_weak, prefix_returns_twice, prefix_opaque) =
+        let (mut prefix_inline, mut prefix_weak, mut prefix_returns_twice, mut prefix_opaque) =
             self.consume_function_attributes()?;
         if self.peek_ident() != Some("extern") {
             return Err(self.error_here(
@@ -11670,6 +11906,12 @@ impl Parser {
             ));
         }
         self.position += 1;
+        let (after_inline, after_weak, after_returns_twice, after_opaque) =
+            self.consume_function_attributes()?;
+        prefix_inline |= after_inline;
+        prefix_weak |= after_weak;
+        prefix_returns_twice |= after_returns_twice;
+        prefix_opaque |= after_opaque;
         if !self.is_type_start() {
             return Err(
                 self.error_here("expected a function declaration after block-scope `extern`")
@@ -11896,7 +12138,10 @@ impl Parser {
                             .iter()
                             .rev()
                             .flat_map(|scope| scope.iter().rev())
-                            .filter(|binding| binding.kernel_name.local_id().is_some())
+                            .filter(|binding| {
+                                binding.kernel_name.local_id().is_some()
+                                    || self.hides_an_object(binding)
+                            })
                             .map(|binding| binding.kernel_name.clone())
                             .collect(),
                         position,
@@ -12037,6 +12282,30 @@ impl Parser {
                     })
                 }
                 Some(other) => {
+                    if let Some(is_indirect_call) = self.call_postfix_statement_at(0) {
+                        if is_indirect_call {
+                            if let CExpression::IndirectCall {
+                                function,
+                                signature,
+                                arguments,
+                                position,
+                            } = self.parse_expression()?
+                            {
+                                self.expect(Token::Semicolon)?;
+                                return Ok(CStatement::IndirectCall {
+                                    function: *function,
+                                    signature,
+                                    arguments,
+                                    position,
+                                    site: CSite::NONE,
+                                });
+                            }
+                            return Err(self.error_here("expected indirect call statement"));
+                        }
+                        let statement = self.parse_memory_lvalue_statement("statement", None)?;
+                        self.expect(Token::Semicolon)?;
+                        return Ok(statement);
+                    }
                     let is_call = self.peek_next() == Some(&Token::LParen);
                     if is_call && let Some(signature) = self.function_pointer_object(other) {
                         let function = CExpression::Variable(self.resolve_name(other));
@@ -12357,27 +12626,53 @@ impl Parser {
             }
             let mut inferred_initializer = None;
             if incomplete_array {
-                if self.peek() != Some(&Token::Equal) || self.peek_next() != Some(&Token::LBrace) {
-                    return Err(
-                        self.error_here("inferred local arrays require a brace initializer")
-                    );
-                }
-                self.position += 1;
-                self.incomplete_array_names.insert(name.clone());
                 let mut shape = interface_type.array_shape().expect("incomplete array");
                 let mut written = Vec::new();
-                let mut next = 0;
-                shape[0] = self.parse_array_initializer_elements(
-                    name.source_name(),
-                    None,
-                    &shape[1..],
-                    &mut written,
-                    &mut next,
-                )?;
-                if shape[0] == 0 {
-                    return Err(
-                        self.error_here("inferred local arrays require a non-empty initializer")
-                    );
+                if shape.len() == 1
+                    && is_character_element_type(parsed_type.interface_type)
+                    && self.peek() == Some(&Token::Equal)
+                    && (matches!(self.peek_next(), Some(Token::StringLiteral(_)))
+                        || (self.peek_next() == Some(&Token::LBrace)
+                            && matches!(self.peek_n(2), Some(Token::StringLiteral(_)))))
+                {
+                    self.position += 1;
+                    let bytes = self
+                        .try_parse_string_array_initializer_bytes(parsed_type.interface_type)?
+                        .expect("peeked string array initializer");
+                    shape[0] = u32::try_from(bytes.len())
+                        .ok()
+                        .and_then(|len| len.checked_add(1))
+                        .ok_or_else(|| {
+                            self.error_here("inferred local array dimensions are too large")
+                        })?;
+                    written.extend(bytes.into_iter().enumerate().map(|(index, byte)| {
+                        (
+                            index as u32,
+                            character_byte_initializer(parsed_type.interface_type, byte),
+                        )
+                    }));
+                } else {
+                    if self.peek() != Some(&Token::Equal)
+                        || self.peek_next() != Some(&Token::LBrace)
+                    {
+                        return Err(
+                            self.error_here("inferred local arrays require a brace initializer")
+                        );
+                    }
+                    self.position += 1;
+                    self.incomplete_array_names.insert(name.clone());
+                    let mut next = 0;
+                    shape[0] = self.parse_array_initializer_elements(
+                        name.source_name(),
+                        None,
+                        &shape[1..],
+                        &mut written,
+                        &mut next,
+                    )?;
+                    if shape[0] == 0 {
+                        return Err(self
+                            .error_here("inferred local arrays require a non-empty initializer"));
+                    }
                 }
                 let length = array_shape_element_count(&shape)
                     .filter(|length| {
@@ -12518,9 +12813,10 @@ impl Parser {
                             self.validate_function_pointer_value(signature, &expression)?;
                         }
                         self.validate_pointer_assignment(Some(interface_type), &mut expression)?;
-                        self.reject_discarded_const_pointer(
+                        self.reject_discarded_qualifier(
                             interface_type,
                             pointee_constant,
+                            pointee_volatile,
                             &mut expression,
                         )?;
                         CStatement::Seq(
@@ -12539,9 +12835,10 @@ impl Parser {
                         self.validate_function_pointer_value(signature, &expression)?;
                     }
                     self.validate_pointer_assignment(Some(interface_type), &mut expression)?;
-                    self.reject_discarded_const_pointer(
+                    self.reject_discarded_qualifier(
                         interface_type,
                         pointee_constant,
+                        pointee_volatile,
                         &mut expression,
                     )?;
                     if object_constant {
@@ -12637,9 +12934,11 @@ impl Parser {
             None
         };
 
+        let mut names = Vec::new();
         loop {
             let source_name = self.expect_ident("static local name")?;
             let kernel_name = self.declare_static_name(&source_name)?;
+            names.push(kernel_name.clone());
             if let Some(layout) = &aggregate_struct {
                 let struct_name = declared_struct_tag(layout);
                 if self.peek() == Some(&Token::LBracket) {
@@ -12825,6 +13124,7 @@ impl Parser {
                         self,
                         parsed_type.interface_type,
                         parsed_type.pointee_constant,
+                        parsed_type.pointee_is_volatile(),
                         &initializer,
                         InitializerStorage::StaticLocal,
                     )?
@@ -12853,10 +13153,12 @@ impl Parser {
         }
         self.expect(Token::Semicolon)?;
 
-        // Static storage is materialized at function entry. Keeping a no-op in
-        // the statement tree preserves the source declaration's position
-        // without reinitializing the object on every invocation.
-        Ok(CStatement::Skip)
+        // Static storage is materialized at function entry, so the declaration
+        // initializes nothing here. It gives the names their meaning.
+        Ok(CStatement::DeclareStatic {
+            names,
+            site: CSite::NONE,
+        })
     }
 
     fn parse_static_array_initializer(
@@ -13016,9 +13318,10 @@ impl Parser {
             if let Some(signature) = parsed_type.interface_type.callback() {
                 self.validate_function_pointer_value(signature, &expression)?;
             }
-            self.reject_discarded_const_pointer(
+            self.reject_discarded_qualifier(
                 parsed_type.interface_type,
                 pointee_constant,
+                parsed_type.pointee_is_volatile(),
                 &mut expression,
             )?;
             initializers.push(CStatement::Seq(
@@ -13164,12 +13467,13 @@ impl Parser {
                 }
                 {
                     let mut expression = self.parse_expression()?;
-                    self.reject_discarded_const_pointer(
+                    self.reject_discarded_qualifier(
                         self.variable_types
                             .get(&name)
                             .copied()
                             .unwrap_or(InterfaceType::Void),
                         self.variable_pointee_is_constant(&name),
+                        self.variable_pointee_is_volatile(&name),
                         &mut expression,
                     )?;
                     self.validate_function_pointer_assignment(&name, &expression)?;
@@ -13266,6 +13570,7 @@ impl Parser {
                     self.peek_next(),
                     Some(Token::LBracket | Token::Dot | Token::Arrow)
                 )
+            || self.call_postfix_statement_at(0) == Some(false)
         {
             return self.parse_memory_lvalue_statement(context, None);
         }
@@ -13311,9 +13616,10 @@ impl Parser {
             let mut value = self.parse_expression()?;
             if let Some(target_type) = self.source_expression_type(&target) {
                 self.validate_record_pointer_value(target_type, &value)?;
-                self.reject_discarded_const_pointer(
+                self.reject_discarded_qualifier(
                     target_type,
                     self.expression_pointee_is_constant(&target),
+                    self.expression_pointee_is_volatile(&target),
                     &mut value,
                 )?;
             }
@@ -13416,7 +13722,11 @@ impl Parser {
     fn prefix_starts_memory_lvalue(&self) -> bool {
         self.peek_n(1) == Some(&Token::Star)
             || matches!(self.peek_n(1), Some(Token::Ident(_)))
-                && matches!(self.peek_n(2), Some(Token::LBracket | Token::Arrow))
+                && matches!(
+                    self.peek_n(2),
+                    Some(Token::LBracket | Token::Arrow | Token::Dot)
+                )
+            || self.call_postfix_statement_at(1) == Some(false)
             || self.peek_n(1) == Some(&Token::LParen)
                 && !self.parenthesized_identifier_at(1)
                 && !self.is_type_start_at(2)
@@ -13466,6 +13776,7 @@ impl Parser {
             result_type: Some(InterfaceType::struct_type(&struct_name)),
             result_aggregate_layout: Some(layout),
             result_pointee_constant: false,
+            allocated_object: None,
             site: CSite::NONE,
             callee: None,
         });
@@ -13498,52 +13809,7 @@ impl Parser {
         {
             return Err(self.error_here("cannot discard const qualification from a call result"));
         }
-        if function_name == allocator::REALLOC {
-            if arguments.len() != 2 {
-                return Err(self.error_here(format!(
-                    "`realloc` expects two arguments, got {}",
-                    arguments.len()
-                )));
-            }
-            let (prefix, arguments) = self.lower_call_arguments(arguments)?;
-            let interface_type = self.variable_types.get(&target).copied();
-            let call = self.next_call_result;
-            self.next_call_result = self
-                .next_call_result
-                .checked_add(1)
-                .expect("too many calls");
-            return Ok(prepend_statements(
-                prefix,
-                CStatement::Seq(
-                    Box::new(CStatement::CallResult {
-                        aggregate_layout: None,
-                        call,
-                        function_name: function_name.clone(),
-                        arguments,
-                        result_type: interface_type,
-                        result_aggregate_layout: None,
-                        result_pointee_constant: false,
-                        callee: None,
-                        site: CSite::NONE,
-                    }),
-                    Box::new(CStatement::Assign {
-                        name: (target.clone()),
-                        expression: CExpression::StepResult {
-                            step: call,
-                            origin: crate::kernel::StepOrigin::Call(function_name),
-                            interface_type,
-                            pointee_constant: false,
-                        },
-                        prior_result: None,
-                        site: CSite::NONE,
-                    }),
-                ),
-            ));
-        }
-        if !matches!(
-            function_name.as_str(),
-            allocator::MALLOC | allocator::CALLOC
-        ) {
+        if allocator::named(&function_name).is_none() {
             if self.function_declaration_for_call(&function_name).is_some() {
                 let call = CExpression::Call {
                     function_name: function_name.clone(),
@@ -13606,19 +13872,124 @@ impl Parser {
                 site: CSite::NONE,
             });
         }
+        self.allocation_statement(target, function_name, arguments)
+    }
+
+    /// `target = allocator(arguments)`, for a call of a modeled allocator.
+    fn allocation_statement(
+        &mut self,
+        target: BindingName,
+        function_name: String,
+        arguments: Vec<CExpression>,
+    ) -> Result<CStatement, CSyntaxError> {
+        let target_type = self.variable_types.get(&target).copied();
+        self.check_allocation_arguments(target_type, &function_name, &arguments)?;
+        if function_name == allocator::REALLOC {
+            let (prefix, expression) =
+                self.allocation_result(target_type, function_name, arguments, false)?;
+            return Ok(prepend_statements(
+                prefix,
+                CStatement::Assign {
+                    name: target,
+                    expression,
+                    prior_result: None,
+                    site: CSite::NONE,
+                },
+            ));
+        }
+        let object_type = self.allocated_object(target_type);
         let zeroed = function_name == allocator::CALLOC;
-        let bytes = if zeroed {
-            let [count, element_size] = arguments.as_slice() else {
-                return Err(self.error_here(format!(
-                    "`calloc` expects two byte-count arguments, got {}",
-                    arguments.len()
-                )));
-            };
-            if let Some(target_struct) = self
-                .variable_types
-                .get(&target)
-                .and_then(|ty| ty.pointee()?.struct_name())
-            {
+        let bytes = arguments
+            .into_iter()
+            .reduce(|count, size| CExpression::Multiply(Box::new(count), Box::new(size)))
+            .expect("an allocation has a size");
+        Ok(CStatement::HeapAllocate {
+            target,
+            bytes,
+            zeroed,
+            object_type,
+            site: CSite::NONE,
+        })
+    }
+
+    /// An allocator call as a step whose result the rest of its statement
+    /// reads at `result_type`.
+    fn allocation_result(
+        &mut self,
+        result_type: Option<InterfaceType>,
+        function_name: String,
+        arguments: Vec<CExpression>,
+        pointee_constant: bool,
+    ) -> Result<(Vec<CStatement>, CExpression), CSyntaxError> {
+        self.check_allocation_arguments(result_type, &function_name, &arguments)?;
+        let allocated_object = (function_name != allocator::REALLOC)
+            .then(|| self.allocated_object(result_type))
+            .flatten();
+        let (mut prefix, arguments) = self.lower_call_arguments(arguments)?;
+        let call = self.next_call_result;
+        self.next_call_result = self
+            .next_call_result
+            .checked_add(1)
+            .expect("too many calls");
+        prefix.push(CStatement::CallResult {
+            aggregate_layout: None,
+            call,
+            function_name: function_name.clone(),
+            arguments,
+            result_type,
+            result_aggregate_layout: None,
+            result_pointee_constant: pointee_constant,
+            allocated_object,
+            callee: None,
+            site: CSite::NONE,
+        });
+        Ok((
+            prefix,
+            CExpression::StepResult {
+                step: call,
+                origin: crate::kernel::StepOrigin::Call(function_name),
+                interface_type: result_type,
+                pointee_constant,
+            },
+        ))
+    }
+
+    /// The object a block for `target`'s pointee holds: its access class,
+    /// size and alignment, where it is a record with a class.
+    fn allocated_object(
+        &self,
+        target: Option<InterfaceType>,
+    ) -> Option<(crate::kernel::effective_type::CAccessClass, u32, u32)> {
+        let layout = self.structs.get(target?.pointee()?.struct_name()?)?;
+        Some((
+            crate::kernel::effective_type::CAccessClass::Struct(layout.class.clone()?),
+            layout.size_bytes(),
+            layout.alignment_bytes,
+        ))
+    }
+
+    /// Checks an allocator call's argument count, and that `calloc`'s element
+    /// size is that of the pointer's target.
+    fn check_allocation_arguments(
+        &self,
+        target: Option<InterfaceType>,
+        function_name: &str,
+        arguments: &[CExpression],
+    ) -> Result<(), CSyntaxError> {
+        let (expected, described) = match function_name {
+            allocator::REALLOC => (2, "two arguments"),
+            allocator::CALLOC => (2, "two byte-count arguments"),
+            _ => (1, "one byte-count argument"),
+        };
+        if arguments.len() != expected {
+            return Err(self.error_here(format!(
+                "`{function_name}` expects {described}, got {}",
+                arguments.len()
+            )));
+        }
+        if function_name == allocator::CALLOC {
+            let element_size = &arguments[1];
+            if let Some(target_struct) = target.and_then(|ty| ty.pointee()?.struct_name()) {
                 let matches_target = match element_size {
                     CExpression::SizeOfStruct { name, .. } => name == target_struct,
                     CExpression::SizeOfType { interface_type, .. } => {
@@ -13632,7 +14003,7 @@ impl Parser {
                     )));
                 }
             } else {
-                let matches_target_element = match self.variable_types.get(&target).copied() {
+                let matches_target_element = match target {
                     Some(InterfaceType::Pointer(interned!(InterfaceType::Char(_)))) => matches!(
                         element_size,
                         CExpression::Int32Literal(1)
@@ -13650,10 +14021,7 @@ impl Parser {
                             }
                     ),
                     Some(InterfaceType::Pointer(t)) if t.get().is_c_arithmetic() => {
-                        let target_element = self
-                            .variable_types
-                            .get(&target)
-                            .copied()
+                        let target_element = target
                             .and_then(InterfaceType::pointee_type)
                             .expect("data pointer target has a pointee type");
                         matches!(
@@ -13691,38 +14059,8 @@ impl Parser {
                     ));
                 }
             }
-            CExpression::Multiply(Box::new(count.clone()), Box::new(element_size.clone()))
-        } else {
-            let [bytes] = arguments.as_slice() else {
-                return Err(self.error_here(format!(
-                    "`malloc` expects one byte-count argument, got {}",
-                    arguments.len()
-                )));
-            };
-            bytes.clone()
-        };
-        let object_type = self
-            .variable_types
-            .get(&target)
-            .and_then(|ty| ty.pointee())
-            .and_then(InterfaceType::struct_name)
-            .and_then(|tag| self.structs.get(tag))
-            .and_then(|layout| {
-                layout.class.clone().map(|class| {
-                    (
-                        crate::kernel::effective_type::CAccessClass::Struct(class),
-                        layout.size_bytes(),
-                        layout.alignment_bytes,
-                    )
-                })
-            });
-        Ok(CStatement::HeapAllocate {
-            target: (target),
-            bytes,
-            zeroed,
-            object_type,
-            site: CSite::NONE,
-        })
+        }
+        Ok(())
     }
 
     fn parse_expression(&mut self) -> Result<CExpression, CSyntaxError> {
@@ -13820,7 +14158,13 @@ impl Parser {
         }
 
         let mut value = self.parse_assignment()?;
-        self.reject_discarded_const_pointer(interface_type, pointee_constant, &mut value)?;
+        self.reject_discarded_qualifier(
+            interface_type,
+            pointee_constant,
+            matches!(&target, CAssignmentTarget::Variable(name)
+                if self.variable_pointee_is_volatile(name)),
+            &mut value,
+        )?;
         self.validate_char_pointer_assignment(interface_type, &mut value)?;
         self.validate_pointer_assignment(Some(interface_type), &mut value)?;
 
@@ -14056,6 +14400,7 @@ impl Parser {
                 | CStatement::FillArrayTail { .. }
                 | CStatement::BuiltinConstantP { .. }
                 | CStatement::Skip
+                | CStatement::DeclareStatic { .. }
                 | CStatement::Break
                 | CStatement::Continue
                 | CStatement::Goto { .. }
@@ -14373,6 +14718,7 @@ impl Parser {
             | CStatement::FillArrayTail { .. }
             | CStatement::BuiltinConstantP { .. }
             | CStatement::Skip
+            | CStatement::DeclareStatic { .. }
             | CStatement::Break
             | CStatement::Continue
             | CStatement::Goto { .. }
@@ -14486,6 +14832,19 @@ impl Parser {
             } => {
                 let expression = self.convert_struct_array_decay(&name, expression);
                 let checks = self.reject_unsequenced_target_update(&name, &expression)?;
+                let expression = match self.allocation_for(&name, expression) {
+                    Ok((function_name, arguments)) if prior_result.is_none() => {
+                        let mut allocation =
+                            self.allocation_statement(name, function_name, arguments)?;
+                        if let CStatement::HeapAllocate { site: written, .. } = &mut allocation {
+                            *written = site;
+                        }
+                        let allocation = self.lower_statement_calls(allocation)?;
+                        return Ok(prepend_statements(checks, allocation));
+                    }
+                    Ok(_) => unreachable!("an allocation leaves no prior value"),
+                    Err(expression) => expression,
+                };
                 let (mut prefix, expression) = self.lower_expression_calls(expression)?;
                 prefix.extend(checks);
                 Ok(prepend_statements(
@@ -14581,6 +14940,7 @@ impl Parser {
                 ))
             }
             CStatement::Return(expression, site) => {
+                let expression = Self::typed_allocation(expression, Some(self.current_return_type));
                 let (prefix, expression) = self.lower_expression_calls(expression)?;
                 Ok(prepend_statements(
                     prefix,
@@ -15060,6 +15420,7 @@ impl Parser {
         value: CExpression,
         stored_type: Option<InterfaceType>,
     ) -> Result<(Vec<CStatement>, CExpression, CExpression), CSyntaxError> {
+        let value = Self::typed_allocation(value, stored_type);
         if self.independent_member_assignment(&destination, &value) {
             let (prefix, value) = self.lower_expression_calls(value)?;
             return Ok((prefix, destination, value));
@@ -15722,6 +16083,53 @@ impl Parser {
         Ok(())
     }
 
+    /// The allocation `value` is, called at the type of local `name`: a bare
+    /// allocator call, or one cast to that type. Otherwise `value` itself.
+    fn allocation_for(
+        &self,
+        name: &BindingName,
+        value: CExpression,
+    ) -> Result<(String, Vec<CExpression>), CExpression> {
+        let call = match value {
+            CExpression::Cast {
+                expression,
+                interface_type,
+                ..
+            } if is_allocation(&expression)
+                && self.variable_types.get(name) == Some(&interface_type) =>
+            {
+                *expression
+            }
+            value if is_allocation(&value) => value,
+            value => return Err(value),
+        };
+        match call {
+            CExpression::Call {
+                function_name,
+                arguments,
+                ..
+            } => Ok((function_name, arguments)),
+            _ => unreachable!("an allocation is a call"),
+        }
+    }
+
+    /// Gives an uncast allocation the pointer type it is converted to.
+    fn typed_allocation(value: CExpression, target: Option<InterfaceType>) -> CExpression {
+        match target {
+            Some(interface_type) if interface_type.is_object_pointer() && is_allocation(&value) => {
+                CExpression::Cast {
+                    expression: Box::new(value),
+                    interface_type,
+                    struct_size: None,
+                    pointee_volatile: false,
+                    pointee_constant: false,
+                    explicit_qualification: false,
+                }
+            }
+            _ => value,
+        }
+    }
+
     fn lower_expression_calls(
         &mut self,
         expression: CExpression,
@@ -15778,6 +16186,16 @@ impl Parser {
             } => {
                 let value = self.convert_struct_array_decay(&name, *value);
                 let checks = self.reject_unsequenced_target_update(&name, &value)?;
+                let value = match self.allocation_for(&name, value) {
+                    Ok((function_name, arguments)) => {
+                        let allocation =
+                            self.allocation_statement(name.clone(), function_name, arguments)?;
+                        let mut steps = checks;
+                        steps.push(self.lower_statement_calls(allocation)?);
+                        return Ok((steps, CExpression::Variable(name)));
+                    }
+                    Err(value) => value,
+                };
                 let (mut prefix, value) = self.lower_expression_calls(value)?;
                 prefix.extend(checks);
                 // The assignment is a step of its own; the expression's value
@@ -15857,10 +16275,17 @@ impl Parser {
                 arguments,
                 position,
             } => {
+                if function_name == allocator::FREE {
+                    return Err(
+                        self.error_at_position(position, "`free` must be a statement of its own")
+                    );
+                }
                 if allocator::named(&function_name).is_some() {
                     return Err(self.error_at_position(
                         position,
-                        "allocation and deallocation builtins must be used in statement form",
+                        format!(
+                            "the type of this allocation is unknown; assign the result of `{function_name}` to a pointer, or cast it to its pointer type"
+                        ),
                     ));
                 }
                 let (mut prefix, arguments) = self.lower_call_arguments(arguments)?;
@@ -15883,6 +16308,7 @@ impl Parser {
                         arguments,
                         result_type: None,
                         result_pointee_constant: false,
+                        allocated_object: None,
                         result_aggregate_layout: Some(layout.clone()),
                         aggregate_layout: Some(layout),
                         callee: None,
@@ -15925,6 +16351,7 @@ impl Parser {
                     result_type: interface_type,
                     result_aggregate_layout: None,
                     result_pointee_constant: pointee_constant,
+                    allocated_object: None,
                     site: CSite::NONE,
                     callee: None,
                 });
@@ -15945,6 +16372,28 @@ impl Parser {
                 arguments,
                 position,
             } => self.lower_function_pointer_call(*function, signature, arguments, position),
+            // The cast gives the allocation the type C code reads it at.
+            CExpression::Cast {
+                expression,
+                interface_type,
+                pointee_constant,
+                ..
+            } if interface_type.is_object_pointer() && is_allocation(&expression) => {
+                let CExpression::Call {
+                    function_name,
+                    arguments,
+                    ..
+                } = *expression
+                else {
+                    unreachable!("an allocation is a call");
+                };
+                self.allocation_result(
+                    Some(interface_type),
+                    function_name,
+                    arguments,
+                    pointee_constant,
+                )
+            }
             CExpression::Cast {
                 expression,
                 interface_type,
@@ -16454,6 +16903,7 @@ impl Parser {
             result_type: Some(interface_type),
             result_aggregate_layout: None,
             result_pointee_constant: pointee_constant,
+            allocated_object: None,
             callee: Some(CCallee {
                 pointer: function,
                 signature,
@@ -16662,13 +17112,12 @@ impl Parser {
         }
     }
 
-    /// The modeled memory functions describe their native `void *` arguments
-    /// as byte ranges. Retag an object pointer for that contract after the
-    /// native call's qualifier checks. This is an implicit conversion: it
-    /// retains the argument's provenance, subobject bounds and qualifiers.
-    /// Ordinary functions, indirect calls and internal-linkage names keep
-    /// their own declared interfaces.
-    fn adapt_library_memory_argument(
+    /// Passing an object pointer to a `void *` parameter converts it, as an
+    /// explicit cast to `void *` does (C11 6.3.2.3p1, 6.5.2.2p7), whichever
+    /// function is called. Runs after the call's qualifier checks and keeps
+    /// the argument's provenance, subobject bounds and qualifiers. A character
+    /// pointer already views its bytes, and keeps its type.
+    fn convert_to_void_pointer_parameter(
         &self,
         function_name: Option<&str>,
         index: usize,
@@ -16679,28 +17128,29 @@ impl Parser {
         if self.variable_types.contains_key(&self.resolve_name(name)) {
             return;
         }
-        let Some(header) = self.function_declarations.get(name) else {
+        let Some(parameter) = self
+            .function_declarations
+            .get(name)
+            .and_then(|header| header.parameters.get(index))
+        else {
             return;
         };
-        let Some((library, function)) = standard_library::declared(header) else {
-            return;
-        };
-        if library.module.is_none() || !function.compatible(header) {
-            return;
-        }
-        let Some(parameter) = header.parameters.get(index) else {
-            return;
-        };
-        if parameter.interface_type != InterfaceType::Void.ptr()
+        let void_pointer = InterfaceType::Void.ptr();
+        if parameter.interface_type != void_pointer
             || !self
                 .source_expression_type(expression)
-                .is_some_and(|ty| decay_to_pointer(ty).is_object_pointer())
+                .map(decay_to_pointer)
+                .is_some_and(|ty| {
+                    ty.is_object_pointer()
+                        && ty != void_pointer
+                        && !ty.to_kernel_type().is_character_pointer()
+                })
         {
             return;
         }
         *expression = CExpression::Cast {
             expression: Box::new(std::mem::replace(expression, CExpression::Void)),
-            interface_type: InterfaceType::UInt8.ptr(),
+            interface_type: void_pointer,
             struct_size: None,
             pointee_volatile: false,
             pointee_constant: parameter.pointee_is_constant(),
@@ -16849,9 +17299,10 @@ impl Parser {
                 .and_then(|name| self.variable_types.callback(&self.resolve_name(name)))
                 .and_then(|signature| signature.parameters.get(argument_index))
             {
-                self.reject_discarded_const_pointer(
+                self.reject_discarded_qualifier(
                     parameter.interface_type,
                     parameter.pointee_constant,
+                    false,
                     &mut expression,
                 )?;
             }
@@ -16876,10 +17327,16 @@ impl Parser {
                         parameter.interface_type,
                         &mut expression,
                     )?;
+                    self.reject_discarded_volatile(
+                        parameter.interface_type,
+                        parameter.pointee_is_volatile(),
+                        &expression,
+                    )?;
                 } else {
-                    self.reject_discarded_const_pointer(
+                    self.reject_discarded_qualifier(
                         parameter.interface_type,
                         parameter.pointee_is_constant(),
+                        parameter.pointee_is_volatile(),
                         &mut expression,
                     )?;
                 }
@@ -16899,7 +17356,7 @@ impl Parser {
             {
                 return Err(self.error_here("`free` requires a pointer, not an aggregate value"));
             }
-            self.adapt_library_memory_argument(function_name, argument_index, &mut expression);
+            self.convert_to_void_pointer_parameter(function_name, argument_index, &mut expression);
             arguments.push(expression);
             match self.peek() {
                 Some(Token::Comma) => {
@@ -16979,9 +17436,10 @@ impl Parser {
     ) -> Result<Vec<CExpression>, CSyntaxError> {
         let mut arguments = self.parse_call_arguments(None)?;
         for (argument, parameter) in arguments.iter_mut().zip(signature.parameters()) {
-            self.reject_discarded_const_pointer(
+            self.reject_discarded_qualifier(
                 parameter.interface_type,
                 parameter.pointee_constant,
+                false,
                 argument,
             )?;
             self.validate_pointer_assignment(Some(parameter.interface_type()), argument)?;
@@ -17055,7 +17513,7 @@ impl Parser {
         expected: &CallbackInterface,
         expression: &CExpression,
     ) -> Result<(), CSyntaxError> {
-        if matches!(expression, CExpression::Int32Literal(0)) {
+        if is_null_pointer_constant(expression) {
             return Ok(());
         }
         match self.function_pointer_signature(expression) {
@@ -17811,9 +18269,10 @@ impl Parser {
     ) -> Result<CExpression, CSyntaxError> {
         self.reject_constant_lvalue_write(target)?;
         let mut value = value.clone();
-        self.reject_discarded_const_pointer(
+        self.reject_discarded_qualifier(
             interface_type,
             self.expression_pointee_is_constant(target),
+            self.expression_pointee_is_volatile(target),
             &mut value,
         )?;
         self.validate_pointer_assignment(Some(interface_type), &mut value)?;
@@ -18638,10 +19097,47 @@ impl Parser {
                     .values()
                     .any(|field| Some(field.interface_type) == expected.pointee())
             });
+        // A pointer to a structure object, suitably converted, points to its
+        // initial member, and vice versa (C11 6.7.2.1p15). Allow direct
+        // conversions between a struct pointer and a pointer to an initial
+        // embedded struct member (such as `(struct derived *)base_ptr`).
+        let has_initial_struct_member = |outer: InterfaceType, inner: InterfaceType| {
+            let Some(mut current_name) = outer.pointee().and_then(InterfaceType::struct_name)
+            else {
+                return false;
+            };
+            let Some(target_pointee) = inner.pointee().filter(|ty| ty.struct_name().is_some())
+            else {
+                return false;
+            };
+            for _ in 0..=self.structs.len() {
+                let Some(layout) = self.structs.get(current_name) else {
+                    return false;
+                };
+                let Some(first_struct) = layout.fields.values().find_map(|field| {
+                    (field.offset.bytes() == Some(0)
+                        && field.interface_type.struct_name().is_some())
+                    .then_some(field.interface_type)
+                }) else {
+                    return false;
+                };
+                if first_struct == target_pointee {
+                    return true;
+                }
+                let Some(next_name) = first_struct.struct_name() else {
+                    return false;
+                };
+                current_name = next_name;
+            }
+            false
+        };
+        let initial_struct_member = has_initial_struct_member(expected, actual)
+            || has_initial_struct_member(actual, expected);
         if expected == InterfaceType::Void.ptr()
             || actual == InterfaceType::Void.ptr()
             || signedness_cast
             || union_member
+            || initial_struct_member
             || representation_cast
         {
             return Ok(());
@@ -18844,13 +19340,9 @@ impl Parser {
                 )));
             }
             let pointer = offset_field_pointer(base.clone(), field.offset_bytes);
-            let pointer = if field.interface_type.array_length().is_some() {
-                CExpression::Subobject {
-                    pointer: Box::new(pointer),
-                    width: field.byte_width,
-                }
-            } else {
-                pointer
+            let pointer = CExpression::Subobject {
+                pointer: Box::new(pointer),
+                width: field.byte_width,
             };
             return Ok((pointer, field.interface_type, field.pointee_constant, None));
         }

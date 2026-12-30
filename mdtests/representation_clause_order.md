@@ -17,6 +17,7 @@ int example(void) {
 ```
 
 ```click
+import click::bytes;
 verifying "order.c";
 void transfer(uint8* d, const uint8* s, uint64 n, uint64 k) {
     requires n == 0u64 implies d != 0;
@@ -27,7 +28,19 @@ void transfer(uint8* d, const uint8* s, uint64 n, uint64 k) {
     ensures representation(d[0..k]) == old(representation(s[0..k]));
     ensures representation(d[0..n]) == old(representation(s[0..n]));
 }
-int32 example() { ensures result == 42; }
+int32 example() {
+    ensures result == 42;
+} by {
+    step_until(call(transfer, 0).entry);
+    apply(bytes::decode_pointer(&p));
+    have defined((&p)[0]) by { close(); }
+    step();
+    apply(bytes::decode_pointer(&q));
+    have defined((&q)[0]) by { close(); }
+    have q == &x by { close(); }
+    step();
+    close();
+}
 ```
 
 ```expect

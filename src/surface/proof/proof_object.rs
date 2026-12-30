@@ -4730,10 +4730,6 @@ impl<'a> Proof<'a> {
         }
     }
 
-    /// The same proof, attributing its next step to `site`: a position a
-    /// linear script runner computed for the written tactic it is about to
-    /// check, or one a phase driver restores. Diagnostic addressing only,
-    /// like [`Self::at_source_tactic`].
     /// The state whose bindings a step's C names mean, or `None` where the
     /// body's locals have left scope.
     pub(in crate::surface::proof) fn naming_state(&self) -> Option<&ExecutionState> {
@@ -4750,6 +4746,10 @@ impl<'a> Proof<'a> {
         }
     }
 
+    /// The same proof, attributing its next step to `site`: a position a
+    /// linear script runner computed for the written tactic it is about to
+    /// check, or one a phase driver restores. Diagnostic addressing only,
+    /// like [`Self::at_source_tactic`].
     pub(in crate::surface::proof) fn at_site(&self, site: &ProofStepSite) -> Self {
         Self {
             site: site.clone(),
