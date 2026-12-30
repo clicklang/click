@@ -330,7 +330,10 @@ is unavailable uses explicitly identified byte units.
 Pointer arithmetic stays inside the pointed-to object (C11 6.5.6p8): the
 result must designate an element of the object or the position one past its
 end. For a block whose size the kernel records, a local array or a heap
-allocation, the displacement is checked against that size. For a block
+allocation, the displacement is checked against that size, also when the
+pointer is known to be in that block only by an equality, as a call's result is
+(`mdtests/a_pointer_a_call_returned_does_not_step_out_of_its_object.md`); a
+`defined(p + k)` claim does not read that equality. For a block
 whose size it does not record, which is every pointer parameter and every
 symbolic or loaded pointer, the ranges the state holds in that block are the
 only bounds it knows: forming `p + k` owes that the result lies within an `owns`
