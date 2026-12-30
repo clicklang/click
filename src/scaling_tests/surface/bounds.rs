@@ -18,6 +18,7 @@ fn bound_lookup_and_forwarding() {
             Instance {
                 ty: one.clone(),
                 functions: BTreeMap::new(),
+                predicates: BTreeMap::new(),
                 laws: BTreeMap::new(),
                 sealed_after: None,
                 at: InstanceSite::default(),
@@ -35,6 +36,7 @@ fn bound_lookup_and_forwarding() {
                     Instance {
                         ty,
                         functions: BTreeMap::new(),
+                        predicates: BTreeMap::new(),
                         laws: BTreeMap::new(),
                         sealed_after: None,
                         at: InstanceSite::default(),
@@ -57,6 +59,7 @@ fn bound_lookup_and_forwarding() {
                         Instance {
                             ty: one.clone(),
                             functions: BTreeMap::new(),
+                            predicates: BTreeMap::new(),
                             laws: BTreeMap::new(),
                             sealed_after: None,
                             at: InstanceSite::default()
@@ -82,16 +85,21 @@ fn bound_member_lookup() {
         let mut members = String::new();
         let mut bindings = String::new();
         for i in 0..size {
-            members.push_str(&format!("function f{i}(x: T) -> T; "));
-            bindings.push_str(&format!("function f{i} = identity; "));
+            members.push_str(&format!("function f{i}(x: T) -> T; predicate p{i}(x: T); "));
+            bindings.push_str(&format!(
+                "function f{i} = identity; predicate p{i} = positive; "
+            ));
         }
         let file = parser::parse(&format!(
             "bound B<T> {{ {members} }} function identity(x: int32) -> int32 {{ x }}
+             predicate positive(x: int32) {{ x > 0 }}
              instance B<int32> {{ {bindings} }}"
         ))
         .unwrap();
         let functions =
             ClickFunctionEnvironment::new(file.click_function_definitions()).with_bounds(&file);
+        let predicates = PredicateEnvironment::new(file.predicate_definitions());
+        let definitions = SpecDefinitions::new(&predicates, &functions);
         let arguments = generics::TypeSubstitution::from([(
             "T".into(),
             ClickType::Program(InterfaceType::Int32),
@@ -101,6 +109,10 @@ fn bound_member_lookup() {
             let actual = select_function(&functions, member, &arguments).unwrap();
             assert_eq!(actual.name(), "identity");
             assert!(functions.get("B::missing").is_none());
+            let member = predicates.get("B::p0").unwrap();
+            let implementation = select_predicate(definitions, member, &arguments).unwrap();
+            assert_eq!(implementation.name(), "positive");
+            assert!(predicates.get("B::missing").is_none());
         });
         samples.push(cost);
     }
@@ -126,6 +138,7 @@ fn bound_forwarding_checks_only_the_written_applications() {
             Instance {
                 ty: ClickType::Integer,
                 functions: BTreeMap::new(),
+                predicates: BTreeMap::new(),
                 laws: BTreeMap::from([("same".into(), "proof".into())]),
                 sealed_after: Some(1),
                 at: InstanceSite::default(),

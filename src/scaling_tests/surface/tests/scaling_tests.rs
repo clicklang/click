@@ -96,10 +96,10 @@ fn a_freed_pointer_check_reads_only_the_folded_owner_of_its_cell() {
     assert!(folded_owner_fact_work(4, 1, false).is_empty());
 }
 
-/// The work of the two parts of finding the names of the block a call frees,
+/// The work of the parts of finding the names of the block a call frees,
 /// beside `held` other resources of the family and with `facts` more
 /// pointers in each.
-fn freed_block_names_work(held: usize, facts: usize) -> [usize; 2] {
+fn freed_block_names_work(held: usize, facts: usize) -> [usize; 3] {
     use crate::instrumentation::{VerificationEvent, collect};
 
     let each =
@@ -119,7 +119,12 @@ fn freed_block_names_work(held: usize, facts: usize) -> [usize; 2] {
     );
     let (verified, events) = collect(|| verify_c_sources(&click, &[("t.c", &c)]));
     verified.unwrap_or_else(|error| panic!("held {held}, facts {facts}: {}", error.message()));
-    ["names of freed blocks", "memory held before a freeing call"].map(|operation| {
+    [
+        "names of freed blocks",
+        "memory held before a freeing call",
+        "other names of a freed block",
+    ]
+    .map(|operation| {
         let work = events
             .iter()
             .filter_map(|event| match event {
@@ -141,7 +146,7 @@ fn a_call_that_frees_reads_only_what_it_consumes() {
     let held = [0, 4, 16].map(|held| freed_block_names_work(held, 1));
     let facts = [2, 4, 8, 16].map(|facts| freed_block_names_work(0, facts));
     eprintln!("beside 0, 4 and 16 other resources {held:?}, for 2, 4, 8 and 16 facts {facts:?}");
-    for part in [0, 1] {
+    for part in [0, 1, 2] {
         let held = held.map(|work| work[part]);
         assert!(held.iter().all(|work| *work <= held[0] + 16), "{held:?}");
         let facts = facts.map(|work| work[part]);
@@ -15717,6 +15722,52 @@ fn the_earlier_names_of_given_up_blocks_cost_what_the_call_is_given() {
 /// of which owns `blocks` blocks in one arm and names them there by its fields,
 /// while the function holds `kept` others.
 fn work_of_a_call_lent_open_cases(given: usize, blocks: usize, kept: usize) -> usize {
+    work_of_a_call_lent_blocks(
+        given,
+        blocks,
+        kept,
+        |_| String::new(),
+        |owned| {
+            let owned: String = (0..blocks).map(owned).collect();
+            format!(
+                "match m {{ Maybe::None => {{ owns *b; }}, Maybe::Some => {{ owns *b; {owned} }}, }}"
+            )
+        },
+    )
+}
+
+/// The same with no case, where each field names its block through a witness.
+fn work_of_a_call_lent_witnesses(given: usize, blocks: usize, kept: usize) -> usize {
+    let witness = |index| {
+        format!("let t{index}: struct item* where address(b->p{index}) == address(t{index}); ")
+    };
+    work_of_a_call_lent_blocks(given, blocks, kept, witness, |owned| {
+        let owned = |index: usize| {
+            owned(index).replace(
+                &format!("fact b->p{index} == q{index};"),
+                &format!("fact t{index} == q{index};"),
+            )
+        };
+        let (facts, owns): (Vec<_>, Vec<_>) = (0..blocks)
+            .map(|index| {
+                let clauses = owned(index);
+                let (fact, owns) = clauses.split_once("; ").unwrap();
+                (format!("{fact}; "), owns.to_owned())
+            })
+            .unzip();
+        format!("owns *b; {}{}", owns.concat(), facts.concat())
+    })
+}
+
+/// The work of a call lent `given` resources that own `blocks` blocks each, as
+/// `body` writes them, while the function holds `kept` others.
+fn work_of_a_call_lent_blocks(
+    given: usize,
+    blocks: usize,
+    kept: usize,
+    witness: impl Fn(usize) -> String,
+    body: impl Fn(&dyn Fn(usize) -> String) -> String,
+) -> usize {
     use crate::instrumentation::{VerificationEvent, collect};
 
     let each =
@@ -15727,8 +15778,8 @@ fn work_of_a_call_lent_open_cases(given: usize, blocks: usize, kept: usize) -> u
         })
     };
     let c = format!(
-        "struct box {{ {} }};\nvoid may(int e{});\nvoid f(int e{}{}) {{\n    may(e{});\n}}\n",
-        each(blocks, &|index| format!("int *p{index}; ")),
+        "struct item {{ int v; }};\nstruct box {{ {} }};\nvoid may(int e{});\nvoid f(int e{}{}) {{\n    may(e{});\n}}\n",
+        each(blocks, &|index| format!("struct item *p{index}; ")),
         of_type(given, "b", " *"),
         of_type(given, "b", " *"),
         of_type(kept, "k", " *"),
@@ -15742,10 +15793,7 @@ fn work_of_a_call_lent_open_cases(given: usize, blocks: usize, kept: usize) -> u
 spec enum Maybe {{ None, Some }}
 resource held(b: struct box*) {{
     field m: Maybe;
-{}    match m {{
-        Maybe::None => {{ owns *b; }},
-        Maybe::Some => {{ owns *b; {} }},
-    }}
+{}    {}{}
 }}
 extern void may(int32 e{}) {{
 {lent}}}
@@ -15757,8 +15805,11 @@ void f(int32 e{}{}) {{
     close();
 }}
 "#,
-        each(blocks, &|index| format!("    field q{index}: int32*;\n")),
         each(blocks, &|index| format!(
+            "    field q{index}: struct item*;\n"
+        )),
+        each(blocks, &witness),
+        body(&|index| format!(
             "fact b->p{index} == q{index}; owns *(b->p{index}); owns allocation(b->p{index}, 4); "
         )),
         of_type(given, "b", "* "),
@@ -15805,6 +15856,25 @@ fn the_names_an_open_case_gives_blocks_cost_what_the_call_is_lent() {
         "the names grow faster than the arm that states them: {blocks:?}"
     );
     let kept = [2, 8, 32].map(|size| work_of_a_call_lent_open_cases(1, 1, size));
+    assert!(
+        kept[2] <= kept[0] + kept[0] / 4,
+        "the names are looked for in what the call is not lent: {kept:?}"
+    );
+}
+
+#[test]
+fn the_names_witnesses_give_blocks_cost_what_the_call_is_lent() {
+    let given = [2, 8, 32].map(|size| work_of_a_call_lent_witnesses(size, 1, 0));
+    assert!(
+        given[0] > 0 && given.windows(2).all(|pair| pair[1] <= 5 * pair[0]),
+        "the names grow faster than the resources lent: {given:?}"
+    );
+    let blocks = [2, 8, 32].map(|size| work_of_a_call_lent_witnesses(1, size, 0));
+    assert!(
+        blocks.windows(2).all(|pair| pair[1] <= 5 * pair[0]),
+        "the names grow faster than the body that states them: {blocks:?}"
+    );
+    let kept = [2, 8, 32].map(|size| work_of_a_call_lent_witnesses(1, 1, size));
     assert!(
         kept[2] <= kept[0] + kept[0] / 4,
         "the names are looked for in what the call is not lent: {kept:?}"

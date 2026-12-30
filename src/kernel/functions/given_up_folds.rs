@@ -129,6 +129,7 @@ struct FoldCase<'a> {
 struct CaseFacts<'a> {
     /// Those of the bodies around it.
     around: Option<std::rc::Rc<CaseFacts<'a>>>,
+    definition: &'a CompositeResourceDefinition,
     /// Where to read them, before what the body owns.
     evaluation: ExecutionState,
     contains: &'a [ResourceSpec],
@@ -142,10 +143,10 @@ struct CaseFacts<'a> {
 impl CaseFacts<'_> {
     fn names(&self, assumptions: &PureFactContext) -> &BlockNamesInBodies {
         self.names.get_or_init(|| {
-            let stated = binding_free_body_facts(
+            let (_, stated) = read_body(
+                self.definition,
                 self.evaluation.clone(),
-                self.contains,
-                self.facts,
+                (self.contains, self.facts),
                 &self.bound,
                 assumptions,
             );
@@ -228,8 +229,8 @@ impl<'a> FoldCase<'a> {
     /// beside `contains`.
     fn stating(
         mut self,
-        contains: &'a [ResourceSpec],
-        facts: &'a [SpecProposition],
+        definition: &'a CompositeResourceDefinition,
+        (contains, facts): (&'a [ResourceSpec], &'a [SpecProposition]),
         bound: Vec<BindingName>,
         evaluation: &ExecutionState,
     ) -> Self {
@@ -238,6 +239,7 @@ impl<'a> FoldCase<'a> {
         }
         self.stated = Some(std::rc::Rc::new(CaseFacts {
             around: self.stated.take(),
+            definition,
             evaluation: evaluation.clone(),
             contains,
             facts,
@@ -253,7 +255,9 @@ impl<'a> FoldCase<'a> {
         let mut names = Vec::new();
         let mut stated = self.stated.as_deref();
         while let Some(facts) = stated {
-            names.extend(facts.names(assumptions).of(start));
+            // Whoever marks the block looks for what each name was before.
+            let nothing = ResourceContext::new();
+            names.extend(facts.names(assumptions).of(start, || &nothing, assumptions));
             stated = facts.around.as_deref();
         }
         names
@@ -543,6 +547,12 @@ fn stated_witnesses(
                 operator: ComparisonOperator::Equal,
                 right,
             } => {
+                // Pointers with one address are one pointer to a fact.
+                let pointers = operand_of_address(left).zip(operand_of_address(right));
+                let (left, right) = match &pointers {
+                    Some((left, right)) => (left, right),
+                    None => (left, right),
+                };
                 for (side, other) in [(left, right), (right, left)] {
                     if let Some((name, value)) = solved_for_a_variable(side, other)
                         && let Some(witness) = witnesses.get(name)
@@ -555,6 +565,19 @@ fn stated_witnesses(
         }
     }
     stated
+}
+
+/// The `pointer` of `address(pointer)`, or of another cast to an unsigned word.
+fn operand_of_address(word: &SpecExpression) -> Option<SpecExpression> {
+    match word {
+        SpecExpression::Cast(operand, ProgramType::UInt64) => Some((**operand).clone()),
+        SpecExpression::ProgramExpression(ProgramExpression::Cast {
+            expression,
+            target_type: ProgramType::UInt64,
+            ..
+        }) => Some(SpecExpression::ProgramExpression((**expression).clone())),
+        _ => None,
+    }
 }
 
 /// The variable `side` is, or is a constant number of bytes from, and its value
@@ -601,6 +624,43 @@ fn solved_for_a_variable<'a>(
     Some((name, value))
 }
 
+/// Adds the memory that `clauses`, of `definition`, own to what `evaluation`
+/// holds, and binds the witnesses that its facts give there. Each clause is read
+/// again only after a witness was bound.
+fn hold_cells_and_bind_witnesses<'a>(
+    definition: &CompositeResourceDefinition,
+    evaluation: &mut ExecutionState,
+    clauses: impl Iterator<Item = &'a ResourceSpec>,
+    assumptions: &PureFactContext,
+) {
+    let mut clauses: Vec<_> = clauses.collect();
+    let mut stated = stated_witnesses(definition);
+    loop {
+        clauses.retain(|clause| {
+            crate::instrumentation::record_deterministic_work(1);
+            if !matches!(clause.term(), ResourceTerm::Memory(_)) {
+                return false;
+            }
+            let Ok(Ok(cells)) = evaluate_function_resource_spec(
+                evaluation,
+                clause,
+                assumptions,
+                &mut ExecutionBudget::beside_live_state(),
+            ) else {
+                return true;
+            };
+            let held = evaluation.resources.clone();
+            evaluation.resources = held.unchecked_with_facts([cells]);
+            false
+        });
+        // A witness is the pointer its `where` clause equates it with, which
+        // may be in one of those cells. Each round binds one or is the last.
+        if !bind_stated_witnesses(&mut stated, evaluation, assumptions) {
+            break;
+        }
+    }
+}
+
 /// Binds each witness in `stated` whose value can be read at `evaluation`, and
 /// drops its entries. Whether there was one.
 fn bind_stated_witnesses(
@@ -617,6 +677,10 @@ fn bind_stated_witnesses(
         let Some(value) = clause_argument(evaluation, value, assumptions) else {
             return true;
         };
+        // An integer cast to a word is not a pointer witness's value.
+        if value.pointer().is_none() && matches!(witness.program_type(), ProgramType::Pointer(_)) {
+            return false;
+        }
         evaluation.locals.set_typed(
             witness.binding_name().clone(),
             value,
@@ -865,32 +929,8 @@ fn read_fold<'a>(
     if inside.is_some() {
         // The cells the clauses below may read a pointer from.
         let in_arms = arms.iter().flat_map(|arm| &arm.contains);
-        let mut clauses: Vec<_> = definition.contains.iter().chain(in_arms).collect();
-        let mut stated = stated_witnesses(definition);
-        loop {
-            clauses.retain(|clause| {
-                crate::instrumentation::record_deterministic_work(1);
-                if !matches!(clause.term(), ResourceTerm::Memory(_)) {
-                    return false;
-                }
-                let Ok(Ok(cells)) = evaluate_function_resource_spec(
-                    &evaluation,
-                    clause,
-                    assumptions,
-                    &mut ExecutionBudget::beside_live_state(),
-                ) else {
-                    return true;
-                };
-                let held = evaluation.resources.clone();
-                evaluation.resources = held.unchecked_with_facts([cells]);
-                false
-            });
-            // A witness is the pointer its `where` clause equates it with, which
-            // may be in one of those cells. Each round binds one or is the last.
-            if !bind_stated_witnesses(&mut stated, &mut evaluation, assumptions) {
-                break;
-            }
-        }
+        let clauses = definition.contains.iter().chain(in_arms);
+        hold_cells_and_bind_witnesses(definition, &mut evaluation, clauses, assumptions);
     }
     if let Some(condition) = &definition.condition {
         case.conditions.push(FoldCondition {
@@ -901,12 +941,10 @@ fn read_fold<'a>(
         });
     }
     if undecided.is_some() {
-        let witnesses = definition.witnesses.iter();
-        let bound = witnesses.map(|witness| witness.binding_name().clone());
         case = case.stating(
-            &definition.contains,
-            &definition.facts,
-            bound.collect(),
+            definition,
+            (&definition.contains, &definition.facts),
+            Vec::new(),
             &unread,
         );
     }
@@ -919,7 +957,7 @@ fn read_fold<'a>(
             let mut case = case.in_arm(place.unwrap_or_default(), open);
             if open {
                 let bound = arm.bindings.iter().map(BindingName::from).collect();
-                case = case.stating(&arm.contains, &arm.facts, bound, &unread);
+                case = case.stating(definition, (&arm.contains, &arm.facts), bound, &unread);
             }
             (arm, case)
         })
@@ -1166,16 +1204,37 @@ pub(in crate::kernel) fn blocks_left_unowned<'a>(
         .collect()
 }
 
+/// What the resource bodies with a case or a witness own and state, with those
+/// of the named resources inside them.
+#[derive(Default)]
+struct ReadBodies {
+    memory: Vec<ResourceFact>,
+    facts: Vec<Proposition>,
+}
+
 /// `assumptions` with the facts that the bodies of `folds`, and of the named
 /// resources inside them, state at `state`, for bodies with no case or condition
 /// left to choose. They say which pointer a cell holds. A fact that names a
-/// witness or a binding of the case is left out. A family is not read again below itself. The work is the clauses of the
-/// definitions read.
+/// binding of the case, or a witness with no known value, is left out. A family
+/// is not read again below itself. The work is the clauses of the definitions
+/// read.
 pub(in crate::kernel) fn with_fold_facts<'a>(
+    assumptions: PureFactContext,
+    folds: impl IntoIterator<Item = &'a ResourceFact>,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+) -> PureFactContext {
+    read_bodies_of(assumptions, folds, definitions, state, &mut None)
+}
+
+/// [`with_fold_facts`], adding what each body read with a case or a witness owns
+/// and states to `read`, if it is given.
+fn read_bodies_of<'a>(
     mut assumptions: PureFactContext,
     folds: impl IntoIterator<Item = &'a ResourceFact>,
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
+    read: &mut Option<&mut ReadBodies>,
 ) -> PureFactContext {
     let mut pending: Vec<_> = folds
         .into_iter()
@@ -1184,7 +1243,7 @@ pub(in crate::kernel) fn with_fold_facts<'a>(
         .collect();
     while let Some((fold, inside)) = pending.pop() {
         let mut stated = Vec::new();
-        let (_, matched) = instance_body_and_matched_children(
+        let (owned, matched) = instance_body_and_matched_children(
             &fold,
             definitions,
             state,
@@ -1192,6 +1251,13 @@ pub(in crate::kernel) fn with_fold_facts<'a>(
             Some(&mut stated),
             &mut None,
         );
+        // The caller opened the folds given itself, up to the bodies read here.
+        if let Some(read) = read
+            && !inside.is_empty()
+        {
+            read.memory.extend(owned);
+            read.facts.extend(stated.iter().cloned());
+        }
         assumptions = stated
             .into_iter()
             .fold(assumptions, PureFactContext::assume_proposition);
@@ -1220,26 +1286,29 @@ pub(in crate::kernel) fn with_fold_facts<'a>(
                 {
                     continue;
                 }
-                let witnesses = definition.witnesses.iter();
-                let bound: Vec<_> = witnesses
-                    .map(|witness| witness.binding_name().clone())
-                    .collect();
                 (
                     &definition.contains,
                     &definition.children,
                     &definition.facts,
-                    bound,
+                    Vec::new(),
                 )
             };
-            let Ok(mut evaluation) = instance_body_evaluation(state, instance, definition) else {
+            let Ok(evaluation) = instance_body_evaluation(state, instance, definition) else {
                 continue;
             };
-            let stated =
-                binding_free_body_facts(evaluation.clone(), contains, facts, &bound, &assumptions);
-            let body = body_reading(&assumptions);
-            if !children.is_empty() {
-                evaluation.resources = cells_owned(contains, &evaluation, &body);
+            let (evaluation, stated) = read_body(
+                definition,
+                evaluation,
+                (contains, facts),
+                &bound,
+                &assumptions,
+            );
+            if let Some(read) = read {
+                read.memory
+                    .extend(evaluation.resources.facts().iter().cloned());
+                read.facts.extend(stated.iter().cloned());
             }
+            let body = body_reading(&assumptions);
             let children = children.iter().filter_map(|child| {
                 unmatched_body_child(instance, child, definitions, &evaluation, &body)
             });
@@ -1266,22 +1335,32 @@ fn body_reading(assumptions: &PureFactContext) -> PureFactContext {
         .assume_held_resource_domains()
 }
 
-/// The comparisons among `facts`, of a body that owns `contains`, that name none
-/// of `bound`, read at `evaluation` with those cells held.
-fn binding_free_body_facts(
+/// The body of `definition` that owns `contains` and states `facts`, read at
+/// `evaluation`: the same with its memory held and its witnesses bound, and the
+/// comparisons among its facts that name none of `bound` or a witness with no
+/// known value.
+fn read_body(
+    definition: &CompositeResourceDefinition,
     mut evaluation: ExecutionState,
-    contains: &[ResourceSpec],
-    facts: &[SpecProposition],
+    (contains, facts): (&[ResourceSpec], &[SpecProposition]),
     bound: &[BindingName],
     assumptions: &PureFactContext,
-) -> Vec<Proposition> {
+) -> (ExecutionState, Vec<Proposition>) {
     let assumptions = body_reading(assumptions);
-    evaluation.resources = cells_owned(contains, &evaluation, &assumptions);
+    evaluation.resources = ResourceContext::new_with_equalities(&assumptions);
+    hold_cells_and_bind_witnesses(definition, &mut evaluation, contains.iter(), &assumptions);
+    let witnesses = definition
+        .witnesses
+        .iter()
+        .map(ProgramParameter::binding_name);
+    let unknown = witnesses.filter(|witness| evaluation.locals.get(witness).is_none());
+    let bound: Vec<_> = bound.iter().chain(unknown).cloned().collect();
     let facts = facts.iter().filter(|fact| {
         matches!(fact, SpecProposition::Comparison { left, right, .. }
-            if names_none_of(left, bound) && names_none_of(right, bound))
+            if names_none_of(left, &bound) && names_none_of(right, &bound))
     });
-    lowered_body_facts(&evaluation, contains, facts.collect(), &assumptions).collect()
+    let stated = lowered_body_facts(&evaluation, contains, facts.collect(), &assumptions).collect();
+    (evaluation, stated)
 }
 
 /// Whether `side` of a fact is a value, a field, a C expression or a cell at one
@@ -1297,23 +1376,6 @@ fn names_none_of(side: &SpecExpression, bound: &[BindingName]) -> bool {
         }
         _ => false,
     }
-}
-
-/// The memory that `clauses` own, where they evaluate.
-fn cells_owned(
-    clauses: &[ResourceSpec],
-    evaluation: &ExecutionState,
-    assumptions: &PureFactContext,
-) -> ResourceContext {
-    let cells = clauses.iter().filter_map(|clause| {
-        crate::instrumentation::record_deterministic_work(1);
-        matches!(clause.term(), ResourceTerm::Memory(_)).then_some(())?;
-        let mut budget = ExecutionBudget::beside_live_state();
-        evaluate_function_resource_spec(evaluation, clause, assumptions, &mut budget)
-            .ok()?
-            .ok()
-    });
-    ResourceContext::new_with_equalities(assumptions).unchecked_with_facts(cells)
 }
 
 /// The starts of the blocks `held` owns, by an allocation or a fold.
@@ -1730,10 +1792,16 @@ fn arm_puts_at_null(
         return false;
     };
     let bound: Vec<_> = arm.bindings.iter().map(BindingName::from).collect();
-    let stated =
-        binding_free_body_facts(evaluation, &arm.contains, &arm.facts, &bound, assumptions)
-            .into_iter()
-            .fold(assumptions.clone(), PureFactContext::assume_proposition);
+    let (_, stated) = read_body(
+        definition,
+        evaluation,
+        (&arm.contains, &arm.facts),
+        &bound,
+        assumptions,
+    );
+    let stated = stated
+        .into_iter()
+        .fold(assumptions.clone(), PureFactContext::assume_proposition);
     pointers_proven_equal_for_memory_resolution(start, &Address::null(), &stated)
 }
 
@@ -1957,15 +2025,7 @@ pub(in crate::kernel) fn with_other_names(
             let stated = BlockNamesInBodies::stated_by(&opened.facts, assumptions);
             let mut named = Vec::with_capacity(blocks.len());
             for (start, size) in blocks {
-                let mut names = stated.of(&start);
-                // Only an address read from a cell had names before.
-                if start.as_loaded_value().is_some() {
-                    names.extend(crate::kernel::eval::names_before_kept_calls(
-                        &start,
-                        &opened.memory,
-                        assumptions,
-                    ));
-                }
+                let mut names = stated.of(&start, || &opened.memory, assumptions);
                 names.push(start);
                 names.retain(|name| {
                     kept.and_then(|kept| {
@@ -1999,7 +2059,15 @@ pub(in crate::kernel) fn held_with_given<'a>(
 ) -> HeldWithGiven {
     let mut facts = Vec::new();
     let given: Vec<_> = given.collect();
-    let in_arms = cells_of_decided_arms(&given, definitions, state, assumptions);
+    // A body with a case or a witness is not opened below.
+    let mut read = ReadBodies::default();
+    read_bodies_of(
+        assumptions.clone(),
+        given.iter().copied(),
+        definitions,
+        state,
+        &mut Some(&mut read),
+    );
     let given = given.into_iter();
     let given =
         ResourceContext::new_with_equalities(assumptions).unchecked_with_facts(given.cloned());
@@ -2017,65 +2085,9 @@ pub(in crate::kernel) fn held_with_given<'a>(
     let memory = kept
         .clone()
         .unchecked_with_facts(opened.memory_input_facts().keys().cloned())
-        .unchecked_with_facts(in_arms);
+        .unchecked_with_facts(read.memory);
+    facts.extend(read.facts);
     HeldWithGiven { memory, facts }
-}
-
-/// The memory that the bodies of `given`, and of the named resources inside
-/// them, own in an arm that `assumptions` decide. A family is not read again
-/// below itself. The work is the clauses of the definitions read.
-fn cells_of_decided_arms(
-    given: &[&ResourceFact],
-    definitions: &[CompositeResourceDefinition],
-    state: &ExecutionState,
-    assumptions: &PureFactContext,
-) -> Vec<ResourceFact> {
-    let mut cells = Vec::new();
-    let mut pending: Vec<_> = given
-        .iter()
-        .filter(|fact| fact.is_own())
-        .map(|fact| ((*fact).clone(), BTreeSet::new()))
-        .collect();
-    while let Some((fact, inside)) = pending.pop() {
-        let (_, matched) = instance_body_and_matched_children(
-            &fact,
-            definitions,
-            state,
-            assumptions,
-            None,
-            &mut None,
-        );
-        for fact in matched {
-            let Resource::Instance(instance) = fact.resource() else {
-                continue;
-            };
-            let mut inside = inside.clone();
-            let Some(definition) = composite_definition(definitions, instance.name())
-                .filter(|definition| inside.insert(definition.name()))
-            else {
-                continue;
-            };
-            let Ok((arm, _)) =
-                selected_instance_match_arm(instance, definition, definitions, assumptions)
-            else {
-                continue;
-            };
-            let Ok(mut evaluation) = instance_body_evaluation(state, instance, definition) else {
-                continue;
-            };
-            let body = body_reading(assumptions);
-            evaluation.resources = cells_owned(&arm.contains, &evaluation, &body);
-            cells.extend(evaluation.resources.facts().iter().cloned());
-            let children = arm.children.iter().filter_map(|child| {
-                unmatched_body_child(instance, child, definitions, &evaluation, &body)
-            });
-            pending.extend(children.map(|child| {
-                let child = ResourceFact::own(Resource::Instance(child));
-                (child, inside.clone())
-            }));
-        }
-    }
-    cells
 }
 
 impl ExecutionState {

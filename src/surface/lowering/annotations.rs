@@ -3842,9 +3842,12 @@ fn reachable_predicate_bodies<'p>(
             continue;
         };
         let mut called = BTreeSet::new();
-        crate::surface::validation::collect_called_predicates(definition.body(), &mut called);
+        let Some(body) = definition.body() else {
+            continue;
+        };
+        crate::surface::validation::collect_called_predicates(body, &mut called);
         queue.extend(called);
-        reached.push((definition.name(), definition.body()));
+        reached.push((definition.name(), body));
     }
     reached
 }
@@ -4218,12 +4221,30 @@ fn loop_resource_declarations(
                 continue;
             }
             let resource = &loop_resource_with_field_schema(resource, resource_environment)?;
+            let start = declaration.specs.len();
             append_entry_resource_specs(
                 resource,
                 parsed_function.parameters(),
                 resource_environment,
                 &mut declaration.specs,
             )?;
+            if let ResourceClause::Named { binding, .. } = resource
+                && binding.shared
+            {
+                let definitions =
+                    crate::surface::verification::prepared_composite_resource_definitions(
+                        resource_environment,
+                        lowerer.spec_definitions,
+                    )?;
+                for spec in &mut declaration.specs[start..] {
+                    *spec = spec
+                        .clone()
+                        .with_instance_access(crate::kernel::InstanceAccess::Shared, definitions)
+                        .map_err(|message| {
+                            ClickError::new(message).with_kind(crate::surface::ClickErrorKind::Type)
+                        })?;
+                }
+            }
         }
         if let Some(loop_bindings) = bindings {
             for spec in &mut declaration.specs[loop_start..] {
@@ -5921,11 +5942,13 @@ impl AnnotationLowerer<'_> {
         arguments: &[crate::surface::SurfaceArgument],
         environment: &SpecElaborationContext,
     ) -> Result<SpecProposition, String> {
-        if self.unfolding_predicates.is_some() {
+        if self.unfolding_predicates.is_some()
+            && let Some(body) = definition.body()
+        {
             let scope = predicate_scope::PredicateScope::new(definition.parameters());
             let body = self
                 .elaborator()
-                .elaborate_clause(definition.body(), &TypingEnvironment::in_scope(&scope));
+                .elaborate_clause(body, &TypingEnvironment::in_scope(&scope));
             return self.lower_inlined_predicate(definition, arguments, &body, environment);
         }
         let whole_state = self
@@ -6060,7 +6083,7 @@ impl AnnotationLowerer<'_> {
         #[cfg(debug_assertions)]
         crate::instrumentation::uncharged_debug_check(|| {
             let here = self.elaborator().elaborate_clause(
-                definition.body(),
+                definition.body().expect("inlined predicate definition"),
                 &TypingEnvironment::of(&predicate_environment),
             );
             assert!(

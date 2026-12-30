@@ -3,6 +3,7 @@
 //
 // A collection's consuming method specifies its preconditions and
 // ownership in the same way as other functions.
+predicate Destruct::ready in "library/rust/destruct.click" = requires(Destruct::drop_glue);
 indexed Vec in "library/rust/vec.click" length click::rust::vec::len element click::rust::vec::get cleanup Vec::drop;
 layout Vec global 3 words;
 indexed VecDeque in "library/rust/deque.click" length click::rust::deque::count element click::rust::deque::item cleanup VecDeque::drop;

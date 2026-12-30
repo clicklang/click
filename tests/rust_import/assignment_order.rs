@@ -2,6 +2,51 @@ use super::*;
 
 const SIDECAR: &str = include_str!("../../design/charon-trial/assignment-order/order.click");
 
+#[test]
+fn a_rust_predicate_instance_can_select_another_functions_preconditions() {
+    let p = Project::from_fixture("design/charon-trial/assignment-order");
+    let source = SIDECAR.replacen(
+        "fn swap(a: u32, b: u32) -> u32 {\n    ensures result == a;\n}",
+        "bound Release<T> { predicate ready(value: T); }
+         instance Release<uint32> { predicate ready = requires(take_then_test); }
+
+         theorem logical<X: Destruct>(x: X) {
+             requires Destruct::ready(x);
+             ensures Destruct::ready<X>(x);
+         }
+
+         fn swap(a: u32, b: u32) -> u32 {
+             requires Release::ready(a);
+             ensures result == 7u32;
+         } by {
+             reveal(Release::ready(a));
+             have a == 7u32;
+             step_until(function.exit);
+         }",
+        1,
+    );
+    assert_ne!(source, SIDECAR);
+    fs::write(p.root.join("borrow.click"), &source).unwrap();
+    let prepared = p.prepared().unwrap();
+    verify_rust_function(&source, &prepared, "swap").unwrap();
+    // Only Rust program type parameters have implicit evidence. Click
+    // binders in the same sidecar still use ordinary bound inference.
+    verify_rust_proof_after(&source, &prepared, "theorem logical<").unwrap();
+    let unbounded = source.replace("logical<X: Destruct>", "logical<X>");
+    let error = verify_rust_proof_after(&unbounded, &prepared, "theorem logical<").unwrap_err();
+    assert!(error.report().contains("X: Destruct"), "{error}");
+    // Leave the body, postcondition and proof unchanged. Only the selected
+    // requirement was evidence for the claim about `a`.
+    let changed = source.replace("requires n == 7u32;", "requires n == 6u32;");
+    assert_ne!(changed, source);
+    let error = verify_rust_function(&changed, &prepared, "swap").unwrap_err();
+    assert_eq!(
+        error.kind(),
+        click::surface::ClickErrorKind::Proof,
+        "{error}"
+    );
+}
+
 /// A struct assignment reads every operand before it writes a field, directly
 /// or through a borrow of the struct, and a loop left by `break` tests its
 /// guard after the header's assignments. Each changed claim is what running

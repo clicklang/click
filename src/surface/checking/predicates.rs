@@ -7,6 +7,13 @@ pub(in crate::surface) fn reveal_predicate_application(
     proposition: &Proposition,
     assumptions: &PureFactContext,
 ) -> Result<Proposition, String> {
+    if spec_definitions
+        .predicates
+        .get(source_name)
+        .is_some_and(|p| p.body().is_none())
+    {
+        return Err(format!("predicate `{source_name}` is abstract"));
+    }
     let Proposition::Predicate { name, arguments } = proposition else {
         // Lowering can already reduce the selected application to its body.
         return Ok(proposition.clone());
@@ -89,6 +96,9 @@ pub(in crate::surface) fn instantiate_predicate_definition(
     assumptions: &PureFactContext,
     spec_definitions: SpecDefinitions<'_>,
 ) -> Result<Proposition, String> {
+    let body = definition
+        .body()
+        .ok_or_else(|| format!("predicate `{}` is abstract", definition.name()))?;
     let (state, values, array_refs) = decode_predicate_arguments(definition, arguments)?;
     // The body is lowered at the first array argument's memory. Another
     // array argument read in a different memory, `old(p)` beside `p`, keeps
@@ -119,7 +129,7 @@ pub(in crate::surface) fn instantiate_predicate_definition(
     // elaborated with the parameters bound to the decoded arguments and
     // lowered by the kernel at the decoded state.
     crate::surface::proof::lower_fixed_state_proposition_through_kernel_with(
-        definition.body(),
+        body,
         assumptions,
         ContractEnvironment::new(&values, &array_refs),
         FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),

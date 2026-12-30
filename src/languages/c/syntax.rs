@@ -1038,7 +1038,7 @@ fn kernel_stored_literal_value(
             };
             KernelTerm::written_machine_literal(format, u128::from(bits))
         }
-        InterfaceType::Pointer(_) if matches!(initializer, CExpression::Int32Literal(0)) => {
+        InterfaceType::Pointer(_) if is_null_pointer_constant(initializer) => {
             return Some(
                 crate::kernel::ProgramValue::typed_pointer(
                     crate::kernel::Address::null(),
@@ -1057,7 +1057,7 @@ fn kernel_aggregate_initializer_value(
     initializer: &CExpression,
 ) -> Option<crate::kernel::ProgramValue> {
     match interface_type {
-        InterfaceType::Pointer(_) if matches!(initializer, CExpression::Int32Literal(0)) => {
+        InterfaceType::Pointer(_) if is_null_pointer_constant(initializer) => {
             Some(crate::kernel::ProgramValue::typed_pointer(
                 crate::kernel::Address::null(),
                 interface_type.to_kernel_type(),
@@ -1068,10 +1068,12 @@ fn kernel_aggregate_initializer_value(
         // signature, exactly as a store through a pointer coerces `&f` before
         // writing the cell, so a later load dispatches to the concrete target.
         InterfaceType::Pointer(interned!(InterfaceType::Function(_))) => match initializer {
-            CExpression::Int32Literal(0) => Some(crate::kernel::ProgramValue::typed_pointer(
-                crate::kernel::Address::null(),
-                interface_type.to_kernel_type(),
-            )),
+            _ if is_null_pointer_constant(initializer) => {
+                Some(crate::kernel::ProgramValue::typed_pointer(
+                    crate::kernel::Address::null(),
+                    interface_type.to_kernel_type(),
+                ))
+            }
             CExpression::FunctionAddress(name) => Some(crate::kernel::ProgramValue::typed_pointer(
                 crate::kernel::Address::function(name.clone()),
                 interface_type.to_kernel_type(),
@@ -17511,7 +17513,7 @@ impl Parser {
         expected: &CallbackInterface,
         expression: &CExpression,
     ) -> Result<(), CSyntaxError> {
-        if matches!(expression, CExpression::Int32Literal(0)) {
+        if is_null_pointer_constant(expression) {
             return Ok(());
         }
         match self.function_pointer_signature(expression) {
@@ -19095,10 +19097,47 @@ impl Parser {
                     .values()
                     .any(|field| Some(field.interface_type) == expected.pointee())
             });
+        // A pointer to a structure object, suitably converted, points to its
+        // initial member, and vice versa (C11 6.7.2.1p15). Allow direct
+        // conversions between a struct pointer and a pointer to an initial
+        // embedded struct member (such as `(struct derived *)base_ptr`).
+        let has_initial_struct_member = |outer: InterfaceType, inner: InterfaceType| {
+            let Some(mut current_name) = outer.pointee().and_then(InterfaceType::struct_name)
+            else {
+                return false;
+            };
+            let Some(target_pointee) = inner.pointee().filter(|ty| ty.struct_name().is_some())
+            else {
+                return false;
+            };
+            for _ in 0..=self.structs.len() {
+                let Some(layout) = self.structs.get(current_name) else {
+                    return false;
+                };
+                let Some(first_struct) = layout.fields.values().find_map(|field| {
+                    (field.offset.bytes() == Some(0)
+                        && field.interface_type.struct_name().is_some())
+                    .then_some(field.interface_type)
+                }) else {
+                    return false;
+                };
+                if first_struct == target_pointee {
+                    return true;
+                }
+                let Some(next_name) = first_struct.struct_name() else {
+                    return false;
+                };
+                current_name = next_name;
+            }
+            false
+        };
+        let initial_struct_member = has_initial_struct_member(expected, actual)
+            || has_initial_struct_member(actual, expected);
         if expected == InterfaceType::Void.ptr()
             || actual == InterfaceType::Void.ptr()
             || signedness_cast
             || union_member
+            || initial_struct_member
             || representation_cast
         {
             return Ok(());

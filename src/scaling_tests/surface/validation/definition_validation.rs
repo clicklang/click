@@ -79,7 +79,7 @@ fn predicate_cycle_check_reads_each_body_once() {
         }
         let file = parser::parse(&source).unwrap();
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            reject_predicate_cycles(file.predicate_definitions().iter())
+            reject_predicate_cycles(file.predicate_definitions().iter(), &file.bounds)
         });
         result.unwrap();
         assert!(work > 0);

@@ -785,6 +785,19 @@ pub(super) fn print_proposition(
             format!("{name}({arguments})")
         }
         SyntaxProposition::PredicateCall { name, arguments } => {
+            // A predicate supplied by a contract has a concrete instance
+            // identity even when the source inferred its type. Spell that
+            // identity like an ordinary bound application on replay.
+            if arguments.types.is_empty()
+                && name.contains("::<")
+                && let Some((head, instance)) = generics::raise_call(name, Vec::new())
+            {
+                return format!(
+                    "{head}{}({})",
+                    instance.type_suffix(),
+                    arguments.spellings().collect::<Vec<_>>().join(", ")
+                );
+            }
             if mode == PropositionSpelling::Source
                 && arguments.types.is_empty()
                 && let Some(application) = source_contract_application(name, arguments)
@@ -1458,6 +1471,20 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize, follow
                 line(output, &body_prefix, &format!("decreases {rendered};"));
             }
             for resource in loop_clause.resources() {
+                if let ResourceClause::Named { binding, resource } = resource
+                    && binding.shared
+                {
+                    line(
+                        output,
+                        &body_prefix,
+                        &format!(
+                            "shares {} as {};",
+                            format_resource_call(resource),
+                            binding.name
+                        ),
+                    );
+                    continue;
+                }
                 if matches!(resource, ResourceClause::Conditional { .. }) {
                     line(output, &body_prefix, &format_resource_target(resource));
                     continue;

@@ -23,6 +23,17 @@ fn charon_generic_destructor_preconditions_follow_moves_and_calls() {
             "clear_wrapper",
         ],
     );
+    let forged = format!(
+        "{source}\nspec enum Mark {{ A, B }}\n\
+         predicate always(x: Mark) {{ true }}\n\
+         instance Destruct<Mark> {{ predicate ready = always; }}"
+    );
+    let error = verify_rust_proof_after(&forged, &prepared, "fn destructor_effects::clear<")
+        .expect_err("a sidecar cannot replace compiler-supplied evidence");
+    assert!(
+        error.report().contains("supplies instances of `Destruct`"),
+        "{error}"
+    );
     // The same captured Rust, including the same calls and drop sites.
     // Ownership alone cannot justify discard. Even a stronger-than-needed
     // precondition on pass has to be established by its caller.
@@ -132,7 +143,7 @@ fn charon_generic_destructor_preconditions_follow_moves_and_calls() {
     // binding and through a fresh pointer introduced by the call guard.
     for (step, fact) in [
         ("unfold", "contains(Box<T>(b), T("),
-        ("intro()", "destruct::ready<T>"),
+        ("intro()", "Destruct::ready<T>"),
     ] {
         assert!(
             records.lines().any(|row| row.starts_with("same\t")

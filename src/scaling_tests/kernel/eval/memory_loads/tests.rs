@@ -3062,8 +3062,7 @@ fn names_before_calls_that_promise_a_cell_are_found_in_bounded_work() {
         });
         assert_eq!(names.len(), KEPT_CALLS_CHECKED.min(calls as usize));
         let nothing_said = PureFactContext::new();
-        let unsaid =
-            names_before_kept_calls(&held(&state), &ResourceContext::new(), &nothing_said);
+        let unsaid = names_before_kept_calls(&held(&state), &ResourceContext::new(), &nothing_said);
         assert!(unsaid.is_empty());
         work
     });
