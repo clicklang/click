@@ -1,4 +1,4 @@
-Title: Compute a converted Boolean and skip a rewrite by its bare guard
+# Compute a converted Boolean and skip a rewrite by its bare guard
 
 `_Bool g; int f(void) { return g; }` with the byte of `g` known to be 1 stopped
 with an internal error when it claimed `result == 1`:
@@ -19,7 +19,8 @@ There were two causes:
   guard compares literals. It now does, at every integer width, for a plain or
   negated guard.
 
-Design check
+## Design check
+
 - Part: proof construction (fast) for the computation; smart tactics (slow) for
   the candidate.
 - Why this part: the goal is closed, so `close()` must compute it without search,
@@ -36,9 +37,12 @@ Tests: four mdtests (a known byte at six result types, a false value, the
 computation alone, a false computation) and the scaling test. One of them keeps
 a proof with Boolean variable arms, which must go on verifying.
 
-Ran: `scripts/check.sh` (exit 0) on 86c7faf888; the raise-lower, fact-stability
-and expansion audits on 36 Boolean mdtests, with no failure that master does not
-have. Not run: the nightly suite, the integrations.
+Ran: `scripts/check.sh` (exit 0: 11,632 tests, then 5) and Clippy (clean) on
+3773be9462; fact-stability (0 failing of 79,545) and raise-lower (4 failing of
+18,445, the four #8271 fixes) on the mdtests about `free`, `realloc` and
+allocations. The two audits and the expansion audit on 36 Boolean mdtests ran on
+the older base 86c7faf888, with no failure that master did not have. Not run:
+the nightly suite, the integrations.
 
 Still an ordinary search miss, as before: `requires g == true;` does not prove
 `result == 1`.
