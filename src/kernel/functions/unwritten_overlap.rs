@@ -30,6 +30,53 @@ pub(super) fn range_may_meet_unwritten_object(
     range_from_may_meet_unwritten_object(memory, bases, range, returned_by, None, assumptions)
 }
 
+/// Whether some element of `held`, a range between constants, lies in none of
+/// the unwritten objects. One walk of the objects under the range's pointer
+/// and its equal names finds the first element past them. One at an unknown
+/// distance may be anywhere, so then no element counts.
+pub(super) fn is_written_in_part(
+    memory: &SymbolicMemory,
+    held: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> bool {
+    let (Some(first), Some(end)) = (held.signed_constant_start(), held.signed_constant_end())
+    else {
+        return false;
+    };
+    let (base, width) = (held.base(), i64::from(held.element_width()));
+    let names = InnerSpellings::of(base_spellings(base, assumptions), assumptions);
+    let mut unwritten = names
+        .roots_in(&base.base)
+        .iter()
+        .flat_map(|root| memory.unwritten_objects_rooted_at(root))
+        .filter_map(|(object, size)| {
+            let start = assumptions.equality_graph.constant_gap(object, base)?;
+            Some((start.div_euclid(width), start.checked_add(size.into())?))
+        })
+        .collect::<Vec<_>>();
+    unwritten.sort_unstable();
+    let written = unwritten.into_iter().fold(first, |next, (start, end)| {
+        if start <= next {
+            next.max(end.div_euclid(width) + i64::from(end.rem_euclid(width) != 0))
+        } else {
+            next
+        }
+    });
+    let Some([written, next]) = (written < end)
+        .then(|| [written, written + 1].map(u32::try_from))
+        .and_then(|[written, next]| Some([written.ok()?, next.ok()?]))
+    else {
+        return false;
+    };
+    let element = MemoryRange::new_with_element_width(
+        base.clone(),
+        &KernelTerm::int32_literal(written),
+        &KernelTerm::int32_literal(next),
+        held.element_width(),
+    );
+    !range_may_meet_unwritten_object(memory, &element, None, assumptions)
+}
+
 /// The same, given the spellings of the range's pointer. `beside` is what is
 /// held apart from the owner of the range: an object owned there is not in it.
 fn range_from_may_meet_unwritten_object(
@@ -66,8 +113,14 @@ fn range_from_may_meet_unwritten_object(
                         })
                     };
                     meets
-                    // One written whole since is unwritten nowhere.
-                    && !bytes_are_written(memory, std::slice::from_ref(object), size, assumptions)
+                    // One written whole since is unwritten nowhere, whatever
+                    // equal pointer it was written through.
+                    && !bytes_are_written(
+                        memory,
+                        &spellings_on_its_line(object, assumptions),
+                        size,
+                        assumptions,
+                    )
                 })
         };
     // Without owners to ask, an object under another pointer counts only where

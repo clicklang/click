@@ -5946,10 +5946,18 @@ fn execute_verified_function_applications_with_suspension(
             .filter_map(as_held)
             .collect::<Vec<_>>();
         returned_written.extend(held_written);
-        // Copied bytes give a typed name no value of its type.
+        // Copied bytes give a typed name no value of its type. Only a name that
+        // holds such values already goes on holding them.
         if let Some(copied) = copied {
             let held = as_held(&copied);
-            if held.as_ref().is_none_or(|held| held.element_width() == 1) {
+            if held.as_ref().is_none_or(|held| {
+                held.element_width() == 1
+                    || unwritten_overlap::is_written_in_part(
+                        caller_state.memory(),
+                        held,
+                        &effective_assumptions,
+                    )
+            }) {
                 returned_written.extend(held);
                 returned_written.push(copied);
             }

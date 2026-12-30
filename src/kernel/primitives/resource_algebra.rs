@@ -2027,6 +2027,21 @@ impl ReadAuthority<'_> {
         if self.object_claims_written {
             return !memory.holds_copied_unwritten();
         }
+        let in_windows = |range: &MemoryRange, pointer: &Address| {
+            range.claimed_windows().any(|part| {
+                if part.has_wide_bounds() {
+                    assumptions.pointer_access_in_wide_range(pointer, width, &part)
+                } else {
+                    assumptions.kept_range_holds_access(&part, pointer, width)
+                        || crate::kernel::functions::constant_range_holds_access(
+                            &part,
+                            pointer,
+                            width,
+                            assumptions,
+                        )
+                }
+            })
+        };
         self.held
             && !memory.holds_copied_unwritten()
             && self.supplier.is_some_and(|(resources, entry)| {
@@ -2036,19 +2051,15 @@ impl ReadAuthority<'_> {
                     .is_some_and(|range| match &range.written {
                         WrittenPart::Unknown => false,
                         WrittenPart::All => true,
-                        WrittenPart::Windows(..) => range.claimed_windows().any(|part| {
-                            if part.has_wide_bounds() {
-                                assumptions.pointer_access_in_wide_range(pointer, width, &part)
-                            } else {
-                                assumptions.kept_range_holds_access(&part, pointer, width)
-                                    || crate::kernel::functions::constant_range_holds_access(
-                                        &part,
-                                        pointer,
-                                        width,
-                                        assumptions,
-                                    )
-                            }
-                        }),
+                        // The windows count from the entry's base, which the
+                        // read may name by another pointer.
+                        WrittenPart::Windows(..) => {
+                            in_windows(range, pointer)
+                                || assumptions
+                                    .equality_graph
+                                    .pointer_at_base(pointer, range.base())
+                                    .is_some_and(|aligned| in_windows(range, &aligned))
+                        }
                     })
             })
     }
@@ -6766,9 +6777,19 @@ impl ResourceContext {
         let owner_claims =
             owner.is_some_and(|owner| !matches!(owner.written, WrittenPart::Unknown));
         let beside: Vec<_> = holder.memory_ranges_beside(range).collect();
-        // An owner found under another name has no window that can be read here.
+        // An owner found under another name has only the windows that can be read
+        // at a constant distance.
         let mut every = match owner {
-            Some(owner) => !owner_claims || beside.contains(&owner),
+            Some(owner) if owner_claims && !beside.contains(&owner) => {
+                match range.claims_at_distance_of(owner, assumptions) {
+                    Some(claims) => {
+                        self = claims.iter().fold(self, Self::with_claimed_written);
+                        true
+                    }
+                    None => false,
+                }
+            }
+            Some(_) => true,
             None => false,
         };
         for held in beside {

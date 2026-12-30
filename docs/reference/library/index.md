@@ -9390,7 +9390,10 @@ accepts a raw view so it can also transfer unwritten padding. Where the caller
 shows every source byte written, the destination comes back written
 ([`mdtests/memcpy_from_written_bytes_leaves_its_destination_written.md`](https://github.com/clicklang/click/blob/master/mdtests/memcpy_from_written_bytes_leaves_its_destination_written.md)),
 as bytes: a typed name for them, such as an `int` array, gets no values
-([`mdtests/bytes_copied_under_an_int_pointer_are_not_read_as_an_int.md`](https://github.com/clicklang/click/blob/master/mdtests/bytes_copied_under_an_int_pointer_are_not_read_as_an_int.md)).
+([`mdtests/bytes_copied_under_an_int_pointer_are_not_read_as_an_int.md`](https://github.com/clicklang/click/blob/master/mdtests/bytes_copied_under_an_int_pointer_are_not_read_as_an_int.md))
+unless part of what it names still holds some, as after a call that left the
+rest unwritten
+([`mdtests/a_copy_over_a_partly_lost_object_writes_it_again.md`](https://github.com/clicklang/click/blob/master/mdtests/a_copy_over_a_partly_lost_object_writes_it_again.md)).
 
 Both pointers must be non-null even when `bytes` is zero (C11 7.24.1p2): GCC at
 `-O2` deletes a later null test of either one
