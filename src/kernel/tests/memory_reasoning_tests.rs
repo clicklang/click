@@ -1272,7 +1272,8 @@ fn equivalent_field_derived_bases_frame_symbolic_index_store() {
         &resource_data,
         &execution_data,
     )
-    .proposition(&parent_separation);
+    .proposition(&parent_separation)
+    .unwrap();
     let mut assumptions = assumptions
         .assume_proposition(base_equality)
         .assume_proposition(address_equality)

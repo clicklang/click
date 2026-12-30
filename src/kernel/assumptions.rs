@@ -8993,7 +8993,8 @@ impl PureFactContext {
         let reduced =
             crate::kernel::proof::term_rewrite::TermRewrite::for_decided_guards(&native, &logical)
                 .with_machine_citations(&machine_citations)
-                .proposition(proposition);
+                .proposition(proposition)
+                .ok()?;
         (&reduced != proposition).then_some(reduced)
     }
 
