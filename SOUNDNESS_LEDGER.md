@@ -565,7 +565,7 @@ local libc++ copy, which is not included.
 | 459 | 19 | a call doesn't find an owned range through a proven-equal pointer: `d == a + 1`, owned `a[1..5]`, `one(d + 3)` refused | contract spelling only | refuses only, old | open, larger; not started |
 | 460 | 7 | C++: printing or raising a claim about a generic object panics ("a byte offset of a concrete layout"); hits correct programs (`ensures this->value == v`) | symbolic_layout.rs:145/:182 reached from surface_synthesis | crash, old | FIXED, PR #8232 merged |
 | 461 | 7 | C++: an array after the `T` field: internal error "symbolic struct field has unsupported type" | 452 handles arrays before it only | refuses, old | open |
-| 462 | 7 | C++ importer SIGSEGV on `*this = o;` in a generic class with an array field | not looked | crash, old | open |
+| 462 | 7 | C++ importer SIGSEGV on `*this = o;` in a generic class with an array field | not looked | crash, old | FIXED, PR #8226 merged |
 | 463 | 17 | REGRESSION from #8171: a loop with a `break` whose body can move a new block's pointer into a local whose address is taken: "loop exits reach different states" | loop_exit_residual_difference records returned pointers before the exit's locals are restored | refuses correct programs (12 variants) | FIXED, PR #8197 merged |
 | 464 | 17 | a pointer's bytes copied by memcpy, one byte then changed by `memset` (or B[0] = 0), copied back and compared with a stale pointer: accepted | #8174's look-back | yes, old; no wrong value | FIXED, PR #8190 merged |
 | 465 | 17 | memset(B + 8 + k, 0, 1) on a local array while a parameter is viewed: "internal error: Click could not express the requirement for implicit proof search" | not looked | diagnostic, old | FIXED, PR #8203 merged |
