@@ -255,7 +255,8 @@ the cell held before the loop was freed there
 invariant that says what the cell holds once a pass has run, such as
 `i < n or a[0] == p`, lets it be read where the loop is known to have run
 (`mdtests/a_cell_freed_before_a_loop_is_read_once_a_pass_replaced_it.md`). A cell whose
-block a pass frees is not covered, a known unsound gap.
+block a pass frees is not covered, nor is one that a loop may have written and whose
+block is freed after the loop: known unsound gaps.
 
 A list or other resource defined by a `match` or an `if` has no definite block,
 since it may be empty. When a call takes one, the blocks it could own at the
