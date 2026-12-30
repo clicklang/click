@@ -13,5 +13,5 @@ int32 f(uint8* p, const uint8* q) { owns p[0..12]; views uninitialized(q[0..12])
 ```
 
 ```expect
-fail: representation copy with a possibly uninitialized source needs an exact raw output
+fail: the loop body leaves memory uninitialized that was initialized at the loop head
 ```

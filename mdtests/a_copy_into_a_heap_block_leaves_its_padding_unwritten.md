@@ -13,7 +13,7 @@ int f(struct item *from)
     unsigned char *bytes = (void *)item;
     int s;
     memset(item, 0, sizeof(struct item));
-    memcpy(item, from, sizeof(struct item));
+    *item = *from;
     s = bytes[12];
     free(item);
     return s;

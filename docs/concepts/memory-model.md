@@ -464,17 +464,17 @@ unwritten too. That is recorded per clause, as the objects' start, stride and
 gaps: an access is placed by its offset modulo the stride, and one that keeps
 to the fields owes nothing, whatever its index.
 
-A contract with a raw view and a raw writable borrow can move unwritten
-bytes over initialized ones. With a [representation equality](../internals/byte-representation.md#the-representation-copy-effect)
-such as the one in `memcpy`, each destination byte inherits the initialization
-of the corresponding source byte. Tracking this change needs exact offsets
-and size in automatic or heap storage. A wrapper can also copy into an
-unwritten raw output of its own contract. A weaker summary can leave the
-caller unable to prove initialization of any byte in the affected output.
+A contract with a raw view and a raw writable range can move unwritten
+bytes over initialized ones. With a [representation equality](../internals/byte-representation.md#snapshots-and-copies)
+such as the one in `memcpy`, each destination byte is written where its source byte
+was. The equality is a fact: the proof applies
+[`bytes::copied_bytes`](../reference/library/index.md#bytescopied_bytes) or a law for
+the copied type to read it, at any offset and size and for any function whose
+contract states it. A weaker summary can leave the caller unable to prove
+initialization of any byte in the affected output.
 
-A struct assignment, and a `memcpy` from a struct whose padding may be
-unwritten, leave the padding of the destination unwritten, whatever was written
-there before. At a loop head this holds for every struct whose padding a pass
+A struct assignment leaves the padding of its destination unwritten, whatever
+was written there before. At a loop head this holds for every struct whose padding a pass
 may leave so, and the padding is unwritten after the loop too. A pass that
 writes the same bytes again on every path back to the head keeps them written.
 Some correct loops are refused:
@@ -486,6 +486,8 @@ Some correct loops are refused:
 - A struct held in a folded resource has unwritten padding at the head. Keep the
   resource unfolded across the loop
   ([example](https://github.com/clicklang/click/blob/master/mdtests/a_struct_held_unfolded_across_a_loop_keeps_the_padding_a_field_copy_leaves.md)).
+- A pass that leaves padding unwritten by `memcpy` over a struct that was
+  written before the loop. Assign the struct instead.
 - Bytes written again inside a C++ `try` do not count as written on every path.
 
 A store the facts cannot place (`a[u] = 7` where `u` may name several

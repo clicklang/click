@@ -122,16 +122,16 @@ is not checked by Click and its preconditions remain caller obligations. The
 standard library includes narrow byte-oriented contracts for `memcpy`,
 `memmove`, `memcmp`, `memset`, `strcmp`, and `strlen`. `click verify` reports the transitive external
 assumptions used by each verified function. A direct contract can promise
-[representation equality](../../internals/byte-representation.md#the-representation-copy-effect)
+[representation equality](../../internals/byte-representation.md#snapshots-and-copies)
 between the final destination and entry source. The C `memcpy` and
 `memmove` interfaces use this guarantee. A wrapper can use an ordinary call postcondition to
 establish it. A byte loop can prove it for an initialized source by joining
 the copied prefix or suffix to one more byte.
-A partial, unaligned or untyped copy establishes no typed
-value. These contracts describe only
+A proof reads a typed value from the equality by
+applying a law of `click::bytes`; a copy of part of a value gives none. These contracts describe only
 supported C types; `void *` dereference or ownership and unbounded string
 viewability remain outside the model. `memcpy` and `memcmp` read under
-`views`, and `memcpy` owns its destination, so its ranges cannot overlap. The ranges of
+`views`, and `memcpy` takes its destination, so its ranges cannot overlap. The ranges of
 [`memmove`](../library/index.md#memmove) can.
 
 A body-less variadic prototype such as `int report(const char *format, ...);`

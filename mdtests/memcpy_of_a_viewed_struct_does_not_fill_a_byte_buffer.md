@@ -22,5 +22,5 @@ void f(uint8* d, const struct record* s) {
 ```
 
 ```expect
-fail: representation copy with a possibly uninitialized source
+fail: the function produces `d[0..8]` as initialized memory, but has not initialized every byte of it
 ```

@@ -1,7 +1,6 @@
 # A copy into part of a filled local keeps the rest written
 
 ```c filename=block.c
-#include <string.h>
 struct item { int *p; int k; };
 void fill(unsigned char *bytes, int n);
 int sum(unsigned char *bytes, int n);
@@ -12,7 +11,8 @@ int f(struct item *from, int n)
     struct item *at = items;
     unsigned char *bytes = (void *)at;
     fill(bytes, 64);
-    memcpy(at + 1, from, sizeof(struct item));
+    struct item *one = at + 1;
+    *one = *from;
     sum(bytes, 28);
     return sum(bytes + 32, 32);
 }

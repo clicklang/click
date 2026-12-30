@@ -59,5 +59,5 @@ int32 f(struct pair* to, struct pair* from, int32 n) {
 ```
 
 ```expect
-fail:read of uninitialized storage
+fail:this function has not initialized every byte of it
 ```

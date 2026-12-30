@@ -29,5 +29,5 @@ int32 f(const struct pair* q, int32 n) {
 ```
 
 ```expect
-fail:read of uninitialized storage
+fail:the loop body leaves memory uninitialized that was initialized at the loop head
 ```

@@ -10,14 +10,15 @@ int f(struct item *to, struct item *from, int n)
     memset(to, 0, sizeof(struct item));
     int i = 0;
     while (i < n) {
-        memcpy(to, from, 12);
+        to->p = from->p;
+        to->k = from->k;
         i = i + 1;
     }
     return bytes[12];
 }
 ```
 
-The copy of the first 12 bytes does not reach the padding. A loop that held
+The assignments of the fields do not reach the padding. A loop that held
 `held(to)` would know the fields alone, so the proof folds it after the loop.
 
 ```click

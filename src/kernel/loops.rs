@@ -1138,14 +1138,24 @@ fn loop_state_components_match_at_back_edge_inner(
     if !top_state
         .memory()
         .heap
-        .has_same_allocation_lifetimes_up_to_ended(&next_state.memory().heap)
-        || !super::functions::new_marks_touch_only_folded_memory(top_state, next_state, assumptions)
+        .has_same_allocation_lifetimes_up_to_ended(&next_state.memory().heap, |object, size| {
+            super::functions::every_value_is_written(
+                next_state.memory(),
+                &next_state.memory_point(),
+                object,
+                size,
+                assumptions,
+            )
+        })
     {
         changed.push("heap allocation lifetime");
     }
     // The head trusts its clauses' claims of written bytes, which a copy of
     // possibly unwritten ones ends.
-    if top_state.memory().holds_copied_unwritten() != next_state.memory().holds_copied_unwritten() {
+    if !super::functions::new_marks_touch_only_folded_memory(top_state, next_state, assumptions)
+        || top_state.memory().holds_copied_unwritten()
+            != next_state.memory().holds_copied_unwritten()
+    {
         changed.push("which bytes are initialized: the loop body leaves memory uninitialized that was initialized at the loop head");
     }
     // The read authority an owned instance publishes is an observation of
@@ -10146,36 +10156,6 @@ fn collect_pass_padding(
             let environment = pass.environment;
             if BodyEffects::of(statement, environment).loses_padding {
                 pass.lose();
-                if let Some(copy) = byte_copy(statement, environment) {
-                    let targets = pass.structs_at(copy.target, assumptions, budget)?;
-                    let sources = pass.structs_at(copy.source, assumptions, budget)?;
-                    let paths = evaluate_program_expression_paths(
-                        &pass.names,
-                        copy.bytes,
-                        assumptions,
-                        budget,
-                    )?;
-                    let bytes = match paths.as_slice() {
-                        [path] => match &path.outcome {
-                            ExpressionOutcome::Value(value) => {
-                                super::functions::constant_representation_copy_count(value)
-                            }
-                            _ => None,
-                        },
-                        _ => None,
-                    };
-                    for (target, indexed) in &targets {
-                        for (source, _) in &sources {
-                            let object = pass.names.memory().copied_structs_in_own_block(
-                                target.address(),
-                                *indexed,
-                                source.address(),
-                                bytes,
-                            );
-                            pass.assigned.extend(object);
-                        }
-                    }
-                }
             }
             if let ProgramStatement::Call {
                 function_name,
@@ -10332,40 +10312,6 @@ fn collect_pass_padding(
         _ => {}
     }
     Ok(true)
-}
-
-/// The arguments of a call that copies bytes, as `memcpy` does.
-struct ByteCopy<'a> {
-    target: &'a ProgramExpression,
-    source: &'a ProgramExpression,
-    bytes: &'a ProgramExpression,
-}
-
-fn byte_copy<'a>(
-    statement: &'a ProgramStatement,
-    environment: Option<&ExecutionEnvironment>,
-) -> Option<ByteCopy<'a>> {
-    let (ProgramStatement::Call {
-        function_name,
-        arguments,
-        callee: None,
-        ..
-    }
-    | ProgramStatement::CallResult {
-        function_name,
-        arguments,
-        callee: None,
-        ..
-    }) = statement
-    else {
-        return None;
-    };
-    let copy = contract_of(environment, function_name)?.representation_copy?;
-    Some(ByteCopy {
-        target: arguments.get(copy.destination_argument)?,
-        source: arguments.get(copy.source_argument)?,
-        bytes: arguments.get(copy.bytes_argument)?,
-    })
 }
 
 /// Whether `may` holds for the contract of `name`. An unknown one may.
