@@ -565,6 +565,7 @@ impl TerminationWalk for StructuralMeasureWalk<'_> {
             }
             ProgramStatement::ThrowOpaque(_)
             | ProgramStatement::Skip
+            | ProgramStatement::DeclareStatic { .. }
             | ProgramStatement::Continue
             | ProgramStatement::Goto { .. }
             | ProgramStatement::AssertSeparate { .. }
@@ -1994,6 +1995,7 @@ impl TerminationWalk for Int32MeasureWalk<'_> {
             }
             ProgramStatement::ThrowOpaque(_)
             | ProgramStatement::Skip
+            | ProgramStatement::DeclareStatic { .. }
             | ProgramStatement::Continue
             | ProgramStatement::Goto { .. }
             | ProgramStatement::Declare { .. }
