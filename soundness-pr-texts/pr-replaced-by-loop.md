@@ -17,6 +17,10 @@ The cost: a pointer saved from a resource needs one more line of contract to sta
 - If only some cases own the block, the case as well: `ensures h.mode == old(h.mode)`. A list whose empty case says `p == 0` needs no such line.
 - After a loop that may free a block it did not make, an invariant says it: `c == p`, or `h.c == old(h.c)` for a pointer kept in a field. A cell the loop only views needs none. For the old head of a list that grows at the front, if the loop also frees a block it was given, the loop must own only the new nodes, as a segment that ends at the old head.
 
+If the loop also works on a second box, or has two ways out, it may need `h.q == at(loop(0).entry, h.q)` too.
+
+Not possible yet: a loop with one way out that replaces the block and reads the pointer again, and another that calls a function which keeps the block, when the pointer is used after the loop.
+
 A block also counts when only the code that made the resource knew that its size is in range, such as `allocation(q, n * 8)` with an `int` `n`.
 
 Still not covered, and documented:
@@ -25,6 +29,7 @@ Still not covered, and documented:
 - a pointer known only as a resource's field, `s = get(h)` with `ensures result == h.q`, if the caller does not know the resource's case or condition, or the resource owns memory through a witness;
 - a pointer saved from a resource that names its block through a witness, `let q: int32* where b->p == q`;
 - a pointer that one pass of a loop copies from a cell for the next pass to use, when a call there frees the block;
+- a pointer that a loop assigns in one arm while another arm frees its block;
 - a pointer used in the pass that frees its block through a local the loop assigns, when that pass then returns.
 
 Design check
