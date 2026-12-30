@@ -10398,7 +10398,7 @@ pub(super) struct HeapMemory {
     /// Heap identities are never reused within a proof. These are semantic
     /// tombstones for double-free and stale-pointer diagnostics, not
     /// resources or surviving allocation authority.
-    pub(super) deallocated_allocations: HashedOrdMap<Address, AllocationSize>,
+    pub(super) deallocated_allocations: HashedOrdMap<Address, Option<AllocationSize>>,
     /// A malloc result whose null/success outcome has not yet been refined by
     /// control flow or direct return. Pending allocations carry no authority
     /// until resolved.
@@ -10454,7 +10454,7 @@ pub(super) struct HeapMemory {
     /// The old block of each entry of `pending_reallocations`, and its size.
     /// An index of that map, so comparisons and hashes of heap states leave it
     /// out.
-    pub(super) reallocating_blocks: HashedOrdMap<Address, AllocationSize>,
+    pub(super) reallocating_blocks: HashedOrdMap<Address, Option<AllocationSize>>,
     /// The starts of blocks a call returned ownership of, or may have in a
     /// resource it returned about them. An allocation this function makes itself has a heap
     /// block of its own; see [`SymbolicMemory::is_new_heap_object`].
