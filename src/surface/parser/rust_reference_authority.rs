@@ -242,6 +242,15 @@ impl DeclaredRustType {
         }
     }
 
+    /// Recover the canonical importer spelling of an owned cell.
+    pub(super) fn instance_name(&self) -> String {
+        let mut name = self.name.clone();
+        for argument in &self.arguments {
+            crate::languages::rust::names::push_type_argument(&mut name, &argument.instance_name());
+        }
+        name
+    }
+
     /// The cell a value of this type owns through itself, when its type
     /// declaration says `owns *self`: `Some(Some(t))` where a clause
     /// `owns X(*self)` gives the cell the type `X`, here `t`, and

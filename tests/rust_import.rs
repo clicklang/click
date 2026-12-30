@@ -8630,7 +8630,7 @@ fn charon_composable_drop_checks_the_active_payload_and_every_live_element() {
     verify_and_replay_rust_contract(
         source,
         &prepared,
-        "requires self != composable_drop::Cleanup<T>::Pending;\n    } ‸by {",
+        "requires forall (z: T) { Destruct::ready<T>(z) };\n    } ‸by {",
     );
     let records = check_rust_round_trip("design/charon-trial/composable-drop", "slot.click");
     assert!(
@@ -8672,8 +8672,8 @@ fn charon_composable_drop_checks_the_active_payload_and_every_live_element() {
         ),
         (
             "fn composable_drop::optional_batch<",
-            "Option::Some(x) => (x != composable_drop::Cleanup<U>::Pending),",
-            "Option::Some(x) => true,",
+            "x != composable_drop::Cleanup<U>::Pending and Destruct::ready<U>(z)",
+            "true",
             "precondition clause",
         ),
         // A present row has its own length and an independent index.
@@ -8699,8 +8699,8 @@ fn charon_composable_drop_checks_the_active_payload_and_every_live_element() {
         // Neither field of Pair can stand in for the other one.
         (
             "fn composable_drop::parcels<",
-            "Option::Some(y) => (y != composable_drop::Cleanup<U>::Pending),",
-            "Option::Some(y) => true,",
+            "y != composable_drop::Cleanup<U>::Pending and Destruct::ready<U>(w)",
+            "true",
             "precondition clause",
         ),
         (
@@ -8713,7 +8713,7 @@ fn charon_composable_drop_checks_the_active_payload_and_every_live_element() {
         (
             "fn composable_drop::batch<",
             "fn drop_glue(self) {",
-            "fn drop_glue(self) { consumes composable_drop::Cleanup<T>(self);",
+            "fn drop_glue(self) { consumes composable_drop::Cleanup<T>(self); consumes composable_drop::Cleanup<T>(self);",
             "consuming cleanup requires",
         ),
     ] {
@@ -9805,12 +9805,12 @@ fn charon_owned_generics_move_what_a_value_owns() {
     );
     // Dropping a `Wrap<T>` consumes what it owns, `T(w.value)`, so
     // `discard_wrap` cannot also hand it back.
-    let wrapped = "fn owned_generics::discard_wrap<T>(w: owned_generics::Wrap<T>) {\n}";
+    let wrapped = "fn owned_generics::discard_wrap<T>(w: owned_generics::Wrap<T>) {";
     assert!(OWNED_GENERICS_SIDECAR.contains(wrapped));
     let (verified, output) = verify(&OWNED_GENERICS_SIDECAR.replacen(
         wrapped,
         "fn owned_generics::discard_wrap<T>(w: owned_generics::Wrap<T>) {\n    \
-         consumes owned_generics::Wrap<T>(w);\n    produces T(old(w.value));\n}",
+         consumes owned_generics::Wrap<T>(w);\n    produces T(old(w.value));",
         1,
     ));
     assert!(

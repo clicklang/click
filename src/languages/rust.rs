@@ -35,14 +35,23 @@ pub struct EnumInstance {
 
 pub type EnumInstances = std::collections::BTreeMap<String, EnumInstance>;
 
+/// Declaration information for selecting a consuming operation. Shared
+/// with the sidecar parser alongside the type layouts.
+#[derive(Clone, Debug, Default)]
+pub struct Destructors {
+    /// Address-taking methods may require access to separate memory.
+    pub records: std::collections::BTreeSet<String>,
+    /// Methods a generic contract can name, without a direct call.
+    pub contract_methods: std::collections::BTreeSet<String>,
+}
+
 /// The exact Rust instances in scope, keyed by their importer names.
 /// A primitive has a carrier but no public constructor declaration.
 #[derive(Clone, Debug, Default)]
 pub struct ValueTypes {
     pub carriers: std::collections::BTreeMap<String, crate::kernel::TypeParameterName>,
     pub enums: EnumInstances,
-    /// Entry values subject to a checked destructor at each instance.
-    pub generic_drops: std::sync::Arc<schema::GenericDrops>,
+    pub destructors: std::sync::Arc<Destructors>,
     /// Shared with the parser after lowering the definitions and their callers.
     pub returned_loans: std::sync::Arc<std::collections::BTreeMap<String, LoanResult>>,
     /// Companion instances reached only through a generic function.

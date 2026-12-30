@@ -33,6 +33,7 @@ impl<T> Drop for composable_drop::Cleanup<T> {
 impl<T> Destruct for composable_drop::Cleanup<T> {
     fn drop_glue(self) {
         requires self != composable_drop::Cleanup<T>::Pending;
+        requires forall (z: T) { Destruct::ready<T>(z) };
     } by {
         step_until(call(composable_drop::Cleanup<T>::drop, 0).entry);
         step();
@@ -40,6 +41,7 @@ impl<T> Destruct for composable_drop::Cleanup<T> {
             composable_drop::Cleanup::Value(b) => {
                 unfold(composable_drop::Cleanup<T>(self));
                 unfold(Box<T>(b));
+                instantiate(forall (z: T) { Destruct::ready<T>(z) }, *b);
                 step_until(function.exit);
             },
             composable_drop::Cleanup::Counter(n) => {
@@ -54,6 +56,7 @@ impl<T> Destruct for composable_drop::Cleanup<T> {
 
 // Scope exit drops the payload only when the option is inhabited.
 fn composable_drop::optional<T>(a: Option<composable_drop::Cleanup<T>>) {
+    requires forall (z: T) { Destruct::ready<T>(z) };
     requires a != Option<composable_drop::Cleanup<T>>::Some(composable_drop::Cleanup<T>::Pending);
 } by {
     match a {
@@ -75,13 +78,14 @@ fn composable_drop::optional<T>(a: Option<composable_drop::Cleanup<T>>) {
 }
 
 fn composable_drop::parcel<U>(x: composable_drop::Cleanup<U>) {
+    requires forall (z: U) { Destruct::ready<U>(z) };
     requires x != composable_drop::Cleanup<U>::Pending;
 } by {
     step_until(function.exit);
 }
 
 fn composable_drop::batch<U>(a: Vec<composable_drop::Cleanup<U>>) {
-    requires forall (j: usize) { j < vec::len(a) implies vec::get(a, j) != composable_drop::Cleanup<U>::Pending };
+    requires forall (j: usize) { j < vec::len(a) implies Destruct::ready<composable_drop::Cleanup<U>>(vec::get(a, j)) };
 } by {
     step_until(function.exit);
 }
@@ -94,11 +98,12 @@ fn composable_drop::wrapped(a: Vec<composable_drop::Cleanup<u32>>) {
 
 fn composable_drop::singleton<T>(x: composable_drop::Cleanup<T>) {
     requires x != composable_drop::Cleanup<T>::Pending;
+    requires forall (z: T) { Destruct::ready<T>(z) };
 } by {
     step_until(statement(2).call(0).entry);
     have vec::len(a) == 1u64;
     have vec::get(a, 0u64) == x;
-    have forall (j: usize) { j < vec::len(a) implies vec::get(a, j) != composable_drop::Cleanup<T>::Pending } by {
+    have forall (j: usize) { j < vec::len(a) implies Destruct::ready<composable_drop::Cleanup<T>>(vec::get(a, j)) } by {
         intro() {
             intro() {
                 apply(singleton_index(j));
@@ -124,7 +129,7 @@ fn composable_drop::recover<T>(x: composable_drop::Cleanup<T>) -> Option<composa
     have vec::len(a) == 0u64;
     have statement(2).call(0).result == Option<composable_drop::Cleanup<T>>::Some(vec::get(at(pop, a), vec::len(a)));
     have statement(2).call(0).result == Option<composable_drop::Cleanup<T>>::Some(x);
-    have forall (j: usize) { j < vec::len(a) implies vec::get(a, j) != composable_drop::Cleanup<T>::Pending } by {
+    have forall (j: usize) { j < vec::len(a) implies Destruct::ready<composable_drop::Cleanup<T>>(vec::get(a, j)) } by {
         intro() {
             intro() {
                 have 0u64 <= j;
@@ -139,9 +144,11 @@ fn composable_drop::recover<T>(x: composable_drop::Cleanup<T>) -> Option<composa
 
 // Only the active payload of a live slot must be ready.
 fn composable_drop::optional_batch<U>(a: Vec<Option<composable_drop::Cleanup<U>>>) {
-    requires forall (j: usize) { j < vec::len(a) implies match vec::get(a, j) {
-        Option::None => true,
-        Option::Some(x) => (x != composable_drop::Cleanup<U>::Pending),
+    requires forall (j: usize) { j < vec::len(a) implies forall (z: U) {
+        match vec::get(a, j) {
+            Option::None => true,
+            Option::Some(x) => (x != composable_drop::Cleanup<U>::Pending and Destruct::ready<U>(z)),
+        }
     } };
 } by {
     step_until(function.exit);
@@ -149,16 +156,18 @@ fn composable_drop::optional_batch<U>(a: Vec<Option<composable_drop::Cleanup<U>>
 
 // Pair needs both cleanup proofs, at different type arguments.
 fn composable_drop::parcels<U>(a: Vec<composable_drop::Parcel<U>>) {
-    requires forall (j: usize) { j < vec::len(a) implies match vec::get(a, j) {
-        composable_drop::Parcel::Item(x) => (x != composable_drop::Cleanup<U>::Pending),
-        composable_drop::Parcel::Pair(first, second) => (
-            (match first {
-                Option::None => true,
-                Option::Some(y) => (y != composable_drop::Cleanup<U>::Pending),
-            }) and (second != composable_drop::Cleanup<u32>::Pending)
-        ),
-        composable_drop::Parcel::Empty => true,
-    } };
+    requires forall (j: usize) { j < vec::len(a) implies forall (z: U) { forall (w: U) {
+        match vec::get(a, j) {
+            composable_drop::Parcel::Item(x) => (x != composable_drop::Cleanup<U>::Pending and Destruct::ready<U>(z)),
+            composable_drop::Parcel::Pair(first, second) => (
+                (match first {
+                    Option::None => true,
+                    Option::Some(y) => (y != composable_drop::Cleanup<U>::Pending and Destruct::ready<U>(w)),
+                }) and (second != composable_drop::Cleanup<u32>::Pending)
+            ),
+            composable_drop::Parcel::Empty => true,
+        }
+    } } };
 } by {
     step_until(function.exit);
 }
@@ -166,31 +175,35 @@ fn composable_drop::parcels<U>(a: Vec<composable_drop::Parcel<U>>) {
 // After pushing Some the guard must hold at the new index.
 fn composable_drop::occupied<T>(x: composable_drop::Cleanup<T>) {
     requires x != composable_drop::Cleanup<T>::Pending;
+    requires forall (z: T) { Destruct::ready<T>(z) };
 } by {
     step_until(statement(1).call(0).entry);
     fold(Option<composable_drop::Cleanup<T>>(Option<composable_drop::Cleanup<T>>::Some(x)));
     step_until(statement(2).call(0).entry);
     have vec::len(a) == 1u64;
     have vec::get(a, 0u64) == Option<composable_drop::Cleanup<T>>::Some(x);
-    have forall (j: usize) { j < vec::len(a) implies match vec::get(a, j) {
+    have forall (j: usize) { j < vec::len(a) implies forall (z: T) { match vec::get(a, j) {
         Option::None => true,
-        Option::Some(y) => (y != composable_drop::Cleanup<T>::Pending),
-    } } by {
+        Option::Some(y) => (y != composable_drop::Cleanup<T>::Pending and Destruct::ready<T>(z)),
+    } } } by {
         intro() {
             intro() {
                 apply(singleton_index(j));
                 have vec::get(a, j) == Option<composable_drop::Cleanup<T>>::Some(x);
-                rewrite(vec::get(a, j), Option<composable_drop::Cleanup<T>>::Some(x));
-                match x {
-                    composable_drop::Cleanup::Value(b) => {
-                        rewrite(x, composable_drop::Cleanup<T>::Value(b));
-                        close();
-                    },
-                    composable_drop::Cleanup::Counter(n) => {
-                        rewrite(x, composable_drop::Cleanup<T>::Counter(n));
-                        close();
-                    },
-                    composable_drop::Cleanup::Pending => { have false; },
+                intro() {
+                    instantiate(forall (z: T) { Destruct::ready<T>(z) }, z);
+                    rewrite(vec::get(a, j), Option<composable_drop::Cleanup<T>>::Some(x));
+                    match x {
+                        composable_drop::Cleanup::Value(b) => {
+                            rewrite(x, composable_drop::Cleanup<T>::Value(b));
+                            close();
+                        },
+                        composable_drop::Cleanup::Counter(n) => {
+                            rewrite(x, composable_drop::Cleanup<T>::Counter(n));
+                            close();
+                        },
+                        composable_drop::Cleanup::Pending => { have false; },
+                    }
                 }
             }
         }
@@ -231,15 +244,15 @@ fn composable_drop::recover_slot<T>(x: Option<composable_drop::Cleanup<T>>) -> O
         apply(0u64 < vec::len(a) implies vec::get(a, 0u64) == vec::get(at(pop, a), 0u64));
     }
     have vec::get(a, 0u64) == Option<composable_drop::Cleanup<T>>::None;
-    have forall (j: usize) { j < vec::len(a) implies match vec::get(a, j) {
+    have forall (j: usize) { j < vec::len(a) implies forall (z: T) { match vec::get(a, j) {
         Option::None => true,
-        Option::Some(y) => (y != composable_drop::Cleanup<T>::Pending),
-    } } by {
+        Option::Some(y) => (y != composable_drop::Cleanup<T>::Pending and Destruct::ready<T>(z)),
+    } } } by {
         intro() {
             intro() {
                 apply(singleton_index(j));
                 have vec::get(a, j) == Option<composable_drop::Cleanup<T>>::None;
-                close();
+                intro() { close(); }
             }
         }
     }
@@ -249,26 +262,20 @@ fn composable_drop::recover_slot<T>(x: Option<composable_drop::Cleanup<T>>) -> O
 // Check each present row against its own length. The inner index is
 // quantified outside the match, where a proposition is expected.
 fn composable_drop::nested_batch<V>(a: Vec<Option<Vec<composable_drop::Cleanup<V>>>>) {
-    requires forall (j: usize) { j < vec::len(a) implies forall (k: usize) {
+    requires forall (j: usize) { j < vec::len(a) implies forall (k: usize) { forall (z: V) {
         match vec::get(a, j) {
             Option::None => true,
-            Option::Some(row) => (k < vec::len(row) implies vec::get(row, k) != composable_drop::Cleanup<V>::Pending),
+            Option::Some(row) => (k < vec::len(row) implies
+                vec::get(row, k) != composable_drop::Cleanup<V>::Pending and Destruct::ready<V>(z)),
         }
-    } };
+    } } };
 } by {
     step_until(function.exit);
 }
 
 // Scope exit also handles a vector of whole batches.
 fn composable_drop::groups<V>(a: Vec<Vec<Option<Vec<composable_drop::Cleanup<V>>>>>) {
-    requires forall (j: usize) { j < vec::len(a) implies
-        forall (l: usize) { l < vec::len(vec::get(a, j)) implies forall (k: usize) {
-            match vec::get(vec::get(a, j), l) {
-                Option::None => true,
-                Option::Some(row) => (k < vec::len(row) implies vec::get(row, k) != composable_drop::Cleanup<V>::Pending),
-            }
-        } }
-    };
+    requires Destruct::ready<Vec<Vec<Option<Vec<composable_drop::Cleanup<V>>>>>>(a);
 } by {
     step_until(function.exit);
 }
@@ -276,6 +283,7 @@ fn composable_drop::groups<V>(a: Vec<Vec<Option<Vec<composable_drop::Cleanup<V>>
 // A local row moved through Some retains the element just pushed.
 fn composable_drop::packed_row<T>(x: composable_drop::Cleanup<T>) {
     requires x != composable_drop::Cleanup<T>::Pending;
+    requires forall (z: T) { Destruct::ready<T>(z) };
 } by {
     let packed = statement(3).call(0).entry;
     step_until(packed);
@@ -286,33 +294,36 @@ fn composable_drop::packed_row<T>(x: composable_drop::Cleanup<T>) {
     have vec::len(a) == 1u64;
     have vec::get(a, 0u64) == Option<Vec<composable_drop::Cleanup<T>>>::Some(at(packed, row));
     have forall (j: usize) { j < vec::len(a) implies forall (k: usize) {
-        match vec::get(a, j) {
+        forall (z: T) { match vec::get(a, j) {
             Option::None => true,
-            Option::Some(r) => (k < vec::len(r) implies vec::get(r, k) != composable_drop::Cleanup<T>::Pending),
+            Option::Some(r) => (k < vec::len(r) implies vec::get(r, k) != composable_drop::Cleanup<T>::Pending and Destruct::ready<T>(z)),
         }
-    } } by {
+    } } } by {
         intro() {
             intro() {
                 apply(singleton_index(j));
                 have vec::get(a, j) == Option<Vec<composable_drop::Cleanup<T>>>::Some(at(packed, row));
                 intro() {
                     have vec::len(at(packed, row)) == 1u64;
-                    rewrite(vec::get(a, j), Option<Vec<composable_drop::Cleanup<T>>>::Some(at(packed, row)));
-                    if k < vec::len(at(packed, row)) {
-                        apply(singleton_index(k));
-                        have vec::get(at(packed, row), k) == x;
-                        match x {
-                            composable_drop::Cleanup::Value(b) => {
-                                rewrite(vec::get(at(packed, row), k), composable_drop::Cleanup<T>::Value(b));
-                                close();
-                            },
-                            composable_drop::Cleanup::Counter(n) => {
-                                rewrite(vec::get(at(packed, row), k), composable_drop::Cleanup<T>::Counter(n));
-                                close();
-                            },
-                            composable_drop::Cleanup::Pending => { have false; },
-                        }
-                    } else { close(); }
+                    intro() {
+                        instantiate(forall (z: T) { Destruct::ready<T>(z) }, z);
+                        rewrite(vec::get(a, j), Option<Vec<composable_drop::Cleanup<T>>>::Some(at(packed, row)));
+                        if k < vec::len(at(packed, row)) {
+                            apply(singleton_index(k));
+                            have vec::get(at(packed, row), k) == x;
+                            match x {
+                                composable_drop::Cleanup::Value(b) => {
+                                    rewrite(vec::get(at(packed, row), k), composable_drop::Cleanup<T>::Value(b));
+                                    close();
+                                },
+                                composable_drop::Cleanup::Counter(n) => {
+                                    rewrite(vec::get(at(packed, row), k), composable_drop::Cleanup<T>::Counter(n));
+                                    close();
+                                },
+                                composable_drop::Cleanup::Pending => { have false; },
+                            }
+                        } else { close(); }
+                    }
                 }
             }
         }
@@ -353,15 +364,15 @@ fn composable_drop::recover_row<T>(x: Option<Vec<composable_drop::Cleanup<T>>>) 
     }
     have vec::get(a, 0u64) == vec::get(at(removal, a), 1u64);
     have vec::get(a, 0u64) == Option<Vec<composable_drop::Cleanup<T>>>::None;
-    have forall (j: usize) { j < vec::len(a) implies forall (k: usize) { match vec::get(a, j) {
+    have forall (j: usize) { j < vec::len(a) implies forall (k: usize) { forall (z: T) { match vec::get(a, j) {
         Option::None => true,
-        Option::Some(y) => (k < vec::len(y) implies vec::get(y, k) != composable_drop::Cleanup<T>::Pending),
-    } } } by {
+        Option::Some(y) => (k < vec::len(y) implies vec::get(y, k) != composable_drop::Cleanup<T>::Pending and Destruct::ready<T>(z)),
+    } } } } by {
         intro() {
             intro() {
                 apply(singleton_index(j));
                 have vec::get(a, j) == Option<Vec<composable_drop::Cleanup<T>>>::None;
-                intro() { close(); }
+                intro() { intro() { close(); } }
             }
         }
     }

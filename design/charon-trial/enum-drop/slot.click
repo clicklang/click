@@ -23,6 +23,7 @@ impl<T> Drop for enum_drop::Cleanup<T> {
 }
 
 fn enum_drop::dispose<T>(a: enum_drop::Cleanup<T>) {
+    requires forall (v: T) { Destruct::ready<T>(v) };
     requires a != enum_drop::Cleanup<T>::Pending;
 } by {
     step_until(call(enum_drop::Cleanup<T>::drop, 0).entry);
@@ -31,6 +32,7 @@ fn enum_drop::dispose<T>(a: enum_drop::Cleanup<T>) {
         enum_drop::Cleanup::Value(b) => {
             unfold(enum_drop::Cleanup<T>(a));
             unfold(Box<T>(b));
+            instantiate(forall (v: T) { Destruct::ready<T>(v) }, *b);
             step_until(function.exit);
         },
         enum_drop::Cleanup::Counter(n) => {
@@ -63,6 +65,7 @@ fn enum_drop::explicit(a: enum_drop::Cleanup<u32>) {
 }
 
 fn enum_drop::constructed<T>(x: Box<T>) {
+    requires forall (v: T) { Destruct::ready<T>(v) };
     consumes Box<T>(x);
 } by {
     step_until(call(enum_drop::Cleanup<T>::drop, 0).entry);
@@ -70,5 +73,6 @@ fn enum_drop::constructed<T>(x: Box<T>) {
     step();
     unfold(enum_drop::Cleanup<T>(enum_drop::Cleanup<T>::Value(x)));
     unfold(Box<T>(x));
+    instantiate(forall (v: T) { Destruct::ready<T>(v) }, *x);
     step_until(function.exit);
 }

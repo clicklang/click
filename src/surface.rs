@@ -886,6 +886,10 @@ const CLICK_LIBRARY_MODULES: &[(&str, &str)] = &[
         include_str!("../library/rust/result.click"),
     ),
     (
+        "library/rust/destruct.click",
+        include_str!("../library/rust/destruct.click"),
+    ),
+    (
         "library/rust/deque.click",
         include_str!("../library/rust/deque.click"),
     ),

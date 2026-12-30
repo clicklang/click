@@ -31,6 +31,16 @@ fn enum_composition::unpack<T, E>(input: enum_composition::Batch<T, E>) -> Resul
 }
 
 fn enum_composition::dispose<T, E>(input: enum_composition::Envelope<T, E>) {
+    requires forall (v: Vec<Option<Box<E>>>) {
+        input == enum_composition::Envelope<T, E>::Many(enum_composition::Batch<E, T>::Items(v))
+            implies Destruct::ready<Vec<Option<Box<E>>>>(v)
+    };
+    requires forall (v: Vec<Option<Box<T>>>) { forall (tag: u32) {
+        input == enum_composition::Envelope<T, E>::Queued(enum_composition::Tagged<Vec<Option<Box<T>>>>::Tagged(v, tag))
+            implies Destruct::ready<Vec<Option<Box<T>>>>(v)
+    } };
+    requires forall (t: T) { Destruct::ready<T>(t) };
+    requires forall (e: E) { Destruct::ready<E>(e) };
 } by {
     match input {
         enum_composition::Envelope::Many(batch) => {
@@ -38,11 +48,20 @@ fn enum_composition::dispose<T, E>(input: enum_composition::Envelope<T, E>) {
             match batch {
                 enum_composition::Batch::Items(v) => {
                     unfold(enum_composition::Batch<E, T>(batch));
+                    instantiate(forall (a: Vec<Option<Box<E>>>) {
+                        input == enum_composition::Envelope<T, E>::Many(enum_composition::Batch<E, T>::Items(a))
+                            implies Destruct::ready<Vec<Option<Box<E>>>>(a)
+                    }, v);
+                    have Destruct::ready<Vec<Option<Box<E>>>>(v) by {
+                        apply(input == enum_composition::Envelope<T, E>::Many(enum_composition::Batch<E, T>::Items(v))
+                            implies Destruct::ready<Vec<Option<Box<E>>>>(v));
+                    }
                     step_until(function.exit);
                 },
                 enum_composition::Batch::Error(e) => {
                     unfold(enum_composition::Batch<E, T>(batch));
                     unfold(Box<T>(e));
+                    instantiate(forall (value: T) { Destruct::ready<T>(value) }, *e);
                     step_until(function.exit);
                 },
             }
@@ -57,6 +76,7 @@ fn enum_composition::dispose<T, E>(input: enum_composition::Envelope<T, E>) {
                 Option::Some(b) => {
                     unfold(Option<Box<T>>(slot));
                     unfold(Box<T>(b));
+                    instantiate(forall (value: T) { Destruct::ready<T>(value) }, *b);
                     step_until(function.exit);
                 },
             }
@@ -67,11 +87,13 @@ fn enum_composition::dispose<T, E>(input: enum_composition::Envelope<T, E>) {
                 Result::Ok(b) => {
                     unfold(Result<Box<T>, Box<E>>(r));
                     unfold(Box<T>(b));
+                    instantiate(forall (value: T) { Destruct::ready<T>(value) }, *b);
                     step_until(function.exit);
                 },
                 Result::Err(e) => {
                     unfold(Result<Box<T>, Box<E>>(r));
                     unfold(Box<E>(e));
+                    instantiate(forall (value: E) { Destruct::ready<E>(value) }, *e);
                     step_until(function.exit);
                 },
             }
@@ -81,6 +103,7 @@ fn enum_composition::dispose<T, E>(input: enum_composition::Envelope<T, E>) {
                 enum_composition::Tagged::Tagged(b, tag) => {
                     unfold(enum_composition::Envelope<T, E>(input));
                     unfold(Box<T>(b));
+                    instantiate(forall (value: T) { Destruct::ready<T>(value) }, *b);
                     step_until(function.exit);
                 },
             }
@@ -89,6 +112,18 @@ fn enum_composition::dispose<T, E>(input: enum_composition::Envelope<T, E>) {
             match w {
                 enum_composition::Tagged::Tagged(v, tag) => {
                     unfold(enum_composition::Envelope<T, E>(input));
+                    instantiate(forall (a: Vec<Option<Box<T>>>) { forall (t: u32) {
+                        input == enum_composition::Envelope<T, E>::Queued(enum_composition::Tagged<Vec<Option<Box<T>>>>::Tagged(a, t))
+                            implies Destruct::ready<Vec<Option<Box<T>>>>(a)
+                    } }, v);
+                    instantiate(forall (t: u32) {
+                        input == enum_composition::Envelope<T, E>::Queued(enum_composition::Tagged<Vec<Option<Box<T>>>>::Tagged(v, t))
+                            implies Destruct::ready<Vec<Option<Box<T>>>>(v)
+                    }, tag);
+                    have Destruct::ready<Vec<Option<Box<T>>>>(v) by {
+                        apply(input == enum_composition::Envelope<T, E>::Queued(enum_composition::Tagged<Vec<Option<Box<T>>>>::Tagged(v, tag))
+                            implies Destruct::ready<Vec<Option<Box<T>>>>(v));
+                    }
                     step_until(function.exit);
                 },
             }

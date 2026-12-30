@@ -4,6 +4,7 @@ verifying "logs.rs";
 // no function here can return a vector it wrapped and dropped.
 fn struct_vectors::discard<T>(x: T) {
     consumes T(x);
+    requires Destruct::ready<T>(x);
 }
 
 fn struct_vectors::wrapped(v: Vec<u32>) {
@@ -67,4 +68,5 @@ fn struct_vectors::explicit(v: Vec<u32>) {
 
 fn struct_vectors::released<T>(x: T) {
     consumes T(x);
+    requires Destruct::ready<T>(x);
 }

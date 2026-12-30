@@ -14,7 +14,6 @@ mod core_methods;
 mod drop_types;
 mod enum_values;
 mod enumerate;
-mod generic_drops;
 #[cfg(test)]
 mod option_take_tests;
 mod option_try;
@@ -764,7 +763,7 @@ impl Adapter<'_> {
         &self,
         callee_parameters: &[Option<Type>],
         pointer: &a::FnPtr,
-    ) -> Result<Option<generic_drops::Instantiation>, String> {
+    ) -> Result<Option<Vec<Option<Type>>>, String> {
         if !callee_parameters
             .iter()
             .any(|parameter| matches!(parameter, Some(Type::Parameter { .. })))
@@ -774,16 +773,11 @@ impl Adapter<'_> {
         if pointer.generics.types.len() != callee_parameters.len() {
             return Err(unsupported("generic call of a different arity"));
         }
-        let mut checked = BTreeSet::new();
         let types = callee_parameters
             .iter()
             .zip(pointer.generics.types.iter())
-            .enumerate()
-            .map(|(slot, (parameter, argument))| match parameter {
+            .map(|(parameter, argument)| match parameter {
                 Some(Type::Parameter { .. }) => {
-                    if self.drop_runs_crate_code(argument) {
-                        checked.insert(slot);
-                    }
                     let ty = self.ty(argument)?;
                     if ty.resource_type_name().is_none() {
                         return Err(unsupported(
@@ -795,7 +789,7 @@ impl Adapter<'_> {
                 other => Ok(other.clone()),
             })
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(Some(generic_drops::Instantiation { types, checked }))
+        Ok(Some(types))
     }
 
     /// A generic callee's parameter and result types with its type
@@ -1132,8 +1126,6 @@ struct Adapter<'a> {
     /// generic function and the type each of its type parameters takes.
     generic_instances:
         std::cell::RefCell<BTreeMap<GenericInstanceTarget, (a::FunDeclId, Vec<Option<Type>>)>>,
-    /// Discharge these once all the selected generic bodies are known.
-    drop_requests: std::cell::RefCell<BTreeMap<String, generic_drops::Request>>,
     /// Each crate trait instance's type arguments after `Self`, as they were
     /// when it was named.
     instance_types: std::cell::RefCell<BTreeMap<String, Vec<Type>>>,
@@ -1144,8 +1136,9 @@ struct Adapter<'a> {
     record_instances: std::cell::RefCell<BTreeMap<String, RecordInstance>>,
     /// Each generic enum instance, after its dependencies.
     enum_instances: std::cell::RefCell<EnumInstances>,
-    /// Checked by-value glue and the instantiations actually used by owners.
-    value_glue: std::cell::RefCell<BTreeMap<String, out::Function>>,
+    /// Consuming methods available to a contract, with no direct call.
+    /// A type argument alone does not require its owner to be dropped.
+    contract_methods: std::cell::RefCell<BTreeSet<String>>,
     /// The external function of each Rust core method a call names, by its
     /// name: `u32::min`, declared once per method and type.
     core_methods: std::cell::RefCell<BTreeMap<String, out::Function>>,
@@ -1447,6 +1440,7 @@ impl Adapter<'_> {
                         self.describe_type(t)
                     )));
                 }
+                self.declare_collection_drop(owner.cleanup, &element);
                 Type::Collection {
                     constructor: owner.name.into(),
                     element: Box::new(element),
@@ -1878,12 +1872,8 @@ impl Adapter<'_> {
             Type::Parameter { name } if self.copy_parameters.borrow().contains(name) => {
                 out::ValueDrop::Nothing
             }
-            Type::Collection { element, .. }
-                if let Some(action) = self.collection_drop(ty, element)? =>
-            {
-                action
-            }
-            Type::Parameter { .. } | Type::Collection { .. } => {
+            Type::Collection { element, .. } => self.collection_drop(ty, element)?,
+            Type::Parameter { .. } => {
                 self.owner_library_function(super::standard_library::MEM_DROP, &value_type);
                 out::ValueDrop::Abstract { value_type }
             }
@@ -1945,9 +1935,8 @@ impl Adapter<'_> {
             _ => out::ValueDrop::Nothing,
         })
     }
-    /// A type argument where only abstract destruction is available.
-    /// The contract of `mem::drop<T>` consumes `T(x)` and states no other
-    /// effect. Sites that can account for user code use composable_type.
+    /// A type argument where no separate memory contract can be supplied.
+    /// Sites with a consuming method use composable_type.
     fn type_argument(&self, ty: &a::Ty) -> Result<Type, String> {
         if self.drop_runs_crate_code(ty) {
             return Err(unsupported(&format!(
@@ -3695,12 +3684,9 @@ impl BodyAdapter<'_, '_> {
                     // compared with them.
                     let callee_parameters =
                         self.adapter.callable_type_parameters(&callee.generics)?;
-                    // Use the same instantiation for types and destruction.
                     let instantiation = self.adapter.call_instantiation(&callee_parameters, ptr)?;
                     let (callee_inputs, callee_output) = match &instantiation {
-                        Some(instance) => {
-                            self.adapter.signature_types_at(callee, &instance.types)?
-                        }
+                        Some(types) => self.adapter.signature_types_at(callee, types)?,
                         None => (
                             self.adapter.callee_signature_types(callee)?,
                             if self.adapter.crate_mode {
@@ -3831,12 +3817,7 @@ impl BodyAdapter<'_, '_> {
                         }
                     }
                     let function = match instantiation {
-                        Some(instance) => {
-                            let name =
-                                self.adapter.generic_instance(id, callee, &instance.types)?;
-                            instance.request(self, &name, id, call, t.span);
-                            name
-                        }
+                        Some(types) => self.adapter.generic_instance(id, callee, &types)?,
                         None => self
                             .adapter
                             .functions
@@ -4041,12 +4022,11 @@ pub(super) fn decode_with_interfaces(
         trait_impl_methods: BTreeMap::new(),
         trait_instances: std::cell::RefCell::default(),
         generic_instances: std::cell::RefCell::default(),
-        drop_requests: std::cell::RefCell::default(),
         instance_types: std::cell::RefCell::default(),
         generic_records: BTreeMap::new(),
         record_instances: std::cell::RefCell::default(),
         enum_instances: std::cell::RefCell::default(),
-        value_glue: std::cell::RefCell::default(),
+        contract_methods: std::cell::RefCell::default(),
         core_methods: std::cell::RefCell::default(),
         instance_layouts: &instance_layouts,
         instance_offsets: instance_offsets.as_ref(),
@@ -4523,7 +4503,6 @@ pub(super) fn decode_with_interfaces(
         .collect::<BTreeSet<_>>();
     // Each source file parsed once, for its functions' statements as written.
     let mut parsed_files = BTreeMap::<usize, Option<syn::File>>::new();
-    let mut effects = generic_drops::Index::default();
     for (id, name) in &adapter.functions {
         if function_indices
             .insert(name.as_str(), functions.len())
@@ -4948,9 +4927,6 @@ pub(super) fn decode_with_interfaces(
                 terminator,
             });
         }
-        if !f.generics.types.is_empty() && matches!(f.src, a::FunSource::Normal) {
-            effects.record(&adapter, *id, body, &blocks);
-        }
         ranges::check_inclusive_indices(&blocks)?;
         let object_bindings = traits::wrap_object_coercions(&mut blocks, coercions)?;
         protocol::split_next_branches(&mut blocks)?;
@@ -5084,7 +5060,6 @@ pub(super) fn decode_with_interfaces(
         });
     }
     adapter.scalar_iteration = false;
-    let generic_drops = effects.instantiate(&adapter, source)?;
     // Each crate trait's methods are external functions, whose contracts are
     // the interfaces. A call through the trait reaches whichever
     // implementation the value has, so every one must be imported, to be
@@ -5137,33 +5112,6 @@ pub(super) fn decode_with_interfaces(
             implements: instance_interfaces.remove(&name),
             ..external_declaration(name, output, parameters, generic.span.clone())
         });
-    }
-    functions.extend(adapter.value_glue.take().into_values());
-    for (name, function) in adapter.core_methods.take() {
-        // A native integer slice has no opaque range interface. Its
-        // conversion is only accepted as part of a checked Vec receiver.
-        if indexed_methods::native_receiver(&function) {
-            continue;
-        }
-        // The crate `Box`'s own `new<T>` would take the contract of the
-        // library's, which its instances name alike, `Box::new<T>`.
-        let (generic, _) = super::names::split_type_arguments(&name);
-        if function_indices.contains_key(name.as_str())
-            || function_indices.contains_key(generic.as_str())
-        {
-            return Err(unsupported("colliding proof function names"));
-        }
-        if let Some(loan) = super::standard_library::returned_loan(&function) {
-            let expiry = loan.expiry.name();
-            let (generic, _) = super::names::split_type_arguments(expiry);
-            if function_indices.contains_key(expiry)
-                || function_indices.contains_key(generic.as_str())
-            {
-                return Err(unsupported("colliding proof function names"));
-            }
-            functions.push(expiry_declaration(&function, &loan));
-        }
-        functions.push(function);
     }
     for imp in krate.trait_impls.iter() {
         let id = imp.impl_trait.id;
@@ -5255,6 +5203,33 @@ pub(super) fn decode_with_interfaces(
             });
         }
     }
+    functions.extend(adapter.enum_drop_methods()?);
+    for (name, function) in adapter.core_methods.take() {
+        // A native integer slice has no opaque range interface. Its
+        // conversion is only accepted as part of a checked Vec receiver.
+        if indexed_methods::native_receiver(&function) {
+            continue;
+        }
+        // The crate `Box`'s own `new<T>` would take the contract of the
+        // library's, which its instances name alike, `Box::new<T>`.
+        let (generic, _) = super::names::split_type_arguments(&name);
+        if function_indices.contains_key(name.as_str())
+            || function_indices.contains_key(generic.as_str())
+        {
+            return Err(unsupported("colliding proof function names"));
+        }
+        if let Some(loan) = super::standard_library::returned_loan(&function) {
+            let expiry = loan.expiry.name();
+            let (generic, _) = super::names::split_type_arguments(expiry);
+            if function_indices.contains_key(expiry)
+                || function_indices.contains_key(generic.as_str())
+            {
+                return Err(unsupported("colliding proof function names"));
+            }
+            functions.push(expiry_declaration(&function, &loan));
+        }
+        functions.push(function);
+    }
     let instances = adapter.enum_instances.into_inner();
     enum_templates.extend(instances.products);
     enums.extend(instances.ordered);
@@ -5270,7 +5245,7 @@ pub(super) fn decode_with_interfaces(
         records,
         enums,
         enum_templates,
-        generic_drops,
+        contract_methods: adapter.contract_methods.into_inner(),
         value_layouts: adapter
             .value_layouts
             .into_inner()

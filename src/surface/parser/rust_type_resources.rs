@@ -375,6 +375,21 @@ pub(super) enum Transfer {
     Declared(String),
 }
 
+/// The nominal declaration used for both a move and the consuming
+/// operation. A type can have a nontrivial destructor even when all
+/// of its fields own nothing, so keep the declaration until selection.
+pub(super) enum ValueShape<'a> {
+    Trivial,
+    Parameter,
+    Declared(String),
+    Record(&'a RecordLayout),
+    Enum {
+        instance: String,
+        declaration: &'a crate::languages::rust::schema::Enum,
+        arguments: Vec<String>,
+    },
+}
+
 /// The types a sidecar names, and what their values own.
 pub(super) struct Ownership<'a> {
     struct_layouts: &'a BTreeMap<String, RecordLayout>,
@@ -457,19 +472,16 @@ impl<'decl> Ownership<'decl> {
         owned
     }
 
-    fn resolve(&self, name: &str) -> Option<Owned> {
-        if self.declared.contains(name) {
-            return None;
-        }
-        if super::rust_syntax::rust_scalar_type(name).is_some() {
-            return Some(Owned::Nothing);
+    /// Inside a variant an embedded record is represented by its
+    /// single constructor. A standalone record uses the object layout.
+    pub(super) fn shape(&self, name: &str, embedded: bool) -> Option<ValueShape<'decl>> {
+        if super::rust_syntax::rust_scalar_type(name).is_some()
+            || self.parameters.copy.contains(name)
+        {
+            return Some(ValueShape::Trivial);
         }
         if self.parameters.declared.contains(name) {
-            return Some(if self.parameters.copy.contains(name) {
-                Owned::Nothing
-            } else {
-                Owned::Abstract(name.to_string())
-            });
+            return Some(ValueShape::Parameter);
         }
         let (base, arguments) = split_type(name);
         if !arguments.is_empty() {
@@ -481,66 +493,88 @@ impl<'decl> Ownership<'decl> {
                 for argument in &arguments {
                     crate::languages::rust::names::push_type_argument(&mut resource, argument);
                 }
-                return Some(Owned::Declared(resource));
+                return Some(ValueShape::Declared(resource));
             }
         }
         // Resolve this instance's fields directly. A crate may only
         // import Wrap<Box<u32>>, with no abstract Wrap<T> declaration
         // in the sidecar. The compiler substitutes the fields in both.
-        if let Some(layout) = self.struct_layouts.get(name) {
-            if layout.has_rust_drop_glue() {
-                // The explicit destructor contract carries the recursive
-                // invariant instead of expanding it one link at a time.
-                return Some(Owned::Nothing);
-            }
-            let mut fields = Vec::new();
-            for (field, layout) in layout.fields_in_order() {
-                let Some(ty) = layout.rust_type() else {
-                    continue;
-                };
-                let owned = self.owned(ty)?;
-                if owned != Owned::Nothing {
-                    fields.push((field.to_string(), owned));
-                }
-            }
-            return Some(if fields.is_empty() {
-                Owned::Nothing
-            } else {
-                Owned::Fields(fields.into())
-            });
+        if !embedded && let Some(layout) = self.struct_layouts.get(name) {
+            return Some(ValueShape::Record(layout));
         }
         let instance = instance_name(name, base, &arguments);
-        if let Some(imported) = self.enums.get(&instance) {
-            let declaration = &imported.declaration;
-            let mut holds = false;
-            for (_, field) in declaration
-                .variants
-                .iter()
-                .flat_map(|v| &v.fields)
-                .flat_map(|field| self.payload_fields(field))
-            {
-                if let Some(ty) = field.resource_type_name() {
-                    holds |= self.owned(&ty)? != Owned::Nothing;
-                }
-            }
-            if !holds {
-                return Some(Owned::Nothing);
-            }
-            let mut resource = declaration
-                .generic
-                .clone()
-                .unwrap_or_else(|| instance.clone());
-            if declaration.generic.is_some() {
-                for argument in &arguments {
-                    crate::languages::rust::names::push_type_argument(&mut resource, argument);
-                }
-            }
-            return Some(Owned::Enum {
-                name: resource,
-                instance,
-            });
+        let declaration = &self.enums.get(&instance)?.declaration;
+        Some(ValueShape::Enum {
+            instance,
+            declaration,
+            arguments,
+        })
+    }
+
+    fn resolve(&self, name: &str) -> Option<Owned> {
+        if self.declared.contains(name) {
+            return None;
         }
-        None
+        match self.shape(name, false)? {
+            ValueShape::Trivial => Some(Owned::Nothing),
+            ValueShape::Parameter => Some(Owned::Abstract(name.to_string())),
+            ValueShape::Declared(resource) => Some(Owned::Declared(resource)),
+            ValueShape::Record(layout) => {
+                if layout.has_rust_drop_glue() {
+                    // The explicit destructor contract carries the recursive
+                    // invariant instead of expanding it one link at a time.
+                    return Some(Owned::Nothing);
+                }
+                let mut fields = Vec::new();
+                for (field, layout) in layout.fields_in_order() {
+                    let Some(ty) = layout.rust_type() else {
+                        continue;
+                    };
+                    let owned = self.owned(ty)?;
+                    if owned != Owned::Nothing {
+                        fields.push((field.to_string(), owned));
+                    }
+                }
+                Some(if fields.is_empty() {
+                    Owned::Nothing
+                } else {
+                    Owned::Fields(fields.into())
+                })
+            }
+            ValueShape::Enum {
+                instance,
+                declaration,
+                arguments,
+            } => {
+                let mut holds = false;
+                for (_, field) in declaration
+                    .variants
+                    .iter()
+                    .flat_map(|v| &v.fields)
+                    .flat_map(|field| self.payload_fields(field))
+                {
+                    if let Some(ty) = field.resource_type_name() {
+                        holds |= self.owned(&ty)? != Owned::Nothing;
+                    }
+                }
+                if !holds {
+                    return Some(Owned::Nothing);
+                }
+                let mut resource = declaration
+                    .generic
+                    .clone()
+                    .unwrap_or_else(|| instance.clone());
+                if declaration.generic.is_some() {
+                    for argument in &arguments {
+                        crate::languages::rust::names::push_type_argument(&mut resource, argument);
+                    }
+                }
+                Some(Owned::Enum {
+                    name: resource,
+                    instance,
+                })
+            }
+        }
     }
 
     /// An explicitly modeled recursive record keeps its own invariant.

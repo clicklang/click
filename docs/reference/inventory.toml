@@ -6205,6 +6205,10 @@ id = "library.function.deque::item"
 path = "reference/library/index.md#clickrustdeque"
 
 [[item]]
+id = "library.function.destruct::ready"
+path = "reference/library/index.md#clickrustdestruct"
+
+[[item]]
 id = "library.type.Vec"
 path = "reference/library/index.md#vec"
 

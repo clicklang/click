@@ -380,6 +380,7 @@ const QUALIFIED_MODULES: &[&str] = &[
     "library/rust/usize.click",
     "library/rust/option.click",
     "library/rust/result.click",
+    "library/rust/destruct.click",
     "library/rust/deque.click",
     "library/rust/vec.click",
     "library/rust/slice.click",
