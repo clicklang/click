@@ -9178,9 +9178,8 @@ impl SymbolicMemory {
         {
             let at = name.offset_by_bytes(byte);
             self.write_padding(&at, 1);
-            if matches!(at.base, AddressBase::Heap(_)) {
-                Arc::make_mut(&mut self.heap).initialized.record(&at, 1);
-            }
+            // What showed it written may be a fact about the memory before.
+            Arc::make_mut(&mut self.heap).initialized.record(&at, 1);
         }
         if !self.heap.initialized.partial_map().is_empty() {
             Arc::make_mut(&mut self.heap)

@@ -23,6 +23,7 @@ int f(int *q) {
 
 ```click
 import click::bytes;
+import click::separation;
 
 verifying "t.c";
 
@@ -40,7 +41,30 @@ int32 f(int32* q) {
     have defined((&n)[0]) by { close(); }
     have forall (k: uint64) { 0u64 <= k and k < 8u64 implies defined((((&n) as Pointer) as (uint8*))[k]) } by { close(); }
     step();
-    apply(bytes::copied_bytes(((&bytes[0]) as Pointer) as (uint8*), at(call(memcpy, 0).entry, ((&n) as Pointer) as (uint8*)), 8u64));
+    apply(bytes::copied_bytes(bytes, at(call(memcpy, 0).entry, ((&n) as Pointer) as (uint8*)), 8u64));
+    step();
+    have forall (k: uint64) { 0u64 <= k and k < 8u64 implies defined(bytes[k]) } by {
+        intro() {
+            intro() {
+                instantiate(at(call(memset, 0).entry, forall (k: uint64) { 0u64 <= k and k < 8u64 implies defined(bytes[k]) }), k);
+                if k == 7u64 {
+                    instantiate((0u64..1u64).all(|j| { defined((bytes + 7)[j]) and (bytes + 7)[j] == (0 as uint8) }), 0u64);
+                    have bytes + k == bytes + 7 by { close(); }
+                    close();
+                } else {
+                    have 7u64 != k by { close(); }
+                    apply(separation::separate_elements(bytes, 7u64, k));
+                    have separate(call(memset, 0).footprint, memory(bytes[k])) by { close(); }
+                    close();
+                }
+            }
+        }
+    }
+    step_until(call(memcpy, 1).entry);
+    step();
+    apply(bytes::copied_bytes(((&b) as Pointer) as (uint8*), at(call(memcpy, 1).entry, bytes), 8u64));
+    apply(bytes::defined_unsigned(&b));
+    have defined((&b)[0]) by { close(); }
     step_until(function.exit);
     close();
 }
