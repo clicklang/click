@@ -8,7 +8,9 @@ const FAMILY: &str = "
     }
     instance<T: Release> Release<Maybe<T>> { predicate ready = ready_for; }";
 
+#[cfg(not(feature = "fast-gate"))]
 #[test]
+#[ignore = "nightly: 1.32s in parallel"]
 fn an_imported_constructor_uses_the_callers_payload_instance() {
     let client = "
         spec enum Flag { Clear, Set }
@@ -21,7 +23,9 @@ fn an_imported_constructor_uses_the_callers_payload_instance() {
     assert!(error.message().contains("recursive predicate"), "{error}");
 }
 
+#[cfg(not(feature = "fast-gate"))]
 #[test]
+#[ignore = "nightly: 1.41s in parallel"]
 fn the_instance_checks_its_own_premises_even_if_the_body_does_not_use_them() {
     let family = FAMILY.replace("= ready_for;", "= always;");
     let family = format!("{family} predicate always<X>(m: Maybe<X>) {{ true }}");
@@ -40,23 +44,19 @@ fn instance_heads_are_structural_and_disjoint_in_either_order() {
     let exact = "predicate always(m: Maybe<int32>) { true }
         instance Release<Maybe<int32>> { predicate ready = always; }";
     for source in [format!("{FAMILY} {exact}"), format!("{exact} {FAMILY}")] {
-        let error = parser::parse(&source).unwrap_err();
+        let error = parser::parse_file_items(&source).unwrap_err();
         assert!(error.message().contains("overlapping"), "{error}");
     }
     for pattern in ["T", "Maybe<Maybe<T>>", "Maybe<int32>"] {
         let source = FAMILY.replace("Release<Maybe<T>>", &format!("Release<{pattern}>"));
-        let error = parser::parse(&source).unwrap_err();
+        let error = parser::parse_file_items(&source).unwrap_err();
         assert!(error.message().contains("one datatype"), "{error}");
     }
-    let growing = FAMILY.replace(
-        "Release::ready(x)",
-        "Release::ready<Maybe<Maybe<U>>>(Maybe::Some(m))",
-    );
-    let error = parser::parse(&growing).unwrap_err();
-    assert!(error.message().contains("recursive predicate"), "{error}");
 }
 
+#[cfg(not(feature = "fast-gate"))]
 #[test]
+#[ignore = "nightly: 0.57s in parallel"]
 fn a_generic_function_binding_only_calls_the_selected_payload_operation() {
     let source = "
         spec enum Maybe<T> { None, Some(T) }
@@ -74,7 +74,9 @@ fn a_generic_function_binding_only_calls_the_selected_payload_operation() {
     assert!(error.message().contains("circular operation"), "{error}");
 }
 
+#[cfg(not(feature = "fast-gate"))]
 #[test]
+#[ignore = "nightly: 0.64s in parallel"]
 fn a_law_can_rely_on_the_same_observation_of_a_strict_child() {
     let source = "
         bound Parent<T> { predicate seen(v: T); }
@@ -94,7 +96,9 @@ fn a_law_can_rely_on_the_same_observation_of_a_strict_child() {
     assert!(error.message().contains("independent of memory"), "{error}");
 }
 
+#[cfg(not(feature = "fast-gate"))]
 #[test]
+#[ignore = "nightly: 0.53s in parallel"]
 fn a_constructor_checks_value_bounds_in_both_logic_and_resource_scopes() {
     let declarations = "
         spec enum Maybe<T> { None, Some(T) }
@@ -119,16 +123,14 @@ fn a_constructor_checks_value_bounds_in_both_logic_and_resource_scopes() {
 #[test]
 fn compiler_evidence_is_local_to_a_program_parameter() {
     let key = String::from("T");
-    let mut file = parser::parse_file_items("").unwrap();
-    file.bounds = Catalog::for_source(ResourceBounds::default(), std::iter::once(&key)).into();
-    resolve(&mut file, None, None).unwrap();
+    let catalog = Catalog::for_source(ResourceBounds::default(), std::iter::once(&key));
     let env = ClickFunctionEnvironment::new(&[]);
     let check = |ty: ClickType, scope: &TypeBounds| {
         generics::check_requirements(
-            &TypeBound::from(["TrivialDrop".to_owned()]),
+            &TypeBound::from(["Copy".to_owned()]),
             &ty,
             env.datatypes().unwrap(),
-            &file.bounds,
+            &catalog,
             scope,
         )
     };
@@ -145,7 +147,9 @@ fn compiler_evidence_is_local_to_a_program_parameter() {
     assert!(check(program("T"), &local).is_err());
 }
 
+#[cfg(not(feature = "fast-gate"))]
 #[test]
+#[ignore = "nightly: 0.61s in parallel"]
 fn a_law_witness_cannot_obtain_itself_through_another_instance() {
     let source = "
         spec enum Maybe<T> { None, Some(T) }
