@@ -97,11 +97,10 @@ impl Adapter<'_> {
         let slice = if element.is_integer() {
             Type::slice_ref(element.clone(), mutable)
         } else {
-            self.borrowed_type(
-                if mutable { "SliceMut" } else { "SliceRef" },
-                element.clone(),
-            )
-            .map_err(|_| unsupported(&format!("{method_name} of a slice of other than integers")))?
+            self.borrowed_type(super::super::names::slice_handle(mutable), element.clone())
+                .map_err(|_| {
+                    unsupported(&format!("{method_name} of a slice of other than integers"))
+                })?
         };
         let [receiver, midpoint] = call.args.as_slice() else {
             return Err(unsupported(&format!("{method_name} arity")));
@@ -118,16 +117,19 @@ impl Adapter<'_> {
         {
             return Err(unsupported(&format!("{method_name} destination type")));
         }
-        if matches!(slice, Type::Borrowed { .. }) {
-            // vector_receivers validates and recovers the Vec dereference.
-            let mut name = super::super::names::qualified_name(["Vec", method_name]);
+        if let Type::Borrowed { constructor, .. } = &slice {
+            let owner = super::super::standard_library::handle(constructor)
+                .ok_or_else(refused)?
+                .owner;
+            let mut name = super::super::names::qualified_name([owner, method_name]);
             super::super::names::push_type_argument(
                 &mut name,
                 &element.resource_type_name().ok_or_else(refused)?,
             );
             let vector = Type::Reference {
                 mutable,
-                pointee: Box::new(Type::Vec {
+                pointee: Box::new(Type::Collection {
+                    constructor: owner.into(),
                     element: Box::new(element),
                 }),
             };
@@ -135,8 +137,8 @@ impl Adapter<'_> {
                 callee,
                 name,
                 pair,
-                [("v", vector), ("mid", Type::Usize)],
-                format!("Vec::{method_name}"),
+                [vector, Type::Usize],
+                format!("{owner}::{method_name}"),
             )));
         }
         let type_name = element.scalar_name().expect("an integer");
@@ -146,7 +148,7 @@ impl Adapter<'_> {
             callee,
             function,
             pair,
-            [("s", slice), ("mid", Type::Usize)],
+            [slice, Type::Usize],
             core_method.into(),
         );
         Ok(Some(function))
@@ -174,27 +176,24 @@ impl Adapter<'_> {
                 .split_half()
                 .ok_or_else(|| unsupported("nested split result"))?;
             let (element, mutable) = half.slice_handle().unwrap();
-            let (owner, method) = if mutable {
-                ("SliceMut", "split_at_mut")
-            } else {
-                ("SliceRef", "split_at")
-            };
-            let mut nested = super::super::names::qualified_name([owner, method]);
+            let method = super::super::standard_library::nested_split(original)
+                .ok_or_else(|| unsupported("missing nested split contract"))?;
+            let mut nested = super::super::names::qualified_name(method.split("::"));
             super::super::names::push_type_argument(
                 &mut nested,
                 &element
                     .resource_type_name()
                     .ok_or_else(|| unsupported("slice element resource"))?,
             );
-            let mut parameters = vec![("s", half.clone()), ("mid", Type::Usize)];
+            let mut parameters = vec![half.clone(), Type::Usize];
             if mutable {
-                parameters.push(("v", original.parameters[0].value_type.clone()));
+                parameters.push(original.parameters[0].value_type.clone());
             }
-            let declaration = core_declaration(
+            let declaration = generic_declaration(
                 &nested,
                 original.return_type.clone(),
                 parameters,
-                format!("{owner}::{method}"),
+                method.into(),
                 original.span.clone(),
             );
             methods.entry(nested.clone()).or_insert(declaration);
@@ -212,10 +211,7 @@ impl Adapter<'_> {
     ) -> Result<(), String> {
         let handles: BTreeMap<_, _> = locals
             .iter()
-            .filter(|p| {
-                matches!(&p.value_type, Type::Borrowed { constructor, .. }
-                if matches!(constructor.as_str(), "SliceMut" | "SliceRef"))
-            })
+            .filter(|p| p.value_type.slice_handle().is_some())
             .map(|p| (&p.name, p))
             .collect();
         if handles.is_empty() {
@@ -241,7 +237,9 @@ impl Adapter<'_> {
                         element,
                     } = &handle.value_type
                 {
-                    let mutable = constructor == "SliceMut";
+                    let backing = super::super::standard_library::handle(constructor)
+                        .ok_or_else(|| unsupported("slice loan handle"))?;
+                    let mutable = backing.mutable;
                     let method = if mutable { "index_mut" } else { "index" };
                     let mut function =
                         super::super::names::qualified_name([constructor.as_str(), method]);
@@ -251,23 +249,21 @@ impl Adapter<'_> {
                             .resource_type_name()
                             .ok_or_else(|| unsupported("slice element resource"))?,
                     );
-                    let mut params = vec![("s", handle.value_type.clone()), ("i", Type::Usize)];
+                    let mut params = vec![handle.value_type.clone(), Type::Usize];
                     if mutable {
-                        params.push((
-                            "v",
-                            Type::Reference {
-                                mutable,
-                                pointee: Box::new(Type::Vec {
-                                    element: element.clone(),
-                                }),
-                            },
-                        ));
+                        params.push(Type::Reference {
+                            mutable,
+                            pointee: Box::new(Type::Collection {
+                                constructor: backing.owner.into(),
+                                element: element.clone(),
+                            }),
+                        });
                     }
                     self.core_methods
                         .borrow_mut()
                         .entry(function.clone())
                         .or_insert_with(|| {
-                            core_declaration(
+                            generic_declaration(
                                 &function,
                                 value_type.clone(),
                                 params,

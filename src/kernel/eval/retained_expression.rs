@@ -2964,7 +2964,7 @@ pub(super) fn c_shift_paths(
 
 /// Carry the original selected read when program evaluation consumes it in
 /// a signed widening. Standalone reads and descriptor inspection stay cold.
-pub(super) fn retain_read_for_signed_widening(root: KernelTerm) -> KernelTerm {
+pub(in crate::kernel) fn retain_read_for_signed_widening(root: KernelTerm) -> KernelTerm {
     let KernelTermNode::MachineCast {
         encoding,
         source: MachineIntegerType::Int32,

@@ -42,6 +42,72 @@ fn equal_memory_at_a_later_point_does_not_supply_entry_arguments() {
     }
 }
 
+fn abstract_access(
+    state: &ExecutionState,
+    pointer: &Address,
+    value_type: ProgramType,
+) -> Proposition {
+    Proposition::MemoryReadDefined {
+        at: state.observation_point_id(),
+        point: state.memory_point(),
+        memory: state.memory().clone(),
+        pointer: pointer.clone(),
+        value_type,
+    }
+}
+
+fn abstract_parameter(name: &str) -> ProgramType {
+    let ty = crate::kernel::AlgebraicType::parameter(name.into());
+    ProgramType::Parameter(crate::kernel::TypeParameterName::of(&ty))
+}
+
+#[test]
+fn computed_observations_need_the_whole_object_at_the_recorded_point() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let x = Address::symbolic(Variable(925_901));
+    let y = Address::symbolic(Variable(925_902));
+    let t = abstract_parameter("T");
+    let range = MemoryRange::access(x.clone(), t);
+    let empty = ExecutionState::new().with_memory(SymbolicMemory::new());
+    let entry = ExecutionState::at_state(&empty).with_resource_context(
+        ResourceContext::new().unchecked_with_fact(ResourceFact::view_memory(range.clone())),
+    );
+    let mut later = empty.clone();
+    later.complete_staged_memory_at_new_point();
+    let current = ExecutionState::at_state(&later).with_resource_context(
+        ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(range)),
+    );
+    let at_entry = abstract_access(&entry, &x, t);
+    let at_exit = abstract_access(&current, &x, t);
+    let permitted = |entry: &ExecutionState, frame: &ExecutionState, goal: &Proposition| {
+        argument_reads_abstract_object(entry, frame, goal, &PureFactContext::new())
+    };
+    assert!(permitted(&entry, &later, &at_entry));
+    assert!(permitted(&empty, &current, &at_exit));
+    assert_eq!(entry.memory(), current.memory());
+    assert!(!permitted(&empty, &current, &at_entry));
+    assert!(!permitted(&entry, &later, &at_exit));
+    // A standalone initialized-bytes requirement is independent of the
+    // authority to observe a complete object at a named program point.
+    let mut unwritten = at_entry.clone();
+    let Proposition::MemoryReadDefined { at, .. } = &mut unwritten else {
+        unreachable!()
+    };
+    *at = None;
+    assert!(!permitted(&entry, &later, &unwritten));
+    assert!(!permitted(&entry, &later, &abstract_access(&entry, &y, t)));
+    assert!(!permitted(
+        &entry,
+        &later,
+        &abstract_access(&entry, &x, abstract_parameter("U"))
+    ));
+    assert!(!permitted(
+        &entry,
+        &later,
+        &abstract_access(&entry, &x, ProgramType::Int32)
+    ));
+}
+
 #[test]
 fn selected_resource_load_raises_the_value_from_its_own_branch() {
     let _session = crate::kernel::VerificationSession::enter();

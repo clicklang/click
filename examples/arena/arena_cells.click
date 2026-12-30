@@ -20,6 +20,7 @@ import click::integer;
 resource preserved_cell(p: int32*) {
     field value: int32;
     owns *p;
+    fact defined(*p);
     fact *p == value;
 }
 
@@ -41,7 +42,7 @@ resource arena_cells(data: int32*, occupied: int32*, capacity: int32) {
     owns occupied[0..capacity];
     forall (k: int32) where 0 <= k and k < capacity {
         if occupied[k] == 0 {
-            owns data[k..k + 1];
+            owns uninitialized(data[k..k + 1]);
         }
     }
 }
@@ -80,7 +81,7 @@ resource arena_region(region: struct region*) {
     field end: int32;
     field data: int32*;
     owns *region;
-    owns data[start..end];
+    owns uninitialized(data[start..end]);
     fact region->start == start;
     fact region->end == end;
     fact 0 <= start;
@@ -98,10 +99,10 @@ resource arena_window(
     owns occupied[0..capacity];
     forall (k: int32) where 0 <= k and k < capacity {
         if occupied[k] == 0 {
-            owns data[k..k + 1];
+            owns uninitialized(data[k..k + 1]);
         }
     }
-    owns data[start..next];
+    owns uninitialized(data[start..next]);
     fact 0 <= start;
     fact start <= next;
     fact next <= end;
@@ -126,10 +127,10 @@ resource arena_clear_window(
     owns occupied[0..capacity];
     forall (k: int32) where 0 <= k and k < capacity {
         if occupied[k] == 0 {
-            owns data[k..k + 1];
+            owns uninitialized(data[k..k + 1]);
         }
     }
-    owns data[next..end];
+    owns uninitialized(data[next..end]);
     fact 0 <= start;
     fact start <= next;
     fact next <= end;
@@ -146,7 +147,7 @@ resource arena_scan(data: int32*, occupied: int32*, capacity: int32) {
     owns occupied[0..capacity];
     forall (k: int32) where 0 <= k and k < capacity {
         if occupied[k] == 0 {
-            owns data[k..k + 1];
+            owns uninitialized(data[k..k + 1]);
         }
     }
     fact 0 <= lo;
@@ -252,6 +253,9 @@ int32 arena_init(struct arena* arena, int32 capacity) {
         invariant 0 <= i and i <= capacity;
         invariant forall (k: int32) {
             0 <= k and k < i implies occupied[k] == 0
+        };
+        invariant forall (k: int32) {
+            0 <= k and k < i implies defined(occupied[k])
         };
         owns occupied[0..capacity];
 
@@ -3186,6 +3190,8 @@ void arena_write(struct region* region, int32 index, int32 value) {
     ensures region->arena->data == old(region->arena->data);
     ensures region->arena->data[region->start + index] == value;
     ensures region->arena->data[r.start + index] == value;
+    ensures defined(region->arena->data[region->start + index]);
+    ensures defined(region->arena->data[r.start + index]);
     ensures forall (k: int32) {
         0 <= k and k < region->arena->capacity implies
             region->arena->occupied[k] == old(region->arena->occupied[k])
@@ -3276,6 +3282,11 @@ void arena_write(struct region* region, int32 index, int32 value) {
     have separate(statement(2).footprint, memory(*region)) by { close(); }
     have region->start == at(statement(2).entry, region->start) by { close(); }
     have region->end == at(statement(2).entry, region->end) by { close(); }
+    have defined(region->arena->data[region->start + index]) by {
+        rewrite(region->arena->data, at(statement(2).entry, region->arena->data));
+        rewrite(region->start, at(statement(2).entry, region->start));
+        close();
+    }
     have region->arena->capacity == old(region->arena->capacity);
     have separate(memory(region->arena->occupied[0..region->arena->capacity]), memory(region->arena->data[0..region->arena->capacity])) by {
         rewrite(region->arena->occupied, old(region->arena->occupied));
@@ -3378,6 +3389,7 @@ int32 arena_read(struct region* region, int32 index) {
     requires 0 <= index;
     requires defined(r.start + index) and r.start + index < r.end;
     requires r.end <= st.capacity;
+    requires defined(region->arena->data[region->start + index]);
 
     ensures r.data == old(r.data);
     ensures r.data == region->arena->data;
@@ -3536,7 +3548,7 @@ resource saved_region(region: struct region*, owner: struct arena*) {
     field end: int32;
     field data: int32*;
     owns *region;
-    owns data[start..end];
+    owns uninitialized(data[start..end]);
     fact region->arena == owner;
     fact region->start == start;
     fact region->end == end;
@@ -4408,6 +4420,7 @@ int32 arena_pipeline(
     have at(statement(12).entry, first->arena->data[(first->start + 0)]) == 11 by {
         close();
     }
+    have at(statement(12).entry, defined(first->arena->data[(first->start + 0)])) by { close(); }
     have first->start == at(statement(12).entry, first->start) by {
         close();
     }
@@ -4488,6 +4501,18 @@ int32 arena_pipeline(
     have second->arena->data[(second->start + 0)] == 22 by {
         close();
     }
+    have at(statement(12).entry, first->arena->data) == at(statement(12).entry, arena->data) by { close(); }
+    have at(statement(12).entry, defined(arena->data[first->start + 0])) by {
+        rewrite(at(statement(12).entry, arena->data), at(statement(12).entry, first->arena->data));
+        close();
+    }
+    have at(statement(12).exit, defined((let data: int32* = at(statement(12).entry, arena->data); data[at(statement(12).entry, first->start) + 0]))) by { close(); }
+    have defined(first->arena->data[(first->start + 0)]) by {
+        rewrite(first->arena->data, at(statement(12).entry, arena->data));
+        rewrite(first->start, at(statement(12).entry, first->start));
+        close();
+    }
+    have defined(second->arena->data[(second->start + 0)]) by { close(); }
     let { live: kept_live, capacity: kept_capacity } = unfold(s0);
     let { start: kept_start, end: kept_end } = unfold(r2);
     have ((second->start + 0) as int32) == (kept_start as int32) by {
@@ -4495,6 +4520,10 @@ int32 arena_pipeline(
         close();
     }
     have second->arena->data[kept_start] == 22 by {
+        rewrite((kept_start as int32), ((second->start + 0) as int32));
+        close();
+    }
+    have defined(second->arena->data[kept_start]) by {
         rewrite((kept_start as int32), ((second->start + 0) as int32));
         close();
     }
@@ -4522,6 +4551,7 @@ int32 arena_pipeline(
         close();
     }
     let {  } = unfold(kept);
+    have defined((let data: int32* = at(statement(13).entry, second->arena->data); data[kept_start])) by { close(); }
     let s0 = fold(arena_state(arena), { live: returned_live, capacity: returned_capacity });
     have r1.start == at(statement(13).entry, r1.start) by {
         close();
@@ -4654,6 +4684,10 @@ int32 arena_pipeline(
         close();
     }
     have second->arena->data[(second->start + 0)] == 22 by {
+        rewrite(&second->arena->data[second->start + 0], (at(statement(13).entry, second->arena->data) + kept_start));
+        close();
+    }
+    have defined(second->arena->data[(second->start + 0)]) by {
         rewrite(&second->arena->data[second->start + 0], (at(statement(13).entry, second->arena->data) + kept_start));
         close();
     }

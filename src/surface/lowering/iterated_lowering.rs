@@ -533,7 +533,8 @@ pub(in crate::surface) fn iterated_clause_to_spec(
             .with_element_width(element_width)
             .with_padding(crate::surface::lowering::contract_segment_padding(
                 &clause.element,
-            )),
+            ))
+            .with_uninitialized(clause.element.is_uninitialized()),
         stride: shape.stride,
         start_offset: shape.start_offset,
         end_offset: shape.end_offset,
@@ -677,9 +678,11 @@ fn lower_iterated_shape(
         ),
     )
     .map(|iterated| {
-        iterated.with_padding(crate::surface::lowering::contract_segment_padding(
-            &clause.element,
-        ))
+        iterated
+            .with_padding(crate::surface::lowering::contract_segment_padding(
+                &clause.element,
+            ))
+            .with_uninitialized(clause.element.is_uninitialized())
     })
     .ok_or_else(|| ClickError::new("iterated ownership clause has an invalid element shape"))
 }
