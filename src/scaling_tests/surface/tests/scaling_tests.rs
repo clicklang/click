@@ -15433,6 +15433,66 @@ fn a_call_that_gives_up_lists_costs_what_it_is_given() {
     );
 }
 
+/// The work of finding the names that the blocks in `given` boxes had before a
+/// store, at a call that takes the boxes, while the function holds `kept` others.
+fn work_of_naming_given_up_blocks(given: usize, kept: usize) -> usize {
+    use crate::instrumentation::{VerificationEvent, collect};
+
+    let each =
+        |count: usize, text: &dyn Fn(usize) -> String| -> String { (0..count).map(text).collect() };
+    let c = format!(
+        "struct box {{ int *p; }};\nvoid take(int *e{0});\nvoid f(int *e{0}{1}) {{\n    e[0] = 1;\n    take(e{2});\n}}\n",
+        each(given, &|index| format!(", struct box *b{index}")),
+        each(kept, &|index| format!(", struct box *k{index}")),
+        each(given, &|index| format!(", b{index}")),
+    );
+    let boxes = each(given, &|index| format!(", struct box* b{index}"));
+    let consumes = each(given, &|index| format!("    consumes held(b{index});\n"));
+    let source = format!(
+        r#"verifying "t.c";
+resource block(p: int32*) {{ if p != 0 {{ owns p[0..1]; owns allocation(p, 4); }} }}
+resource held(b: struct box*) {{ owns b->p; owns block(b->p); }}
+extern void take(int32* e{boxes}) {{
+    owns e[0..1];
+{consumes}}}
+void f(int32* e{boxes}{}) {{
+    owns e[0..1];
+{consumes}{}}}
+"#,
+        each(kept, &|index| format!(", struct box* k{index}")),
+        each(kept, &|index| format!("    owns held(k{index});\n")),
+    );
+    let (verified, events) = collect(|| verify_c_sources(&source, &[("t.c", &c)]));
+    verified.unwrap_or_else(|error| panic!("{given} given, {kept} kept: {}", error.message()));
+    let work = events
+        .iter()
+        .filter_map(|event| match event {
+            VerificationEvent::OperationFinished { name, work, .. }
+                if name == "other names of given up blocks" =>
+            {
+                Some(*work)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(work.len(), 1, "one reading for the call: {work:?}");
+    work[0]
+}
+
+#[test]
+fn the_earlier_names_of_given_up_blocks_cost_what_the_call_is_given() {
+    let given = [2, 8, 32].map(|size| work_of_naming_given_up_blocks(size, 0));
+    assert!(
+        given[0] > 0 && given.windows(2).all(|pair| pair[1] <= 5 * pair[0]),
+        "the names grow faster than the boxes the call takes: {given:?}"
+    );
+    let kept = [2, 8, 32].map(|size| work_of_naming_given_up_blocks(1, size));
+    assert!(
+        kept[2] <= kept[0] + kept[0] / 4,
+        "the names are looked for in what the call is not given: {kept:?}"
+    );
+}
+
 /// The work of the `loop` tactic over a loop that frees a block of its own on
 /// every pass and carries `carried` lists, while the function holds `kept`
 /// others. The nodes are allocations if `allocated`.
@@ -16231,6 +16291,72 @@ void f({}) {{
             _ => None,
         })
         .sum()
+}
+
+/// The work of finding the blocks one call may have replaced when it borrows a
+/// resource that names `named` blocks by a witness each, while the caller holds
+/// `kept` more such resources.
+fn work_of_lending_witness_blocks(named: usize, kept: usize) -> usize {
+    use crate::instrumentation::{VerificationEvent, collect};
+
+    let c = format!(
+        "struct box {{ {} }};\nvoid op(struct box *b);\nvoid f(struct box *b{}) {{ op(b); }}\n",
+        pointers(named, " ", |i| format!("int *p{i};")),
+        pointers(kept, "", |i| format!(", struct box *c{i}")),
+    );
+    let source = format!(
+        r#"verifying "probe.c";
+resource st(b: struct box*) {{
+{}
+{}
+}}
+extern void op(struct box* b) {{ owns st(b); }}
+void f(struct box* b{}) {{
+    owns st(b);
+{}
+}}
+"#,
+        pointers(named, "\n", |i| format!(
+            "    let q{i}: int32* where b->p{i} == q{i};"
+        )),
+        pointers(named, "\n", |i| format!(
+            "    owns b->p{i}; owns q{i}[0..1]; owns allocation(q{i}, 4);"
+        )),
+        pointers(kept, "", |i| format!(", struct box* c{i}")),
+        pointers(kept, "\n", |i| format!("    owns st(c{i});")),
+    );
+    let (verified, events) = collect(|| verify_c_sources(&source, &[("probe.c", &c)]));
+    verified.unwrap_or_else(|error| panic!("{named} named, {kept} kept: {}", error.message()));
+    events
+        .iter()
+        .filter_map(|event| match event {
+            VerificationEvent::OperationFinished { name, work, .. }
+                if name == "verified call replaced blocks" =>
+            {
+                Some(*work)
+            }
+            _ => None,
+        })
+        .sum()
+}
+
+/// Finding the blocks a borrowed resource names by witnesses costs in line with
+/// its definition, and nothing for the resources the caller keeps.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: a debug verify per size"]
+fn a_call_that_borrows_witness_blocks_costs_what_it_borrows() {
+    let named = [2, 4, 8, 16].map(|size| work_of_lending_witness_blocks(size, 0));
+    let [_, first, second, third] = named;
+    assert!(
+        first > 0 && third - second <= 3 * (second - first) + 64,
+        "the check grows faster than what the call borrows: {named:?}"
+    );
+    let kept = [2, 4, 8, 16].map(|size| work_of_lending_witness_blocks(1, size));
+    assert!(
+        kept[0] > 0 && kept[3] <= kept[0] + 64,
+        "the check grows with what the caller keeps: {kept:?}"
+    );
 }
 
 /// The work of finding the blocks another thread may free once a mutex that
