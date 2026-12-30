@@ -219,3 +219,77 @@ int32 caller(int32 a, int32 spare) {{
         );
     }
 }
+
+/// A fold prepares every body goal once. Both the named and composite
+/// forms need introductions, even when the source is kept for expansion.
+#[cfg(not(feature = "fast-gate"))]
+#[test]
+#[ignore = "nightly: verifies bare and explicit folds at several sizes"]
+fn folds_open_the_instantiated_body_clauses() {
+    let c = [("make.c", "void make(int x, int spare) {}")];
+    let mut work = Vec::new();
+    for (count, spare) in [(1, 0), (2, 0), (4, 0), (4, 8), (0, 0)] {
+        // A single `by` names no new proposition either.
+        let proof = if count == 0 { " by { close(); }" } else { ";" };
+        let facts = (0..count)
+            .map(|i| format!("    fact forall (k: int32) {{ k < {i} implies k < {i} }};\n"))
+            .collect::<String>();
+        let unrelated = (1..=spare)
+            .map(|i| format!("    requires spare != -{i};\n"))
+            .collect::<String>();
+        let source = format!(
+            r#"verifying "make.c";
+resource marker(n: int32) {{
+    fact n > 0;
+{facts}}}
+resource token(n: int32) {{
+    field value: int32;
+    fact value > 0;
+{facts}}}
+void make(int32 x, int32 spare) {{
+    requires x > 0;
+{unrelated}    produces marker(x);
+    produces p: token(x);
+}} by {{
+    fold(marker(x)){proof}
+    let p = fold(token(x), {{ value: x }}){proof}
+    step_until(function.exit);
+    close();
+}}"#
+        );
+        FRONTIER_LOWERINGS.set(0);
+        let (verified, samples) = crate::instrumentation::collect_tactic_work(|| {
+            crate::surface::verify_c_sources(&source, &c)
+        });
+        verified.unwrap_or_else(|error| panic!("{}", error.report()));
+        assert_eq!(
+            FRONTIER_LOWERINGS.get(),
+            0,
+            "{count} quantified facts, {spare} unrelated"
+        );
+        if count == 0 {
+            // An explicit `requires` entry does state a new proposition.
+            // Each fold should lower just its own written entry.
+            let written = source.replace(proof, " { requires x > 0 by close(); }");
+            FRONTIER_LOWERINGS.set(0);
+            crate::surface::verify_c_sources(&written, &c)
+                .unwrap_or_else(|error| panic!("{}", error.report()));
+            assert_eq!(FRONTIER_LOWERINGS.get(), 2);
+            continue;
+        }
+        let folds = samples
+            .iter()
+            .filter(|sample| sample.tactic.tactic_name == "fold")
+            .map(|sample| sample.inclusive_work)
+            .collect::<Vec<_>>();
+        assert_eq!(folds.len(), 2);
+        work.push(folds);
+    }
+    for form in 0..2 {
+        assert!(
+            work[0][form] > 0 && work[..3].windows(2).all(|w| w[1][form] <= 3 * w[0][form]),
+            "{work:?}"
+        );
+        assert!(work[3][form] <= work[2][form] + 32, "{work:?}");
+    }
+}

@@ -11,7 +11,8 @@ Run every integration that fetches its upstream source with
 `json-c-version`, `json-c-array-list`, `json-c-array-index`,
 `json-c-array-delete-tail`, `json-c-array-delete-invalid`,
 `json-c-string-length`, `json-c-string-data`, `json-c-string-getter`,
-`json-c-printbuf`, `json-c-encode-null`, `json-c-encode-boolean`,
+`json-c-printbuf`, `json-c-printbuf-new`, `json-c-printbuf-append`,
+`json-c-encode-null`, `json-c-encode-boolean`,
 `json-c-encode-string-plain`, `json-c-encode-string-escapes`,
 `json-c-object-types`, `json-c-object-boolean-set`, `json-c-object-refcount`,
 `json-c-tokener-utf8`, `json-c-tokener-accessors`).

@@ -610,6 +610,56 @@ fn typed_pending_heap_binding_uses_the_allocation_delta() {
     );
 }
 
+/// Deciding a pending allocation renames its pointer in the cells that hold it,
+/// found by the block and not among the other cells or pending blocks.
+#[test]
+fn resolving_a_stored_pending_block_ignores_unrelated_cells() {
+    let mut samples = Vec::new();
+    for count in [16, 64, 256, 1024] {
+        let block = Address::symbolic(Variable(970_000));
+        let field = Address::symbolic(Variable(970_001));
+        let mut memory = SymbolicMemory::new();
+        for index in 0..count {
+            memory = memory.store(
+                Address::symbolic(Variable(971_000 + index)),
+                ProgramValue::pointer(Address::symbolic(Variable(973_000 + index))),
+            );
+            memory = memory.with_pending_heap_allocation(
+                Address::symbolic(Variable(975_000 + index)),
+                AllocationSize::int32(4),
+                false,
+            );
+        }
+        let state = ExecutionState::new().with_memory(
+            memory
+                .with_pending_heap_allocation(block.clone(), AllocationSize::int32(4), false)
+                .store(field.clone(), ProgramValue::pointer(block.clone())),
+        );
+        let ((cells, resolved), work) = crate::instrumentation::measure_deterministic_work(|| {
+            let cells = state.memory().pending_allocation_cells(&block);
+            let (memory, _, fresh) = state
+                .memory()
+                .clone()
+                .resolve_pending_heap_allocation(&block, true)
+                .unwrap();
+            let resolved = memory.with_resolved_allocation_cells(&cells, &block, |held| {
+                crate::kernel::eval::rebase_resolved_allocation(held, &block, &fresh)
+            });
+            (cells, resolved)
+        });
+        assert_eq!(cells.iter().collect::<Vec<_>>(), [&field]);
+        let Some(ProgramValue::Pointer(held)) = resolved.known_value(&field) else {
+            panic!("the field holds the fresh block");
+        };
+        assert!(matches!(held.address().base, AddressBase::Heap(970_000)));
+        samples.push(work);
+    }
+    assert!(
+        samples.windows(2).all(|pair| pair[1] <= pair[0] + 16),
+        "{samples:?}"
+    );
+}
+
 #[test]
 fn free_ownership_lookup_ignores_unrelated_resources() {
     let base = Address::symbolic(Variable(946_000));
