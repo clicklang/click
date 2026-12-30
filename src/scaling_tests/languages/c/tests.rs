@@ -323,6 +323,8 @@ fn nested_loops_do_not_rescan_their_bodies() {
         parsed.unwrap();
         work
     };
+    // The first parse in a process also builds the library name table.
+    work(1, 1);
     // The cost of 256 more innermost statements must not depend on depth.
     let added = [4usize, 8, 16].map(|depth| work(depth, 320) - work(depth, 64));
     assert_eq!(added, [added[0]; 3]);

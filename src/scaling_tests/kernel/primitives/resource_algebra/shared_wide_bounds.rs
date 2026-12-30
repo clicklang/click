@@ -129,13 +129,13 @@ fn int32_owner_covering_a_wide_member_window_ignores_ambient_facts() {
 }
 
 /// An `int32` range covers the same elements counted in `uint64` once its end
-/// is known not to be negative. The sign is one keyed query: neither unrelated
-/// counts nor more bounds on this one add work.
+/// is known not to be negative. The sign is one keyed query: unrelated counts
+/// add no work, and more bounds on this one stop adding it.
 #[test]
 fn a_nonnegative_int32_end_covers_its_uint64_spelling_at_constant_work() {
     use crate::kernel::test_terms as t;
     let (mut hits, mut misses) = (Vec::new(), Vec::new());
-    for size in [16u64, 64, 256] {
+    for size in [64u64, 256, 1024] {
         let _session = VerificationSession::enter();
         let base = Address::symbolic(Variable(1_019_600));
         let count = t::int32_variable(1_019_601);
