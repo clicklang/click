@@ -6437,6 +6437,55 @@ impl Parser {
                             );
                             continue;
                         }
+                        // `views R;` or `owns R;` under the condition: lent
+                        // exactly when the condition holds at the call.
+                        if let Some(keyword @ ("views" | "owns")) = self.peek_ident() {
+                            if !external {
+                                return Err(self.error(format!(
+                                    "a conditional `{keyword}` clause needs an external contract; a function with a body declares a resource whose body is `if ... {{ ... }}` and takes that"
+                                )));
+                            }
+                            let borrowed = keyword == "owns";
+                            self.position += 1;
+                            let resource = if borrowed {
+                                self.parse_function_contract_memory_binding()?
+                            } else {
+                                self.parse_resource_target(ResourceAccessMode::View)?
+                            };
+                            if matches!(resource, ResourceClause::Named { .. }) {
+                                return Err(self
+                                    .error("conditional borrows cannot name resource instances"));
+                            }
+                            self.expect(Token::Semicolon)?;
+                            if borrowed {
+                                let mut returned = resource_ensure(
+                                    resource.clone(),
+                                    SourceProof::Default,
+                                    &contract_lets,
+                                    true,
+                                    None,
+                                );
+                                returned.condition = Some(condition.clone());
+                                ensure_kinds.push(ClaimClauseKind::Owns);
+                                clause_positions.push(clause_start.clone());
+                                ensures.push(
+                                    apply_contract_lets_to_ensure_clause(returned, &contract_lets)
+                                        .map_err(|message| self.error(message))?,
+                                );
+                            }
+                            requirement_positions.push(clause_start.clone());
+                            requires.push(
+                                apply_contract_lets_to_requirement(
+                                    Requirement::Resource(ResourceClause::Conditional {
+                                        condition: condition.clone(),
+                                        resource: Box::new(resource),
+                                    }),
+                                    &contract_lets,
+                                )
+                                .map_err(|message| self.error(message))?,
+                            );
+                            continue;
+                        }
                         // `allocates(result, n);` under the condition: the
                         // result is a new block exactly when it holds.
                         let allocates = self.peek_ident() == Some("allocates")
@@ -6458,7 +6507,7 @@ impl Parser {
                         } else if self.peek_ident() != Some("produces") {
                             let keyword = self.peek_ident().unwrap_or("end of input");
                             return Err(self.error(format!(
-                                "conditional function contracts accept `produces`, `allocates` and `consumes`, got `{keyword}`"
+                                "conditional function contracts accept `views`, `owns`, `produces`, `allocates` and `consumes`, got `{keyword}`"
                             )));
                         }
                         let produces_start = self.here();

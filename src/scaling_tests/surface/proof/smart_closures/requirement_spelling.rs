@@ -52,7 +52,7 @@ fn an_implicit_goal_reuses_its_selected_lowering_at_every_call_depth() {
             assertion_condition: None,
             theorem_source: None,
             statement_safety: false,
-            surface: Some(surface.clone()),
+            surface: Some(crate::surface::RequirementSurface::ToLower(surface.clone())),
         };
         let (spelling, selection_work) = measure_deterministic_work(|| {
             proof
@@ -61,8 +61,9 @@ fn an_implicit_goal_reuses_its_selected_lowering_at_every_call_depth() {
                 .unwrap()
         });
         assert!(selection_work > 0);
-        let ((written, have), open_work) =
-            measure_deterministic_work(|| spelling.open_if_lowered(&requirement));
+        let ((written, have), open_work) = measure_deterministic_work(|| {
+            spelling.open_if_lowered(&requirement, HaveForm::Observed)
+        });
         let have = have.expect("lowered at selection").unwrap();
         assert_eq!(written, surface);
         assert_eq!(have.body().goal(), Some(&requirement.proposition));

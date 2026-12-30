@@ -4396,7 +4396,10 @@ fn failed_branch_interface_retains_its_arm_and_written_requirement() {
             assert!(!trace.contains(&format!("{other} arm")), "{trace}");
             let written = error
                 .unresolved_requirement()
-                .and_then(|requirement| requirement.surface.as_ref())
+                .and_then(|requirement| match requirement.surface.as_ref()? {
+                    crate::surface::RequirementSurface::ToLower(surface) => Some(surface),
+                    _ => None,
+                })
                 .expect("the interface failure must retain its written requirement");
             assert_eq!(
                 crate::surface::printing::source_click_proposition(written),

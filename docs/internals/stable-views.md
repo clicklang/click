@@ -209,8 +209,11 @@ no owned fact; closing it restores implicit access without adding an ownership
 resource. Opening a root checks the retained allocation and byte range
 against indexed live borrows. Ambiguous coordinates require a separation
 proof at call entry. Worker reborrows use the selected existing binding.
-Read-only storage retains intrinsic read authority and is neither
-lent nor recovered. No owner bounds such a view, so the call checks it against
+Permanent constant storage, a constant of static storage or a string literal,
+retains intrinsic read authority and is neither lent nor recovered. A `const`
+local is lent like any other local, since its storage ends with its scope. No
+call may write read-only storage of either kind, whether its footprint names
+the storage or only an address known to equal it. No owner bounds such a view, so the call checks it against
 the block's storage (`block_storage_covers` in `src/kernel/borrows.rs`), as it does a
 local's. A pointer that only equals one into permanent constant storage takes
 the authority of the view the caller holds there, whose range bounds it.
@@ -371,7 +374,7 @@ are transferred back, call-created scopes end, escrows are recovered, and the
 evidence (entry transitions, releases, recovery transitions, the recovered
 ledger) is rechecked from the callee root. A returned view is accepted only
 as a lent input, through a preserved outer binding, as a projection of a
-returned owner, or as read-only storage. Every produced composite's one-level
+returned owner, or as permanent constant storage. Every produced composite's one-level
 frontier is checked against what the caller holds across the call, escrowed
 owners included, so a produced body cannot duplicate authority. These view
 checks inspect the declared output delta recorded by contract evaluation, not

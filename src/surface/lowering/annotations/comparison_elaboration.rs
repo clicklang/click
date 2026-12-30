@@ -4552,7 +4552,10 @@ impl Elaborator<'_> {
                 if let Some(states) = self.retained_states =>
             {
                 match states.region_parameter(&region, &name) {
-                    Ok((object, _)) => match self.declarations.c_variable_type(object) {
+                    Ok((object, _)) => match self
+                        .declarations
+                        .c_variable_type(object, typing.read_point())
+                    {
                         Some(ty) => SurfaceTerm::RegionParameter { region, name, ty },
                         None => unelaborated("region parameter"),
                     },
@@ -4582,7 +4585,10 @@ impl Elaborator<'_> {
                     && let Some(layout) = self.statement_layout() =>
             {
                 match layout.region_result_local(&region) {
-                    Ok((_, local)) => match self.declarations.c_variable_type(local.clone()) {
+                    Ok((_, local)) => match self
+                        .declarations
+                        .c_variable_type(local.clone(), typing.read_point())
+                    {
                         Some(ty) => SurfaceTerm::RegionResult { region, ty },
                         None => unelaborated("call result"),
                     },
@@ -4619,7 +4625,10 @@ impl Elaborator<'_> {
                 if let Some(layout) = self.statement_layout() =>
             {
                 match layout.region_parameter_object(&region, &name) {
-                    Ok((object, _)) => match self.declarations.c_variable_type(object.clone()) {
+                    Ok((object, _)) => match self
+                        .declarations
+                        .c_variable_type(object.clone(), typing.read_point())
+                    {
                         Some(ty) => SurfaceTerm::RegionParameter { region, name, ty },
                         None => unelaborated("region parameter"),
                     },
@@ -4983,7 +4992,7 @@ impl Elaborator<'_> {
             SyntaxTerm::Binding(name)
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),
-            )) => self.declared_name_array(name).or_else(|| {
+            )) => self.declared_name_array(name, typing).or_else(|| {
                 Some((
                     SurfaceArray::Name(name.clone()),
                     typing.point_local_array_element_type(name)?,
@@ -7225,7 +7234,10 @@ impl Elaborator<'_> {
     fn binds_nothing(&self, name: &str, typing: &TypingEnvironment<'_>) -> bool {
         typing.binding_click_type(name).is_none()
             && !typing.binds_value(name)
-            && (typing.hides_declarations() || !self.declarations.declares_c_object(name))
+            && (typing.hides_declarations()
+                || !self
+                    .declarations
+                    .declares_c_object(name, typing.read_point()))
     }
 
     /// The refusal of `term` as an algebraic value, such as a name with no
@@ -7368,14 +7380,18 @@ impl Elaborator<'_> {
 
     /// The C name `name` as an array, with the element type its declaration
     /// gives it.
-    fn declared_name_array(&self, name: &str) -> Option<(SurfaceArray, ProgramType)> {
+    fn declared_name_array(
+        &self,
+        name: &str,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<(SurfaceArray, ProgramType)> {
         if name == "result" {
             return None;
         }
         let binding = crate::kernel::BindingName::Named(name.to_owned());
         let element = self
             .declarations
-            .declared_pointer_element_type(binding.clone())
+            .declared_pointer_element_type(binding.clone(), typing.read_point())
             .or_else(|| self.declarations.global_array_element_type(&binding))
             .or_else(|| {
                 self.declarations
