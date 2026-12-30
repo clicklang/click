@@ -201,12 +201,9 @@ impl Elaborator<'_> {
         if let Some(id) = expression.generated_binder() {
             return typing.binding_click_type(&id);
         }
-        // A model field of the view a call's reference parameter binds has
-        // the type its instance's schema declares.
-        if let Some((region, name, accesses)) = region_parameter_read(expression)
-            && let Some(view) =
-                resolve_region_view_read(self.retained_states, region, name, &accesses)
-        {
+        // A model field of an instance a call's region names has the type its
+        // instance's schema declares.
+        if let Some(view) = resolve_region_instance_read(self.retained_states, expression) {
             return view.ok()?.click_type;
         }
 
@@ -491,11 +488,10 @@ impl Elaborator<'_> {
         algebraic_kernel_type(self.definitions.functions, &application).ok()
     }
 
-    /// The Rust enum type of C name `name`, a parameter, local or `result`
-    /// that holds an enum's value.
-    pub(super) fn enum_program_name_type(
+    /// The enum type held by a parameter, local or result binding.
+    fn enum_program_name_type(
         &self,
-        name: &str,
+        name: impl Into<crate::kernel::BindingName>,
         typing: &TypingEnvironment<'_>,
     ) -> Option<crate::kernel::TypeParameterName> {
         match self.program_name_type(name, typing)? {
@@ -529,6 +525,11 @@ impl Elaborator<'_> {
             | SyntaxTerm::ProgramBinding(name)
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),
+            )) => self.enum_program_name_type(name.as_str(), typing),
+            // A materialized Rust constructor has a declaration identity,
+            // even when no source variable names its storage.
+            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                name @ crate::kernel::BindingName::Local(_),
             )) => self.enum_program_name_type(name, typing),
             // A load through a recorded result (including a step binder)
             // has the same pointee type as a native dereference.

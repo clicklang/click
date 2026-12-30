@@ -106,20 +106,19 @@ impl ImportedTypes {
         // them all if a later one is refused.
         VALUE_TYPES.with(|known| known.borrow_mut().clear());
         let guard = Self;
-        // Crate enums first: a library enum instance may hold one,
-        // `Result<u32, ParseError>`.
-        let (crate_enums, instances): (Vec<_>, Vec<_>) = export
-            .enums
-            .iter()
-            .partition(|declared| declared.generic.is_none());
-        for declared in crate_enums.into_iter().chain(instances) {
+        // A local and a library enum can each hold the other. The
+        // importer supplies the dependencies of either kind first.
+        for declared in &export.enums {
             // A library instance keeps the same logical application in a
             // field and in its type arguments. An enum contributes its
             // constructors, an opaque value just its declared identity.
             let mut nested = Vec::new();
+            let value_type = |ty: &Type| match ty {
+                Type::Record { name } => Self::get(name).map(InterfaceType::Parameter),
+                _ => scalar_type(ty),
+            };
             let mut payload_type = |ty: InterfaceType| {
-                if declared.generic.is_some()
-                    && let InterfaceType::Parameter(carrier) = ty
+                if let InterfaceType::Parameter(carrier) = ty
                     && !carrier.is_type_parameter()
                 {
                     let schema = carrier.algebraic_type();
@@ -148,7 +147,7 @@ impl ImportedTypes {
                                 {
                                     return Ok(AlgebraicValueType::Program(slice));
                                 }
-                                let interface_type = scalar_type(field)?;
+                                let interface_type = value_type(field)?;
                                 // The library's `Option` of a borrowed
                                 // reference, which a slice iterator's
                                 // `next()` returns, holds that reference.
@@ -179,7 +178,7 @@ impl ImportedTypes {
                     if let Some(slice) = shared_slice_type(argument)? {
                         return Ok(AlgebraicValueType::Program(slice));
                     }
-                    Ok(payload_type(scalar_type(argument)?))
+                    Ok(payload_type(value_type(argument)?))
                 })
                 .collect::<Result<Vec<_>, String>>()?;
             let algebraic_type =
@@ -632,8 +631,13 @@ fn scalar_type(t: &Type) -> Result<InterfaceType, String> {
             constructor,
             element,
         )?)),
-        Type::Vec { element } => Ok(InterfaceType::Parameter(ImportedTypes::primitive(
-            t, "Vec", element,
+        Type::Collection {
+            constructor,
+            element,
+        } => Ok(InterfaceType::Parameter(ImportedTypes::primitive(
+            t,
+            constructor,
+            element,
         )?)),
         Type::Box { pointee } | Type::Reference { pointee, .. } => {
             let target = match pointee.as_ref() {
@@ -852,7 +856,10 @@ pub(super) fn lower_with_types(
         for field in &record.fields {
             if matches!(
                 field.value_type,
-                Type::Enum { .. } | Type::Box { .. } | Type::Parameter { .. } | Type::Vec { .. }
+                Type::Enum { .. }
+                    | Type::Box { .. }
+                    | Type::Parameter { .. }
+                    | Type::Collection { .. }
             ) && let Some(name) = field.value_type.resource_type_name()
             {
                 layout = layout.with_rust_field_type(&field.name, name);
@@ -885,12 +892,20 @@ pub(super) fn lower_with_types(
         .records
         .iter()
         .filter(|record| matches!(record.destructor, Some(super::schema::Destructor::Implicit)))
-        .map(|record| {
-            let target = super::names::RustDestructor {
-                record: record.name.clone(),
-            };
-            (target.contract_name(), target)
-        })
+        .map(|record| super::names::RustDestructor::Glue(record.name.clone()))
+        .chain(
+            export
+                .enums
+                .iter()
+                .filter(|decl| decl.has_drop)
+                .flat_map(|decl| {
+                    [
+                        super::names::RustDestructor::Drop(decl.name.clone()),
+                        super::names::RustDestructor::Glue(decl.name.clone()),
+                    ]
+                }),
+        )
+        .map(|target| (target.contract_name(), target))
         .collect::<BTreeMap<_, _>>();
     let function_index = returned_loans::FunctionIndex::new(export)?;
     let layouts = std::sync::Arc::new(layouts);
@@ -939,6 +954,11 @@ pub(super) fn lower_with_types(
         );
     }
     types.carriers = imported.into_carriers();
+    // A record contributes its product only inside variants. Elsewhere
+    // its type name denotes the usual addressable aggregate.
+    types
+        .carriers
+        .retain(|name, _| !record_index.contains_key(name.as_str()));
     Ok(((functions, layouts), types))
 }
 /// `error`, refusing to lower `f`, with the function's source location
@@ -969,7 +989,7 @@ fn lower_function(
                 | Type::Record { .. }
                 | Type::Enum { .. }
                 | Type::Parameter { .. }
-                | Type::Vec { .. }
+                | Type::Collection { .. }
                 | Type::Borrowed { .. }
                 | Type::Box { .. }
                 | Type::Tuple { .. }
@@ -1165,6 +1185,7 @@ fn lower_function(
                     Type::Record { name } => {
                         id.initialize_program_type(ProgramType::struct_type(name))
                     }
+                    Type::Enum { .. } => initialize_declared_type(&id, &local.value_type),
                     _ => return None,
                 }
                 id

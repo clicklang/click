@@ -212,7 +212,10 @@ a `Seq<int64>`. A pure function's or predicate's argument and a pure
 function's result follow the same rule: `byte_plus_one(256)` with a `uint8`
 parameter is refused, and `byte_plus_one(256 as uint8)` passes `0`. The
 `bytes::` predicates measure ranges in `size_t`, so a C `int32` length is
-passed as `n as uint64`.
+passed as `n as uint64`. A resource's argument follows it too, wherever the
+resource is written: with `resource slot(k: int64)` and `i: int32`, `slot(i)` is
+`slot(i as int64)` and `slot(0)` is `slot(0i64)`
+(`mdtests/a_resource_argument_takes_its_parameters_integer_type.md`).
 
 ### Casts
 
@@ -956,8 +959,10 @@ including loop proofs, retain their own proof blocks.
 When two or more claims omit their proofs and no grouped proof is written,
 they share one omitted grouped proof, the implicit tail, so the default form
 also executes the function once. `click expand` at the contract's closing `}`
-writes that grouped proof out. A single claim without a proof has its own
-implicit tail, which is the same proof.
+writes that grouped proof out. If only one written clause remains to
+prove, expand its implicit tail at that clause. A resource inferred from a
+Rust signature has no written clause. Expand its proof at the contract's
+closing `}` even when it is the only claim.
 
 For contracts that need only ordinary execution, loop checks, and closing,
 omit the grouped proof. The implicit tail applies no theorems and folds only
@@ -2310,6 +2315,9 @@ the same pointer does, such as `views q[0..1]`, `owns q->c` or `views p[0..n]`
 with `0 <= i and i <= n`, and so does a pointer to an object the state knows
 (`mdtests/defined_of_a_pointer_sum_claims_the_position.md`,
 `mdtests/a_member_address_requirement_is_shown_at_the_call_rejected.md`).
+The range also shows it for an argument displaced from that pointer, such as
+`q + i` at an element it holds
+(`mdtests/a_call_shows_a_member_address_of_a_displaced_argument.md`).
 Memory held only through a cast to another type does not bound the original
 pointer; state the requirement.
 
@@ -2332,6 +2340,12 @@ one past its end, their distance in bytes fits in `ptrdiff_t`,
 which is `int64` on this target, and that distance is a whole number of
 elements
 (`mdtests/a_defined_pointer_distance_is_a_whole_number_of_elements.md`).
+The claim is one fact however the pointers are written, so
+`defined((p + end) - (p + i))` and `defined(b - a)` with `a == p + i` and
+`b == p + end` state the same thing. For two offsets from one pointer, `close()`
+proves it from `p != 0` and bounds on the offsets; the claim does not in turn
+supply those bounds
+(`mdtests/a_pointer_distance_within_one_object_is_one_claim.md`).
 It implies `same_allocation(right, left)`,
 but shared provenance does not imply it: a function that subtracts two
 independently supplied pointers requires `defined(right - left)`
@@ -2634,7 +2648,8 @@ that its bytes are initialized. The callee may observe its
 [representation](#object-representations) or pass it to another raw view.
 An ordinary load still needs evidence of initialization
 (`mdtests/views_uninitialized_read_is_refused.md`). Only a function contract's
-`views`, `owns`, `consumes` and `produces` clauses accept the form. The generated
+`views`, `owns`, `consumes` and `produces` clauses and a resource body's `owns`
+clauses accept the form. The generated
 `snprintf` contracts, and `memcpy` and `memset` in `click::c::string`, own
 their destination as `uninitialized(...)`.
 
@@ -2645,6 +2660,23 @@ guarantee a caller must treat the raw output as possibly unwritten, even
 if it had a value before the call
 (`mdtests/representation_weakened_output.md`). A function that only
 borrows a raw output still has to preserve prior initialization.
+
+A resource body follows the same rule. `owns p[a..b]` in a body holds written
+bytes: `fold` refuses it until every byte is written, as does `create` of an
+authorized member, and whoever unfolds the resource may read them. A body whose range may hold unwritten bytes, such as
+the spare capacity of a vector, says `owns uninitialized(p[a..b])`, and
+unfolding it gives no right to read them. That holds however late a guard of
+the body is settled
+(`mdtests/a_c_test_does_not_make_a_guarded_resource_written.md`), and for a call
+that borrows the bytes from the folded resource
+(`mdtests/a_folded_guarded_box_cannot_lend_unwritten_bytes.md`).
+
+Folding does not forget what the function wrote, so a function that folds and
+unfolds its own resource may still read those bytes. Handing the folded
+resource over does forget it: after a call, a loop, a mutex, or a publication
+had the resource, its body is all the function knows about the bytes
+(`mdtests/a_write_does_not_survive_a_call_that_takes_its_resource.md`,
+`mdtests/a_write_does_not_survive_a_mutex_that_took_its_resource.md`).
 
 A range with a symbolic length, or 64-bit bounds, is marked from its first
 byte onward. Another array parameter's memory is not in it: a read belongs to
@@ -4099,12 +4131,13 @@ payload ownership. See the [checked nested example](https://github.com/clicklang
 
 A [guard transfer](../../internals/mutex-resource-contracts.md#acquiring-and-releasing-helpers)
 depends on a preserved use of the same mutex. Ordinary clauses can
-transfer the folded state, its [owned fields](https://github.com/clicklang/click/blob/master/mdtests/mutex_guard_open_payload.md),
-or [project its type](../../concepts/resources.md#projecting-a-resource-type)
+transfer the folded state or its [owned fields](https://github.com/clicklang/click/blob/master/mdtests/mutex_guard_open_payload.md),
+[package the guard and state together](https://github.com/clicklang/click/blob/master/mdtests/mutex_guard_package.md),
+or [project the payload type](../../concepts/resources.md#projecting-a-resource-type)
 with `type_of(access.payload)`. A call can transfer several guards and
 borrow other resources. A consumed and produced guard on one use requires
-a new acquisition. Named primitive children and theorem parameters remain
-unsupported.
+a new acquisition. A guard can be an unnamed ingredient of a named child
+resource. Named primitive children and theorem parameters remain unsupported.
 
 With the same call syntax, `let { child: writing } = step(pthread_create);`
 names a [completion](../../concepts/resources.md#thread-completions). On
@@ -4187,10 +4220,12 @@ Use `owns mutex_guard(mu)` inside a declared-resource body. Folding consumes
 the existing guard and unfolding returns it; proving `held(mu)` cannot create
 it. A preserving helper returns the same acquisition it received, either
 through a direct `owns g: mutex_guard(mu)` clause or a folded wrapper.
-A helper with a named preserved `mutex_use` may instead declare
-`produces g: mutex_guard(mu)` or `consumes g: mutex_guard(mu)`. Its proof
-must acquire or release the selected mutex and transfer any exposed state
-in the same direction as the guard. A worker cannot receive a guard.
+A synchronous helper with a preserved `mutex_use(mu)` may instead declare
+`produces g: mutex_guard(mu)` or `consumes g: mutex_guard(mu)`. It may also
+produce or consume an ordinary resource that owns the guard unconditionally,
+including through a named child. The body must acquire or release the selected
+mutex. One wrapper can carry the guard and the protected state together.
+Guards remain confined to the acquiring thread.
 
 As a proof resource subject, `mutex_guard(mu)` describes the acquisition at
 the current state. `at(point, mutex_guard(mu))` describes the acquisition at
@@ -4568,7 +4603,10 @@ theorem three_is_in_range() {
   one comparison. Only this body, and the branches of its `if`, `match` and
   `let`, read a proposition as a value; everywhere else a comparison is a
   proposition, and C fragments keep C's `int` comparisons. A quantifier or
-  predicate call is not a `Bool` value. An integer anywhere the body can
+  predicate call is not a `Bool` value. A value-level `if` cannot test a
+  quantified proposition. Put the quantifier around the claim that uses
+  the conditional, as in [dropping owned elements](../rust.md#dropping-owned-elements).
+  An integer anywhere the body can
   produce a value is a type error
   (`mdtests/an_integer_body_for_a_bool_function_is_refused.md`).
 - **Reasoning.** A `Bool` application is a term of the kernel's logical sort:
@@ -4976,7 +5014,7 @@ What a point is, every region selector (`function`, `statement(i)` chains,
 `region(N)`, `loop(i)`, `call(f, j)`, `call(j)`, `.test()`, `.assignment`,
 `.read`, `.and`, `.or`, `.ternary`), the points of a region (`.entry`,
 `.exit`, `.effect`, `.head`), the values a region names (`R.result`,
-`R.parameter(p)`, `R.read_event(i).result`, `R.allocation`, `R.footprint`),
+`R.parameter(p)`, `R.resource(c)`, `R.read_event(i).result`, `R.allocation`, `R.footprint`),
 point names (`let name = <point>;`), scoping at joins and in loops, and how a
 read at a point relates to its version point are in
 [Program points](../program-points.md).

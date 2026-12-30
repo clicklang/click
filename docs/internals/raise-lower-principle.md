@@ -205,6 +205,10 @@ Review frontend and lowering changes against these checks.
   allocation on, and any fact about it, a separation goal for the copy's
   write included, raises to that spelling. The source-backed requirement
   Surface form substitutes `R.parameter(name)` for the parameter.
+  A resource instance the call hands back keeps its contract's name for it in
+  the path's mint log (`MintLog::handed_back`). The recorded states index it by
+  call and name and by mint, so an instance the proof binds to no name raises to
+  `<region>.resource(name)`.
   In the function's own proof the parameter is the input itself: the entry
   declares its object holding its own entry values
   (`kernel::program_function_input_objects_state`), so `p.f` names the value and
@@ -912,6 +916,10 @@ the negation of a range conjunction on an overflowing execution branch.
 taken as values (`kernel::spec::operation_defined`): the same kernel
 conditions the whole expression's evaluation owes for that operation, so each
 per-operation domain raises as `defined(l op r)` and lowers back to itself.
+A pointer subtraction's domain is the one fact `defined(b - a)`, also where both
+pointers are offsets from one pointer: an equality can rewrite either pointer to
+an offset, and the rewritten claim must lower to itself. A subtraction the
+program performs still owes bounds on such offsets.
 It does not stand for a single overflow component of division or shift. The
 kernel's own `SpecProposition::Defined`, which its producers state for a term
 they evaluate, is the whole evaluation domain: the conjunction of each

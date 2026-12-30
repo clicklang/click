@@ -5839,6 +5839,49 @@ fn canonical_offset_sum(left: AddressOffset, right: AddressOffset) -> AddressOff
     AddressOffset::raw_add(left, right)
 }
 
+/// One path of the operands of an `or` chain lowered so far.
+struct DisjunctionPrefix {
+    path: SpecPropositionPath,
+    /// Whether the path's proposition holds or fails in every context.
+    constant: Option<bool>,
+    /// The path's own context, which its obligations are checked under.
+    context: PureFactContext,
+    /// `context` where every operand so far fails, which the next operand is
+    /// lowered under.
+    failed: PureFactContext,
+}
+
+impl DisjunctionPrefix {
+    fn new(path: SpecPropositionPath, assumptions: &PureFactContext) -> Self {
+        let context = assumptions_with_path_context(assumptions, &path.facts, &path.obligations);
+        let failed = context
+            .clone()
+            .assume_proposition(negated_operand(&path.proposition));
+        Self {
+            constant: constant_spec_condition_value(&path.proposition),
+            path,
+            context,
+            failed,
+        }
+    }
+}
+
+fn negated_operand(operand: &Proposition) -> Proposition {
+    match operand {
+        Proposition::ConditionIs(condition, value) => {
+            Proposition::condition_is(condition.clone(), !value)
+        }
+        Proposition::Not(body) => body.as_ref().clone(),
+        proposition => Proposition::Not(Box::new(proposition.clone())),
+    }
+}
+
+/// Lowers the parser's left-associated `or` chain iteratively. An operand
+/// matters only where the ones before it fail, as with `implies`: it is
+/// lowered assuming their negations and its obligations are owed only there.
+/// A guard such as `b == 0 or a <= MAX / b` then lowers as written whatever
+/// the facts. Each path carries that context along the chain and extends it by
+/// one operand's negation, so no operand assumes the negated prefix again.
 fn lower_spec_disjunction_at_state_in(
     scope: SpecScope<'_>,
     left: &SpecProposition,
@@ -5846,95 +5889,210 @@ fn lower_spec_disjunction_at_state_in(
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<Vec<SpecPropositionPath>> {
-    let mut paths = Vec::new();
-    for left_path in lower_spec_proposition_at_state_with_algebraic_bindings_in(
+    // Outermost first, so the last operand of the chain is taken off first.
+    let mut leftmost = left;
+    let mut middle_operands = Vec::new();
+    while let SpecProposition::Or(left, right) = leftmost {
+        middle_operands.push(right.as_ref());
+        leftmost = left;
+    }
+
+    let mut prefixes = lower_spec_proposition_at_state_with_algebraic_bindings_in(
         scope,
-        left,
+        leftmost,
         assumptions,
         budget,
-    )? {
-        // The right side matters only where the left fails, as with
-        // `implies`: it is lowered assuming the left's negation and its
-        // obligations are owed only there. A guard such as
-        // `b == 0 or a <= MAX / b` then lowers as written whatever the facts.
-        let negated_left = match &left_path.proposition {
-            Proposition::ConditionIs(condition, value) => {
-                Proposition::condition_is(condition.clone(), !value)
-            }
-            Proposition::Not(body) => body.as_ref().clone(),
-            proposition => Proposition::Not(Box::new(proposition.clone())),
-        };
-        let right_assumptions =
-            assumptions_with_path_context(assumptions, &left_path.facts, &left_path.obligations)
-                .assume_proposition(negated_left);
-        let right_paths = lower_spec_proposition_at_state_with_algebraic_bindings_in(
-            scope,
-            right,
-            &right_assumptions,
-            budget,
-        )?;
-        // Preserve a defined disjunction even when its left side is true:
-        // its logical structure still belongs to the proof. An intrinsically
-        // undefined right side need not denote anything when the left holds.
-        if constant_spec_condition_value(&left_path.proposition) == Some(true)
-            && right_paths.iter().all(|path| {
-                path.obligations.iter().any(|obligation| {
-                    obligation.evaluation_domain
-                        && constant_spec_condition_value(obligation.proposition()) == Some(false)
+    )?
+    .into_iter()
+    .map(|path| DisjunctionPrefix::new(path, assumptions))
+    .collect::<Vec<_>>();
+    for operand in middle_operands.into_iter().rev() {
+        let mut extended = Vec::new();
+        for prefix in prefixes {
+            lower_extending_disjunct_in(
+                scope,
+                prefix,
+                operand,
+                assumptions,
+                budget,
+                &mut extended,
+            )?;
+        }
+        prefixes = extended;
+    }
+    let mut complete = Vec::new();
+    for prefix in prefixes {
+        lower_last_disjunct_in(scope, prefix, right, assumptions, budget, &mut complete)?;
+    }
+    Ok(complete)
+}
+
+/// Lowers an operand of `or` where `prefix` fails. `None` keeps the prefix as
+/// the whole disjunction: a defined disjunction keeps its written structure
+/// even when its left side is true, but an intrinsically undefined right side
+/// need not denote anything when the left holds.
+fn lower_disjunct_in(
+    scope: SpecScope<'_>,
+    prefix: &DisjunctionPrefix,
+    operand: &SpecProposition,
+    budget: &mut SpecEvaluation<'_>,
+) -> ExecutionResult<Option<Vec<SpecPropositionPath>>> {
+    let left = &prefix.path.proposition;
+    let mut paths = lower_spec_proposition_at_state_with_algebraic_bindings_in(
+        scope,
+        operand,
+        &prefix.failed,
+        budget,
+    )?;
+    if prefix.constant == Some(true)
+        && paths.iter().all(|path| {
+            path.obligations.iter().any(|obligation| {
+                obligation.evaluation_domain
+                    && constant_spec_condition_value(obligation.proposition()) == Some(false)
+            })
+        })
+    {
+        return Ok(None);
+    }
+    if paths.is_empty() {
+        return Err(ExecutionLimit::DisjunctionRightUndefined);
+    }
+    for path in &mut paths {
+        path.obligations = std::mem::take(&mut path.obligations)
+            .into_iter()
+            .filter(|obligation| match (left, obligation.proposition()) {
+                (Proposition::ConditionIs(left, a), Proposition::ConditionIs(right, b))
+                    if left == right && a != b =>
+                {
+                    false
+                }
+                (Proposition::Not(left), right) if left.as_ref() == right => false,
+                (left, Proposition::Not(right)) if left == right.as_ref() => false,
+                _ => true,
+            })
+            .map(|obligation| {
+                obligation.map_proposition(|proposition| {
+                    Proposition::Or(Box::new(left.clone()), Box::new(proposition))
                 })
             })
-        {
-            paths.push(left_path);
-            continue;
-        }
-        if right_paths.is_empty() {
-            return Err(ExecutionLimit::DisjunctionRightUndefined);
-        }
-        for right_path in right_paths {
-            let guarded_right_obligations = right_path
-                .obligations
-                .iter()
-                .filter(
-                    |obligation| match (&left_path.proposition, obligation.proposition()) {
-                        (Proposition::ConditionIs(left, a), Proposition::ConditionIs(right, b))
-                            if left == right && a != b =>
-                        {
-                            false
-                        }
-                        (Proposition::Not(left), right) if left.as_ref() == right => false,
-                        (left, Proposition::Not(right)) if left == right.as_ref() => false,
-                        _ => true,
-                    },
-                )
-                .cloned()
-                .map(|obligation| {
-                    let left = left_path.proposition.clone();
-                    obligation.map_proposition(|proposition| {
-                        Proposition::Or(Box::new(left), Box::new(proposition))
-                    })
-                })
-                .collect::<Vec<_>>();
-            if let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations(
-                &left_path.facts,
-                &left_path.obligations,
-                &right_path.facts,
-                &guarded_right_obligations,
-                assumptions,
-            ) {
-                paths.push(SpecPropositionPath {
-                    conjuncts: None,
-                    introductions: Vec::new(),
-                    proposition: Proposition::Or(
-                        Box::new(left_path.proposition.clone()),
-                        Box::new(right_path.proposition),
-                    ),
-                    facts,
-                    obligations,
-                });
-            }
+            .collect();
+    }
+    Ok(Some(paths))
+}
+
+fn joined_disjunct(
+    left: Proposition,
+    right: Proposition,
+    facts: ExecutionFacts,
+    obligations: Vec<ProofObligation>,
+) -> SpecPropositionPath {
+    SpecPropositionPath {
+        conjuncts: None,
+        introductions: Vec::new(),
+        proposition: Proposition::Or(Box::new(left), Box::new(right)),
+        facts,
+        obligations,
+    }
+}
+
+/// The prefix's proposition for each of `count` paths, moved into the last so
+/// that a chain of single-path operands never copies it.
+fn proposition_for_each(proposition: Proposition, count: usize) -> Vec<Proposition> {
+    let mut each = (1..count).map(|_| proposition.clone()).collect::<Vec<_>>();
+    if count > 0 {
+        each.push(proposition);
+    }
+    each
+}
+
+fn lower_extending_disjunct_in(
+    scope: SpecScope<'_>,
+    prefix: DisjunctionPrefix,
+    operand: &SpecProposition,
+    assumptions: &PureFactContext,
+    budget: &mut SpecEvaluation<'_>,
+    extended: &mut Vec<DisjunctionPrefix>,
+) -> ExecutionResult<()> {
+    let Some(paths) = lower_disjunct_in(scope, &prefix, operand, budget)? else {
+        extended.push(prefix);
+        return Ok(());
+    };
+    let DisjunctionPrefix {
+        path: left,
+        constant,
+        context,
+        failed,
+    } = prefix;
+    for (left_proposition, right) in proposition_for_each(left.proposition, paths.len())
+        .into_iter()
+        .zip(paths)
+    {
+        if let Some(merged) = merge_prepared_execution_path_under(
+            &left.facts,
+            &left.obligations,
+            &right.facts,
+            &right.obligations,
+            assumptions,
+            &context,
+            [assumptions, &context],
+        ) {
+            let failed = assumptions_with_path_context(&failed, &right.facts, &right.obligations)
+                .assume_proposition(negated_operand(&right.proposition));
+            let constant = joined_constant(
+                constant,
+                || constant_spec_condition_value(&right.proposition),
+                true,
+            );
+            extended.push(DisjunctionPrefix {
+                constant,
+                path: joined_disjunct(
+                    left_proposition,
+                    right.proposition,
+                    merged.facts,
+                    merged.obligations,
+                ),
+                context: merged.assumptions,
+                failed,
+            });
         }
     }
-    Ok(paths)
+    Ok(())
+}
+
+fn lower_last_disjunct_in(
+    scope: SpecScope<'_>,
+    prefix: DisjunctionPrefix,
+    operand: &SpecProposition,
+    assumptions: &PureFactContext,
+    budget: &mut SpecEvaluation<'_>,
+    complete: &mut Vec<SpecPropositionPath>,
+) -> ExecutionResult<()> {
+    let Some(paths) = lower_disjunct_in(scope, &prefix, operand, budget)? else {
+        complete.push(prefix.path);
+        return Ok(());
+    };
+    let left = prefix.path;
+    for (left_proposition, right) in proposition_for_each(left.proposition, paths.len())
+        .into_iter()
+        .zip(paths)
+    {
+        if let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations_under(
+            &left.facts,
+            &left.obligations,
+            &right.facts,
+            &right.obligations,
+            assumptions,
+            &prefix.context,
+        ) {
+            complete.push(joined_disjunct(
+                left_proposition,
+                right.proposition,
+                facts,
+                obligations,
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Keep Integer operands in the output. Only two atomic observation/literal
@@ -6084,9 +6242,17 @@ fn lower_spec_comparison_proposition_at_state_in(
                 )?
             };
             if let Some(proposition) = proposition {
+                // Comparing an algebraic equality's Boolean value to false
+                // produces the same Not(Equal) as a written inequality.
+                // Record the head chosen by condition_is in either order.
+                let introductions = if matches!(proposition, Proposition::Not(_)) {
+                    vec![LoweringIntroduction::ComparisonNegation]
+                } else {
+                    Vec::new()
+                };
                 paths.push(SpecPropositionPath {
                     conjuncts: None,
-                    introductions: Vec::new(),
+                    introductions,
                     proposition,
                     facts,
                     obligations,
@@ -11297,11 +11463,23 @@ pub(super) fn constant_spec_condition_value(proposition: &Proposition) -> Option
 /// (`false` for `and`, `true` for `or`), and the whole is the other value
 /// when both parts are.
 fn connective_value(left: &Proposition, right: &Proposition, deciding: bool) -> Option<bool> {
-    let left = constant_spec_condition_value(left);
+    joined_constant(
+        constant_spec_condition_value(left),
+        || constant_spec_condition_value(right),
+        deciding,
+    )
+}
+
+/// [`connective_value`] for a caller that already has the left part's value.
+fn joined_constant(
+    left: Option<bool>,
+    right: impl FnOnce() -> Option<bool>,
+    deciding: bool,
+) -> Option<bool> {
     if left == Some(deciding) {
         return left;
     }
-    let right = constant_spec_condition_value(right);
+    let right = right();
     if right == Some(deciding) {
         return right;
     }

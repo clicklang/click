@@ -27,6 +27,8 @@
 //!
 //! Every other token is kept, with its position.
 
+use super::contract_bindings::{ContractPart, Syntax};
+use super::contract_types::ContractType;
 use super::object_model::{
     Interface, ObjectCoercion, ObjectModel, Spanned, at, field_read, ident, object_clauses,
     object_declaration, preservation_clause, rename,
@@ -206,21 +208,108 @@ fn class_at(source: &[Spanned], start: usize) -> Option<(String, usize)> {
     Some((format!("{name}{arguments}"), start + 1 + end))
 }
 
-/// `tokens` with each of `substitution`'s type parameters spelled as its
-/// argument, `unsigned int` as two words.
-fn substituted(tokens: &[Spanned], substitution: &BTreeMap<String, String>) -> Vec<Spanned> {
-    let mut output = Vec::with_capacity(tokens.len());
-    for (token, position) in tokens {
-        match token {
-            Token::Ident(word) if substitution.contains_key(word) => {
-                for part in substitution[word].split_whitespace() {
-                    output.push((ident(part), position.clone()));
-                }
-            }
-            token => output.push((token.clone(), position.clone())),
+/// Bind each member at its class, including names in field accesses
+/// and paths that happen to be spelled like template parameters.
+fn class_member<'a>(
+    name: &'a str,
+    body: &'a [Spanned],
+    parameters: &[String],
+) -> (&'a str, ContractPart<'a>) {
+    (
+        name,
+        ContractPart::new(std::borrow::Cow::Borrowed(body), parameters, Syntax::Cpp),
+    )
+}
+
+/// Only imported instantiations of this class need to visit its contract.
+fn class_instances(
+    written: &BTreeMap<String, WrittenClass>,
+    records: &BTreeMap<String, String>,
+) -> Result<Vec<(String, WrittenClass)>, ClickError> {
+    let mut instances = Vec::new();
+    if !written.values().any(|block| block.parameters.is_some()) {
+        return Ok(instances);
+    }
+    let mut by_template = BTreeMap::<&str, Vec<&String>>::new();
+    for spelling in records.keys() {
+        crate::instrumentation::record_deterministic_work(1);
+        if let Some((template, _)) = spelling.split_once('<')
+            && !written.contains_key(spelling)
+        {
+            by_template.entry(template).or_default().push(spelling);
         }
     }
-    output
+    for (class, block) in written {
+        crate::instrumentation::record_deterministic_work(1);
+        let Some(parameters) = &block.parameters else {
+            continue;
+        };
+        let template = class
+            .split_once('<')
+            .map_or(class.as_str(), |(name, _)| name);
+        let Some(spellings) = by_template.get(template) else {
+            continue;
+        };
+        let declared: Vec<_> = block
+            .declared
+            .iter()
+            .map(|(k, v)| class_member(k, v, parameters))
+            .collect();
+        let defined: Vec<_> = block
+            .defined
+            .iter()
+            .map(|(k, v)| class_member(k, v, parameters))
+            .collect();
+        let held: Vec<_> = block
+            .held
+            .iter()
+            .map(|(k, v)| class_member(k, v, parameters))
+            .collect();
+        let slots: BTreeMap<_, _> = parameters
+            .iter()
+            .enumerate()
+            .map(|(i, name)| (name, i))
+            .collect();
+        for &spelling in spellings {
+            crate::instrumentation::record_deterministic_work(1);
+            let arguments = spelled_arguments(spelling);
+            if arguments.len() != parameters.len() {
+                continue;
+            }
+            let types = arguments
+                .iter()
+                .map(|arg| ContractType::atom(arg.as_str()).tokens())
+                .collect::<Result<Vec<_>, _>>()?;
+            let instantiate = |(name, part): &(&str, ContractPart<'_>)| {
+                let mut tokens = Vec::with_capacity(part.source.len());
+                part.write(&types, &mut tokens);
+                (name.to_string(), tokens)
+            };
+            let base = block.base.as_ref().map(|base| match base.split_once('<') {
+                Some((name, _)) => format!(
+                    "{name}<{}>",
+                    spelled_arguments(base)
+                        .into_iter()
+                        .map(|arg| slots.get(&arg).map_or(arg, |&i| arguments[i].clone()))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+                None => base.clone(),
+            });
+            instances.push((
+                spelling.clone(),
+                WrittenClass {
+                    base,
+                    declared: declared.iter().map(instantiate).collect(),
+                    defined: defined.iter().map(instantiate).collect(),
+                    held: held.iter().map(instantiate).collect(),
+                    position: block.position.clone(),
+                    parameters: None,
+                },
+            ));
+        }
+    }
+    Ok(instances)
 }
 
 /// A use of `object`'s resource, `Holder<int>::object`, before its `(`.
@@ -741,74 +830,7 @@ fn classes(
         }
         index += 1;
     }
-    // Each instance of a generic block's template the import names is the
-    // block with its type arguments for its parameters.
-    let mut instances = Vec::new();
-    for (class, block) in &written {
-        let Some(parameters) = &block.parameters else {
-            continue;
-        };
-        let template = class
-            .split_once('<')
-            .map_or(class.as_str(), |(name, _)| name);
-        for spelling in records.keys() {
-            let arguments = spelled_arguments(spelling);
-            if spelling == class
-                || written.contains_key(spelling)
-                || spelling.split_once('<').map(|(name, _)| name) != Some(template)
-                || arguments.len() != parameters.len()
-            {
-                continue;
-            }
-            let substitution = parameters
-                .iter()
-                .cloned()
-                .zip(arguments.iter().cloned())
-                .collect::<BTreeMap<_, _>>();
-            // The base at the instance's arguments, `Holder<int>` for
-            // `Holder<T>`.
-            let base = block.base.as_ref().map(|base| match base.split_once('<') {
-                Some((name, _)) => format!(
-                    "{name}<{}>",
-                    spelled_arguments(base)
-                        .iter()
-                        .map(|argument| substitution.get(argument).unwrap_or(argument).clone())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-                None => base.clone(),
-            });
-            instances.push((
-                spelling.clone(),
-                WrittenClass {
-                    base,
-                    declared: block
-                        .declared
-                        .iter()
-                        .map(|(function, result)| {
-                            (function.clone(), substituted(result, &substitution))
-                        })
-                        .collect(),
-                    defined: block
-                        .defined
-                        .iter()
-                        .map(|(function, definition)| {
-                            (function.clone(), substituted(definition, &substitution))
-                        })
-                        .collect(),
-                    position: block.position.clone(),
-                    parameters: None,
-                    held: block
-                        .held
-                        .iter()
-                        .map(|(name, resource)| {
-                            (name.clone(), substituted(resource, &substitution))
-                        })
-                        .collect(),
-                },
-            ));
-        }
-    }
+    let instances = class_instances(&written, records)?;
     let generic_blocks = written
         .iter()
         .filter(|(_, block)| block.parameters.is_some())
@@ -1583,4 +1605,9 @@ fn coercion_contracts(
         // The shared loan restores the resources at their entry arguments.
         |resource| at_entry_arguments(&resource),
     )
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("../../scaling_tests/surface/parser/cpp_class_objects.rs");
 }

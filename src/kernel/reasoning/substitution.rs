@@ -991,6 +991,8 @@ fn walk_program_function<S: VariableSubstitution + ?Sized>(
             sealed: definition.sealed,
             reaches_population: definition.reaches_population,
             may_own_allocation: definition.may_own_allocation,
+            may_hold_unwritten: definition.may_hold_unwritten,
+            beside_unwritten: definition.beside_unwritten,
             owned_footprint_unnamed: definition.owned_footprint_unnamed,
             owns_an_abstract_resource: definition.owns_an_abstract_resource,
             footprint_reads_memory: definition.footprint_reads_memory,
@@ -1005,6 +1007,7 @@ fn walk_program_function<S: VariableSubstitution + ?Sized>(
                 .condition
                 .as_ref()
                 .map(|condition| s.spec_proposition(condition)),
+            payloads: definition.payloads.clone(),
             matched: definition.matched.as_ref().map(|body| ResourceMatchBody {
                 field_index: body.field_index,
                 algebraic_type: body.algebraic_type.clone(),
@@ -4060,8 +4063,8 @@ fn collect_memory_bound_variables_entering(
 ) {
     for (before, after) in [
         (
-            &base.heap.uninitialized_objects,
-            &memory.heap.uninitialized_objects,
+            base.heap.uninitialized_objects.as_map(),
+            memory.heap.uninitialized_objects.as_map(),
         ),
         (
             base.heap.initialized.as_map(),
@@ -7639,6 +7642,7 @@ fn substitute_bitvector_variable_in_memory_contents(
                     )
                 })
                 .collect(),
+            holds_copied_unwritten: memory.heap.holds_copied_unwritten,
             uninitialized_objects: memory
                 .heap
                 .uninitialized_objects
@@ -7694,6 +7698,12 @@ fn substitute_bitvector_variable_in_memory_contents(
                 .returned_allocations
                 .iter()
                 .map(|base| substitution.pointer(base))
+                .collect(),
+            possibly_returned_arguments: memory
+                .heap
+                .possibly_returned_arguments
+                .iter()
+                .map(|pointer| substitution.pointer(pointer))
                 .collect(),
             reallocating_blocks: memory
                 .heap
@@ -8091,6 +8101,7 @@ pub(crate) fn substitute_pointer_variable_in_memory(
                     )
                 })
                 .collect(),
+            holds_copied_unwritten: memory.heap.holds_copied_unwritten,
             uninitialized_objects: memory
                 .heap
                 .uninitialized_objects
@@ -8159,6 +8170,12 @@ pub(crate) fn substitute_pointer_variable_in_memory(
                 .returned_allocations
                 .iter()
                 .map(|base| substitute_pointer_variable_in_pointer(base, from, to))
+                .collect(),
+            possibly_returned_arguments: memory
+                .heap
+                .possibly_returned_arguments
+                .iter()
+                .map(|pointer| substitute_pointer_variable_in_pointer(pointer, from, to))
                 .collect(),
             reallocating_blocks: memory
                 .heap

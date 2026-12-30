@@ -1550,6 +1550,20 @@ fn synthesize_local_array_element_address(
         .try_into()
         .ok()?;
     let width = element_type.byte_width();
+    // `(array + a) + b` keeps both additions. `&array[a + b]` lowers to one.
+    if matches!(slot.offset.view(), OffsetView::Constant(0))
+        && matches!(address.offset.view(), OffsetView::Add(..))
+    {
+        return named_element_pointer(
+            address,
+            slot,
+            width,
+            ProgramExpression::Variable(surface_local_name(name)),
+            parameter_binding,
+            state,
+            bound_variables,
+        );
+    }
     let index = if address.base.is_static_storage_block() {
         synthesis_element_index(address, slot, width)?
     } else {
@@ -3194,10 +3208,14 @@ fn synthesize_zero_based_loadable_segment(
             })
         });
     let Some(semantic_base) = semantic_base else {
-        // The pointer can come from a resource field or an earlier point
-        // while the range is viewable in the enclosing proposition's memory.
+        // The pointer can come from a resource field, a call's result or an
+        // earlier point while the range is viewable in the enclosing
+        // proposition's memory.
         if let Some(
-            base @ (SyntaxTerm::ResourceField(_) | SyntaxTerm::Old(_) | SyntaxTerm::At { .. }),
+            base @ (SyntaxTerm::ResourceField(_)
+            | SyntaxTerm::RegionResult(_)
+            | SyntaxTerm::Old(_)
+            | SyntaxTerm::At { .. }),
         ) =
             synthesize_surface_pointer_expression(base, parameter_binding, state, bound_variables)
         {
@@ -4296,6 +4314,28 @@ impl<T> OrDeclined<T> for Option<T> {
     }
 }
 
+/// The recorded state at `state`'s own point `id` that holds `memory`, when
+/// `state` does not. Proof steps name more cells of a point's memory, so a
+/// fact stated about the state recorded there reads an earlier view of it,
+/// which only that point's selector lowers back to. One keyed lookup.
+fn recorded_view_of_current_point(
+    state: &ExecutionState,
+    memory: &SymbolicMemory,
+    id: Option<&crate::kernel::program_point::ProgramPointId>,
+) -> Option<(ProgramPointSelector, ExecutionState)> {
+    let id = *id?;
+    if state.observation_point_id() != Some(id) || state.memory() == memory {
+        return None;
+    }
+    SYNTHESIS_RECORDED_POINTS.with(|slot| {
+        let slot = slot.borrow();
+        let points = slot.as_ref()?;
+        let selector = points.point_name(id)?;
+        let recorded = points.get_exact(selector)?;
+        (recorded.memory() == memory).then(|| (selector.clone(), recorded.clone()))
+    })
+}
+
 fn synthesize_surface_atomic_proposition(
     proposition: &Proposition,
     parameter_binding: ParameterBinding<'_>,
@@ -4848,7 +4888,10 @@ fn synthesize_surface_atomic_proposition(
             Some(id) => candidate.observation_point_id() == Some(*id),
             None => candidate.memory() == memory,
         };
-        let historical = if matches_point(state) {
+        let recorded_here = recorded_view_of_current_point(state, memory, at.as_ref());
+        let historical = if recorded_here.is_some() {
+            recorded_here
+        } else if matches_point(state) {
             None
         } else {
             Some(
@@ -5273,7 +5316,7 @@ fn synthesize_surface_atomic_proposition(
             .flatten()
     });
     let unsigned_equality = wide_equality
-        && !compares_signed_distance([left, right])
+        && !compares_unsigned_operation_as_signed([left, right])
         && wide_equality_is_unsigned([0, 1].map(|index| {
             named[index].as_ref().map_or_else(
                 || wide_operand_sign([left, right][index], parameter_binding, state),
@@ -5575,15 +5618,16 @@ fn synthesize_surface_atomic_proposition(
     }
     if format == MachineIntegerType::Int64 && relation != CompareRelation::Equal && !observed.get()
     {
-        // A 64-bit word can be named by an unsigned binding even when the
-        // retained order interprets it as signed.
-        for expression in [&mut surface_left, &mut surface_right] {
-            if spelled_declared_type(expression, parameter_binding, state)
-                == Some(ProgramType::UInt64)
-            {
-                *expression =
-                    synthesize_observation_operand(expression.clone(), ProgramType::Int64)?;
-            }
+        // A 64-bit word can be named by an unsigned binding, or computed by
+        // an unsigned operation, even when the retained order interprets it
+        // as signed.
+        for (term, expression) in [(left, &mut surface_left), (right, &mut surface_right)] {
+            *expression = synthesize_signed_wide_operand(
+                term.root(),
+                expression.clone(),
+                parameter_binding,
+                state,
+            )?;
         }
     }
     // A comparison with an arithmetic operand reads as exact Integer
@@ -8584,15 +8628,18 @@ fn raise_kernel_term_dispatch(
                 }
             };
             // As in the condition raiser: an equality between `unsigned long`
-            // reads and operands that read alike at either signedness is
+            // reads or calls and operands that read alike at either signedness is
             // spelled unsigned, decided before spelling
             // ([`wide_equality_is_unsigned`]).
+            let signed_by_source = |term: &crate::kernel::KernelTerm| {
+                is_descriptor_read(term) || matches!(term.node(), Node::Call { .. })
+            };
             let unsigned_equality = wide_equality
                 && arguments
                     .iter()
-                    .all(|term| is_descriptor_read(term) || unsigned_literal_term(term))
+                    .all(|term| signed_by_source(term) || unsigned_literal_term(term))
                 && wide_equality_is_unsigned(arguments.each_ref().map(|term| {
-                    if is_descriptor_read(term) {
+                    if signed_by_source(term) {
                         wide_operand_sign(V::Shared(term), parameter_binding, state)
                     } else {
                         WideOperandSign::Either
@@ -8600,7 +8647,7 @@ fn raise_kernel_term_dispatch(
                 }));
             if unsigned_equality {
                 let [left, right] = arguments.each_ref().map(|term| {
-                    if is_descriptor_read(term) {
+                    if signed_by_source(term) {
                         synthesize_unsigned_wide_operand(
                             V::Shared(term),
                             parameter_binding,
@@ -9717,6 +9764,14 @@ fn named_wide_variable(
     Some((spelled, sign))
 }
 
+/// Whether `name` is one identifier, as a contract writes a binder.
+pub(in crate::surface) fn is_plain_name(name: &str) -> bool {
+    name.starts_with(|first: char| first.is_ascii_alphabetic() || first == '_')
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+}
+
 /// The declared type of the value a raised scalar spelling names.
 fn spelled_declared_type(
     spelled: &SyntaxTerm,
@@ -9746,6 +9801,19 @@ fn spelled_declared_type(
             Some(ClickType::Program(interface_type)) => Some(interface_type.to_kernel_type()),
             _ => None,
         },
+        // A field of an instance a call's region names, as lowering types it.
+        SyntaxTerm::Field { .. } => {
+            let field = SYNTHESIS_RECORDED_POINTS.with(|slot| {
+                crate::surface::lowering::resolve_region_instance_read(
+                    slot.borrow().as_ref(),
+                    spelled,
+                )
+            })?;
+            match field.ok()?.click_type? {
+                ClickType::Program(interface_type) => Some(interface_type.to_kernel_type()),
+                _ => None,
+            }
+        }
         SyntaxTerm::Old(expression) | SyntaxTerm::At { expression, .. } => {
             spelled_declared_type(expression, parameter_binding, state)
         }
@@ -9783,6 +9851,9 @@ fn synthesize_signed_wide_operand(
         } | Node::MachineUnary {
             format: MachineIntegerType::UInt64,
             ..
+        } | Node::MachineCast {
+            destination: MachineIntegerType::UInt64,
+            ..
         }
     );
     if unsigned_operation
@@ -9802,17 +9873,13 @@ fn wide_equality_is_unsigned(signs: [WideOperandSign; 2]) -> bool {
     signs.contains(&WideOperandSign::Unsigned) && !signs.contains(&WideOperandSign::Signed)
 }
 
-/// Whether an equality compares the distance `e - p` of two pointers with an
-/// `int64` literal. The distance subtracts the pointers' `uint64` addresses,
-/// but the source wrote a signed comparison: an unsigned one keeps a `uint64`
-/// literal.
-fn compares_signed_distance(operands: [MachineOperandView<'_>; 2]) -> bool {
-    let distance = |term: MachineOperandView<'_>| {
-        matches!(
-            term.binary(),
-            Some((MachineIntegerType::UInt64, MachineBinaryOp::Subtract, sides))
-                if sides.iter().all(|side| side.integer_address().is_some())
-        )
+/// Whether an equality compares an unsigned operation with an `int64`
+/// literal, as `(a - b) as int64 == 1i64` and the distance `e - p` of two
+/// pointers do. The source wrote a signed comparison: an unsigned one keeps
+/// a `uint64` literal.
+fn compares_unsigned_operation_as_signed(operands: [MachineOperandView<'_>; 2]) -> bool {
+    let operation = |term: MachineOperandView<'_>| {
+        matches!(term.binary(), Some((MachineIntegerType::UInt64, ..)))
     };
     let signed_literal = |term: MachineOperandView<'_>| {
         matches!(
@@ -9821,7 +9888,7 @@ fn compares_signed_distance(operands: [MachineOperandView<'_>; 2]) -> bool {
         )
     };
     let [left, right] = operands;
-    (distance(left) && signed_literal(right)) || (signed_literal(left) && distance(right))
+    (operation(left) && signed_literal(right)) || (signed_literal(left) && operation(right))
 }
 
 /// An operand of an unsigned 64-bit equality, spelled unsigned: a read as
@@ -10330,12 +10397,26 @@ fn synthesize_resource_argument(
     {
         return Some(SyntaxTerm::ProgramExpression(binding));
     }
+    // The null pointer constant has the resource parameter's pointer type.
+    if arguments.pointer(index).is_some_and(|pointer| {
+        pointer.program_type().is_thin_pointer()
+            && pointer.is_null()
+            && pointer.provenance() == pointer.address()
+    }) {
+        return Some(SyntaxTerm::IntegerLiteral("0".into()));
+    }
     if let Some(pointer) = arguments.pointer(index)
         && let Some(result) = function_result_pointer_name(|result| {
             result.shared().same_source_payload(pointer.shared())
         })
     {
         return Some(result);
+    }
+    if let Some(member) = retained
+        .and_then(|value| value.value().pointer())
+        .and_then(|pointer| synthesize_member_array_pointer(pointer, parameter_binding, state))
+    {
+        return Some(member);
     }
     let written_argument = || {
         arguments.get(index).and_then(|argument| {
@@ -10846,6 +10927,32 @@ pub(super) fn synthesize_surface_resource_subject(
         let Some((name, by_entry_call)) = spelling else {
             if let Some(subject) = recorded_proof_resource() {
                 return Some(subject);
+            }
+            // One no binder names is spelled by the call that handed it
+            // back: as it is now, else as that call left it.
+            if let Some((region, name)) = handed_back_by_call(instance) {
+                let subject = ResourceSubject::RegionResource { region, name };
+                if state
+                    .resource_instance_at_path(identity, &[])
+                    .is_some_and(|held| held.is_same_value(instance))
+                {
+                    return Some(subject);
+                }
+                let left_at = SYNTHESIS_RECORDED_POINTS.with(|slot| {
+                    let points = slot.borrow();
+                    let (selector, left) = points
+                        .as_ref()?
+                        .minted_point(instance.introduction()?.mint_id?)?;
+                    left.resource_instance_at_path(identity, &[])
+                        .is_some_and(|held| held.is_same_value(instance))
+                        .then_some(selector)
+                });
+                if let Some(selector) = left_at {
+                    return Some(ResourceSubject::At {
+                        selector,
+                        resource: Box::new(subject),
+                    });
+                }
             }
             crate::surface::proof::raise_lower_audit::note_reason(|| {
                 "resource instance: no binder in the proof scope names it".to_string()
@@ -11855,6 +11962,38 @@ fn synthesize_member_array_range(
     None
 }
 
+/// A pointer to a whole scalar array member of a struct the call names, as
+/// `p->data` decays to one: the member's bounds are the pointer's own, which
+/// a byte offset from `p` would not carry.
+fn synthesize_member_array_pointer(
+    pointer: &crate::kernel::Pointer,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+) -> Option<SyntaxTerm> {
+    let bounds = pointer.bounds()?;
+    if bounds.start() != pointer.address() {
+        return None;
+    }
+    let width = MachineOperandView::Shared(bounds.width()).word32_constant()?;
+    range_struct_owners(parameter_binding, state)
+        .into_iter()
+        .filter(|owner| owner.pointer.provenance() == pointer.provenance())
+        .find_map(|owner| {
+            let offset = pointer
+                .address()
+                .shared_element_index_from_base_with_width(&owner.pointer, 1)?
+                .operand_view()
+                .word32_constant()?;
+            let (name, field) = owner.layout.fields().iter().find(|(_, field)| {
+                field.offset_bytes() == offset
+                    && field.byte_width() == width
+                    && scalar_array_field_element_type(field)
+                        .is_some_and(|element| element.ptr() == pointer.program_type())
+            })?;
+            Some(scalar_array_member_place(&owner.base, name, field, field.offset()).1)
+        })
+}
+
 /// Name an offset in a scalar array member at the member's element stride.
 fn synthesize_member_array_element_address(
     address: &Address,
@@ -12472,11 +12611,13 @@ fn synthesize_cell_place(
     if let Some((name, ty)) = SYNTHESIS_STRUCT_OWNERS.with(|slot| {
         let owners = slot.borrow();
         let (name, ty) = owners.as_ref()?.storage_scalars.get(pointer)?;
-        place_names_read_at(value_type, *ty).then(|| (name.clone(), *ty))
+        (place_names_read_at(value_type, *ty)
+            && state.locals().hidden_static_object(pointer).is_none())
+        .then(|| (name.clone(), *ty))
     }) {
         return Some((program_operand(ProgramExpression::Variable(name)), ty));
     }
-    if let Some(field) = synthesize_storage_field(pointer, value_type) {
+    if let Some(field) = synthesize_storage_field(pointer, value_type, state) {
         return Some(field);
     }
     if let Some(field) =
@@ -12526,25 +12667,34 @@ fn synthesize_cell_place(
                 )
             })
         };
-        if let Some(indexed) = indexed(pointer) {
-            return Some((indexed, value_type));
-        }
         // `(p + i)[k]` lowers to the element address of `p[i]` plus a
         // constant displacement kept as its own addition. Spell it as the
-        // source writes it: the displaced pointer, indexed by `k`.
+        // source writes it: the displaced pointer, indexed by `k`. One index
+        // `i + k` would lower to one step.
+        let width = i64::from(value_type.byte_width());
         if let OffsetView::Add(inner, tail) = pointer.offset.view()
             && let OffsetView::Constant(bytes) = tail.view()
             && bytes > 0
+            && width != 0
+            && bytes % width == 0
+            && let OffsetView::Add(_, step) = inner.view()
+            && matches!(
+                step.view(),
+                OffsetView::Int32Scaled { .. } | OffsetView::Int64Scaled { .. }
+            )
             && let Some(SyntaxTerm::Index(origin, index)) =
                 indexed(&pointer.with_offset(inner.clone()))
         {
             return Some((
                 SyntaxTerm::Index(
                     Box::new(SyntaxTerm::Add(origin, index)),
-                    Box::new(SyntaxTerm::IntegerLiteral(bytes.to_string())),
+                    Box::new(SyntaxTerm::IntegerLiteral((bytes / width).to_string())),
                 ),
                 value_type,
             ));
+        }
+        if let Some(indexed) = indexed(pointer) {
+            return Some((indexed, value_type));
         }
     }
     if let Some(element) = synthesize_local_array_element(
@@ -12916,11 +13066,15 @@ fn scalar_field_read_at_offset(
 fn synthesize_storage_field(
     pointer: &Address,
     value_type: ProgramType,
+    state: &ExecutionState,
 ) -> Option<(SyntaxTerm, ProgramType)> {
     SYNTHESIS_STRUCT_OWNERS.with(|slot| {
         let owners = slot.borrow();
         let field = owners.as_ref()?.storage_fields.get(pointer)?;
-        if !place_names_read_at(value_type, field.ty) {
+        let object = pointer.with_offset(AddressOffset::constant(0));
+        if !place_names_read_at(value_type, field.ty)
+            || state.locals().hidden_static_object(&object).is_some()
+        {
             return None;
         }
         let base = ProgramExpression::Variable(field.object.clone());
@@ -13603,12 +13757,6 @@ fn synthesize_retained_sequence_element(
     state: &ExecutionState,
     bound: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
-    if !matches!(
-        value.program_type(),
-        ProgramType::Int32 | ProgramType::UInt64
-    ) {
-        return None;
-    }
     match value.producer_root() {
         Some(root) => raise_kernel_term(&root, parameters, state, bound),
         None => synthesize_surface_sequence_element(value.old_form(), parameters, state, bound),
@@ -13626,7 +13774,7 @@ fn synthesize_surface_sequence_element(
             let (_, word) = value.written_integer_operand()?;
             raise_written_word(word, parameter_binding, state, bound)
         }
-        _ => None,
+        _ => synthesize_surface_value_in_scope(value, parameter_binding, state, bound),
     }
 }
 
@@ -14925,6 +15073,19 @@ fn synthesis_element_index(
         } if byte_width == i64::from(element_width) => Some(pointer_indices::SourceIndex::Shared(
             pointer_indices::source_index(&index, unsigned),
         )),
+        // A backward step no `int32` counts is written as an `int64` one.
+        OffsetView::Constant(bytes) if bytes < 0 => {
+            let steps = (bytes % i64::from(element_width) == 0)
+                .then(|| bytes / i64::from(element_width))?;
+            crate::kernel::SharedMachineIntegerTerm::from_shared(
+                MachineIntegerType::Int64,
+                crate::kernel::KernelTerm::written_machine_literal(
+                    MachineIntegerType::Int64,
+                    u128::from(steps as u64),
+                ),
+            )
+            .map(pointer_indices::SourceIndex::Shared)
+        }
         OffsetView::Constant(_) => pointer
             .shared_wide_element_index_from_base(base, element_width)
             .map(pointer_indices::SourceIndex::Shared),
@@ -15227,9 +15388,9 @@ fn parameter_element_pointer(
             )
         }
     };
-    // `p->arr[k]` steps an array member of structs from the member's own start.
-    let member_array = struct_array_member_at(pointer, parameter, base)
-        .filter(|(_, _, size)| *size != element_width);
+    // `p->arr[k]` steps an array member from the member's own start.
+    let member_array =
+        array_member_at(pointer, parameter, base).filter(|(_, _, size)| *size != element_width);
     let (name, start, element_width) = match member_array {
         None => (name, None, element_width),
         Some((element, offset, size)) => {
@@ -15274,11 +15435,11 @@ fn parameter_element_pointer(
     Some(expression)
 }
 
-/// The array of structs inside `parameter`'s struct whose element `pointer` is
-/// in: its element type, its offset, and its element's size. The pointer's
-/// offset holds the member's start under one scaled step, itself under at most
-/// one constant displacement within the element.
-fn struct_array_member_at(
+/// The array inside `parameter`'s struct whose element `pointer` is in: its
+/// element type, its offset, and its element's size. The pointer's offset
+/// holds the member's start under one scaled step, itself under at most one
+/// constant displacement within the element.
+fn array_member_at(
     pointer: &Address,
     parameter: &crate::languages::interface::ImportedParameter,
     base: &crate::kernel::Pointer,
@@ -15303,7 +15464,6 @@ fn struct_array_member_at(
         .find_map(|field| {
             crate::instrumentation::record_deterministic_work(1);
             let (element, length) = field.interface_type().to_kernel_type().flat_array_parts()?;
-            element.struct_name()?;
             let size = field.byte_width().checked_div(length)?;
             (i64::from(size) == byte_width
                 && base.address().offset_by_bytes(field.offset_bytes()) == start)
@@ -15349,9 +15509,12 @@ fn named_element_pointer(
     };
     // Keep separately applied pointer additions separate from arithmetic
     // inside one index. Folding this sum changes the stored offset tree.
+    // From a base at offset zero, the first addition leaves no sum of its own.
     let nested_addition = matches!(
         pointer.offset.view(),
-        OffsetView::Add(inner, _) if inner != &base.offset && matches!(inner.view(), OffsetView::Add(..))
+        OffsetView::Add(inner, _) if inner != &base.offset
+            && (matches!(inner.view(), OffsetView::Add(..))
+                || matches!(base.offset.view(), OffsetView::Constant(0)))
     );
     let index = (!nested_addition)
         .then(|| synthesis_element_index(pointer, base, element_width))
@@ -17697,6 +17860,35 @@ fn synthesize_surface_pointer_expression_unaudited(
     raised
 }
 
+/// The address of a global or static object, or of a byte of it, where a local
+/// of the same name hides it: `old(&g)`. The function's entry has no local of
+/// its own yet, and an object's address does not change.
+fn hidden_static_object_address(pointer: &Address, state: &ExecutionState) -> Option<SyntaxTerm> {
+    if !pointer.base.is_static_storage_block() {
+        return None;
+    }
+    let OffsetView::Constant(bytes) = pointer.offset.view() else {
+        return None;
+    };
+    let object = pointer.with_offset(AddressOffset::constant(0));
+    state.locals().hidden_static_object(&object)?;
+    let entry = SYNTHESIS_ENTRY_STATE.with(|slot| slot.borrow().clone())?;
+    let entry_name = entry.locals().name_for_slot(&object)?;
+    let address = SyntaxTerm::At {
+        selector: ProgramPointSelector::from(ProgramPointRef {
+            region: CodeRegionRef::Function,
+            kind: ProgramPointKind::Entry,
+        }),
+        expression: Box::new(program_operand(ProgramExpression::AddressOf(Box::new(
+            ProgramExpression::Variable(surface_local_name(entry_name)),
+        )))),
+    };
+    match u32::try_from(bytes).ok()? {
+        0 => Some(address),
+        bytes => synthesize_byte_offset(address, bytes),
+    }
+}
+
 fn synthesize_surface_pointer_expression_routes(
     pointer: &Address,
     parameter_binding: ParameterBinding<'_>,
@@ -17737,6 +17929,9 @@ fn synthesize_surface_pointer_expression_routes(
     // A call's prepared parameter object is `R.parameter(name)`, which
     // lowers to the object's address as an aggregate local does.
     if let Some(object) = prepared_parameter_place(pointer) {
+        return Some(object);
+    }
+    if let Some(object) = hidden_static_object_address(pointer, state) {
         return Some(object);
     }
     // A construction return binds its destination before the constructor
@@ -18595,6 +18790,15 @@ fn scalar_model_field_variable(
     crate::kernel::proof::term_rewrite::program_declaration_variable(value)
 }
 
+/// The call and contract name of `instance` where the mint that introduced
+/// it is one a call handed back: keyed lookups.
+fn handed_back_by_call(
+    instance: &crate::kernel::ResourceInstance,
+) -> Option<(CodeRegionRef, String)> {
+    let mint = instance.introduction()?.mint_id?;
+    SYNTHESIS_RECORDED_POINTS.with(|slot| slot.borrow().as_ref()?.handed_back_resource(mint))
+}
+
 /// The spelling of a model-field value by the mint that introduced it. While
 /// the state being read holds the instance that very mint introduced, the
 /// value is that instance's field, `o.f`. Otherwise it is `old(o.f)` for a
@@ -18649,10 +18853,28 @@ fn spell_minted_model_field(
                     .map(std::sync::Arc::from);
             }
         });
+        // One no binder names, which a call handed back, is spelled by the
+        // call's name for it.
+        let by_call = holder
+            .owner
+            .is_none()
+            .then(|| handed_back_by_call(instance))
+            .flatten()
+            .map(|(region, name)| SyntaxTerm::RegionResource { region, name });
+        if let Some(named) = &by_call {
+            holder.owner = Some(std::sync::Arc::from(
+                crate::surface::diagnostics::describe_contract_expression(named),
+            ));
+        }
         // A field the instance no longer holds this value in was assigned
         // since; the value is then spelled where it was minted.
         if let Some(field) = field_at(&holder, instance) {
-            return Some(field);
+            return Some(match (by_call, field) {
+                (Some(named), SyntaxTerm::ResourceField(access)) => {
+                    SyntaxTerm::call_field(named, access.field)
+                }
+                (_, field) => field,
+            });
         }
     }
     // A value its binder named before a later binding replaced it is spelled
@@ -18752,18 +18974,29 @@ fn spell_model_field_at_mint(
                 let binder = points
                     .as_ref()
                     .and_then(|points| points.scope_binder_at(&selector, origin.identity));
-                // No binder names the view a reference binding produced; the
-                // call names it by its parameter, `call(f, k).parameter(s)`.
-                let view = binder
+                // An instance no binder names is named by its call: a view a
+                // reference binding produced by its parameter,
+                // `call(f, k).parameter(s)`, and a resource the call handed
+                // back by the contract's name for it, `call(f, k).resource(c)`.
+                let by_call = binder
                     .is_none()
-                    .then(|| points.as_ref()?.view_parameter(origin.identity))
+                    .then(|| {
+                        let points = points.as_ref()?;
+                        points
+                            .view_parameter(origin.identity)
+                            .map(|(region, name)| SyntaxTerm::RegionParameter { region, name })
+                            .or_else(|| {
+                                points.handed_back_resource(mint_id).map(|(region, name)| {
+                                    SyntaxTerm::RegionResource { region, name }
+                                })
+                            })
+                    })
                     .flatten();
-                let owner = match (&binder, &view) {
+                let owner = match (&binder, &by_call) {
                     (Some(owner), _) => owner.to_string(),
-                    (None, Some((region, name))) => format!(
-                        "{}.parameter({name})",
-                        crate::surface::diagnostics::describe_code_region_ref(region)
-                    ),
+                    (None, Some(named)) => {
+                        crate::surface::diagnostics::describe_contract_expression(named)
+                    }
                     (None, None) => {
                         return refuse(format!(
                             "model field: no proof binder names its instance at `{described}`, where its {minted_by:?} mint is named"
@@ -18790,13 +19023,10 @@ fn spell_model_field_at_mint(
                         "model field: the instance `at({described}, ...)` reads, where its {minted_by:?} mint is named, holds another value"
                     ));
                 };
-                let field = match (view, field) {
+                let field = match (by_call, field) {
                     // As the parser reads `R.parameter(s).field`.
-                    (Some((region, name)), SyntaxTerm::ResourceField(access)) => {
-                        SyntaxTerm::call_field(
-                            SyntaxTerm::RegionParameter { region, name },
-                            access.field,
-                        )
+                    (Some(named), SyntaxTerm::ResourceField(access)) => {
+                        SyntaxTerm::call_field(named, access.field)
                     }
                     (_, field) => field,
                 };

@@ -129,9 +129,11 @@ pub(in crate::languages::rust) fn scalar_expression_operands(
                     statement,
                     S::Assert { .. } | S::Assign { .. } | S::Initialize { .. }
                 )
-            } else if let T::DropValue { local, .. } = &code.terminator {
+            } else if let T::DropValue { local, action, .. } = &code.terminator {
                 reads.insert(local.clone(), 1);
-                true
+                // Drop::drop needs the address of the place, not a
+                // retained value of the expression that initialized it.
+                !action.borrows_place()
             } else {
                 terminator_uses(&code.terminator, &mut reads, &mut excluded);
                 excluded.extend(call_destination(&code.terminator).cloned());
@@ -765,6 +767,8 @@ fn remove_folded_statements(block: &mut MirBlock, removed: &BTreeSet<MirLocalId>
             target: E::Local { name },
             ..
         }
+        | S::Move { target: name, .. }
+        | S::Copy { target: name, .. }
         | S::BeginStorage { local: name }
         | S::EndStorage { local: name } => !removed.contains(name),
         _ => true,
@@ -2415,7 +2419,7 @@ fn returned_directly(value_type: &super::super::schema::Type) -> bool {
             | Type::Usize
             | Type::Bool
             | Type::Enum { .. }
-            | Type::Vec { .. }
+            | Type::Collection { .. }
     )
 }
 
@@ -3129,6 +3133,98 @@ pub(in crate::languages::rust) fn moved_drop_operands(mir: &MirBody) -> BTreeMap
             (mentions == 2 && sites[&site] == 1).then_some((local, site))
         })
         .collect()
+}
+
+/// Rust can move an enum into a temporary for `drop(x)`, or a record
+/// into one for `Variant(x)`. An adjacent, uniquely used operand can
+/// refer directly to the source, including all projections of a product.
+/// Do not fold across a change of storage or any intervening computation.
+pub(super) fn bind_enum_operands(
+    locals: &mut Vec<Place>,
+    blocks: &mut [MirBlock],
+    temporaries: &BTreeSet<MirLocalId>,
+) {
+    let is_receiver = |term: &T| {
+        matches!(term,
+        T::DropValue { local, action, .. } if action.borrows_place() && temporaries.contains(local))
+    };
+    let is_pack = |s: &S| {
+        matches!(s, S::Assign {
+        value: E::EnumConstruct { fields, .. }, ..
+    } if fields.iter().any(|field| matches!(field, E::EnumConstruct { .. })))
+    };
+    if !blocks
+        .iter()
+        .any(|b| is_receiver(&b.terminator) || b.statements.iter().any(is_pack))
+    {
+        return;
+    }
+    let counts = mention_counts(blocks);
+    let mut removed = BTreeSet::new();
+    let adjacent = |target: &MirLocalId, source: &MirLocalId, gap: &[S]| {
+        target != source
+            && temporaries.contains(target)
+            && counts.get(target) == Some(&2)
+            && !gap.iter().any(|s| {
+                matches!(s,
+                S::BeginStorage { local } | S::EndStorage { local } if local == source)
+            })
+    };
+    for block in &mut *blocks {
+        crate::instrumentation::record_deterministic_work(1);
+        let mut previous = None;
+        for at in 0..block.statements.len() {
+            let (before, rest) = block.statements.split_at_mut(at);
+            let current = &mut rest[0];
+            if is_storage_or_site(current) {
+                continue;
+            }
+            if is_pack(current)
+                && let Some(position) = previous
+                && let S::Move {
+                    target,
+                    source,
+                    record,
+                }
+                | S::Copy {
+                    target,
+                    source,
+                    record,
+                } = &before[position]
+                && adjacent(target, source, &before[position + 1..])
+                && let S::Assign {
+                    value: E::EnumConstruct { fields, .. },
+                    ..
+                } = current
+            {
+                for field in fields {
+                    if let E::EnumConstruct { name, fields, .. } = field
+                        && name == record && !fields.is_empty()
+                        && fields.iter().all(|field| matches!(field,
+                            E::Field { base, .. } if matches!(base.as_ref(), E::Local { name } if name == target)))
+                    {
+                        replace_local(field, target, &E::Local { name: source.clone() });
+                        removed.insert(target.clone());
+                    }
+                }
+            }
+            previous = Some(at);
+        }
+        if is_receiver(&block.terminator)
+            && let T::DropValue { local, .. } = &mut block.terminator
+            && let Some(position) = previous
+            && let S::Assign {
+                target: E::Local { name: target },
+                value: E::Local { name: source },
+            } = &block.statements[position]
+            && local == target
+            && adjacent(target, source, &block.statements[position + 1..])
+        {
+            removed.insert(target.clone());
+            *local = source.clone();
+        }
+    }
+    remove_folded_locals(locals, blocks, &removed);
 }
 
 /// Pass an adjacent by-value copy or move directly to the call that takes it.
@@ -4157,15 +4253,18 @@ fn tested_then_read(
     }
 }
 
-/// Recover the written Vec receiver of a compiler-selected slice call.
+/// Recover the source receiver of a compiler-selected slice call.
 /// Keep receiver evaluation before argument evaluation, including when
 /// an argument calls an observer. Return the splits of existing handles.
-pub(super) fn vector_receivers(
+pub(super) fn slice_receivers(
     locals: &mut Vec<Place>,
     blocks: &mut [MirBlock],
     temporaries: &BTreeSet<MirLocalId>,
     methods: &BTreeMap<String, super::out::Function>,
 ) -> Result<Vec<usize>, String> {
+    use super::super::standard_library::{
+        is_conversion, is_split, mutable_receiver, receiver_conversion,
+    };
     let core = |term: &T| {
         let T::Call {
             function: MirCallee::Direct(name),
@@ -4182,13 +4281,10 @@ pub(super) fn vector_receivers(
     for (id, block) in blocks.iter().enumerate() {
         crate::instrumentation::record_deterministic_work(1);
         match core(&block.terminator) {
-            Some("Vec::split_at" | "Vec::get" | "Vec::first" | "Vec::last") => {
-                calls.insert(id, "Vec::deref");
+            Some(method) if let Some(via) = receiver_conversion(method) => {
+                calls.insert(id, via);
             }
-            Some("Vec::split_at_mut" | "Vec::get_mut" | "Vec::first_mut" | "Vec::last_mut") => {
-                calls.insert(id, "Vec::deref_mut");
-            }
-            Some("Vec::deref" | "Vec::deref_mut") => {
+            Some(method) if is_conversion(method) => {
                 if let Some(dest) = call_destination(&block.terminator) {
                     conversions.insert(dest.clone());
                 }
@@ -4196,7 +4292,7 @@ pub(super) fn vector_receivers(
                     function: MirCallee::Direct(name),
                     ..
                 } = &block.terminator
-                    && super::vec_methods::native_receiver(&methods[name])
+                    && super::indexed_methods::native_receiver(&methods[name])
                 {
                     native.insert(id);
                 }
@@ -4214,7 +4310,7 @@ pub(super) fn vector_receivers(
         if let T::Call { arguments, .. } = &mut blocks[id].terminator
             && let Some(E::Borrow { place, value_type }) = arguments.first()
             && let Some((_, mutable)) = value_type.as_slice_ref()
-            && mutable == (expected == "Vec::deref_mut")
+            && mutable == mutable_receiver(expected)
             && let E::Local { name } = place.as_ref()
         {
             arguments[0] = E::Local { name: name.clone() };
@@ -4292,10 +4388,7 @@ pub(super) fn vector_receivers(
         };
         if copied.is_none()
             && !receiver.is_some_and(|r| conversions.contains(r))
-            && matches!(
-                core(&blocks[id].terminator),
-                Some("Vec::split_at" | "Vec::split_at_mut")
-            )
+            && core(&blocks[id].terminator).is_some_and(is_split)
         {
             nested.push(id);
             continue;
@@ -4358,7 +4451,7 @@ pub(super) fn vector_receivers(
                 arguments[0] = value;
                 removed.insert(local);
             } else {
-                // Save the vector pointer where the conversion ran. A
+                // Save the owner pointer where the conversion ran. A
                 // later argument must never cause it to be re-evaluated.
                 let [parameter] = methods[name].parameters.as_slice() else {
                     return Err(refused());
@@ -4835,6 +4928,7 @@ fn mentions_in(blocks: &[MirBlock]) -> impl Iterator<Item = MirLocalId> {
 fn mention_counts(blocks: &[MirBlock]) -> BTreeMap<MirLocalId, usize> {
     let mut counts = BTreeMap::new();
     for name in mentions_in(blocks) {
+        crate::instrumentation::record_deterministic_work(1);
         *counts.entry(name).or_default() += 1;
     }
     counts
@@ -6466,7 +6560,8 @@ mod tests {
         check_reborrow(Type::Record {
             name: "Slot".into(),
         });
-        check_reborrow(Type::Vec {
+        check_reborrow(Type::Collection {
+            constructor: "Vec".into(),
             element: Box::new(Type::U32),
         });
     }

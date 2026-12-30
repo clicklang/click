@@ -2605,6 +2605,13 @@ fn exhausted_pointer() -> Address {
     )
 }
 
+/// Whether a rewrite turned a scaled step into the constant displacement its
+/// literal index lowers to. A sum holding it folds as that sum lowers.
+fn literal_step_folded(original: &SharedAddressOffset, rewritten: &SharedAddressOffset) -> bool {
+    matches!(rewritten.node(), KernelAddressOffset::Constant(_))
+        && !matches!(original.node(), KernelAddressOffset::Constant(_))
+}
+
 fn exhausted_offset() -> AddressOffset {
     AddressOffset::constant(0)
 }
@@ -3097,6 +3104,19 @@ impl Drop for TermRewrite<'_> {
             panic!("a TermRewrite refused a scope and its caller never read `refusal()`");
         }
     }
+}
+
+/// How many bytes `offset` lies past `from`, when both add a constant to one
+/// base.
+fn constant_distance(offset: &AddressOffset, from: &AddressOffset) -> Option<i64> {
+    let distance = match (offset.view(), from.view()) {
+        (OffsetView::Constant(bytes), OffsetView::Constant(from)) => bytes.checked_sub(from)?,
+        (OffsetView::Add(base, bytes), OffsetView::Add(from_base, from)) if base == from_base => {
+            bytes.as_const()?.checked_sub(from.as_const()?)?
+        }
+        _ => return None,
+    };
+    (distance >= 0).then_some(distance)
 }
 
 impl<'a> TermRewrite<'a> {
@@ -4240,6 +4260,7 @@ impl<'a> TermRewrite<'a> {
                     && &range.provenance == from.provenance()
                     && range.carrier_owner() == from.bounds_owner()
                     && range.carrier_known() == from.bounds_are_known()
+                    && mapped.provenance() == to.provenance()
                 {
                     // The footprint already fixed its admitted byte bounds.
                     // A complete equality transports its retained carrier,
@@ -4553,9 +4574,11 @@ impl<'a> TermRewrite<'a> {
                             }
                         }
                         PointerEquality::Address(arguments) => {
-                            let addresses = arguments.each_ref().map(|address| {
-                                let written = address.export().expect("written address operand");
-                                let updated = self.pointer(&written);
+                            let before = arguments
+                                .each_ref()
+                                .map(|address| address.written().expect("written address operand"));
+                            let addresses = before.map(|written| {
+                                let updated = self.pointer(written);
                                 // Lowering folds literal indices to byte offsets even
                                 // on a symbolic base. Keep a scaled index if its
                                 // exact displacement is not representable in i64.
@@ -4590,6 +4613,17 @@ impl<'a> TermRewrite<'a> {
                                 && addresses.iter().all(SharedAddress::is_null)
                             {
                                 KernelTerm::address_equal(addresses)
+                            } else if let [left, right] = addresses
+                                .each_ref()
+                                .map(|address| address.written().expect("rewritten address"))
+                                && !renaming()
+                                && super::equality_rewrite::rewrite_leaves_object(
+                                    before,
+                                    [left, right],
+                                )
+                            {
+                                StoredConditionTerm::numeric_pointer_address_equal(left, right)
+                                    .kernel_operand()
                             } else {
                                 // Written address equality keeps even a reflexive pair as evidence.
                                 KernelTerm::address_equal_raw(addresses)
@@ -5753,6 +5787,14 @@ impl<'a> TermRewrite<'a> {
                         )?;
                         Some(to.address().with_offset(offset))
                     });
+                // The address and the provenance of an equal pointer are
+                // replaced together, or neither is.
+                let moves_with_source = folded_address.is_some()
+                    || self.pointer_value_exact.is_some_and(|(from, _)| {
+                        self.displacement_from(v.address(), from.address())
+                            .is_some()
+                    });
+                let shifted_replacement = shifted_replacement.filter(|_| moves_with_source);
                 let retain_view = shifted_source.is_some() && shifted_replacement.is_none();
                 let replacement = shifted_replacement.or_else(|| match &v.address().base {
                     AddressBase::Symbolic(variable) | AddressBase::FunctionSymbolic(variable) => {
@@ -5816,7 +5858,11 @@ impl<'a> TermRewrite<'a> {
                     && !self.source_disabled
                     && v.provenance() == from.provenance()
                 {
-                    to.provenance().clone()
+                    if moves_with_source {
+                        to.provenance().clone()
+                    } else {
+                        v.provenance().clone()
+                    }
                 } else if self.pointer_exact.is_some() && self.pointer_value_exact.is_none() {
                     v.provenance().clone()
                 } else {
@@ -5840,7 +5886,11 @@ impl<'a> TermRewrite<'a> {
                             && !from.bounds_are_known()
                             && from.bounds_owner() == Some(origin)
                         {
-                            to.bounds_owner().cloned()
+                            if moves_with_source {
+                                to.bounds_owner().cloned()
+                            } else {
+                                Some(origin.clone())
+                            }
                         } else if self.pointer_exact.is_some() && self.pointer_value_exact.is_none()
                         {
                             Some(origin.clone())
@@ -6837,6 +6887,42 @@ impl<'a> TermRewrite<'a> {
             || !self.scope.is_empty()
     }
 
+    /// How far `address` lies past `from`, when it is written as `from` with
+    /// something added. Walks the additions of `address` once.
+    fn displacement_from(&mut self, address: &Address, from: &Address) -> Option<AddressOffset> {
+        if address.base != from.base {
+            return None;
+        }
+        if matches!(from.offset.view(), OffsetView::Constant(0)) {
+            return Some(address.offset.clone());
+        }
+        let mut addends = Vec::new();
+        let mut rest = &address.offset;
+        let past = loop {
+            self.charge_rewrite_work(1);
+            if self.checked_work_exhausted() {
+                return None;
+            }
+            if rest == &from.offset {
+                break AddressOffset::constant(0);
+            }
+            if let Some(bytes) = constant_distance(rest, &from.offset) {
+                break AddressOffset::constant(bytes);
+            }
+            let OffsetView::Add(base, addend) = rest.view() else {
+                return None;
+            };
+            addends.push(addend);
+            rest = base;
+        };
+        Some(
+            addends
+                .into_iter()
+                .rev()
+                .fold(past, |sum, addend| AddressOffset::add(sum, addend.clone())),
+        )
+    }
+
     fn pointer_with_read_point(&mut self, p: &Address, preserve_exact: bool) -> Address {
         if self.checked_work_exhausted() {
             return exhausted_pointer();
@@ -6861,6 +6947,17 @@ impl<'a> TermRewrite<'a> {
         {
             self.changed = true;
             let displacement = self.offset(&p.offset);
+            return to.with_offset(AddressOffset::add(to.offset.clone(), displacement));
+        }
+        // The same holds of a base with an offset of its own, such as an
+        // argument: `p + d` moves with `p` whatever block `q` is in.
+        if let Some((from, to)) = self.pointer_exact
+            && self.pointer_value_exact.is_some()
+            && !self.source_disabled
+            && let Some(displacement) = self.displacement_from(p, from)
+        {
+            self.changed = true;
+            let displacement = self.offset(&displacement);
             return to.with_offset(AddressOffset::add(to.offset.clone(), displacement));
         }
         // A read depends on its selected address. Substitute full pointers
@@ -7178,9 +7275,9 @@ impl<'a> TermRewrite<'a> {
             .then(|| integer_index_literal(view))
             .flatten();
         let view = converted.as_ref().map_or(view, MachineOperandView::Shared);
-        if self.resolve_registered_loads
-            && let Some(offset) = AddressOffset::fold_retained_literal_index(view, byte_width, wide)
-        {
+        // The rewritten text writes the literal, whose index lowers to its
+        // constant displacement.
+        if let Some(offset) = AddressOffset::fold_retained_literal_index(view, byte_width, wide) {
             return offset;
         }
         // An unfolded literal retains its written bits. The index itself
@@ -7318,7 +7415,10 @@ impl<'a> TermRewrite<'a> {
             }
             Ok(match node {
                 KernelAddressOffset::Add([a, b])
-                    if self.resolve_registered_loads && !renaming() =>
+                    if !renaming()
+                        && (self.resolve_registered_loads
+                            || matches!(original.node(), KernelAddressOffset::Add([x, y])
+                                if literal_step_folded(x, &a) || literal_step_folded(y, &b))) =>
                 {
                     SharedAddressOffset::add(a, b)
                 }
@@ -7418,7 +7518,11 @@ impl<'a> TermRewrite<'a> {
             OffsetView::Add(a, b) => {
                 let left = self.offset(a);
                 let right = self.offset(b);
-                if self.resolve_registered_loads && !renaming() {
+                if !renaming()
+                    && (self.resolve_registered_loads
+                        || literal_step_folded(a.shared(), left.shared())
+                        || literal_step_folded(b.shared(), right.shared()))
+                {
                     AddressOffset::add(left, right)
                 } else {
                     AddressOffset::raw_add(left, right)
@@ -10389,8 +10493,7 @@ mod tests {
                 if resolve_reads {
                     rewrite.enable_registered_load_resolution();
                 }
-                let expected = if resolve_reads { &folded } else { &unfolded };
-                assert_eq!(&rewrite.rebuilt_index(index.clone(), width, wide), expected);
+                assert_eq!(rewrite.rebuilt_index(index.clone(), width, wide), folded);
             }
             assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
@@ -14650,6 +14753,65 @@ mod pointer_integer_rewrite_tests {
             ProgramValue::Pointer(displace(&middle, 7))
         );
         assert!(rewrite.replaced_anything());
+    }
+
+    /// `a == q` makes `a + 8` the pointer `q + 8`, provenance included. It
+    /// says nothing of a pointer into the same object that is not written
+    /// from `a`, whose address and provenance both stay.
+    #[test]
+    fn full_pointer_rewrite_moves_address_and_provenance_together() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let object = Address::new(
+            AddressBase::ExternalObject(Variable(996_031)),
+            AddressOffset::constant(0),
+        );
+        let argument = Address::new(
+            AddressBase::ExternalArgument,
+            crate::kernel::test_terms::int32_var_offset(Variable(996_030), 1),
+        );
+        let past = |address: &Address, bytes| {
+            address.with_offset(AddressOffset::add(
+                address.offset.clone(),
+                AddressOffset::constant(bytes),
+            ))
+        };
+        let into_object = |address: Address| {
+            Pointer::new(address, ProgramType::UInt8.ptr()).with_provenance(object.clone())
+        };
+        let to = Pointer::new(
+            Address::symbolic(Variable(996_032)),
+            ProgramType::UInt8.ptr(),
+        );
+        let rewrite = |from: &Pointer, value: Address| {
+            let ProgramValue::Pointer(result) = TermRewrite::for_pointer_value_exact(from, &to)
+                .value(&ProgramValue::Pointer(into_object(value)))
+            else {
+                panic!("a pointer rewrites to a pointer")
+            };
+            (result.address().clone(), result.provenance().clone())
+        };
+        let from = into_object(argument.clone());
+        assert_eq!(
+            rewrite(&from, past(&argument, 8)),
+            (past(to.address(), 8), to.provenance().clone())
+        );
+        let from = into_object(past(&argument, 4));
+        assert_eq!(
+            rewrite(&from, past(&argument, 12)),
+            (past(to.address(), 8), to.provenance().clone())
+        );
+        assert_eq!(
+            rewrite(&from, argument.clone()),
+            (argument.clone(), object.clone())
+        );
+        let elsewhere = argument.with_offset(crate::kernel::test_terms::int32_var_offset(
+            Variable(996_033),
+            1,
+        ));
+        assert_eq!(
+            rewrite(&from, elsewhere.clone()),
+            (elsewhere, object.clone())
+        );
     }
 
     #[test]

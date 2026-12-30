@@ -217,7 +217,7 @@ fn quantity_exchange_net_certification_scales_beside_unrelated_populations() {
 fn contained_transfer_frontier_scales_with_selected_depth_and_indexed_definitions() {
     let pointer = Address::new("payload".into(), AddressOffset::constant(0));
     let memory = SymbolicMemory::new().with_block("payload", 4);
-    let at = ProgramPoint::starting_at(&memory);
+    let at = ExecutionState::at_point(&ProgramPoint::starting_at(&memory));
     let assumptions = PureFactContext::new();
     let root = ResourceFact::own_composite(
         "wrapper-0000".into(),
@@ -949,4 +949,146 @@ fn resource_expansion_diagnostics_bound_the_named_frontier() {
     assert!(diagnostic.contains("and 24 more clauses"));
     assert!(!diagnostic.contains("ResourceContext"));
     assert!(!diagnostic.contains("MemoryLoad"));
+}
+
+fn controlled_resource(name: &str, anchor: &str) -> ResourceSpec {
+    ResourceSpec::composite(
+        ResourceAccessMode::Own,
+        name.into(),
+        vec![crate::kernel::program_expression::variable(anchor)],
+        vec![ProgramType::Int32.ptr()],
+    )
+}
+
+fn control_use(anchor: &str) -> ResourceSpec {
+    ResourceSpec::new(
+        ResourceTerm::MutexUse {
+            mutex: Box::new(crate::kernel::program_expression::variable(anchor)),
+            protected: Some(Box::new(ResourceTypeSpec {
+                resource: Box::new(controlled_resource("control", anchor)),
+                schema: ResourceFieldSchema::new(vec![]).unwrap(),
+            })),
+            state_source: ResourceStateSource::Current,
+        },
+        ResourceAccessMode::Own,
+        ResourceQuantity::One,
+        ResourceTransferRole::Borrow,
+        ResourceStateSource::Entry,
+    )
+    .unwrap()
+}
+
+fn acquired_contract(inputs: Vec<ResourceSpec>, outputs: Vec<ResourceSpec>) -> ProgramFunction {
+    program_function(
+        ProgramType::Void,
+        "move_members",
+        vec![],
+        ProgramStatement::Skip,
+    )
+    .with_resource_summary(inputs, outputs)
+    .with_composite_resource_definitions(vec![CompositeResourceDefinition::authority_control(
+        "control",
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
+        None,
+        vec![],
+        vec![],
+    )])
+}
+
+#[test]
+fn acquired_members_need_a_preserved_use_and_a_verified_body() {
+    let access = control_use("p");
+    let member = controlled_resource("member", "p").with_role(ResourceTransferRole::Consume);
+    let ticket = ResourceSpec::token(ResourceAccessMode::Own, "ticket".into(), vec![], vec![]);
+    let preserved = acquired_contract(vec![access.clone()], vec![access.clone()]);
+    assert!(authority_preserves_assumed_resource_contract(
+        preserved.contract_interface()
+    ));
+    let helper = acquired_contract(
+        vec![ticket, member.clone(), access.clone()],
+        vec![access.clone()],
+    );
+    let interface = helper.contract_interface();
+    assert!(authority_supports_resource_contract(interface));
+    assert!(!authority_preserves_assumed_resource_contract(interface));
+    assert_eq!(
+        interface.resource_transfer_rule.acquired_members.consumed,
+        BTreeSet::from([1])
+    );
+    let changed = acquired_contract(vec![member.clone(), access.clone()], vec![control_use("q")]);
+    assert!(!authority_supports_resource_contract(
+        changed.contract_interface()
+    ));
+
+    let batch = ResourceSpec::quantified(
+        crate::kernel::program_expression::int32_literal(2),
+        member,
+        ResourceTransferRole::Consume,
+        ResourceStateSource::Entry,
+    )
+    .unwrap();
+    let invalid = acquired_contract(vec![batch, access.clone()], vec![access]);
+    assert!(!authority_supports_resource_contract(
+        invalid.contract_interface()
+    ));
+}
+
+#[test]
+fn a_variant_payload_cannot_supply_a_fixed_control_authority() {
+    use crate::kernel::{
+        AlgebraicType, AlgebraicVariantType, ProgramResourceArms, TypeParameterName,
+    };
+
+    let choice = AlgebraicType::with_imports(
+        "Choice".to_owned(),
+        vec![],
+        ["Empty", "Full"]
+            .map(|name| AlgebraicVariantType {
+                name: name.to_owned(),
+                fields: vec![],
+            })
+            .into(),
+        [],
+    )
+    .unwrap();
+    let control = CompositeResourceDefinition::authority_control(
+        "control",
+        vec![program_parameter(
+            "x",
+            ProgramType::Parameter(TypeParameterName::of(&choice)),
+        )],
+        None,
+        vec![],
+        vec![],
+    );
+    assert_eq!(
+        control_member_families(&control).collect::<Vec<_>>(),
+        ["member"]
+    );
+    let variant = control.with_program_resource_arms(Some(ProgramResourceArms::new(
+        0,
+        [("Empty".into(), (0, 0)), ("Full".into(), (0, 1))].into(),
+    )));
+    assert!(control_member_families(&variant).next().is_none());
+}
+
+#[test]
+fn an_unrelated_control_is_conserved_and_cannot_apply_the_same_change_again() {
+    let access = control_use("p");
+    let other = controlled_resource("control", "q").with_role(ResourceTransferRole::Borrow);
+    let member = controlled_resource("member", "p").with_role(ResourceTransferRole::Consume);
+    let inputs = vec![access.clone(), other.clone(), member];
+    let helper = acquired_contract(inputs.clone(), vec![access.clone(), other]);
+    let interface = helper.contract_interface();
+    assert!(authority_supports_resource_contract(interface));
+    assert!(authority_checked_member_effects(interface).is_empty());
+    let dropped = acquired_contract(inputs, vec![access]);
+    assert!(!authority_supports_resource_contract(
+        dropped.contract_interface()
+    ));
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("../../scaling_tests/kernel/functions/authority_helper_admission_tests.rs");
 }

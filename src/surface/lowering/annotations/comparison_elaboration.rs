@@ -745,7 +745,7 @@ impl AnnotationLowerer<'_> {
         environment: &SpecElaborationContext,
     ) -> Result<SpecProposition, String> {
         let denied = self.denied;
-        let lowered = self.lower_signed_surface_proposition(proposition, environment);
+        let lowered = self.lower_signed_surface_proposition(proposition, environment, false);
         self.denied = denied;
         lowered
     }
@@ -757,7 +757,7 @@ impl AnnotationLowerer<'_> {
         environment: &SpecElaborationContext,
     ) -> Result<SpecProposition, String> {
         let denied = std::mem::replace(&mut self.denied, true);
-        let lowered = self.lower_surface_proposition(condition, environment);
+        let lowered = self.lower_signed_surface_proposition(condition, environment, true);
         self.denied = denied;
         lowered
     }
@@ -768,6 +768,7 @@ impl AnnotationLowerer<'_> {
         &mut self,
         proposition: &SurfaceProposition,
         environment: &SpecElaborationContext,
+        as_condition: bool,
     ) -> Result<SpecProposition, String> {
         enum Frame<'p> {
             /// A part, and whether the clause denies it.
@@ -836,7 +837,11 @@ impl AnnotationLowerer<'_> {
                 // proposition: the name holds the lowered value in the body.
                 SurfaceProposition::Let { name, value, body } => {
                     let body_environment = self.let_body_environment(name, value, environment)?;
-                    lowered.push(self.lower_surface_proposition(body, &body_environment)?);
+                    lowered.push(self.lower_signed_surface_proposition(
+                        body,
+                        &body_environment,
+                        as_condition,
+                    )?);
                 }
                 // Checks definedness: the operand is
                 // lowered in a context that checks its operations.
@@ -1014,7 +1019,22 @@ impl AnnotationLowerer<'_> {
                 // at, as elaborated there.
                 SurfaceProposition::At { selector, body, .. } => {
                     let scope = self.proposition_point_scope(selector, environment)?;
-                    lowered.push(self.lower_surface_proposition(body, &scope)?);
+                    lowered.push(self.lower_signed_surface_proposition(
+                        body,
+                        &scope,
+                        as_condition,
+                    )?);
+                }
+                // A term's guard needs a Boolean value. A quantifier is a
+                // proposition only. Catch it on the existing connective walk
+                // before evaluation loses the path containing the conditional.
+                SurfaceProposition::Quantified { .. } | SurfaceProposition::Range { .. }
+                    if as_condition =>
+                {
+                    return Err(
+                        "a quantified proposition cannot be the condition of an `if` expression"
+                            .into(),
+                    );
                 }
                 // A quantifier binds as written and lowers the body
                 // elaboration gave it.
@@ -3127,6 +3147,15 @@ impl Elaborator<'_> {
         {
             return SurfaceTerm::GeneratedInteger { binder };
         }
+        // An Integer model field of an instance a call's region names, as a
+        // binder's field is read. A machine one is read as C, below.
+        match resolve_region_instance_read(self.retained_states, &term) {
+            Some(Ok(access)) if access.click_type == Some(ClickType::Integer) => {
+                return SurfaceTerm::ResourceField { access };
+            }
+            Some(Err(message)) => return SurfaceTerm::Refused { message },
+            _ => {}
+        }
         let binary = |op, left: Box<SyntaxTerm>, right: Box<SyntaxTerm>| SurfaceTerm::Binary {
             op,
             kind: ArithmeticKind::Integer,
@@ -3663,6 +3692,10 @@ impl Elaborator<'_> {
                 crate::kernel::BindingName::Named(name),
             )) => typing.is_integer_binding(name.as_str()),
             SyntaxTerm::ResourceField(access) => access.click_type == Some(ClickType::Integer),
+            SyntaxTerm::Field { .. } => matches!(
+                resolve_region_instance_read(self.retained_states, endpoint),
+                Some(Ok(access)) if access.click_type == Some(ClickType::Integer)
+            ),
             SyntaxTerm::Call { name, .. } => {
                 super::is_integer_truncation(name)
                     || self
@@ -4256,6 +4289,7 @@ impl Elaborator<'_> {
         // result is an access path lowering reads from the execution, and
         // is not typed here yet.
         if region_parameter_read(&term).is_none()
+            && region_resource_read(&term).is_none()
             && region_result_read(&term).is_none()
             && let SyntaxTerm::Field {
                 base,
@@ -4873,7 +4907,7 @@ impl Elaborator<'_> {
             root = base;
         }
         match root {
-            SyntaxTerm::RegionParameter { .. } => return None,
+            SyntaxTerm::RegionParameter { .. } | SyntaxTerm::RegionResource { .. } => return None,
             SyntaxTerm::RegionResult(_) if self.retained_states.is_none() => return None,
             _ => {}
         }
@@ -5158,21 +5192,8 @@ impl Elaborator<'_> {
         // A constructor sees the declared type of a local, so it cannot
         // recover a widening that was omitted when binding the initializer.
         let mut term = self.native_operand(value, typing)?;
-        if let Some(ClickType::Program(target)) = click_type
-            && crate::kernel::MachineIntegerType::from_program_type(target.to_kernel_type())
-                .is_some()
-            && let Some(actual) = self
-                .infer_value_type(value, typing)
-                .ok()?
-                .and_then(|ty| ty.interface_type())
-            && actual.to_kernel_type() != target.to_kernel_type()
-            && crate::surface::validation::implicitly_converts(actual, *target)
-        {
-            term = SurfaceTerm::Cast {
-                operand: Box::new(term),
-                target_type: target.to_kernel_type(),
-                integer_mode: crate::kernel::IntegerCastMode::CConversion,
-            };
+        if let Some(ClickType::Program(target)) = click_type {
+            term = self.widened_to(term, value, *target, typing);
         }
         let declared = self
             .let_binding_type(click_type, value, typing)
@@ -5185,6 +5206,33 @@ impl Elaborator<'_> {
             },
             declared,
         ))
+    }
+
+    /// `term`, the elaborated `value`, at the integer type `target` where that
+    /// holds every value of its own type: the cast an author would write.
+    fn widened_to(
+        &self,
+        term: SurfaceTerm,
+        value: &SyntaxTerm,
+        target: InterfaceType,
+        typing: &TypingEnvironment<'_>,
+    ) -> SurfaceTerm {
+        if crate::kernel::MachineIntegerType::from_program_type(target.to_kernel_type()).is_some()
+            && let Some(actual) = self
+                .infer_value_type(value, typing)
+                .ok()
+                .flatten()
+                .and_then(|ty| ty.interface_type())
+            && actual.to_kernel_type() != target.to_kernel_type()
+            && crate::surface::validation::implicitly_converts(actual, target)
+        {
+            return SurfaceTerm::Cast {
+                operand: Box::new(term),
+                target_type: target.to_kernel_type(),
+                integer_mode: crate::kernel::IntegerCastMode::CConversion,
+            };
+        }
+        term
     }
 
     /// Whether lowering refuses a cast to `uint8 *` as a byte view: of an
@@ -5264,12 +5312,10 @@ impl Elaborator<'_> {
         {
             operand = inner;
         }
-        region_parameter_read(operand).is_some_and(|(region, name, accesses)| {
-            matches!(
-                resolve_region_view_read(self.retained_states, region, name, &accesses),
-                Some(Ok(access)) if matches!(access.click_type, Some(ClickType::Algebraic(_)))
-            )
-        })
+        matches!(
+            resolve_region_instance_read(self.retained_states, operand),
+            Some(Ok(access)) if matches!(access.click_type, Some(ClickType::Algebraic(_)))
+        )
     }
 
     /// The type of the field a read through a call's by-value parameter
@@ -5286,14 +5332,13 @@ impl Elaborator<'_> {
         {
             operand = inner;
         }
-        let (region, name, accesses) = region_parameter_read(operand)?;
-        if let Some(view) = resolve_region_view_read(self.retained_states, region, name, &accesses)
-        {
+        if let Some(view) = resolve_region_instance_read(self.retained_states, operand) {
             return match view.ok()?.click_type? {
                 ClickType::Program(field_type) => Some(field_type.to_kernel_type()),
                 _ => None,
             };
         }
+        let (region, name, accesses) = region_parameter_read(operand)?;
         match resolve_region_parameter_read(self.retained_states, region, name, &accesses).ok()? {
             ProgramExpression::TypedLoad { value_type, .. } => Some(value_type),
             _ => None,
@@ -5335,8 +5380,7 @@ impl Elaborator<'_> {
                     })
             }
             Ok(None) => {
-                let (region, name, accesses) = region_parameter_read(term)?;
-                match resolve_region_view_read(self.retained_states, region, name, &accesses) {
+                match resolve_region_instance_read(self.retained_states, term) {
                     // An algebraic field is read where its comparison is
                     // algebraic, below.
                     Some(view) => view.and_then(|access| match access.click_type {
@@ -5349,6 +5393,7 @@ impl Elaborator<'_> {
                     // The copy lives only while the call runs, as lowering
                     // refuses a read of it elsewhere.
                     None => {
+                        let (region, name, accesses) = region_parameter_read(term)?;
                         resolve_region_parameter_read(self.retained_states, region, name, &accesses)
                             .and_then(|expression| {
                                 let states = self.retained_states.expect("checked above");
@@ -5415,6 +5460,7 @@ impl Elaborator<'_> {
             return false;
         };
         region_parameter_read(term).is_none()
+            && region_resource_read(term).is_none()
             && region_result_read(term).is_none()
             && !contract_expression_has_explicit_program_result_reference(base)
             && !matches!(
@@ -6123,6 +6169,20 @@ impl Elaborator<'_> {
                 _ => Some("authority requires a checked resource type".to_string()),
             };
         }
+        if let ResourceSubject::At { resource, .. } = subject
+            && matches!(**resource, ResourceSubject::RegionResource { .. })
+        {
+            return self.surface_resource_refusal(resource, typing);
+        }
+        if let ResourceSubject::RegionResource { region, name } = subject {
+            return match self.retained_states {
+                Some(states) => states.region_resource(region, name).err(),
+                None => Some(format!(
+                    "`{}` names a call of a function body being executed",
+                    crate::surface::diagnostics::describe_resource_subject(subject)
+                )),
+            };
+        }
         if let ResourceSubject::Memory(segment) = subject {
             return self.untyped_segment_refusal(&self.typed_segment(segment, typing));
         }
@@ -6173,6 +6233,17 @@ impl Elaborator<'_> {
                 at: at.clone(),
             },
             ResourceSubject::Footprint(region) => R::Footprint(region.clone()),
+            // The instance itself, under the call's name for it. One the call
+            // does not hand back is refused by `resource_subject_refusal`.
+            ResourceSubject::RegionResource { region, name } => R::Instance {
+                name: crate::surface::diagnostics::describe_resource_subject(subject),
+                identity: self
+                    .retained_states?
+                    .region_resource(region, name)
+                    .ok()?
+                    .identity(),
+                at: None,
+            },
             ResourceSubject::ParameterObject { region, name } => R::ParameterObject {
                 region: region.clone(),
                 name: name.clone(),
@@ -6226,21 +6297,48 @@ impl Elaborator<'_> {
                     .iter()
                     .enumerate()
                     .map(|(index, argument)| {
-                        if matches!(argument, SyntaxTerm::AlgebraicConstructor { .. }) {
-                            // A constructed argument has a program carrier only
-                            // at the enum type the resource actually declares.
+                        if matches!(argument, SyntaxTerm::AlgebraicConstructor { .. } | SyntaxTerm::AlgebraicVariable { .. }) {
+                            // A constructor or nested pattern binding has a program
+                            // carrier only at the resource's declared enum type.
                             let definition = self.definitions.resources?.get(name)?;
                             let parameter = definition.parameters().get(index)?;
                             let InterfaceType::Parameter(ty) = parameter.click_type().interface_type()? else {
                                 return None;
                             };
+                            if matches!(argument, SyntaxTerm::AlgebraicVariable { .. }) {
+                                let expression = crate::surface::lowering::resource_argument_to_typed_program_expression(
+                                    argument,
+                                    InterfaceType::Parameter(ty),
+                                ).ok()?;
+                                return Some(SurfaceTerm::Program { expression });
+                            }
                             let term = self.algebraic_surface_term(argument.clone(), typing);
                             if ty.is_enum() && matches!(&term, SurfaceTerm::AlgebraicConstructor { algebraic_type, .. } if algebraic_type == &ty.algebraic_type()) {
                                 return Some(term);
                             }
                             return None;
                         }
-                        self.program_operand(argument, typing)
+                        // A literal has the parameter's type, as it does
+                        // where the resource is owned: an integer one, or
+                        // the pointer type of the null pointer constant.
+                        // Any other integer is widened to it.
+                        let parameter = self
+                            .definitions
+                            .resources
+                            .and_then(|resources| resources.get(name))
+                            .and_then(|definition| definition.parameters().get(index))
+                            .and_then(|parameter| parameter.click_type().interface_type());
+                        let Some(ty) = parameter else {
+                            return self.program_operand(argument, typing);
+                        };
+                        if crate::surface::lowering::argument_is_null_pointer_constant(argument, ty)
+                            || crate::surface::validation::literal_at(argument, ty).is_some()
+                        {
+                            let expression = crate::surface::lowering::resource_argument_to_typed_program_expression(argument, ty).ok()?;
+                            return Some(SurfaceTerm::Program { expression });
+                        }
+                        let term = self.program_operand(argument, typing)?;
+                        Some(self.widened_to(term, argument, ty, typing))
                     })
                     .collect::<Option<Vec<_>>>()?,
             },
@@ -6780,12 +6878,9 @@ impl Elaborator<'_> {
             };
             return SurfaceTerm::AlgebraicResourceField { access };
         }
-        // An algebraic model field of the view a call's reference parameter
-        // binds, as a binder's field is read.
-        if let Some((region, name, accesses)) = region_parameter_read(&term)
-            && let Some(view) =
-                resolve_region_view_read(self.retained_states, region, name, &accesses)
-        {
+        // An algebraic model field of an instance a call's region names, as a
+        // binder's field is read.
+        if let Some(view) = resolve_region_instance_read(self.retained_states, &term) {
             return match view {
                 Ok(access) if matches!(access.click_type, Some(ClickType::Algebraic(_))) => {
                     SurfaceTerm::AlgebraicResourceField { access }

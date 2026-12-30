@@ -19,6 +19,10 @@ pub struct RustExport {
     pub records: Vec<Record>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub enums: Vec<Enum>,
+    /// The generic declarations behind the crate's enum instances. Keep
+    /// parameter identity even when two actual arguments coincide.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub enum_templates: BTreeMap<String, EnumTemplate>,
     /// The layout of each datatype value the functions and structs hold. A
     /// capture made before layouts were recorded has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -109,9 +113,10 @@ pub enum Type {
     Box {
         pointee: Box<Type>,
     },
-    /// A logical sequence with its source element type retained for
-    /// instantiation of the library's ownership contracts.
-    Vec {
+    /// An opaque indexed owner. Retain its constructor even when two
+    /// owners have the same element type and logical observations.
+    Collection {
+        constructor: String,
         element: Box<Type>,
     },
     /// What a reference to a type parameter bound by a crate trait, `&T`
@@ -186,11 +191,10 @@ impl Type {
             Self::Borrowed {
                 constructor,
                 element,
-            } => match constructor.as_str() {
-                "SliceRef" => Some((element, false)),
-                "SliceMut" => Some((element, true)),
-                _ => None,
-            },
+            } => {
+                let handle = super::standard_library::handle(constructor)?;
+                handle.range.then_some((element, handle.mutable))
+            }
             _ => None,
         }
     }
@@ -331,16 +335,20 @@ impl Type {
                 super::names::push_type_argument(&mut name, &pointee.resource_type_name()?);
                 Some(name)
             }
-            Self::Vec { element } => {
-                Some(super::names::vec_type_name(&element.resource_type_name()?))
-            }
+            Self::Collection {
+                constructor,
+                element,
+            } => Some(
+                super::names::indexed_path(&[constructor])?
+                    .instance(&element.resource_type_name()?),
+            ),
             scalar => scalar.scalar_name().map(str::to_owned),
         }
     }
 
     /// An imported value carried by one datatype in a program slot.
     pub fn is_algebraic_value(&self) -> bool {
-        matches!(self, Type::Enum { .. } | Type::Vec { .. })
+        matches!(self, Type::Enum { .. } | Type::Collection { .. })
     }
 
     /// An integer or `bool`: what a scalar parameter, result or field is.
@@ -385,9 +393,15 @@ pub enum ValueDrop {
     /// The abstract drop, `mem::drop<T>(*b)`: a type parameter's value or a
     /// generic struct.
     Abstract { value_type: Type },
-    /// Each variant drops its initialized fields in declaration order.
+    /// A consuming cleanup contract. The callee receives the value, not
+    /// an address into an enclosing enum or an opaque collection.
+    Consume { function: String },
+    /// Run the user method on the place, then drop the fields of its
+    /// current variant in declaration order.
     Enum {
         name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        destructor: Option<String>,
         variants: Vec<(String, Vec<ValueDrop>)>,
     },
     /// A box in the box, of type `value_type`: Rust's box drop of `*b`, the
@@ -400,7 +414,17 @@ pub enum ValueDrop {
 }
 impl ValueDrop {
     pub fn is_nothing(&self) -> bool {
-        *self == ValueDrop::Nothing
+        matches!(self, Self::Nothing)
+    }
+
+    pub fn borrows_place(&self) -> bool {
+        matches!(
+            self,
+            Self::Enum {
+                destructor: Some(_),
+                ..
+            }
+        )
     }
 }
 /// Destruction of a record's fields, or a source-written `Drop::drop` method.
@@ -410,14 +434,23 @@ pub enum Destructor {
     Implicit,
     Explicit(String),
 }
-/// An enum whose fields are scalars: its values are values of the
-/// `spec enum` of the same name, which the import declares for the sidecar.
+/// A crate enum's fields in the parameter scope of its declaration.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct EnumTemplate {
+    pub parameters: Vec<String>,
+    pub variants: Vec<Variant>,
+}
+
+/// A Rust enum is a value of the corresponding `spec enum`.
 /// An instance of a generic enum, `Option<u32>`, names the `spec enum`
 /// `generic` at `arguments`, and its variants' fields are at those arguments.
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Enum {
     pub name: String,
+    #[serde(default)]
+    pub has_drop: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generic: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

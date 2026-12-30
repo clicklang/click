@@ -13,7 +13,7 @@ mod read_intervals;
 mod shape_points;
 pub(super) mod structural;
 pub(super) mod symbolic;
-use read_intervals::ReadIntervals;
+pub(in crate::kernel) use read_intervals::ReadIntervals;
 
 use super::*;
 use crate::kernel::equality_graph::{
@@ -125,7 +125,15 @@ impl ConstantOwnershipIntervals {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-struct AddressCoordinate(AffineOffset);
+pub(in crate::kernel) struct AddressCoordinate(AffineOffset);
+impl AddressCoordinate {
+    pub(in crate::kernel) fn new(offset: AffineOffset) -> Self {
+        Self(offset)
+    }
+    pub(in crate::kernel) fn offset(&self) -> &AffineOffset {
+        &self.0
+    }
+}
 impl Ord for AddressCoordinate {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         self.0.address_order(&other.0)
@@ -1794,6 +1802,20 @@ impl MemoryFactCandidates {
                     self.sole_owned_start(&root.with_offset(apart))
                 })
         })
+    }
+
+    /// The one owned occurrence whose symbolic end lies at `pointer`:
+    /// `a[0..i]` ends where a returned `(a + i)[0..1]` starts. One lookup.
+    /// The caller's join checks that the two meet.
+    pub(super) fn sole_owned_end_beside(&self, pointer: &Address) -> Option<ResourceEntryId> {
+        crate::instrumentation::record_deterministic_work(1);
+        if !self.index.points_initialized {
+            return None;
+        }
+        let (root, distance) = crate::kernel::equality_graph::AffineOffset::edge_key(pointer)?;
+        let address = self.index.graph.register_address(&root);
+        let class = self.index.graph.address_class(address);
+        self.index.symbolic.sole_end_edge(class, distance)
     }
 
     pub(super) fn requirement(

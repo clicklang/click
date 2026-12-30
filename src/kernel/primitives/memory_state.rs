@@ -670,6 +670,68 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
     identity
 }
 
+/// The most cells looked at for what a copy may have left in one.
+const COPIED_CELLS_CHECKED: usize = 16;
+
+impl CopiedBytes {
+    pub(in crate::kernel) fn new(
+        destination: Address,
+        source: Address,
+        bytes: Option<i64>,
+    ) -> Self {
+        Self {
+            destination,
+            source,
+            bytes,
+        }
+    }
+
+    /// What the copy may have left in the `bytes` bytes at `cell`, of the values
+    /// `before` held in its source, and the cell whose earlier bytes may be in
+    /// it too: the one all of them came from when its value was not known, or
+    /// `cell` itself when the copy may have left some of them there.
+    pub(in crate::kernel) fn values_reaching(
+        &self,
+        cell: &Address,
+        bytes: u32,
+        before: &SymbolicMemory,
+    ) -> (Vec<ProgramValue>, Option<Address>) {
+        let width = i64::from(bytes);
+        let into = if *cell == self.destination {
+            Some(0)
+        } else if cell.base == self.destination.base {
+            cell.offset
+                .as_const()
+                .zip(self.destination.offset.as_const())
+                .and_then(|(cell, start)| cell.checked_sub(start))
+        } else {
+            None
+        };
+        let Some(into) = into else {
+            let count = self.bytes.unwrap_or(i64::MAX);
+            let held = before.first_values_in(&self.source, count, COPIED_CELLS_CHECKED);
+            return (held, Some(cell.clone()));
+        };
+        let source = self.source.with_offset(AddressOffset::add(
+            self.source.offset.clone(),
+            AddressOffset::constant(into),
+        ));
+        let covered = into >= 0
+            && self
+                .bytes
+                .zip(into.checked_add(width))
+                .is_some_and(|(count, end)| end <= count);
+        if !covered {
+            let held = before.first_values_in(&source, width, COPIED_CELLS_CHECKED);
+            return (held, Some(cell.clone()));
+        }
+        match before.known_value(&source) {
+            Some(value) if value.byte_width() == bytes => (vec![value], None),
+            _ => (Vec::new(), Some(source)),
+        }
+    }
+}
+
 #[cfg(test)]
 mod call_havoc_local_retention_tests {
     use super::*;
@@ -1099,6 +1161,24 @@ mod call_havoc_local_retention_tests {
         for root in [source, negated, converted, other] {
             assert!(!root.has_cached_machine_leaf());
         }
+    }
+
+    #[test]
+    fn a_state_that_distrusts_written_claims_is_not_the_one_that_trusts_them() {
+        let block: AddressBase = "local:distrusted".into();
+        let base = SymbolicMemory::new().with_block(block.clone(), 4);
+        let trusting = base.clone().store(
+            Address::new(block, AddressOffset::constant(0)),
+            crate::kernel::test_terms::int32_literal_value(7),
+        );
+        let distrusting = trusting.clone().distrusting_written_claims();
+        assert!(!distrusting.eq_relative_to(&trusting, &base));
+        assert!(!distrusting.same_contents_relative_to(&trusting, &base));
+        let first = crate::kernel::primitives::intern_memory_ref(&trusting);
+        let second = crate::kernel::primitives::intern_memory_ref(&distrusting);
+        assert_ne!(first.arena_id(), second.arena_id());
+        assert!(!first.memory().holds_copied_unwritten());
+        assert!(second.memory().holds_copied_unwritten());
     }
 
     #[test]
@@ -1543,7 +1623,7 @@ mod forget_cached_values_tests {
             None,
             None,
             None,
-            false,
+            LoopNewBlocks::default(),
         );
         restore_block_registries(&registries);
         assert_eq!(indexed, whole);
@@ -1640,7 +1720,9 @@ mod forget_cached_values_tests {
     fn interface_join_keeps_an_object_one_arm_left_unwritten() {
         let object = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
         let unwritten = SymbolicMemory::new().with_uninitialized_object(object.clone(), 8);
-        let wrote = unwritten.clone().without_uninitialized_object(&object);
+        let wrote = unwritten
+            .clone()
+            .without_uninitialized_object(&WholeUnwrittenObject(object.clone()));
         assert_eq!(wrote.heap.uninitialized_objects.get(&object), Some(&0));
         for arms in [[&wrote, &unwritten], [&unwritten, &wrote]] {
             let joined = union_of_unwritten_objects(
@@ -2513,6 +2595,20 @@ impl LocalEnvironment {
         ))
     }
 
+    /// The address of the whole array `name` names, as `&name` has it.
+    pub fn array_object_address(&self, name: impl Into<BindingName>) -> Option<ProgramValue> {
+        let name = self.resolve_binding(&name.into());
+        match self.bindings.get(&name)? {
+            LocalBinding::ArrayObject {
+                program_type, slot, ..
+            } => Some(ProgramValue::typed_pointer(
+                slot.clone(),
+                program_type.ptr(),
+            )),
+            _ => None,
+        }
+    }
+
     /// Each local array as a pointer to its first element, with the element
     /// type. Decay adds one pointer even when an element is itself a pointer.
     pub fn array_object_values(
@@ -2630,6 +2726,14 @@ impl LocalEnvironment {
         self.slots
             .get(pointer)
             .filter(|name| !self.hides_static_object(pointer, name))
+    }
+
+    /// The name of the global or static object at `pointer` that a local of
+    /// the same source name hides here.
+    pub fn hidden_static_object(&self, pointer: &Address) -> Option<&BindingName> {
+        self.slots
+            .get(pointer)
+            .filter(|name| self.hides_static_object(pointer, name))
     }
 
     /// Whether the static object at `slot`, bound as `name`, is hidden by a
@@ -4142,6 +4246,111 @@ fn call_havoc_run_slots(mutable_ranges: &[MemoryRange], run: &CellRun) -> Option
     }
 }
 
+/// The most slots in reach of a write at no constant distance from their run
+/// that a call asks one by one. Each such question fails only after a search,
+/// and a fact that excludes one slot inside the reach does not answer it.
+const CALL_HAVOC_REACH_SLOT_BY_SLOT: u32 = 8;
+
+/// What a call leaves of a run when it writes at no constant distance from it.
+/// One question covers the whole run; if it fails, halving finds the slots
+/// before and after the write. A run costs a logarithm of its length and the
+/// few slots left in reach, which the per-slot rule decides. More than
+/// [`CALL_HAVOC_REACH_SLOT_BY_SLOT`] left in reach are dropped together, which
+/// only forgets their cached values.
+///
+/// Each question is the per-slot rule asked of all the bytes of an access, so
+/// the call writes no slot outside the reach. A run the caller still views
+/// whole follows [`CallHavocCellRule::KeptByCaller`] at once.
+fn call_havoc_run_reach(
+    mutable_ranges: &[MemoryRange],
+    run: &CellRun,
+    assumptions: &PureFactContext,
+    kept: Option<&CallKeptOwnership>,
+) -> Option<SlotSet> {
+    use crate::kernel::reasoning::memory_resolution::{
+        RunAccess, cell_access_byte_width, run_access,
+    };
+    use crate::kernel::reasoning::store_gap::store_gap_skip_disabled;
+
+    if store_gap_skip_disabled()
+        || run.element_width() == 0
+        || run.value_width() == 0
+        || matches!(run.element_type(), ProgramType::Parameter(_))
+        || matches!(run.value_mode(), cell_store::RunValueMode::Constant(value)
+            if cell_access_byte_width(value) > run.value_width())
+    {
+        return None;
+    }
+    let (first, end) = run.live_bounds()?;
+    if end - first < 2 {
+        return None;
+    }
+    let extent = |low: u32, high: u32| {
+        (high - low - 1)
+            .checked_mul(run.element_width())
+            .and_then(|bytes| bytes.checked_add(run.value_width()))
+            .filter(|bytes| i32::try_from(*bytes).is_ok())
+            .map(crate::kernel::AccessExtent::from)
+    };
+    let misses = |low: u32, high: u32| {
+        crate::instrumentation::record_deterministic_work(1);
+        extent(low, high).is_some_and(|extent| {
+            let start = run.slot_pointer(low);
+            call_misses_access(mutable_ranges, &start, extent, assumptions, kept)
+        })
+    };
+    if misses(first, end) {
+        return Some(SlotSet::All);
+    }
+    // One member holds all of the run, so it holds each slot, and no slot
+    // needs its own search for a separation.
+    if let Some(kept) = kept
+        && extent(first, end).is_some_and(|extent| {
+            kept.member_holding(&run.slot_pointer(first), extent, assumptions)
+                .is_some()
+        })
+    {
+        return Some(if kept.keeps_cells {
+            SlotSet::All
+        } else {
+            SlotSet::Nothing
+        });
+    }
+    // Asking a short run slot by slot costs no more than halving it.
+    if end - first <= CALL_HAVOC_REACH_SLOT_BY_SLOT {
+        return None;
+    }
+    let (mut low, mut above) = (first, end);
+    while above - low > 1 {
+        let middle = low + (above - low) / 2;
+        if misses(low, middle) {
+            low = middle;
+        } else {
+            above = middle;
+        }
+    }
+    let (mut below, mut high) = (low, end);
+    while high - below > 1 {
+        let middle = below + (high - below) / 2;
+        if misses(middle, high) {
+            high = middle;
+        } else {
+            below = middle;
+        }
+    }
+    if high - low > CALL_HAVOC_REACH_SLOT_BY_SLOT
+        && mutable_ranges.iter().any(|range| {
+            !matches!(
+                run_access(run, &range.start_pointer()),
+                RunAccess::DistinctBlock | RunAccess::Shift(_)
+            )
+        })
+    {
+        return Some(SlotSet::Except(low, high));
+    }
+    Some(SlotSet::PerSlotIn(low, high))
+}
+
 /// What a caller keeps unchanged across one call: the residual resource context
 /// left once the call's consumed and borrowed resources are transferred, the
 /// owned memory of that residual's owned instances and folded composites,
@@ -4919,6 +5128,23 @@ impl CallKeptOwnership {
     }
 }
 
+/// What a caller stops knowing about the bytes a call takes
+/// ([`crate::kernel::functions::handed_over_bytes`]).
+pub(in crate::kernel) struct HandedOverBytes {
+    /// Ranges where it may have recorded its own writes.
+    pub(in crate::kernel) written: Vec<MemoryRange>,
+    /// The memory clauses the call borrows. Asked only where a range of
+    /// `written` is unnamed, and empty otherwise.
+    pub(in crate::kernel) lent: ResourceContext,
+    /// Objects it recorded as unwritten.
+    pub(in crate::kernel) unwritten: Vec<WholeUnwrittenObject>,
+}
+
+/// An unwritten object, all of whose bytes one range or value is known to
+/// cover. A record stands for every byte of its object, so only this removes
+/// one, and only the checks of that coverage make it.
+pub(in crate::kernel) struct WholeUnwrittenObject(pub(super) Address);
+
 /// How the call havoc rule treats one cell.
 enum CallHavocCellRule {
     /// Kept by separation or the checked flat caller frame.
@@ -5009,26 +5235,32 @@ fn call_havoc_keeps_cell(
             CallHavocCellRule::Dropped
         };
     }
-    // Whole parameter runs are filtered by the flat caller frame already.
-    // A partial borrow leaves the run as a candidate; apply the same rule
-    // to its individual slots before consulting older compositions.
-    if kept.is_some_and(|kept| {
-        assumptions
-            .parameter_partition_cell_base(&kept.residual, pointer, cell)
-            .is_some()
-    }) {
-        return CallHavocCellRule::Separate;
-    }
-    if cell.bytes().is_some_and(|bytes| {
-        assumptions.ranges_directly_disjoint_from_access(mutable_ranges, pointer, bytes)
-    }) || assumptions.ranges_proven_disjoint_from_access(mutable_ranges, pointer, cell)
-    {
+    if call_misses_access(mutable_ranges, pointer, cell, assumptions, kept) {
         return CallHavocCellRule::Separate;
     }
     match kept.and_then(|kept| kept.member_holding(pointer, cell, assumptions)) {
         Some(_) => CallHavocCellRule::KeptByCaller,
         None => CallHavocCellRule::Dropped,
     }
+}
+
+/// Whether a call is shown to write no byte of an access: the caller still owns
+/// all of it, or the write set misses it. What the caller owns is one index
+/// lookup, so it is asked before any search for a separation. Whole parameter
+/// runs are filtered by the flat caller frame already; this also covers what a
+/// partial borrow leaves of one.
+fn call_misses_access(
+    mutable_ranges: &[MemoryRange],
+    pointer: &Address,
+    extent: crate::kernel::AccessExtent,
+    assumptions: &PureFactContext,
+    kept: Option<&CallKeptOwnership>,
+) -> bool {
+    kept.is_some_and(|kept| {
+        assumptions.access_held_by_owned_member(&kept.residual, pointer, extent)
+    }) || extent.bytes().is_some_and(|bytes| {
+        assumptions.ranges_directly_disjoint_from_access(mutable_ranges, pointer, bytes)
+    }) || assumptions.ranges_proven_disjoint_from_access(mutable_ranges, pointer, extent)
 }
 
 /// Retain all flat residual owners and the opened-body ranges and premises
@@ -5181,9 +5413,9 @@ where
 /// The same for markers of unwritten objects, where an empty one gives way: an
 /// arm wrote the object and another did not.
 fn union_of_unwritten_objects<'a>(
-    first: &HashedOrdMap<Address, u32>,
-    others: impl Iterator<Item = &'a HashedOrdMap<Address, u32>>,
-) -> Result<HashedOrdMap<Address, u32>, Address> {
+    first: &UnwrittenObjects,
+    others: impl Iterator<Item = &'a UnwrittenObjects>,
+) -> Result<UnwrittenObjects, Address> {
     let mut union = first.clone();
     for other in others {
         for change in first.diff(other) {
@@ -5317,6 +5549,20 @@ pub(in crate::kernel) fn indexed_byte_bounds(
     Some((start, end))
 }
 
+/// The least and greatest values of `offset`, a sum of scaled indices and a
+/// constant, as the facts bound them.
+pub(in crate::kernel) fn byte_offset_bounds(
+    offset: &AddressOffset,
+    assumptions: &PureFactContext,
+) -> Option<(i64, i64)> {
+    let (atoms, shift) =
+        crate::kernel::reasoning::memory_resolution::offset_atoms_and_constant(offset);
+    atoms.iter().try_fold((shift, shift), |(low, high), atom| {
+        let (first, last) = scaled_index_bounds(atom, assumptions)?;
+        Some((low.checked_add(first)?, high.checked_add(last)?))
+    })
+}
+
 /// The least and greatest byte offsets one scaled index gives.
 pub(super) fn scaled_index_bounds(
     atom: &AddressOffset,
@@ -5379,6 +5625,49 @@ thread_local! {
     static HEAP_CONTAINMENT_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// Whether the `size` unwritten bytes at `base` meet `bytes` at `pointer`; see
+/// [`SymbolicMemory::any_unwritten_object_meets`].
+fn unwritten_object_meets(
+    base: &Address,
+    size: u32,
+    pointer: &Address,
+    bytes: u32,
+    elsewhere_meets: &mut impl FnMut(&Address, u32, bool) -> bool,
+) -> bool {
+    if size == 0 {
+        return false;
+    }
+    if base.base == pointer.base
+        && let (Some(start), Some(at)) = (base.offset.as_const(), pointer.offset.as_const())
+        && let (Some(end), Some(read_end)) = (
+            start.checked_add(i64::from(size)),
+            at.checked_add(i64::from(bytes)),
+        )
+    {
+        return at < end && start < read_end;
+    }
+    // Array parameters share the external argument block. As for
+    // a heap allocation there, a read belongs to the object only
+    // when its address is built from the object's own base; any
+    // other parameter's memory is held by a resource of its own,
+    // which a valid context keeps disjoint from this one.
+    if base.base == AddressBase::ExternalArgument && pointer.base == AddressBase::ExternalArgument {
+        let derived = external_argument_offset_derives_from(base, pointer);
+        // At a constant distance the two spans place each other.
+        if derived
+            && let Some(at) = pointer.offset_from_base(base).and_then(|at| at.as_const())
+            && (at >= i64::from(size) || -at >= i64::from(bytes))
+        {
+            return false;
+        }
+        return elsewhere_meets(base, size, derived);
+    }
+    if base.base != pointer.base && base.has_symbolic_block() && pointer.has_symbolic_block() {
+        return elsewhere_meets(base, size, true);
+    }
+    true
+}
+
 /// Whether `pointer`, in the external argument block, is `base` or an address
 /// built by adding to `base`'s offset.
 fn external_argument_offset_derives_from(base: &Address, pointer: &Address) -> bool {
@@ -5402,6 +5691,19 @@ fn external_argument_offset_derives_from(base: &Address, pointer: &Address) -> b
     }
 
     contains_base_offset(&pointer.offset, &base.offset)
+}
+
+/// What a loop's iterations may do with pointers to new blocks.
+#[derive(Clone, Debug, Default)]
+pub(in crate::kernel) struct LoopNewBlocks {
+    /// Leave one where nothing at the head names its block.
+    pub(in crate::kernel) unnamed: bool,
+    /// Leave one in memory, and not only in a local.
+    pub(in crate::kernel) stored: bool,
+    /// Leave parts of one in these cells.
+    pub(in crate::kernel) parts: Vec<MemoryRange>,
+    /// Leave one in these locals' values at the head.
+    pub(in crate::kernel) assigned: Vec<Address>,
 }
 
 impl SymbolicMemory {
@@ -5774,6 +6076,20 @@ impl SymbolicMemory {
     /// write or `defined` evidence too.
     pub const UNBOUNDED_UNWRITTEN_SPAN: u32 = u32::MAX;
 
+    /// A constructor's plain clauses name storage it has yet to write.
+    pub fn distrusting_written_claims(mut self) -> Self {
+        std::sync::Arc::make_mut(&mut self.heap).holds_copied_unwritten = true;
+        self
+    }
+
+    pub(in crate::kernel) fn holds_copied_unwritten(&self) -> bool {
+        self.heap.holds_copied_unwritten
+    }
+
+    pub(in crate::kernel) fn has_same_unwritten_marks(&self, other: &Self) -> bool {
+        self.heap.uninitialized_objects == other.heap.uninitialized_objects
+    }
+
     /// Record an unwritten object footprint without declaring or resizing its
     /// containing allocation. Proof-entry ownership supplies its storage
     /// authority and liveness separately; this marker supplies neither. Two
@@ -5799,11 +6115,38 @@ impl SymbolicMemory {
         self
     }
 
+    /// The unwritten object recorded at `pointer`, if there is one at most
+    /// `bytes` long.
+    pub(in crate::kernel) fn unwritten_object_within(
+        &self,
+        pointer: Address,
+        bytes: u32,
+    ) -> Option<WholeUnwrittenObject> {
+        crate::instrumentation::record_deterministic_work(1);
+        let recorded = self.heap.uninitialized_objects.get(&pointer)?;
+        (*recorded <= bytes).then_some(WholeUnwrittenObject(pointer))
+    }
+
+    /// Forget the unwritten object recorded at `pointer`, all of whose bytes
+    /// this memory's holder gave up.
+    fn forget_uninitialized_object(&mut self, object: &WholeUnwrittenObject) {
+        let WholeUnwrittenObject(pointer) = object;
+        if self.heap.uninitialized_objects.get(pointer).is_some() {
+            std::sync::Arc::make_mut(&mut self.heap)
+                .uninitialized_objects
+                .remove(pointer);
+        }
+    }
+
     /// Empties the marker at `pointer`: every byte it stood for was written.
     /// No stored value changes, so every load reads what it read before. The
     /// empty marker stays, so that writes and dropped cells go on being
     /// recorded for a later unwritten object to be told apart from them.
-    pub(in crate::kernel) fn without_uninitialized_object(mut self, pointer: &Address) -> Self {
+    pub(in crate::kernel) fn without_uninitialized_object(
+        mut self,
+        object: &WholeUnwrittenObject,
+    ) -> Self {
+        let WholeUnwrittenObject(pointer) = object;
         let marked = self.heap.uninitialized_objects.get(pointer);
         if marked.is_some_and(|size| *size != 0) {
             let base = intern_derivation_base(&mut self);
@@ -5889,6 +6232,37 @@ impl SymbolicMemory {
         memory
     }
 
+    /// This memory with only the unwritten objects that `earlier` does not have
+    /// as unwritten too, or `None` where there are none. Objects of `earlier`
+    /// that together cover one at constant distances have it. Visits the
+    /// objects the two do not share, and once the objects `earlier` has under
+    /// each of their root pointers.
+    pub(in crate::kernel) fn with_only_unwritten_objects_new_since(
+        &self,
+        earlier: &Self,
+    ) -> Option<Self> {
+        let (before, after) = (
+            &earlier.heap.uninitialized_objects,
+            &self.heap.uninitialized_objects,
+        );
+        let mut covered = UnwrittenLines::of(before);
+        let new: UnwrittenObjects = before
+            .diff(after)
+            .filter_map(|change| {
+                crate::instrumentation::record_deterministic_work(1);
+                let object = change.key();
+                let size = *after.get(object)?;
+                (size != 0 && !covered.cover(object, size)).then(|| (object.clone(), size))
+            })
+            .collect();
+        if new.is_empty() {
+            return None;
+        }
+        let mut memory = self.clone();
+        std::sync::Arc::make_mut(&mut memory.heap).uninitialized_objects = new;
+        Some(memory)
+    }
+
     /// Drops the evidence that the `size` bytes at `pointer` were written: a
     /// call took them, so a read needs a store, a produced clause or `defined`
     /// evidence after it. Evidence at an offset of the same object that is not
@@ -5898,11 +6272,132 @@ impl SymbolicMemory {
         pointer: &Address,
         size: u32,
     ) -> Self {
+        self.forget_written_record(pointer, size);
+        self
+    }
+
+    /// [`Self::without_written_record`] in place. Returns whether there was
+    /// any evidence to drop.
+    pub(in crate::kernel) fn forget_written_record(
+        &mut self,
+        pointer: &Address,
+        size: u32,
+    ) -> bool {
         let mut record = self.heap.initialized.clone();
-        if record.forget_in_object(pointer, size) {
+        let changed = record.forget_in_object(pointer, size);
+        if changed {
             std::sync::Arc::make_mut(&mut self.heap).initialized = record;
         }
-        self
+        changed
+    }
+
+    /// [`Self::forget_written_record`] under the names equalities give the
+    /// bytes by an index, as `x == p + j` does for those at `p + 4`. Where the
+    /// facts leave the index open, evidence goes for every byte it may put
+    /// there, but what `keep` says is held elsewhere stays.
+    pub(in crate::kernel) fn forget_written_records_by_index(
+        &mut self,
+        start: &Address,
+        size: u32,
+        keep: impl Fn(&Address, u32) -> bool,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        let mut changed = false;
+        for (name, low, high) in crate::kernel::functions::spellings_by_index(start, assumptions) {
+            let mut record = self.heap.initialized.clone();
+            let bytes = (low, high.saturating_add(i64::from(size)));
+            if record.forget_around_unless(&name, bytes, &keep) {
+                std::sync::Arc::make_mut(&mut self.heap).initialized = record;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// [`Self::forget_written_record`] for whole ranges, each under every
+    /// address the facts state equal to its own. A footprint no clause names
+    /// may be anywhere but in what `kept` still holds, so it drops all other
+    /// evidence. Returns whether any went.
+    pub(in crate::kernel) fn forget_written_ranges<'a>(
+        &mut self,
+        ranges: impl Iterator<Item = &'a MemoryRange>,
+        kept: Option<&CallKeptOwnership>,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        let mut before = self.clone();
+        let changed = self.drop_written_records(ranges, &ResourceContext::new(), kept, assumptions);
+        if changed {
+            let base = intern_derivation_base(&mut before);
+            record_memory_derivation(self, MemoryDerivation::CellsForgotten { base });
+        }
+        changed
+    }
+
+    /// [`Self::forget_written_ranges`] as part of a transition its caller
+    /// records. A call's footprint may cover more than was handed over:
+    /// evidence for bytes `kept` still holds stays, and where the footprint
+    /// has no name, for bytes the call was `lent` by a clause of their own.
+    fn drop_written_records<'a>(
+        &mut self,
+        ranges: impl Iterator<Item = &'a MemoryRange>,
+        lent: &ResourceContext,
+        kept: Option<&CallKeptOwnership>,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        let is_kept = |at: &Address, bytes: u32| {
+            kept.is_some_and(|kept| kept.member_holding(at, bytes, assumptions).is_some())
+        };
+        let mut changed = false;
+        for range in ranges {
+            if range.is_unnamed_footprint() {
+                let outside;
+                let holding = match kept {
+                    Some(kept) => kept,
+                    None => {
+                        outside = CallKeptOwnership::new(
+                            ResourceContext::new(),
+                            CallKeptRanges::new(ResourceContext::new(), vec![], None),
+                            assumptions,
+                        );
+                        &outside
+                    }
+                };
+                let recorded = |at: &Address, bytes: u32| self.recorded_extent(at, bytes);
+                let (mut runs, mut bits) =
+                    self.cells
+                        .unheld_written(&self.heap.initialized, holding, recorded);
+                let stays = |at: &Address, bytes: u32| {
+                    crate::instrumentation::record_deterministic_work(1);
+                    let extent = recorded(at, bytes);
+                    kept.is_some_and(|kept| kept.member_holding(at, extent, assumptions).is_some())
+                        || assumptions
+                            .readable_member_holding_access(lent, at, extent)
+                            .is_some()
+                };
+                runs.retain(|(at, bytes)| !stays(at, *bytes));
+                bits.retain(|at| !stays(at, 1));
+                if !runs.is_empty() || !bits.is_empty() {
+                    std::sync::Arc::make_mut(&mut self.heap)
+                        .initialized
+                        .forget_entries(runs.iter().map(|(at, _)| at), &bits);
+                    changed = true;
+                }
+                continue;
+            }
+            let span = range
+                .constant_byte_count()
+                .unwrap_or(Self::UNBOUNDED_UNWRITTEN_SPAN);
+            let start = range.start_pointer();
+            for spelling in crate::kernel::functions::base_spellings(&start, assumptions) {
+                let mut record = self.heap.initialized.clone();
+                if record.forget_in_object_unless(&spelling, span, is_kept) {
+                    std::sync::Arc::make_mut(&mut self.heap).initialized = record;
+                    changed = true;
+                }
+            }
+            changed |= self.forget_written_records_by_index(&start, span, is_kept, assumptions);
+        }
+        changed
     }
 
     /// Makes a program read of the writable static object `pointer` lies in
@@ -5997,7 +6492,34 @@ impl SymbolicMemory {
         pointer: &Address,
         bytes: u32,
     ) -> bool {
-        self.any_unwritten_object_meets(pointer, bytes, |_, _, by_spelling| by_spelling)
+        let mut by_spelling = |_: &Address, _: u32, by_spelling: bool| by_spelling;
+        let objects = &self.heap.uninitialized_objects;
+        if bytes == 0 || objects.is_empty() {
+            return false;
+        }
+        if pointer.base != AddressBase::ExternalArgument || pointer.offset.as_const().is_some() {
+            return self.any_unwritten_object_meets(pointer, bytes, by_spelling);
+        }
+        // Another parameter's object is apart by its spelling, so only one at
+        // a part of this address's own sum can meet it: one lookup for each.
+        let mut parts = vec![&pointer.offset];
+        while let Some(part) = parts.pop() {
+            crate::instrumentation::record_deterministic_work(1);
+            let object = pointer.with_offset(part.clone());
+            if let Some(size) = objects.get(&object)
+                && unwritten_object_meets(&object, *size, pointer, bytes, &mut by_spelling)
+            {
+                return true;
+            }
+            if let OffsetView::Add(left, right) = part.view() {
+                parts.extend([left, right]);
+            }
+        }
+        AliasCandidates::of_block(&pointer.base)
+            .excluding_external_arguments()
+            .any_entry(objects, |object, size| {
+                unwritten_object_meets(object, *size, pointer, bytes, &mut by_spelling)
+            })
     }
 
     /// The same query, in the same walk, where `elsewhere_meets` decides for
@@ -6015,39 +6537,9 @@ impl SymbolicMemory {
         }
         AliasCandidates::of_block(&pointer.base).any_entry(
             &self.heap.uninitialized_objects,
-            |base, size| {
+            |object, size| {
                 crate::instrumentation::record_deterministic_work(1);
-                if *size == 0 {
-                    return false;
-                }
-                if base.base == pointer.base
-                    && let (Some(start), Some(at)) =
-                        (base.offset.as_const(), pointer.offset.as_const())
-                    && let (Some(end), Some(read_end)) = (
-                        start.checked_add(i64::from(*size)),
-                        at.checked_add(i64::from(bytes)),
-                    )
-                {
-                    return at < end && start < read_end;
-                }
-                // Array parameters share the external argument block. As for
-                // a heap allocation there, a read belongs to the object only
-                // when its address is built from the object's own base; any
-                // other parameter's memory is held by a resource of its own,
-                // which a valid context keeps disjoint from this one.
-                if base.base == AddressBase::ExternalArgument
-                    && pointer.base == AddressBase::ExternalArgument
-                {
-                    let derived = external_argument_offset_derives_from(base, pointer);
-                    return elsewhere_meets(base, *size, derived);
-                }
-                if base.base != pointer.base
-                    && base.has_symbolic_block()
-                    && pointer.has_symbolic_block()
-                {
-                    return elsewhere_meets(base, *size, true);
-                }
-                true
+                unwritten_object_meets(object, *size, pointer, bytes, &mut elsewhere_meets)
             },
         )
     }
@@ -6072,6 +6564,30 @@ impl SymbolicMemory {
             .inspect(|_| crate::instrumentation::record_deterministic_work(1))
             .filter(|(_, size)| **size != 0)
             .map(|(object, size)| (object, *size))
+    }
+
+    /// Whether an unwritten object, or one written whole since, is recorded in
+    /// `block` itself. One seek.
+    pub(in crate::kernel) fn has_unwritten_objects_in_block(&self, block: &AddressBase) -> bool {
+        let mut from_block = self
+            .heap
+            .uninitialized_objects
+            .range(Address::first_key_of(block)..);
+        from_block
+            .next()
+            .is_some_and(|(object, _)| object.base == *block)
+    }
+
+    /// The unwritten objects whose address is computed from `root`, with their
+    /// sizes in bytes. Visits those alone.
+    pub(in crate::kernel) fn unwritten_objects_rooted_at<'a>(
+        &'a self,
+        root: &'a Address,
+    ) -> impl Iterator<Item = (&'a Address, u32)> + 'a {
+        self.heap
+            .uninitialized_objects
+            .rooted_at(root)
+            .filter(|(_, size)| *size != 0)
     }
 
     pub(in crate::kernel) fn with_block_or_read_only(
@@ -6466,6 +6982,13 @@ impl SymbolicMemory {
             || !self.heap.zeroed_prefix_allocations.is_empty()
     }
 
+    /// Whether any storage here may be unwritten, under whatever pointer: a
+    /// block, or an allocation or object recorded so. Three lookups.
+    pub(in crate::kernel) fn may_hold_unwritten_storage(&self) -> bool {
+        !self.blocks.is_empty()
+            || self.may_hold_unwritten_storage_for(&AddressBase::ExternalArgument)
+    }
+
     /// The part of a `width`-byte read at `pointer` that lies in the unwritten
     /// object its parameter names, where both are placed, as an offset from
     /// `pointer` and a length: the bytes beside that object are other memory.
@@ -6756,6 +7279,21 @@ impl SymbolicMemory {
             || self.is_unfreed_own_allocation(pointer)
     }
 
+    /// Whether `pointer` is formed from a pointer to a new block, or from one
+    /// that may be: a call given a new block returned it, itself or in a record,
+    /// or a loop or an arm of a branch may have left it in a local. Two more
+    /// keyed lookups than [`Self::is_new_heap_object`].
+    pub(in crate::kernel) fn may_be_a_named_new_block(&self, pointer: &Address) -> bool {
+        let returned = &self.heap.possibly_returned_arguments;
+        self.is_new_heap_object(pointer)
+            || returned.contains(&pointer.object_base())
+            || matches!(&pointer.base, AddressBase::Load(load) | AddressBase::SliceData(load)
+            if returned.contains(&Address::new(
+                load.cell().base.clone(),
+                AddressOffset::constant(0),
+            )))
+    }
+
     /// Whether this function has made or received a block.
     pub(in crate::kernel) fn has_a_new_block(&self) -> bool {
         !self.heap.returned_allocations.is_empty()
@@ -6769,10 +7307,21 @@ impl SymbolicMemory {
         Address::symbolic(Variable::produced(Producer::UnnamedNewBlock, 0))
     }
 
+    /// Stands there for a loop that may have put a new block's pointer in memory.
+    fn some_block_a_loop_stored() -> Address {
+        Address::symbolic(Variable::produced(Producer::UnnamedNewBlock, 1))
+    }
+
+    pub(in crate::kernel) fn a_loop_may_have_stored_a_new_block(&self) -> bool {
+        self.heap
+            .returned_allocations
+            .contains(&Self::some_block_a_loop_stored())
+    }
+
     /// Records that this function may have received or made a block whose start
     /// is not known. No byte changes.
     pub(in crate::kernel) fn with_unnamed_new_block(self) -> Self {
-        self.with_returned_starts(vec![Self::some_unnamed_block()])
+        self.with_returned_pointers(vec![Self::some_unnamed_block()], Vec::new())
     }
 
     /// Whether `pointer` may be to a new block that nothing here names: one may
@@ -6819,23 +7368,72 @@ impl SymbolicMemory {
     }
 
     /// Records that each of `starts` may be the start of a block a call
-    /// returned. No byte changes.
-    pub(in crate::kernel) fn with_returned_starts(mut self, starts: Vec<Address>) -> Self {
+    /// returned, and that each of `possibly_new`, a pointer or record it returned
+    /// or a join left, may be to or hold a pointer to an earlier new block. No
+    /// byte changes.
+    pub(in crate::kernel) fn with_returned_pointers(
+        mut self,
+        starts: Vec<Address>,
+        possibly_new: Vec<Address>,
+    ) -> Self {
         if starts
             .iter()
             .all(|start| self.heap.returned_allocations.contains(start))
+            && possibly_new
+                .iter()
+                .all(|pointer| self.heap.possibly_returned_arguments.contains(pointer))
         {
             return self;
         }
         let prior = intern_derivation_base(&mut self);
-        std::sync::Arc::make_mut(&mut self.heap)
-            .returned_allocations
-            .extend(starts);
+        let heap = std::sync::Arc::make_mut(&mut self.heap);
+        heap.returned_allocations.extend(starts);
+        heap.possibly_returned_arguments.extend(possibly_new);
         record_memory_derivation(
             &mut self,
             MemoryDerivation::ContractAllocationClaimsChanged { base: prior },
         );
         self
+    }
+
+    /// What `other` records of the pointers calls returned and this state does
+    /// not, as [`Self::with_returned_pointers`] takes them. Visits only what the
+    /// two do not share.
+    pub(in crate::kernel) fn returned_pointers_only_in(
+        &self,
+        other: &Self,
+    ) -> (Vec<Address>, Vec<Address>) {
+        let only_in_other = |own: &HashedOrdSet<Address>, other: &HashedOrdSet<Address>| {
+            own.symmetric_difference(other)
+                .into_iter()
+                .filter(|pointer| !own.contains(pointer))
+                .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+                .cloned()
+                .collect()
+        };
+        (
+            only_in_other(
+                &self.heap.returned_allocations,
+                &other.heap.returned_allocations,
+            ),
+            only_in_other(
+                &self.heap.possibly_returned_arguments,
+                &other.heap.possibly_returned_arguments,
+            ),
+        )
+    }
+
+    /// Takes `other`'s record of the pointers calls returned, to compare the
+    /// rest of the two states.
+    pub(in crate::kernel) fn take_returned_pointers_of(&mut self, other: &Self) {
+        if self.heap.returned_allocations == other.heap.returned_allocations
+            && self.heap.possibly_returned_arguments == other.heap.possibly_returned_arguments
+        {
+            return;
+        }
+        let heap = std::sync::Arc::make_mut(&mut self.heap);
+        heap.returned_allocations = other.heap.returned_allocations.clone();
+        heap.possibly_returned_arguments = other.heap.possibly_returned_arguments.clone();
     }
 
     /// Whether no allocation has been freed in this state, or may have been
@@ -6973,6 +7571,27 @@ impl SymbolicMemory {
         assumptions
             .equality_graph
             .file_freed(&self.heap.deallocated_allocations);
+    }
+
+    /// Records that `block` may have been freed, so that a pointer into it is
+    /// not used. No byte changes, and nothing follows from the record but
+    /// refusals.
+    pub(in crate::kernel) fn with_possibly_freed_allocation(
+        mut self,
+        (block, bytes): (Address, AllocationSize),
+    ) -> Self {
+        if self.heap.deallocated_allocations.contains_key(&block) {
+            return self;
+        }
+        let prior = intern_derivation_base(&mut self);
+        std::sync::Arc::make_mut(&mut self.heap)
+            .deallocated_allocations
+            .insert(block, bytes);
+        record_memory_derivation(
+            &mut self,
+            MemoryDerivation::ContractAllocationClaimsChanged { base: prior },
+        );
+        self
     }
 
     /// Registers the exact base named by an allocation contract. Unlike a
@@ -7591,7 +8210,7 @@ impl SymbolicMemory {
             ledger,
             None,
             ForgetScope::Everywhere,
-            false,
+            LoopNewBlocks::default(),
         )
     }
 
@@ -7602,7 +8221,7 @@ impl SymbolicMemory {
         mutable_ranges: Option<&[MemoryRange]>,
         ledger: Option<&crate::kernel::borrows::BorrowLedger>,
         kept_by_function: Option<CallKeptRanges>,
-        may_leave_a_block: bool,
+        new_blocks: LoopNewBlocks,
     ) -> Self {
         // The loop head has already abstracted every directly assigned
         // scalar. A cached scalar whose address the C source never takes
@@ -7621,7 +8240,7 @@ impl SymbolicMemory {
                 runs: None,
                 cells_kept: &[],
             },
-            may_leave_a_block,
+            new_blocks,
         )
     }
 
@@ -7641,7 +8260,7 @@ impl SymbolicMemory {
             ledger,
             kept_by_function,
             ForgetScope::Everywhere,
-            false,
+            LoopNewBlocks::default(),
         )
     }
 
@@ -7653,7 +8272,7 @@ impl SymbolicMemory {
         ledger: Option<&crate::kernel::borrows::BorrowLedger>,
         kept_by_function: Option<CallKeptRanges>,
         scope: ForgetScope<'_>,
-        may_leave_a_block: bool,
+        new_blocks: LoopNewBlocks,
     ) -> Self {
         // A loop body that may write memory can clobber, through some
         // pointer, any value it can reach. Drop cached values (cells and
@@ -7675,10 +8294,19 @@ impl SymbolicMemory {
             None => self.forget_every_zero_reading(),
         }
         // An iteration may leave a new block under a name the head forgets.
-        if may_leave_a_block {
+        let markers = [
+            (new_blocks.unnamed, Self::some_unnamed_block()),
+            (new_blocks.stored, Self::some_block_a_loop_stored()),
+        ];
+        for (_, marker) in markers.into_iter().filter(|(may_be, _)| *may_be) {
             std::sync::Arc::make_mut(&mut self.heap)
                 .returned_allocations
-                .insert(Self::some_unnamed_block());
+                .insert(marker);
+        }
+        if !new_blocks.assigned.is_empty() {
+            std::sync::Arc::make_mut(&mut self.heap)
+                .possibly_returned_arguments
+                .extend(new_blocks.assigned);
         }
         // Interned histories may share a variable and write footprint only
         // when they retain the same frame. The persistent frame identity is
@@ -7699,6 +8327,7 @@ impl SymbolicMemory {
                     variable,
                     mutable_ranges: mutable_ranges.map(|ranges| ranges.to_vec()),
                     kept_by_function,
+                    new_block_parts: new_blocks.parts,
                 },
             );
         }
@@ -7918,6 +8547,12 @@ impl SymbolicMemory {
             others
                 .iter()
                 .map(|memory| &memory.heap.returned_allocations),
+        );
+        let possibly_returned_arguments = union_of_arm_sets(
+            &first.heap.possibly_returned_arguments,
+            others
+                .iter()
+                .map(|memory| &memory.heap.possibly_returned_arguments),
         );
         // An effective type survives the join only where every arm agrees;
         // an entry whose cell the join forgets is unconfirmed anyway.
@@ -8167,6 +8802,9 @@ impl SymbolicMemory {
             pending_allocations,
             pending_object_classes,
             uninitialized_allocations,
+            holds_copied_unwritten: incoming
+                .iter()
+                .any(|memory| memory.memory().heap.holds_copied_unwritten),
             uninitialized_objects,
             dropped_objects,
             padded_objects,
@@ -8177,6 +8815,7 @@ impl SymbolicMemory {
             pending_reallocations,
             reallocating_blocks,
             returned_allocations,
+            possibly_returned_arguments,
             effective_types,
             sealed_allocations,
         });
@@ -8207,7 +8846,9 @@ impl SymbolicMemory {
             None,
             false,
             None,
+            None,
             &[],
+            None,
             None,
         )
     }
@@ -8228,8 +8869,10 @@ impl SymbolicMemory {
             None,
             false,
             None,
+            None,
             &[],
             Some(resource_bound),
+            None,
         )
     }
 
@@ -8263,13 +8906,17 @@ impl SymbolicMemory {
             assumptions,
             kept,
             initialization,
+            None,
             &[],
+            None,
             None,
         )
     }
 
     /// [`Self::with_call_memory_havoc_with_initialization`] for a call whose writes all
-    /// lie inside `resource_bound`, which its step records.
+    /// lie inside `resource_bound`, which its step records, and that forgets
+    /// what the caller knew of the bytes `handed_over`.
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::kernel) fn with_bounded_call_memory_havoc(
         self,
         variable: Variable,
@@ -8277,8 +8924,10 @@ impl SymbolicMemory {
         assumptions: &PureFactContext,
         kept: Option<&CallKeptOwnership>,
         initialization: Option<&CallInitialization>,
+        handed_over: Option<&HandedOverBytes>,
         taken_statics: &[Address],
         resource_bound: Option<std::sync::Arc<Resource>>,
+        copied: Option<std::sync::Arc<CopiedBytes>>,
     ) -> Self {
         self.with_memory_havoc(
             variable,
@@ -8287,8 +8936,10 @@ impl SymbolicMemory {
             kept,
             true,
             initialization,
+            handed_over,
             taken_statics,
             resource_bound,
+            copied,
         )
     }
 
@@ -8301,8 +8952,10 @@ impl SymbolicMemory {
         kept: Option<&CallKeptOwnership>,
         preserve_local_slots: bool,
         initialization: Option<&CallInitialization>,
+        handed_over: Option<&HandedOverBytes>,
         taken_statics: &[Address],
         resource_bound: Option<std::sync::Arc<Resource>>,
+        copied: Option<std::sync::Arc<CopiedBytes>>,
     ) -> Self {
         let base = Some(intern_derivation_base(&mut self));
         let candidates = call_havoc_candidates(mutable_ranges);
@@ -8371,7 +9024,10 @@ impl SymbolicMemory {
                 }
                 match call_havoc_run_window(exact_write.as_ref(), run) {
                     Some((low, high)) => (SlotSet::PerSlotIn(low, high), RuleAnswer::Exact),
-                    None => ask_every_slot(run),
+                    None => match call_havoc_run_reach(mutable_ranges, run, assumptions, kept) {
+                        Some(slots) => (slots, RuleAnswer::Sound),
+                        None => ask_every_slot(run),
+                    },
                 }
             },
         );
@@ -8426,6 +9082,18 @@ impl SymbolicMemory {
         for (start, count, padding) in opened {
             self.open_padding(start, *count, padding);
         }
+        // Published with this edge too: it already describes the transfer.
+        if let Some(handed_over) = handed_over {
+            self.drop_written_records(
+                handed_over.written.iter(),
+                &handed_over.lent,
+                kept,
+                assumptions,
+            );
+            for object in &handed_over.unwritten {
+                self.forget_uninitialized_object(object);
+            }
+        }
         if kept.is_some_and(|kept| kept.may_leave_a_block) {
             std::sync::Arc::make_mut(&mut self.heap)
                 .returned_allocations
@@ -8459,6 +9127,7 @@ impl SymbolicMemory {
                     mutable_ranges: mutable_ranges.to_vec(),
                     kept_by_caller: kept_ranges,
                     resource_bound,
+                    copied,
                 },
             );
         }
@@ -8474,6 +9143,7 @@ impl SymbolicMemory {
         source_memory: &SymbolicMemory,
         copy: &RepresentationCopyRange,
     ) {
+        std::sync::Arc::make_mut(&mut self.heap).holds_copied_unwritten = true;
         let source_start = copy.source.offset.as_const().expect("exact source");
         let source_end = source_start + i64::from(copy.bytes);
         let destination_start = copy
@@ -9913,6 +10583,57 @@ impl SymbolicMemory {
         self.store_with_effective_type(pointer, value.into(), context, None, true, None)
     }
 
+    /// A write some paths to this memory made and others may not have:
+    /// `value` where the bytes are initialized anyway. Bytes not known to be
+    /// initialized may still be unwritten, so nothing is cached or recorded
+    /// initialized for them, and a later read has a value of its own.
+    ///
+    /// Costs one store and the initialization lookups of `pointer`.
+    pub(in crate::kernel) fn with_possible_write(
+        mut self,
+        pointer: Address,
+        value: ProgramValue,
+        context: &PureFactContext,
+    ) -> Self {
+        let bytes = value.byte_width();
+        // Which kind of write this is depends on the memory alone. A later
+        // read still uses its facts to find the bytes initialized.
+        let no_facts = PureFactContext::new();
+        let may_be_unwritten = pointer.base.is_local_block()
+            || !self.heap.uninitialized_objects.is_empty()
+            || self.is_uninitialized_heap_address(&pointer, bytes, &no_facts);
+        let written = self
+            .cells
+            .get(&pointer)
+            .is_some_and(|held| held.byte_width() >= bytes)
+            || self.has_initialized_bytes_under(&pointer, bytes, &no_facts);
+        if written || !may_be_unwritten {
+            return self.store_invalidating_with_context(pointer, value, context);
+        }
+        let base = intern_derivation_base(&mut self);
+        if let Some((mut prepared, lost_knowledge)) =
+            self.prepare_store_cache(&pointer, bytes, context, None)
+        {
+            if lost_knowledge {
+                prepared.mark_forgotten_from(&base);
+            }
+            self = prepared;
+        }
+        if !self.union_cells.is_empty() {
+            self.remove_union_views_at(&pointer);
+        }
+        self.forget_zero_readings_under(std::iter::once(&pointer.base));
+        record_memory_derivation(
+            &mut self,
+            MemoryDerivation::RepresentationWrite {
+                base,
+                pointer,
+                bytes,
+            },
+        );
+        self
+    }
+
     pub(in crate::kernel) fn store_retained(self, pointer: Address, value: ExecutionValue) -> Self {
         self.store_with_effective_type(
             pointer,
@@ -10027,7 +10748,7 @@ impl SymbolicMemory {
         }
         // A read at a place not known to be this one may still give the block.
         if let Some(stored) = value.value().pointer()
-            && self.is_new_heap_object(stored.address())
+            && self.may_be_a_named_new_block(stored.address())
             && !self.may_have_an_unnamed_new_block()
             && !block_is_never_address_taken_local(&pointer.base)
         {
@@ -10149,6 +10870,26 @@ impl SymbolicMemory {
 
     pub(in crate::kernel) fn known_value(&self, pointer: &Address) -> Option<ProgramValue> {
         self.cells.get(pointer)
+    }
+
+    /// The values of the cells that start in `start .. start + bytes`, at most
+    /// `most` of them. One range query.
+    pub(in crate::kernel) fn first_values_in(
+        &self,
+        start: &Address,
+        bytes: i64,
+        most: usize,
+    ) -> Vec<ProgramValue> {
+        let Some(first) = start.offset.as_const() else {
+            return self.known_value(start).into_iter().collect();
+        };
+        let end = start.with_offset(AddressOffset::constant(first.saturating_add(bytes)));
+        self.cells
+            .range(start.clone()..end)
+            .take(most)
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+            .map(|(_, value)| value.clone())
+            .collect()
     }
 
     pub(in crate::kernel) fn known_pointer_integer(
@@ -10391,9 +11132,15 @@ impl SymbolicMemory {
 
     /// Whether every byte and bit `earlier` records as initialized still is.
     /// Execution mostly adds initialization, but a byte copy carries its
-    /// source's unwritten bytes over the destination. The work is the
+    /// source's unwritten bytes over the destination, and a call that takes
+    /// bytes ends their record. `held_written` answers for bytes this record
+    /// lost that a held clause says were written again. The work is the
     /// entries the two records do not share.
-    pub(in crate::kernel) fn keeps_initialization_of(&self, earlier: &Self) -> bool {
+    pub(in crate::kernel) fn keeps_initialization_of(
+        &self,
+        earlier: &Self,
+        held_written: impl Fn(&Address, u32) -> bool,
+    ) -> bool {
         let (before, after) = (&earlier.heap.initialized, &self.heap.initialized);
         before.as_map().diff(after.as_map()).all(|change| {
             crate::instrumentation::record_deterministic_work(1);
@@ -10405,6 +11152,7 @@ impl SymbolicMemory {
                 || pointer.offset.as_const().is_some_and(|start| {
                     self.written_interval(&pointer.base, start, start + i64::from(*length))
                 })
+                || held_written(pointer, *length)
         }) && before
             .partial_map()
             .diff(after.partial_map())
@@ -10433,10 +11181,12 @@ impl SymbolicMemory {
             return true;
         }
         // Constructor storage and a `malloc` block keep their identity under
-        // argument aliases and returned pointers.
+        // argument aliases and returned pointers. So does a local: a call may
+        // hand it back written under its result.
         // Query only this pointer's indexed equality class, never all facts.
-        !(self.heap.uninitialized_objects.is_empty()
-            && self.heap.uninitialized_allocations.is_empty())
+        (pointer.base.is_local_block()
+            || !self.heap.uninitialized_objects.is_empty()
+            || !self.heap.uninitialized_allocations.is_empty())
             && assumptions
                 .equality_graph
                 .pointer_spellings(pointer)
@@ -10447,7 +11197,7 @@ impl SymbolicMemory {
                 })
     }
 
-    fn has_initialized_bytes_at_spelling_under(
+    pub(in crate::kernel) fn has_initialized_bytes_at_spelling_under(
         &self,
         pointer: &Address,
         byte_width: u32,
@@ -10458,6 +11208,23 @@ impl SymbolicMemory {
         }
         if let Some(offset) = pointer.offset.as_const() {
             return self.written_interval(&pointer.base, offset, offset + i64::from(byte_width));
+        }
+        // Bytes under another pointer are recorded from it, so an index the
+        // facts bound is looked up from there.
+        let object = pointer.object_base();
+        if object.offset.as_const().is_none() {
+            let place = pointer
+                .offset_from_base(&object)
+                .filter(|place| place.as_const().is_none())
+                .and_then(|place| byte_offset_bounds(&place, assumptions));
+            return place.is_some_and(|(first, last)| {
+                let bytes = (last.checked_sub(first))
+                    .and_then(|span| span.checked_add(i64::from(byte_width)))
+                    .and_then(|bytes| u32::try_from(bytes).ok());
+                let first = AddressOffset::constant(first);
+                let start = object.with_offset(AddressOffset::add(object.offset.clone(), first));
+                bytes.is_some_and(|bytes| self.has_initialized_bytes_at(&start, bytes))
+            });
         }
         indexed_byte_bounds(pointer, byte_width, assumptions).is_some_and(|(start, end)| {
             start < end && self.written_interval(&pointer.base, start, end)
@@ -11344,6 +12111,14 @@ impl SymbolicMemory {
         Some((memory, forgot_live_knowledge))
     }
 
+    /// Whether `block` is storage of a function's own frame. At its entry that
+    /// is its copies of its arguments, which nothing outside the call can
+    /// reach before the call hands out an address.
+    pub(in crate::kernel) fn is_frame_storage(block: &AddressBase) -> bool {
+        matches!(block, AddressBase::AutomaticLocal { .. })
+            || Self::named_local_binding(block).is_some()
+    }
+
     /// Value-only parameters never own storage. Give their pseudo-slots a
     /// separate namespace so a caller's same-named local cannot supply a cell
     /// or be overwritten by a parameter assignment.
@@ -11655,7 +12430,7 @@ impl SymbolicMemory {
     fn without_unwritten_objects_in_block(mut self, block: &AddressBase) -> Self {
         let written: Vec<_> = self
             .unwritten_objects_in_block(block)
-            .map(|(object, _)| object.clone())
+            .map(|(object, _)| WholeUnwrittenObject(object.clone()))
             .collect();
         for object in &written {
             self = self.without_uninitialized_object(object);
@@ -11684,6 +12459,23 @@ impl SymbolicMemory {
                     .with_initialized_object(start, parameter.cell_width())
             }
             _ => self,
+        }
+    }
+
+    /// What a written record of `bytes` at `at` stands for: those bytes, or
+    /// the whole value of a type of unknown size, which no byte count covers.
+    fn recorded_extent(&self, at: &Address, bytes: u32) -> crate::kernel::AccessExtent {
+        let declared = self
+            .blocks
+            .get(&at.base)
+            .and_then(|block| block.declared_scalar_type);
+        match declared {
+            Some(ty @ ProgramType::Parameter(parameter))
+                if bytes == parameter.cell_width() && self.declares_whole_value(at, ty) =>
+            {
+                crate::kernel::AccessExtent::of_type(ty)
+            }
+            _ => crate::kernel::AccessExtent::Bytes(bytes),
         }
     }
 
@@ -12524,8 +13316,7 @@ impl ExecutionState {
     }
 
     /// A state that stands at no state, for evaluating something that reads
-    /// no memory, such as a state-independent fact or an argument-direct
-    /// body. It has bindings but no memory or point; reading either is a
+    /// no memory, such as a state-independent fact. It has bindings but no memory or point; reading either is a
     /// defect.
     pub(crate) fn stateless() -> Self {
         Self::default()
@@ -13271,7 +14062,7 @@ impl ExecutionState {
                     .is_some_and(|schema| !schema.fields().is_empty()))
             || definition.matched.is_some()
             || !definition.witnesses.is_empty()
-            || definition.condition.is_some()
+            || definition.has_conditional_body()
             || !definition.children.is_empty()
             || !definition.resource_parameters.is_empty()
         {
@@ -13544,7 +14335,7 @@ impl ExecutionState {
             || !definition.resource_parameters.is_empty()
             || definition.matched.is_some()
             || !definition.witnesses.is_empty()
-            || definition.condition.is_some()
+            || definition.has_conditional_body()
             || definition.facts_claim_liveness
             || !definition.children.is_empty()
             || definition
@@ -14098,6 +14889,133 @@ impl ExecutionState {
         self.with_materialized_memory(memory)
     }
 
+    /// Change which bytes this point's memory is known to have initialized:
+    /// `unwritten` ranges, which came out of a resource, lose the claim, as
+    /// bytes a call hands back do, and `written` ones gain it. No byte
+    /// changes, so the result is a view of the same point, and every cell
+    /// keeps the version it had.
+    pub(in crate::kernel) fn with_initialization_view<'a>(
+        self,
+        unwritten: impl IntoIterator<Item = &'a MemoryRange>,
+        written: impl IntoIterator<Item = (Address, u32)>,
+    ) -> Self {
+        let mut unwritten = unwritten.into_iter().peekable();
+        let mut written = written.into_iter().peekable();
+        if unwritten.peek().is_none() && written.peek().is_none() {
+            return self;
+        }
+        self.with_same_bytes(|mut memory| {
+            if unwritten.peek().is_some() {
+                let base = intern_derivation_base(&mut memory);
+                for range in unwritten {
+                    memory = match range.constant_byte_count() {
+                        Some(0) => memory,
+                        Some(size) => memory.with_dropped_object(
+                            range.start_pointer(),
+                            size,
+                            DroppedBytes { size, range: None },
+                        ),
+                        None => memory.with_dropped_object(
+                            range.start_pointer(),
+                            SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN,
+                            DroppedBytes {
+                                size: SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN,
+                                range: Some(range.clone()),
+                            },
+                        ),
+                    };
+                }
+                if !memory.same_storage_roots(base.memory()) {
+                    record_memory_derivation(
+                        &mut memory,
+                        MemoryDerivation::CellsForgotten { base },
+                    );
+                }
+            }
+            for (pointer, bytes) in written {
+                memory = memory.with_initialized_object(&pointer, bytes);
+            }
+            memory
+        })
+    }
+
+    /// Drop the evidence that the bytes of `ranges` were written, under every
+    /// address the facts state equal to theirs, and the cached values of the
+    /// scalar locals at `slots`, which are evidence of their own. Says whether
+    /// there was any.
+    pub(in crate::kernel) fn without_written_records<'a>(
+        self,
+        ranges: impl Iterator<Item = &'a MemoryRange>,
+        slots: &[Address],
+        kept: Option<&CallKeptOwnership>,
+        assumptions: &PureFactContext,
+    ) -> (Self, bool) {
+        let mut memory = self.memory().clone();
+        let mut before = memory.clone();
+        let mut changed =
+            memory.drop_written_records(ranges, &ResourceContext::new(), kept, assumptions);
+        for slot in slots {
+            crate::instrumentation::record_deterministic_work(1);
+            changed |= Arc::make_mut(&mut memory.cells).remove(slot).is_some();
+        }
+        if !changed {
+            return (self, false);
+        }
+        let base = intern_derivation_base(&mut before);
+        record_memory_derivation(&mut memory, MemoryDerivation::CellsForgotten { base });
+        (self.with_same_bytes(|_| memory), true)
+    }
+
+    /// A joined state keeps one arm's clauses, which are compared without
+    /// what they claim is written. A clause keeps only what every arm claims.
+    /// Where the join restated the first arm's clauses, one that lost a claim
+    /// may go by another name, and then no clause is evidence. Arms that share
+    /// their resources cost one comparison; others cost the clauses that claim
+    /// something.
+    pub fn with_claims_every_arm_makes(self, arms: &[&Self]) -> Self {
+        if self.memory().holds_copied_unwritten() {
+            return self;
+        }
+        let distrusted = arms.iter().any(|arm| arm.memory().holds_copied_unwritten());
+        let first = &arms[0].resources;
+        if !distrusted && self.resources.shares_storage_with(first) {
+            let claimed_by_all = arms.iter().fold(first.clone(), |claimed, arm| {
+                let every = claimed.clone();
+                every.without_claims_only_of(&claimed, &arm.resources)
+            });
+            return self.with_resource_context(claimed_by_all);
+        }
+        let agree = |arm: &&Self| first.makes_no_claim_missing_from(&arm.resources);
+        if !distrusted && arms.iter().all(agree) {
+            return self;
+        }
+        self.with_same_bytes(SymbolicMemory::distrusting_written_claims)
+    }
+
+    /// Install at this point a view of its memory that `change` makes without
+    /// changing a byte.
+    pub(in crate::kernel) fn with_same_bytes(
+        mut self,
+        change: impl FnOnce(SymbolicMemory) -> SymbolicMemory,
+    ) -> Self {
+        assert!(
+            self.state_at().memory.pending_steps.is_none(),
+            "a proof-only view is installed at a settled point"
+        );
+        let source = super::intern_memory_ref(&self.state_at().memory);
+        let mut memory = change(self.state_at().memory.clone());
+        memory.pending_steps = None;
+        let view = super::intern_memory_ref(&memory);
+        // A call marks what it hands back before its record reaches this point.
+        // One started here would name memory that no program point does.
+        if self.live_held_since().is_some() {
+            self.keep_held_since_over(&source, &view);
+        }
+        let point = std::mem::take(&mut self.state_at_mut().point);
+        self.state_at_mut().point = point.with_materialized_view(&source, &view, true);
+        self.with_materialized_memory(memory)
+    }
+
     /// Start the path of a standalone function proof after preparing its
     /// storage. Contract-provided cells belong to this entry point.
     pub fn begin_function_entry_memory(mut self) -> Self {
@@ -14343,6 +15261,27 @@ impl ExecutionState {
         }
     }
 
+    /// Whether the pointer in local `name` may be to a new block, so that the
+    /// value a join puts in its place may be too.
+    pub(in crate::kernel) fn local_may_hold_a_new_block(&self, name: &BindingName) -> bool {
+        self.locals
+            .get(name)
+            .and_then(|value| value.pointer().cloned())
+            .is_some_and(|held| self.memory().may_be_a_named_new_block(held.address()))
+    }
+
+    /// Whether the pointer in `cell` may be, likewise.
+    pub(in crate::kernel) fn cell_may_hold_a_new_block(&self, cell: &Address) -> bool {
+        self.memory()
+            .known_value(cell)
+            .is_some_and(|value| match value {
+                ProgramValue::Pointer(held) => {
+                    self.memory().may_be_a_named_new_block(held.address())
+                }
+                _ => false,
+            })
+    }
+
     /// Take the blocks that `other`, joined with this state, may hold freed.
     /// Visits only what the two do not share.
     pub(in crate::kernel) fn keep_maybe_freed_of(&mut self, other: &Self) {
@@ -14431,6 +15370,18 @@ impl ExecutionState {
         // It holds nothing itself, so a record is of what `state` holds.
         fresh.held_since = state.held_since_or_started();
         fresh
+    }
+
+    /// A fresh evaluation of a resource body. The memory and protocol
+    /// identities determine what a clause names. No resource occurrence,
+    /// caller local or borrow authority is in the new context.
+    pub fn at_resource_state(source: &Self) -> Self {
+        let mut state = Self::at_point(&source.program_point());
+        state.preserves_mutex_protocols = source.preserves_mutex_protocols;
+        state.mutex_ledger = source.mutex_ledger.clone();
+        state.mutex_input_reservations = source.mutex_input_reservations.clone();
+        state.opaque_mutex_acquisitions = source.opaque_mutex_acquisitions.clone();
+        state
     }
 
     /// Where on its path this state stands.
@@ -14802,6 +15753,14 @@ impl ExecutionState {
             .is_array_object(&name)
             .then(|| self.locals.array_object_element_type(&name))
             .flatten()
+    }
+
+    /// Whether any memory here is recorded as unwritten. A state at no state
+    /// has no memory, so none of it is.
+    pub(in crate::kernel) fn holds_unwritten_objects(&self) -> bool {
+        self.at
+            .as_ref()
+            .is_some_and(|at| at.memory.has_unwritten_objects())
     }
 
     /// The state this one stands at. Only a state that evaluates something
@@ -16765,6 +17724,39 @@ mod cell_label_tests {
             crate::kernel::KernelTermExport::machine_export_count(),
             exports
         );
+    }
+
+    /// A call that takes memory no clause names leaves a value of unknown size
+    /// written where a clause of its own lends all of it, and only there.
+    #[test]
+    fn a_lent_value_of_unknown_size_stays_written_beside_an_unnamed_footprint() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let parameter = crate::kernel::TypeParameterName::intern("LentWhole");
+        let ty = ProgramType::Parameter(parameter);
+        let width = parameter.cell_width();
+        let slot = SymbolicMemory::local_pointer("lent_whole");
+        let written = SymbolicMemory::new()
+            .with_declared_scalar_block(slot.base.clone(), width, ty)
+            .with_initialized_object(&slot, width);
+        let unnamed = [MemoryRange::unnamed_footprint()];
+        let assumptions = PureFactContext::new();
+        let first_bytes = MemoryRange::new_with_element_width(
+            slot.clone(),
+            &KernelTerm::int32_literal(0),
+            &KernelTerm::int32_literal(width),
+            1,
+        );
+        for (lent, stays) in [
+            (Some(MemoryRange::access(slot.clone(), ty)), true),
+            (Some(first_bytes), false),
+            (None, false),
+        ] {
+            let lent =
+                ResourceContext::new().unchecked_with_facts(lent.map(ResourceFact::own_memory));
+            let mut memory = written.clone();
+            memory.drop_written_records(unnamed.iter(), &lent, None, &assumptions);
+            assert_eq!(memory.holds_whole_value(&slot), stays, "{lent:?}");
+        }
     }
 
     #[test]

@@ -1004,6 +1004,16 @@ the contract's point, and zero grants no authority. It grants no body facts
 either: a composite's body facts describe each instance a quantity counts, so
 they are available only where the quantity is known to be positive
 ([`owning_zero_of_a_composite_grants_no_body_fact.md`](https://github.com/clicklang/click/blob/master/mdtests/owning_zero_of_a_composite_grants_no_body_fact.md)).
+The same holds for its memory: C may read a cell of the body, and a proof may
+take it to be written, only where the count is known to be positive. A view of a
+wrapper likewise shows only the resources its body holds at least once. Where a
+C test shows the count positive inside a branch, `observe(amount of ...)` there
+exposes the body; it also needs `0 <= amount`. For an `authorized` member this
+needs no authority: only the total does
+([`a_resource_held_at_least_once_shows_its_memory.md`](https://github.com/clicklang/click/blob/master/mdtests/a_resource_held_at_least_once_shows_its_memory.md)).
+With no proof written, a step in that branch opens one unit of an ordinary
+resource, and the end of the proof folds it back into the count
+([`a_unit_opened_and_folded_restores_its_symbolic_count.md`](https://github.com/clicklang/click/blob/master/mdtests/a_unit_opened_and_folded_restores_its_symbolic_count.md)).
 Viewed facts remain idempotent and do not carry a count.
 
 Symbolic coefficients are rejected for memory, allocation, and recursively
@@ -1308,13 +1318,17 @@ create a guard, and neither `views mutex_guard(mu)` nor a quantity is allowed.
 A wrapper containing a guard is thread-confined, including through nested
 wrappers.
 
-A helper may preserve a folded guard-bearing instance with an ordinary
-`owns h: holding(counter);` clause. The kernel frames its mutex protocol:
-initialization, acquisition, release, and destruction are all forbidden while
-checking that helper, and nested calls must satisfy the same preserving
-boundary. The caller recovers the wrapper and the unchanged acquisition.
+An ordinary `owns h: holding(counter);` clause preserves the wrapper and
+the exact acquisition. The helper may unpack and repack it. Unlocking and
+relocking would change the acquisition.
 
-A helper can unfold and refold that wrapper, or receive the guard directly:
+A synchronous helper can instead declare `produces h: holding(counter);`
+or `consumes h: holding(counter);` and preserve a `mutex_use` for that
+mutex. The wrapper can own the protected memory and describe its contents.
+Each guard must be an unconditional ingredient, including inside a named
+child. See [guard transfers](../internals/mutex-resource-contracts.md#acquiring-and-releasing-helpers).
+
+The same preservation rule applies to a direct guard input.
 
 <!-- verified-example: mdtests/mutex_guard_direct_contract.md -->
 ```click
@@ -2070,6 +2084,53 @@ normalized back into `p[0..2]`.
 The same mechanism works for symbolic one-cell subranges when current facts
 prove the subrange is covered, and for a range returned over a displaced
 pointer such as `x + i`, which rejoins its neighbours over `x`.
+
+A subrange lent only as a view rejoins too, once the borrow has ended. So
+calls in a row can each name a different element:
+
+<!-- verified-example: mdtests/calls_in_a_row_at_different_indices.md -->
+```click
+int32 views(int32 *a, int32 i, int32 j, int32 n) {
+    ...
+    owns a[0..n];
+}
+```
+
+After `get(a + i)` returns, the caller holds `owns a[0..n]` again and can call
+`put(a + j)`. A piece still under a borrow stays apart until that borrow ends.
+
+One call can borrow several elements of an array at positions in no known
+order. Each must be inside the array the caller held before the call, and no
+two may overlap. Click takes the overlap question from the facts and does not
+work out an order. When the facts do not settle it, the call is refused with
+the `separate(...)` fact it needs, which the caller proves first:
+
+<!-- verified-example: mdtests/two_borrowed_elements_need_only_be_separate.md -->
+```click
+void unordered(int32 *a, int32 i, int32 j, int32 n) {
+    ...
+    requires i != j;
+    owns a[0..n];
+    ...
+} by {
+    have separate(memory(a[i]), memory(a[j])) by {
+        apply(separation::separate_elements(a, i, j));
+    }
+    step_until(function.exit);
+}
+```
+
+`close()` also proves that `have`. Where the call runs in the implicit tail, as
+when no proof is written, the tail proves it and no `have` is needed.
+
+An element the call only `views` must be separate from each one it `owns`, in
+the same way. Two viewed elements may be one cell and need no such fact. When
+the call returns a resource that keeps a view of an element, the element's
+position among the owned ones must be known.
+
+The array comes back whole after the call. This applies to elements the call
+gives back. A call that keeps one element with `consumes` cuts the array
+around it, and every other element must then be in a known piece.
 
 ## Element width
 

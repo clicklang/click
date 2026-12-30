@@ -1386,6 +1386,60 @@ impl<'a> Proof<'a> {
             .then_some(execution.core.frontier.next_statement_index))
     }
 
+    /// This proof with its frontier moved into the `try` it stands at, when
+    /// that `try`'s body starts with a loop or an `if`, and with its trace
+    /// moved off the end of a `try` body it has just run.
+    pub(super) fn entering_try_starting_with_region(
+        &self,
+        tactic_name: &str,
+    ) -> Result<Option<Self>, ClickError> {
+        let (Some(execution), Some(context)) = (self.execution(), self.execution_context()) else {
+            return Ok(None);
+        };
+        if execution.core.frontier.is_at_function_exit()
+            || crate::surface::proof::cursor_execution::region_starting_try_body(
+                &context.constants.source_layout,
+                execution.core.frontier.next_statement_index,
+            )
+            .is_none()
+                && !execution.core.is_after_ended_try()
+        {
+            return Ok(None);
+        }
+        let mut execution = execution.clone();
+        execution.core.leave_ended_try();
+        crate::surface::proof::cursor_execution::enter_try_starting_with_region(
+            &mut execution,
+            context,
+            tactic_name,
+        )?;
+        let state = self
+            .state
+            .publish_checked_frontier_transition(
+                self.facts().clone(),
+                execution,
+                Vec::new(),
+                Vec::new(),
+            )
+            .map_err(|error| self.execution_update_error(&format!("`{tactic_name}`"), error))?;
+        Ok(Some(self.with_kernel_state(state)))
+    }
+
+    /// Whether the frontier is at a `try` whose body starts with the loop or
+    /// `if` at region `target`. No statement runs between the two, so this
+    /// frontier is that statement's entry; `loop`, `branch` and `step()`
+    /// enter the `try` themselves.
+    pub(in crate::surface::proof) fn is_at_try_starting_with(&self, target: usize) -> bool {
+        let (Some(execution), Some(context)) = (self.execution(), self.execution_context()) else {
+            return false;
+        };
+        !execution.core.frontier.is_at_function_exit()
+            && crate::surface::proof::cursor_execution::region_starting_try_body(
+                &context.constants.source_layout,
+                execution.core.frontier.next_statement_index,
+            ) == Some(target)
+    }
+
     /// Returns the current source-layout frontier node, including the
     /// function-exit node used to attribute terminal effect tactics.
     pub(in crate::surface::proof) fn execution_frontier_index(&self) -> Result<usize, ClickError> {

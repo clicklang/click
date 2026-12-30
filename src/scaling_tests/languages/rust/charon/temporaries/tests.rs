@@ -153,7 +153,8 @@ fn a_borrowed_field_uses_only_its_own_stable_reads() {
 
 #[test]
 fn resolving_a_receiver_visits_only_its_reborrow_chain() {
-    let object = Type::Vec {
+    let object = Type::Collection {
+        constructor: "Vec".into(),
         element: Box::new(Type::U32),
     };
     let ty = Type::Reference {
@@ -253,11 +254,11 @@ fn vector_receivers_require_an_isolated_conversion() {
         let mut reused = blocks.clone();
         reused[2 * n].statements.push(assign("other", local("s0")));
         assert!(
-            super::super::vector_receivers(&mut locals.clone(), &mut reused, &temps, &methods)
+            super::super::slice_receivers(&mut locals.clone(), &mut reused, &temps, &methods)
                 .is_err()
         );
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-            super::super::vector_receivers(&mut locals, &mut blocks, &temps, &methods).unwrap();
+            super::super::slice_receivers(&mut locals, &mut blocks, &temps, &methods).unwrap();
         });
         assert!(locals.is_empty());
         assert!(
@@ -277,7 +278,8 @@ fn vector_receiver_survives_a_chain_of_observers_at_its_original_site() {
     let mut receiver = place("v");
     receiver.value_type = Type::Reference {
         mutable: false,
-        pointee: Box::new(Type::Vec {
+        pointee: Box::new(Type::Collection {
+            constructor: "Vec".into(),
             element: Box::new(Type::U32),
         }),
     };
@@ -351,11 +353,11 @@ fn vector_receiver_survives_a_chain_of_observers_at_its_original_site() {
         let mut reused = blocks.clone();
         reused[n + 2].statements.push(assign("other", local(saved)));
         assert!(
-            super::super::vector_receivers(&mut locals.clone(), &mut reused, &temps, &methods)
+            super::super::slice_receivers(&mut locals.clone(), &mut reused, &temps, &methods)
                 .is_err()
         );
         let (nested, work) = crate::instrumentation::measure_deterministic_work(|| {
-            super::super::vector_receivers(&mut locals, &mut blocks, &temps, &methods).unwrap()
+            super::super::slice_receivers(&mut locals, &mut blocks, &temps, &methods).unwrap()
         });
         assert!(nested.is_empty());
         assert_eq!(locals.len(), 1);
@@ -366,5 +368,66 @@ fn vector_receiver_survives_a_chain_of_observers_at_its_original_site() {
             if name == "v" && dest == saved));
         assert!(matches!(blocks[0].terminator, T::Goto { target: 1 }));
         assert!(work >= n && work <= 8 * n + 12, "n={n}, work={work}");
+    }
+}
+
+/// One mention index covers every explicit drop. A second use or an
+/// ended source lifetime must prevent substitution at just that site.
+#[test]
+fn explicit_enum_drops_bind_only_their_adjacent_moves() {
+    use crate::languages::rust::schema::ValueDrop;
+    for n in [16, 64, 256] {
+        let mut blocks = Vec::new();
+        let mut locals = Vec::new();
+        let mut temps = BTreeSet::new();
+        for i in 0..n {
+            let target = format!("operand{i}");
+            let source = format!("source{i}");
+            let mut statements = vec![assign(&target, local(&source))];
+            if i % 4 == 1 {
+                statements.push(S::EndStorage {
+                    local: source.as_str().into(),
+                });
+            } else if i % 4 == 2 {
+                statements.insert(0, assign(&target, local("extra")));
+            }
+            let temp = Place {
+                value_type: Type::Enum {
+                    name: "Choice".into(),
+                },
+                ..place(&target)
+            };
+            if i % 4 != 3 {
+                temps.insert(temp.name.clone());
+            }
+            blocks.push(block(
+                statements,
+                T::DropValue {
+                    local: temp.name.clone(),
+                    action: ValueDrop::Enum {
+                        name: "Choice".into(),
+                        destructor: Some("drop_choice".into()),
+                        variants: vec![("Empty".into(), Vec::new())],
+                    },
+                    target: i + 1,
+                },
+            ));
+            locals.push(temp);
+        }
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            super::super::bind_enum_operands(&mut locals, &mut blocks, &temps);
+        });
+        assert_eq!(locals.len(), 3 * n / 4);
+        for (i, block) in blocks.iter().enumerate() {
+            let expected = if i % 4 == 0 {
+                format!("source{i}")
+            } else {
+                format!("operand{i}")
+            };
+            assert!(
+                matches!(&block.terminator, T::DropValue { local, .. } if local == expected.as_str())
+            );
+        }
+        assert!((n..=12 * n).contains(&work), "{work} for {n} drops");
     }
 }

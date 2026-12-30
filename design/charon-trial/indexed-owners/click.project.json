@@ -1,0 +1,19 @@
+{
+  "units": {
+    "items": {
+      "language": "rust",
+      "sources": { "items.rs": {} },
+      "crate": {
+        "name": "indexed_owners",
+        "edition": "2021",
+        "features": [],
+        "roots": [
+          "indexed_owners::pass", "indexed_owners::relay", "indexed_owners::cycle", "indexed_owners::back_round_trip",
+          "indexed_owners::move_front", "indexed_owners::middle", "indexed_owners::middle_mut", "indexed_owners::occupied", "indexed_owners::take_middle",
+          "indexed_owners::rows", "indexed_owners::columns"
+        ],
+        "files": ["items.rs"]
+      }
+    }
+  }
+}

@@ -11,6 +11,8 @@ mod closures;
 mod constants;
 mod constructors;
 mod core_methods;
+mod drop_types;
+mod enum_values;
 mod enumerate;
 #[cfg(test)]
 mod option_take_tests;
@@ -30,17 +32,19 @@ mod split_slices;
 mod split_slices_tests;
 mod str_methods;
 mod temporaries;
+mod value_glue;
 pub(super) use temporaries::{
     children as expression_children, moved_drop_operands, scalar_expression_operands,
     statement_expressions, terminator_expressions,
 };
 mod borrowed_methods;
+mod indexed_methods;
 mod traits;
 mod try_flow;
 mod user_iterators;
 mod value_layouts;
-mod vec_methods;
 
+use self::enum_values::EnumInstances;
 use super::names::RustDestructor;
 use super::profile;
 use super::schema::{
@@ -633,6 +637,36 @@ pub(super) fn core_declaration<'a>(
     }
 }
 
+/// Bind imported types to the corresponding interface parameter slots.
+/// Names, including those for synthetic inputs at expiry, belong to the
+/// library declaration and may differ between a method and its companion.
+pub(super) fn generic_declaration(
+    name: &str,
+    result: Type,
+    parameters: impl IntoIterator<Item = Type>,
+    specification: String,
+    span: out::Span,
+) -> out::Function {
+    let (generic, _) = super::names::split_type_arguments(name);
+    let formals =
+        super::standard_library::formal_parameters(&generic).expect("registered generic interface");
+    let mut actuals = parameters.into_iter();
+    let declaration = core_declaration(
+        name,
+        result,
+        formals.iter().map(|formal| {
+            (
+                formal.as_str(),
+                actuals.next().expect("missing library input"),
+            )
+        }),
+        specification,
+        span,
+    );
+    assert!(actuals.next().is_none(), "extra library input");
+    declaration
+}
+
 /// An expiry takes the saved inputs and, for an element loan, the
 /// returned slot. A mutable receiver can also supply its entry value.
 pub(super) fn expiry_declaration(
@@ -646,27 +680,22 @@ pub(super) fn expiry_declaration(
         .iter()
         .take(1 + loan.arguments.len())
         .filter(|_| !loan.detached())
-        .map(|p| {
-            (
-                p.name.source_name().expect("library parameter"),
-                p.value_type.clone(),
-            )
-        });
+        .map(|p| p.value_type.clone());
     let before = loan.snapshot().map(|_| {
         let Type::Reference { pointee, .. } = &function.parameters[0].value_type else {
             unreachable!("a mutable library receiver is a reference")
         };
-        ("before", (**pointee).clone())
+        (**pointee).clone()
     });
-    core_declaration(
+    generic_declaration(
         loan.expiry.name(),
         Type::Unit,
         inputs
-            .chain(loan.parent_type().map(|ty| ("v", ty.clone())))
+            .chain(loan.parent_type().cloned())
             .chain(
                 loan.expiry
                     .uses_result()
-                    .then(|| ("slot", function.return_type.clone())),
+                    .then(|| function.return_type.clone()),
             )
             .chain(before),
         format!("{}::on_expiry", function.core_method.as_ref().unwrap()),
@@ -845,30 +874,20 @@ impl Adapter<'_> {
         Ok(name)
     }
 
-    /// The library's `Box` function `method`, `Box::new` or `Box::drop`, or
-    /// the abstract drop `mem::drop`, at the type `pointee`: its instance
-    /// `Box::new<R>`, declared so the import calls it under the library's
-    /// contract.
-    pub(super) fn box_library_function(&self, method: &str, pointee: &Type) -> String {
-        let function = super::standard_library::box_function(method, &boxed_type_name(pointee));
-        let boxed = Type::Box {
-            pointee: Box::new(pointee.clone()),
-        };
-        let (parameters, return_type) = if method == super::standard_library::BOX_NEW {
-            (vec![("x", pointee.clone())], boxed)
-        } else if method == super::standard_library::MEM_DROP {
-            (vec![("x", pointee.clone())], Type::Unit)
-        } else {
-            (vec![("b", boxed)], Type::Unit)
-        };
+    /// Declare one instance of an ownership operation supplied by the
+    /// library. Its contract is specialized by the ordinary generic pass.
+    pub(super) fn owner_library_function(&self, method: &str, argument: &Type) -> String {
+        let function = super::standard_library::owner_function(method, &boxed_type_name(argument));
         self.core_methods
             .borrow_mut()
             .entry(function.clone())
             .or_insert_with(|| {
+                let (parameter, input, result) =
+                    super::standard_library::owner_signature(method, argument);
                 core_declaration(
                     &function,
-                    return_type,
-                    parameters,
+                    result,
+                    [(parameter, input)],
                     method.into(),
                     out::Span { line: 0, column: 0 },
                 )
@@ -1047,12 +1066,13 @@ struct Adapter<'a> {
     enums: BTreeMap<a::TypeDeclId, String>,
     functions: BTreeMap<a::FunDeclId, String>,
     destructors: BTreeMap<a::TypeDeclId, a::FunDeclId>,
-    /// The crate's structs with an `impl Drop`.
-    dropping_structs: BTreeSet<a::TypeDeclId>,
+    /// Which user methods are reachable through owning fields, before
+    /// function names and their instances have been assigned.
+    drop_types: drop_types::DropTypes,
     /// The compiler's drop glue of each crate struct holding a box, imported
     /// as a function whose sidecar contract is `impl Destruct`'s
     /// `drop_glue`.
-    drop_glues: BTreeMap<a::TypeDeclId, (a::FunDeclId, RustDestructor)>,
+    drop_glues: BTreeMap<a::TypeDeclId, a::FunDeclId>,
     /// Each closure's `ClosureAsFn` function, by the closure's name.
     closure_shims: BTreeMap<a::FunDeclId, String>,
     closure_declarations: std::collections::HashMap<Vec<a::PathElem>, a::Span>,
@@ -1093,8 +1113,10 @@ struct Adapter<'a> {
     /// Each instance of a generic struct a type names, `Cell<T>` or
     /// `Cell<i32>`, by its name.
     record_instances: std::cell::RefCell<BTreeMap<String, RecordInstance>>,
-    /// Each library enum instance, after its dependencies.
-    enum_instances: std::cell::RefCell<LibraryEnums>,
+    /// Each generic enum instance, after its dependencies.
+    enum_instances: std::cell::RefCell<EnumInstances>,
+    /// Checked by-value glue and the instantiations actually used by owners.
+    value_glue: std::cell::RefCell<BTreeMap<String, out::Function>>,
     /// The external function of each Rust core method a call names, by its
     /// name: `u32::min`, declared once per method and type.
     core_methods: std::cell::RefCell<BTreeMap<String, out::Function>>,
@@ -1106,22 +1128,6 @@ struct Adapter<'a> {
     record_layouts: std::cell::RefCell<BTreeMap<String, value_layouts::RecordLayout>>,
     /// The layout of each datatype value adapted, by its type.
     value_layouts: std::cell::RefCell<BTreeMap<Type, (u32, u32)>>,
-}
-
-/// Type arguments are imported before the application using them. Keep
-/// that order when lowering nested declarations such as Option<Option<T>>.
-#[derive(Default)]
-struct LibraryEnums {
-    names: BTreeSet<String>,
-    ordered: Vec<(String, String, Vec<Type>)>,
-}
-
-impl LibraryEnums {
-    fn record(&mut self, name: &str, generic: &str, arguments: Vec<Type>) {
-        if self.names.insert(name.into()) {
-            self.ordered.push((name.into(), generic.into(), arguments));
-        }
-    }
 }
 
 impl Adapter<'_> {
@@ -1219,11 +1225,7 @@ impl Adapter<'_> {
                 let element = self.ty(element)?;
                 if !element.is_integer() {
                     return self.borrowed_type(
-                        if *kind == a::RefKind::Mut {
-                            "SliceMut"
-                        } else {
-                            "SliceRef"
-                        },
+                        super::names::slice_handle(*kind == a::RefKind::Mut),
                         element,
                     );
                 }
@@ -1397,15 +1399,16 @@ impl Adapter<'_> {
             a::TyKind::RawPtr(..) => return Err(unsupported("raw pointer type")),
             // A library enum keeps the source type of each field.
             a::TyKind::Adt(_) if let Some(payload) = self.option_payload(t) => {
-                self.option_enum(self.signature_type(payload)?)?
+                self.option_enum(self.enum_field_type(payload)?)?
             }
             a::TyKind::Adt(_) if let Some((ok, err)) = self.result_payloads(t) => {
-                self.result_enum(self.ty(ok)?, self.ty(err)?)?
+                self.result_enum(self.enum_field_type(ok)?, self.enum_field_type(err)?)?
             }
-            // A library sequence has a single program value. Its element
-            // is an ordinary type argument, including its drop restrictions.
-            a::TyKind::Adt(_) if let Some(element) = self.vec_element(t) => {
-                let element = self.type_argument(element)?;
+            // A sequence may reach checked consuming glue through its
+            // elements' variant fields and nested sequences.
+            // Other elements obey the ordinary abstract drop restrictions.
+            a::TyKind::Adt(_) if let Some((owner, element)) = self.indexed_type(t) => {
+                let element = self.collection_element(element)?;
                 if !element.is_scalar()
                     && !element.is_algebraic_value()
                     && !matches!(element, Type::Parameter { .. } | Type::Box { .. })
@@ -1415,7 +1418,8 @@ impl Adapter<'_> {
                         self.describe_type(t)
                     )));
                 }
-                Type::Vec {
+                Type::Collection {
+                    constructor: owner.name.into(),
                     element: Box::new(element),
                 }
             }
@@ -1455,9 +1459,31 @@ impl Adapter<'_> {
                 }
                 Type::Record { name }
             }
-            a::TyKind::Adt(r) if self.enums.contains_key(&r.id) => Type::Enum {
-                name: self.enums[&r.id].clone(),
-            },
+            a::TyKind::Adt(r) if self.enums.contains_key(&r.id) => {
+                let base = &self.enums[&r.id];
+                let mut name = base.clone();
+                let mut arguments = Vec::new();
+                for ty in &r.generics.types {
+                    let argument = self.type_argument(ty)?;
+                    self.register_product(ty, &argument)?;
+                    let spelling = argument.resource_type_name().ok_or_else(|| {
+                        unsupported("generic enum argument without a resource spelling")
+                    })?;
+                    super::names::push_type_argument(&mut name, &spelling);
+                    arguments.push(argument);
+                }
+                if self.krate.type_decls[r.id].item_meta.is_local
+                    && !self.enum_instances.borrow().names.contains(&name)
+                {
+                    self.record_local_enum(
+                        r.id,
+                        &name,
+                        arguments,
+                        self.argument_spellings(&r.generics.types),
+                    )?;
+                }
+                Type::Enum { name }
+            }
             a::TyKind::Adt(r)
                 if r.generics.types.is_empty() && r.generics.const_generics.is_empty() =>
             {
@@ -1627,8 +1653,12 @@ impl Adapter<'_> {
         let (_, payload) = self.option_argument(ty)?;
         (!self.protocol_option(ty)).then_some(payload)
     }
-    /// The element type of an `alloc::vec::Vec<T, Global>`.
-    fn vec_element<'t>(&self, ty: &'t a::Ty) -> Option<&'t a::Ty> {
+    /// Only compiler-selected external declarations in the name table
+    /// can supply indexed owners. The type argument remains a source type.
+    fn indexed_type<'t>(
+        &self,
+        ty: &'t a::Ty,
+    ) -> Option<(super::standard_library::IndexedOwner, &'t a::Ty)> {
         let a::TyKind::Adt(r) = ty.kind() else {
             return None;
         };
@@ -1636,10 +1666,11 @@ impl Adapter<'_> {
         let [element, _allocator] = r.generics.types.as_raw_slice() else {
             return None;
         };
-        (!decl.item_meta.is_local
-            && decl.item_meta.diagnostic_item.as_deref() == Some("Vec")
-            && protocol::path(&decl.item_meta.name, &["alloc", "vec", "Vec"]))
-        .then_some(element)
+        let path = super::names::indexed_path(&[decl.item_meta.diagnostic_item.as_deref()?])?;
+        if decl.item_meta.is_local || !protocol::path(&decl.item_meta.name, path.source) {
+            return None;
+        }
+        Some((super::standard_library::indexed_owner(path.name)?, element))
     }
     /// The `Ok` and `Err` payload types of a `core::result::Result<T, E>`.
     fn result_payloads<'t>(&self, ty: &'t a::Ty) -> Option<(&'t a::Ty, &'t a::Ty)> {
@@ -1659,6 +1690,10 @@ impl Adapter<'_> {
     fn library_enum(&self, ty: &a::Ty) -> bool {
         self.option_payload(ty).is_some() || self.result_payloads(ty).is_some()
     }
+    fn imported_enum(&self, ty: &a::Ty) -> bool {
+        matches!(ty.kind(), a::TyKind::Adt(r) if self.enums.contains_key(&r.id))
+            || self.library_enum(ty)
+    }
     /// The locals of `body` that hold a crate enum's discriminant, with the
     /// enum each reads.
     fn enum_discriminants(&self, body: &u::ExprBody) -> BTreeMap<a::LocalId, a::Place> {
@@ -1668,8 +1703,7 @@ impl Adapter<'_> {
                 if let u::StatementKind::Assign(target, a::Rvalue::Discriminant(place)) =
                     &statement.kind
                     && let a::PlaceKind::Local(local) = target.kind
-                    && (matches!(place.ty.kind(), a::TyKind::Adt(r) if self.enums.contains_key(&r.id))
-                        || self.library_enum(&place.ty))
+                    && self.imported_enum(&place.ty)
                 {
                     discriminants.insert(local, place.clone());
                 }
@@ -1715,15 +1749,14 @@ impl Adapter<'_> {
             };
             return Ok((name, vec![variant(0, "Ok", ok), variant(1, "Err", err)]));
         }
-        let name = self
-            .enums
-            .get(&r.id)
-            .ok_or_else(|| unsupported("nonlocal enum"))?;
+        let Type::Enum { name } = self.ty(ty)? else {
+            return Err(unsupported("nonlocal enum"));
+        };
         let a::TypeDeclKind::Enum(variants) = &self.krate.type_decls[r.id].kind else {
             return Err(unsupported("enum declaration"));
         };
         Ok((
-            name.clone(),
+            name,
             variants
                 .iter()
                 .map(|variant| EnumVariant {
@@ -1733,55 +1766,11 @@ impl Adapter<'_> {
                     fields: variant
                         .fields
                         .iter()
-                        .map(|field| field.ty.clone())
+                        .map(|field| field.ty.clone().substitute(&r.generics))
                         .collect(),
                 })
                 .collect(),
         ))
-    }
-    /// The library's `spec enum Option<T>` at `payload`, recorded so the
-    /// import declares the instance.
-    fn option_enum(&self, payload: Type) -> Result<Type, String> {
-        let argument = match &payload {
-            ty if ty.is_str_ref() => "&str".to_owned(),
-            // A borrowed payload is distinct from an owning box, even when
-            // both lower to the same program pointer. Keep this spelling
-            // local to the enum: references have no standalone owner.
-            Type::Reference { mutable, pointee } if !payload.is_wide_reference() => {
-                let ty = pointee
-                    .resource_type_name()
-                    .ok_or_else(|| unsupported("unnamed borrowed payload"))?;
-                format!("&{}{ty}", if *mutable { "mut " } else { "" })
-            }
-            _ => payload.resource_type_name().ok_or_else(|| {
-                unsupported(
-                    "Option of a type other than a type parameter, a supported enum, \
-                     a vector, a box, &str or a supported scalar",
-                )
-            })?,
-        };
-        let name = super::names::option_type_name(&argument);
-        self.enum_instances
-            .borrow_mut()
-            .record(&name, "Option", vec![payload]);
-        Ok(Type::Enum { name })
-    }
-    /// The library's `spec enum Result<T, E>` at `ok` and `err`, recorded so
-    /// the import declares the instance.
-    fn result_enum(&self, ok: Type, err: Type) -> Result<Type, String> {
-        let spell = |payload: &Type| {
-            payload.resource_type_name().ok_or_else(|| {
-                unsupported(
-                    "Result of a type other than a type parameter, a supported enum, \
-                     a vector, a box or a supported scalar",
-                )
-            })
-        };
-        let name = super::names::result_type_name(&spell(&ok)?, &spell(&err)?);
-        self.enum_instances
-            .borrow_mut()
-            .record(&name, "Result", vec![ok, err]);
-        Ok(Type::Enum { name })
     }
     /// Whether a box may hold `ty`: a crate struct, or an instance of a
     /// generic one.
@@ -1802,6 +1791,15 @@ impl Adapter<'_> {
                         Type::Parameter { .. } | Type::Record { .. } | Type::Box { .. }
                     ))
     }
+    /// In the imported library enums (Option and Result), each type
+    /// argument is one possible payload. Crate types require their
+    /// declared fields instead. Never look through an opaque owner.
+    fn library_payloads<'t>(&self, ty: &'t a::Ty) -> &'t [a::Ty] {
+        match ty.kind() {
+            a::TyKind::Adt(r) if self.library_enum(ty) => r.generics.types.as_raw_slice(),
+            _ => &[],
+        }
+    }
     /// A record containing an owning field needs its compiler drop glue.
     fn record_holds_box(&self, id: a::TypeDeclId) -> Result<bool, String> {
         Ok(self
@@ -1811,31 +1809,34 @@ impl Adapter<'_> {
     }
     fn holds_box(&self, ty: &a::Ty) -> bool {
         matches!(ty.kind(), a::TyKind::Adt(b) if b.builtin == Some(a::BuiltinAdt::Box))
-            || self.option_payload(ty).is_some_and(|p| self.holds_box(p))
-            || self
-                .result_payloads(ty)
-                .is_some_and(|(a, b)| self.holds_box(a) || self.holds_box(b))
+            || self.library_payloads(ty).iter().any(|p| self.holds_box(p))
+    }
+    fn held_collection(&self, ty: &a::Ty) -> Option<super::standard_library::IndexedOwner> {
+        self.indexed_type(ty).map(|(owner, _)| owner).or_else(|| {
+            self.library_payloads(ty)
+                .iter()
+                .find_map(|p| self.held_collection(p))
+        })
     }
     /// Whether a drop of a value of `ty` is the abstract drop: `ty` is a
     /// crate struct with no `Drop` of its own and no glue the import checks,
-    /// one of whose fields is a value of a type parameter or holds a vector.
+    /// one of whose fields is a parameter value or holds an indexed owner.
     fn drops_abstractly(&self, ty: &a::Ty) -> Result<bool, String> {
         let Ok(id) = self.struct_id(ty) else {
             return Ok(false);
         };
+        if self.drop_types.through_fields.contains(&id) && !self.drop_glues.contains_key(&id) {
+            return Err(unsupported(
+                "record field cleanup needs a checked Drop call",
+            ));
+        }
         if self.destructors.contains_key(&id) || self.drop_glues.contains_key(&id) {
             return Ok(false);
         }
         Ok(self.fields(id)?.iter().any(|field| {
-            matches!(field.ty.kind(), a::TyKind::TypeVar(_)) || self.holds_vec(&field.ty)
+            matches!(field.ty.kind(), a::TyKind::TypeVar(_))
+                || self.held_collection(&field.ty).is_some()
         }))
-    }
-    fn holds_vec(&self, ty: &a::Ty) -> bool {
-        self.vec_element(ty).is_some()
-            || self.option_payload(ty).is_some_and(|p| self.holds_vec(p))
-            || self
-                .result_payloads(ty)
-                .is_some_and(|(a, b)| self.holds_vec(a) || self.holds_vec(b))
     }
     /// The drop of the value of type `ty` in a box, before the box is
     /// freed: the drop a local of that type has. A record runs its
@@ -1848,8 +1849,13 @@ impl Adapter<'_> {
             Type::Parameter { name } if self.copy_parameters.borrow().contains(name) => {
                 out::ValueDrop::Nothing
             }
-            Type::Parameter { .. } | Type::Vec { .. } => {
-                self.box_library_function(super::standard_library::MEM_DROP, &value_type);
+            Type::Collection { element, .. }
+                if let Some(action) = self.collection_drop(ty, element)? =>
+            {
+                action
+            }
+            Type::Parameter { .. } | Type::Collection { .. } => {
+                self.owner_library_function(super::standard_library::MEM_DROP, &value_type);
                 out::ValueDrop::Abstract { value_type }
             }
             Type::Box { pointee } => {
@@ -1861,7 +1867,7 @@ impl Adapter<'_> {
                     .types
                     .first()
                     .ok_or_else(|| unsupported("box without a pointee"))?;
-                self.box_library_function(super::standard_library::BOX_DROP, pointee);
+                self.owner_library_function(super::standard_library::BOX_DROP, pointee);
                 out::ValueDrop::Box {
                     record: boxed_type_name(pointee),
                     contents: Box::new(self.value_drop(inner)?),
@@ -1876,15 +1882,20 @@ impl Adapter<'_> {
                         let fields = variant
                             .fields
                             .iter()
-                            .map(|field| self.value_drop(field))
+                            .map(|field| self.payload_drop(field))
                             .collect::<Result<Vec<_>, _>>()?;
                         Ok((variant.name, fields))
                     })
                     .collect::<Result<Vec<_>, String>>()?;
-                out::ValueDrop::Enum { name, variants }
+                let destructor = self.enum_destructor(ty, &name)?;
+                out::ValueDrop::Enum {
+                    name,
+                    destructor,
+                    variants,
+                }
             }
             Type::Record { .. } if self.drops_abstractly(ty)? => {
-                self.box_library_function(super::standard_library::MEM_DROP, &value_type);
+                self.owner_library_function(super::standard_library::MEM_DROP, &value_type);
                 out::ValueDrop::Abstract { value_type }
             }
             Type::Record { name } => {
@@ -1908,26 +1919,27 @@ impl Adapter<'_> {
     /// The type `ty` as an argument for an abstract type parameter. Generic
     /// code drops such a value by `mem::drop<T>`, whose contract consumes
     /// `T(x)` and states no other effect, so a type whose drop runs a crate
-    /// struct's `Drop` or drop glue is refused: a caller would not see it.
+    /// `Drop` or record glue is refused: a caller would not see it.
     fn type_argument(&self, ty: &a::Ty) -> Result<Type, String> {
         if self.drop_runs_crate_code(ty) {
             return Err(unsupported(&format!(
-                "type parameter instantiated at `{}`, whose drop runs a crate struct's \
+                "type parameter instantiated at `{}`, whose drop runs the crate's \
                  `Drop` or frees its box fields",
                 self.describe_type(ty)
             )));
         }
         self.ty(ty)
     }
-    /// Whether dropping a value of `ty` runs a crate struct's own `Drop` or
-    /// the drop of a box it holds, directly or through the boxes around it.
-    /// Read from the declarations, since types are named before the
-    /// functions that drop them are.
+    /// Follow the actual arguments as well as the declared field types.
+    /// Neither can hide a checked destructor behind an abstract drop.
     fn drop_runs_crate_code(&self, ty: &a::Ty) -> bool {
         let a::TyKind::Adt(r) = ty.kind() else {
             return false;
         };
-        if self.dropping_structs.contains(&r.id) || self.record_holds_box(r.id) == Ok(true) {
+        if self.drop_types.explicit.contains(&r.id)
+            || self.drop_types.through_fields.contains(&r.id)
+            || self.record_holds_box(r.id) == Ok(true)
+        {
             return true;
         }
         r.generics
@@ -1935,33 +1947,63 @@ impl Adapter<'_> {
             .iter()
             .any(|argument| self.drop_runs_crate_code(argument))
     }
-    /// Register the destructor of this concrete or abstract record instance
-    /// if its fields need compiler-provided destruction.
-    fn drop_glue_of(&self, ty: &a::Ty) -> Result<Option<RustDestructor>, String> {
+    /// Like record glue, a method on an enum may be needed at different
+    /// arguments in the caller than in the checked implementation.
+    fn enum_destructor(&self, ty: &a::Ty, name: &str) -> Result<Option<String>, String> {
         let a::TyKind::Adt(r) = ty.kind() else {
             return Ok(None);
         };
-        let Some((glue, generic)) = self.drop_glues.get(&r.id) else {
+        if !self.drop_types.explicit.contains(&r.id) {
+            return Ok(None);
+        }
+        let method = *self
+            .destructors
+            .get(&r.id)
+            .ok_or_else(|| unsupported("enum Drop method not imported"))?;
+        self.destructor_instance(
+            method,
+            RustDestructor::Drop(name.to_owned()),
+            r.generics.types.iter(),
+        )
+        .map(Some)
+    }
+
+    /// Register the destructor of this concrete or abstract record instance
+    /// if its fields need compiler-provided destruction.
+    fn drop_glue_of(&self, ty: &a::Ty) -> Result<Option<String>, String> {
+        let a::TyKind::Adt(r) = ty.kind() else {
             return Ok(None);
         };
-        let Type::Record { name: record } = self.ty(ty)? else {
+        let Some(&glue) = self.drop_glues.get(&r.id) else {
+            return Ok(None);
+        };
+        let Type::Record { name } = self.ty(ty)? else {
             return Err(unsupported("drop glue of a non-record"));
         };
-        let target = RustDestructor { record };
-        if &target != generic {
-            let types = r
-                .generics
-                .types
-                .iter()
+        self.destructor_instance(glue, RustDestructor::Glue(name), r.generics.types.iter())
+            .map(Some)
+    }
+
+    /// An instance uses the contract of the checked generic method with
+    /// the receiver's type arguments, just like an ordinary generic call.
+    fn destructor_instance<'a>(
+        &self,
+        method: a::FunDeclId,
+        target: RustDestructor,
+        arguments: impl Iterator<Item = &'a a::Ty>,
+    ) -> Result<String, String> {
+        let function = target.contract_name();
+        if self.functions[&method] != function {
+            let types = arguments
                 .map(|argument| self.ty(argument).map(Some))
                 .collect::<Result<Vec<_>, _>>()?;
-            self.generic_instances.borrow_mut().insert(
-                GenericInstanceTarget::Destructor(target.clone()),
-                (*glue, types),
-            );
+            self.generic_instances
+                .borrow_mut()
+                .insert(GenericInstanceTarget::Destructor(target), (method, types));
         }
-        Ok(Some(target))
+        Ok(function)
     }
+
     /// Whether dropping a value of the crate struct `ty` runs code: its own
     /// `Drop`, or a field's drop, a box's or a struct's that runs code.
     fn record_has_drop_glue(&self, ty: &a::Ty) -> Result<bool, String> {
@@ -2356,10 +2398,20 @@ impl BodyAdapter<'_, '_> {
                 let Type::Record { name: record } = self.adapter.ty(&base.ty)? else {
                     return Err(unsupported("nonlocal record"));
                 };
-                E::Field {
-                    base: Box::new(self.place(base)?),
-                    record,
-                    field: declaration.name.clone(),
+                let base = self.place(base)?;
+                if matches!(base, E::EnumField { .. }) {
+                    E::EnumField {
+                        name: record,
+                        base: Box::new(base),
+                        variant: self.adapter.product_constructor(id)?,
+                        index: field.index(),
+                    }
+                } else {
+                    E::Field {
+                        base: Box::new(base),
+                        record,
+                        field: declaration.name.clone(),
+                    }
                 }
             }
             a::PlaceKind::Projection(
@@ -2478,6 +2530,36 @@ impl BodyAdapter<'_, '_> {
             result: None,
         })
     }
+    /// Moving a record into a variant packs its fields into one value.
+    /// The source object's storage still ends at its compiler storage event.
+    fn enum_operand(&self, operand: &a::Operand) -> Result<E, String> {
+        if let a::Operand::Move(place) | a::Operand::Copy(place) = operand
+            && let Type::Record { name } = self.adapter.ty(&place.ty)?
+        {
+            let base = self.place(place)?;
+            if matches!(base, E::EnumField { .. }) {
+                return Ok(base);
+            }
+            let id = self.adapter.struct_id(&place.ty)?;
+            let fields = self
+                .adapter
+                .fields(id)?
+                .iter()
+                .map(|field| E::Field {
+                    base: Box::new(base.clone()),
+                    record: name.clone(),
+                    field: field.name.clone(),
+                })
+                .collect();
+            return Ok(E::EnumConstruct {
+                name,
+                variant: self.adapter.product_constructor(id)?,
+                fields,
+            });
+        }
+        self.operand(operand)
+    }
+
     fn operand(&self, op: &a::Operand) -> Result<E, String> {
         match op {
             a::Operand::Copy(p) | a::Operand::Move(p) => {
@@ -2582,7 +2664,7 @@ impl BodyAdapter<'_, '_> {
                     variant: declared.name.clone(),
                     fields: fields
                         .iter()
-                        .map(|field| self.operand(field))
+                        .map(|field| self.enum_operand(field))
                         .collect::<Result<_, _>>()?,
                 }
             }
@@ -2704,13 +2786,10 @@ impl BodyAdapter<'_, '_> {
                 ) = &place.kind
                     && let a::PlaceKind::Projection(base, a::ProjectionElem::Deref) = &slice.kind
                     && matches!(slice.ty.kind(), a::TyKind::Slice(..))
-                    && let Type::Borrowed {
-                        constructor,
-                        element,
-                    } = self.adapter.ty(&base.ty)?
+                    && let Some((element, access)) = self.adapter.ty(&base.ty)?.slice_handle()
                 {
                     if *element != source
-                        || constructor != if mutable { "SliceMut" } else { "SliceRef" }
+                        || access != mutable
                         || self.adapter.ty(offset.ty())? != Type::Usize
                     {
                         return Err(unsupported("slice element borrow type mismatch"));
@@ -2932,7 +3011,25 @@ impl BodyAdapter<'_, '_> {
                             _,
                         ) if self.adapter.ty(&source.ty)? == self.adapter.ty(&p.ty)? => {
                             let a::PlaceKind::Local(source) = source.kind else {
-                                return Err(unsupported("partial move"));
+                                let base = self.place(source)?;
+                                if !matches!(base, E::EnumField { .. }) {
+                                    return Err(unsupported("partial move"));
+                                }
+                                let id = self.adapter.struct_id(&source.ty)?;
+                                let variant = self.adapter.product_constructor(id)?;
+                                let fields = (0..self.adapter.fields(id)?.len())
+                                    .map(|index| E::EnumField {
+                                        name: name.clone(),
+                                        base: Box::new(base.clone()),
+                                        variant: variant.clone(),
+                                        index,
+                                    })
+                                    .collect();
+                                return Ok(Some(S::Initialize {
+                                    target: self.local(target)?,
+                                    record: name,
+                                    fields,
+                                }));
                             };
                             if matches!(op, a::Operand::Copy(_)) {
                                 if !self.adapter.crate_mode {
@@ -3085,7 +3182,7 @@ impl BodyAdapter<'_, '_> {
         let local = self.local(local)?;
         let function = self
             .adapter
-            .box_library_function(super::standard_library::MEM_DROP, &value_type);
+            .owner_library_function(super::standard_library::MEM_DROP, &value_type);
         Ok(T::Call {
             function: function.into(),
             arguments: vec![E::Local {
@@ -3208,7 +3305,7 @@ impl BodyAdapter<'_, '_> {
                 let value_type = self.adapter.ty(&place.ty)?;
                 let function = self
                     .adapter
-                    .box_library_function(super::standard_library::MEM_DROP, &value_type);
+                    .owner_library_function(super::standard_library::MEM_DROP, &value_type);
                 T::Call {
                     function: function.into(),
                     arguments: vec![self.operand(&a::Operand::Move(place.clone()))?],
@@ -3227,7 +3324,7 @@ impl BodyAdapter<'_, '_> {
                 ..
             } if matches!(
                 self.adapter.ty(&place.ty),
-                Ok(Type::Box { .. } | Type::Enum { .. } | Type::Vec { .. })
+                Ok(Type::Box { .. } | Type::Enum { .. } | Type::Collection { .. })
             ) =>
             {
                 let a::PlaceKind::Local(local) = place.kind else {
@@ -3345,7 +3442,7 @@ impl BodyAdapter<'_, '_> {
                         return Err(unsupported("`Box` drop operand"));
                     };
                     self.adapter
-                        .box_library_function(super::standard_library::BOX_DROP, &pointee);
+                        .owner_library_function(super::standard_library::BOX_DROP, &pointee);
                     return Ok(T::DropValue {
                         local: self.local(*local)?,
                         action: out::ValueDrop::Box {
@@ -3378,7 +3475,7 @@ impl BodyAdapter<'_, '_> {
                     // The library's `Box::new<T>`, whose contract is the box.
                     let function = self
                         .adapter
-                        .box_library_function(super::standard_library::BOX_NEW, &pointee);
+                        .owner_library_function(super::standard_library::BOX_NEW, &pointee);
                     // A struct moves into the box from its local; a scalar is
                     // a value, `Box::new(0u32)`.
                     let (argument, owned_arguments) = match (&pointee, operand) {
@@ -3470,8 +3567,8 @@ impl BodyAdapter<'_, '_> {
                     Adapter::slice_split_at_call,
                     Adapter::option_take_method_call,
                     Adapter::mem_swap_call,
-                    Adapter::vec_method_call,
-                    Adapter::optional_vec_method,
+                    Adapter::indexed_method_call,
+                    Adapter::optional_slice_method,
                     Adapter::borrowed_method_call,
                 ] {
                     let Some(function) = recognize(self.adapter, callee, ptr, call)? else {
@@ -3547,7 +3644,7 @@ impl BodyAdapter<'_, '_> {
                             | Type::Box { .. }
                             | Type::Enum { .. }
                             | Type::Parameter { .. }
-                            | Type::Vec { .. }
+                            | Type::Collection { .. }
                     ) {
                         return Ok(T::DropValue {
                             local: self.local(local)?,
@@ -3889,21 +3986,7 @@ pub(super) fn decode_with_interfaces(
         enums: BTreeMap::new(),
         functions: BTreeMap::new(),
         destructors: BTreeMap::new(),
-        dropping_structs: krate
-            .trait_impls
-            .iter()
-            .filter(|imp| {
-                imp.item_meta.is_local
-                    && krate
-                        .trait_decls
-                        .get(imp.impl_trait.id)
-                        .is_some_and(|tr| tr.item_meta.lang_item == Some(LangItem::Drop))
-            })
-            .filter_map(|imp| match imp.impl_trait.generics.types.first()?.kind() {
-                a::TyKind::Adt(r) => Some(r.id),
-                _ => None,
-            })
-            .collect(),
+        drop_types: drop_types::DropTypes::of(&krate),
         drop_glues: BTreeMap::new(),
         closure_shims: BTreeMap::new(),
         closure_declarations: krate
@@ -3928,6 +4011,7 @@ pub(super) fn decode_with_interfaces(
         generic_records: BTreeMap::new(),
         record_instances: std::cell::RefCell::default(),
         enum_instances: std::cell::RefCell::default(),
+        value_glue: std::cell::RefCell::default(),
         core_methods: std::cell::RefCell::default(),
         instance_layouts: &instance_layouts,
         instance_offsets: instance_offsets.as_ref(),
@@ -3977,18 +4061,29 @@ pub(super) fn decode_with_interfaces(
             }
             // An enum is a value the sidecar names as a `spec enum`.
             if let a::TypeDeclKind::Enum(_) = &record.kind {
-                if !record.generics.types.is_empty()
-                    || !record.generics.const_generics.is_empty()
+                if !record.generics.const_generics.is_empty()
+                    || !record.generics.regions.is_empty()
                     || !matches!(record.src, a::TypeSource::Normal)
                 {
-                    return Err(refuse("generic enum"));
+                    return Err(refuse(
+                        "enum with const or lifetime parameters or generated source",
+                    ));
                 }
-                if crate_config.is_some() {
-                    return Err(refuse("enum in a crate unit"));
+                if !record.generics.types.is_empty()
+                    && adapter
+                        .parameters_bound_by(&record.generics, LangItem::Sized)
+                        .len()
+                        != record.generics.types.len()
+                {
+                    return Err(context(closures::unsized_parameter()));
                 }
-                adapter
-                    .enums
-                    .insert(id, simple_name(&record.item_meta.name, &krate.crate_name)?);
+                let name = if crate_config.is_some() {
+                    qualified_item_name(&record.item_meta.name, &krate.crate_name)
+                        .map_err(|_| refuse("nested or generated enum in a crate unit"))?
+                } else {
+                    simple_name(&record.item_meta.name, &krate.crate_name)?
+                };
+                adapter.enums.insert(id, name);
                 continue;
             }
             if !record.generics.types.is_empty()
@@ -4131,9 +4226,9 @@ pub(super) fn decode_with_interfaces(
                         let Type::Record { name } = record else {
                             return Err(unsupported("drop glue of a non-record"));
                         };
-                        let target = RustDestructor { record: name };
+                        let target = RustDestructor::Glue(name);
                         adapter.functions.insert(id, target.contract_name());
-                        adapter.drop_glues.insert(rec, (id, target));
+                        adapter.drop_glues.insert(rec, id);
                         continue;
                     }
                     // A closure's `Fn::call` is the closure; its `FnMut` and
@@ -4196,17 +4291,32 @@ pub(super) fn decode_with_interfaces(
                         .trait_impls
                         .get(impl_ref.id)
                         .ok_or_else(|| unsupported("missing Drop impl"))?;
-                    let rec = adapter.record_id(
-                        imp.impl_trait
-                            .generics
-                            .types
-                            .first()
-                            .ok_or_else(|| unsupported("missing Drop receiver"))?,
-                    )?;
+                    let receiver = imp
+                        .impl_trait
+                        .generics
+                        .types
+                        .first()
+                        .ok_or_else(|| unsupported("missing Drop receiver"))?;
+                    let (rec, name) = match receiver.kind() {
+                        a::TyKind::Adt(r) if adapter.enums.contains_key(&r.id) => {
+                            let ty = adapter.with_callable_parameters(
+                                adapter.callable_type_parameters(&f.generics)?,
+                                || adapter.ty(receiver),
+                            )?;
+                            let Type::Enum { name } = ty else {
+                                return Err(unsupported("non-enum Drop receiver"));
+                            };
+                            (r.id, name)
+                        }
+                        _ => {
+                            let rec = adapter.record_id(receiver)?;
+                            (rec, adapter.records[&rec].clone())
+                        }
+                    };
                     if adapter.destructors.insert(rec, id).is_some() {
                         return Err(unsupported("duplicate destructor"));
                     }
-                    format!("{}_drop", adapter.records[&rec])
+                    RustDestructor::Drop(name).contract_name()
                 }
                 // A `dyn Fn` value's vtable and its shims carry no behavior the
                 // importer reads: a call through the value is checked against a
@@ -4282,12 +4392,18 @@ pub(super) fn decode_with_interfaces(
         return Err(unsupported("destructor of a struct holding a box"));
     }
     for id in adapter.destructors.keys() {
-        if adapter
+        if adapter.enums.contains_key(id) {
+            continue;
+        }
+        if let Some(owner) = adapter
             .fields(*id)?
             .iter()
-            .any(|field| adapter.holds_vec(&field.ty))
+            .find_map(|field| adapter.held_collection(&field.ty))
         {
-            return Err(unsupported("destructor of a struct holding a vector"));
+            return Err(unsupported(&format!(
+                "destructor of a struct holding `{}`",
+                owner.name
+            )));
         }
     }
     let mut records = Vec::new();
@@ -4342,6 +4458,7 @@ pub(super) fn decode_with_interfaces(
             symbolic: false,
         });
     }
+    let mut enum_templates = BTreeMap::new();
     for (id, name) in &adapter.enums {
         if !krate.type_decls[*id].item_meta.is_local {
             if adapter
@@ -4354,49 +4471,28 @@ pub(super) fn decode_with_interfaces(
             }
             continue;
         }
-        let a::TypeDeclKind::Enum(variants) = &krate.type_decls[*id].kind else {
-            return Err(unsupported("enum declaration"));
-        };
-        let mut exported = Vec::new();
-        for variant in variants.iter() {
-            let mut fields = Vec::new();
-            for field in variant.fields.iter() {
-                let ty = adapter.ty(&field.ty)?;
-                if !ty.is_scalar() {
-                    return Err(unsupported("enum field other than an integer or bool"));
-                }
-                fields.push(ty);
+        if krate.type_decls[*id].generics.types.is_empty() {
+            if !adapter.enum_instances.borrow().names.contains(name) {
+                adapter.record_local_enum(*id, name, Vec::new(), Vec::new())?;
             }
-            exported.push(out::Variant {
-                name: variant.name.clone(),
-                field_names: if variant.fields.iter().any(|field| !field.is_positional) {
-                    variant
-                        .fields
-                        .iter()
-                        .map(|field| field.name.clone())
-                        .collect()
-                } else {
-                    Vec::new()
-                },
-                fields,
-            });
+        } else {
+            enum_templates.insert(name.clone(), adapter.enum_template(*id)?);
         }
-        if exported.is_empty() {
-            return Err(unsupported("enum without variants"));
-        }
-        enums.push(out::Enum {
-            name: name.clone(),
-            generic: None,
-            arguments: Vec::new(),
-            variants: exported,
-        });
     }
     let mut functions = Vec::new();
-    let mut used_names = BTreeSet::new();
+    let mut function_indices = BTreeMap::new();
+    let glue_methods = adapter
+        .drop_glues
+        .values()
+        .copied()
+        .collect::<BTreeSet<_>>();
     // Each source file parsed once, for its functions' statements as written.
     let mut parsed_files = BTreeMap::<usize, Option<syn::File>>::new();
     for (id, name) in &adapter.functions {
-        if !used_names.insert(name.as_str()) {
+        if function_indices
+            .insert(name.as_str(), functions.len())
+            .is_some()
+        {
             return Err(unsupported("colliding proof function names"));
         }
         let f = &krate.fun_decls[*id];
@@ -4446,7 +4542,7 @@ pub(super) fn decode_with_interfaces(
         };
         // Drop glue's parameter is unnamed; its sidecar contract, as a
         // `Drop` method's, names it `self`.
-        let drop_glue = adapter.drop_glues.values().any(|(glue, _)| glue == id);
+        let drop_glue = glue_methods.contains(id);
         if drop_glue && let Some(receiver) = current.to_mut().locals.locals.get_mut(1) {
             receiver.name.get_or_insert_with(|| "self".into());
         }
@@ -4667,12 +4763,6 @@ pub(super) fn decode_with_interfaces(
                 (at.end.line as usize, at.end.col as usize),
             ))
         };
-        let literal_at = |span| {
-            written
-                .compound_literals
-                .get(&written_range(span)?)
-                .copied()
-        };
         // Find the scalar backing objects before converting storage markers.
         let mut borrowed_occurrences = BTreeMap::<_, Option<a::LocalId>>::new();
         if !written.borrows.is_empty() {
@@ -4746,7 +4836,7 @@ pub(super) fn decode_with_interfaces(
                     [
                         S::Assign {
                             target: E::Local { name },
-                            value: E::Array { .. } | E::Repeat { .. },
+                            value: E::Array { .. } | E::Repeat { .. } | E::EnumConstruct { .. },
                         },
                     ] => Some(name),
                     [S::Initialize { target, .. }] => Some(target),
@@ -4756,11 +4846,15 @@ pub(super) fn decode_with_interfaces(
                     && temporaries.contains(name)
                     && let u::StatementKind::Assign(place, _) = &s.kind
                     && let Some(local) = place.as_local()
-                    && let Some(ordinal) = literal_at(s.span)
-                    && literal_at(b.body.locals.locals[local].span) == Some(ordinal)
-                    && literal_initializers.insert(ordinal, name.clone()).is_some()
+                    && let Some(range) = written_range(s.span)
+                    && written_range(b.body.locals.locals[local].span) == Some(range)
+                    && (written.compound_literals.contains_key(&range)
+                        || matches!(place.ty.kind(), a::TyKind::Adt(r)
+                            if b.adapter.drop_types.explicit.contains(&r.id)
+                                && b.adapter.enums.contains_key(&r.id)))
+                    && literal_initializers.insert(range, name.clone()).is_some()
                 {
-                    ambiguous_literals.insert(ordinal);
+                    ambiguous_literals.insert(range);
                 }
                 statements.extend(converted);
             }
@@ -4834,6 +4928,7 @@ pub(super) fn decode_with_interfaces(
         // folding its earlier arguments. Otherwise the copy in f(&*v, x)
         // separates the reborrow from its sole read.
         temporaries::bind_owned_call_arguments(&mut locals, &mut blocks, &temporaries);
+        temporaries::bind_enum_operands(&mut locals, &mut blocks, &temporaries);
         temporaries::substitute_pure_values(
             &mut locals,
             &mut blocks,
@@ -4844,7 +4939,7 @@ pub(super) fn decode_with_interfaces(
         // Dead pure writes, such as a drop flag or a discriminant the
         // branch re-tests, would otherwise hide a call result's shape.
         temporaries::remove_unused(&mut locals, &mut blocks, &temporaries);
-        let nested = temporaries::vector_receivers(
+        let nested = temporaries::slice_receivers(
             &mut locals,
             &mut blocks,
             &temporaries,
@@ -4879,13 +4974,27 @@ pub(super) fn decode_with_interfaces(
         let kept: BTreeSet<_> = locals.iter().map(|local| &local.name).collect();
         spellings.retain(|key, _| kept.contains(key));
         temporaries.retain(|key| kept.contains(key));
-        let compound_literals = literal_initializers
-            .into_iter()
-            .filter(|(ordinal, local)| {
-                kept.contains(&local) && !ambiguous_literals.contains(ordinal)
-            })
-            .map(|(ordinal, local)| (local, ordinal))
-            .collect();
+        // A constructor such as drop(Cleanup::Value(x)) materializes
+        // a receiver whose contents the callee's precondition can read.
+        // Keep the existing array and struct ordinals. Additional enum
+        // constructors follow them in source order, independently of MIR
+        // block order.
+        let mut next = written.compound_literals.len();
+        let mut compound_literals = BTreeMap::new();
+        for (range, local) in literal_initializers {
+            if kept.contains(&local) && !ambiguous_literals.contains(&range) {
+                let ordinal = match written.compound_literals.get(&range) {
+                    Some(&ordinal) => ordinal,
+                    None => {
+                        let ordinal = u32::try_from(next)
+                            .map_err(|_| unsupported("too many compound literals"))?;
+                        next += 1;
+                        ordinal
+                    }
+                };
+                compound_literals.insert(local, ordinal);
+            }
+        }
         let borrowed_scalars = borrowed_scalars
             .into_iter()
             .filter_map(|(local, ordinal)| {
@@ -4945,7 +5054,7 @@ pub(super) fn decode_with_interfaces(
             continue;
         }
         for function in adapter.interface_functions(id)? {
-            if used_names.contains(function.name.as_str()) {
+            if function_indices.contains_key(function.name.as_str()) {
                 return Err(unsupported("colliding proof function names"));
             }
             functions.push(function);
@@ -4963,17 +5072,14 @@ pub(super) fn decode_with_interfaces(
     // the generic function's, which is verified once for every type.
     for (target, (id, types)) in adapter.generic_instances.borrow().iter() {
         let name = target.contract_name();
-        if used_names.contains(name.as_str()) {
+        if function_indices.contains_key(name.as_str()) {
             return Err(unsupported("colliding proof function names"));
         }
         let generic_name = adapter
             .functions
             .get(id)
             .ok_or_else(|| unsupported("unmodeled generic function"))?;
-        let generic = functions
-            .iter()
-            .find(|function| &function.name == generic_name)
-            .ok_or_else(|| unsupported("generic function not imported"))?;
+        let generic = &functions[function_indices[generic_name.as_str()]];
         let callee = &krate.fun_decls[*id];
         let (inputs, output) = adapter.signature_types_at(callee, types)?;
         let parameters = generic
@@ -4992,22 +5098,27 @@ pub(super) fn decode_with_interfaces(
             ..external_declaration(name, output, parameters, generic.span.clone())
         });
     }
+    functions.extend(adapter.value_glue.take().into_values());
     for (name, function) in adapter.core_methods.take() {
         // A native integer slice has no opaque range interface. Its
         // conversion is only accepted as part of a checked Vec receiver.
-        if vec_methods::native_receiver(&function) {
+        if indexed_methods::native_receiver(&function) {
             continue;
         }
         // The crate `Box`'s own `new<T>` would take the contract of the
         // library's, which its instances name alike, `Box::new<T>`.
         let (generic, _) = super::names::split_type_arguments(&name);
-        if used_names.contains(name.as_str()) || used_names.contains(generic.as_str()) {
+        if function_indices.contains_key(name.as_str())
+            || function_indices.contains_key(generic.as_str())
+        {
             return Err(unsupported("colliding proof function names"));
         }
         if let Some(loan) = super::standard_library::returned_loan(&function) {
             let expiry = loan.expiry.name();
             let (generic, _) = super::names::split_type_arguments(expiry);
-            if used_names.contains(expiry) || used_names.contains(generic.as_str()) {
+            if function_indices.contains_key(expiry)
+                || function_indices.contains_key(generic.as_str())
+            {
                 return Err(unsupported("colliding proof function names"));
             }
             functions.push(expiry_declaration(&function, &loan));
@@ -5060,7 +5171,8 @@ pub(super) fn decode_with_interfaces(
             // order its fields in any way.
             let mut least = 1;
             for ty in &field_types {
-                least = value_layouts::least_alignment(ty)?.max(least);
+                least =
+                    value_layouts::least_alignment(ty, &adapter.value_layouts.borrow())?.max(least);
             }
             let layout = adapter.record_layouts.borrow_mut().remove(&name);
             let symbolic = layout.is_none();
@@ -5103,32 +5215,9 @@ pub(super) fn decode_with_interfaces(
             });
         }
     }
-    // Each instance of a library enum, with its variants' fields at the
-    // instance's arguments.
-    for (name, generic, arguments) in adapter.enum_instances.into_inner().ordered {
-        let variant = |name: &str, fields: Vec<Type>| out::Variant {
-            name: name.into(),
-            field_names: Vec::new(),
-            fields,
-        };
-        let exported = match (generic.as_str(), arguments.as_slice()) {
-            ("Option", [payload]) => vec![
-                variant("None", vec![]),
-                variant("Some", vec![payload.clone()]),
-            ],
-            ("Result", [ok, err]) => vec![
-                variant("Ok", vec![ok.clone()]),
-                variant("Err", vec![err.clone()]),
-            ],
-            _ => return Err(unsupported("library enum instance")),
-        };
-        enums.push(out::Enum {
-            name,
-            generic: Some(generic),
-            arguments,
-            variants: exported,
-        });
-    }
+    let instances = adapter.enum_instances.into_inner();
+    enum_templates.extend(instances.products);
+    enums.extend(instances.ordered);
     Ok(out::RustExport {
         schema: out::SCHEMA,
         compiler_commit: profile::get().compiler_commit.clone(),
@@ -5140,6 +5229,7 @@ pub(super) fn decode_with_interfaces(
         logical_source: source.into(),
         records,
         enums,
+        enum_templates,
         value_layouts: adapter
             .value_layouts
             .into_inner()

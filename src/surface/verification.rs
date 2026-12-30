@@ -1638,6 +1638,7 @@ pub fn c_incremental_selection(
         // struct. Its parsed text does not change with that size.
         record_sizes,
         program_function_names,
+        interface_callbacks,
         library_imports,
         verify_interfaces,
         c_library_values,
@@ -1676,6 +1677,7 @@ pub fn c_incremental_selection(
     });
     let shared_environment_changed = renamed_function
         || *record_sizes != baseline_file.record_sizes
+        || *interface_callbacks != baseline_file.interface_callbacks
         || *library_imports != baseline_file.library_imports
         || *verify_interfaces != baseline_file.verify_interfaces
         || *c_library_values != baseline_file.c_library_values
@@ -3244,7 +3246,7 @@ fn verify_program_in_context(
             executing_function_name(&termination_kernel_names, interface.signature().name())
         })
         .collect();
-    let mut dispatch = termination_dispatch(&parsed_sources);
+    let mut dispatch = termination_dispatch(&parsed_sources, &file.interface_callbacks);
     for assumed in calls_back {
         dispatch
             .entry(assumed)
@@ -3513,27 +3515,7 @@ pub(in crate::surface) fn verification_required_functions(
     function_name: &str,
 ) -> Result<BTreeSet<String>, ClickError> {
     let function_blocks = combined_external_function_blocks(file)?;
-    verification_required_functions_with_blocks(
-        parsed_sources,
-        function_name,
-        &function_blocks,
-        file.selected_thread_runtime(),
-    )
-}
-
-fn verification_required_functions_with_blocks(
-    parsed_sources: &BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>,
-    function_name: &str,
-    function_blocks: &[FunctionBlock],
-    runtime: crate::languages::c::thread_runtime::CThreadRuntime,
-) -> Result<BTreeSet<String>, ClickError> {
-    required_functions(
-        parsed_sources,
-        function_name,
-        function_blocks,
-        runtime,
-        None,
-    )
+    required_functions(file, parsed_sources, function_name, &function_blocks, None)
 }
 
 /// What the assumption report's closure walk records beside the closure.
@@ -3570,12 +3552,13 @@ fn undefined_callee(name: &str) -> ClickError {
 /// uses and follows the calls of a body a typed frontend lowered itself, so
 /// that a C++ or Rust function's library interfaces are reported.
 fn required_functions(
+    file: &ClickFile,
     parsed_sources: &BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>,
     function_name: &str,
     function_blocks: &[FunctionBlock],
-    runtime: crate::languages::c::thread_runtime::CThreadRuntime,
     mut report: Option<AssumptionWalk<'_>>,
 ) -> Result<BTreeSet<String>, ClickError> {
+    let runtime = file.selected_thread_runtime();
     // A function address names a translation-unit-local function by its
     // file-qualified kernel name: keep that identity and find the
     // declaration written for that definition.
@@ -3640,6 +3623,16 @@ fn required_functions(
             }
             return Err(undefined_callee(&name));
         };
+        // Include bodies reached through the interface even though those
+        // calls do not appear as source-language statements.
+        if let Some(callees) = file.interface_callbacks.get(&name) {
+            pending.extend(callees.iter().cloned());
+        }
+        if parsed.rust_destructor().is_some()
+            && let Some(generic) = parsed.generic_instance()
+        {
+            pending.push(generic.to_owned());
+        }
         let Some(report) = report.as_mut() else {
             pending.extend(c_statement_calls(parsed));
             continue;
@@ -4093,10 +4086,10 @@ fn program_assumptions_parsed(
         let mut operations = BTreeSet::new();
         let mut virtual_methods = BTreeSet::new();
         let required = required_functions(
+            file,
             parsed_sources,
             function.signature().name(),
             &function_blocks,
-            file.selected_thread_runtime(),
             Some(AssumptionWalk {
                 operations: &mut operations,
                 externals: &external_families,
@@ -4107,6 +4100,16 @@ fn program_assumptions_parsed(
         let mut assumed = required
             .iter()
             .filter_map(|name| {
+                // The generic declaration is already in the closure. Its
+                // generated specialization is not a separate assumption.
+                if let Some((_, function)) = parsed_sources.get(name)
+                    && function.rust_destructor().is_some()
+                    && function
+                        .generic_instance()
+                        .is_some_and(|generic| required.contains(generic))
+                {
+                    return None;
+                }
                 let name = parsed_sources
                     .get(name)
                     .map_or(name.as_str(), |(_, function)| {
@@ -4320,7 +4323,9 @@ pub(in crate::surface) fn c_statement_calls(
 }
 
 impl parser::FunctionLocals {
-    fn for_function(function: &crate::languages::interface::ImportedFunction) -> Self {
+    pub(in crate::surface) fn for_function(
+        function: &crate::languages::interface::ImportedFunction,
+    ) -> Self {
         // Resolve a bare spelling only if all its declarations agree. A
         // qualified reference retains the exact type even across shadowing.
         let mut types: BTreeMap<String, Option<InterfaceType>> = BTreeMap::new();
@@ -4341,8 +4346,29 @@ impl parser::FunctionLocals {
                 })
                 .or_insert(Some(ty));
         }
+        let hidden_objects = function
+            .global_declarations()
+            .named_declarations()
+            .filter(|(name, _)| types.contains_key(*name))
+            .map(|(name, declaration)| (name.to_owned(), declaration))
+            .collect::<BTreeMap<_, _>>();
+        let disagreeing = types
+            .iter()
+            .filter(|(_, ty)| ty.is_none())
+            .map(|(name, _)| name.clone())
+            .collect::<BTreeSet<_>>();
+        let contested = !hidden_objects.is_empty()
+            || !disagreeing.is_empty()
+            || (function.parameters().iter()).any(|parameter| types.contains_key(parameter.name()));
+        let statement_names = contested
+            .then(|| lowering::SourceExecutionLayout::for_function(function).ok())
+            .flatten()
+            .map(|layout| parser::StatementNames::new(layout, function.shared_local_types()));
         Self {
             execution_name: Some(function.name().to_string()),
+            hidden_objects: hidden_objects.into(),
+            disagreeing: disagreeing.into(),
+            statement_names,
             types: types
                 .into_iter()
                 .filter_map(|(name, ty)| Some((name, ty?)))
@@ -4355,6 +4381,23 @@ impl parser::FunctionLocals {
                 .collect::<BTreeSet<_>>()
                 .into(),
             loop_iterators: function.loop_iterators().to_vec(),
+        }
+    }
+
+    /// Whether the objects `name` means in different parts of the function
+    /// differ in type, so that a read depends on which one it means.
+    pub(in crate::surface) fn contests(
+        &self,
+        name: &str,
+        parameter: Option<InterfaceType>,
+    ) -> bool {
+        let Some(&local) = self.types.get(name) else {
+            return self.disagreeing.contains(name);
+        };
+        match (parameter, self.hidden_objects.get(name)) {
+            (Some(parameter), _) => parameter != local,
+            (None, Some(&hidden)) => hidden != StorageDeclaration::Complete(local.to_kernel_type()),
+            (None, None) => false,
         }
     }
 
@@ -5693,19 +5736,36 @@ fn record_never_address_taken_locals(
 
 /// Names a prepared declaration's positional parameters from its sidecar
 /// contract. The head is still checked against the imported types.
-fn named_by_extern_head(
+pub(in crate::surface) fn named_by_extern_head(
     blocks: &BTreeMap<&str, &FunctionBlock>,
     function: &crate::languages::interface::ImportedFunction,
     language: crate::languages::SourceLanguage,
 ) -> Result<crate::languages::interface::ImportedFunction, ClickError> {
-    if !function.has_positional_parameters() {
+    // Neither has a body here. Executing its empty stand-in would prove
+    // whatever doing nothing establishes.
+    let bodyless = if function.generic_instance().is_some() {
+        Some(
+            "is an instance of a generic function and has no body of its own to verify; \
+             write the contract once, on the generic function",
+        )
+    } else if function.is_pure_virtual() {
+        Some(
+            "is a pure virtual method and has no body to verify; state its contract with \
+             `extern`, or write the contract on the override",
+        )
+    } else {
+        None
+    };
+    if bodyless.is_none() && !function.has_positional_parameters() {
         return Ok(function.clone());
     }
     let Some(block) = blocks.get(function.source_name()) else {
         return Ok(function.clone());
     };
     if !block.is_external() {
-        let reason = if language == crate::languages::SourceLanguage::Rust {
+        let reason = if let Some(reason) = bodyless {
+            reason
+        } else if language == crate::languages::SourceLanguage::Rust {
             "is declared in an `extern` block and has no body to verify; state its contract with `extern fn`"
         } else {
             "is an external declaration and has no body to verify; state its contract with `extern`"
@@ -6681,14 +6741,16 @@ mod override_contract_scaling_tests {
 /// The bodies a call to each dispatching declaration may execute beyond its
 /// own: a trait method's interface runs any implementation of it, a virtual
 /// method any override, and a generic function's instance the generic
-/// function. The C++ importer refuses recursion within one translation unit;
+/// function. A library operation can itself run a checked destructor.
+/// The C++ importer refuses recursion within one translation unit;
 /// these edges find a cycle that crosses two.
 fn termination_dispatch(
     parsed_sources: &BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>,
+    callbacks: &InterfaceCallbacks,
 ) -> crate::kernel::TerminationDispatch {
     use crate::languages::rust::names::{generic_interface_method, is_rust_name};
 
-    let mut dispatch = crate::kernel::TerminationDispatch::new();
+    let mut dispatch = callbacks.clone();
     let mut generic_interfaces = BTreeMap::<_, BTreeSet<String>>::new();
     for (_, function) in parsed_sources.values() {
         if let Some(generic) = function.generic_instance() {
@@ -7853,6 +7915,7 @@ pub(in crate::surface) fn composite_resource_definitions(
                 contains,
                 facts,
             )
+            .with_program_resource_arms(body.payloads.clone())
             .with_facts_read_counts(facts_read_counts)
             .with_authorized(definition.is_authorized())
             // A field-bearing abstract resource's body is empty, and no proof

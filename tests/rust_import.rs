@@ -4381,6 +4381,59 @@ fn rust_result_refuses_error_conversion_and_unsupported_payloads() {
     }
 }
 
+// A generic function lends an `Option<T>` local whose size it does not know. The
+// callee's `owns *o` hands the whole value back written, so the next callee may
+// read it, also in the next pass of a loop.
+#[test]
+fn charon_a_generic_option_is_lent_again_after_a_callee_wrote_it() {
+    let source = include_str!("../design/charon-trial/generic-option-loans/loans.click");
+    let p = Project::from_fixture("design/charon-trial/generic-option-loans");
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{error:?}"));
+
+    // A callee that may leave the value unwritten ends what the loop head knows.
+    let written = "    owns *o;\n    ensures *o == Option<T>::None;";
+    let unwritten = "    consumes *o;\n    produces uninitialized(*o);";
+    assert!(source.contains(written));
+    let error = verify_rust_proof_after(
+        &source.replace(written, unwritten),
+        &prepared,
+        "fn generic_option_loans::repeated<",
+    )
+    .expect_err("the next pass reads a value that may be unwritten");
+    let report = error.report();
+    assert!(
+        report.contains("does not reach the loop-head state"),
+        "{report}"
+    );
+}
+
+// A loop runs beside a generic pair in two parts, one field and the rest. The
+// pair is written after it only when both parts are.
+#[test]
+fn charon_a_loop_does_not_write_a_generic_field_beside_it() {
+    let source = include_str!("../design/charon-trial/generic-option-loans/loans.click");
+    let p = Project::from_fixture("design/charon-trial/generic-option-loans");
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    let paired = "fn generic_option_loans::paired<";
+    verify_rust_proof_after(source, &prepared, paired)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    let written = "v: T) {\n    owns p.first;";
+    let unwritten = "v: T) {\n    consumes p.first;\n    produces uninitialized(p.first);";
+    assert!(source.contains(written));
+    let error = verify_rust_proof_after(&source.replace(written, unwritten), &prepared, paired)
+        .expect_err("`settle` reads a field that may be unwritten");
+    let report = error.report();
+    assert!(
+        report.contains("the caller has not initialized every byte of it"),
+        "{report}"
+    );
+}
+
 const OPTION_REF_SIDECAR: &str = include_str!("../design/charon-trial/option-refs/refs.click");
 
 // A reference to an `Option` reads, writes and matches one `Option` value. A
@@ -8083,6 +8136,874 @@ fn borrow::f(o: Option<Box<u32>>, n: u32) -> Box<u32> {
     );
 }
 
+#[cfg(not(feature = "fast-gate"))]
+fn check_rust_round_trip(directory: &str, sidecar: &str) -> String {
+    let p = Project::from_fixture(directory);
+    // `Project::cli` leaves audits out unless the whole nightly suite runs.
+    let output = Command::new(env!("CARGO_BIN_EXE_click"))
+        .args(["audit", "raise-lower", "--records"])
+        .arg(p.root.join("records"))
+        .arg(p.root.join(sidecar))
+        .output()
+        .unwrap();
+    let report = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{report}");
+    // The audit reports a failing fact without failing, and also succeeds
+    // when a proof does not verify and it checks nothing.
+    assert!(!report.contains("did not verify"), "{report}");
+    assert!(!report.contains(" of 0 facts checked"), "{report}");
+    assert!(report.contains("audit: 0 failing of "), "{report}");
+    fs::read_to_string(p.root.join("records/raise-lower.tsv")).unwrap()
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: raise-lower audit"]
+fn charon_enum_payload_containment_round_trips_through_nested_binders() {
+    let records = check_rust_round_trip("design/charon-trial/owned-variants", "slot.click");
+    let mut facts = records.lines().filter_map(|row| row.split('\t').nth(6));
+    // The same pattern binding is both an owned child of Err and the
+    // parent of Some's box. Check that both facts actually occurred.
+    assert!(
+        facts
+            .clone()
+            .any(|fact| fact.starts_with("contains(Result<")
+                && fact.ends_with(", Option<Box<E>>(o))"))
+    );
+    assert!(facts.any(|fact| fact == "contains(Option<Box<E>>(o), Box<E>(b))"));
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: nested enum owners and search-free proof replay"]
+fn charon_declared_enum_fields_compose_at_their_actual_arguments() {
+    let source = include_str!("../design/charon-trial/enum-composition/slot.click");
+    let prepared = replay_rust_functions(
+        "enum-composition",
+        source,
+        &["collect", "unpack", "dispose", "pack", "take"],
+    );
+    for (function, before, after, expected) in [
+        (
+            "dispose",
+            "match batch {",
+            "unfold(enum_composition::Batch<E, T>(batch));\n            match batch {",
+            "needs a known enum constructor",
+        ),
+        (
+            "dispose",
+            "unfold(Box<T>(e));",
+            "unfold(Box<E>(e));",
+            "does not match the parameter type",
+        ),
+        (
+            "unpack",
+            "fold(Result<Vec<Option<Box<T>>>, Box<E>>(result));",
+            "fold(enum_composition::Batch<T, E>(input));\n            fold(Result<Vec<Option<Box<T>>>, Box<E>>(result));",
+            "missing resource fact",
+        ),
+        (
+            "take",
+            "fold(Option<T>(result));",
+            "fold(Option<enum_composition::Tagged<T>>(input));\n                    fold(Option<T>(result));",
+            "missing resource fact",
+        ),
+        // The layout of Option<u32> is no guarantee about Option<T>.
+        (
+            "take",
+            "-> Option<T> {",
+            "-> Option<T> {\n    ensures sizeof(Option<T>) == 8u64;",
+            "unclosed goal",
+        ),
+        (
+            "take",
+            "-> Option<T> {",
+            "-> Option<T> {\n    ensures alignof(Option<T>) == 4u64;",
+            "unclosed goal",
+        ),
+    ] {
+        let invalid = source.replacen(before, after, 1);
+        assert_ne!(invalid, source);
+        let head = format!("fn enum_composition::{function}<");
+        let error = verify_rust_proof_after(&invalid, &prepared, &head)
+            .expect_err("an instance must respect its own field types, resources and layout");
+        let report = error.report();
+        assert!(report.contains(expected), "{report}");
+    }
+    let records = check_rust_round_trip("design/charon-trial/enum-composition", "slot.click");
+    let mut facts = records.lines().filter_map(|row| row.split('\t').nth(6));
+    assert!(
+        facts.any(|fact| fact == "contains(enum_composition::Envelope<T, E>(input), Box<T>(b))")
+    );
+    assert!(facts.any(|fact| fact.starts_with("contains(Option<enum_composition::Tagged<T>>(input), T(")));
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: live Charon extraction of a recursive enum"]
+fn charon_refuses_recursive_enum_payloads() {
+    let project = Project::new(
+        "pub enum List { Many(Vec<List>), Empty }
+         pub fn dispose(x: List) { let _ = x; }",
+    );
+    let error = project.refresh().unwrap_err();
+    assert!(error.contains("recursive enum payload"), "{error}");
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: stored enum layouts and adjacent field writes"]
+fn charon_stored_enums_use_the_compiler_size_and_alignment() {
+    let source = include_str!("../design/charon-trial/enum-layouts/slot.click");
+    let prepared = replay_rust_functions(
+        "enum-layouts",
+        source,
+        &["store", "store_count", "take", "read", "write", "tiny"],
+    );
+    for (function, before, after) in [
+        (
+            "store",
+            "sizeof(Option<u32>) == 8u64",
+            "sizeof(Option<u32>) == 4u64",
+        ),
+        (
+            "store",
+            "alignof(Option<u32>) == 4u64",
+            "alignof(Option<u32>) == 8u64",
+        ),
+        ("store", "s.count == old(s.count)", "s.count == n"),
+        (
+            "store_count",
+            "s.value == old(s.value)",
+            "s.value == Option<u32>::None",
+        ),
+        ("write", "f.after == old(f.after)", "f.after == n"),
+        (
+            "tiny",
+            "alignof(enum_layouts::Mark<u8>) == 1u64",
+            "alignof(enum_layouts::Mark<u8>) == 4u64",
+        ),
+    ] {
+        let invalid = source.replacen(before, after, 1);
+        assert_ne!(invalid, source);
+        let head = format!("fn enum_layouts::{function}(");
+        let error = verify_rust_proof_after(&invalid, &prepared, &head)
+            .expect_err("layout and preserved fields must agree with the capture");
+        let report = error.report();
+        assert!(report.contains("unclosed goal"), "{function}: {report}");
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: generic enum Drop and post-destructor field cleanup"]
+fn charon_enum_drop_calls_the_checked_method_before_dropping_fields() {
+    let source = include_str!("../design/charon-trial/enum-drop/slot.click");
+    let prepared =
+        replay_rust_functions("enum-drop", source, &["dispose", "explicit", "constructed"]);
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    // The destructor reads a materialized constructor. The proof can
+    // name the same storage that the precondition raiser uses.
+    let fold = "fold(enum_drop::Cleanup<T>(enum_drop::Cleanup<T>::Value(x)));";
+    for path in [
+        "enum_drop::constructed",
+        r#""slot.rs"::enum_drop::constructed"#,
+    ] {
+        let named = source.replacen(
+            fold,
+            &format!(
+                "have {path}.compound_literal(0) == enum_drop::Cleanup<T>::Value(x);\n    {fold}"
+            ),
+            1,
+        );
+        assert_ne!(named, source);
+        verify_rust_proof_after(&named, &prepared, "fn enum_drop::constructed<")
+            .unwrap_or_else(|error| panic!("{}", error.report()));
+    }
+    let records = check_rust_round_trip("design/charon-trial/enum-drop", "slot.click");
+    assert!(
+        records
+            .lines()
+            .any(|row| row.contains(".compound_literal(0)") && row.contains("Pending"))
+    );
+    for (function, before, after, expected) in [
+        (
+            "fn drop(&",
+            "have *n == 0u32;",
+            "have *n == 1u32;",
+            "could not establish",
+        ),
+        (
+            "fn enum_drop::dispose<",
+            "requires a != enum_drop::Cleanup<T>::Pending;",
+            "",
+            "precondition clause",
+        ),
+        (
+            "fn enum_drop::explicit(",
+            "requires a != enum_drop::Cleanup<u32>::Pending;",
+            "",
+            "precondition clause",
+        ),
+    ] {
+        let invalid = source.replacen(before, after, 1);
+        assert_ne!(invalid, source);
+        let error = verify_rust_proof_after(&invalid, &prepared, function)
+            .expect_err("destructors and their callers must each prove their obligations");
+        let report = error.report();
+        assert!(report.contains(expected), "{report}");
+    }
+    // A destructor need not guarantee the same variant. It is sufficient
+    // to exclude Pending for these callers, who match the resulting value.
+    let changed = source.replace(
+        "ensures *self == old(*self);",
+        "ensures *self != enum_drop::Cleanup<T>::Pending;",
+    );
+    let (matching_callers, _) = changed.split_once("fn enum_drop::constructed").unwrap();
+    ProgramVerificationSession::new_program_prepared(matching_callers, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    // The temporary's proof instead opens the original Value(x).
+    // The weaker contract no longer gives it that resource.
+    let error = verify_rust_proof_after(&changed, &prepared, "fn enum_drop::constructed<")
+        .expect_err("the method may have replaced the constructed value");
+    assert!(
+        error.report().contains("missing resource fact"),
+        "{}",
+        error.report()
+    );
+    // Both the generic method and its concrete instance take &mut self.
+    // Only a postcondition can justify matching on the original value.
+    let weak = source
+        .replace("ensures *self == old(*self);", "ensures true;")
+        .replace("match a {", "have a == old(a);\n    match a {");
+    for head in ["fn enum_drop::dispose<", "fn enum_drop::explicit("] {
+        let error = verify_rust_proof_after(&weak, &prepared, head)
+            .expect_err("the called contract no longer preserves the discriminant");
+        let report = error.report();
+        assert!(
+            report.contains("could not establish") && report.contains("old(a)"),
+            "{report}"
+        );
+    }
+
+    let (_, callers) = source.split_once("fn enum_drop::dispose").unwrap();
+    let absent = format!("verifying \"slot.rs\";\nfn enum_drop::dispose{callers}");
+    for head in ["fn enum_drop::dispose<", "fn enum_drop::explicit("] {
+        let error = verify_rust_proof_after(&absent, &prepared, head)
+            .expect_err("neither an abstract nor a concrete call may bypass Drop");
+        let report = error.report();
+        let report = click::languages::rust::names::display_rust_names(&report);
+        assert!(
+            report.contains("no contract") && report.contains("Drop>::drop"),
+            "{report}"
+        );
+    }
+}
+
+/// `Pair<T, T>` names only the block's own parameters, as the generic head
+/// `Pair<A, B>` does, but is an instance with no body of its own.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: live Charon extraction of a generic destructor"]
+fn charon_a_destructor_contract_at_an_instance_has_no_body_to_verify() {
+    let p = Project::isolated(
+        "pub enum Pair<A, B> { Left(A), Right(B), Pending }
+         impl<A, B> Drop for Pair<A, B> {
+             fn drop(&mut self) { if let Self::Pending = self { panic!() } }
+         }
+         pub fn release<T>(pair: Pair<T, T>) { let _pair = pair; }",
+    );
+    fs::write(
+        p.project_file(),
+        r#"{"units": {"pairs": {"language": "rust", "sources": {"borrow.rs": {}},
+            "crate": {"name": "pairs", "edition": "2021", "features": [],
+                "roots": ["pairs::release"], "files": ["borrow.rs"]}}}}"#,
+    )
+    .unwrap();
+    let instance = "impl<T> Drop for pairs::Pair<T, T> { fn drop(&mut self) { ensures true; } }
+        fn pairs::release<T>(pair: pairs::Pair<T, T>) { ensures true; }";
+    let generic = "impl<A, B> Drop for pairs::Pair<A, B> {
+            fn drop(&mut self) {
+                requires *self != pairs::Pair<A, B>::Pending;
+                ensures *self == old(*self);
+            } by {
+                match *self {
+                    pairs::Pair::Left(a) => { step_until(function.exit); },
+                    pairs::Pair::Right(b) => { step_until(function.exit); },
+                    pairs::Pair::Pending => { have false; step_until(function.exit); },
+                }
+            }
+        }
+        fn pairs::release<T>(pair: pairs::Pair<T, T>) {
+            requires pair != pairs::Pair<T, T>::Pending;
+            ensures true;
+        } by {
+            match pair {
+                pairs::Pair::Left(a) => { step_until(function.exit); },
+                pairs::Pair::Right(b) => { step_until(function.exit); },
+                pairs::Pair::Pending => { have false; step_until(function.exit); },
+            }
+        }";
+    for (contracts, verifies) in [(instance, false), (generic, true)] {
+        fs::write(
+            p.root.join("borrow.click"),
+            format!("verifying \"borrow.rs\";\n{contracts}"),
+        )
+        .unwrap();
+        let output = p.cli(&["verify"]);
+        let report =
+            String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.success(), verifies, "{report}");
+        assert!(
+            verifies || report.contains("has no body of its own to verify"),
+            "{report}"
+        );
+    }
+}
+
+const COMPOSABLE_DROP: &str = include_str!("../design/charon-trial/composable-drop/slot.click");
+
+// All nesting depths and type arguments share one checked body. V occurs
+// only below a second vector, reached through the outer option.
+#[test]
+fn charon_composable_drop_reuses_one_consuming_body() {
+    use click::languages::rust::names::display_rust_names;
+
+    let p = Project::from_fixture("design/charon-trial/composable-drop");
+    fs::write(p.root.join("borrow.click"), COMPOSABLE_DROP).unwrap();
+    let prepared = p.prepared().unwrap();
+    let functions = &prepared.export().functions;
+    let glue = |ty: &str| {
+        let label = format!("<composable_drop::Cleanup<{ty}> as Destruct>::drop_glue");
+        functions
+            .iter()
+            .find(|f| display_rust_names(&f.name) == label)
+            .unwrap_or_else(|| panic!("missing {label}"))
+    };
+    let generic = glue("T");
+    assert!(generic.mir.is_some());
+    assert!(generic.instance_of.is_none());
+    for instance in [glue("U"), glue("V"), glue("u32")] {
+        assert!(instance.mir.is_none());
+        assert_eq!(instance.instance_of.as_ref(), Some(&generic.name));
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: composing a consuming destructor with enum and collection owners"]
+fn charon_composable_drop_checks_the_active_payload_and_every_live_element() {
+    let source = COMPOSABLE_DROP;
+    let prepared = replay_rust_functions(
+        "composable-drop",
+        source,
+        &[
+            "optional",
+            "parcel",
+            "batch",
+            "wrapped",
+            "singleton",
+            "recover",
+            "optional_batch",
+            "parcels",
+            "occupied",
+            "recover_slot",
+            "nested_batch",
+            "groups",
+            "packed_row",
+            "recover_row",
+        ],
+    );
+    verify_and_replay_rust_contract(
+        source,
+        &prepared,
+        "requires self != composable_drop::Cleanup<T>::Pending;\n    } ‸by {",
+    );
+    let records = check_rust_round_trip("design/charon-trial/composable-drop", "slot.click");
+    assert!(
+        records
+            .lines()
+            .any(|row| row.contains("Pending") && row.contains("vec::get"))
+    );
+    for (function, before, after, expected) in [
+        // Losing the condition on the glue must fail inside its proof.
+        (
+            "fn drop_glue(",
+            "requires self != composable_drop::Cleanup<T>::Pending;",
+            "",
+            "precondition clause",
+        ),
+        (
+            "fn composable_drop::parcel<",
+            "requires x != composable_drop::Cleanup<U>::Pending;",
+            "",
+            "precondition clause",
+        ),
+        (
+            "fn composable_drop::batch<",
+            "j < vec::len(a) implies",
+            "j < 0u64 implies",
+            "precondition clause",
+        ),
+        (
+            "fn composable_drop::wrapped(",
+            "requires forall (j: usize) { j < vec::len(a) implies vec::get(a, j) != composable_drop::Cleanup<u32>::Pending };",
+            "",
+            "precondition clause",
+        ),
+        (
+            "fn composable_drop::optional<",
+            "requires a != Option<composable_drop::Cleanup<T>>::Some(composable_drop::Cleanup<T>::Pending);",
+            "",
+            "could not establish",
+        ),
+        (
+            "fn composable_drop::optional_batch<",
+            "Option::Some(x) => (x != composable_drop::Cleanup<U>::Pending),",
+            "Option::Some(x) => true,",
+            "precondition clause",
+        ),
+        // A present row has its own length and an independent index.
+        (
+            "fn composable_drop::nested_batch<",
+            "k < vec::len(row)",
+            "k < vec::len(a)",
+            "precondition clause",
+        ),
+        (
+            "fn composable_drop::nested_batch<",
+            "vec::get(row, k)",
+            "vec::get(row, j)",
+            "precondition clause",
+        ),
+        // The result of new no longer owns the row after push.
+        (
+            "fn composable_drop::packed_row<",
+            "::Some(row)));",
+            "::Some(statement(0).call(0).result)));",
+            "missing resource fact",
+        ),
+        // Neither field of Pair can stand in for the other one.
+        (
+            "fn composable_drop::parcels<",
+            "Option::Some(y) => (y != composable_drop::Cleanup<U>::Pending),",
+            "Option::Some(y) => true,",
+            "precondition clause",
+        ),
+        (
+            "fn composable_drop::parcels<",
+            "and (second != composable_drop::Cleanup<u32>::Pending)",
+            "and true",
+            "precondition clause",
+        ),
+        // A container cannot supply a second copy of its element's owner.
+        (
+            "fn composable_drop::batch<",
+            "fn drop_glue(self) {",
+            "fn drop_glue(self) { consumes composable_drop::Cleanup<T>(self);",
+            "collection element cleanup requires",
+        ),
+    ] {
+        let invalid = source.replacen(before, after, 1);
+        assert_ne!(invalid, source);
+        let error = verify_rust_proof_after(&invalid, &prepared, function)
+            .expect_err("a consumer needs the whole element cleanup proof");
+        let report = error.report();
+        assert!(report.contains(expected), "{function}: {report}");
+    }
+    let (drop, rest) = source.split_once("impl<T> Destruct").unwrap();
+    let (glue, users) = rest.split_once("// Scope exit").unwrap();
+    let missing_glue = format!("{drop}// Scope exit{users}");
+    let error = verify_rust_proof_after(&missing_glue, &prepared, "fn composable_drop::batch<")
+        .expect_err("the collection needs a checked element contract");
+    assert!(
+        error.report().contains("missing consuming Destruct"),
+        "{}",
+        error.report()
+    );
+
+    let missing_method = format!(
+        "import click::rust::vec;\nverifying \"slot.rs\";\nimpl<T> Destruct{glue}// Scope exit{users}"
+    );
+    let error = verify_rust_proof_after(&missing_method, &prepared, "fn drop_glue(")
+        .expect_err("the consuming glue must call the user method");
+    assert!(error.report().contains("no contract"), "{}", error.report());
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: live Charon extraction of a collection destructor callback"]
+fn charon_collection_drop_cannot_hide_recursive_cleanup() {
+    const PROOF: &str = r#"import click::rust::vec;
+        verifying "borrow.rs";
+        impl Drop for Item {
+            fn drop(&mut self) { ensures *self == old(*self); }
+        }
+        impl Destruct for Item {
+            fn drop_glue(self) {} by {
+                step_until(call(Item::drop, 0).entry);
+                step();
+                match self {
+                    Item::Heap(b) => {
+                        unfold(Item(self));
+                        unfold(Box<u32>(b));
+                        step_until(function.exit);
+                    },
+                    Item::End => { step_until(function.exit); },
+                }
+            }
+        }
+        impl Drop for Flag {
+            fn drop(&mut self) { ensures *self == old(*self); }
+        }
+        impl Destruct for Flag {
+            fn drop_glue(self) { ensures true; }
+        }
+        fn release(v: Vec<Item>, flags: Vec<Vec<Option<Flag>>>) -> Option<Item> {}
+    "#;
+    // The enum names in these single-file instances are concrete types.
+    // Flag owns nothing. Both collection calls and the checked method
+    // must remain reachable even when no element needs a value guard.
+    for body in [
+        "",
+        "let mut row = Vec::new(); row.push(Some(Flag::Done));
+         let mut v = Vec::new(); v.push(row); drop(v);",
+    ] {
+        let p = Project::new(&format!(
+            "pub enum Item {{ Heap(Box<u32>), End }}
+             impl Drop for Item {{ fn drop(&mut self) {{}} }}
+             pub enum Flag {{ Done, Active }}
+             impl Drop for Flag {{ fn drop(&mut self) {{ {body} }} }}
+             pub fn release(mut v: Vec<Item>, flags: Vec<Vec<Option<Flag>>>) -> Option<Item> {{ drop(flags); v.pop() }}"
+        ));
+        fs::write(p.root.join("borrow.click"), PROOF).unwrap();
+        let output = p.cli(&["verify"]);
+        let report =
+            String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
+        if body.is_empty() {
+            // Expanding this claim writes its proof inside the clause block.
+            // The vector still sees an unconditional consuming contract.
+            let prepared = p.prepared().unwrap();
+            verify_and_replay_rust_contract(PROOF, &prepared, "fn drop_glue(self) { ‸ensures true");
+            // The returned option's inferred ownership is the only claim.
+            // Its proof goes after the contract, never on the return arrow.
+            verify_and_replay_rust_contract_at(
+                PROOF,
+                &prepared,
+                "-> Option<Item> {‸}",
+                "-> Option<Item> {} ‸by {",
+            );
+            // Returning a bare enum inside an option must preserve the same
+            // payload schema as the vector. The remaining elements use the
+            // consuming method even when it has no explicit preconditions.
+            assert!(output.status.success(), "{report}");
+            assert!(
+                report.lines().any(|line| {
+                    line.contains("release ->")
+                        && line.contains("Vec::drop<alloc::vec::Vec<core::option::Option<Flag>>>")
+                        && line.contains("Vec::drop<core::option::Option<Flag>>")
+                        && line.contains("Vec::drop<Item>")
+                        && line.contains("Box::drop<u32>")
+                }),
+                "{report}"
+            );
+        } else {
+            assert!(!output.status.success(), "{report}");
+            assert!(
+                report.contains("could not certify termination")
+                    && report.contains("same call again"),
+                "{report}"
+            );
+        }
+    }
+}
+
+const INDEXED_OWNERS: &str = include_str!("../design/charon-trial/indexed-owners/items.click");
+
+#[test]
+fn charon_indexed_owners_keep_their_layout_and_expiry_receiver() {
+    use click::languages::rust::{names::display_rust_names, schema::Type};
+
+    let p = Project::from_fixture("design/charon-trial/indexed-owners");
+    fs::write(p.root.join("borrow.click"), INDEXED_OWNERS).unwrap();
+    let prepared = p.prepared().unwrap();
+    let export = prepared.export();
+    let method = |name: &str| {
+        export
+            .functions
+            .iter()
+            .find(|f| display_rust_names(&f.name) == name)
+            .unwrap_or_else(|| panic!("missing {name}"))
+    };
+    let receiver = |name: &str| {
+        let Type::Reference {
+            mutable: true,
+            pointee,
+        } = &method(name).parameters[0].value_type
+        else {
+            panic!("{name} needs a mutable receiver");
+        };
+        pointee.as_ref()
+    };
+    let deque = receiver("VecDeque::pop_front<T>");
+    let vector = receiver("Vec::push<T>");
+    assert_ne!(deque, vector);
+    // This capture supplies neither generic size. Only one library
+    // declaration guarantees a fixed layout across all element types.
+    let known = |ty: &Type| export.value_layouts.iter().any(|l| &l.value_type == ty);
+    assert!(known(vector));
+    assert!(!known(deque));
+    let expiry = "VecDeque::index_mut::on_expiry<T>";
+    assert_eq!(receiver(expiry), deque);
+    assert_eq!(&method(expiry).parameters.last().unwrap().value_type, deque);
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: cross-collection resource transfers, returned loans and nested cleanup"]
+fn charon_indexed_owners_compose_without_sharing_authority() {
+    let source = INDEXED_OWNERS;
+    let prepared = replay_rust_functions(
+        "indexed-owners",
+        source,
+        &[
+            "pass",
+            "relay",
+            "cycle",
+            "back_round_trip",
+            "move_front",
+            "middle",
+            "middle_mut",
+            "occupied",
+            "take_middle",
+            "rows",
+            "columns",
+        ],
+    );
+    for (function, before, after, expected) in [
+        // The callee can transfer a deque once, even through a plain T.
+        (
+            "relay",
+            "ensures result == q;",
+            "produces VecDeque<Option<Box<T>>>(result); produces VecDeque<Option<Box<T>>>(result); ensures result == q;",
+            "must return",
+        ),
+        (
+            "move_front",
+            "requires 0u64 < q.len();",
+            "owns *q; consumes VecDeque<T>(*q); produces Vec<T>(*q); requires 0u64 < q.len();",
+            "expects Vec<T>, got VecDeque<T>",
+        ),
+        (
+            "middle",
+            "requires 0u64 < q.len();",
+            "",
+            "unproved obligation",
+        ),
+        // A returned mutable loan keeps the backing until expiry.
+        (
+            "middle_mut",
+            "requires 0u64 < q.len();",
+            "owns *q; owns VecDeque<T>(*q); produces *result; produces T(*result); requires 0u64 < q.len();",
+            "missing resource fact `owns VecDeque<T>",
+        ),
+        (
+            "take_middle",
+            "q[old(q.len()) / 2u64]",
+            "q[0u64]",
+            "unclosed goal: click::rust::deque::item(*q, 0u64)",
+        ),
+        // Each order needs the consuming guard on the innermost live slot.
+        (
+            "rows",
+            "vec::get(row, k) != indexed_owners::Cleanup<T>::Pending",
+            "true",
+            "precondition clause 2 of `VecDeque::drop",
+        ),
+        (
+            "columns",
+            "deque::item(column, k) != indexed_owners::Cleanup<T>::Pending",
+            "true",
+            "precondition clause 2 of `Vec::drop",
+        ),
+    ] {
+        let head = format!("fn indexed_owners::{function}<");
+        let at = source.find(&head).unwrap();
+        let invalid = format!(
+            "{}{}",
+            &source[..at],
+            source[at..].replacen(before, after, 1)
+        );
+        assert_ne!(source, invalid);
+        let error = verify_rust_proof_after(&invalid, &prepared, &head)
+            .expect_err("the malformed transfer must be refused")
+            .report();
+        let error = click::languages::rust::names::display_rust_names(&error);
+        assert!(error.contains(expected), "{function}: {error}");
+        if matches!(function, "rows" | "columns") {
+            assert!(
+                error.contains("::Pending")
+                    && error.contains("vec::get")
+                    && error.contains("deque::item"),
+                "{function}: {error}"
+            );
+        }
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: mixed-owner assumption chains and round-trip audit"]
+fn charon_indexed_owners_report_nested_callbacks_and_replay_their_guards() {
+    let directory = "design/charon-trial/indexed-owners";
+    let p = Project::from_fixture(directory);
+    let output = Command::new(env!("CARGO_BIN_EXE_click"))
+        .args(["verify", "--locked"])
+        .arg(p.root.join("items.click"))
+        .output()
+        .unwrap();
+    let report = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{report}");
+    for (function, methods) in [
+        (
+            "rows",
+            &["VecDeque::drop<", "Vec::drop<", "Box::drop<T>"][..],
+        ),
+        (
+            "columns",
+            &["VecDeque::drop<", "Vec::drop<", "Box::drop<T>"][..],
+        ),
+        (
+            "move_front",
+            &["VecDeque::pop_front<T>", "Vec::push<T>"][..],
+        ),
+        (
+            "take_middle",
+            &["VecDeque::len<", "VecDeque::index_mut::on_expiry<"][..],
+        ),
+    ] {
+        let prefix = format!("assumptions: indexed_owners::{function} ->");
+        let line = report
+            .lines()
+            .find(|line| line.starts_with(&prefix))
+            .unwrap_or_else(|| panic!("no assumptions for {function}: {report}"));
+        for method in methods {
+            assert!(line.contains(method), "{line}");
+        }
+    }
+    let records = check_rust_round_trip(directory, "items.click");
+    // Audit records abbreviate long binders. Require both nested
+    // quantifiers and the correct outer observation in each direction.
+    // The mutations above exercise the guard inside the innermost arm.
+    for (function, length, item) in [
+        ("rows", "deque::count", "deque::item"),
+        ("columns", "vec::len", "vec::get"),
+    ] {
+        let scope = format!("(in indexed_owners::{function})");
+        assert!(
+            records.lines().any(|line| {
+                line.contains(&scope)
+                    && line.contains("forall/implies/forall/")
+                    && line.contains(length)
+                    && line.contains(item)
+            }),
+            "{function} has no audited nested cleanup"
+        );
+    }
+}
+
+const OWNED_VARIANTS: &str = include_str!("../design/charon-trial/owned-variants/slot.click");
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Rust enum payload transfers and negative contracts"]
+fn charon_enum_owners_transfer_only_the_active_payload() {
+    let p = Project::from_fixture("design/charon-trial/owned-variants");
+    fs::write(p.root.join("borrow.click"), OWNED_VARIANTS).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(OWNED_VARIANTS, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    for (function, before, after, expected) in [
+        // A folded owner can move without a case split. Its children cannot.
+        (
+            "drop_result",
+            "    match input {",
+            "    unfold(Result<Box<T>, Box<E>>(input));\n    match input {",
+            "needs a known enum constructor",
+        ),
+        (
+            "drop_result",
+            "unfold(Box<E>(e));",
+            "unfold(Box<T>(e));",
+            "does not match the parameter type",
+        ),
+        // Neither a library enum nor a crate enum may retain a payload
+        // that the opposite constructor already returned.
+        (
+            "flip",
+            "fold(Result<E, T>(result));",
+            "fold(Result<T, E>(input));\n            fold(Result<E, T>(result));",
+            "missing resource fact",
+        ),
+        (
+            "reverse",
+            "fold(owned_variants::Either<B, A>(result));",
+            "fold(owned_variants::Either<A, B>(input));\n            fold(owned_variants::Either<B, A>(result));",
+            "missing resource fact",
+        ),
+        (
+            "drop_packet",
+            "unfold(Box<E>(b));",
+            "unfold(Box<E>(a));",
+            "does not match the parameter type",
+        ),
+        // After dropping the first box, the other cannot close the pair.
+        // The missing projection should name the original program value.
+        (
+            "drop_packet",
+            "unfold(Box<E>(b));",
+            "fold(owned_variants::Packet<T, E>(input));\n            unfold(Box<E>(b));",
+            "missing resource fact `Box<T>((input as Pair).1)`",
+        ),
+    ] {
+        let head = format!("fn owned_variants::{function}<");
+        let (prefix, rest) = OWNED_VARIANTS.split_once(&head).unwrap();
+        let invalid = format!("{prefix}{head}{}", rest.replacen(before, after, 1));
+        assert_ne!(invalid, OWNED_VARIANTS);
+        let error = verify_rust_proof_after(&invalid, &prepared, &head)
+            .expect_err("an inactive, mistyped or spent payload cannot supply ownership");
+        let report = error.report();
+        let report = click::languages::rust::names::display_rust_names(&report);
+        assert!(report.contains(expected), "{function}: {report}");
+        assert!(!report.contains("AlgebraicTerm {"), "{function}: {report}");
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Rust multiple owning variant certificates"]
+fn charon_enum_payload_proofs_expand_and_replay() {
+    replay_rust_functions(
+        "owned-variants",
+        OWNED_VARIANTS,
+        &[
+            "drop_result",
+            "flip",
+            "into_inner",
+            "reverse",
+            "drop_either",
+            "drop_packet",
+            "drop_word",
+            "drop_nested",
+            "round_trip",
+            "unbox",
+            "box_both",
+        ],
+    );
+}
+
 // The value a clause reads at another point needs an origin in the entry
 // state: a by-value parameter, `old(*p)`, or a `result` equal to one. The
 // clause does not read the value itself, which the call may have dropped.
@@ -8713,7 +9634,19 @@ fn charon_owned_generics_move_what_a_value_owns() {
     );
     let consumed = "    consumes Box<T>(b);\n";
     assert!(OWNED_GENERICS_SIDECAR.contains(consumed));
-    let (verified, output) = verify(&OWNED_GENERICS_SIDECAR.replacen(consumed, "", 1));
+    // The signature supplies the same resources in the generic definition
+    // and every specialization, including the box of a box.
+    let inferred = OWNED_GENERICS_SIDECAR
+        .replace(consumed, "")
+        .replace(produced, "");
+    let (verified, output) = verify(&inferred);
+    assert!(
+        verified,
+        "implicit ownership should match explicit ownership: {output}"
+    );
+    // A written view replaces the default transfer, so it cannot free.
+    let (verified, output) =
+        verify(&OWNED_GENERICS_SIDECAR.replacen(consumed, "    views Box<T>(b);\n", 1));
     assert!(
         !verified && output.contains("owned_generics::unboxed"),
         "`unboxed` cannot move out of and free a box it does not own: {output}"
@@ -8792,6 +9725,9 @@ fn charon_generic_code_refuses_types_whose_drop_runs_crate_code() {
         pub fn discard<T>(x: T) { let _ = x; }
         pub fn set<T>(r: &mut T, x: T) { *r = x; }
         pub struct Wrap<T> { value: T }
+        pub enum Cleanup<T> { First(Box<T>), Last(Box<T>) }
+        impl<T> Drop for Cleanup<T> { fn drop(&mut self) {} }
+        pub enum Envelope<U> { First(Cleanup<U>), Other }
     ";
     let project = |body: &str| {
         let p = Project::isolated(&format!("{GUARD}{body}"));
@@ -8828,6 +9764,35 @@ fn charon_generic_code_refuses_types_whose_drop_runs_crate_code() {
         (
             "pub fn caller(x: u32) { discard(Held { cell: Box::new(x) }); }",
             "`Held`",
+        ),
+        (
+            "pub fn caller<T>(x: Cleanup<T>) { discard(x); }",
+            "`Cleanup<T>`",
+        ),
+        // The unused default could be dropped within this library call.
+        (
+            "pub fn caller<T>(x: Option<Cleanup<T>>, y: Cleanup<T>) -> Cleanup<T> {
+                x.unwrap_or(y)
+            }",
+            "`Cleanup<T>`",
+        ),
+        (
+            "pub fn caller<T>(xs: Vec<Cleanup<T>>) { discard(xs); }",
+            "`Vec<Cleanup<T>",
+        ),
+        // A checked collection drop does not make an opaque drop<T>
+        // aware of the preconditions on a nested payload.
+        (
+            "pub fn caller<T>(xs: Vec<Option<Cleanup<T>>>) { discard(xs); }",
+            "`Vec<Option<Cleanup<T>",
+        ),
+        (
+            "pub fn caller<T>(xs: Vec<Option<Vec<Cleanup<T>>>>) { discard(xs); }",
+            "`Vec<Option<Vec<Cleanup<T>",
+        ),
+        (
+            "pub fn caller<T>(xs: Vec<Envelope<T>>) { discard(xs); }",
+            "`Vec<Envelope<T>",
         ),
     ] {
         let error = project(body).refresh().unwrap_err();

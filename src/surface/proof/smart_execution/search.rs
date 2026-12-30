@@ -57,7 +57,7 @@ pub(in crate::surface::proof) fn execute_until<'a>(
                 crate::surface::diagnostics::describe_execution_point(point)
             )));
         }
-        if target == current {
+        if target == current || proof.is_at_try_starting_with(target) {
             // Reaching the requested frontier is success, including inside
             // a proof branch or resource scope. `None` means unsupported to
             // those drivers and incorrectly declines a valid no-op.
@@ -299,7 +299,15 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_fact_transport_from_candidates");
-        Self::fact_transport_candidate_search(search_input, source, target, candidates)
+        let source_fact =
+            search_input.lower_surface_proposition(source, "known transport source")?;
+        Self::fact_transport_candidate_search(
+            search_input,
+            source,
+            target,
+            candidates,
+            &source_fact,
+        )
     }
 
     /// Construct a proof from the named candidates and the retained execution
@@ -309,6 +317,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         source: &SyntaxProposition,
         target: &SyntaxProposition,
         candidates: impl IntoIterator<Item = SyntaxProposition>,
+        source_fact: &Proposition,
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("fact_transport_candidate_search");
@@ -316,9 +325,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Err(search_input.step_error("fact transport discovery needs explicit premises"));
         }
         check_verification_deadline()?;
-        let source_fact =
-            search_input.lower_surface_proposition(source, "known transport source")?;
-        if search_input.facts().pure_known_available(&source_fact)
+        if search_input.facts().pure_known_available(source_fact)
             && let Some(proof) = attempt::candidate_outcome(
                 search_input
                     .driver()
@@ -349,7 +356,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             source,
             target,
             &selected,
-            &source_fact,
+            source_fact,
         )
     }
 }

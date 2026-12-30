@@ -1,7 +1,7 @@
-# A guard contract cannot consume an opaque guard
+# Consuming a packaged guard needs the matching use permission
 
-A preserving contract frames the wrapper and its acquisition. The helper
-receives no permission to change the mutex protocol.
+The caller can fold its guard into `holding`. The helper has no preserved
+`mutex_use` for the acquisition it claims to consume.
 
 ```c filename=guarded_resource_mutex_flow.c
 #include <pthread.h>
@@ -65,5 +65,5 @@ int32 read_counter(struct counter *counter) {
 ```
 
 ```expect
-fail: mutex authority contracts currently require preserving owned inputs
+fail: a mutex_guard transfer requires a preserved mutex_use for the same mutex
 ```
