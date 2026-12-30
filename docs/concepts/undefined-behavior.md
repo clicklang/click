@@ -260,18 +260,21 @@ allocation the caller held beside the resource cannot own it
 (`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_returns_only_its_header.md`).
 Neither can an allocation that the contract says is another one, by
 `ensures result != p` or by naming a block the call took beside the resource,
-whether it is given back on its own or in a resource that has one case and holds
-no other resource
-(`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_returns_another_block.md`,
+whether it is given back on its own or in a resource that holds no other
+resource, whatever its cases
+(`mdtests/a_block_is_not_usable_after_a_call_returns_another_in_a_resource_with_cases.md`,
+`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_returns_another_block.md`,
 `mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_returns_the_node_it_took.md`,
 `mdtests/a_pointer_to_a_list_stays_usable_while_a_returned_node_may_be_its_first.md`).
 A resource handed over with `moves_in` is not freed
 (`mdtests/a_pointer_to_a_list_stays_usable_after_it_is_moved_into_an_abstract_owner.md`).
 Any other list given back could, and the block is not looked at again if that
 list is freed later. Later nodes are not covered. A list given back at other
-arguments need not hold the first node, so this accepts wrong programs, a known
-unsound gap: after `r = keep(p)`, where `keep` takes one list and gives back
-another, a use of `p` is accepted although the first node may have been freed.
+arguments, or another resource that holds a resource, need not hold the first
+node, so this accepts wrong programs, a known unsound gap: after `r = keep(p)`,
+where `keep` takes one list and gives back another, a use of `p` is accepted
+although the first node may have been freed. The same holds after a loop that
+frees nodes only through such calls.
 
 A resource that a call borrows with `owns`, or takes and gives back at the same
 arguments, may own another block when it comes back. The blocks it could own before
