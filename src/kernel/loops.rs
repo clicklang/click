@@ -1136,14 +1136,24 @@ fn loop_state_components_match_at_back_edge_inner(
     if !top_state
         .memory()
         .heap
-        .has_same_allocation_lifetimes_up_to_ended(&next_state.memory().heap)
-        || !super::functions::new_marks_touch_only_folded_memory(top_state, next_state, assumptions)
+        .has_same_allocation_lifetimes_up_to_ended(&next_state.memory().heap, |object, size| {
+            super::functions::every_value_is_written(
+                next_state.memory(),
+                &next_state.memory_point(),
+                object,
+                size,
+                assumptions,
+            )
+        })
     {
         changed.push("heap allocation lifetime");
     }
     // The head trusts its clauses' claims of written bytes, which a copy of
     // possibly unwritten ones ends.
-    if top_state.memory().holds_copied_unwritten() != next_state.memory().holds_copied_unwritten() {
+    if !super::functions::new_marks_touch_only_folded_memory(top_state, next_state, assumptions)
+        || top_state.memory().holds_copied_unwritten()
+            != next_state.memory().holds_copied_unwritten()
+    {
         changed.push("which bytes are initialized: the loop body leaves memory uninitialized that was initialized at the loop head");
     }
     // The read authority an owned instance publishes is an observation of

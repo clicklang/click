@@ -861,7 +861,8 @@ pub(in crate::kernel) fn holds_unwritten_clause(definition: &CompositeResourceDe
 /// a head without the marks admits nothing the back edge refuses. Memory the
 /// back edge holds directly is apart from what it holds folded, so only a range
 /// named from a marked object's own pointer can meet a mark; it must count as
-/// written wherever it does. Each mark is judged for itself: that the head
+/// written wherever it does. A mark over bytes the pass showed written again
+/// is no loss. Each mark is judged for itself: that the head
 /// holds some other byte of the range as unwritten excuses nothing. The marks
 /// are compared first, so a pass that adds none costs one identity check.
 pub(in crate::kernel) fn new_marks_touch_only_folded_memory(
@@ -873,7 +874,10 @@ pub(in crate::kernel) fn new_marks_touch_only_folded_memory(
     if before.has_same_unwritten_marks(after) {
         return true;
     }
-    let Some(added) = after.with_only_unwritten_objects_new_since(before) else {
+    let point = back_edge.memory_point();
+    let shown_written =
+        |object: &Address, size| every_value_is_written(after, &point, object, size, assumptions);
+    let Some(added) = after.with_only_unwritten_objects_new_since(before, shown_written) else {
         return true;
     };
     back_edge
@@ -1101,8 +1105,15 @@ pub fn held_range_is_written(
                 state
                     .resources()
                     .memory_ranges_beside(&first)
-                    .flat_map(|held| held.written_parts(assumptions))
-                    .find_map(|piece| rest_after_piece(&piece, &first, &rest, assumptions))
+                    .find_map(|held| {
+                        let after = |piece: &MemoryRange| {
+                            rest_after_piece(piece, &first, &rest, assumptions)
+                        };
+                        held.written_parts(assumptions)
+                            .find_map(|piece| after(&piece))
+                            // Its clause makes no claim, but the proof shows it.
+                            .or_else(|| after(held).filter(|_| is_stored(held)))
+                    })
                     .or_else(|| {
                         (is_supplied_written(&first) || is_stored_as_named(&first)).then_some(after)
                     })
@@ -1612,7 +1623,7 @@ pub fn borrowed_range_keeps_initialization(
 /// Whether `size` bytes at `object` were all written, value by value. Of bytes a
 /// call handed back unwritten it asks whether they were written since: a write
 /// that covers an object of unknown length takes it off the record.
-pub(super) fn every_value_is_written(
+pub(in crate::kernel) fn every_value_is_written(
     memory: &SymbolicMemory,
     point: &crate::kernel::program_point::PathLink,
     object: &Address,
@@ -1696,12 +1707,13 @@ pub(in crate::kernel) fn with_opaque_objects_claimed_written(
 }
 
 /// Whether every byte the first state records as written still is in the
-/// second, by its record or by the clause that holds it.
+/// second, by its record, by the clause that holds it, or by a stated fact.
 pub(in crate::kernel) fn loop_body_keeps_written_records(
     head: &ExecutionState,
     end: &ExecutionState,
     assumptions: &PureFactContext,
 ) -> bool {
+    let point = end.memory_point();
     end.memory()
         .keeps_initialization_of(head.memory(), |start, bytes| {
             let literal = |value: u32| {
@@ -1709,6 +1721,7 @@ pub(in crate::kernel) fn loop_body_keeps_written_records(
             };
             let range = MemoryRange::new_wide(start.clone(), &literal(0), &literal(bytes), 1);
             one_clause_claims_written(end, &range, assumptions)
+                || every_value_is_written(end.memory(), &point, start, bytes, assumptions)
         })
 }
 

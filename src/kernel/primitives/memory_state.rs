@@ -6227,13 +6227,15 @@ impl SymbolicMemory {
     }
 
     /// This memory with only the unwritten objects that `earlier` does not have
-    /// as unwritten too, or `None` where there are none. Objects of `earlier`
+    /// as unwritten too and that are not `shown_written`, or `None` where there
+    /// are none. Objects of `earlier`
     /// that together cover one at constant distances have it. Visits the
     /// objects the two do not share, and once the objects `earlier` has under
     /// each of their root pointers.
     pub(in crate::kernel) fn with_only_unwritten_objects_new_since(
         &self,
         earlier: &Self,
+        shown_written: impl Fn(&Address, u32) -> bool,
     ) -> Option<Self> {
         let (before, after) = (
             &earlier.heap.uninitialized_objects,
@@ -6246,7 +6248,8 @@ impl SymbolicMemory {
                 crate::instrumentation::record_deterministic_work(1);
                 let object = change.key();
                 let size = *after.get(object)?;
-                (size != 0 && !covered.cover(object, size)).then(|| (object.clone(), size))
+                (size != 0 && !covered.cover(object, size) && !shown_written(object, size))
+                    .then(|| (object.clone(), size))
             })
             .collect();
         if new.is_empty() {

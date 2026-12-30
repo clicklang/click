@@ -26,10 +26,12 @@ int32 answer() {
 } by {
     step_until(call(memcpy, 0).entry);
     step();
+    apply(bytes::copied_byte(image, at(call(memcpy, 0).entry, &source as (uint8*)), 8u64, 4u64));
     apply(bytes::representation_byte(image, at(call(memcpy, 0).entry, &source as (uint8*)), 0u64, 8u64, 4u64));
     apply(bytes::representation_byte(image, at(call(memcpy, 0).entry, &source as (uint8*)), 0u64, 8u64, 5u64));
     apply(bytes::representation_byte(image, at(call(memcpy, 0).entry, &source as (uint8*)), 0u64, 8u64, 6u64));
     step();
+    apply(bytes::copied_byte(&target as (uint8*), at(call(memcpy, 1).entry, image), 8u64, 4u64));
     apply(bytes::representation_byte(&target as (uint8*), at(call(memcpy, 1).entry, image), 0u64, 8u64, 4u64));
     apply(bytes::representation_byte(&target as (uint8*), at(call(memcpy, 1).entry, image), 0u64, 8u64, 5u64));
     apply(bytes::representation_byte(&target as (uint8*), at(call(memcpy, 1).entry, image), 0u64, 8u64, 6u64));

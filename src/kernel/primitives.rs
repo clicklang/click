@@ -10614,7 +10614,14 @@ impl HeapMemory {
     /// which [`super::functions::new_marks_touch_only_folded_memory`] judges
     /// by what the back edge still holds. Any other difference is refused as before. Work is the
     /// changed entries, found by the maps' structural diff.
-    pub(super) fn has_same_allocation_lifetimes_up_to_ended(&self, next: &Self) -> bool {
+    ///
+    /// A local object the pass handed out and got back marked unwritten is
+    /// also accepted where `written` shows every byte of it written there.
+    pub(super) fn has_same_allocation_lifetimes_up_to_ended(
+        &self,
+        next: &Self,
+        written: impl Fn(&Address, u32) -> bool,
+    ) -> bool {
         self.live_allocations == next.live_allocations
             && self.pending_allocations == next.pending_allocations
             && self.uninitialized_allocations == next.uninitialized_allocations
@@ -10623,7 +10630,11 @@ impl HeapMemory {
                 .diff(&next.uninitialized_objects)
                 .all(|change| match change {
                     HashedOrdMapChange::Added(object) => {
-                        !object.base.is_local_block() && !object.base.is_static_storage_block()
+                        !(object.base.is_local_block() || object.base.is_static_storage_block())
+                            || next
+                                .uninitialized_objects
+                                .get(object)
+                                .is_some_and(|size| written(object, *size))
                     }
                     // Writing bytes the head takes as unwritten returns more
                     // than it asks.

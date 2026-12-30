@@ -167,11 +167,11 @@ fn allocation_lifetimes_up_to_ended_admit_only_new_tombstones() {
         freed.clone(),
         crate::kernel::test_terms::int32_allocation_size(size.clone()),
     );
-    assert!(head.has_same_allocation_lifetimes_up_to_ended(&ended_elsewhere));
+    assert!(head.has_same_allocation_lifetimes_up_to_ended(&ended_elsewhere, |_, _| false));
     assert!(!head.have_same_allocation_lifetimes(&ended_elsewhere));
     // The relation is not symmetric: a back edge cannot drop a tombstone
     // the head recorded.
-    assert!(!ended_elsewhere.has_same_allocation_lifetimes_up_to_ended(&head));
+    assert!(!ended_elsewhere.has_same_allocation_lifetimes_up_to_ended(&head, |_, _| false));
 
     let mut ended_live = head.clone();
     ended_live.live_allocations.remove(&live);
@@ -179,21 +179,21 @@ fn allocation_lifetimes_up_to_ended_admit_only_new_tombstones() {
         live.clone(),
         crate::kernel::test_terms::int32_allocation_size(size.clone()),
     );
-    assert!(!head.has_same_allocation_lifetimes_up_to_ended(&ended_live));
+    assert!(!head.has_same_allocation_lifetimes_up_to_ended(&ended_live, |_, _| false));
 
     let mut tombstone_for_live = head.clone();
     tombstone_for_live.deallocated_allocations.insert(
         live.clone(),
         crate::kernel::test_terms::int32_allocation_size(size.clone()),
     );
-    assert!(!head.has_same_allocation_lifetimes_up_to_ended(&tombstone_for_live));
+    assert!(!head.has_same_allocation_lifetimes_up_to_ended(&tombstone_for_live, |_, _| false));
 
     let mut allocated = head.clone();
     allocated.live_allocations.insert(
         freed,
         crate::kernel::test_terms::int32_allocation_size(size),
     );
-    assert!(!head.has_same_allocation_lifetimes_up_to_ended(&allocated));
+    assert!(!head.has_same_allocation_lifetimes_up_to_ended(&allocated, |_, _| false));
 }
 
 #[cfg(test)]

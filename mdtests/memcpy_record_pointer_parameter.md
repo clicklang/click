@@ -46,11 +46,13 @@ int32 replaced_key(struct node *p, struct node *next) {
     ensures result == next->key;
 } by {
     step();
-    apply(bytes::decode_pointer(&next));
-    have defined((&next)[0]) by { close(); }
+    apply(bytes::decode_pointer(at(statement(0).entry, &next)));
+    have at(statement(0).entry, defined((&next)[0])) by { close(); }
     apply(bytes::decode_pointer(&p));
     have defined((&p)[0]) by { close(); }
-    have p == next by { close(); }
+    apply(bytes::decode_pointer(&next));
+    have at(statement(0).entry, (&next)[0]) == next by { close(); }
+    have (&p)[0] == next by { close(); }
     step();
     close();
 }

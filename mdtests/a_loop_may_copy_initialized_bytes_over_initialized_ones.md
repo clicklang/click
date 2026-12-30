@@ -38,18 +38,26 @@ int32 f() {
     step_until(loop(0).entry);
     loop {
         invariant i >= 0 and i <= 2;
+        invariant defined(y[0]) and defined(y[1]);
         decreases 2 - i;
-        apply(bytes::decode_signed(&y[0]));
-        apply(bytes::decode_signed(&y[1]));
-        step();
-        apply(bytes::representation_part(x as (uint8*), y as (uint8*), 8u64, 4u64, 4u64));
-        apply(bytes::representation_part(x as (uint8*), y as (uint8*), 8u64, 0u64, 4u64));
-        apply(bytes::decode_signed(&x[0]));
-        apply(bytes::decode_signed(&x[1]));
-        have defined(x[0]) by { close(); }
-        have defined(x[1]) by { close(); }
-        step();
-        close();
+        maintain by {
+            apply(bytes::decode_signed(&y[0]));
+            apply(bytes::decode_signed(&y[1]));
+            have defined(y[0]) by { close(); }
+            have defined(y[1]) by { close(); }
+            step();
+            have separate(statement(8).statement(0).footprint, memory(y[0])) by { close(); }
+            have separate(statement(8).statement(0).footprint, memory(y[1])) by { close(); }
+            apply(bytes::representation_part(x as (uint8*), at(call(memcpy, 0).entry, y as (uint8*)), 8u64, 4u64, 4u64));
+            apply(bytes::representation_part(x as (uint8*), at(call(memcpy, 0).entry, y as (uint8*)), 8u64, 0u64, 4u64));
+            apply(bytes::decode_signed(&x[0]));
+            apply(bytes::decode_signed(&x[1]));
+            have defined(x[0]) by { close(); }
+            have defined(x[1]) by { close(); }
+            have defined(y[0]) by { close(); }
+            have defined(y[1]) by { close(); }
+            step();
+        }
     }
 }
 ```

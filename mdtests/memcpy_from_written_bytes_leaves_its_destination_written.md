@@ -28,7 +28,8 @@ void f(uint8* o, uint8* s) {
     step();
     apply(bytes::copied_bytes(o + 4, at(statement(1).entry, s + 4), 4u64));
     have separate(statement(1).footprint, memory(o[0..4])) by {
-        deduce(separate(memory(o[4..8]), memory(o[0..4])));
+        apply(click::separation::separate_adjacent_ranges(o, 0u64, 4u64, 8u64));
+        close();
     }
     have defined(o[0]) by { close(); }
     have defined(o[1]) by { close(); }

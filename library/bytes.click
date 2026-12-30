@@ -65,8 +65,8 @@ axiom decode_pointer<T>(p: T**) {
     ensures bytes::written<T*>(representation((p as Pointer) as (uint8*), 0u64, 8u64)) implies defined(p[0]);
 }
 
-// An integer may be read exactly when each of its bytes may. A pointer is left
-// out: its bytes are not numbers, and numbers do not make a pointer.
+// An integer may be read exactly when each of its bytes may. A pointer's bytes
+// may be read when the pointer may; written bytes do not make a pointer.
 axiom defined_signed<T: intn>(p: T*) {
     ensures defined(p[0]) implies
         forall (k: uint64) { 0u64 <= k and k < sizeof(T) implies defined(((p as Pointer) as (uint8*))[k]) };
@@ -79,6 +79,20 @@ axiom defined_unsigned<T: uintn>(p: T*) {
         forall (k: uint64) { 0u64 <= k and k < sizeof(T) implies defined(((p as Pointer) as (uint8*))[k]) };
     ensures (forall (k: uint64) { 0u64 <= k and k < sizeof(T) implies defined(((p as Pointer) as (uint8*))[k]) })
         implies defined(p[0]);
+}
+
+axiom defined_pointer<T>(p: T**) {
+    ensures defined(p[0]) implies
+        forall (k: uint64) { 0u64 <= k and k < 8u64 implies defined(((p as Pointer) as (uint8*))[k]) };
+}
+
+// The value a word's four bytes make, read as numbers.
+axiom uint32_little_endian(p: uint32*) {
+    requires little_endian();
+    requires defined(p[0]);
+    ensures to_integer(p[0]) ==
+        to_integer((p as (uint8*))[0]) + 256 * to_integer((p as (uint8*))[1]) +
+        65536 * to_integer((p as (uint8*))[2]) + 16777216 * to_integer((p as (uint8*))[3]);
 }
 
 // Equal snapshots hold equal bytes. The converse is not a law: equal numbers
@@ -114,6 +128,36 @@ theorem representation_part(a: uint8[], b: uint8[], n: uint64, k: uint64, m: uin
     }
 }
 
+// A part of a written range is written.
+theorem written_part(p: uint8[], n: uint64, k: uint64, m: uint64) {
+    requires to_integer(k) + to_integer(m) <= to_integer(n);
+    requires forall (j: uint64) { 0u64 <= j and j < n implies defined(p[j]) };
+    ensures forall (j: uint64) { 0u64 <= j and j < m implies defined((p + k)[j]) } by {
+        intro() {
+            intro() {
+                have 0u64 <= k + j and to_integer(k + j) < to_integer(n) by { close(); }
+                instantiate(forall (j: uint64) { 0u64 <= j and j < n implies defined(p[j]) }, k + j);
+                have p + (k + j) == (p + k) + j by { close(); }
+                close();
+            }
+        }
+    }
+}
+
+// A byte copied from a written one is written.
+theorem copied_byte(p: uint8[], q: uint8[], n: uint64, k: uint64) {
+    requires representation(p[0u64..n]) == representation(q[0u64..n]);
+    requires k < n;
+    requires defined(q[k]);
+    ensures defined(p[k]) by {
+        have to_integer(k) + to_integer(1u64) <= to_integer(n) by { close(); }
+        apply(bytes::representation_part(p, q, n, k, 1u64));
+        apply(bytes::decode_unsigned(q + k));
+        apply(bytes::decode_unsigned(p + k));
+        close();
+    }
+}
+
 // Bytes copied from written ones are written, in a range of any length.
 theorem copied_bytes(p: uint8[], q: uint8[], n: uint64) {
     requires representation(p[0u64..n]) == representation(q[0u64..n]);
@@ -122,13 +166,7 @@ theorem copied_bytes(p: uint8[], q: uint8[], n: uint64) {
         intro() {
             intro() {
                 instantiate(forall (k: uint64) { 0u64 <= k and k < n implies defined(q[k]) }, k);
-                have k <= k + 1u64;
-                have k + 1u64 <= n;
-                apply(bytes::representation_slice(p, q, 0u64, n, k, k + 1u64));
-                apply(bytes::representation_shift(p, k, 1u64));
-                apply(bytes::representation_shift(q, k, 1u64));
-                apply(bytes::decode_unsigned(q + k));
-                apply(bytes::decode_unsigned(p + k));
+                apply(bytes::copied_byte(p, q, n, k));
                 close();
             }
         }

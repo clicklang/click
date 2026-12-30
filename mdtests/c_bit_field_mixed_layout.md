@@ -35,6 +35,12 @@ int32 answer() {
 } by {
     step_until(call(memcpy, 0).entry);
     step();
+    apply(bytes::copied_byte(&output as (uint8*), at(call(memcpy, 0).entry, &copy as (uint8*)), 8u64, 0u64));
+    apply(bytes::copied_byte(&output as (uint8*), at(call(memcpy, 0).entry, &copy as (uint8*)), 8u64, 1u64));
+    apply(bytes::copied_byte(&output as (uint8*), at(call(memcpy, 0).entry, &copy as (uint8*)), 8u64, 2u64));
+    apply(bytes::copied_byte(&output as (uint8*), at(call(memcpy, 0).entry, &copy as (uint8*)), 8u64, 3u64));
+    apply(bytes::copied_byte(&output as (uint8*), at(call(memcpy, 0).entry, &copy as (uint8*)), 8u64, 4u64));
+    apply(bytes::copied_byte(&output as (uint8*), at(call(memcpy, 0).entry, &copy as (uint8*)), 8u64, 6u64));
     apply(bytes::representation_byte(&output as (uint8*), at(call(memcpy, 0).entry, &copy as (uint8*)), 0u64, 8u64, 0u64));
     apply(bytes::representation_byte(&output as (uint8*), at(call(memcpy, 0).entry, &copy as (uint8*)), 0u64, 8u64, 1u64));
     apply(bytes::representation_byte(&output as (uint8*), at(call(memcpy, 0).entry, &copy as (uint8*)), 0u64, 8u64, 2u64));
