@@ -2226,9 +2226,15 @@ impl ExecutionState {
         };
         let (left, right) = (stored(left), stored(right));
         left.base().blocks_proven_distinct(right.base())
-            && [left, right]
-                .iter()
+            && ([&left, &right]
+                .into_iter()
                 .all(|range| self.holds_living_bytes(range, assumptions))
+                || [(&left, &right), (&right, &left)]
+                    .into_iter()
+                    .any(|(local, other)| {
+                        crate::kernel::primitives::lies_near_hidden_local(local)
+                            && self.was_living_bytes(other, assumptions)
+                    }))
     }
 
     /// Whether a write that must miss a live view does, where the proof has no
@@ -2301,13 +2307,16 @@ impl ExecutionState {
             || assumptions
                 .held_member_covering_range(self.resources(), range, true)
                 .is_some()
-            || self.states_living_bytes(range, assumptions)
     }
 
-    /// Whether `viewable(range)` holds in this state, which is that its storage
-    /// is live. Only for a constant number of bytes that 32 bits hold: a count wraps,
-    /// so it can say less than the range it is written for.
-    fn states_living_bytes(&self, range: &MemoryRange, assumptions: &PureFactContext) -> bool {
+    /// Whether every byte of `range` has belonged to a live object, by
+    /// `viewable(range)`. It does not say that the object is alive now: the fact
+    /// stays known after a call that took the bytes and may have freed them. So
+    /// it counts only beside a local no pointer value reaches, which lies apart
+    /// from every object there ever was. Only for a constant number of bytes that
+    /// 32 bits hold: a count wraps, so it can say less than the range it is
+    /// written for.
+    fn was_living_bytes(&self, range: &MemoryRange, assumptions: &PureFactContext) -> bool {
         let bytes = || {
             let elements = range
                 .signed_constant_end()?

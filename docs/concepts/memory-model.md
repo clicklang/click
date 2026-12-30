@@ -377,9 +377,11 @@ are never decided from the objects.
 A stated `separate(memory(a), memory(b))` says that no byte of one has the
 address of a byte of the other, and it stays known after either object ends. So
 two different objects prove it only where both ranges are shown to lie in living
-objects: storage the function's own state records, a parameter, memory it owns
-or views, or a range of constant size that `viewable(...)` states. Refused are
-the separation of a live object from a freed block or an ended local
+objects: storage the function's own state records, a parameter, or memory it
+owns or views there. A `viewable(...)` fact is not enough: it stays known after
+a call that took the bytes and may have freed them
+(`mdtests/a_block_a_call_may_have_freed_is_not_separate_from_a_new_one.md`). Also
+refused are the separation of a live object from a freed block or an ended local
 (`mdtests/a_separation_from_a_freed_block_is_refused.md`), that of bytes outside
 a view that may be empty
 (`mdtests/a_possibly_empty_view_does_not_make_its_pointer_live.md`), and that of
@@ -390,7 +392,8 @@ a range that may leave its object, whose end can be where the next one starts
 of a viewed range at a symbolic index, state the whole range first
 (`mdtests/an_indexed_element_is_separated_through_the_whole_range.md`). A local
 whose address the function never takes is separate from every other object at
-any point.
+any point; a range at a 64-bit index needs its `viewable(...)` for that, since
+such an index passes over every address.
 
 A block a call returns under `allocates(result, n)` may be empty when the
 contract allows `n == 0`, and an empty block may share another's address. Such a

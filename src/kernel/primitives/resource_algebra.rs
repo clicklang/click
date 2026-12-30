@@ -17310,16 +17310,19 @@ pub(in crate::kernel) fn contract_entry_memory_overlap(
 /// the other may be at one that 32 bits hold: a 64-bit index passes over every
 /// address.
 pub(in crate::kernel) fn hidden_local_is_apart(left: &MemoryRange, right: &MemoryRange) -> bool {
-    let hidden = |range: &MemoryRange| {
-        super::block_is_never_address_taken_local(&range.base().base)
-            && range.constant_byte_count().is_some()
-            && range.start_pointer().offset.as_const().is_some()
-    };
     let nearby = |range: &MemoryRange| {
         range.kind() == RangeIndexKind::Int32 && !has_wide_index(&range.start_pointer().offset)
     };
-    (hidden(left) && nearby(right) || hidden(right) && nearby(left))
+    (lies_near_hidden_local(left) && nearby(right) || lies_near_hidden_local(right) && nearby(left))
         && left.base().blocks_proven_distinct(right.base())
+}
+
+/// Whether `range` is at a constant distance from a local whose address the
+/// function never takes.
+pub(in crate::kernel) fn lies_near_hidden_local(range: &MemoryRange) -> bool {
+    super::block_is_never_address_taken_local(&range.base().base)
+        && range.constant_byte_count().is_some()
+        && range.start_pointer().offset.as_const().is_some()
 }
 
 /// Whether a 64-bit index is part of `offset`. Costs its written size.
