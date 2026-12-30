@@ -617,6 +617,15 @@ an accounting field to zero does not consume those members. The
 consumes the entry-capacity slot batch, checks the private-object population
 is empty, and retires both authorities while keeping the pool's C storage.
 
+A population counts its members by the name its authority is written with, not
+by equal pointers. A helper that takes or gives a member beside
+`owns authority(R(p))` must write the member as `R(p)`, not as `R(q)` with
+`requires q == p`, and its caller must hold the member under the name it passes
+for the authority. Other calls are refused; this holds for members with and
+without fields. The
+[equal-name fixture](https://github.com/clicklang/click/blob/master/mdtests/a_named_member_held_under_an_equal_name_is_not_spent_rejected.md)
+checks the caller's side.
+
 Ordinary wrappers can package existing members with `owns R(p)` and later
 expose them with `unfold`; these transfers require no authority and do not
 change the population. A wrapper cannot create a missing child or bypass the
