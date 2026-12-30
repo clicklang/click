@@ -36,18 +36,39 @@ fn disjunction_proof(
     Ok((surface.clone(), vec![ProofTactic::CloseByFact]))
 }
 
+/// A selected target in this proof, or a new expression whose interpretation
+/// is still open (in particular, a goal moved to a past program point).
+pub(super) enum SelectedFact<'p> {
+    Kernel(&'p Proposition, &'p SyntaxProposition),
+    Surface(&'p SyntaxProposition),
+}
+
 impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// Establish one selected fact through ordinary explicit proof syntax.
     /// A failed candidate leaves the immutable input untouched. Candidates
     /// are direct closure, one implication application, or cases with checked
     /// leaves. Each runs under the current work budget without recursive solve.
-    pub(in crate::surface::proof) fn publish_selected_fact(
+    pub(super) fn publish_selected_fact(
         search_input: &Proof<'a>,
-        surface: &SyntaxProposition,
+        target: SelectedFact<'_>,
     ) -> Result<Proof<'a>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("publish_selected_fact");
 
+        // All attempts start from the same immutable scope. In particular
+        // the implication and disjunction queries use its exact kernel goal,
+        // including any program-point selection made while opening it.
+        let driver = search_input.driver();
+        let (scope, surface) = match target {
+            SelectedFact::Kernel(kernel, spelling) => (
+                driver.open_have_kernel(kernel.clone(), spelling.clone())?,
+                spelling,
+            ),
+            SelectedFact::Surface(surface) => (
+                super::super::without_implicit_solve(|| driver.open_have(surface.clone()))?,
+                surface,
+            ),
+        };
         let publish = |body: Vec<ProofTactic>| -> Result<Option<Proof<'a>>, ClickError> {
             // A candidate never nests a solve: neither for the selected
             // fact's own lowering requirements, which must already be
@@ -58,11 +79,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             // restated source's requirement runs these strategies again,
             // anchored publish included, and can spend a whole smart budget.
             let closed = super::super::without_implicit_solve(|| {
-                let Some(scope) =
-                    attempt::candidate_outcome(search_input.driver().open_have(surface.clone()))?
-                else {
-                    return Ok(None);
-                };
                 if matches!(body.as_slice(), [ProofTactic::CloseByFact]) {
                     attempt::candidate_outcome(scope.driver().apply_step(ProofStep::CloseByFact))
                 } else {
@@ -106,9 +122,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         {
             return Ok(proof);
         }
-        let goal = search_input.lower_cited_surface_proposition(surface, "selected fact")?;
+        let goal = scope
+            .goal()
+            .expect("a freshly opened have has a proposition");
 
-        for source in crate::kernel::search::implication_candidates(search_input.facts(), &goal) {
+        for source in crate::kernel::search::implication_candidates(search_input.facts(), goal) {
             check_verification_deadline()?;
             let fact = search_input
                 .spelled_goal_for_search(&source)
@@ -135,7 +153,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         }
         for source in crate::kernel::search::connected_disjunction_candidates(
             search_input.facts().assumptions(),
-            &goal,
+            goal,
         ) {
             check_verification_deadline()?;
 
@@ -156,5 +174,44 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             "could not establish selected fact with known, implication application, or cases: {}",
             crate::surface::printing::source_click_proposition(surface),
         )))
+    }
+}
+
+/// A miss reaches both the implication and disjunction indices. Neither
+/// lookup needs to reconstruct the target from the text of the have.
+#[test]
+fn selected_fact_uses_the_open_goal_for_all_attempts() {
+    use crate::surface::proof::surface_lowering::count_lowerings;
+    let state = ExecutionState::new();
+    let states = RecordedStates::new();
+    let surfaces = SurfacePropositionMap::default();
+    let predicates = PredicateEnvironment::new(&[]);
+    let functions = ClickFunctionEnvironment::new(&[]);
+    let theorems = TheoremEnvironment::new(&[]);
+    let kernel = Proposition::condition_is(StoredConditionTerm::constant(false), true);
+    let spelling = SyntaxProposition::Value(crate::surface::bool_literal(false));
+    let root = Proof::for_fixed_state_goal(
+        crate::surface::ClaimId::test("selected fact"),
+        0,
+        &[],
+        kernel.clone(),
+        ParameterBinding::default(),
+        &state,
+        &state,
+        &states,
+        &surfaces,
+        SpecDefinitions::new(&predicates, &functions),
+        &theorems,
+        &[],
+    );
+    for (target, expected) in [
+        (SelectedFact::Kernel(&kernel, &spelling), 0),
+        (SelectedFact::Surface(&spelling), 1),
+    ] {
+        let (result, lowerings) =
+            count_lowerings(|| ProofSearch::publish_selected_fact(&root, target));
+        assert!(result.is_err());
+        assert_eq!(lowerings, expected);
+        assert!(root.certificate().steps().is_empty());
     }
 }

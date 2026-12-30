@@ -1,4 +1,5 @@
 //! Select proofs from kernel propositions. Raise the terms a certificate needs.
+use super::fact_projection::SelectedFact;
 use super::*;
 use crate::kernel::IntegerComparisonOperator as Op;
 use crate::kernel::{LoadKind, ProgramPoint, StoredConditionTerm};
@@ -1855,7 +1856,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             };
             return Ok(attempt::candidate_outcome(Self::publish_selected_fact(
                 search_input,
-                &surface,
+                SelectedFact::Kernel(goal, &surface),
             ))?
             .filter(Proof::focused_discharged));
         }
@@ -1864,8 +1865,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 .facts()
                 .contains_discharged_implication_consequent(&mirrored)
             && let Some(surface) = search_input.structural_proposition_candidate(&mirrored)
-            && let Some(extracted) =
-                attempt::candidate_outcome(Self::publish_selected_fact(search_input, &surface))?
+            && let Some(extracted) = attempt::candidate_outcome(Self::publish_selected_fact(
+                search_input,
+                SelectedFact::Kernel(&mirrored, &surface),
+            ))?
         {
             if extracted.focused_discharged() {
                 return Ok(Some(extracted));
@@ -1928,8 +1931,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             },
             None => spelled,
         };
-        let Some(extracted) =
-            attempt::candidate_outcome(Self::publish_selected_fact(search_input, &(spelled)))?
+        let Some(extracted) = attempt::candidate_outcome(Self::publish_selected_fact(
+            search_input,
+            SelectedFact::Kernel(&whole, &spelled),
+        ))?
         else {
             return Ok(None);
         };
@@ -1939,10 +1944,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let Some(surface) = search_input.goal_spelling() else {
             return Ok(None);
         };
-        Ok(
-            attempt::candidate_outcome(Self::publish_selected_fact(&extracted, &surface))?
-                .filter(Proof::focused_discharged),
-        )
+        Ok(attempt::candidate_outcome(Self::publish_selected_fact(
+            &extracted,
+            SelectedFact::Kernel(goal, &surface),
+        ))?
+        .filter(Proof::focused_discharged))
     }
 
     /// Weakening a guarded universal by dropping conjuncts of its conclusion:
@@ -3800,8 +3806,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             if proof.focused_discharged() {
                 return Ok(Some(proof));
             }
-            let Some(extracted) =
-                attempt::candidate_outcome(Self::publish_selected_fact(&proof, &(source.clone())))?
+            let Some(extracted) = attempt::candidate_outcome(Self::publish_selected_fact(
+                &proof,
+                SelectedFact::Surface(source),
+            ))?
             else {
                 return Ok(None);
             };
@@ -4092,8 +4100,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         if matches!(
             search_input.context.as_ref(),
             ProofContext::Pure(_) | ProofContext::FixedState(_)
-        ) && let Some(surface) = goal_spelling.as_ref()
-            && let Ok(proof) = Self::publish_selected_fact(search_input, surface)
+        ) && let Some(goal) = search_input.goal()
+            && let Some(surface) = goal_spelling.as_ref()
+            && let Ok(proof) =
+                Self::publish_selected_fact(search_input, SelectedFact::Kernel(goal, surface))
             && proof.focused_discharged()
         {
             scope.succeed();
@@ -4104,7 +4114,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             && let Some(surface_goal) = goal_spelling.as_ref()
             && let Ok(source) =
                 surface_at_program_point(surface_goal, &ProgramPointSelector::ProgramPoint(anchor))
-            && let Ok(proof) = Self::publish_selected_fact(search_input, &(source))
+            && let Ok(proof) =
+                Self::publish_selected_fact(search_input, SelectedFact::Surface(&source))
             && proof.is_complete()
         {
             scope.succeed();
@@ -10181,7 +10192,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             for conjunct in &conjuncts {
                 let Some(extracted) = attempt::candidate_outcome(Self::publish_selected_fact(
                     &introduced,
-                    &(conjunct.clone()),
+                    SelectedFact::Surface(conjunct),
                 ))?
                 else {
                     return Ok(None);
@@ -10213,7 +10224,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 while let SyntaxProposition::Implies(_, consequent) = current {
                     let Some(extracted) = attempt::candidate_outcome(Self::publish_selected_fact(
                         &introduced,
-                        &(consequent.as_ref().clone()),
+                        SelectedFact::Surface(consequent),
                     ))?
                     else {
                         break;
@@ -13810,7 +13821,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let mut guard_surfaces = Vec::new();
         collect_surface_conjunct_leaves(&antecedent, &mut guard_surfaces);
         for guard in &guard_surfaces {
-            proof = Self::publish_selected_fact(&proof, &(guard.clone())).ok()?;
+            proof = Self::publish_selected_fact(&proof, SelectedFact::Surface(guard)).ok()?;
         }
         let goal_spelling = proof.goal_spelling();
         let target = goal_spelling.as_ref()?.clone();
@@ -14018,13 +14029,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             if &cited != premise {
                 return Err(());
             }
-            let successor = Self::publish_selected_fact(&proof, &source).map_err(|_| ())?;
-            // `have source` proves only the proposition to which `source`
-            // lowers in this successor's context. A stale presentation record
-            // can therefore make the step succeed without publishing the
-            // exact premise selected above. Exact top-level membership is the
-            // progress measure; polarity or state conversion requires its
-            // own checked proof step rather than being assumed here.
+            let successor =
+                Self::publish_selected_fact(&proof, SelectedFact::Kernel(premise, &source))
+                    .map_err(|_| ())?;
+            // The selected fact must be available at the top level for the
+            // next step. Polarity and state conversions need their own proof.
             if !successor.is_complete() && !successor.facts().contains_top_level(premise) {
                 return Err(());
             }
@@ -15111,7 +15120,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 && !normalizes_context_free(&kernel)
                 && proof.facts().contains_proper_conjunct(&kernel)
             {
-                proof = Self::publish_selected_fact(&proof, &(surface.clone())).ok()?;
+                proof = Self::publish_selected_fact(&proof, SelectedFact::Kernel(&kernel, surface))
+                    .ok()?;
                 if proof.is_complete() {
                     return Some(proof);
                 }
