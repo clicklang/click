@@ -1632,10 +1632,7 @@ pub(super) fn is_character_element_type(interface_type: InterfaceType) -> bool {
     )
 }
 
-pub(super) fn character_byte_initializer(
-    element_type: InterfaceType,
-    byte: u8,
-) -> CExpression {
+pub(super) fn character_byte_initializer(element_type: InterfaceType, byte: u8) -> CExpression {
     match element_type {
         InterfaceType::Int8 | InterfaceType::Char(PlainChar::Signed) => {
             CExpression::Int32Literal(i32::from(byte as i8) as u32)
@@ -10126,7 +10123,12 @@ impl Parser {
         self.peek_n(offset).is_some_and(Self::is_inline_specifier)
     }
 
-    fn skip_balanced_tokens(&self, start_offset: usize, open: Token, close: Token) -> Option<usize> {
+    fn skip_balanced_tokens(
+        &self,
+        start_offset: usize,
+        open: Token,
+        close: Token,
+    ) -> Option<usize> {
         if self.peek_n(start_offset) != Some(&open) {
             return None;
         }

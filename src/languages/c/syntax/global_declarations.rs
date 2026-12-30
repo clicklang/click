@@ -572,7 +572,9 @@ impl Parser {
                 .into_iter()
                 .enumerate()
                 .filter(|&(_, byte)| byte != 0)
-                .map(|(index, byte)| (index as u32, character_byte_initializer(element_type, byte)));
+                .map(|(index, byte)| {
+                    (index as u32, character_byte_initializer(element_type, byte))
+                });
             return Ok(CArrayInitializer::new(length, element_type, values));
         }
         self.expect(Token::LBrace)?;
@@ -800,7 +802,9 @@ impl Parser {
                 .into_iter()
                 .enumerate()
                 .filter(|&(_, byte)| byte != 0)
-                .map(|(index, byte)| (index as u32, character_byte_initializer(element_type, byte)));
+                .map(|(index, byte)| {
+                    (index as u32, character_byte_initializer(element_type, byte))
+                });
             return Ok(CArrayInitializer::new(length, element_type, values));
         }
         self.expect(Token::LBrace)?;

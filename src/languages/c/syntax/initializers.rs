@@ -80,8 +80,14 @@ impl Parser {
                 .enumerate()
                 .map(|(index, byte)| (index as u32, character_byte_initializer(element_type, byte)))
                 .collect();
-            return self
-                .finish_local_array_declaration(name, element_type, length, written, compact, constant);
+            return self.finish_local_array_declaration(
+                name,
+                element_type,
+                length,
+                written,
+                compact,
+                constant,
+            );
         }
         let mut written = Vec::new();
         let mut next = 0u32;

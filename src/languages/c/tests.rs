@@ -15762,10 +15762,7 @@ fn character_array_string_literal_initializers_are_supported() {
             r#"int f(void) { char too_short[2] = "abc"; return 0; }"#,
             "too many initializers",
         ),
-        (
-            r#"static const char two[] = { "a", "b" };"#,
-            "expected `}`",
-        ),
+        (r#"static const char two[] = { "a", "b" };"#, "expected `}`"),
     ] {
         let error = parse_tu(source).map(|_| ()).expect_err(source);
         assert!(
@@ -15775,4 +15772,3 @@ fn character_array_string_literal_initializers_are_supported() {
         );
     }
 }
-
