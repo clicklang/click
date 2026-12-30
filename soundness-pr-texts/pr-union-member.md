@@ -1,13 +1,6 @@
 # Bound a pointer to a union member by that member
 
-In a C union, a pointer to one member could be moved across the whole union:
-
-```c
-union value { int x; int w[4]; };
-int f(union value *a) { int *q = &a->x; q[2] = 1; return 0; }   /* verified; now refused */
-```
-
-C treats `a->x` as a single `int`, so `q + 2` is undefined. Click already refused this for struct members and for a union's array members. Only plain union members took the whole union as their bounds. No false value was found through the gap.
+In a C union, a pointer to one member could be moved across the whole union. C treats `&a->x` as a pointer to a single `int`, so `q + 2` from it is undefined. Click already refused this for struct members and for a union's array members; only plain union members took the whole union as their bounds. No false value was found through the gap.
 
 Now each member of a union is bounded by its own size, in C and in contracts. This reverses a written choice: a comment in the C parser and `design/pointer-subobject-bounds.md` said union members were not narrowed.
 
@@ -23,9 +16,9 @@ Design check
 
 **What it newly proves.** With `int *r = &a->x`, `r == &a->x` can now be closed.
 
-**One existing test changes**, in its own commit. `c_tagged_union_member_addresses_preserve_member_type_and_offset` spells out the parsed form of a member's address, which now has the bounds around it. The type and offset it checks stay the same.
+**One existing test changes**, in its own commit: `c_tagged_union_member_addresses_preserve_member_type_and_offset` spells out the parsed form of a member's address, which now has the bounds around it. The type and offset it checks stay the same.
 
-Tests: three mdtests, two that must be refused and one that must verify. The 52 existing mdtests that mention a union give the same output as before. The full gate passes: 11,485 tests.
+Tests: three mdtests, two that must be refused and one that must verify. The 52 existing mdtests that mention a union give the same output as before.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 

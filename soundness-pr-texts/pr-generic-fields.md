@@ -14,7 +14,7 @@ Design check
 - Failure: the usual refusal in place of a panic
 ```
 
-Tests: three new C++ mdtests. The full gate and Clippy pass, as do the 328 nightly expansion tests and 4 nightly raising tests. Fact-stability and raise-lower audits on 767 mdtests match master apart from the two tests that crash there. The rest of the nightly suite was not run.
+Tests: three new C++ mdtests. The full gate passes but for one slow test that timed out and passes alone (it is as slow on master). Fact stability has no failures on all examples and mdtests; raise-lower has none on the examples and the same 29 on the mdtests as master. The nightly suite was not run.
 
 Known gap, not from this change: expanding a proof that uses `p == &b->c[0]` for an array member still fails, in plain C as well.
 
