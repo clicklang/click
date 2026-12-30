@@ -29,6 +29,25 @@ impl ObjectPadding {
         self.stride
     }
 
+    /// The gaps of `count` objects from `start` on, as spans. Those of more
+    /// objects than are worth telling apart, or of an unknown number, are one.
+    pub(in crate::kernel) fn gaps_from(&self, start: i64, count: Option<u32>) -> Vec<(i64, i64)> {
+        const OBJECT_LIMIT: u32 = 4;
+        let (stride, first) = (i64::from(self.stride), start + i64::from(self.gaps[0].0));
+        match count {
+            Some(count) if count <= OBJECT_LIMIT => (0..i64::from(count))
+                .flat_map(|object| {
+                    self.gaps.iter().map(move |&(gap, length)| {
+                        let gap = start + object * stride + i64::from(gap);
+                        (gap, gap + i64::from(length))
+                    })
+                })
+                .collect(),
+            Some(count) => vec![(first, start + i64::from(count) * stride)],
+            None => vec![(first, i64::MAX)],
+        }
+    }
+
     /// The gaps `runs`, the bytes that hold values, leave in `stride` bytes.
     /// `None` when they leave none.
     pub fn outside_runs(stride: u32, runs: impl IntoIterator<Item = (u32, u32)>) -> Option<Self> {
@@ -186,6 +205,21 @@ impl PaddedObjects {
         }
         self.placed(pointer, assumptions)
             .is_none_or(|(low, high)| self.padding.meets(low, high, width))
+            && !assumptions.is_some_and(|assumptions| self.lie_apart(pointer, width, assumptions))
+    }
+
+    /// Whether every place the bounds of its indices give `pointer` is before
+    /// these objects or past the last of them. [`Self::placed`] is up to whole
+    /// objects, so it cannot tell.
+    fn lie_apart(&self, pointer: &Address, width: u32, assumptions: &PureFactContext) -> bool {
+        self.count.is_some()
+            && pointer
+                .offset_from_base(&self.start)
+                .and_then(|offset| assumptions.indexed_byte_displacement(&offset))
+                .is_some_and(|(low, high)| {
+                    high.saturating_add(i64::from(width)) <= 0
+                        || (low >= 0 && self.misses_the_objects(low, width))
+                })
     }
 
     /// Whether every gap byte of `offset..offset + width` was written. The
@@ -547,6 +581,36 @@ fn intersection(left: &[(i64, i64)], right: &[(i64, i64)]) -> Arc<[(i64, i64)]> 
 }
 
 impl ExecutionState {
+    /// Gives each of `states` the padded objects of all, as
+    /// [`join_padded_objects`] does: a state only forgets padding by it.
+    pub(in crate::kernel) fn share_padded_objects(states: Vec<&mut Self>) {
+        let Some((first, others)) = states.split_first() else {
+            return;
+        };
+        let objects = |state: &Self| state.memory().heap.padded_objects.clone();
+        let of_first = objects(first);
+        let of_others = others.iter().map(|state| objects(state));
+        let of_others = of_others.collect::<Vec<_>>();
+        // The maps share what no exit changed, which a difference skips.
+        let same = |left: &PaddedObjectMap, right| left.diff(right).next().is_none();
+        if of_others.iter().all(|other| same(&of_first, other)) {
+            return;
+        }
+        let joined = join_padded_objects(&of_first, of_others.iter());
+        for state in states {
+            if same(&state.memory().heap.padded_objects, &joined) {
+                continue;
+            }
+            let mut memory = state.memory().clone();
+            let base = intern_derivation_base(&mut memory);
+            Arc::make_mut(&mut memory.heap).padded_objects = joined.clone();
+            record_memory_derivation(&mut memory, MemoryDerivation::CellObserved { base });
+            let shared = state.viewing_memory_at_point(memory);
+            let before = std::mem::replace(state, shared);
+            state.continue_held_since(&before);
+        }
+    }
+
     /// This entry with the padding of the objects each clause names unwritten,
     /// under every name `assumptions` gives them.
     pub fn with_clause_padding(

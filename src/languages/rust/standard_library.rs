@@ -52,10 +52,6 @@ pub fn cleanup_owner(generic: &str) -> Option<IndexedOwner> {
     CATALOG.drops.get(generic).copied()
 }
 
-pub(super) fn no_drop(function: &super::schema::Function) -> bool {
-    resolved_operation(function).is_some_and(|method| CATALOG.no_drop.contains(method))
-}
-
 pub(super) fn formal_parameters(generic: &str) -> Option<&'static [String]> {
     Some(&CATALOG.declaration(generic)?.parameters)
 }
@@ -491,7 +487,7 @@ mod tests {
             records: vec![],
             enums: vec![],
             enum_templates: Default::default(),
-            generic_drops: Default::default(),
+            contract_methods: Default::default(),
             value_layouts: vec![],
             functions: vec![Function {
                 sites: Vec::new(),

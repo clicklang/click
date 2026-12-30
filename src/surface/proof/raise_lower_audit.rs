@@ -642,6 +642,30 @@ theorem preserve_fold() {
     }
 
     #[test]
+    fn a_rewritten_algebraic_equality_keeps_its_boolean_value() {
+        let source = r#"function p<T>(x: T) -> Bool { true }
+
+theorem reflexive_guard<T>(x: T, y: T) {
+    requires p(y);
+    requires x == y;
+    ensures p(y) == (if x == y { true } else { false }) by {
+        rewrite(x, y);
+        close();
+    }
+}"#;
+        let rows = capture(|| {
+            crate::surface::verify_c_sources(source, &[]).unwrap();
+        });
+        assert!(
+            rows.iter()
+                .any(|row| row.starts_with("same\tgoal\tcondition:BoolEqual\t")
+                    && row.contains("\trewrite\twritten\t")
+                    && row.contains("if y == y")),
+            "{rows:#?}"
+        );
+    }
+
+    #[test]
     fn closed_integer_and_algebraic_conditionals_round_trip() {
         let c = r#"int32 int_if(int32 x) { return x; }
 int32 alg_if(int32 x) { return x; }
@@ -2320,6 +2344,144 @@ void check(struct link* node, struct sized* other) {
         );
     }
 
+    /// Asserts that every record round-trips and that `raised` was written.
+    fn assert_round_trips(records: &[Vec<String>], raised: &[&str]) {
+        for raised in raised {
+            assert!(
+                records.iter().any(|row| row[7].contains(raised)),
+                "{raised}: {records:#?}"
+            );
+        }
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    /// Each float result is named by its own call, at either width, though the
+    /// first is also held by a local.
+    #[test]
+    fn a_float_call_result_raises_by_its_call() {
+        let records = round_trip_records(
+            "float_results.md",
+            r#"# Float results
+
+```c filename=float_results.c
+double same(double x) { return x; }
+float narrow(float x) { return x; }
+double twice(double x, double z) { double y = same(x); return y + same(z); }
+float once(float x) { return -narrow(x); }
+```
+
+```click
+verifying "float_results.c";
+double same(double x) { ensures result == x; }
+float narrow(float x) { ensures result == x; }
+double twice(double x, double z) { ensures result == x + z; }
+float once(float x) { ensures result == -x; }
+```
+
+```expect
+pass
+```
+"#,
+        );
+        assert_round_trips(
+            &records,
+            &[
+                "statement(0).call(same, 0).result == x",
+                "statement(1).call(same, 0).result == z",
+                "statement(0).call(narrow, 0).result == x",
+            ],
+        );
+    }
+
+    /// Before its declaration runs, `i` is named by its storage, which a
+    /// predicate argument reads at the parameter's type, not as bytes.
+    #[test]
+    fn a_predicate_argument_keeps_the_type_of_unnamed_storage() {
+        let records = round_trip_records(
+            "a_proof_may_address_a_local_another_function_shares_the_name_of.md",
+            include_str!(
+                "../../../mdtests/a_proof_may_address_a_local_another_function_shares_the_name_of.md"
+            ),
+        );
+        assert_round_trips(
+            &records,
+            &["ok2((\"s.c\"::g.local(0).storage(implicit) as (int32 *)))"],
+        );
+    }
+
+    /// Rewriting `f as int32` to its value beside a `uint32` conditional
+    /// states a machine equality of the two words. The conditional is read as
+    /// signed beside `-1`: read as unsigned, the goal would be another claim.
+    #[test]
+    fn a_constant_rewritten_beside_an_unsigned_conditional_round_trips() {
+        for (name, source, goal) in [
+            (
+                "a_wrong_scalar_if_over_a_by_value_record_field_is_refused_at_its_claim.md",
+                include_str!(
+                    "../../../mdtests/a_wrong_scalar_if_over_a_by_value_record_field_is_refused_at_its_claim.md"
+                ),
+                "0 == ((if old((p->flag as uint8)) == (0u8 as uint8) { 1u32 } else { old(p->value) }) as int32)",
+            ),
+            (
+                "a_negative_narrow_value_beside_an_unsigned_if_is_refused_at_its_claim.md",
+                include_str!(
+                    "../../../mdtests/a_negative_narrow_value_beside_an_unsigned_if_is_refused_at_its_claim.md"
+                ),
+                "-1 == ((if (f as int8) == ((-1 as int8) as int8) { 1u32 } else { v }) as int32)",
+            ),
+        ] {
+            assert_round_trips(&round_trip_records(name, source), &[goal]);
+        }
+    }
+
+    /// Rewriting `q` to `&i` in `q != 0` compares a local with null, which
+    /// its written form decides, so the goal is that truth value.
+    #[test]
+    fn a_null_test_rewritten_to_a_local_address_round_trips() {
+        let records = round_trip_records(
+            "a_fold_may_hide_the_address_of_an_unaddressed_local.md",
+            include_str!("../../../mdtests/a_fold_may_hide_the_address_of_an_unaddressed_local.md"),
+        );
+        assert_round_trips(&records, &[]);
+        assert!(!records.is_empty());
+    }
+
+    /// A `const Shape&` that refers to a `Square` holds the object's address
+    /// at the base type, so the object's own address is cast to it.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    fn a_derived_object_raises_at_its_base_class_pointer() {
+        let path = crate::workspace_root()
+            .join("mdtests/cpp_returned_polymorphic_reference_to_a_live_object.md");
+        let target = crate::inputs::load_target_inputs(&path, None).unwrap();
+        let records = capture(|| {
+            crate::surface::verify_project_functions(
+                &target.project,
+                &target.inputs.program_inputs(),
+                ["caller".to_string()],
+            )
+            .unwrap();
+        })
+        .iter()
+        .map(|line| line.split('\t').map(str::to_string).collect())
+        .collect::<Vec<Vec<String>>>();
+        assert_round_trips(
+            &records,
+            &["call(same, 0).result == (&square as (struct Shape *))"],
+        );
+    }
+
+    /// Rewriting a copied word's pointer by its equality with `q` gives it
+    /// `q`'s address and keeps the word's provenance, which `q` does not name.
+    #[test]
+    fn a_loaded_pointer_at_a_parameter_address_keeps_its_read() {
+        let records = round_trip_records(
+            "a_struct_copy_keeps_no_other_pointer_in_a_word.md",
+            include_str!("../../../mdtests/a_struct_copy_keeps_no_other_pointer_in_a_word.md"),
+        );
+        assert_round_trips(&records, &["with_address("]);
+    }
+
     fn round_trip_field(name: &str, text: &str, field: usize) -> Vec<(String, String)> {
         round_trip_records(name, text)
             .into_iter()
@@ -3336,6 +3498,21 @@ pass
             .collect::<Vec<_>>();
         assert!(!widened.is_empty(), "{records:#?}");
         assert!(widened.iter().all(|row| row[0] == "same"), "{widened:#?}");
+    }
+
+    /// A stored parameter read before the first statement is read where the
+    /// statement starts.
+    #[test]
+    fn a_stored_parameter_read_before_the_first_statement_has_a_name() {
+        let lines = round_trips(
+            "a_first_statement_passes_the_address_of_a_parameter.md",
+            include_str!("../../../mdtests/a_first_statement_passes_the_address_of_a_parameter.md"),
+        );
+        assert!(!lines.is_empty());
+        assert!(
+            lines.iter().all(|(result, _)| result == "same"),
+            "{lines:#?}"
+        );
     }
 
     #[test]
@@ -7700,6 +7877,45 @@ void split(struct pr* p) {
             loadable.iter().all(|line| line.starts_with("same\t")),
             "{loadable:#?}"
         );
+    }
+
+    /// A byte element of a member keeps the member's view, though a direct
+    /// cast to a byte pointer views the whole allocation.
+    #[test]
+    fn a_byte_element_of_a_member_array_keeps_the_members_view() {
+        let records = round_trip_records(
+            "member_bytes.md",
+            r#"# Member bytes
+
+```c filename=member_bytes.c
+struct cell { int len; unsigned char data[4]; int tail; };
+void fill(unsigned char *p, unsigned char v);
+int f(struct cell *s, int i) {
+    fill(&s->data[i], 5);
+    return s->data[i];
+}
+```
+
+```click
+verifying "member_bytes.c";
+extern void fill(uint8* p, uint8 v) {
+    owns p[0..1];
+    ensures p[0] == v;
+}
+int32 f(struct cell* s, int32 i) {
+    owns *s;
+    requires 0 <= i and i < 4;
+    ensures result == 5;
+}
+```
+
+```expect
+pass
+```
+"#,
+        );
+        assert!(!records.is_empty());
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
     }
 
     /// A range over a struct's array member is formed through the member,

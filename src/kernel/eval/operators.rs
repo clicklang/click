@@ -4452,8 +4452,31 @@ fn pointer_offset_by_elements_paths(
     // been materialized in the byte map yet. Let that explicit memory range
     // extend the concrete materialization bound; it is still only consulted
     // when the result (including a range endpoint) is provably in the range.
-    let membership =
-        held_range_membership(state, assumptions, &facts, &pointer, &checked, byte_width);
+    // The range an access there would use is asked first: one lookup, also when
+    // the range is written over an equal pointer. Under the pointer's own name
+    // a call may have given back only a part of the object. A 64-bit index is
+    // not narrowed to meet a range of 32-bit indices written over that name.
+    let mut membership = if displaces
+        && state.resources().permits_designated_pointer_position_in(
+            &checked,
+            &pointer,
+            value.access_provenance(),
+            assumptions,
+            |range| !wide || range.has_wide_bounds() || *range.base() != pointer,
+        ) {
+        HeldRangeMembership::Inside
+    } else {
+        held_range_membership(state, assumptions, &facts, &pointer, &checked, byte_width)
+    };
+    // Asked only here, so a step the ranges place costs nothing more. An entry
+    // clause is read beside the cells it states itself, so those show only that
+    // a declared array is there, never that the clause names an address.
+    if matches!(membership, HeldRangeMembership::Outside)
+        && (!assumptions.should_assume_entry_clause_spans() || value.bounds().is_some())
+        && held_beyond(state, &pointer, &checked)
+    {
+        membership = HeldRangeMembership::Inside;
+    }
     if !matches!(membership, HeldRangeMembership::Inside) {
         let Some(bounds) = address_base_bounds(state, &checked, byte_width, assumptions) else {
             return Vec::new();
@@ -5045,6 +5068,17 @@ fn address_base_bounds(
     }
 
     if pointer_offset_contains_int64_scaled(&pointer.offset) {
+        // One wide index at a constant place in a block of constant size is
+        // bounded itself, as in a member; the byte sum below would owe that
+        // its product does not overflow.
+        if let Some(width) = allocation_size
+            .int32_byte_operand()
+            .filter(|size| size.word32_constant().is_some())
+        {
+            let width = KernelTerm::retained_machine_operand(MachineIntegerType::Int32, width);
+            let start = Address::new(pointer.base.clone(), AddressOffset::constant(0));
+            return subobject_position_guards(pointer, 0, &SubobjectBounds::new(start, &width));
+        }
         let mut guards = Vec::new();
         let Some(offset) = exact_pointer_offset_i64_with_guards(&pointer.offset, &mut guards)
         else {
@@ -5639,6 +5673,27 @@ fn held_range_membership(
         }
     }
     survey.membership()
+}
+
+/// Whether the state holds, now, a byte of the pointer's block at or after
+/// `pointer`, which is itself at or after `operand`, all at constant
+/// distances. An object is contiguous, so a valid `operand` and a held byte
+/// put everything between them in it. A result past the held bytes, or before
+/// the operand, learns nothing here, and neither does a cell that was held
+/// earlier: its block may have ended since.
+///
+/// This places the address in its block. A pointer that carries no bounds, such
+/// as a plain parameter, must still show in `subobject_formation_guards` that
+/// the result is in a range held through it: another pointer's cell at a later
+/// address says nothing about where this one's object ends.
+fn held_beyond(state: &ExecutionState, operand: &Address, pointer: &Address) -> bool {
+    use crate::kernel::primitives::offset_stem_and_constant;
+    let (stem, at) = offset_stem_and_constant(&pointer.offset);
+    let (first, from) = offset_stem_and_constant(&operand.offset);
+    operand.base == pointer.base
+        && first == stem
+        && from <= at
+        && state.resources().holds_byte_from(pointer)
 }
 
 fn pointer_index_from_base(
@@ -7845,6 +7900,24 @@ fn integers_possibly_read_as(pointer: &Address, assumptions: &PureFactContext) -
     found
 }
 
+/// The addresses that the last writes to the cell a pointer was read from may
+/// have left there, as pointers or as integers made from them.
+pub(super) fn addresses_written_where_read(
+    pointer: &Address,
+    assumptions: &PureFactContext,
+) -> Vec<Address> {
+    let mut found = Vec::new();
+    if let AddressBase::Load(load) = &pointer.base {
+        for stored in recent_values_written_to(load.cell(), load.point(), assumptions) {
+            match stored {
+                ProgramValue::Pointer(pointer) => found.push(pointer.address().clone()),
+                stored => addresses_in(&stored, assumptions, &mut found),
+            }
+        }
+    }
+    found
+}
+
 /// Whether an operation takes integers made from a new block's pointer and from
 /// one that may have been kept from the freed block it replaced. GCC takes the
 /// two to differ whatever the addresses are, in a comparison or in arithmetic,
@@ -8059,7 +8132,12 @@ fn subobject_bounds_guards(
         .or_else(|| {
             assumptions_with_path_context(assumptions, facts, obligations)
                 .exact_byte_offset_from_base(pointer, bounds.start())
-        })?;
+        });
+    // A 64-bit index has no 32-bit byte offset. Its position is bounded in
+    // the index's own type, so no product or residue is formed.
+    let Some(offset) = offset else {
+        return subobject_position_guards(pointer, bytes, bounds);
+    };
     let start = PointerFormationGuard {
         condition: crate::kernel::assumptions::index_comparison(
             CompareRelation::LessEqual,
@@ -9138,6 +9216,12 @@ mod held_range_scaling_tests {
              (size, work, compositions surveyed): {samples:?}"
         );
     }
+}
+
+#[cfg(test)]
+mod held_beyond_scaling_tests {
+    use super::*;
+    include!("../../scaling_tests/kernel/eval/operators/held_beyond.rs");
 }
 
 #[cfg(test)]

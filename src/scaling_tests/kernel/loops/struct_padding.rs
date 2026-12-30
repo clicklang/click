@@ -120,3 +120,39 @@ fn opening_the_padding_a_loop_assigns_is_linear_in_the_assignments() {
         "{by_others:?}"
     );
 }
+
+/// Sharing what the ways out of a loop leave unwritten costs what differs
+/// between them, however many other structs the memory names.
+#[test]
+fn sharing_the_padding_loop_exits_leave_unwritten_is_linear_in_what_differs() {
+    let work = |lent: u32, others: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let padding = ObjectPadding::outside_runs(8, [(0, 4)]).unwrap();
+        let at = |index: u32| {
+            let object = Address::symbolic(Variable(u64::from(index) + 1));
+            (object, Some(1), padding.clone())
+        };
+        let head = ExecutionState::new().opening_object_padding((0..others).map(at));
+        let mut left = head.clone();
+        let mut right = head.opening_object_padding((others..others + lent).map(at));
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            ExecutionState::share_padded_objects(vec![&mut left, &mut right]);
+        });
+        for index in 0..others + lent {
+            let (object, _, _) = at(index);
+            assert!(left.memory().names_padded_objects(&object));
+            assert!(right.memory().names_padded_objects(&object));
+        }
+        work
+    };
+    let by_lent = [8, 32, 128].map(|lent| work(lent, 8));
+    assert!(
+        by_lent.windows(2).all(|pair| pair[1] <= 5 * pair[0]),
+        "{by_lent:?}"
+    );
+    let by_others = [8, 64, 512].map(|others| work(8, others));
+    assert!(
+        by_others.iter().all(|work| *work <= by_others[0] + 16),
+        "{by_others:?}"
+    );
+}

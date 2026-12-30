@@ -2,6 +2,7 @@ use super::borrows::{
     CheckedBorrowCallEvidenceSequence, concat_checked_borrow_evidence,
     empty_checked_borrow_evidence_sequence,
 };
+use super::functions::with_padding_unwritten;
 use super::prelude::*;
 pub use overwritten_locals::LocalsLeftFreed;
 pub(super) use overwritten_locals::{FreedMark, local_freed_mark};
@@ -1729,7 +1730,7 @@ fn blocks_given_up_at_exit(
     exit: &ExecutionState,
     (facts, obligations): (&ExecutionFacts, &[ProofObligation]),
     assumptions: &PureFactContext,
-) -> Vec<(Address, AllocationSize)> {
+) -> Vec<(Address, Option<AllocationSize>)> {
     if !head.passes_free
         && exit
             .memory()
@@ -1766,7 +1767,7 @@ fn blocks_not_held_since_entry(
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
     assumptions: &PureFactContext,
-) -> Vec<(Address, AllocationSize)> {
+) -> Vec<(Address, Option<AllocationSize>)> {
     let blocks = super::functions::blocks_by_case(
         given.iter().copied(),
         definitions,
@@ -1857,6 +1858,8 @@ fn join_loop_exits(
         }
         *state = with_equal_pointers_freed(state.clone(), facts, context.as_ref(), assumptions);
     }
+    // Padding one exit may leave unwritten, the common successor may.
+    ExecutionState::share_padded_objects(exits.iter_mut().map(|exit| &mut exit.0).collect());
     let exit_state = exits.first()?.0.clone();
     let states = exits
         .iter()
@@ -6641,7 +6644,7 @@ pub(super) fn prepare_loop_top_state(
             )?;
         }
         top_state = super::functions::with_bytes_written_as_in(
-            top_state.opening_object_padding(pass.assigned),
+            with_padding_unwritten(top_state, &pass.assigned, assumptions),
             &known,
             &pass.written_last,
             assumptions,
@@ -9591,6 +9594,9 @@ fn loop_borrow_separation(
     range: &MemoryRange,
     context: &'static str,
 ) -> Option<ProofObligation> {
+    if ledger.writes_own_object_beside_incoming_memory(range) {
+        return None;
+    }
     ledger.memory_access_requirement(range).map(|requirement| {
         ProofObligation::verification_condition(requirement)
             .with_statement_entry_required(true)
@@ -9721,7 +9727,8 @@ impl BodyEffects {
             | ProgramStatement::TypedStore { .. }
             | ProgramStatement::Update { .. }
             | ProgramStatement::LoopTest { .. }
-            | ProgramStatement::EndAutomaticLifetimes { .. } => {}
+            | ProgramStatement::EndAutomaticLifetimes { .. }
+            | ProgramStatement::DeclareStatic { .. } => {}
         }
     }
 }
@@ -10068,7 +10075,7 @@ fn with_declared_padding_unwritten(
 ) -> ExecutionResult<ExecutionState> {
     if specs.is_empty() {
         let objects = state.memory().padded_clause_objects();
-        return Ok(state.opening_object_padding(objects));
+        return Ok(with_padding_unwritten(state, &objects, assumptions));
     }
     let mut objects = Vec::new();
     for spec in specs {
@@ -10091,7 +10098,7 @@ fn with_declared_padding_unwritten(
             ));
         }
     }
-    Ok(state.opening_object_padding(objects))
+    Ok(with_padding_unwritten(state, &objects, assumptions))
 }
 
 /// Whether a call of `name` can leave no block with its caller: its contract
@@ -10197,6 +10204,7 @@ pub(super) fn statement_may_write_memory(
         | ProgramStatement::CreateClosure { .. }
         | ProgramStatement::BuiltinConstantP { .. }
         | ProgramStatement::Skip
+        | ProgramStatement::DeclareStatic { .. }
         | ProgramStatement::Break
         | ProgramStatement::Continue
         | ProgramStatement::Goto { .. }
@@ -10285,7 +10293,12 @@ pub(super) fn collect_loop_modified_locals(
 ) {
     match statement {
         ProgramStatement::EndAutomaticLifetimes { names: retired, .. } => {
-            names.extend(retired.iter().cloned())
+            // The scope of a static ends without changing the object.
+            names.extend(
+                (retired.iter())
+                    .filter(|name| !matches!(name, BindingName::Static(_)))
+                    .cloned(),
+            )
         }
         ProgramStatement::Update {
             target: ProgramExpression::Variable(name),
@@ -10588,6 +10601,7 @@ pub(super) fn visit_direct_expressions<'a>(
         | ProgramStatement::ThrowOpaque(_)
         | ProgramStatement::BuiltinConstantP { .. }
         | ProgramStatement::Skip
+        | ProgramStatement::DeclareStatic { .. }
         | ProgramStatement::Break
         | ProgramStatement::Continue
         | ProgramStatement::Goto { .. }

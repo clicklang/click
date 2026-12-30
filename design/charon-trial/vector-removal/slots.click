@@ -2,6 +2,11 @@ import click::rust::vec;
 
 verifying "slots.rs";
 
+theorem singleton_index(i: uint64) {
+    requires i < 1u64;
+    ensures i == 0u64;
+}
+
 fn removal::pop<T>(v: &mut Vec<T>) -> Option<T> {
     ensures old(v.len()) == 0u64 implies *v == old(*v);
     ensures old(v.len()) == 0u64 implies result == Option<T>::None;
@@ -37,6 +42,7 @@ fn removal::remove_slot<T>(v: &mut Vec<Option<Box<T>>>, i: usize) -> Option<Box<
 // element while the first remains in the vector and the middle is dropped.
 fn removal::middle<T>(v: &mut Vec<Option<Box<T>>>) -> Option<Box<T>> {
     requires v.len() == 3u64;
+    requires forall (q: Option<Box<T>>) { v[1u64] == q implies Destruct::ready<Option<Box<T>>>(q) };
     ensures result == old(v[2u64]);
     ensures v.len() == 1u64;
     ensures v[0u64] == old(v[0u64]);
@@ -66,7 +72,25 @@ fn removal::middle<T>(v: &mut Vec<Option<Box<T>>>) -> Option<Box<T>> {
         apply(0u64 < vec::len(*v) implies vec::get(*v, 0u64) == vec::get(at(two, *v), 0u64));
     }
     have vec::get(*v, 0u64) == vec::get(old(*v), 0u64);
-    // The implicit tail splits the drop of the removed option.
+    step_until(statement(2).entry);
+    match removed {
+        Option::Some(p) => {
+            unfold(Option<Box<T>>(removed));
+            unfold(Box<T>(p));
+            have old(v[1u64]) == Option<Box<T>>::Some(p);
+            instantiate(forall (q: Option<Box<T>>) { old(v[1u64]) == q implies old(Destruct::ready<Option<Box<T>>>(q)) }, Option<Box<T>>::Some(p));
+            have Destruct::ready<T>(old(*p));
+            have separate(memory(*v), memory((p as (uint8*))[0..sizeof(T)]));
+            have *p == at(two, *p);
+            have *p == old(*p);
+            have Destruct::ready<T>(*p);
+            step_until(function.exit);
+        },
+        Option::None => {
+            unfold(Option<Box<T>>(removed));
+            step_until(function.exit);
+        },
+    }
 }
 
 fn removal::recover<T>(x: T) -> T {
@@ -97,5 +121,21 @@ fn removal::recover<T>(x: T) -> T {
     have b == ptr;
     unfold(Box<T>(b));
     have *b == x;
+    let removal = statement(3).call(0).entry;
+    have vec::len(v) == 1u64;
+    have vec::get(at(removal, v), 1u64) == Option<Box<T>>::None;
+    instantiate(forall (k: usize) { 0u64 <= k and k < vec::len(v) implies vec::get(v, k) == vec::get(at(removal, v), k + 1) }, 0u64);
+    have vec::get(v, 0u64) == vec::get(at(removal, v), 0u64 + 1) by {
+        apply(0u64 <= 0u64 and 0u64 < vec::len(v) implies vec::get(v, 0u64) == vec::get(at(removal, v), 0u64 + 1));
+    }
+    have vec::get(v, 0u64) == Option<Box<T>>::None;
+    have forall (j: usize) { j < vec::len(v) implies Destruct::ready<Option<Box<T>>>(vec::get(v, j)) } by {
+        intro() {
+            intro() {
+                apply(singleton_index(j));
+                close();
+            }
+        }
+    }
     step_until(function.exit);
 }

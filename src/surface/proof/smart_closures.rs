@@ -3388,14 +3388,49 @@ impl<'a> Proof<'a> {
         requirement: &UnresolvedRequirement,
         step: &ProofStep,
     ) -> Result<Option<RequirementSpelling<'_, 'a>>, ClickError> {
-        // A tactic that spelled its requirement where it created it is
-        // stated that way, at any frontier.
-        if let Some(surface) = &requirement.surface {
-            return Ok(self
-                .lower_surface_goal_recording_introductions(surface, "tactic requirement")
-                .ok()
-                .filter(|lowered| lowered_covers_recorded_requirement(&lowered.0, requirement))
-                .map(|lowered| RequirementSpelling::from_lowered(self, surface.clone(), lowered)));
+        if let Some(source) = &requirement.surface {
+            use crate::surface::RequirementSurface;
+            let (surface, goal) = match source {
+                RequirementSurface::Instantiated { syntax, evaluation } => {
+                    // The body was evaluated where the fold was prepared.
+                    // Earlier entries may now justify a later entry's domain.
+                    if !evaluation.is_empty() {
+                        let view = self.premise_fixed_state_view().ok_or_else(|| {
+                            self.step_error("a resource body requires a fixed state")
+                        })?;
+                        super::fixed_state_proofs::check_body_evaluation(
+                            syntax,
+                            evaluation,
+                            self.facts().assumptions(),
+                            &view,
+                        )
+                        .map_err(|message| self.step_error(message))?;
+                    }
+                    (
+                        syntax,
+                        (
+                            requirement.proposition.clone(),
+                            Some(requirement.introductions.clone()),
+                        ),
+                    )
+                }
+                RequirementSurface::ToLower(surface) => {
+                    let Ok(goal) = self
+                        .lower_surface_goal_recording_introductions(surface, "tactic requirement")
+                    else {
+                        return Ok(None);
+                    };
+                    if !lowered_covers_recorded_requirement(&goal.0, requirement) {
+                        return Ok(None);
+                    }
+                    (surface, goal)
+                }
+            };
+            return Ok(Some(RequirementSpelling::from_lowered(
+                self,
+                surface.clone(),
+                goal,
+            )));
         }
         // Reuse an exact recorded source by its proposition key. This keeps
         // proof-local binders and opaque function calls that structural
@@ -3578,23 +3613,28 @@ impl<'a> Proof<'a> {
                     self.anchor_entry_separation_ranges(registry_surface.proposition, requirement);
                 return Ok(Some(RequirementSpelling::from_lowered(self, surface, goal)));
             }
-            let direct_caller =
-                source_backed_direct_caller_requirement(requirement, step, execution, context);
-            let candidate = match &direct_caller {
-                Some((predicate_name, _)) => {
-                    let unfolded = vec![predicate_name.clone()];
-                    unfold_surface_predicates(
-                        context.spec_definitions.predicates,
-                        &registry_surface.proposition,
-                        &unfolded,
-                    )
-                    .map_err(|message| self.step_error(message))?
+            // A projected payload is an executable operand. Its downcast
+            // and temporary have no source spelling. Keep the selected
+            // call and clause above, then raise its instantiated goal in
+            // the caller's scope, where the payload has a binder.
+            if !registry_surface.arguments.iter().any(projects_payload) {
+                let direct_caller =
+                    source_backed_direct_caller_requirement(requirement, step, execution, context);
+                let candidate = match &direct_caller {
+                    Some((predicate_name, _)) => {
+                        let unfolded = vec![predicate_name.clone()];
+                        unfold_surface_predicates(
+                            context.spec_definitions.predicates,
+                            &registry_surface.proposition,
+                            &unfolded,
+                        )
+                        .map_err(|message| self.step_error(message))?
+                    }
+                    None => registry_surface.proposition,
+                };
+                if let Some(spelling) = admit(candidate) {
+                    return Ok(Some(spelling));
                 }
-                None => registry_surface.proposition,
-            };
-
-            if let Some(spelling) = admit(candidate) {
-                return Ok(Some(spelling));
             }
         }
         check_verification_deadline()?;
@@ -4378,6 +4418,12 @@ struct SourceBackedCallSurface {
     arguments: Vec<ProgramExpression>,
     source_proposition: SyntaxProposition,
     proposition: SyntaxProposition,
+}
+
+fn projects_payload(argument: &ProgramExpression) -> bool {
+    crate::instrumentation::record_deterministic_work(1);
+    matches!(argument, ProgramExpression::EnumField { .. })
+        || crate::kernel::program_expression::any_child(argument, projects_payload)
 }
 
 /// Validate the carrier against the current concrete call before any source
@@ -6123,11 +6169,23 @@ impl<'p, 'a> RequirementSpelling<'p, 'a> {
     /// and provisional lowerings to the driver's prerequisite handling.
     pub(in crate::surface::proof) fn open_if_lowered(
         self,
-        _requirement: &UnresolvedRequirement,
+        requirement: &UnresolvedRequirement,
+        form: HaveForm,
     ) -> (
         SyntaxProposition,
         Option<Result<ProofScope<'a>, ClickError>>,
     ) {
+        // A single `by` supplies a proof with no written proposition.
+        // Reuse only a producer's complete clause there. Other spellings
+        // can still need the driver's prerequisite handling.
+        if matches!(form, HaveForm::Written)
+            && !matches!(
+                requirement.surface,
+                Some(crate::surface::RequirementSurface::Instantiated { .. })
+            )
+        {
+            return (self.surface, None);
+        }
         let proof = self.proof;
         #[cfg(debug_assertions)]
         crate::instrumentation::uncharged_debug_check(|| {
@@ -6141,17 +6199,21 @@ impl<'p, 'a> RequirementSpelling<'p, 'a> {
             };
             assert!(
                 lowered.is_ok_and(
-                    |proposition| proof.written_states_requirement(proposition, _requirement)
+                    |proposition| proof.written_states_requirement(proposition, requirement)
                 ),
                 "the spelling `{}` of requirement {:?} lowers to {:?}",
                 crate::surface::printing::source_click_proposition(&self.surface),
-                _requirement.proposition,
+                requirement.proposition,
                 lowered.map_err(|error| error.to_string())
             );
         });
         let scope = self.lowered.map(|lowered| {
             let (goal, introductions) = *lowered;
-            proof.begin_lowered_have(&self.surface, goal, introductions)
+            let presentation = match form {
+                HaveForm::Observed => observed_native_arithmetic(&goal, &self.surface),
+                HaveForm::Written | HaveForm::Requirement => self.surface.clone(),
+            };
+            proof.begin_lowered_have(presentation, goal, introductions)
         });
         (self.surface, scope)
     }
