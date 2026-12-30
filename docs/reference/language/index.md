@@ -212,7 +212,10 @@ a `Seq<int64>`. A pure function's or predicate's argument and a pure
 function's result follow the same rule: `byte_plus_one(256)` with a `uint8`
 parameter is refused, and `byte_plus_one(256 as uint8)` passes `0`. The
 `bytes::` predicates measure ranges in `size_t`, so a C `int32` length is
-passed as `n as uint64`.
+passed as `n as uint64`. A resource's argument follows it too, wherever the
+resource is written: with `resource slot(k: int64)` and `i: int32`, `slot(i)` is
+`slot(i as int64)` and `slot(0)` is `slot(0i64)`
+(`mdtests/a_resource_argument_takes_its_parameters_integer_type.md`).
 
 ### Casts
 
@@ -2337,6 +2340,12 @@ one past its end, their distance in bytes fits in `ptrdiff_t`,
 which is `int64` on this target, and that distance is a whole number of
 elements
 (`mdtests/a_defined_pointer_distance_is_a_whole_number_of_elements.md`).
+The claim is one fact however the pointers are written, so
+`defined((p + end) - (p + i))` and `defined(b - a)` with `a == p + i` and
+`b == p + end` state the same thing. For two offsets from one pointer, `close()`
+proves it from `p != 0` and bounds on the offsets; the claim does not in turn
+supply those bounds
+(`mdtests/a_pointer_distance_within_one_object_is_one_claim.md`).
 It implies `same_allocation(right, left)`,
 but shared provenance does not imply it: a function that subtracts two
 independently supplied pointers requires `defined(right - left)`
@@ -2639,7 +2648,8 @@ that its bytes are initialized. The callee may observe its
 [representation](#object-representations) or pass it to another raw view.
 An ordinary load still needs evidence of initialization
 (`mdtests/views_uninitialized_read_is_refused.md`). Only a function contract's
-`views`, `owns`, `consumes` and `produces` clauses accept the form. The generated
+`views`, `owns`, `consumes` and `produces` clauses and a resource body's `owns`
+clauses accept the form. The generated
 `snprintf` contracts, and `memcpy` and `memset` in `click::c::string`, own
 their destination as `uninitialized(...)`.
 
@@ -2650,6 +2660,23 @@ guarantee a caller must treat the raw output as possibly unwritten, even
 if it had a value before the call
 (`mdtests/representation_weakened_output.md`). A function that only
 borrows a raw output still has to preserve prior initialization.
+
+A resource body follows the same rule. `owns p[a..b]` in a body holds written
+bytes: `fold` refuses it until every byte is written, as does `create` of an
+authorized member, and whoever unfolds the resource may read them. A body whose range may hold unwritten bytes, such as
+the spare capacity of a vector, says `owns uninitialized(p[a..b])`, and
+unfolding it gives no right to read them. That holds however late a guard of
+the body is settled
+(`mdtests/a_c_test_does_not_make_a_guarded_resource_written.md`), and for a call
+that borrows the bytes from the folded resource
+(`mdtests/a_folded_guarded_box_cannot_lend_unwritten_bytes.md`).
+
+Folding does not forget what the function wrote, so a function that folds and
+unfolds its own resource may still read those bytes. Handing the folded
+resource over does forget it: after a call, a loop, a mutex, or a publication
+had the resource, its body is all the function knows about the bytes
+(`mdtests/a_write_does_not_survive_a_call_that_takes_its_resource.md`,
+`mdtests/a_write_does_not_survive_a_mutex_that_took_its_resource.md`).
 
 A range with a symbolic length, or 64-bit bounds, is marked from its first
 byte onward. Another array parameter's memory is not in it: a read belongs to
@@ -4576,7 +4603,10 @@ theorem three_is_in_range() {
   one comparison. Only this body, and the branches of its `if`, `match` and
   `let`, read a proposition as a value; everywhere else a comparison is a
   proposition, and C fragments keep C's `int` comparisons. A quantifier or
-  predicate call is not a `Bool` value. An integer anywhere the body can
+  predicate call is not a `Bool` value. A value-level `if` cannot test a
+  quantified proposition. Put the quantifier around the claim that uses
+  the conditional, as in [dropping owned elements](../rust.md#dropping-owned-elements).
+  An integer anywhere the body can
   produce a value is a type error
   (`mdtests/an_integer_body_for_a_bool_function_is_refused.md`).
 - **Reasoning.** A `Bool` application is a term of the kernel's logical sort:
@@ -4984,7 +5014,7 @@ What a point is, every region selector (`function`, `statement(i)` chains,
 `region(N)`, `loop(i)`, `call(f, j)`, `call(j)`, `.test()`, `.assignment`,
 `.read`, `.and`, `.or`, `.ternary`), the points of a region (`.entry`,
 `.exit`, `.effect`, `.head`), the values a region names (`R.result`,
-`R.parameter(p)`, `R.read_event(i).result`, `R.allocation`, `R.footprint`),
+`R.parameter(p)`, `R.resource(c)`, `R.read_event(i).result`, `R.allocation`, `R.footprint`),
 point names (`let name = <point>;`), scoping at joins and in loops, and how a
 read at a point relates to its version point are in
 [Program points](../program-points.md).

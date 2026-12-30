@@ -145,3 +145,44 @@ int32 caller(int32 a, int32 spare) {{
         }
     }
 }
+
+/// The conditional disequality strategy must leave other calls to exact closure.
+/// The implicit premise was already lowered when it was selected.
+#[cfg(not(feature = "fast-gate"))]
+#[test]
+#[ignore = "nightly: 12.9s with parallel local builds"]
+fn one_frontier_lowering_per_implicit_requirement() {
+    let c = "int32 caller(int32 a, int32 spare) { return callee(a); }";
+    let clauses = |name: &str, count: usize| {
+        (1..=count)
+            .map(|i| format!("    requires {name} != -{i};\n"))
+            .collect::<String>()
+    };
+    for (count, spare) in [(1, 1), (2, 4), (4, 1), (4, 16)] {
+        let source = format!(
+            r#"verifying "call.c";
+extern int32 callee(int32 x) {{
+{}    ensures result == x;
+}}
+int32 caller(int32 a, int32 spare) {{
+{}{}    ensures result == a;
+}} by {{
+    step();
+    step();
+    close();
+}}"#,
+            clauses("x", count),
+            clauses("spare", spare),
+            clauses("a", count)
+        );
+        FRONTIER_LOWERINGS.set(0);
+        crate::surface::verify_c_sources(&source, &[("call.c", c)])
+            .map_err(|error| error.report())
+            .unwrap();
+        assert_eq!(
+            FRONTIER_LOWERINGS.get(),
+            count,
+            "{count} entries, {spare} unrelated premises"
+        );
+    }
+}
