@@ -5061,3 +5061,4 @@ generated in resource bodies. Speed not measured.
 - 04:26 (real, 12-30): 27: 519 = 71c1df4b0c on 1ef05907f9, gate 11,609, Clippy 0, audits running. 550 works on top of 531 (56bdbce85d), ~170 lines, approved; after 531, then 23 attacks. Printers + 544 between.
 - 04:26 (real, 12-30): merged #8252 527.
 - 04:29 (real, 12-30): merged #8251 504.
+- 04:40 (real, 12-30): 498 (7): 4cbec0fa13 clean: 0 lost, 0 wrong gained, 74 wrong programs now refused, design same; approved; final hash on current master to come (fac9aa08d9 superseded once #8251/#8252 merged in). 545 trial: three forms refused, copies ok, loop with passes calling re still accepted; loss count running.
