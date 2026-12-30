@@ -414,7 +414,11 @@ This does not yet cover:
   equates the witness, or the witness plus or minus a constant, with a value read from
   the resource outside an `or` and a cast. With `let q: int32* where b->p == q` the
   use is refused
-  (`mdtests/a_call_may_replace_a_block_its_resource_names_by_a_witness.md`);
+  (`mdtests/a_call_may_replace_a_block_its_resource_names_by_a_witness.md`).
+  A resource that owns its allocation at an offset from such a witness, as
+  `owns allocation(q - 1, 8);` does, cannot be read after the call and is refused even
+  in a correct program. Name the block by the cell, `owns allocation(b->p, 8);`
+  (`mdtests/a_witness_block_owned_through_its_cell_survives_a_call_that_may_replace_it.md`);
 - a use of a pointer in the pass that frees its block, when the pass then returns
   from the function and frees the block through another local, one that the loop
   assigns;
