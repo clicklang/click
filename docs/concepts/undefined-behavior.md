@@ -407,7 +407,8 @@ This does not yet cover:
 - a pointer saved from a cell of a resource that names its block through a witness,
   when a call, a loop or a joined worker may free the block and no `where` or `fact`
   equates the witness, or the witness plus or minus a constant, with a value read from
-  the resource. With `let q: int32* where b->p == q` the use is refused
+  the resource outside an `or` and a cast. With `let q: int32* where b->p == q` the
+  use is refused
   (`mdtests/a_call_may_replace_a_block_its_resource_names_by_a_witness.md`);
 - a use of a pointer in the pass that frees its block, when the pass then returns
   from the function and frees the block through another local, one that the loop

@@ -16070,7 +16070,6 @@ fn a_call_that_borrows_witness_blocks_costs_what_it_borrows() {
         kept[0] > 0 && kept[3] <= kept[0] + 64,
         "the check grows with what the caller keeps: {kept:?}"
     );
-    eprintln!("named {named:?}, kept {kept:?}");
 }
 
 /// The work of finding the blocks another thread may free once a mutex that
