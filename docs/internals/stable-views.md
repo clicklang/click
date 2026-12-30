@@ -153,7 +153,18 @@ or in a string literal need no owner, but have to be separate in the same way
 `mdtests/one_string_literal_does_not_back_a_view_of_a_pair.md`). A quantified fact the caller states matches the
 body's fact up to its binder and the registered loads that binder indexes.
 
-A composite view's body facts are checked in the form lowered at the call.
+During one transfer, `CallFootprints` in
+`src/kernel/functions/call_footprints.rs` shares the ranges of a unit
+composite or view whose unguarded memory clauses depend only on arguments.
+The key is the exact composite with its arguments under the transfer's fixed
+definitions and equalities. Coverage spends each written nonempty piece.
+Emptiness and partition expansion use the normalized children for the
+requested access mode. The caller still supplies each occurrence, the ledger
+still checks its dependencies, and the callee's partition is composed jointly.
+A body reading memory requires expansion in the relevant state. An
+unconditional fixed positive cell can answer the emptiness question alone.
+
+Symbolic body facts are checked in the form lowered at the call.
 When a check misses a fact stated under another pointer spelling, prove
 the required form with `have` and `rewrite` before the call.
 A refused assembly retains the first missing body fact's written clause and
@@ -202,20 +213,40 @@ Read-only storage retains intrinsic read authority and is neither
 lent nor recovered. No owner bounds such a view, so the call checks it against
 the block's storage (`block_storage_covers` in `src/kernel/borrows.rs`), as it does a
 local's. A pointer that only equals one into permanent constant storage takes
-the authority of the view the caller holds there, whose range bounds it. A function holds a view of each of its string literals, and
-of those of the functions it calls directly, never ownership. So does a view of a composite whose checked one-level
-expansion is only string-literal bytes and whose body facts those bytes
-decide or the caller has established (`string_literal_composite_view` in `src/kernel/functions.rs`), such
-as `cstr_at` of a literal; a contract value parameter such as its `len` takes
-the one value the bytes leave (`string_literal_instance_values`). An argument
-is a literal pointer when its written address is a literal's, or when a
-stated fact makes it equal to exactly one literal: `string_literal_argument`
-reads that from the literal-alias index
-(`EqualityGraph::unique_string_literal_alias`, maintained on admission beside
-the exact pointer aliases) by one keyed get, and the checks run on the
-instance with that literal in its place. A second literal stated equal to the
-same pointer leaves it naming neither. A view of a
-composite, restricted the same way, whose checked one-level expansion is only
+the authority of the view the caller holds there, whose range bounds it.
+
+A function has read-only views of its own string literals and those of
+functions it calls directly. A composite such as `cstr_at` can use this
+authority when its checked one-level expansion consists of literal bytes
+and its body facts follow from those bytes or the caller's established facts
+(`string_literal_composite_view` in `src/kernel/functions.rs`).
+An argument can name the literal directly or through a unique stated
+alias. `EqualityGraph::unique_string_literal_alias` looks up the written
+address in the literal-alias index. Two distinct literal aliases leave
+the choice ambiguous. Check the facts with the pointer and length as passed
+first. Only a miss needs a second check at a distinct literal address. If
+both fail, the diagnostic uses the original arguments.
+For a single pointer parameter, a piece based exactly at that argument can
+use the selected literal for coverage. Re-evaluate displaced pieces at the
+resolved arguments. An equality at a one-past pointer cannot lend a byte
+from an adjacent literal
+(`mdtests/a_displaced_view_cannot_borrow_an_adjacent_literal.md`).
+
+When the terminator and prefix clauses determine a length, the planner
+can read it from the first matching byte at or after the pointer's offset
+(`CallValuePlan::infer` in `src/kernel/search/call_values.rs`). Expansion
+writes the length in the call map. The ordinary transfer checks the entire
+view at that value. Without a unique choice the caller can supply a value.
+The planner and checker recognize the same typed clauses in
+`src/kernel/literal_bytes.rs`. With a concrete literal and length, checking
+uses the slice starting at the pointer's byte offset. It checks the marker
+at the supplied index, charges one unit for each prefix byte inspected, and
+checks initialization through the marker by bounding the interval, including
+the machine addition for its end. The checker never looks for a different
+length. Other clauses still need their ordinary proofs. Byte checks confer
+no authority to read storage and do not establish separation.
+
+A view of a composite whose checked one-level expansion is only
 unsupplied caller-local storage, such as `cstr_at` of a local `char` array, is
 backed by those pieces: each is lent as a checked local-storage borrow, as a
 plain view of it would be, and the composite needs no owner

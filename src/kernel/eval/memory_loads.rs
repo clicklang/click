@@ -1809,6 +1809,10 @@ struct DistinctLoadCase {
 /// reports it as the uninitialized read it would be. The facts decide only
 /// whether the obligation is owed, never the value read.
 ///
+/// A held body's projection owes none: its fold showed that its clauses read
+/// written bytes. The bytes themselves stay as they are marked for every
+/// other read.
+///
 /// The evaluation a `defined` question makes keeps the obligation open: to
 /// discharge it here would ask that same question again, without end.
 fn owe_initialized_read(
@@ -1820,6 +1824,9 @@ fn owe_initialized_read(
     pointer: &Address,
     value_type: ProgramType,
 ) {
+    if assumptions.should_assume_held_resource_domains() {
+        return;
+    }
     let context = format!(
         "undefined behavior: {}",
         UndefinedBehavior::UninitializedRead.description()
@@ -2003,6 +2010,51 @@ pub(in crate::kernel) fn tested_boolean_byte(truth: &KernelTerm) -> Option<Kerne
     Some(word.clone())
 }
 
+/// What a program read of a cell unchanged since entry owes: the value comes
+/// from the entry point, and whether anything wrote it is asked of the memory
+/// and the clause that permits the read. Costs nothing where neither holds
+/// unwritten bytes.
+pub(in crate::kernel) fn owe_entry_cell_read(
+    state: &ExecutionState,
+    pointer: &Address,
+    value_type: ProgramType,
+    authority: ReadAuthority<'_>,
+    assumptions: &PureFactContext,
+    obligations: &mut Vec<ProofObligation>,
+) {
+    let (memory, width) = (state.memory(), value_type.byte_width());
+    if !authority.promises_no_value() && !memory.has_unwritten_objects() {
+        return;
+    }
+    let point = state.memory_point();
+    if crate::kernel::functions::read_may_meet_unwritten_object(
+        memory,
+        pointer,
+        width,
+        authority,
+        assumptions,
+    ) && !memory.has_initialized_bytes_under(pointer, width, assumptions)
+        && !authority.reads_claimed_bytes(memory, pointer, width, assumptions)
+        && !assumptions.has_memory_read_defined_evidence(memory, &point, pointer, value_type)
+        && !crate::kernel::functions::bytes_are_written_through_an_alias(
+            memory,
+            pointer,
+            width,
+            assumptions,
+        )
+    {
+        owe_initialized_read(
+            LoadPurpose::Program,
+            obligations,
+            assumptions,
+            memory,
+            &point,
+            pointer,
+            value_type,
+        );
+    }
+}
+
 /// One turn of [`evaluate_memory_load_paths_with_alias_cache`]: the paths
 /// this memory decides, with the distinct case of an undecided cell left in
 /// `distinct_case` for the caller. `written` is the memory the load was read
@@ -2153,12 +2205,15 @@ fn evaluate_retained_memory_load_case(
         }
     };
     // Construction storage remains unwritten under other possible pointer
-    // spellings. Authority alone cannot enable the external-memory shortcut;
-    // let ordinary alias resolution find actual writes first.
-    // Only the address as spelled may close this route: an object the facts
-    // alone place under it is asked about below, as an obligation.
+    // spellings, so a permitted read there owes that its bytes are written.
     let bytes_are_written = || {
         written.has_initialized_bytes_under(&pointer, value_type.byte_width(), assumptions)
+            || read_authority.reads_claimed_bytes(
+                memory,
+                &pointer,
+                value_type.byte_width(),
+                assumptions,
+            )
             || assumptions.has_memory_read_defined_evidence(
                 written,
                 &read_point,
@@ -2166,29 +2221,40 @@ fn evaluate_retained_memory_load_case(
                 value_type,
             )
     };
-    let allow_symbolic_external_load = read_authority.held
-        && (!memory.may_read_uninitialized_object(&pointer, value_type.byte_width())
-            || purpose == LoadPurpose::Logical
-            || bytes_are_written());
-    // Storage only the facts place under this address owes its writes here:
-    // the route above returns before the checks below.
-    if allow_symbolic_external_load
+    // A read is named at its address whatever else may lie there. The address
+    // as spelled alone says whether a stored cell may show its bytes written:
+    // no clause claims them and this function did not write them here.
+    let allow_symbolic_external_load = read_authority.held;
+    let claims_written_bytes = read_authority.claims_written_bytes(memory);
+    let may_be_unwritten = purpose != LoadPurpose::Logical
+        && memory.may_read_uninitialized_object(&pointer, value_type.byte_width());
+    let a_cell_may_show_writes = allow_symbolic_external_load
+        && may_be_unwritten
+        && !assumptions.should_assume_held_resource_domains()
+        && !claims_written_bytes
+        && !written.has_initialized_bytes_at(&pointer, value_type.byte_width());
+    // The route above returns before the checks below.
+    let owes_writes = allow_symbolic_external_load
         && purpose != LoadPurpose::Logical
-        && crate::kernel::functions::read_may_meet_unwritten_object(
-            memory,
-            &pointer,
-            value_type.byte_width(),
-            read_authority,
-            assumptions,
-        )
+        && (may_be_unwritten
+            || crate::kernel::functions::read_may_meet_unwritten_object(
+                memory,
+                &pointer,
+                value_type.byte_width(),
+                read_authority,
+                assumptions,
+            ))
         && !bytes_are_written()
         && !crate::kernel::functions::bytes_are_written_through_an_alias(
             written,
             &pointer,
             value_type.byte_width(),
             assumptions,
-        )
-    {
+        );
+    let forces_symbolic = allow_symbolic_external_load
+        && assumptions.should_force_symbolic_external_loads()
+        && !matches!(value_type, ProgramType::Parameter(_));
+    if owes_writes && (!a_cell_may_show_writes || forces_symbolic) {
         owe_initialized_read(
             purpose,
             &mut obligations,
@@ -2256,10 +2322,7 @@ fn evaluate_retained_memory_load_case(
     // erase the address needed for later frame transport.
     // An abstract value has no frame history to transport: a stored one is
     // the value, found by the lookups below.
-    if allow_symbolic_external_load
-        && assumptions.should_force_symbolic_external_loads()
-        && !matches!(value_type, ProgramType::Parameter(_))
-    {
+    if forces_symbolic {
         return vec![symbolic_path(memory, facts, obligations, assumptions)];
     }
 
@@ -2566,7 +2629,10 @@ fn evaluate_retained_memory_load_case(
                             )
                             .is_some())
                         && !alias_cache.resolution_distinct(&pointer, stored_pointer, split)
-                        && alias_cache.resolution_equal(&pointer, stored_pointer, assumptions)
+                        && (alias_cache.resolution_equal(&pointer, stored_pointer, assumptions)
+                            || a_cell_may_show_writes
+                                && !assumptions.should_defer_non_exact_condition_reasoning()
+                                && alias_cache.equal(&pointer, stored_pointer, assumptions))
                         && !alias_cache.resolution_distinct(&pointer, stored_pointer, assumptions)
                     {
                         selected_through_alias.set(true);
@@ -2721,6 +2787,23 @@ fn evaluate_retained_memory_load_case(
         // another type, says nothing of it: the read without those facts
         // stays at the written address, and so does this one.
     }
+    // A stored cell shows only its own bytes written.
+    let a_cell_shows_writes = || {
+        alias_selected
+            .as_ref()
+            .is_some_and(|cell| cell.native().byte_width() >= value_type.byte_width())
+    };
+    if owes_writes && a_cell_may_show_writes && !a_cell_shows_writes() {
+        owe_initialized_read(
+            purpose,
+            &mut obligations,
+            assumptions,
+            written,
+            &read_point,
+            &pointer,
+            value_type,
+        );
+    }
 
     // Unlike external argument memory, a fresh heap block has a known
     // initialization history. Permission authorizes a read but cannot turn a
@@ -2731,6 +2814,12 @@ fn evaluate_retained_memory_load_case(
     let source_memory = memory;
     let may_read_unwritten_heap = || {
         purpose != LoadPurpose::Logical
+            && !read_authority.reads_claimed_bytes(
+                source_memory,
+                &pointer,
+                value_type.byte_width(),
+                assumptions,
+            )
             && ((source_memory.is_uninitialized_heap_address(
                 &pointer,
                 value_type.byte_width(),
@@ -3302,26 +3391,31 @@ fn zero_value(value_type: ProgramType) -> Option<ProgramValue> {
     })
 }
 
-/// Whether each byte a scalar read takes was written on its own. Writes at an
-/// offset that is not constant are recorded apart, so a value stored byte by
-/// byte through an equal pointer has no one record covering the whole read.
-fn each_byte_is_initialized(
+/// Whether the bytes a scalar read takes were written through an equal
+/// pointer, by one write or each on its own. Writes at an offset that is not
+/// constant are recorded apart, so a value stored byte by byte has no one
+/// record covering the whole read.
+fn is_initialized_through_equal_pointers(
     written: &SymbolicMemory,
     pointer: &Address,
     width: u32,
     assumptions: &PureFactContext,
 ) -> bool {
-    width > 1
-        && (0..width).all(|at| {
-            let byte = pointer.offset_by_bytes(at);
-            written.has_initialized_bytes_under(&byte, 1, assumptions)
-                || crate::kernel::functions::bytes_are_written_through_an_alias(
-                    written,
-                    &byte,
-                    1,
-                    assumptions,
-                )
-        })
+    let through_an_alias = |start: &Address, width: u32| {
+        crate::kernel::functions::bytes_are_written_through_an_alias(
+            written,
+            start,
+            width,
+            assumptions,
+        )
+    };
+    through_an_alias(pointer, width)
+        || (width > 1
+            && (0..width).all(|at| {
+                let byte = pointer.offset_by_bytes(at);
+                written.has_initialized_bytes_under(&byte, 1, assumptions)
+                    || through_an_alias(&byte, 1)
+            }))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3434,8 +3528,19 @@ fn finish_unresolved_load(
                 assumptions,
             ))
         && !written.has_initialized_bytes_under(pointer, value_type.byte_width(), assumptions)
+        && !read_authority.reads_claimed_bytes(
+            memory,
+            pointer,
+            value_type.byte_width(),
+            assumptions,
+        )
         && !assumptions.has_memory_read_defined_evidence(written, read_point, pointer, value_type)
-        && !each_byte_is_initialized(written, pointer, value_type.byte_width(), assumptions)
+        && !is_initialized_through_equal_pointers(
+            written,
+            pointer,
+            value_type.byte_width(),
+            assumptions,
+        )
     {
         owe_initialized_read(
             purpose,
@@ -5774,57 +5879,294 @@ pub(in crate::kernel) fn call_kept_read_source_point(
     kept_read_source_point(point, cell, &|kept| kept.holds_cell(cell, bytes))
 }
 
-/// The most stores a read looks back through for a new block's pointer.
-const STORES_CHECKED_FOR_A_NEW_BLOCK: usize = 16;
+/// The most steps a read looks back through for a new block's pointer, those in
+/// the arms of an `if` included.
+const STEPS_CHECKED_FOR_A_NEW_BLOCK: usize = 16;
 
 /// Whether storing pointers is all that may have hidden a new block, and none
-/// of those stores left one's pointer in `cell`. Looks at a fixed number of the
-/// last steps; a write of any other kind ends the search.
+/// of those stores left one's pointer in `cell`, on every path to the read.
+/// Looks at a fixed number of the last steps; a call, or a write of any other
+/// kind, ends the search. A loop is passed when no loop up to it can have
+/// put such a pointer in memory, or when it is shown to miss the cell.
+///
+/// Past a loop or a join, a stored pointer has to be shown to be older than
+/// every new block: an unknown one, such as a local an `if` may have assigned,
+/// ends the search, and so does a byte written to the cell, or an integer that
+/// is no constant or parameter: it may be part of a pointer.
 fn recent_stores_kept_new_blocks_out_of(
     cell: &Address,
     point: &ProgramPoint,
     assumptions: &PureFactContext,
 ) -> bool {
-    let steps = point.path_link().steps_back_from(&point.seen_memory());
-    let mut overwritten: Vec<Address> = Vec::new();
-    for step in steps.take(STORES_CHECKED_FOR_A_NEW_BLOCK) {
-        match &*step {
-            MemoryDerivation::Store {
-                pointer: written,
-                value,
-                ..
-            } => {
-                let memory = step.base().memory();
-                if let Some(stored) = value.value().pointer() {
-                    if may_be_a_new_block(stored.address(), memory)
-                        && !overwritten.contains(written)
+    let seen = point.seen_memory();
+    let in_shared_memory =
+        !crate::kernel::primitives::block_is_never_address_taken_local(&cell.base);
+    let bytes = crate::kernel::primitives::C_POINTER_BYTE_WIDTH;
+    // Whether the cell holds an older pointer in a memory reached past a loop
+    // or a join, whatever earlier steps did.
+    let holds_older = |memory: &SymbolicMemory| {
+        !memory.may_have_an_unnamed_new_block()
+            && (!memory.has_a_new_block()
+                || memory
+                    .known_value(cell)
+                    .and_then(|value| value.pointer().cloned())
+                    .is_some_and(|held| is_older_than_new_blocks(held.address(), memory)))
+    };
+    let mut left = STEPS_CHECKED_FOR_A_NEW_BLOCK;
+    let mut pending = vec![SearchedPath {
+        end: point.path_link().clone(),
+        memory: seen,
+        overwritten: Vec::new(),
+        unknown_stored: false,
+        went_back_far: false,
+    }];
+    'paths: while let Some(mut path) = pending.pop() {
+        if path.went_back_far && holds_older(path.memory.memory()) {
+            continue;
+        }
+        let mut hidden = path.memory.memory().may_have_an_unnamed_new_block();
+        let mut steps = path
+            .end
+            .steps_back_from(&path.memory, STEPS_CHECKED_FOR_A_NEW_BLOCK);
+        // The memory `step` left.
+        let mut left_by_step = path.memory.clone();
+        for step in steps.by_ref() {
+            if left == 0 {
+                return false;
+            }
+            left -= 1;
+            let after = std::mem::replace(&mut left_by_step, step.base().clone());
+            let memory = step.base().memory();
+            // Every new block was made by this step, which left none unnamed.
+            if path.went_back_far && !hidden && !memory.has_a_new_block() {
+                continue 'paths;
+            }
+            hidden = memory.may_have_an_unnamed_new_block();
+            match &*step {
+                MemoryDerivation::Store {
+                    pointer: written,
+                    value,
+                    ..
+                } => {
+                    if let Some(stored) = value.value().pointer() {
+                        let older = is_older_than_new_blocks(stored.address(), memory);
+                        if older && path.went_back_far && written == cell {
+                            continue 'paths;
+                        }
+                        if !older
+                            && !path.overwritten.contains(written)
+                            && !crate::kernel::reasoning::pointers_proven_distinct_for_memory_resolution(
+                                written,
+                                cell,
+                                assumptions,
+                            )
+                        {
+                            if may_be_a_new_block(stored.address(), memory) {
+                                return false;
+                            }
+                            path.unknown_stored = true;
+                        }
+                        path.overwritten.push(written.clone());
+                    } else if let width = value.value().byte_width()
+                        && (width == 1 || !value.value().is_a_constant_or_parameter())
+                        && !path.unknown_stored
+                        && !assumptions.ranges_proven_disjoint_from_access(
+                            &[MemoryRange::of_access(written, AccessExtent::Bytes(width))],
+                            cell,
+                            bytes,
+                        )
+                    {
+                        path.unknown_stored = true;
+                    }
+                }
+                MemoryDerivation::LoopHavoc {
+                    mutable_ranges,
+                    new_block_parts,
+                    ..
+                } if in_shared_memory
+                    && (!after.memory().a_loop_may_have_stored_a_new_block()
+                        && assumptions.ranges_proven_disjoint_from_access(
+                            new_block_parts,
+                            cell,
+                            bytes,
+                        )
+                        || mutable_ranges.as_ref().is_some_and(|ranges| {
+                            assumptions.ranges_proven_disjoint_from_access(ranges, cell, bytes)
+                        })) =>
+                {
+                    path.went_back_far = true
+                }
+                MemoryDerivation::BlockDeclared { .. }
+                | MemoryDerivation::HeapAllocationPending { .. }
+                | MemoryDerivation::HeapAllocated { .. }
+                | MemoryDerivation::HeapFreed { .. }
+                | MemoryDerivation::ContractAllocationClaimsChanged { .. }
+                | MemoryDerivation::CellObserved { .. } => {}
+                // The arms are looked at below, each from its own end.
+                MemoryDerivation::BranchJoin { .. } => continue,
+                _ => return false,
+            }
+            if path.went_back_far {
+                if path.unknown_stored {
+                    return false;
+                }
+                if holds_older(memory) {
+                    continue 'paths;
+                }
+            } else if !hidden {
+                continue 'paths;
+            }
+        }
+        let Some(arms) = steps.arms_reached().filter(|_| !path.unknown_stored) else {
+            return false;
+        };
+        for arm in arms {
+            let Some(memory) = arm.memory() else {
+                return false;
+            };
+            pending.push(SearchedPath {
+                end: arm,
+                memory,
+                overwritten: path.overwritten.clone(),
+                unknown_stored: false,
+                went_back_far: true,
+            });
+        }
+    }
+    true
+}
+
+/// One path of [`recent_stores_kept_new_blocks_out_of`], back from `end`.
+struct SearchedPath {
+    end: crate::kernel::program_point::PathLink,
+    memory: SharedMemory,
+    /// What later stores of pointers wrote over.
+    overwritten: Vec<Address>,
+    /// A later store may have put an unknown pointer, or part of one, in the cell.
+    unknown_stored: bool,
+    /// A loop or a join lies between here and the read.
+    went_back_far: bool,
+}
+
+/// Whether `pointer` is null, was passed in or read from memory as it was at
+/// entry, or is to storage that is not allocated.
+fn is_older_than_new_blocks(pointer: &Address, memory: &SymbolicMemory) -> bool {
+    !memory.may_be_a_named_new_block(pointer)
+        && (*pointer == Address::null()
+            || pointer.base == AddressBase::ExternalArgument
+            || pointer.base.is_function_entry_load()
+            || pointer.base.is_local_block()
+            || pointer.base.is_static_storage_block())
+}
+
+/// The values the last stores may have left in the 8-byte `cell` as `point`
+/// reads it, when the read did not resolve to one of them. Looks at a fixed
+/// number of the last steps, past calls shown not to write the cell and in each
+/// arm of an `if`; a write of any other kind ends the search of its path. A
+/// call that copied the cell's bytes sends it on to where they were, and a write
+/// that may leave some of them in place does not end it.
+pub(in crate::kernel) fn recent_values_possibly_read(
+    cell: &Address,
+    point: &ProgramPoint,
+    assumptions: &PureFactContext,
+) -> Vec<ProgramValue> {
+    let bytes = crate::kernel::primitives::C_POINTER_BYTE_WIDTH;
+    let mut found = Vec::new();
+    let mut left = STEPS_CHECKED_FOR_A_NEW_BLOCK;
+    let mut pending = vec![(
+        point.path_link().clone(),
+        point.seen_memory(),
+        cell.clone(),
+        Vec::<(Address, u32)>::new(),
+    )];
+    'paths: while let Some((end, memory, mut cell, mut overwritten)) = pending.pop() {
+        let mut steps = end.steps_back_from(&memory, STEPS_CHECKED_FOR_A_NEW_BLOCK);
+        for step in steps.by_ref() {
+            if left == 0 {
+                return found;
+            }
+            left -= 1;
+            match &*step {
+                MemoryDerivation::Store {
+                    pointer: written,
+                    value,
+                    ..
+                } => {
+                    let width = value.byte_width();
+                    if !overwritten
+                        .iter()
+                        .any(|(later, bytes)| later == written && *bytes >= width)
                         && !crate::kernel::reasoning::pointers_proven_distinct_for_memory_resolution(
                             written,
-                            cell,
+                            &cell,
                             assumptions,
                         )
                     {
-                        return false;
+                        found.push(value.value().clone().into_native());
                     }
-                    overwritten.push(written.clone());
+                    if *written == cell && width >= bytes {
+                        continue 'paths;
+                    }
+                    overwritten.push((written.clone(), width));
                 }
-                if !memory.may_have_an_unnamed_new_block() {
-                    return true;
+                MemoryDerivation::CallHavoc {
+                    base,
+                    mutable_ranges,
+                    copied,
+                    ..
+                } => {
+                    if assumptions.ranges_proven_disjoint_from_access(mutable_ranges, &cell, bytes)
+                    {
+                        continue;
+                    }
+                    let Some(copied) = copied else {
+                        if mutable_ranges
+                            .iter()
+                            .any(|range| assumptions.kept_range_holds_access(range, &cell, bytes))
+                        {
+                            continue 'paths;
+                        }
+                        // The rest of the cell is as it was.
+                        continue;
+                    };
+                    let (held, earlier) = copied.values_reaching(&cell, bytes, base.memory());
+                    found.extend(held);
+                    let Some(earlier) = earlier else {
+                        continue 'paths;
+                    };
+                    if earlier != cell {
+                        cell = earlier;
+                        overwritten.clear();
+                    }
                 }
+                // None of these writes a byte.
+                MemoryDerivation::BlockDeclared { .. }
+                | MemoryDerivation::HeapAllocationPending { .. }
+                | MemoryDerivation::HeapAllocated { .. }
+                | MemoryDerivation::HeapAllocationFailed { .. }
+                | MemoryDerivation::ContractAllocationClaimsChanged { .. }
+                | MemoryDerivation::ObjectInitializationRecorded { .. }
+                | MemoryDerivation::CellsForgotten { .. }
+                | MemoryDerivation::CellObserved { .. }
+                | MemoryDerivation::HeapFreed { .. } => {}
+                // The arms are looked at below, each from its own end.
+                MemoryDerivation::BranchJoin { .. } => {}
+                _ => continue 'paths,
             }
-            MemoryDerivation::BlockDeclared { .. }
-            | MemoryDerivation::HeapAllocationPending { .. }
-            | MemoryDerivation::HeapAllocated { .. } => {}
-            _ => return false,
+        }
+        for arm in steps.arms_reached().into_iter().flatten() {
+            if let Some(memory) = arm.memory() {
+                pending.push((arm, memory, cell.clone(), overwritten.clone()));
+            }
         }
     }
-    false
+    found
 }
 
 /// Whether `pointer`, stored in `memory`, may be to a new block. One read while
 /// no new block was hidden is not.
-fn may_be_a_new_block(pointer: &Address, memory: &SymbolicMemory) -> bool {
-    if memory.is_new_heap_object(pointer) {
+pub(in crate::kernel) fn may_be_a_new_block(pointer: &Address, memory: &SymbolicMemory) -> bool {
+    if memory.may_be_a_named_new_block(pointer) {
         return true;
     }
     if let AddressBase::Load(load) | AddressBase::SliceData(load) = &pointer.base
@@ -9678,6 +10020,63 @@ mod tests {
     #[test]
     fn an_unwritten_static_wide_word_uses_the_same_entry_point() {
         check_unwritten_static_scalar_version(ProgramType::UInt64, 8);
+    }
+
+    /// A fact that unwritten bytes are defined settles what the read owes. It
+    /// does not choose how the read is lowered.
+    #[test]
+    fn a_defined_fact_does_not_change_how_an_unwritten_cell_is_read() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let at = |variable| {
+            Address::new(
+                AddressBase::ExternalArgument,
+                AddressOffset::variable(Variable(variable)),
+            )
+        };
+        // The stored cell may be the one read.
+        let (cell, stored) = (at(990_000), at(990_001));
+        let state = ExecutionState::new()
+            .with_memory(
+                SymbolicMemory::new()
+                    .with_uninitialized_object(cell.clone(), 16)
+                    .store(
+                        stored,
+                        crate::kernel::test_terms::int32_value(
+                            crate::kernel::test_terms::int32_literal(7),
+                        ),
+                    ),
+            )
+            .begin_function_entry_memory();
+        let read = |assumptions: &PureFactContext| {
+            evaluate_retained_memory_load_paths(
+                &state.program_point(),
+                cell.clone(),
+                ProgramType::Int32,
+                ExecutionFacts::new(),
+                Vec::new(),
+                assumptions,
+                true,
+                false,
+                None,
+                None,
+                false,
+            )
+        };
+        let owed = read(&PureFactContext::new());
+        let obligation = owed
+            .iter()
+            .find_map(|path| path.obligations.first())
+            .expect("the unwritten read owes one fact");
+        let defined = PureFactContext::new().assume_proposition(obligation.proposition().clone());
+        let settled = read(&defined);
+        assert!(settled.iter().all(|path| path.obligations.is_empty()));
+        let outcomes = |paths: &[ExecutionValuePath]| {
+            paths
+                .iter()
+                .map(|path| path.outcome.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(outcomes(&settled), outcomes(&owed));
     }
 
     fn check_unwritten_static_scalar_version(ty: ProgramType, offset: u32) {

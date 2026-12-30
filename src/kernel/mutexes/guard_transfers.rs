@@ -10,7 +10,10 @@ use crate::kernel::borrows::{
     CheckedBorrowCallEvidenceSequence, concat_checked_borrow_evidence,
     empty_checked_borrow_evidence_sequence,
 };
-use crate::kernel::{ExecutionBudget, FunctionContractInterface, MemoryRange, RuntimeError};
+use crate::kernel::{
+    ExecutionBudget, FunctionContractInterface, MemoryRange, ResourceFamily, ResourceSpec,
+    RuntimeError,
+};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug)]
@@ -18,6 +21,9 @@ pub(super) struct GuardOutput {
     protocol: AssumedMutexProtocol,
     /// Consuming and producing a guard requires a new acquisition.
     consumed: Option<ResourceFact>,
+    /// For an indirect output, ordinary postcondition checking establishes
+    /// ownership of the containing clause. Its guard is not a second atom.
+    packaged: bool,
 }
 
 /// An independently verified body starts with a hold for each consumed
@@ -25,8 +31,8 @@ pub(super) struct GuardOutput {
 pub(in crate::kernel) fn root_use(
     state: &mut ExecutionState,
     access: &ResourceFact,
-    consumed: bool,
-    produced: bool,
+    consumed: Option<&ResourceSpec>,
+    produced: Option<&ResourceSpec>,
 ) -> Result<(), MutexTransitionError> {
     let Resource::MutexUse(identity) = access.resource() else {
         return Err("mutex_guard requires a rooted mutex_use".into());
@@ -39,26 +45,40 @@ pub(in crate::kernel) fn root_use(
     let inputs = state
         .mutex_input_reservations
         .get_or_insert_with(MutexInputReservations::empty);
-    inputs.identity = MutexLedger::fresh_identity();
-    let guard = if consumed {
-        let guard = inputs
-            .guards
-            .get(mutex)
-            .ok_or_else(|| MutexTransitionError::MissingGuard(mutex.clone()))?
-            .clone();
+    inputs.identity = fresh_protocol_identity();
+    let guard = if let Some(clause) = consumed {
+        let missing = || MutexTransitionError::MissingGuard(mutex.clone());
+        let guard = if clause.family() == ResourceFamily::MutexGuard {
+            inputs.guards.get(mutex).cloned().ok_or_else(missing)?
+        } else {
+            // The package is already a premise. Its guard storage was
+            // projected at entry, but it has no separately owned atom.
+            // Root the receipt now, so opening the package exposes exactly
+            // this acquisition, including after an intervening call.
+            if inputs.guard_storage.bytes(mutex).is_none()
+                || inputs.guards.contains_key(mutex)
+                || clause
+                    .instance_identity()
+                    .is_some_and(|id| state.resources.owned_instance(id).is_none())
+            {
+                return Err(missing());
+            }
+            fresh_assumed_guard(mutex)?
+        };
         inputs.guards = inputs.guards.without_key(mutex);
-        inputs.guard_ledger = inputs.guard_ledger.without(mutex);
+        inputs.guard_storage = inputs.guard_storage.without(mutex);
         Some(guard)
     } else {
         None
     };
-    if produced
+    if let Some(clause) = produced
         && Arc::make_mut(&mut inputs.exports)
             .insert(
                 mutex.clone(),
                 GuardOutput {
                     protocol: protocol.clone(),
                     consumed: guard.clone(),
+                    packaged: clause.family() != ResourceFamily::MutexGuard,
                 },
             )
             .is_some()
@@ -91,10 +111,7 @@ pub(in crate::kernel) fn permits_return(state: &ExecutionState) -> bool {
             receipt.protocol == output.protocol
                 && receipt.protocol.holder == holder
                 && output.consumed.as_ref() != Some(&receipt.fact)
-                && state
-                    .resources
-                    .unique_owned_occurrence_for_fact(&receipt.fact)
-                    .is_some()
+                && (output.packaged || state.resources.holds_unique_owned_fact(&receipt.fact))
                 && borrows
                     .check_mutex_use_return_with_guard(
                         receipt.protocol.usage,
@@ -332,9 +349,21 @@ impl GuardCall {
                 })?,
             );
             if let Some(index) = transfer.consumed {
-                let guard = &checked[input(index)?].fact;
+                let owner = &checked[input(index)?].fact;
+                // The call needs the declared owner. A guard still in the
+                // open cannot stand in for a missing package.
+                if !state.resources.holds_unique_owned_fact(owner) {
+                    return Err(match owner.resource() {
+                        Resource::MutexGuard(_) => RuntimeError::MissingMutexGuard {
+                            mutex: mutex.clone(),
+                        },
+                        _ => RuntimeError::MissingResource {
+                            resource: Box::new(owner.clone()),
+                        },
+                    });
+                }
                 let (next, step, deposit) =
-                    consume(&state, source, mutex, guard, interface, &mut names, budget)
+                    consume(&state, source, mutex, owner, interface, &mut names, budget)
                         .map_err(|error| error.into_runtime_error(mutex))?;
                 state = next;
                 evidence = concat_checked_borrow_evidence(&evidence, &step);
@@ -465,10 +494,7 @@ fn produce(
     if state.preserves_mutex_protocols {
         let usage = share.ok_or_else(|| MutexTransitionError::MissingUse(mutex.clone()))?;
         let protocol = AssumedMutexProtocol::bind(state, usage)?;
-        let fact = ResourceFact::own(Resource::MutexGuard(crate::kernel::MutexIdentity {
-            epoch: Some(fresh_acquisition_epoch()?),
-            mutex: mutex.clone(),
-        }));
+        let fact = fresh_assumed_guard(mutex)?;
         let mut next = state.clone();
         let (receipt, evidence) = protocol.hold(&mut next, fact, None)?;
         OpaqueMutexAcquisitions::insert(&mut next, receipt);
@@ -484,7 +510,7 @@ fn consume(
     state: &ExecutionState,
     source: &ResourceFact,
     mutex: &Address,
-    guard: &ResourceFact,
+    owner: &ResourceFact,
     contract: &FunctionContractInterface,
     names: &mut BTreeMap<crate::kernel::ResourceDescription, Option<InstanceId>>,
     budget: &mut ExecutionBudget,
@@ -497,20 +523,22 @@ fn consume(
     MutexTransitionError,
 > {
     let missing = || MutexTransitionError::MissingGuard(mutex.clone());
-    if state
-        .resources
-        .unique_owned_occurrence_for_fact(guard)
-        .is_none()
-    {
-        return Err(missing());
-    }
+    // A folded owner and a separately visible guard cannot both supply
+    // the same acquisition.
+    let supplied = |guard: &ResourceFact| match owner.resource() {
+        Resource::MutexGuard(_) => owner == guard,
+        Resource::Instance(_) | Resource::Composite { .. } => {
+            state.resources.mutex_guard_at(mutex).is_none()
+        }
+        _ => false,
+    };
     if state.preserves_mutex_protocols {
         let held = state
             .opaque_mutex_acquisitions
             .as_ref()
             .ok_or_else(missing)?;
         let receipt = held.receipts.get(mutex).ok_or_else(missing)?;
-        if &receipt.fact != guard {
+        if !supplied(&receipt.fact) {
             return Err(missing());
         }
         if &receipt.protocol.use_fact != source {
@@ -541,7 +569,7 @@ fn consume(
         initialization: *initialization,
         epoch: *epoch,
     };
-    if current.resource_fact() != *guard {
+    if !supplied(&current.resource_fact()) {
         return Err(missing());
     }
     if selected_share(source)? != lifetime_hold.map(|(_, _, binding)| binding) {
@@ -830,6 +858,10 @@ pub(in crate::kernel) mod tests {
         let assumptions = PureFactContext::new();
         let function = function("helper_consume_input", ResourceTransferRole::Consume);
         let entry = input(&function, true);
+        // The receipt now protects this acquisition, including its last byte.
+        let tail = mutex().offset_by_bytes(crate::kernel::thread_runtime::MUTEX_STORAGE_BYTES - 1);
+        assert!(abstract_guard_acquisition_refusal(&entry, &tail, &assumptions).is_none());
+        assert!(acquisition_availability_refusal(&entry, &tail, &assumptions).is_some());
         assert!(crate::kernel::eval::return_authority_refusal(&entry).is_some());
         assert!(!certifies(&entry, &function, &entry));
         let guard = super::super::guard_resource(&entry, &mutex(), false).unwrap();
@@ -853,6 +885,12 @@ pub(in crate::kernel) mod tests {
         .unwrap();
         assert!(crate::kernel::eval::return_authority_refusal(&released).is_none());
         assert!(certifies(&entry, &function, &released));
+        // Releasing the guard leaves the input's lifetime dependency intact.
+        assert!(acquisition_availability_refusal(&released, &tail, &assumptions).is_none());
+        assert!(matches!(
+            storage_retirement_refusal(&released, &storage_range(&tail, 1), &assumptions),
+            Some(RuntimeError::MutexStorageInUse { .. })
+        ));
     }
 
     #[test]
@@ -914,6 +952,81 @@ pub(in crate::kernel) mod tests {
             projection(861, Consume),
             projection(862, Consume)
         ]));
+    }
+
+    #[test]
+    fn packaged_guards_require_fixed_ownership_and_one_matching_use_per_guard() {
+        use crate::kernel::{CompositeResourceDefinition, SpecProposition};
+        use ResourceTransferRole::{Borrow, Consume, Produce};
+
+        let guard = spec(true, Consume).without_authority_binding();
+        let access = spec(false, Borrow);
+        let package =
+            ResourceSpec::composite(ResourceAccessMode::Own, "holding".into(), vec![], vec![])
+                .with_role(Produce)
+                .with_state_source(ResourceStateSource::Post);
+        let accepts = |uses: Vec<ResourceSpec>,
+                       body: Vec<ResourceSpec>,
+                       outputs: Vec<ResourceSpec>| {
+            let mut ensures = uses.clone();
+            ensures.extend(outputs);
+            let function = program_function(ProgramType::Void, "package", vec![], program_skip())
+                .with_composite_resource_definitions(vec![CompositeResourceDefinition::new(
+                    "holding",
+                    vec![],
+                    None,
+                    false,
+                    body,
+                    vec![],
+                )])
+                .with_resource_summary(uses, ensures);
+            crate::kernel::guard_contract_refusal(function.contract_interface()).is_none()
+        };
+        let uses = vec![access.clone()];
+        let body = vec![guard.clone()];
+        let output = vec![package.clone()];
+        assert!(accepts(uses.clone(), body.clone(), output.clone()));
+        // A different mutex, or two possible lifetime shares.
+        assert!(!accepts(
+            vec![spec_at(false, Borrow, 1)],
+            body.clone(),
+            output.clone()
+        ));
+        assert!(!accepts(
+            vec![access.clone(), access.clone()],
+            body.clone(),
+            output.clone()
+        ));
+        // The outer clause and the path to the guard must both be unconditional.
+        let conditional = SpecProposition::Truth(false);
+        assert!(!accepts(
+            uses.clone(),
+            body.clone(),
+            vec![package.clone().with_guard(conditional.clone())]
+        ));
+        assert!(!accepts(
+            uses.clone(),
+            vec![guard.clone().with_guard(conditional)],
+            output.clone()
+        ));
+        // A second guard in the package or elsewhere in the section
+        // would spend the same acquisition twice.
+        assert!(!accepts(
+            uses.clone(),
+            vec![guard.clone(), guard.clone()],
+            output.clone()
+        ));
+        assert!(!accepts(
+            uses.clone(),
+            body,
+            vec![package, spec(true, Produce)]
+        ));
+        // A transferable guard cannot smuggle out a use permission.
+        assert!(!accepts(
+            uses,
+            vec![guard, access.without_authority_binding()],
+            output
+        ));
     }
 
     #[test]

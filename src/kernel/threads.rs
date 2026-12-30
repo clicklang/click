@@ -72,29 +72,14 @@ pub(super) struct WorkerReturn {
 /// does before it returns, and gives the parent that ledger back without
 /// returning the worker's resources. Join performs the sequential return:
 /// the worker's outputs move back to the parent and the call must retain
-/// nothing. Join itself authorizes no population transition.
+/// nothing. A change under a mutex's authority is deferred until join,
+/// since the worker can acquire it at any time before completion.
 #[derive(Clone, Debug)]
 pub(super) struct WorkerCreation {
     pub(super) parent_after_create: super::population_authority::storage_creation::CreationEvents,
     pub(super) worker: super::population_authority::storage_creation::CreationEvents,
     pub(super) definitions: Arc<[super::CompositeResourceDefinition]>,
-    pub(super) deferred: Vec<DeferredMemberExchange>,
-}
-
-/// A locked worker's declared member change. Its authority stays in the
-/// mutex escrow while the worker is outstanding, and the worker may lock at
-/// any time before it finishes, so create records nothing. Join is the first
-/// point at which the change is known to have happened; it lends the
-/// escrowed authority to the worker's call identity, applies the change, and
-/// takes the authority back, exactly as a sequential locked call returns.
-/// Until then the parent cannot observe that population's total.
-#[derive(Clone, Debug)]
-pub(super) struct DeferredMemberExchange {
-    pub(super) block: AddressBase,
-    pub(super) description: super::ResourceDescription,
-    pub(super) produce: bool,
-    pub(super) quantity: crate::kernel::StoredMachineTerm,
-    pub(super) exclusive: bool,
+    pub(super) deferred: Vec<super::functions::MemberExchange>,
 }
 
 impl WorkerCompletion {
@@ -1045,11 +1030,7 @@ impl ExecutionState {
                 Err("the selected completion does not belong to this thread handle")
             };
         }
-        if self
-            .resources
-            .unique_owned_occurrence_for_fact(&fact)
-            .is_none()
-        {
+        if !self.resources.holds_unique_owned_fact(&fact) {
             return Err("no live completion right for this handle");
         }
         if selected.is_some() {
@@ -1775,30 +1756,9 @@ impl ThreadContext {
                 .ok_or("worker join lost the parent's creation history")?;
             let mut worker_events = current.return_to(&creation.worker);
             for deferred in &creation.deferred {
-                let lent = worker_events
-                    .transfer_call_fact(current, &creation.worker, &deferred.description, true)
-                    .map_err(|_| "a locked worker's population authority is not in its mutex")?;
-                let (changed, _) = if deferred.exclusive {
-                    lent.checked_exclusive_member_exchange_quantity(
-                        &deferred.block,
-                        &deferred.description,
-                        deferred.produce,
-                        deferred.quantity.operand_view(),
-                        assumptions,
-                    )
-                } else {
-                    lent.checked_member_exchange_quantity(
-                        &deferred.block,
-                        &deferred.description,
-                        deferred.produce,
-                        deferred.quantity.operand_view(),
-                        assumptions,
-                    )
-                }
-                .map_err(|_| "a locked worker's member change is refused at join")?;
-                worker_events = changed
-                    .transfer_call_fact(&creation.worker, current, &deferred.description, true)
-                    .map_err(|_| "a locked worker did not return its population authority")?;
+                worker_events = deferred
+                    .apply_acquired(&worker_events, current, assumptions)
+                    .map_err(|_| "a locked worker's member change is refused at join")?;
             }
             let mut worker = self.parent.clone();
             Arc::make_mut(&mut worker.population_effects).creation = Some(worker_events);

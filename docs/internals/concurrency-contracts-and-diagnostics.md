@@ -23,13 +23,12 @@ the checked transfer rules and the scope of each helper contract.
 
 Today, `owns mutex_guard(mu)` can occur directly in preserving function
 contracts and in declared resource bodies. `owns h: holding(counter)` can
-preserve a folded guard wrapper through a helper. The
-helper can unfold and refold the wrapper, establish `held(mu)` from the exposed
-guard, and use separately supplied protected memory. A helper given only the
-guard wrapper cannot change mutex protocols; a preserving `owns mutex_use(mu)`
-helper may lock and unlock that mutex, as described below. This is a
-conservative implementation
-boundary, not the proposed final meaning of concurrency contracts.
+preserve a folded guard wrapper through a helper. The helper can open
+the wrapper, establish `held(mu)` from the exposed guard and access any
+protected memory the wrapper owns. A helper given only the wrapper cannot
+change mutex protocols. With a preserved `mutex_use(mu)`, a synchronous
+helper may acquire a lock and produce the wrapper, or consume the wrapper
+and release the lock.
 
 Modeled initialization also has a generative internal identity. Loop joins
 preserve it, distinguishing balanced lock/unlock from destroy/init at the same
@@ -125,24 +124,24 @@ unlocking, hiding the owner inside a resource, or removing its visible atom does
 not release the reservation. Failure reports `Requires separate(...)` using the
 attempted write and reserved byte ranges. No new surface predicate is added.
 
-The reservation index selects overlapping concrete byte intervals, including
-multiple mutexes inside one object. Ambiguous symbolic footprints require
-separation evidence. Checked runtime mutex calls bypass the ordinary-write gate
-but still respect stable storage borrows and forget old representation values.
+`MutexStorageIndex` records addresses and byte lengths. It indexes concrete
+intervals within a block and possible aliases by provenance. A reservation
+grants no ownership and creates no initialization or acquisition identity.
+Checked runtime mutex calls bypass the ordinary-write gate but still respect
+stable storage borrows and forget old representation values.
 
-Independent preserving contracts now derive the same storage dependencies from
-owned `mutex_live` and `mutex_guard` inputs, including folded resources, named
-children, and matched bodies. The derivation uses the existing resource-definition
-footprint traversal once at entry. The resulting indexed reservation stays with
-the checked C state across assignments, folding, calls, and loop joins; it does
-not grant a live owner, a guard, or permission to change the protocol.
+At independent contract entry, Click projects two sets of ranges from the
+owned inputs, including folded resources, named children, and matched bodies.
+The ranges for `mutex_live`, `mutex_use`, and `mutex_guard` constrain allocation
+retirement. The guard ranges alone constrain acquisition. When a helper
+consumes a guard, its receipt tracks that range until release. Releasing it
+allows another acquisition while the input's retirement constraint remains.
 
-An undecided match reserves the union of its possible mutex footprints. Recursive
-or unresolved descriptions conservatively reserve an unnamed footprint, so
-external writes remain blocked when Click cannot name the storage dependency.
-Fresh automatic objects are independent of these pre-existing inputs. Known
-footprints permit adjacent payload writes and separated allocation retirement;
-missing evidence reports `Requires separate(...)`. No surface syntax is added.
+An undecided match reserves the union of its possible mutex footprints.
+An unnamed input range blocks retirement. An unnamed guard range blocks
+acquisition except on fresh automatic storage. Ordinary writes in the body
+still require ownership, which the mutex initializer has already consumed
+or excluded for its representation bytes.
 
 Preserving contracts keep the entry acquisition or initialization intact.
 The runtime may return a lifetime. Synchronous helpers may borrow a use
@@ -156,7 +155,7 @@ The surface status is:
 | `owns mutex_guard(mu)` in a resource body | Keep the existing syntax | This resource contains ownership of a current acquisition, not merely knowledge that the mutex is locked. |
 | Direct `owns mutex_guard(mu);` clauses | Implemented for preserving helpers | Receives and returns the entry acquisition. |
 | Direct named guard clauses, such as `owns g: mutex_guard(mu);` | Implemented for preserving helpers | The function receives and returns the same guard occurrence. |
-| `consumes` and `produces` for guards | Implemented for synchronous calls | Each guard depends on the corresponding preserved use. Other clauses describe any visible payload. |
+| `consumes` and `produces` for guards | Implemented for synchronous calls | Each guard depends on the corresponding preserved use. A single resource may own both guard and payload. |
 | `mutex_live(mu)` | Implemented for direct preserving `owns` clauses and resource bodies | Lifecycle ownership of this initialized mutex, including responsibility for destruction. |
 | `mutex_use(mu)` | Implemented for helpers and workers | Permission to use this initialization while its lifetime is guaranteed. The unary form keeps the payload opaque. |
 | Acquisition numbers, protocol generations, ledger annotations | Keep internal | Source contracts should not need to name checker bookkeeping. |
@@ -711,9 +710,12 @@ forwards it opaquely.
 
 A function can return an acquisition on a preserved use through
 `produces mutex_guard(mu)`. A `consumes mutex_guard(mu)` input starts
-with the guard and its hold and must release them. A replacement needs a
-fresh acquisition. An ordinary `owns` guard still preserves the exact
-entry acquisition. See [guard transfers](mutex-resource-contracts.md#acquiring-and-releasing-helpers)
+with the guard and its hold and must release them. The same rules apply to
+guards owned unconditionally inside a transferred resource. The caller
+transfers the outer resource once, even if it owns several guards. Each
+guard depends on its own preserved use. A replacement needs a fresh
+acquisition. An ordinary `owns` guard still preserves the exact entry
+acquisition. See [guard transfers](mutex-resource-contracts.md#acquiring-and-releasing-helpers)
 for examples combining several such clauses.
 
 A call that consumes a guard requires that acquisition on the selected

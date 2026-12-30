@@ -3157,7 +3157,9 @@ fn a_borrow_bound_view_beside_an_owner_is_not_absorbed_by_normalization() {
             let adjacent = context.clone().unchecked_with_fact(neighbour.clone());
             for restored in [
                 adjacent.clone().normalized(&facts),
-                adjacent.rejoined_memory_around(std::slice::from_ref(&neighbour), &facts),
+                adjacent
+                    .rejoined_memory_around(std::slice::from_ref(&neighbour), &facts)
+                    .0,
             ] {
                 assert!(restored.borrow_dependency(borrowed_occurrence).is_some());
                 assert!(restored.owned_occurrence_matches(support_occurrence, &owner));
@@ -5203,9 +5205,7 @@ fn v11_unbound_owner_observation_composite_still_expands() {
         &resources,
         &parent,
         &[definition],
-        Some(&crate::kernel::ProgramPoint::of_memory(
-            &SymbolicMemory::new(),
-        )),
+        &crate::kernel::ProgramPoint::of_memory(&SymbolicMemory::new()),
         &PureFactContext::new(),
     )
     .expect("an unbound owner-supported observation remains expandable");
@@ -5270,9 +5270,7 @@ fn v11_composite_expansion_emits_a_destination_beside_an_equal_ambient_child() {
         &resources,
         &ResourceFact::view_composite("v11_box".into(), Vec::new()),
         &[definition],
-        Some(&crate::kernel::ProgramPoint::of_memory(
-            &SymbolicMemory::new(),
-        )),
+        &crate::kernel::ProgramPoint::of_memory(&SymbolicMemory::new()),
         &PureFactContext::new(),
     )
     .expect("a fresh emitted child retains the exact parent binding")

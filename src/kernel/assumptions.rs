@@ -4654,6 +4654,15 @@ impl PureFactContext {
         self.equality_graph.exactly_aliased_pointers()
     }
 
+    /// The one address stated equal to `pointer`, by a keyed get.
+    pub(in crate::kernel) fn unique_exact_pointer_alias(
+        &self,
+        pointer: &Address,
+    ) -> Option<&Address> {
+        crate::instrumentation::record_deterministic_work(1);
+        self.equality_graph.unique_exact_pointer_alias(pointer)
+    }
+
     /// The pointers a constant displacement from `pointer`, itself included,
     /// that a fact states equal to another. Visits those alone.
     pub(in crate::kernel) fn aliased_pointers_on_line_of(
@@ -4661,6 +4670,27 @@ impl PureFactContext {
         pointer: &Address,
     ) -> impl Iterator<Item = &Address> {
         self.equality_graph.aliased_pointers_on_line_of(pointer)
+    }
+
+    /// Whether a stated pointer equality names an address computed from `root`
+    /// by an index.
+    pub(in crate::kernel) fn states_equality_by_index_from(&self, root: &Address) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        self.equality_graph.states_equality_by_index_from(root)
+    }
+
+    /// Whether a stated pointer equality names any address computed by an
+    /// index.
+    pub(in crate::kernel) fn states_equality_by_index(&self) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        self.equality_graph.has_pointers_stated_by_index()
+    }
+
+    /// The addresses computed from `root` by an index that stated pointer
+    /// equalities name. Visits those alone.
+    pub(in crate::kernel) fn pointers_stated_by_index_from(&self, root: &Address) -> Vec<Address> {
+        crate::instrumentation::record_deterministic_work(1);
+        self.equality_graph.pointers_stated_by_index_from(root)
     }
 
     /// The pointers that stated equalities name in `pointer`'s class, or none
@@ -4680,6 +4710,13 @@ impl PureFactContext {
         } else {
             Vec::new()
         }
+    }
+
+    /// The class of addresses that recorded equalities join to `pointer`.
+    pub(in crate::kernel) fn address_class(&self, pointer: &Address) -> u64 {
+        crate::instrumentation::record_deterministic_work(1);
+        let address = self.equality_graph.register_address(pointer);
+        self.equality_graph.address_class(address)
     }
 
     /// Files the padded objects `state` holds under their names in this
@@ -5445,11 +5482,16 @@ impl PureFactContext {
                 crate::kernel::api::canonicalize_pointer_loads(pointer),
                 *value_type,
             );
-            let facts = self
+            let mut facts = self
                 .memory_read_defined_facts
                 .get(&key)
                 .cloned()
                 .unwrap_or_default();
+            if let Some(version) =
+                crate::kernel::memory_history::cell_version_at(memory, point, pointer, *value_type)
+            {
+                facts.versions = facts.versions.with_inserted(version, pointer.clone());
+            }
             // The evaluator asks about validity of a memory view. The exact
             // fact store separately retains the observation's point.
             let validity = Proposition::MemoryReadDefined {
@@ -5460,13 +5502,14 @@ impl PureFactContext {
                 value_type: *value_type,
             };
             let sources = facts
+                .by_view
                 .get(&validity)
                 .cloned()
                 .unwrap_or_default()
                 .with_value(proposition.clone());
-            self.memory_read_defined_facts = self
-                .memory_read_defined_facts
-                .with_inserted(key, facts.with_inserted(validity, sources));
+            facts.by_view = facts.by_view.with_inserted(validity, sources);
+            self.memory_read_defined_facts =
+                self.memory_read_defined_facts.with_inserted(key, facts);
             return;
         }
         let Proposition::MemoryLoadable { base, .. } = proposition else {
@@ -5956,6 +5999,7 @@ impl PureFactContext {
             })
             .flat_map(|facts| {
                 facts
+                    .by_view
                     .values()
                     .flat_map(crate::persistent::PersistentSet::iter)
             })
@@ -7009,6 +7053,18 @@ impl PureFactContext {
         self.with_reasoning_policy(ReasoningPolicy::CLAIM_MEMBER_COVERAGE)
     }
 
+    /// Evaluate the subtraction `defined(b - a)` claims. The claim is that one
+    /// fact however the two pointers are written, so it raises as written; a
+    /// subtraction a program performs owes bounds on offsets from one origin.
+    pub(in crate::kernel) fn claim_pointer_distance(self) -> Self {
+        self.with_reasoning_policy(ReasoningPolicy::CLAIM_POINTER_DISTANCE)
+    }
+
+    pub(in crate::kernel) fn claims_pointer_distance(&self) -> bool {
+        self.reasoning_policy
+            .contains(ReasoningPolicy::CLAIM_POINTER_DISTANCE)
+    }
+
     pub(in crate::kernel) fn assume_clause_places(self) -> Self {
         self.with_reasoning_policy(ReasoningPolicy::ASSUME_CLAUSE_PLACES)
     }
@@ -7040,9 +7096,30 @@ impl PureFactContext {
         self.with_reasoning_policy(ReasoningPolicy::ASSUME_HELD_RESOURCE_DOMAINS)
     }
 
+    pub(crate) fn check_written_claims(self) -> Self {
+        self.with_reasoning_policy(ReasoningPolicy::CHECK_WRITTEN_CLAIMS)
+    }
+
+    pub(crate) fn should_check_written_claims(&self) -> bool {
+        self.reasoning_policy
+            .contains(ReasoningPolicy::CHECK_WRITTEN_CLAIMS)
+    }
+
     pub(crate) fn should_assume_held_resource_domains(&self) -> bool {
         self.reasoning_policy
             .contains(ReasoningPolicy::ASSUME_HELD_RESOURCE_DOMAINS)
+    }
+
+    /// Lower a resource body's members, whose computed arguments read a cell
+    /// the way a plain argument of the body does: from the storage and the
+    /// clauses held. A contract's own clause still states what it reads.
+    pub(in crate::kernel) fn read_body_cells_from_storage(self) -> Self {
+        self.with_reasoning_policy(ReasoningPolicy::READ_BODY_CELLS_FROM_STORAGE)
+    }
+
+    pub(in crate::kernel) fn reads_body_cells_from_storage(&self) -> bool {
+        self.reasoning_policy
+            .contains(ReasoningPolicy::READ_BODY_CELLS_FROM_STORAGE)
     }
 
     pub(crate) fn require_owned_expression_loads(mut self) -> Self {
@@ -7529,7 +7606,7 @@ impl PureFactContext {
                         *value_type,
                     ))
                     .is_some_and(|facts| {
-                        facts.contains_key(&Proposition::MemoryReadDefined {
+                        facts.by_view.contains_key(&Proposition::MemoryReadDefined {
                             at: None,
                             memory: memory.clone(),
                             point: point.clone(),
@@ -8978,6 +9055,7 @@ impl PureFactContext {
             keys.len().saturating_sub(1)
         };
         crate::instrumentation::record_deterministic_work(extra_work);
+        let relates_addresses = may_relate_addresses(proposition);
         let shared = SharedIndexFact::new(proposition.clone());
         if all_keys.is_empty() {
             self.atomic_ground_facts = self.atomic_ground_facts.with_value(shared.clone());
@@ -8994,6 +9072,7 @@ impl PureFactContext {
                 &mut bucket.propositions
             };
             *facts = facts.with_value(shared.clone());
+            bucket.relates_addresses |= relates_addresses;
             if matches!(proposition, Proposition::Or(..)) {
                 bucket.disjunctions = bucket.disjunctions.with_value(shared.clone());
             }
@@ -9090,6 +9169,23 @@ impl PureFactContext {
                 .witnesses(variable)
                 .next()
                 .is_some()
+    }
+
+    /// Whether a fact held here may equate an address based at the scalar
+    /// `variable` with an address based elsewhere. Read from what admission
+    /// keeps for the variable, so the facts are not walked and each branch
+    /// answers from its own. A scalar condition counts, unless it is the only
+    /// one and says two values differ, as a null check does: a difference
+    /// equates nothing. See [`may_relate_addresses`] for the other facts.
+    pub(in crate::kernel) fn may_relate_scalar_address(&self, variable: Variable) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        self.atomic_connection_facts
+            .get(&AtomicConnectionKey::Variable(variable))
+            .is_some_and(|bucket| bucket.relates_addresses)
+            || self.has_condition_variable(variable)
+                && !self
+                    .singleton_condition_variable(variable)
+                    .is_some_and(|(condition, value)| states_a_difference(condition, value))
     }
 
     fn singleton_condition_variable(
@@ -9281,11 +9377,22 @@ impl PureFactContext {
     /// consequent is already stated. This query never selects a disjunction arm, instantiates a
     /// universal, or invents an existential witness.
     pub fn states_required_goal(&self, goal: &Proposition) -> bool {
+        self.states_goal_with_index_policy(goal, true)
+    }
+
+    /// Exit guards retain the stated-goal rule for binders and connectives.
+    /// A condition or predicate miss alone must not force the deferred index.
+    pub(in crate::kernel) fn states_exit_guard(&self, goal: &Proposition) -> bool {
+        self.states_goal_with_index_policy(goal, false)
+    }
+
+    fn states_goal_with_index_policy(&self, goal: &Proposition, index_atoms: bool) -> bool {
         if let Proposition::And(left, right) = goal {
-            return self.states_required_goal(left) && self.states_required_goal(right);
+            return self.states_goal_with_index_policy(left, index_atoms)
+                && self.states_goal_with_index_policy(right, index_atoms);
         }
         if let Proposition::Implies(_, consequent) = goal
-            && self.states_required_goal(consequent)
+            && self.states_goal_with_index_policy(consequent, index_atoms)
         {
             // A proved conclusion also proves any guarded version of it.
             // This is needed when lowering has already discharged a generated
@@ -9304,7 +9411,15 @@ impl PureFactContext {
         // search and does not apply to memory-loadable/resource predicates.
         let canonical = crate::kernel::canonical_condition_fact(goal);
         if canonical != *goal {
-            return self.states_required_goal(&canonical);
+            return self.states_goal_with_index_policy(&canonical, index_atoms);
+        }
+        if !index_atoms
+            && matches!(
+                goal,
+                Proposition::ConditionIs(..) | Proposition::Predicate { .. }
+            )
+        {
+            return false;
         }
         if let Some(key) = crate::kernel::proof::proposition_identity_key(goal)
             && let Some(bucket) = self
@@ -9887,6 +10002,73 @@ fn range_intervals_cover_target(target: &MemoryRange, mut intervals: Vec<(i128, 
         covered_until = end;
         if covered_until >= target_end {
             return true;
+        }
+    }
+    false
+}
+
+/// Whether a condition held at `value` says only that two values differ, as a
+/// null check does. Each side must be a plain variable, displaced by a
+/// constant if it is an address, or a constant: a computed operand may carry
+/// an equality of its own, as in `(if p == q { 1 } else { 0 }) != 0`, and so
+/// may a call, whose definition can compare its arguments.
+fn states_a_difference(condition: &StoredConditionTerm, value: bool) -> bool {
+    if value {
+        return false;
+    }
+    let plain_address = |address: &SharedAddress| {
+        address.written().is_ok_and(|address| {
+            !matches!(address.base, AddressBase::PureFunctionApplication(_))
+                && (matches!(address.offset.view(), OffsetView::Constant(_))
+                    || crate::kernel::primitives::memory_base_variable(address).is_some())
+        })
+    };
+    match condition.pointer_equality() {
+        Some(PointerEquality::Address(sides)) => sides.iter().all(plain_address),
+        Some(PointerEquality::Pointer(sides)) => {
+            sides.iter().all(|side| plain_address(&side.node().address))
+        }
+        Some(PointerEquality::Offset(_)) => false,
+        None => condition
+            .operand_view()
+            .comparison()
+            .is_some_and(|(_, relation, sides)| {
+                relation == CompareRelation::Equal
+                    && sides.iter().all(|side| {
+                        side.variable().is_some()
+                            || side.word32_constant().is_some()
+                            || side.uint64_constant().is_some()
+                    })
+            }),
+    }
+}
+
+/// Whether `proposition` may let a proof equate two scalar addresses.
+///
+/// Ownership, read and store permission, definedness and subobject coverage
+/// say what may be done at an address, not which address it is. A separation
+/// says that two ranges share no byte, never that two addresses are equal or
+/// which of them comes first. A quantified
+/// or guarded fact concludes no more than its conclusion. Everything else
+/// counts, including model equalities, whose projections may expose a
+/// pointer equality.
+fn may_relate_addresses(proposition: &Proposition) -> bool {
+    let mut pending = vec![proposition];
+    while let Some(proposition) = pending.pop() {
+        match proposition {
+            Proposition::ForAll { body, .. } => pending.push(body),
+            Proposition::ConditionIs(condition, value)
+                if states_a_difference(condition, *value) => {}
+            Proposition::Implies(_, conclusion) => pending.push(conclusion),
+            Proposition::And(left, right) => pending.extend([left.as_ref(), right.as_ref()]),
+            Proposition::Predicate { name, .. }
+                if name.starts_with(crate::kernel::SUBOBJECT_COVERS_PREDICATE_PREFIX) => {}
+            Proposition::ResourceComposition(_)
+            | Proposition::MemoryLoadable { .. }
+            | Proposition::MemoryCanStore { .. }
+            | Proposition::MemoryReadDefined { .. } => {}
+            separation if separation.memory_separation().is_some() => {}
+            _ => return true,
         }
     }
     false
@@ -12155,6 +12337,7 @@ mod stated_requirement_tests {
         let renamed = requirement(200, "goal");
         let context = PureFactContext::new().assume_proposition(fact);
         assert!(context.states_required_goal(&renamed));
+        assert!(context.states_exit_guard(&renamed));
         assert!(
             !context
                 .restricted_to_facts(&[], &[])

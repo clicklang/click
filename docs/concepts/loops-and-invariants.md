@@ -507,6 +507,9 @@ read such a cell through, and the difference is refused naming the cell
 
 Other cells one exit wrote and another did not hold an unknown value after the
 loop. A read of one there is a new read, related to none at the loop head.
+Storage that was unwritten before the loop, and that only some exits wrote, is
+still unwritten after it
+(`mdtests/an_array_element_only_one_exit_wrote_is_unwritten_after_the_loop.md`).
 
 The exits are compared by what they hold, not by how they came to hold it. An
 exit that unfolded and refolded a binder and an exit that left it untouched
@@ -618,6 +621,12 @@ authority ledgers, population effects, or automatic-storage bookkeeping.
 Counters and flags show both compared values; call bindings show entry counts.
 Local names are capped at twelve, with an omitted count. These details explain
 the rejected comparison and do not relax the join rule.
+
+A local the loop never writes keeps its value with no invariant. One whose own
+address the loop takes counts as written, but `&s->field`, `&s->data[i]` and
+`&a[i]` only read the pointer, so it is kept
+(`mdtests/a_loop_keeps_a_pointer_whose_member_it_addresses.md`). A local struct
+or array named there is not: its members are its own storage.
 
 ## Memory loops
 

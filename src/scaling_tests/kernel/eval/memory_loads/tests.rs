@@ -2612,7 +2612,7 @@ fn looking_back_for_a_stored_new_block_is_bounded() {
             let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
                 recent_stores_kept_new_blocks_out_of(&cell(0), &state.program_point(), &facts)
             });
-            let in_reach = (stores as usize) < STORES_CHECKED_FOR_A_NEW_BLOCK;
+            let in_reach = (stores as usize) < STEPS_CHECKED_FOR_A_NEW_BLOCK;
             assert_eq!(found, kept_out && in_reach, "stores={stores}");
             work
         });
@@ -2621,4 +2621,180 @@ fn looking_back_for_a_stored_new_block_is_bounded() {
             "kept out: {kept_out}: {samples:?}"
         );
     }
+}
+
+/// The same where loops and branch joins, not stores, lie between the read and
+/// the store: a loop that stored no new block takes one step, and a join takes
+/// the steps of both arms.
+#[test]
+fn looking_back_over_loops_and_joins_is_bounded() {
+    use crate::kernel::primitives::{AddressBase, Pointer};
+    let sample = |count: u64, joins: bool| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = |index: u64| {
+            Address::new(
+                AddressBase::ExternalArgument,
+                crate::kernel::AddressOffset::constant((index * 8) as i64),
+            )
+        };
+        let block = Address::new(
+            AddressBase::Heap(996_100),
+            crate::kernel::AddressOffset::constant(0),
+        );
+        let store = |state: &ExecutionState, index: u64, pointer: Address| {
+            let value = ProgramValue::Pointer(Pointer::new(pointer, ProgramType::Void.ptr()));
+            let next = state.memory().clone().store(cell(index), value);
+            state.clone().with_memory(next)
+        };
+        let memory = SymbolicMemory::new()
+            .with_heap_allocation_claim(block.clone(), AllocationSize::int32(4))
+            .expect("a new allocation");
+        let state = store(
+            &ExecutionState::new().with_memory(memory),
+            0,
+            Address::null(),
+        );
+        let mut state = store(&state, 1, block);
+        for index in 0..count {
+            if joins {
+                let before = state.clone();
+                let arm = store(&before, index + 2, Address::null());
+                state = arm.clone();
+                state.join_program_points(&arm, &before, before.path_link());
+            } else {
+                let next = state
+                    .memory()
+                    .clone()
+                    .with_loop_memory_havoc_preserving_frame(
+                        Variable(996_200 + index),
+                        &std::collections::BTreeSet::new(),
+                        None,
+                        None,
+                        None,
+                    );
+                state = state.with_memory(next);
+            }
+        }
+        let facts = PureFactContext::new();
+        crate::instrumentation::measure_deterministic_work(|| {
+            recent_stores_kept_new_blocks_out_of(&cell(0), &state.program_point(), &facts)
+        })
+    };
+    let loops = [2, 32, 128].map(|count| {
+        let (found, work) = sample(count, false);
+        assert_eq!(found, count < 16, "loops={count}");
+        work
+    });
+    assert!(loops[2] <= loops[1] + 8, "{loops:?}");
+    let joins = [32, 128].map(|count| {
+        let (found, work) = sample(count, true);
+        assert!(!found, "joins={count}");
+        work
+    });
+    assert!(joins[1] <= joins[0] + 8, "{joins:?}");
+}
+
+/// An integer read looks back through a fixed number of stores for the values
+/// it may give, however many the path made.
+#[test]
+fn values_an_integer_read_may_give_are_looked_for_in_bounded_work() {
+    use crate::kernel::primitives::AddressBase;
+    let samples = [2u64, 32, 128].map(|stores| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = |index: u64| {
+            Address::new(
+                AddressBase::ExternalArgument,
+                crate::kernel::AddressOffset::constant((index * 8) as i64),
+            )
+        };
+        let unknown = Address::symbolic(Variable(996_100));
+        let mut state = ExecutionState::new();
+        for index in 0..stores {
+            let next = state.memory().clone().store(
+                cell(index),
+                crate::kernel::test_terms::uint64_value(crate::kernel::test_terms::uint64_var(
+                    Variable(996_200 + index),
+                )),
+            );
+            state = state.with_memory(next);
+        }
+        let read = crate::kernel::WrittenMachineRead::named(
+            state.program_point(),
+            Box::new(unknown),
+            crate::kernel::LoadKind::Bits64,
+        );
+        let facts = PureFactContext::new();
+        let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
+            recent_values_possibly_read(read.address(), read.point(), &facts)
+        });
+        assert_eq!(
+            found.len(),
+            (stores as usize).min(STEPS_CHECKED_FOR_A_NEW_BLOCK)
+        );
+        work
+    });
+    assert!(samples[2] <= samples[1] + 8, "{samples:?}");
+}
+
+/// Going back through copies, and looking in the source of one that says
+/// nothing of the cell, are bounded however many copies and cells there are.
+#[test]
+fn values_a_copied_integer_may_have_are_looked_for_in_bounded_work() {
+    use crate::kernel::primitives::{AddressBase, CopiedBytes};
+    let _session = crate::kernel::VerificationSession::enter();
+    let cell = |index: u64| {
+        Address::new(
+            AddressBase::ExternalArgument,
+            crate::kernel::AddressOffset::constant((index * 8) as i64),
+        )
+    };
+    let value = |index: u64| {
+        crate::kernel::test_terms::uint64_value(crate::kernel::test_terms::uint64_var(Variable(
+            996_300 + index,
+        )))
+    };
+    let copies = [2u64, 32, 128].map(|copies| {
+        let mut state = ExecutionState::new();
+        let first = state.memory().clone().store(cell(1_000), value(copies));
+        state = state.with_memory(first);
+        for index in 0..copies {
+            let copied = CopiedBytes::new(cell(index + 1), cell(index), Some(8));
+            let next = state.memory().clone().with_bounded_call_memory_havoc(
+                Variable(996_500 + index),
+                &[MemoryRange::of_access(
+                    &cell(index + 1),
+                    crate::kernel::primitives::AccessExtent::Bytes(8),
+                )],
+                &PureFactContext::new(),
+                None,
+                None,
+                None,
+                &[],
+                None,
+                Some(std::sync::Arc::new(copied)),
+            );
+            state = state.with_memory(next);
+        }
+        let facts = PureFactContext::new();
+        let point = state.program_point();
+        crate::instrumentation::measure_deterministic_work(|| {
+            recent_values_possibly_read(&cell(copies), &point, &facts)
+        })
+        .1
+    });
+    assert!(copies[2] <= copies[1] + 8, "{copies:?}");
+    let sources = [2u64, 32, 128].map(|cells| {
+        let memory = (0..cells).fold(SymbolicMemory::new(), |memory, index| {
+            memory.store(cell(index), value(index))
+        });
+        let elsewhere = Address::symbolic(Variable(996_299));
+        let copied = CopiedBytes::new(cell(2_000), cell(0), None);
+        let ((found, earlier), work) = crate::instrumentation::measure_deterministic_work(|| {
+            copied.values_reaching(&elsewhere, 8, &memory)
+        });
+        assert_eq!(found.len(), cells.min(16) as usize);
+        assert_eq!(earlier, Some(elsewhere));
+        work
+    });
+    assert!(sources[2] <= sources[1], "{sources:?}");
 }

@@ -1043,6 +1043,76 @@ fn path_depth(predecessors: &[PathLink]) -> u32 {
         .unwrap_or(0)
 }
 
+/// The walk of [`PathLink::steps_back_from`].
+pub(in crate::kernel) struct StepsBack {
+    /// The point whose steps `log` has left.
+    point: PathLink,
+    log: Option<Arc<StepLog>>,
+    after: SharedMemory,
+    /// The last step given was a join's.
+    at_join: bool,
+    /// How many more points it may go back over.
+    points_left: usize,
+}
+
+impl StepsBack {
+    /// Whether the point records writes that no step on the path stands for. A
+    /// loop's exit records its iterations' writes, and the loop's head has the
+    /// step for them.
+    fn writes_off_path(&self) -> Option<bool> {
+        let node = self.point.node()?;
+        let writes = node.point_writes.as_ref();
+        Some(writes.is_some_and(|writes| writes.loop_head.is_none()))
+    }
+
+    /// The ends of the arms, when the walk ended at a branch join.
+    pub(in crate::kernel) fn arms_reached(&self) -> Option<Box<[PathLink]>> {
+        if self.log.is_some() || self.writes_off_path()? {
+            return None;
+        }
+        let arms = self.point.predecessors();
+        // The join's step may be recorded with the memory alone, and arms that
+        // end in one memory rejoin without a step.
+        let at_join = self.at_join
+            || self
+                .after
+                .derivation()
+                .is_some_and(|step| matches!(*step, MemoryDerivation::BranchJoin { .. }));
+        let rejoins = |arm: &PathLink| at_join || arm.matches_indexed_view(&self.after);
+        (arms.len() > 1 && arms.iter().all(rejoins)).then_some(arms)
+    }
+}
+
+impl Iterator for StepsBack {
+    type Item = Arc<MemoryDerivation>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        crate::instrumentation::record_deterministic_work(1);
+        // A point reached without a step stands at its predecessor's memory.
+        while self.log.is_none() {
+            if self.writes_off_path()? {
+                return None;
+            }
+            let [before] = &*self.point.predecessors() else {
+                return None;
+            };
+            if !before.matches_indexed_view(&self.after) {
+                return None;
+            }
+            self.points_left = self.points_left.checked_sub(1)?;
+            crate::instrumentation::record_deterministic_work(1);
+            self.after = before.memory()?;
+            self.log = before.steps();
+            self.point = before.clone();
+        }
+        let current = self.log.clone().filter(|log| log.produced == self.after)?;
+        self.after = current.step.base().clone();
+        self.log = current.previous.clone();
+        self.at_join = matches!(*current.step, MemoryDerivation::BranchJoin { .. });
+        Some(current.step.clone())
+    }
+}
+
 impl PathLink {
     /// Sufficient only for the static-storage part of a framed exit.
     /// False also covers regions for which the full history is required.
@@ -1221,6 +1291,17 @@ impl PathLink {
             }
         }
         self
+    }
+
+    /// The state this point recorded, when `memory` is a verified view of it:
+    /// one that names more cells, or says more of which bytes are written. Any
+    /// other memory is its own state. A function entry's setup is no view: the
+    /// entry records its memory without the cells setup names. One lookup.
+    pub(super) fn state_viewed_as(&self, memory: SharedMemory) -> SharedMemory {
+        if self.1 != IndexedView::Materialized(memory.arena_id()) || self.2 != EntrySetup::Closed {
+            return memory;
+        }
+        self.node().map_or(memory, |node| node.memory.clone())
     }
 
     /// The point of a proposition built only to look a fact up by its
@@ -1441,36 +1522,19 @@ impl PathLink {
 
     /// The steps that led to `after`, newest first, through points reached from
     /// one other point. Ends at a gap, a join, or a point that records writes
-    /// made off its path. Each step costs one node lookup at most.
+    /// no step on the path stands for, or after `points` points.
     pub(in crate::kernel) fn steps_back_from(
         &self,
         after: &SharedMemory,
-    ) -> impl Iterator<Item = Arc<MemoryDerivation>> + use<> {
-        let mut point = Some(self.clone());
-        let mut log = self.steps();
-        let mut after = after.clone();
-        std::iter::from_fn(move || {
-            crate::instrumentation::record_deterministic_work(1);
-            if log.is_none() {
-                let here = point.take()?;
-                if here.node()?.point_writes.is_some() {
-                    return None;
-                }
-                let [before] = &*here.predecessors() else {
-                    return None;
-                };
-                if !before.matches_indexed_view(&after) {
-                    return None;
-                }
-                after = before.memory()?;
-                log = before.steps();
-                point = Some(before.clone());
-            }
-            let current = log.take().filter(|log| log.produced == after)?;
-            after = current.step.base().clone();
-            log = current.previous.clone();
-            Some(current.step.clone())
-        })
+        points: usize,
+    ) -> StepsBack {
+        StepsBack {
+            point: self.clone(),
+            log: self.steps(),
+            after: after.clone(),
+            at_join: false,
+            points_left: points,
+        }
     }
 
     /// The steps before the last one, newest first, as far as they run

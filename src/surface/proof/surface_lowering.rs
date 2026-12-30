@@ -1169,14 +1169,20 @@ impl<'a> Proof<'a> {
                     let substitutions = contract_expression_referenced_names(argument)
                         .into_iter()
                         .filter_map(|name| {
-                            state.locals().get(&name).map(|value| {
-                                (
-                                    name,
-                                    SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                                        value.clone().into_native(),
-                                    )),
-                                )
-                            })
+                            // An address-taken enum or abstract local keeps
+                            // its value in memory. Capture that same read as
+                            // `have` before building a constructor such as
+                            // Some(row). A bare aggregate denotes its address
+                            // inside a program expression.
+                            let value = state
+                                .locals()
+                                .get(&name)
+                                .map(|value| value.clone().into_native())
+                                .or_else(|| state.held_local_value(&name))?;
+                            Some((
+                                name,
+                                SyntaxTerm::ProgramExpression(ProgramExpression::value(value)),
+                            ))
                         })
                         .collect::<BTreeMap<_, _>>();
                     if !substitutions.is_empty() {
@@ -1190,13 +1196,19 @@ impl<'a> Proof<'a> {
                     // A derived body projects out of its program parameter.
                     // Substitute a typed constructor for that parameter, so
                     // opening and closing use the same expression as a move.
-                    if let SyntaxTerm::AlgebraicConstructor {
-                        arguments: fields, ..
-                    } = argument
-                        && let Some(ty) = parameter_types.get(index)
+                    if matches!(
+                        argument,
+                        SyntaxTerm::AlgebraicConstructor { .. }
+                            | SyntaxTerm::AlgebraicVariable { .. }
+                    ) && let Some(ty) = parameter_types.get(index)
                     {
-                        for field in fields {
-                            call_result(field, recorded)?;
+                        if let SyntaxTerm::AlgebraicConstructor {
+                            arguments: fields, ..
+                        } = argument
+                        {
+                            for field in fields {
+                                call_result(field, recorded)?;
+                            }
                         }
                         let expression = crate::surface::lowering::resource_argument_to_typed_program_expression(argument, *ty)
                             .map_err(|error| error.message().to_string())?;

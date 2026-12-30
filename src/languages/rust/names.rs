@@ -237,16 +237,34 @@ pub fn is_rust_name(name: &str) -> bool {
     name.starts_with(PREFIX)
 }
 
-/// The compiler-provided destructor of a particular checked record type.
+/// The checked method invoked when dropping a particular Rust value.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
-pub struct RustDestructor {
-    pub record: String,
+pub enum RustDestructor {
+    /// Generated drop glue for a record or an owned enum.
+    Glue(String),
+    /// The user-written Drop::drop, before field cleanup.
+    Drop(String),
 }
 
 impl RustDestructor {
+    /// The generic method named by this instance and its receiver arguments.
+    pub fn split_instance(&self) -> (Self, Vec<String>) {
+        let (base, arguments) = match self {
+            Self::Glue(receiver) | Self::Drop(receiver) => split_type_arguments(receiver),
+        };
+        let method = match self {
+            Self::Glue(_) => Self::Glue(base),
+            Self::Drop(_) => Self::Drop(base),
+        };
+        (method, arguments)
+    }
+
     /// Adapt the typed target to the shared named-function and contract tables.
     pub fn contract_name(&self) -> String {
-        format!("<{} as Destruct>::drop_glue", self.record)
+        match self {
+            Self::Glue(record) => format!("<{record} as Destruct>::drop_glue"),
+            Self::Drop(receiver) => format!("{receiver}_drop"),
+        }
     }
 }
 
@@ -261,19 +279,22 @@ pub fn qualified_name<'s>(segments: impl IntoIterator<Item = &'s str>) -> String
     encoded
 }
 
+/// The pinned target gives these scalars the same kernel type. This
+/// normalization applies inside library value constructors, including
+/// after binding a formerly abstract argument.
+pub fn library_scalar(ty: &str) -> &str {
+    match ty {
+        "u64" => "usize",
+        "isize" => "i64",
+        other => other,
+    }
+}
+
 /// The importer's name for the type Rust `Option<argument>`, the library's
 /// `spec enum Option<T>` at `argument`, which a sidecar names `Option<argument>`.
 pub fn option_type_name(argument: &str) -> String {
     let mut name = qualified_name(["core", "option", "Option"]);
-    // `u64` and `usize`, and `i64` and `isize`, are the same values on the
-    // pinned target, which the kernel does not tell apart: an `Option` of
-    // either is one instance.
-    let argument = match argument {
-        "u64" => "usize",
-        "isize" => "i64",
-        other => other,
-    };
-    push_type_argument(&mut name, argument);
+    push_type_argument(&mut name, library_scalar(argument));
     name
 }
 
@@ -283,36 +304,46 @@ pub fn option_type_name(argument: &str) -> String {
 pub fn result_type_name(ok: &str, err: &str) -> String {
     let mut name = qualified_name(["core", "result", "Result"]);
     for argument in [ok, err] {
-        // As for `Option`, `u64` and `usize`, and `i64` and `isize`, are one
-        // kernel type.
-        let argument = match argument {
-            "u64" => "usize",
-            "isize" => "i64",
-            other => other,
-        };
-        push_type_argument(&mut name, argument);
+        push_type_argument(&mut name, library_scalar(argument));
     }
     name
 }
 
-/// The importer's name for the type Rust `Vec<element>`, the library's
-/// primitive `Vec<T>` at `element`, which a sidecar names `Vec<element>`.
-pub fn vec_type_name(element: &str) -> String {
-    let mut name = qualified_name(["alloc", "vec", "Vec"]);
-    // As for `Option`, `u64` and `usize`, and `i64` and `isize`, are one
-    // kernel type.
-    let element = match element {
-        "u64" => "usize",
-        "isize" => "i64",
-        other => other,
-    };
-    push_type_argument(&mut name, element);
-    name
+/// Source identities only. Ownership, observations and expiry live in
+/// the Click interfaces. A local type with the same last segment does
+/// not select one of these paths.
+#[derive(Clone, Copy, Debug)]
+pub struct IndexedPath {
+    pub name: &'static str,
+    pub source: &'static [&'static str],
 }
 
-/// Whether a sidecar path names Rust's `Vec`, `Vec` or its full path.
-pub fn is_vec_path(segments: &[&str]) -> bool {
-    matches!(segments, ["Vec"] | ["alloc" | "std", "vec", "Vec"])
+impl IndexedPath {
+    pub fn instance(self, element: &str) -> String {
+        let mut name = path_name(self.source);
+        push_type_argument(&mut name, library_scalar(element));
+        name
+    }
+}
+
+pub fn indexed_path(segments: &[&str]) -> Option<IndexedPath> {
+    let (name, source): (_, &[&str]) = match segments {
+        ["Vec"] | ["alloc" | "std", "vec", "Vec"] => ("Vec", &["alloc", "vec", "Vec"]),
+        ["VecDeque"]
+        | ["std" | "alloc", "collections", "VecDeque"]
+        | ["alloc", "collections", "vec_deque", "VecDeque"] => (
+            "VecDeque",
+            &["alloc", "collections", "vec_deque", "VecDeque"],
+        ),
+        _ => return None,
+    };
+    Some(IndexedPath { name, source })
+}
+
+/// The library spelling of a generic Rust `&[T]` or `&mut [T]`.
+/// Its backing owner and expiry protocol come from the interface.
+pub fn slice_handle(mutable: bool) -> &'static str {
+    if mutable { "SliceMut" } else { "SliceRef" }
 }
 
 /// Whether a sidecar path names Rust's `Result`, `Result` or its full path.
@@ -332,10 +363,8 @@ pub fn library_type(segments: &[&str]) -> Option<&'static str> {
         Some("Option")
     } else if is_result_path(segments) {
         Some("Result")
-    } else if is_vec_path(segments) {
-        Some("Vec")
     } else {
-        None
+        indexed_path(segments).map(|path| path.name)
     }
 }
 
@@ -346,20 +375,25 @@ pub fn library_type_base(base: &str) -> Option<&'static str> {
     library_type(&path.split("::").collect::<Vec<_>>())
 }
 
-/// A source argument substituted into a generic contract. A nested
-/// library type also occurs in logical positions such as Option<T>::Some.
+/// A source argument substituted into a generic contract. Logical fields
+/// need the short library spelling even inside a crate type like
+/// `choices::Tagged<Vec<Option<Box<T>>>>`.
 pub fn contract_type_argument(name: &str) -> Cow<'_, str> {
-    let (base, arguments) = split_type_arguments(name);
-    if !arguments.is_empty()
-        && let Some(short) = library_type_base(&base)
-    {
-        let arguments = arguments
-            .iter()
-            .map(|ty| contract_type_argument(ty))
-            .collect::<Vec<_>>();
-        return Cow::Owned(format!("{short}<{}>", arguments.join(", ")));
+    let (base, arguments) = match instance_type_arguments(name, "Box") {
+        Some(arguments) => ("Box".to_owned(), arguments),
+        None => split_type_arguments(name),
+    };
+    if arguments.is_empty() {
+        return display_rust_names(name);
     }
-    display_rust_names(name)
+    let base = library_type_base(&base)
+        .map(Cow::Borrowed)
+        .unwrap_or_else(|| display_rust_names(&base));
+    let arguments = arguments
+        .iter()
+        .map(|ty| contract_type_argument(ty))
+        .collect::<Vec<_>>();
+    Cow::Owned(format!("{base}<{}>", arguments.join(", ")))
 }
 
 /// The name a sidecar's path of segments denotes: a single segment is the
@@ -423,9 +457,7 @@ pub fn rust_display_name(name: &str) -> Option<String> {
         .strip_prefix('<')
         .and_then(|name| name.split_once(" as "))
     {
-        let target = RustDestructor {
-            record: type_display(record)?,
-        };
+        let target = RustDestructor::Glue(type_display(record)?);
         return Some(target.contract_name());
     }
     let (path, rest) = decode(name)?;
@@ -500,12 +532,15 @@ const OPERATOR_METHODS: [(&str, &str); 10] = [
 const SCALARS: [&str; 6] = ["i32", "u8", "u16", "u32", "usize", "bool"];
 
 /// The qualified form of the method of type `type_path` whose importer name
-/// continues with `suffix`: `_default`, or `_<method>_<argument>` for an
+/// continues with `suffix`: `_default`, `_drop`, or `_<method>_<argument>` for an
 /// operator trait. `None` for any other suffix.
 fn operator_method_display(type_path: &str, suffix: &str) -> Option<String> {
     let suffix = suffix.strip_prefix('_')?;
     if suffix == "default" {
         return Some(format!("<{type_path} as Default>::default"));
+    }
+    if suffix == "drop" {
+        return Some(format!("<{type_path} as Drop>::drop"));
     }
     OPERATOR_METHODS.iter().find_map(|(method, trait_name)| {
         let argument = suffix.strip_prefix(method)?.strip_prefix('_')?;
@@ -685,11 +720,8 @@ pub fn resource_instance_display(name: &str) -> Option<String> {
         if base.is_empty() || base.contains(PREFIX) {
             return None;
         }
-        let rust_instance = name.contains("Box_A")
-            || name.contains(PREFIX)
-            || is_vec_path(&[base])
-            || is_option_path(&[base])
-            || is_result_path(&[base]);
+        let rust_instance =
+            name.contains("Box_A") || name.contains(PREFIX) || library_type(&[base]).is_some();
         if !rust_instance {
             return None;
         }

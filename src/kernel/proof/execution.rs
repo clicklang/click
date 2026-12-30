@@ -937,7 +937,7 @@ fn checks_population_member_exchange(
         || !definition.resource_parameters.is_empty()
         || definition.matched.is_some()
         || !definition.witnesses.is_empty()
-        || definition.condition.is_some()
+        || definition.has_conditional_body()
         || definition.facts_claim_liveness
         || definition.contains.iter().any(|spec| {
             !matches!(
@@ -1104,6 +1104,20 @@ impl CheckedPopulationMemberRewrite {
             witness,
             before_facts.assumptions(),
         )?;
+        // Whoever opens the member may read its plain clauses, as after a fold.
+        if produce
+            && !definition.contains().is_empty()
+            && crate::kernel::functions::composite_claims_unwritten_bytes(
+                selected.resource(),
+                function.composite_resource_definitions(),
+                before_state,
+                before_facts.assumptions(),
+            )?
+        {
+            return Err(format!(
+                "`create` of `{name}` holds memory as initialized that this function has not initialized; a body that may hold unwritten bytes holds them as `uninitialized(...)`"
+            ));
+        }
         let rewrite = Self {
             before_state: before_state.clone(),
             after_state: after_state.clone(),
@@ -1290,12 +1304,7 @@ impl PreparedResourceOpening {
             return Ok(None);
         };
         let assumptions = before_facts.assumptions();
-        let (children, named) = if definition.contains().iter().any(|spec| {
-            matches!(
-                spec.term(),
-                crate::kernel::ResourceTerm::PopulationAuthority { .. }
-            )
-        }) {
+        let (children, named) = if definition.contains_direct_authority() {
             let children =
                 before.checked_authority_wrapper_body(selected, definition, assumptions)?;
             let named = before.naming_resource_cells(
@@ -1543,11 +1552,16 @@ impl CheckedResourceRewrite {
                     .without_fact_incrementally(selected, assumptions)
                     .ok_or("authority control cannot consume its folded resource")?
             };
-            base.install_established_partition(children.iter().cloned(), assumptions)
-                .map(|(context, _)| context)
+            let (context, _) = base
+                .install_established_partition(children.iter().cloned(), assumptions)
                 .map_err(|error| {
                     format!("authority control body overlaps existing ownership: {error}")
-                })?
+                })?;
+            if after_folded {
+                context.without_views_an_open_body_supplies(selected, children, assumptions)
+            } else {
+                context
+            }
         } else {
             let mut base = before_state.resources().clone();
             for child in children {
@@ -1774,7 +1788,7 @@ impl CheckedResourceRewrite {
             || !definition.resource_parameters.is_empty()
             || definition.matched.is_some()
             || !definition.witnesses.is_empty()
-            || definition.condition.is_some()
+            || definition.has_conditional_body()
             || !definition.children.is_empty()
             || !definition.facts.is_empty()
             || definition
@@ -1859,7 +1873,24 @@ impl CheckedResourceRewrite {
         {
             return Err("transfer wrapper has the wrong resource exchange".into());
         }
-        if !before_state
+        // Opening the wrapper records which of its children's bytes are
+        // written, as every opening does.
+        let opened = if exposing {
+            Some(
+                crate::kernel::functions::open_composite_body_initialization(
+                    selected.resource(),
+                    definitions,
+                    expanded.facts(),
+                    before_state.clone(),
+                    assumptions,
+                )?,
+            )
+        } else {
+            None
+        };
+        if !opened
+            .as_ref()
+            .unwrap_or(before_state)
             .memory()
             .same_storage_roots(after_state.memory())
             || before_state.population_access != after_state.population_access
@@ -2064,12 +2095,7 @@ impl CheckedResourceRewrite {
         if !matches!(selected.resource(), Resource::Instance(_)) {
             if let Resource::Composite { name, .. } = selected.resource()
                 && let Some(definition) = function.proof_composite_resource_definition(name)
-                && definition.contains().iter().any(|spec| {
-                    matches!(
-                        spec.term(),
-                        crate::kernel::ResourceTerm::PopulationAuthority { .. }
-                    )
-                })
+                && definition.contains_direct_authority()
             {
                 return Self::check_authority_wrapper(
                     before_state,
@@ -2087,6 +2113,7 @@ impl CheckedResourceRewrite {
                 && !before_state.tracks_authority_member(selected)
                 && before_state.population_body_is_open(name, arguments)
                     == after_state.population_body_is_open(name, arguments)
+                && definition.payloads.is_none()
                 && !definition.contains().is_empty()
                 && definition.contains().iter().all(|spec| {
                     matches!(
@@ -2134,7 +2161,7 @@ impl CheckedResourceRewrite {
                     || !definition.resource_parameters.is_empty()
                     || definition.matched.is_some()
                     || !definition.witnesses.is_empty()
-                    || definition.condition.is_some()
+                    || definition.has_conditional_body()
                     || definition.facts_claim_liveness
                     || !definition.children.is_empty()
                     || definition
@@ -2254,7 +2281,7 @@ impl CheckedResourceRewrite {
                     crate::kernel::functions::evaluate_composite_resource_relation_propositions(
                         selected,
                         function.composite_resource_definitions(),
-                        &after_state.program_point(),
+                        crate::kernel::functions::CompositeRead::State(after_state),
                         &after_state.description(),
                         assumptions,
                     )
@@ -2310,15 +2337,15 @@ impl CheckedResourceRewrite {
                     ));
                 }
                 let expected_resources = if now_open {
-                    before_state
+                    let (context, _) = before_state
                         .resources()
                         .clone()
                         .without_projections_of_opened_member(selected, assumptions)
                         .install_established_partition(children.iter().cloned(), assumptions)
-                        .map(|(context, _)| context)
                         .map_err(|error| {
                             format!("member body access duplicates private ownership: {error}")
-                        })?
+                        })?;
+                    context.without_views_an_open_body_supplies(selected, children, assumptions)
                 } else {
                     let mut resources = before_state.resources().clone();
                     for child in children {
@@ -2887,19 +2914,27 @@ impl CheckedResourceObservation {
                 .is_ordinary_abstract_family(name),
             _ => true,
         };
+        let mut count_facts = Vec::new();
         if counted {
             let crate::kernel::Resource::Composite { name, .. } = observed.resource() else {
                 return Err("count observation requires an owned declared member");
             };
-            function
+            let definition = function
                 .proof_composite_resource_definition(name)
                 .ok_or("the observed definition is not registered on the function")?;
             let bound = crate::kernel::api::checked_owned_resource_count_lower_bound(
                 before_state,
                 observed,
                 before_facts.assumptions(),
-            )
-            .ok_or("count observation lacks member ownership or count authority")?;
+            );
+            // A member held at least once shows its own body. Only the total
+            // needs the authority.
+            let shows_body = !definition.contains().is_empty()
+                && observed.is_own()
+                && observed.has_proven_positive_quantity(before_facts.assumptions());
+            if bound.is_none() && !shows_body {
+                return Err("count observation lacks member ownership or count authority");
+            }
             let nonnegative = crate::kernel::api::owned_quantity_nonnegative_claim(observed)
                 .ok_or("count observation requires owned member quantity")?;
             crate::kernel::api::prove_owned_resource_quantity_nonnegative(
@@ -2909,16 +2944,20 @@ impl CheckedResourceObservation {
                 before_facts.assumptions(),
             )
             .ok_or("count observation has no checked bound derivation")?;
-            return Ok(PreparedResourceObservation {
-                event: Self {
-                    before_state: before_state.clone(),
-                    after_state: before_state.clone(),
-                    definition: None,
-                },
-                before_facts: before_facts.clone(),
-                allowed: vec![bound, nonnegative],
-                body: None,
-            });
+            count_facts.extend(bound);
+            count_facts.push(nonnegative);
+            if !shows_body {
+                return Ok(PreparedResourceObservation {
+                    event: Self {
+                        before_state: before_state.clone(),
+                        after_state: before_state.clone(),
+                        definition: None,
+                    },
+                    before_facts: before_facts.clone(),
+                    allowed: count_facts,
+                    body: None,
+                });
+            }
         }
         let load_equality_capture =
             crate::kernel::CheckedLoadEqualityCapture::start_with_call_events(call_events);
@@ -3118,6 +3157,7 @@ impl CheckedResourceObservation {
             ResourceContext::new_with_equalities(assumptions).unchecked_with_facts(children);
         let mut allowed = child_context.observable_facts_assuming_valid(assumptions);
         allowed.push(Proposition::ResourceComposition(child_context.clone()));
+        allowed.extend(count_facts);
         let witnesses = crate::kernel::functions::PrivateResourceWitnesses::new(
             anonymous_witnesses,
             [observed.resource()],
@@ -4513,12 +4553,56 @@ fn interface_join_resources(
         }
         arm_residuals.push(remaining);
     }
+    // What both arms own is common however a call in one of them split it.
+    let split = parent.reached_state().resources();
+    let mut changed = std::collections::BTreeSet::new();
+    for residual in &arm_residuals {
+        changed.extend(
+            residual
+                .changed_facts_since(split)
+                .ok_or("the interface arm resources do not descend from the branch root")?,
+        );
+    }
+    changed.retain(ResourceFact::is_own);
+    let differing: Vec<_> = changed
+        .iter()
+        .filter(|fact| arm_residuals[0].exact_count(fact) != arm_residuals[1].exact_count(fact))
+        .collect();
+    for (residual, facts) in arm_residuals.iter_mut().zip(arm_facts) {
+        let pieces = std::mem::take(residual);
+        *residual =
+            pieces.with_pieces_joined_beside(differing.iter().copied(), facts.assumptions());
+    }
+    for (from, to) in [(0, 1), (1, 0)] {
+        let pieces = std::mem::take(&mut arm_residuals[to]);
+        let assumptions = arm_facts[to].assumptions();
+        let named = arm_residuals[from].changed_facts_since(split);
+        let named =
+            named.ok_or("the interface arm resources do not descend from the branch root")?;
+        arm_residuals[to] = pieces.restated_as(
+            &arm_residuals[from],
+            changed.iter().chain(&named),
+            assumptions,
+        );
+    }
     let common_resources = ResourceContext::common_exact_descendant(
         &arm_residuals[0],
         &arm_residuals[1],
         parent.reached_state().resources(),
     )
-    .ok_or("the interface arm resources do not descend from the branch root")?;
+    .ok_or("the interface arm resources do not descend from the branch root")?
+    .without_claims_only_of(&arm_residuals[0], &arm_residuals[1])
+    .claiming_where(
+        changed.iter(),
+        &[&arm_residuals[0], &arm_residuals[1]],
+        |range| {
+            // An arm may have written again what a call in it left unwritten.
+            arms.iter().zip(arm_facts).all(|(arm, facts)| {
+                let state = arm.reached_state();
+                crate::kernel::held_range_is_written(state, range, facts.assumptions())
+            })
+        },
+    );
     let arm_dropped_resources = dropped_owned_resources(
         &arm_residuals,
         &common_resources,
@@ -5086,6 +5170,8 @@ impl CheckedExecutionBranch {
             arms[1].reached_state(),
             split.state.path_link(),
         );
+        let joined_state = joined_state
+            .with_claims_every_arm_makes(&[arms[0].reached_state(), arms[1].reached_state()]);
         Ok((
             Self {
                 split,
@@ -6286,6 +6372,9 @@ pub(crate) struct EvidenceTryFrame {
     pub(crate) entry: ExceptionalEntry,
     pub(crate) handler: Arc<ProgramStatement>,
     pub(crate) tail_after_try: Option<Arc<ProgramStatement>>,
+    /// Whether an exception reached this frame, so that its handler runs
+    /// next. Without one, the statements after the `try` do.
+    pub(crate) caught: bool,
 }
 
 /// Source coordinates for a semantic phase with no separate source statement.
@@ -7164,7 +7253,7 @@ fn retain_return_context(
                 crate::kernel::functions::evaluate_composite_resource_relation_propositions(
                     &authority,
                     definition,
-                    &published.program_point(),
+                    crate::kernel::functions::CompositeRead::State(published),
                     &published.description(),
                     executed_under,
                 )
@@ -8399,6 +8488,7 @@ impl ExecutionProofCore {
             };
             match self.evidence_try_stack.last_mut() {
                 Some(frame) if frame.entry == exceptional.entry => {
+                    frame.caught = true;
                     if frame.entry.is_unwind() {
                         frame.handler = handler;
                     }
@@ -8413,6 +8503,7 @@ impl ExecutionProofCore {
                         .filter(|continuation| continuation.exceptional.is_some())
                         .rfind(|continuation| continuation.exceptional.is_some())
                         .and_then(|continuation| continuation.remaining.clone()),
+                    caught: true,
                 }),
             }
         }
@@ -9329,6 +9420,75 @@ impl ExecutionProofCore {
         Ok(())
     }
 
+    /// Where the trace goes from the end of a `try` body: the source and the
+    /// frames still open there. That is the handler if an exception reached
+    /// it, and otherwise the statement after the `try`.
+    fn after_ended_try(&self) -> Option<(Arc<ProgramStatement>, &[EvidenceTryFrame])> {
+        if self.evidence_state.is_none()
+            || self.evidence_source.is_some()
+            || self.evidence_completed
+        {
+            return None;
+        }
+        let mut open = self.evidence_try_stack.as_slice();
+        while let Some((frame, outer)) = open.split_last() {
+            crate::instrumentation::record_deterministic_work(1);
+            open = outer;
+            if frame.caught {
+                return (!frame.entry.is_unwind()).then(|| {
+                    let tail = frame.tail_after_try.clone();
+                    (prepend_shared_source(frame.handler.clone(), tail), open)
+                });
+            }
+            if let Some(tail) = &frame.tail_after_try {
+                return Some((tail.clone(), open));
+            }
+        }
+        None
+    }
+
+    pub fn is_after_ended_try(&self) -> bool {
+        self.after_ended_try().is_some()
+    }
+
+    /// Moves the trace from the end of a `try` body onto the statement that
+    /// runs next. Leaving a `try` runs no statement. Recording a plain
+    /// statement does this itself; a branch or a loop does it first.
+    pub fn leave_ended_try(&mut self) {
+        if let Some((source, open)) = self.after_ended_try() {
+            let open = open.len();
+            self.evidence_try_stack.truncate(open);
+            self.evidence_source = Some(source);
+        }
+    }
+
+    /// Moves the trace into every `try` its source starts with. Entering a
+    /// `try` runs no statement: this keeps the handler and the statements
+    /// after the `try` in a frame, as the first statement of the body does
+    /// when it is recorded. The trace's source is read before the frontier
+    /// moves, so call this first.
+    pub fn enter_leading_tries(&mut self, function: &ProgramFunction) -> Result<(), &'static str> {
+        self.materialize_function_entry()?;
+        self.leave_ended_try();
+        let mut source = self.current_source_shared(function);
+        while let Some((next, tail)) = source.as_deref().map(split_shared_source)
+            && let Some((try_body, entry, handler)) = exceptional_region(&next)
+        {
+            self.evidence_try_stack.push(EvidenceTryFrame {
+                entry,
+                handler,
+                tail_after_try: tail,
+                caught: false,
+            });
+            source = Some(Arc::new(try_body.clone()));
+        }
+        if self.evidence_state.is_none() {
+            self.evidence_state = Some((*self.state).clone());
+        }
+        self.evidence_source = source;
+        Ok(())
+    }
+
     /// A proof at its original checked entry already owns the argument-bound
     /// state. Start its retained trace there when it opens the C frontier.
     pub fn materialize_original_entry(&mut self) {
@@ -9359,6 +9519,7 @@ impl ExecutionProofCore {
         arguments: &[ProgramExpression],
     ) -> Result<LoopControlSources, EvidenceRefusal> {
         let state = self.running_state(function, arguments)?.into_owned();
+        self.leave_ended_try();
         let Some((next, tail)) = self.next_source_statement_and_tail(function) else {
             return Err("loop entry has no source loop".into());
         };
@@ -9450,29 +9611,33 @@ impl ExecutionProofCore {
                 self.evidence_try_stack.pop();
                 return self.try_evidence_source_after(function, proved_statement, normal);
             }
-            let mut handler_source = self.evidence_try_stack.last()?.handler.clone();
-            loop {
-                let (head, tail) = split_shared_source(&handler_source);
-                if matches!(head.as_ref(), ProgramStatement::Skip) {
-                    let Some(next) = tail else { break };
-                    handler_source = next;
-                    continue;
-                }
-                if statements_have_same_source(&head, proved_statement) {
-                    if let Some(frame) = self.evidence_try_stack.last_mut() {
-                        if let Some(tail) = tail {
-                            frame.handler = tail;
-                        } else {
-                            let completed = self
-                                .evidence_try_stack
-                                .pop()
-                                .expect("handler frame just matched");
-                            return Some(completed.tail_after_try);
-                        }
+            let frame = self.evidence_try_stack.last()?;
+            let caught = frame.caught;
+            let mut handler_source = frame.handler.clone();
+            if caught {
+                loop {
+                    let (head, tail) = split_shared_source(&handler_source);
+                    if matches!(head.as_ref(), ProgramStatement::Skip) {
+                        let Some(next) = tail else { break };
+                        handler_source = next;
+                        continue;
                     }
-                    return Some(self.evidence_source.clone());
+                    if statements_have_same_source(&head, proved_statement) {
+                        if let Some(frame) = self.evidence_try_stack.last_mut() {
+                            if let Some(tail) = tail {
+                                frame.handler = tail;
+                            } else {
+                                let completed = self
+                                    .evidence_try_stack
+                                    .pop()
+                                    .expect("handler frame just matched");
+                                return Some(completed.tail_after_try);
+                            }
+                        }
+                        return Some(self.evidence_source.clone());
+                    }
+                    break;
                 }
-                break;
             }
         }
         if let Some((next, tail)) = &next_tail {
@@ -9481,19 +9646,8 @@ impl ExecutionProofCore {
             // rules accept must keep going through them (including whole-
             // `try` theorems and ordinary declares inside `try` bodies).
             if statements_have_same_source(next, proved_statement) {
-                // A body theorem can be the first statement after a nested
-                // try. Linear matching is still authoritative for the
-                // source advance, but consuming that tail also closes the
-                // nested evidence frame; otherwise the following outer
-                // handler/return sees a stale frame and reports no source.
-                if let Some(frame) = self.evidence_try_stack.last()
-                    && let Some(tail_after) = &frame.tail_after_try
-                {
-                    let (tail_head, _) = split_shared_source(tail_after);
-                    if statements_have_same_source(&tail_head, proved_statement) {
-                        self.evidence_try_stack.pop();
-                    }
-                }
+                // While a frame is open the source is the rest of its body,
+                // so an equal statement after the `try` is not this one.
                 return None;
             }
             if let Some((try_body, entry, handler)) = exceptional_region(next) {
@@ -9509,6 +9663,7 @@ impl ExecutionProofCore {
                         entry,
                         handler,
                         tail_after_try: tail.clone(),
+                        caught: false,
                     });
                     return Some(body_tail);
                 }
@@ -9566,6 +9721,7 @@ impl ExecutionProofCore {
                         entry,
                         handler,
                         tail_after_try: tail_tail,
+                        caught: false,
                     };
                     self.evidence_try_stack.pop();
                     if normal && body_tail.is_none() {
@@ -9931,6 +10087,7 @@ impl ExecutionProofCore {
         obligations: &[crate::kernel::ProofObligation],
     ) -> Result<(), EvidenceRefusal> {
         debug_assert_eq!(self.execution_evidence.len(), 1);
+        self.leave_ended_try();
         let (reached, source_after) = self.check_condition_evidence(
             function,
             arguments,
@@ -12171,12 +12328,7 @@ impl ExecutionProofCore {
             before_state.population_effects.creation.clone();
         if let Resource::Composite { name, .. } = selected.resource()
             && let Some(definition) = function.proof_composite_resource_definition(name)
-            && definition.contains().iter().any(|spec| {
-                matches!(
-                    spec.term(),
-                    crate::kernel::ResourceTerm::PopulationAuthority { .. }
-                )
-            })
+            && definition.contains_direct_authority()
         {
             retained_after_state = retained_after_state.with_checked_current_control_wrapper(
                 selected,

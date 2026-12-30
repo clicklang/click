@@ -3,12 +3,14 @@
 use super::*;
 
 impl Adapter<'_> {
-    pub(super) fn borrowed_iterator<'t>(&self, ty: &'t a::Ty) -> Option<(&'static str, &'t a::Ty)> {
+    pub(super) fn borrowed_iterator<'t>(&self, ty: &'t a::Ty) -> Option<(&str, &'t a::Ty)> {
         let (decl, element) = self.opaque_argument(ty, 1)?;
-        ["Iter", "IterMut"]
-            .into_iter()
-            .find(|name| protocol::path(&decl.item_meta.name, &["core", "slice", "iter", name]))
-            .map(|name| (name, element))
+        let a::PathElem::Ident(name, _) = decl.item_meta.name.name.last()? else {
+            return None;
+        };
+        let handle = super::super::standard_library::handle(name)?;
+        (!handle.range && protocol::path(&decl.item_meta.name, &["core", "slice", "iter", name]))
+            .then_some((name, element))
     }
 
     pub(super) fn borrowed_type(&self, constructor: &str, element: Type) -> Result<Type, String> {
@@ -20,7 +22,7 @@ impl Adapter<'_> {
         }
         if !matches!(
             element,
-            Type::Parameter { .. } | Type::Enum { .. } | Type::Box { .. } | Type::Vec { .. }
+            Type::Parameter { .. } | Type::Enum { .. } | Type::Box { .. } | Type::Collection { .. }
         ) {
             return Err(unsupported(
                 "slice elements other than integers or direct generic values",
@@ -97,11 +99,33 @@ impl Adapter<'_> {
                 && callee.item_meta.name.name[..callee.item_meta.name.name.len() - 1]
                     == imp.item_meta.name.name
         };
-        let handle = |ty: &Type, name: &str| matches!(ty, Type::Borrowed {constructor, element: e} if constructor == name && **e == element);
-        let (owner, parameter) = match (method.as_str(), &input) {
-            ("deref" | "deref_mut", Type::Reference { mutable, pointee }) if matches!(pointee.as_ref(), Type::Vec {element: e} if **e == element) =>
-            {
-                if pointer.generics.types.len() != 2
+        let handle = |ty: &Type| {
+            let Type::Borrowed {
+                constructor,
+                element: item,
+            } = ty
+            else {
+                return None;
+            };
+            if **item != element {
+                return None;
+            }
+            super::super::standard_library::handle(constructor)
+        };
+        let owner = match (method.as_str(), &input) {
+            ("deref" | "deref_mut", Type::Reference { mutable, pointee }) => {
+                let Type::Collection {
+                    constructor,
+                    element: item,
+                } = pointee.as_ref()
+                else {
+                    return Ok(None);
+                };
+                let range = handle(&output).is_some_and(|h| {
+                    h.range && h.owner == constructor.as_str() && h.mutable == *mutable
+                });
+                if **item != element
+                    || pointer.generics.types.len() != 2
                     || *mutable != (method == "deref_mut")
                     || !trait_is(&[
                         "core",
@@ -109,14 +133,13 @@ impl Adapter<'_> {
                         "deref",
                         if *mutable { "DerefMut" } else { "Deref" },
                     ])
-                    || !(handle(&output, if *mutable { "SliceMut" } else { "SliceRef" })
-                        || output.as_slice_ref() == Some((&element, *mutable)))
+                    || !(range || output.as_slice_ref() == Some((&element, *mutable)))
                 {
                     return Err(refused());
                 }
-                ("Vec", "v")
+                constructor.as_str()
             }
-            ("into_iter", Type::Borrowed { .. }) => {
+            ("into_iter", Type::Borrowed { constructor, .. }) => {
                 if pointer.generics.types.len() != 1
                     || !matches!(arg, a::Operand::Move(_))
                     || !trait_is(&["core", "iter", "traits", "collect", "IntoIterator"])
@@ -124,30 +147,32 @@ impl Adapter<'_> {
                     || !protocol::variable(&callee.signature.output)
                     || self.ty(&pointer.generics.types[0])? != input
                     || input != output
-                    || !(handle(&input, "Iter") || handle(&input, "IterMut"))
+                    || !handle(&input).is_some_and(|h| !h.range)
                 {
                     return Err(refused());
                 }
-                (
-                    if handle(&input, "IterMut") {
-                        "IterMut"
-                    } else {
-                        "Iter"
-                    },
-                    "it",
-                )
+                constructor.as_str()
             }
             ("iter" | "iter_mut", Type::Borrowed { .. }) => {
                 let mutable = method == "iter_mut";
+                let (Some(range), Some(cursor)) = (handle(&input), handle(&output)) else {
+                    return Err(refused());
+                };
                 if pointer.generics.types.len() != 1
                     || !matches!(callee.src, a::FunSource::Normal)
-                    || !matches!(callee.item_meta.name.name.as_slice(), [a::PathElem::Ident(root,_), a::PathElem::Ident(module,_), a::PathElem::Impl(a::ImplElem::Ty(_)), _] if root=="core" && module=="slice")
-                    || !handle(&input, if mutable { "SliceMut" } else { "SliceRef" })
-                    || !handle(&output, if mutable { "IterMut" } else { "Iter" })
+                    || !matches!(callee.item_meta.name.name.as_slice(), [
+                        a::PathElem::Ident(root, _), a::PathElem::Ident(module, _),
+                        a::PathElem::Impl(a::ImplElem::Ty(_)), _
+                    ] if root == "core" && module == "slice")
+                    || !range.range
+                    || cursor.range
+                    || range.owner != cursor.owner
+                    || range.mutable != mutable
+                    || cursor.mutable != mutable
                 {
                     return Err(refused());
                 }
-                ("slice", "s")
+                "slice"
             }
             (
                 "next",
@@ -155,14 +180,22 @@ impl Adapter<'_> {
                     mutable: true,
                     pointee,
                 },
-            ) if matches!(pointee.as_ref(), Type::Borrowed { .. }) => {
-                let mutable = handle(pointee, "IterMut");
-                if pointer.generics.types.len() != 1 || (!mutable && !handle(pointee, "Iter"))
+            ) => {
+                let Type::Borrowed { constructor, .. } = pointee.as_ref() else {
+                    return Ok(None);
+                };
+                let cursor = handle(pointee).filter(|h| !h.range).ok_or_else(refused)?;
+                if pointer.generics.types.len() != 1
                     || !trait_is(&["core", "iter", "traits", "iterator", "Iterator"])
-                    || !self.option_of(&call.dest.ty, |payload| matches!(payload.kind(), a::TyKind::Ref(_, ty, kind) if (*kind == a::RefKind::Mut) == mutable && self.ty(ty).ok().as_ref()==Some(&element))) {
-                    return Err(refused())
+                    || !self.option_of(&call.dest.ty, |payload| {
+                        matches!(payload.kind(), a::TyKind::Ref(_, ty, kind)
+                            if (*kind == a::RefKind::Mut) == cursor.mutable
+                                && self.ty(ty).ok().as_ref() == Some(&element))
+                    })
+                {
+                    return Err(refused());
                 }
-                (if mutable { "IterMut" } else { "Iter" }, "it")
+                constructor.as_str()
             }
             _ => return Ok(None),
         };
@@ -173,16 +206,20 @@ impl Adapter<'_> {
             }
         }
         let mut name = super::super::names::qualified_name([owner, method.as_str()]);
+        if !super::super::standard_library::is_library_generic(&name) {
+            return Ok(None);
+        }
         super::super::names::push_type_argument(
             &mut name,
             &element.resource_type_name().ok_or_else(refused)?,
         );
+        let method = format!("{owner}::{method}");
         Ok(Some(self.register_core_method(
             callee,
             name,
             output,
-            [(parameter, input)],
-            format!("{owner}::{method}"),
+            [input],
+            method,
         )))
     }
 }

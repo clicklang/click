@@ -1,4 +1,9 @@
 use super::*;
+mod shared_entry_reads;
+pub(in crate::surface) use shared_entry_reads::{
+    refuse_shared_entry_reads, resources_acquiring_shared_memory,
+};
+
 #[cfg(test)]
 use crate::kernel::{CompareRelation, MachineIntegerType};
 use std::collections::HashSet;
@@ -1836,6 +1841,39 @@ struct ResourceFactRead {
     /// and not a read. The body must hold the whole range: memory it does not
     /// hold can be freed while the resource is folded.
     claimed_range: Option<(ProgramExpression, ProgramExpression)>,
+    /// Whether a contract reads this before its function ends: under `old`,
+    /// or `at` any point but `function.exit`.
+    at_entry: bool,
+    /// Whether this is the load of an array object. As the base of an element
+    /// it gives the element's address and reads nothing itself.
+    array_object: bool,
+    /// The guard it is read under; see [`ContractReads::guards`].
+    guard: usize,
+    /// Whether a contract reads this at a place the entry state does not
+    /// decide, so that no memory held at entry is known to cover it.
+    unplaced: bool,
+}
+
+impl ResourceFactRead {
+    /// A read of what `base` points to.
+    fn unindexed(base: ProgramExpression) -> Self {
+        let index = crate::kernel::program_expression::int32_literal(0);
+        Self {
+            base,
+            written_index: describe_program_expression(&index),
+            index,
+            expression: String::new(),
+            enclosing_range: None,
+            extent: None,
+            dimension: None,
+            position: "fact",
+            claimed_range: None,
+            at_entry: false,
+            array_object: false,
+            guard: 0,
+            unplaced: false,
+        }
+    }
 }
 
 /// Close the scope of `binders` around `reads`. Outside it a binder's name
@@ -1846,42 +1884,52 @@ fn leave_binders<'a>(
     reads: &mut [ResourceFactRead],
     binders: impl IntoIterator<Item = &'a SurfaceBinder>,
 ) {
-    fn rename(
-        expression: &mut ProgramExpression,
-        from: &crate::kernel::BindingName,
-        to: &crate::kernel::BindingName,
-    ) {
-        if let ProgramExpression::Variable(name) = expression {
-            if name == from {
-                *name = to.clone();
-            }
-            return;
-        }
-        crate::kernel::program_expression::for_each_child_mut(expression, |child| {
-            rename(child, from, to)
-        });
-    }
     if reads.is_empty() {
         return;
     }
     for binder in binders {
-        let (from, to) = (binder.kernel_name(), SurfaceBinder::fresh().kernel_name());
-        for read in &mut *reads {
-            rename(&mut read.base, &from, &to);
-            rename(&mut read.index, &from, &to);
-            let bounds = read
-                .enclosing_range
-                .iter_mut()
-                .map(|range| (&mut range.start.value, &mut range.end.value))
-                .chain(
-                    read.claimed_range
-                        .iter_mut()
-                        .map(|(start, end)| (start, end)),
-                );
-            for (start, end) in bounds {
-                rename(start, &from, &to);
-                rename(end, &from, &to);
+        let outside = ProgramExpression::Variable(SurfaceBinder::fresh().kernel_name());
+        replace_binder(reads, binder, &outside);
+    }
+}
+
+/// Put `outside` for `binder` in `reads`.
+fn replace_binder(
+    reads: &mut [ResourceFactRead],
+    binder: &SurfaceBinder,
+    outside: &ProgramExpression,
+) {
+    fn replace(
+        expression: &mut ProgramExpression,
+        from: &crate::kernel::BindingName,
+        to: &ProgramExpression,
+    ) {
+        if let ProgramExpression::Variable(name) = expression {
+            if name == from {
+                *expression = to.clone();
             }
+            return;
+        }
+        crate::kernel::program_expression::for_each_child_mut(expression, |child| {
+            replace(child, from, to)
+        });
+    }
+    let from = binder.kernel_name();
+    for read in reads {
+        replace(&mut read.base, &from, outside);
+        replace(&mut read.index, &from, outside);
+        let bounds = read
+            .enclosing_range
+            .iter_mut()
+            .map(|range| (&mut range.start.value, &mut range.end.value))
+            .chain(
+                read.claimed_range
+                    .iter_mut()
+                    .map(|(start, end)| (start, end)),
+            );
+        for (start, end) in bounds {
+            replace(start, &from, outside);
+            replace(end, &from, outside);
         }
     }
 }
@@ -2275,12 +2323,51 @@ struct ResourceFunctionReadEffects {
     reads_memory: BTreeSet<String>,
 }
 
+/// The definitions a contract or resource body may name.
+type DefinitionLookup<'a, D> = Box<dyn Fn(&str) -> Option<&'a D> + 'a>;
+
+/// What is true wherever a guarded part of a contract counts: `holds` under
+/// the guards of `outer`, in the state that part is read in.
+struct ReadGuard {
+    outer: usize,
+    proposition: SyntaxProposition,
+    holds: bool,
+}
+
+/// What collecting a function contract's reads needs besides a resource
+/// body's. There `old` and `at` are available, and a claim that memory is
+/// live says nothing of its value.
+struct ContractReads<'a> {
+    /// Whether a name is a scalar object of static storage, read by naming it.
+    is_static_scalar: Box<dyn Fn(&crate::kernel::BindingName) -> bool + 'a>,
+    /// Whether what is collected now is read after entry, as an `ensures`
+    /// clause is outside `old`.
+    later: bool,
+    /// Every guard met, and the innermost one, both counted from one. Zero is
+    /// no guard.
+    guards: Vec<ReadGuard>,
+    guard: usize,
+    /// How many binders have been given a value.
+    binders: u64,
+    /// How many values were met that the state decides without a read of
+    /// memory: a resource's field, a count, what the function returns.
+    decided_by_state: usize,
+}
+
+/// A place in what a collector has gone through.
+#[derive(Clone, Copy)]
+struct Collected {
+    reads: usize,
+    decided_by_state: usize,
+}
+
 struct ResourceReadCollector<'a> {
-    predicate_definitions: &'a BTreeMap<&'a str, &'a PredicateDefinition>,
-    click_function_definitions: &'a BTreeMap<&'a str, &'a ClickFunctionDefinition>,
+    predicate: DefinitionLookup<'a, PredicateDefinition>,
+    click_function: DefinitionLookup<'a, ClickFunctionDefinition>,
     resource_name: &'a str,
     visited_predicates: Vec<String>,
     visited_functions: ResourceFunctionReadEffects,
+    contract: Option<ContractReads<'a>>,
 }
 
 impl<'a> ResourceReadCollector<'a> {
@@ -2290,19 +2377,337 @@ impl<'a> ResourceReadCollector<'a> {
         resource_name: &'a str,
     ) -> Self {
         Self {
-            predicate_definitions,
-            click_function_definitions,
+            predicate: Box::new(|name| predicate_definitions.get(name).copied()),
+            click_function: Box::new(|name| click_function_definitions.get(name).copied()),
             resource_name,
             visited_predicates: Vec::new(),
             visited_functions: ResourceFunctionReadEffects::default(),
+            contract: None,
         }
     }
+
+    /// The reads of one of `function`'s contract clauses.
+    fn for_contract(
+        definitions: SpecDefinitions<'a>,
+        function: &'a str,
+        is_static_scalar: Box<dyn Fn(&crate::kernel::BindingName) -> bool + 'a>,
+    ) -> Self {
+        Self {
+            predicate: Box::new(move |name| definitions.predicates.get(name)),
+            click_function: Box::new(move |name| definitions.functions.get(name)),
+            resource_name: function,
+            visited_predicates: Vec::new(),
+            visited_functions: ResourceFunctionReadEffects::default(),
+            contract: Some(ContractReads {
+                is_static_scalar,
+                later: false,
+                guards: Vec::new(),
+                guard: 0,
+                binders: 0,
+                decided_by_state: 0,
+            }),
+        }
+    }
+
+    /// Collect `body` where every one of `guards` holds, or fails for `false`.
+    /// A guard counts only with the value it has at entry (`as_at_entry`):
+    /// what it says after that is no bound on what is read then.
+    fn guarded(&mut self, proposition: &SyntaxProposition, holds: bool, as_at_entry: bool) {
+        let Some(contract) = &mut self.contract else {
+            return;
+        };
+        if !as_at_entry {
+            return;
+        }
+        contract.guards.push(ReadGuard {
+            outer: contract.guard,
+            proposition: proposition.clone(),
+            holds,
+        });
+        contract.guard = contract.guards.len();
+    }
+
+    fn collected(&self, reads: &[ResourceFactRead]) -> Collected {
+        Collected {
+            reads: reads.len(),
+            decided_by_state: self.contract.as_ref().map_or(0, |it| it.decided_by_state),
+        }
+    }
+
+    /// Whether everything collected since `first` has its value at entry.
+    fn as_at_entry(&self, first: Collected, reads: &[ResourceFactRead]) -> bool {
+        self.contract.as_ref().is_none_or(|contract| {
+            !contract.later
+                || contract.decided_by_state == first.decided_by_state
+                    && reads[first.reads..]
+                        .iter()
+                        .all(|read| read.at_entry && !read.unplaced)
+        })
+    }
+
+    /// Record a value the state decides without a read of memory.
+    fn decided_by_state(&mut self) {
+        if let Some(contract) = &mut self.contract {
+            contract.decided_by_state += 1;
+        }
+    }
+
+    /// Whether what is collected next is read after entry.
+    fn set_later(&mut self, later: bool) {
+        if let Some(contract) = &mut self.contract {
+            contract.later = later;
+        }
+    }
+
+    fn into_guards(self) -> Vec<ReadGuard> {
+        self.contract
+            .map_or_else(Vec::new, |contract| contract.guards)
+    }
+
+    fn guard(&self) -> usize {
+        self.contract.as_ref().map_or(0, |contract| contract.guard)
+    }
+
+    fn restore_guard(&mut self, guard: usize) {
+        if let Some(contract) = &mut self.contract {
+            contract.guard = guard;
+        }
+    }
+
+    /// Collect the parts of a chain of `and`, or of `or`, each where the parts
+    /// before it hold, or fail: elsewhere it does not matter what it reads.
+    /// The guards stay for what the chain itself guards.
+    fn chain(
+        &mut self,
+        proposition: &SyntaxProposition,
+        holds: bool,
+        reads: &mut Vec<ResourceFactRead>,
+    ) -> Result<(), ClickError> {
+        let mut parts = vec![proposition];
+        while let Some(part) = parts.pop() {
+            match part {
+                SyntaxProposition::And(left, right) if holds => parts.extend([&**right, &**left]),
+                SyntaxProposition::Or(left, right) if !holds => parts.extend([&**right, &**left]),
+                part => {
+                    let first = self.collected(reads);
+                    self.proposition(part, reads)?;
+                    self.guarded(part, holds, self.as_at_entry(first, reads));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Close the scope of `binders` around the reads and guards collected
+    /// since there were `first_read` and `first_guard` of them.
+    fn leave<'b>(
+        &mut self,
+        binders: impl IntoIterator<Item = (&'b SurfaceBinder, Option<&'b ClickType>)>,
+        first_read: usize,
+        first_guard: usize,
+        reads: &mut [ResourceFactRead],
+    ) {
+        let Some(contract) = &mut self.contract else {
+            leave_binders(
+                &mut reads[first_read..],
+                binders.into_iter().map(|(name, _)| name),
+            );
+            return;
+        };
+        if reads.len() == first_read {
+            return;
+        }
+        for (binder, click_type) in binders {
+            // A value of the binder's type, where one can be written: the
+            // guards bound it, and the read's address is computed from it.
+            let value = match click_type
+                .and_then(ClickType::interface_type)
+                .map(InterfaceType::to_kernel_type)
+                .filter(|ty| crate::kernel::MachineIntegerType::from_program_type(*ty).is_some())
+            {
+                Some(ty) => {
+                    contract.binders += 1;
+                    let variable = crate::kernel::Variable::produced(
+                        crate::kernel::Producer::EntryReadBinder,
+                        contract.binders,
+                    );
+                    ProgramExpression::value(crate::kernel::symbolic_call_result(ty, variable))
+                }
+                None => ProgramExpression::Variable(SurfaceBinder::fresh().kernel_name()),
+            };
+            replace_binder(&mut reads[first_read..], binder, &value);
+            let substitutions =
+                BTreeMap::from([(binder.kernel_name(), SyntaxTerm::ProgramExpression(value))]);
+            for guard in &mut contract.guards[first_guard..] {
+                if let Ok(proposition) = crate::surface::lowering::substitute_click_proposition(
+                    &guard.proposition,
+                    &substitutions,
+                ) {
+                    guard.proposition = proposition;
+                } else {
+                    // Nothing is known where a guard cannot be stated.
+                    guard.proposition = SyntaxProposition::Value(SyntaxTerm::ResourceWildcard);
+                }
+            }
+        }
+    }
+
+    fn guards(&self) -> usize {
+        self.contract
+            .as_ref()
+            .map_or(0, |contract| contract.guards.len())
+    }
+
+    /// The reads evaluating `lowered` makes, the whole of what `written`
+    /// spells.
+    fn program_reads(
+        &mut self,
+        written: &SyntaxTerm,
+        lowered: &ProgramExpression,
+        reads: &mut Vec<ResourceFactRead>,
+    ) {
+        let first = reads.len();
+        collect_resource_fact_reads_from_program_expression(lowered, reads);
+        if self.contract.is_none() {
+            return;
+        }
+        if direct_memory_read(lowered).is_some()
+            && let Some(read) = reads.last_mut()
+        {
+            read.expression = describe_contract_expression(written);
+        }
+        self.finish_program_reads(first, lowered, false, reads);
+    }
+
+    /// The reads evaluating `expression` makes, wherever it was written.
+    fn bare_reads(&mut self, expression: &ProgramExpression, reads: &mut Vec<ResourceFactRead>) {
+        let first = reads.len();
+        collect_resource_fact_reads_from_program_expression(expression, reads);
+        self.finish_program_reads(first, expression, false, reads);
+    }
+
+    /// Under the current guard, and with the static scalars `expression`
+    /// reads by naming them. `place` is whether only its address is taken.
+    fn finish_program_reads(
+        &mut self,
+        first: usize,
+        expression: &ProgramExpression,
+        place: bool,
+        reads: &mut Vec<ResourceFactRead>,
+    ) {
+        let Some(contract) = &mut self.contract else {
+            return;
+        };
+        let mut decided_by_state = 0;
+        let mut pending = vec![(expression, place)];
+        while let Some((expression, place)) = pending.pop() {
+            crate::instrumentation::record_deterministic_work(1);
+            if let ProgramExpression::Variable(name) = expression {
+                if *name == crate::kernel::CONTRACT_RESULT || name.named() == Some("result") {
+                    decided_by_state += 1;
+                }
+                if !place && (contract.is_static_scalar)(name) {
+                    let base = ProgramExpression::AddressOf(Box::new(expression.clone()));
+                    reads.push(ResourceFactRead {
+                        expression: describe_program_expression(expression),
+                        ..ResourceFactRead::unindexed(base)
+                    });
+                }
+                continue;
+            }
+            let place = matches!(
+                expression,
+                ProgramExpression::AddressOf(_) | ProgramExpression::CheckedObjectAddress(..)
+            );
+            crate::kernel::program_expression::for_each_child(expression, |child| {
+                pending.push((child, place));
+            });
+        }
+        for read in &mut reads[first..] {
+            read.guard = contract.guard;
+        }
+        contract.decided_by_state += decided_by_state;
+    }
+
+    /// A read whose place no C expression names, so that no clause covers it.
+    fn unmatched(access: &SyntaxTerm, at_entry: bool, reads: &mut Vec<ResourceFactRead>) {
+        let base = ProgramExpression::Variable(SurfaceBinder::fresh().kernel_name());
+        reads.push(ResourceFactRead {
+            expression: describe_contract_expression(access),
+            at_entry,
+            unplaced: true,
+            ..ResourceFactRead::unindexed(base)
+        });
+    }
+
+    /// `base` with the state its head names removed, and whether it named one:
+    /// `old(a)[i]` reads `a[i]` in the old state.
+    fn without_recorded_state(base: &SyntaxTerm) -> (&SyntaxTerm, bool) {
+        let mut base = base;
+        let mut recorded = false;
+        while let SyntaxTerm::Old(inner)
+        | SyntaxTerm::At {
+            expression: inner, ..
+        } = base
+        {
+            base = inner;
+            recorded = true;
+        }
+        (base, recorded)
+    }
+
+    /// Collect what is read at the point `selector` names, or at entry.
+    fn recorded(
+        &mut self,
+        selector: Option<&ProgramPointSelector>,
+        reads: &mut Vec<ResourceFactRead>,
+        read: impl FnOnce(&mut Self, &mut Vec<ResourceFactRead>) -> Result<(), ClickError>,
+    ) -> Result<(), ClickError> {
+        let at_entry = selector.is_none_or(|ProgramPointSelector::ProgramPoint(point)| {
+            point.region == CodeRegionRef::Function && point.kind == ProgramPointKind::Entry
+        });
+        let later = self
+            .contract
+            .as_mut()
+            .map(|contract| std::mem::replace(&mut contract.later, !at_entry));
+        let first = reads.len();
+        let before = self.collected(reads);
+        read(self, reads)?;
+        if let (Some(contract), Some(later)) = (&mut self.contract, later) {
+            contract.later = later;
+            if at_entry {
+                contract.decided_by_state = before.decided_by_state;
+            }
+        }
+        if !crate::surface::program_point_can_name_result(selector) {
+            for read in &mut reads[first..] {
+                // The function may have moved what the place is computed from
+                // since entry, so nothing held then is known to cover it.
+                read.unplaced |= !at_entry && !read.at_entry;
+                read.at_entry = true;
+            }
+        }
+        Ok(())
+    }
+
     fn proposition(
         &mut self,
         proposition: &SyntaxProposition,
         reads: &mut Vec<ResourceFactRead>,
     ) -> Result<(), ClickError> {
         let resource_name = self.resource_name;
+        // What is live, owned or typed changes with no read of memory.
+        if matches!(
+            proposition,
+            SyntaxProposition::Separate { .. }
+                | SyntaxProposition::Contains { .. }
+                | SyntaxProposition::ResourceViewable { .. }
+                | SyntaxProposition::Loadable { .. }
+                | SyntaxProposition::Defined { .. }
+                | SyntaxProposition::IsA { .. }
+        ) {
+            self.decided_by_state();
+        }
         match proposition {
             SyntaxProposition::Value(expression) => self.expression(expression, reads),
 
@@ -2334,18 +2739,41 @@ impl<'a> ResourceReadCollector<'a> {
                 pointer: expression,
                 ..
             } => self.expression(expression, reads),
-            SyntaxProposition::At { proposition, .. } => self.proposition(proposition, reads),
-            SyntaxProposition::And(left, right)
-            | SyntaxProposition::Or(left, right)
-            | SyntaxProposition::Implies(left, right) => {
-                self.proposition(left, reads)?;
-                self.proposition(right, reads)
+            SyntaxProposition::At {
+                selector,
+                proposition,
+            } => self.recorded(Some(selector), reads, |collector, reads| {
+                collector.proposition(proposition, reads)
+            }),
+            SyntaxProposition::And(..) | SyntaxProposition::Or(..) => {
+                let guard = self.guard();
+                let holds = matches!(proposition, SyntaxProposition::And(..));
+                self.chain(proposition, holds, reads)?;
+                self.restore_guard(guard);
+                Ok(())
+            }
+            SyntaxProposition::Implies(left, right) => {
+                let guard = self.guard();
+                self.chain(left, true, reads)?;
+                self.proposition(right, reads)?;
+                self.restore_guard(guard);
+                Ok(())
             }
             SyntaxProposition::Not(body) => self.proposition(body, reads),
-            SyntaxProposition::Exists { name, body, .. } => {
-                let first_body_read = reads.len();
+            SyntaxProposition::Exists {
+                click_type,
+                name,
+                body,
+                ..
+            } => {
+                let (first_body_read, first_guard) = (reads.len(), self.guards());
                 self.proposition(body, reads)?;
-                leave_binders(&mut reads[first_body_read..], [name]);
+                self.leave(
+                    [(name, Some(click_type))],
+                    first_body_read,
+                    first_guard,
+                    reads,
+                );
                 Ok(())
             }
             SyntaxProposition::ForAll {
@@ -2354,12 +2782,17 @@ impl<'a> ResourceReadCollector<'a> {
                 body,
                 ..
             } => {
-                let first_body_read = reads.len();
+                let (first_body_read, first_guard) = (reads.len(), self.guards());
                 if let SyntaxProposition::Implies(antecedent, consequent) = body.as_ref() {
-                    self.proposition(antecedent, reads)?;
+                    let (guard, first) = (self.guard(), self.collected(reads));
+                    self.chain(antecedent, true, reads)?;
+                    let bounded_at_entry = self.as_at_entry(first, reads);
                     let first_consequent_read = reads.len();
                     self.proposition(consequent, reads)?;
-                    if let Some(range) = quantified_index_interval(body, name, click_type) {
+                    self.restore_guard(guard);
+                    if bounded_at_entry
+                        && let Some(range) = quantified_index_interval(body, name, click_type)
+                    {
                         for read in &mut reads[first_consequent_read..] {
                             if read.index == ProgramExpression::Variable((name.clone()).into()) {
                                 read.enclosing_range = Some(range.clone());
@@ -2369,7 +2802,12 @@ impl<'a> ResourceReadCollector<'a> {
                 } else {
                     self.proposition(body, reads)?;
                 }
-                leave_binders(&mut reads[first_body_read..], [name]);
+                self.leave(
+                    [(name, Some(click_type))],
+                    first_body_read,
+                    first_guard,
+                    reads,
+                );
                 Ok(())
             }
             SyntaxProposition::RangeAll {
@@ -2378,46 +2816,19 @@ impl<'a> ResourceReadCollector<'a> {
                 item,
                 body,
                 ..
-            } => {
-                self.expression(start, reads)?;
-                self.expression(end, reads)?;
-                let first_body_read = reads.len();
-                self.proposition(body, reads)?;
-                let start = contract_expression_as_program_expression(start).ok_or_else(|| {
-                    ClickError::new(format!(
-                        "resource `{resource_name}` range fact has a non-C start"
-                    ))
-                })?;
-                let end = contract_expression_as_program_expression(end).ok_or_else(|| {
-                    ClickError::new(format!(
-                        "resource `{resource_name}` range fact has a non-C end"
-                    ))
-                })?;
-                let [start, end] = [start, end].map(|value| GuardBound {
-                    value,
-                    exact: false,
-                });
-                let range = QuantifiedIndexRange {
-                    start,
-                    end,
-                    index: QuantifiedIndexType::OfRangeBounds,
-                };
-                let body_reads = &mut reads[first_body_read..];
-                let ranged = body_reads
-                    .iter()
-                    .map(|read| read.index == ProgramExpression::Variable(item.clone().into()))
-                    .collect::<Vec<_>>();
-                // The range's own bounds are outside the binder's scope, so
-                // close the scope before recording them.
-                leave_binders(body_reads, [item]);
-                for (read, _) in body_reads
-                    .iter_mut()
-                    .zip(ranged)
-                    .filter(|(_, in_range)| *in_range)
-                {
-                    read.enclosing_range = Some(range.clone());
-                }
-                Ok(())
+            } => self.over_range(start, end, item, reads, |collector, reads| {
+                collector.proposition(body, reads)
+            }),
+            SyntaxProposition::RangeAny {
+                start,
+                end,
+                item,
+                body,
+                ..
+            } if self.contract.is_some() => {
+                self.over_range(start, end, item, reads, |collector, reads| {
+                    collector.proposition(body, reads)
+                })
             }
             SyntaxProposition::RangeAny {
                 start,
@@ -2428,19 +2839,25 @@ impl<'a> ResourceReadCollector<'a> {
             } => {
                 self.expression(start, reads)?;
                 self.expression(end, reads)?;
-                let first_body_read = reads.len();
+                let (first_body_read, first_guard) = (reads.len(), self.guards());
                 self.proposition(body, reads)?;
-                leave_binders(&mut reads[first_body_read..], [item]);
+                self.leave([(item, None)], first_body_read, first_guard, reads);
                 Ok(())
             }
             SyntaxProposition::PredicateCall { name, arguments } => {
                 for argument in arguments {
                     self.expression(argument, reads)?;
                 }
-                let Some(definition) = self.predicate_definitions.get(name.as_str()) else {
+                let Some(definition) = (self.predicate)(name) else {
                     return Ok(());
                 };
                 if self.visited_predicates.contains(name) {
+                    if self.contract.is_some() {
+                        let call = SyntaxTerm::Proposition(Box::new(proposition.clone()));
+                        let at_entry = arguments.iter().any(contains_state_selector);
+                        Self::unmatched(&call, at_entry, reads);
+                        return Ok(());
+                    }
                     return Err(ClickError::new(format!(
                         "resource `{resource_name}` fact cannot use recursive predicate `{name}`"
                     )));
@@ -2460,12 +2877,69 @@ impl<'a> ResourceReadCollector<'a> {
         }
     }
 
+    /// Collect `body`, which reads with `item` going over `start..end`.
+    fn over_range(
+        &mut self,
+        start: &SyntaxTerm,
+        end: &SyntaxTerm,
+        item: &SurfaceBinder,
+        reads: &mut Vec<ResourceFactRead>,
+        body: impl FnOnce(&mut Self, &mut Vec<ResourceFactRead>) -> Result<(), ClickError>,
+    ) -> Result<(), ClickError> {
+        let first = self.collected(reads);
+        self.expression(start, reads)?;
+        self.expression(end, reads)?;
+        let bounded_at_entry = self.as_at_entry(first, reads);
+        let (first_body_read, first_guard) = (reads.len(), self.guards());
+        body(self, reads)?;
+        let bounds = [(start, "start"), (end, "end")].map(|(bound, side)| {
+            contract_expression_as_program_expression(bound)
+                .map(|value| GuardBound {
+                    value,
+                    exact: false,
+                })
+                .ok_or(side)
+        });
+        let range = match (bounds, &self.contract) {
+            // Any other bound says nothing of what is read at entry.
+            _ if !bounded_at_entry => None,
+            ([Ok(start), Ok(end)], _) => Some(QuantifiedIndexRange {
+                start,
+                end,
+                index: QuantifiedIndexType::OfRangeBounds,
+            }),
+            (_, Some(_)) => None,
+            ([Err(side), _] | [_, Err(side)], None) => {
+                return Err(ClickError::new(format!(
+                    "resource `{}` range fact has a non-C {side}",
+                    self.resource_name
+                )));
+            }
+        };
+        let ranged = reads[first_body_read..]
+            .iter()
+            .map(|read| read.index == ProgramExpression::Variable(item.clone().into()))
+            .collect::<Vec<_>>();
+        // The range's own bounds are outside the binder's scope, so close the
+        // scope before recording them.
+        self.leave([(item, None)], first_body_read, first_guard, reads);
+        for (read, in_range) in reads[first_body_read..].iter_mut().zip(ranged) {
+            if in_range {
+                read.enclosing_range.clone_from(&range);
+            }
+        }
+        Ok(())
+    }
+
     /// The ranges `viewable(resource)` claims are live.
     fn viewable_claim(
         &self,
         resource: &ResourceSubject,
         reads: &mut Vec<ResourceFactRead>,
     ) -> Result<(), ClickError> {
+        if self.contract.is_some() {
+            return Ok(());
+        }
         match resource {
             ResourceSubject::Emp => Ok(()),
             ResourceSubject::Star(left, right) => {
@@ -2485,6 +2959,9 @@ impl<'a> ResourceReadCollector<'a> {
         segment: &ContractSegment,
         reads: &mut Vec<ResourceFactRead>,
     ) -> Result<(), ClickError> {
+        if self.contract.is_some() {
+            return Ok(());
+        }
         if segment.state != ContractSegmentState::Current {
             return Err(ClickError::new(format!(
                 "resource `{}` fact can claim `viewable(...)` only of memory in the current state",
@@ -2503,6 +2980,10 @@ impl<'a> ResourceReadCollector<'a> {
             dimension: None,
             position: "fact",
             claimed_range: Some((segment.start.clone(), segment.end.clone())),
+            at_entry: false,
+            array_object: false,
+            guard: 0,
+            unplaced: false,
         });
         Ok(())
     }
@@ -2533,14 +3014,25 @@ impl<'a> ResourceReadCollector<'a> {
                 read.position = position;
             }
         }
-        fn segment(segment: &ContractSegment, reads: &mut Vec<ResourceFactRead>) {
+        fn segment(
+            collector: &mut ResourceReadCollector<'_>,
+            segment: &ContractSegment,
+            reads: &mut Vec<ResourceFactRead>,
+        ) {
             let first = reads.len();
             collect_clause_base_reads(&segment.base, reads);
+            collector.finish_program_reads(first, &segment.base, false, reads);
             placed(reads, first, "base");
-            let first = reads.len();
-            collect_resource_fact_reads_from_program_expression(&segment.start, reads);
-            collect_resource_fact_reads_from_program_expression(&segment.end, reads);
-            placed(reads, first, "bound");
+            let bounds = reads.len();
+            for bound in [&segment.start, &segment.end] {
+                collector.bare_reads(bound, reads);
+            }
+            placed(reads, bounds, "bound");
+            if segment.state == ContractSegmentState::Old {
+                for read in &mut reads[first..] {
+                    read.at_entry = true;
+                }
+            }
         }
         match clause {
             ResourceClause::Conditional {
@@ -2554,12 +3046,12 @@ impl<'a> ResourceReadCollector<'a> {
             }
             ResourceClause::Named { resource, .. } => self.clause(resource, reads),
             ResourceClause::ViewMemory(memory) | ResourceClause::OwnMemory(memory) => {
-                segment(memory, reads);
+                segment(self, memory, reads);
                 Ok(())
             }
             ResourceClause::MemoryAggregate { segments, .. } => {
                 for memory in segments {
-                    segment(memory, reads);
+                    segment(self, memory, reads);
                 }
                 Ok(())
             }
@@ -2589,9 +3081,9 @@ impl<'a> ResourceReadCollector<'a> {
             // The range and guard are checked with the index bound, by
             // `validate_iterated_resource_clauses`.
             ResourceClause::Iterated(clause) => {
-                let first = reads.len();
-                segment(&clause.element, reads);
-                leave_binders(&mut reads[first..], [&clause.binder]);
+                let (first, first_guard) = (reads.len(), self.guards());
+                segment(self, &clause.element, reads);
+                self.leave([(&clause.binder, None)], first, first_guard, reads);
                 Ok(())
             }
         }
@@ -2602,8 +3094,35 @@ impl<'a> ResourceReadCollector<'a> {
         resource: &ResourceSubject,
         reads: &mut Vec<ResourceFactRead>,
     ) -> Result<(), ClickError> {
+        if self.contract.is_some()
+            && let ResourceSubject::At { selector, resource } = resource
+        {
+            return self.recorded(Some(selector), reads, |collector, reads| {
+                collector.subject(resource, reads)
+            });
+        }
+        if self.contract.is_some()
+            && let ResourceSubject::Star(left, right) = resource
+        {
+            self.subject(left, reads)?;
+            return self.subject(right, reads);
+        }
         try_for_each_resource_input(resource, &mut |input| match input {
             ResourceInput::Expression(argument) => self.expression(argument, reads),
+            ResourceInput::Segment(segment) if self.contract.is_some() => {
+                let first = reads.len();
+                collect_clause_base_reads(&segment.base, reads);
+                self.finish_program_reads(first, &segment.base, false, reads);
+                for bound in [&segment.start, &segment.end] {
+                    self.bare_reads(bound, reads);
+                }
+                if segment.state == ContractSegmentState::Old {
+                    reads[first..]
+                        .iter_mut()
+                        .for_each(|read| read.at_entry = true);
+                }
+                Ok(())
+            }
             ResourceInput::Segment(segment) => {
                 collect_resource_fact_reads_from_contract_segment(segment, reads);
                 Ok(())
@@ -2623,18 +3142,25 @@ impl<'a> ResourceReadCollector<'a> {
             | SyntaxTerm::IntegerContext(value) => self.expression(value, reads),
 
             SyntaxTerm::Proposition(proposition) => self.proposition(proposition, reads),
-            SyntaxTerm::Resource(_) => Ok(()),
-            SyntaxTerm::RegionResult(_)
+            SyntaxTerm::Resource(_)
+            | SyntaxTerm::RegionResult(_)
             | SyntaxTerm::RegionAllocation(_)
-            | SyntaxTerm::RegionParameter { .. } => Ok(()),
+            | SyntaxTerm::RegionParameter { .. }
+            | SyntaxTerm::RegionResource { .. }
+            | SyntaxTerm::ResourceField(_) => {
+                self.decided_by_state();
+                Ok(())
+            }
             SyntaxTerm::Lambda {
                 parameters, body, ..
             } => {
-                let first_body_read = reads.len();
+                let (first_body_read, first_guard) = (reads.len(), self.guards());
                 self.expression(body, reads)?;
-                leave_binders(
-                    &mut reads[first_body_read..],
-                    parameters.iter().map(|(name, _)| name),
+                self.leave(
+                    parameters.iter().map(|(name, _)| (name, None)),
+                    first_body_read,
+                    first_guard,
+                    reads,
                 );
                 Ok(())
             }
@@ -2657,16 +3183,46 @@ impl<'a> ResourceReadCollector<'a> {
                 ..
             }
             | SyntaxTerm::MemoryLoad { .. } => {
-                let load = self.matchable(expression, expression)?;
-                collect_resource_fact_reads_from_program_expression(&load, reads);
+                let load = match self.matchable(expression, expression) {
+                    Err(_) if self.contract.is_some() => {
+                        // The address reads what it reads; the load itself is
+                        // of a state its own pointer may select.
+                        let (SyntaxTerm::MemoryLoad { pointer, .. }
+                        | SyntaxTerm::CUnary {
+                            operand: pointer, ..
+                        }) = expression
+                        else {
+                            unreachable!("matched as a load above");
+                        };
+                        self.expression(pointer, reads)?;
+                        Self::unmatched(expression, argument_names_recorded_state(pointer), reads);
+                        return Ok(());
+                    }
+                    load => load?,
+                };
+                self.program_reads(expression, &load, reads);
+                Ok(())
+            }
+            // An address reads what forming it reads, not the place it names.
+            SyntaxTerm::CUnary {
+                op: CUnaryOp::AddressOf { .. } | CUnaryOp::CheckedObjectAddress(_),
+                ..
+            } if self.contract.is_some()
+                && let Some(address) = contract_expression_as_program_expression(expression) =>
+            {
+                self.bare_reads(&address, reads);
                 Ok(())
             }
             SyntaxTerm::CUnary { operand: inner, .. } | SyntaxTerm::Negate(inner) => {
                 self.expression(inner, reads)
             }
-            SyntaxTerm::ResourceField(_)
-            | SyntaxTerm::AlgebraicVariable { .. }
-            | SyntaxTerm::Binding(_) => Ok(()),
+            SyntaxTerm::Binding(name) => {
+                if name == "result" {
+                    self.decided_by_state();
+                }
+                Ok(())
+            }
+            SyntaxTerm::AlgebraicVariable { .. } => Ok(()),
             SyntaxTerm::AlgebraicConstructor { arguments, .. } => {
                 for argument in arguments {
                     self.expression(argument, reads)?;
@@ -2676,9 +3232,14 @@ impl<'a> ResourceReadCollector<'a> {
             SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
                 self.expression(scrutinee, reads)?;
                 for arm in arms {
-                    let first_body_read = reads.len();
+                    let (first_body_read, first_guard) = (reads.len(), self.guards());
                     self.expression(&arm.body, reads)?;
-                    leave_binders(&mut reads[first_body_read..], &arm.bindings);
+                    self.leave(
+                        arm.bindings.iter().map(|name| (name, None)),
+                        first_body_read,
+                        first_guard,
+                        reads,
+                    );
                 }
                 Ok(())
             }
@@ -2692,23 +3253,21 @@ impl<'a> ResourceReadCollector<'a> {
                 self.expression(left, reads)?;
                 self.expression(right, reads)
             }
-            SyntaxTerm::QualifiedC {
-                lowered: expression,
-                ..
-            }
-            | SyntaxTerm::ProgramExpression(expression)
-            | SyntaxTerm::Field {
-                lowered: expression,
-                ..
-            } => {
-                collect_resource_fact_reads_from_program_expression(expression, reads);
+            SyntaxTerm::QualifiedC { lowered, .. }
+            | SyntaxTerm::ProgramExpression(lowered)
+            | SyntaxTerm::Field { lowered, .. } => {
+                self.program_reads(expression, lowered, reads);
                 Ok(())
             }
-            SyntaxTerm::ProgramBinding(_) => Ok(()),
+            SyntaxTerm::ProgramBinding(name) => {
+                self.bare_reads(&ProgramExpression::Variable(name.clone().into()), reads);
+                Ok(())
+            }
             SyntaxTerm::ResourceWildcard => Err(ClickError::new(format!(
                 "`_` is only valid inside a `count(...)` resource pattern in resource `{resource_name}`"
             ))),
             SyntaxTerm::ResourceCount(resource) => {
+                self.decided_by_state();
                 let ResourceClause::Declared { arguments, .. } = resource.as_ref() else {
                     return Err(ClickError::new(format!(
                         "`count(...)` inside resource `{resource_name}` expects a declared resource"
@@ -2721,6 +3280,20 @@ impl<'a> ResourceReadCollector<'a> {
                 }
                 Ok(())
             }
+            SyntaxTerm::Old(inner) if self.contract.is_some() => {
+                self.recorded(None, reads, |collector, reads| {
+                    collector.expression(inner, reads)
+                })
+            }
+            SyntaxTerm::At {
+                selector,
+                expression,
+            } if self.contract.is_some() => {
+                self.recorded(Some(selector), reads, |collector, reads| {
+                    collector.expression(expression, reads)
+                })
+            }
+            SyntaxTerm::Exact(inner) if self.contract.is_some() => self.expression(inner, reads),
             SyntaxTerm::Old(_) => Err(ClickError::new(format!(
                 "`old(...)` is not available inside resource `{resource_name}` fact"
             ))),
@@ -2748,9 +3321,29 @@ impl<'a> ResourceReadCollector<'a> {
             SyntaxTerm::BitwiseNot(expression) => self.expression(expression, reads),
             SyntaxTerm::Index(base, index) => {
                 self.expression(base, reads)?;
+                let before_index = self.collected(reads);
                 self.expression(index, reads)?;
-                let base = self.matchable(base, expression)?;
-                let index = self.matchable(index, expression)?;
+                let (written_base, (base, at_entry)) = if self.contract.is_some() {
+                    (base, Self::without_recorded_state(base))
+                } else {
+                    (base, (base.as_ref(), false))
+                };
+                // An index read in another state than the array has a value
+                // that state alone gives it.
+                let unplaced = at_entry
+                    && (!self.as_at_entry(before_index, reads) || !names_only_entry(written_base));
+                let (base, index) = match (
+                    self.matchable(base, expression),
+                    self.matchable(index, expression),
+                ) {
+                    (Ok(base), Ok(index)) => (base, index),
+                    _ if self.contract.is_some() => {
+                        let at_entry = at_entry || contains_state_selector(base);
+                        Self::unmatched(expression, at_entry, reads);
+                        return Ok(());
+                    }
+                    (base, index) => (base?, index?),
+                };
                 reads.push(ResourceFactRead {
                     expression: describe_contract_expression(expression),
                     base,
@@ -2761,6 +3354,10 @@ impl<'a> ResourceReadCollector<'a> {
                     dimension: None,
                     position: "fact",
                     claimed_range: None,
+                    at_entry,
+                    array_object: false,
+                    guard: self.guard(),
+                    unplaced,
                 });
                 Ok(())
             }
@@ -2769,9 +3366,15 @@ impl<'a> ResourceReadCollector<'a> {
                 then_branch,
                 else_branch,
             } => {
-                self.proposition(condition, reads)?;
+                let (guard, first) = (self.guard(), self.collected(reads));
+                self.chain(condition, true, reads)?;
+                let as_at_entry = self.as_at_entry(first, reads);
                 self.expression(then_branch, reads)?;
-                self.expression(else_branch, reads)
+                self.restore_guard(guard);
+                self.guarded(condition, false, as_at_entry);
+                self.expression(else_branch, reads)?;
+                self.restore_guard(guard);
+                Ok(())
             }
             SyntaxTerm::RangeFold {
                 start,
@@ -2781,21 +3384,34 @@ impl<'a> ResourceReadCollector<'a> {
                 item,
                 body,
             } => {
+                self.expression(initial, reads)?;
+                if self.contract.is_some() {
+                    return self.over_range(start, end, item, reads, |collector, reads| {
+                        let (first_body_read, first_guard) = (reads.len(), collector.guards());
+                        collector.expression(body, reads)?;
+                        collector.leave([(accumulator, None)], first_body_read, first_guard, reads);
+                        Ok(())
+                    });
+                }
                 self.expression(start, reads)?;
                 self.expression(end, reads)?;
-                self.expression(initial, reads)?;
-                let first_body_read = reads.len();
+                let (first_body_read, first_guard) = (reads.len(), self.guards());
                 self.expression(body, reads)?;
-                leave_binders(&mut reads[first_body_read..], [accumulator, item]);
+                self.leave(
+                    [(accumulator, None), (item, None)],
+                    first_body_read,
+                    first_guard,
+                    reads,
+                );
                 Ok(())
             }
             SyntaxTerm::Let {
                 name, value, body, ..
             } => {
                 self.expression(value, reads)?;
-                let first_body_read = reads.len();
+                let (first_body_read, first_guard) = (reads.len(), self.guards());
                 self.expression(body, reads)?;
-                leave_binders(&mut reads[first_body_read..], [name]);
+                self.leave([(name, None)], first_body_read, first_guard, reads);
                 Ok(())
             }
             SyntaxTerm::ArrayIndex {
@@ -2814,8 +3430,8 @@ impl<'a> ResourceReadCollector<'a> {
                     Some(ProgramExpression::TypedLoad { value_type, .. })
                         if value_type == *array_type && value_type.array_parts().is_some()
                 );
-                if !whole_array {
-                    collect_resource_fact_reads_from_program_expression(lowered, reads);
+                if !whole_array || self.contract.is_some() {
+                    self.program_reads(expression, lowered, reads);
                     return Ok(());
                 }
                 self.expression(base, reads)?;
@@ -2836,6 +3452,10 @@ impl<'a> ResourceReadCollector<'a> {
                         dimension: Some(parts.map_or(0, |(_, length)| length)),
                         position: "fact",
                         claimed_range: None,
+                        at_entry: false,
+                        array_object: false,
+                        guard: 0,
+                        unplaced: false,
                     });
                 }
                 Ok(())
@@ -2854,13 +3474,17 @@ impl<'a> ResourceReadCollector<'a> {
                 for argument in arguments {
                     self.expression(argument, reads)?;
                 }
-                let Some(definition) = self.click_function_definitions.get(name.as_str()) else {
+                let Some(definition) = (self.click_function)(name) else {
                     return Ok(());
                 };
                 if self.visited_functions.read_free.contains(name) {
                     return Ok(());
                 }
                 if self.visited_functions.active.contains(name) {
+                    if self.contract.is_some() {
+                        Self::unmatched(expression, contains_state_selector(expression), reads);
+                        return Ok(());
+                    }
                     return Err(ClickError::new(format!(
                         "resource `{resource_name}` fact cannot use recursive function `{name}`"
                     )));
@@ -2883,12 +3507,15 @@ impl<'a> ResourceReadCollector<'a> {
                         return Ok(());
                     };
                     let mut body_reads = Vec::new();
+                    let before = self.collected(&body_reads);
                     let result = self.expression(definition_body, &mut body_reads);
                     if let Err(error) = result {
                         self.visited_functions.active.pop();
                         return Err(error);
                     }
-                    if body_reads.is_empty() {
+                    let fixed =
+                        self.collected(&body_reads).decided_by_state == before.decided_by_state;
+                    if body_reads.is_empty() && fixed {
                         self.visited_functions.read_free.insert(name.clone());
                         self.visited_functions.active.pop();
                         return Ok(());
@@ -2916,6 +3543,26 @@ impl<'a> ResourceReadCollector<'a> {
                 result
             }
         }
+    }
+}
+
+/// Whether every state the head of `base` names is the function's entry.
+fn names_only_entry(base: &SyntaxTerm) -> bool {
+    let mut base = base;
+    loop {
+        base = match base {
+            SyntaxTerm::Old(inner) => inner,
+            SyntaxTerm::At {
+                selector: ProgramPointSelector::ProgramPoint(point),
+                expression,
+            } if point.region == CodeRegionRef::Function
+                && point.kind == ProgramPointKind::Entry =>
+            {
+                expression
+            }
+            SyntaxTerm::At { .. } => return false,
+            _ => return true,
+        };
     }
 }
 
@@ -3082,6 +3729,13 @@ fn direct_memory_read(expression: &ProgramExpression) -> Option<ResourceFactRead
         dimension: None,
         position: "fact",
         claimed_range: None,
+        at_entry: false,
+        array_object: matches!(
+            expression,
+            ProgramExpression::TypedLoad { value_type, .. } if value_type.array_parts().is_some()
+        ),
+        guard: 0,
+        unplaced: false,
     })
 }
 
@@ -3928,7 +4582,7 @@ fn reject_composite_resource_cycles<'a>(
                     dependency != definition.name()
                         || definition
                             .composite_body()
-                            .is_none_or(|body| body.condition().is_none())
+                            .is_none_or(|body| !body.has_conditional_body())
                 })
                 // A matched arm's children are containment too, and a child
                 // may name another definition. The arm itself is the guard
@@ -4036,15 +4690,10 @@ mod read_authority_tests {
 
     fn read(base: ProgramExpression, index: ProgramExpression) -> ResourceFactRead {
         ResourceFactRead {
-            base,
-            written_index: describe_program_expression(&index),
             index,
-            expression: "cell[index]".to_string(),
-            enclosing_range: None,
-            extent: None,
-            dimension: None,
-            position: "fact",
-            claimed_range: None,
+            written_index: "i".to_owned(),
+            expression: "read".to_owned(),
+            ..ResourceFactRead::unindexed(base)
         }
     }
 

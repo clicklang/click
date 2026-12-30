@@ -701,6 +701,13 @@ The complexity contract implies several design constraints:
 - Derived relations such as contradiction, order reachability, resource
   coverage, and separation are maintained incrementally or queried from
   indexed base facts.
+- The equality graph registers an application once, including a delayed
+  load attached to an existing ID. Its record retains the written operands
+  and last canonical signature. A merge revisits just the affected parents
+  and retires an old signature only when that parent owned the entry.
+  Learning a constant can still trigger propagation with an unchanged
+  signature. Integer and machine comparison queries register their operands
+  explicitly and look up the resulting predicate without creating it.
 - Each function receives the transitive dependencies it references, not a
   copied global environment or every theorem in the project. The parsed
   standard library is shared by every verification in a process and looked up
@@ -987,6 +994,27 @@ graph shapes at 500 to 4,000 functions, asserting the verdicts at each size
 and counting cooperative checkpoints rather than host time.
 
 ## Checked execution reuse
+
+An expandable direct call can plan an omitted length from the evaluated
+arguments when no held instance supplies it. The planner matches the same
+byte and pointer in the terminator and quantified prefix clauses, then
+reads the literal from the argument's byte offset through the first match.
+The chosen value goes in the ordinary call map. A map containing only
+values preserves a bare call's implicit input and output instances.
+Transfer checks the resource at that value, including its other facts and
+ownership conditions.
+Paths of one call can have different lengths, as `c ? "abc" : "a"` does.
+Each is checked at its own, and the step then has several successors, so the
+implicit tail splits the proof on their condition and plans each case again.
+A step that ends with one path but two lengths is refused, naming both.
+Checked-only replay has no planner. If the shape is unsupported or the
+literal is ambiguous, the caller can supply the parameter explicitly.
+
+Return checks share the ordered prefix of execution facts. The check of
+returned instance bodies adds assumable obligations to a private fork.
+The later transfer check extends the facts-only parent with the suffix
+published by the returned bodies and additional contracts. Each added
+fact retains its original execution metadata.
 
 Select the function-proof driver before executing a wholly linear script;
 running a complete prefix merely to decline and repeat it in another driver

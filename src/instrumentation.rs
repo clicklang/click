@@ -557,20 +557,28 @@ fn charge_run_work(units: usize) -> bool {
             budget.used = budget.used.saturating_add(units);
             if budget.used > budget.limit {
                 can_continue = false;
-                budget.stop_context.get_or_insert_with(|| {
-                    let owner = match budget.phase {
-                        Some(phase) => format!("the {phase} phase exhausted its deterministic"),
-                        None => "the run exhausted its deterministic whole-run".to_string(),
-                    };
-                    format!(
-                        "{owner} work budget after {} units ({} limit) while running {}. Use `click profile` to see where the run spent its work.",
-                        budget.used, budget.limit, active_work_description(),
-                    )
-                });
+                note_run_work_exhausted(budget);
             }
         }
         can_continue
     })
+}
+
+/// Kept out of line so that [`charge_run_work`], which runs on every charge,
+/// stays small enough to inline.
+#[cold]
+#[inline(never)]
+fn note_run_work_exhausted(budget: &mut RunWorkLimit) {
+    budget.stop_context.get_or_insert_with(|| {
+        let owner = match budget.phase {
+            Some(phase) => format!("the {phase} phase exhausted its deterministic"),
+            None => "the run exhausted its deterministic whole-run".to_string(),
+        };
+        format!(
+            "{owner} work budget after {} units ({} limit) while running {}. Use `click profile` to see where the run spent its work.",
+            budget.used, budget.limit, active_work_description(),
+        )
+    });
 }
 
 pub fn exhausted_run_work_context() -> Option<String> {
@@ -1021,6 +1029,28 @@ fn charge_deterministic_work(units: usize) -> bool {
 /// limit whose message names the tactic, its units, and where they went,
 /// and emits one [`VerificationEvent::TacticWorkBudgetExceeded`].
 fn charge_tactic_work(units: usize) -> bool {
+    let within = ACTIVE_TACTICS.with(|active| {
+        let mut active = active.borrow_mut();
+        let Some(current) = active.last_mut() else {
+            return true;
+        };
+        if current.work_exhausted {
+            return false;
+        }
+        current.work_used = current.work_used.saturating_add(units);
+        current
+            .work_limit
+            .is_none_or(|limit| current.work_used <= limit)
+    });
+    within || tactic_work_remains()
+}
+
+/// What [`charge_tactic_work`] answers once the innermost tactic is past its
+/// limit, reporting that the first time. Kept out of line so that the charge
+/// itself, which runs on every record, stays small enough to inline.
+#[cold]
+#[inline(never)]
+fn tactic_work_remains() -> bool {
     let exhausted = ACTIVE_TACTICS.with(|active| {
         let mut active = active.borrow_mut();
         let current = active.last_mut()?;
@@ -1038,11 +1068,7 @@ fn charge_tactic_work(units: usize) -> bool {
                 current.named_work.clone(),
             )));
         }
-        current.work_used = current.work_used.saturating_add(units);
         let limit = current.work_limit?;
-        if current.work_used <= limit {
-            return None;
-        }
         current.work_exhausted = true;
         Some(Some((
             current.event.clone(),
