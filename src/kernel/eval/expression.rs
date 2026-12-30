@@ -1278,14 +1278,19 @@ fn known_ended_local_at(
     address: &Address,
     assumptions: &PureFactContext,
 ) -> bool {
-    let place = assumptions.equality_graph.storage_address(address);
+    let graph = &assumptions.equality_graph;
+    let mut place = graph.storage_address(address);
+    let mut start = place.offset.as_const() == Some(0);
+    if place.base == address.base
+        && let Some(open) = graph.open_place(address)
+    {
+        place = graph.storage_address(&open);
+        start = true;
+    }
     if place.base == address.base || !state.memory().is_ended_local_block(&place.base) {
         return false;
     }
-    let edge = FreedPlace {
-        start: place.offset.as_const() == Some(0),
-        end: true,
-    };
+    let edge = FreedPlace { start, end: true };
     !super::points_into_live_object(state, address, edge, assumptions)
         && !known_null(address.clone(), assumptions)
 }

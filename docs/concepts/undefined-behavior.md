@@ -663,13 +663,17 @@ returns (`mdtests/the_address_of_a_local_is_not_returned_through_a_call.md`).
 The contract of a function that returns such an address does not say so: its
 callers may use the pointer, and that use is not refused.
 
-Both refusals through a fact need an equality that places the pointer in one
-block. A fact that leaves the place open refuses nothing, so the use or `return`
-is accepted: `result == a or result == b`, an implication, even when its premise
-has become known, and `exists (k: int32) { result == a + k }`, the usual contract
-of a search. A `return` of a local's address under such a fact still has the
-value the fact gives it, which GCC may not keep. A comparison in C,
-`if (r == &x)`, shows equal addresses, not one object, and places nothing.
+Both refusals need a fact that places the pointer in one object. An equality
+does, and so does `exists (k: int32) { ... and result == a + k }`, the usual
+contract of a search, although it does not name the place
+(`mdtests/a_pointer_a_search_returned_to_an_ended_local_is_not_usable.md`). An
+implication counts once its premise is known in the form it is written: `n >= 1`
+does not match a premise `n > 0`. A fact that leaves the object open refuses
+nothing, so the use or `return` is accepted: `result == a or result == b`, an
+implication whose premise is not known in that form, and `exists k { result ==
+t[k] }`. A `return` of a local's address under such a fact still has the value
+the fact gives it, which GCC may not keep. A comparison in C, `if (r == &x)`,
+shows equal addresses, not one object, and places nothing.
 
 After `q = realloc(p, n)`, `p` may already be freed, so these operations on it
 are refused until `q` is compared with null
