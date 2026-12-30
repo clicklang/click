@@ -4187,6 +4187,16 @@ impl Parser {
                     "algebraic datatype fields must be C scalar, data-pointer, or algebraic values",
                 ));
             }
+            // A crate enum's path reads as its program type. A field holds
+            // the logical value instead, as the imported schema has it.
+            if let Some(field) =
+                AlgebraicTypeApplication::of_enum_interface_type(parsed.interface_type)
+                    .map(ClickType::Algebraic)
+                    .as_ref()
+                    .and_then(Self::pattern_type)
+            {
+                return Ok(field);
+            }
             // Imported Rust enum fields have the same carrier as the
             // program declaration. Nominal pointer classes come from
             // InterfaceType::algebraic_value_type. Adding a C declaration
