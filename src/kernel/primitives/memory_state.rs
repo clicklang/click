@@ -6737,18 +6737,23 @@ impl SymbolicMemory {
         assumptions: &PureFactContext,
         kept: &ResourceContext,
     ) -> Result<Self, InvalidFree> {
-        self.free_heap_block_and_owned_pointer_frames(pointer, assumptions, kept)
+        let names = crate::kernel::eval::names_before_kept_calls(pointer, kept, assumptions);
+        self.free_heap_block_and_owned_pointer_frames(pointer, assumptions, kept, names)
             .map(|(memory, _)| memory)
     }
 
     /// The retained pointer cells whose frames need the checked ownership
     /// context, collected by the free's own retention decision. The executor
     /// names their two reads and publishes their equalities beside the free.
+    /// `other_names` are addresses the caller shows to be this block's, though
+    /// `assumptions` need not say so, such as `names_before_kept_calls`. They
+    /// are freed with it.
     pub(in crate::kernel) fn free_heap_block_and_owned_pointer_frames(
         mut self,
         pointer: &Address,
         assumptions: &PureFactContext,
         kept: &ResourceContext,
+        other_names: Vec<Address>,
     ) -> Result<(Self, Vec<(Address, ProgramType)>), InvalidFree> {
         // An aliased spelling of this allocation (a contract-returned pointer
         // proven equal to it, e.g. `ensures result == p`) is one address too.
@@ -6796,8 +6801,8 @@ impl SymbolicMemory {
             std::sync::Arc::make_mut(&mut self.blocks).remove(aliased);
         }
         let freed = &mut std::sync::Arc::make_mut(&mut self.heap).deallocated_allocations;
-        for earlier in crate::kernel::eval::names_before_kept_calls(pointer, kept, assumptions) {
-            freed.insert(earlier, Some(bytes.clone()));
+        for name in other_names {
+            freed.insert(name, Some(bytes.clone()));
         }
         freed.insert(pointer.clone(), Some(bytes.clone()));
         // Statuses recorded under an aliased spelling of this same allocation

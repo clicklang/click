@@ -13396,6 +13396,83 @@ fn apply_verified_heap_allocation_delta(
             (lent_under(&given, &stated), stated)
         })
     };
+    // The names the consumed instances' own facts give a block: with
+    // `fact o->p == q`, the block at `o->p` is the one at `q` too. The caller
+    // may know a pointer only by such a field. Read once per call, only when
+    // the call frees a block.
+    let named_by_bodies = std::cell::OnceCell::new();
+    let named_by_bodies = || -> &(BTreeMap<u64, Vec<Address>>, PureFactContext) {
+        let read = || {
+            let mut facts = Vec::new();
+            with_instances_opened(
+                input_resources,
+                interface.composite_resource_definitions(),
+                CompositeResourceDefinition::may_own_allocation,
+                || mutex_state.clone().with_memory_of(entry_state),
+                assumptions,
+                Some(&mut facts),
+            );
+            let mut parts = Vec::new();
+            for fact in &facts {
+                crate::kernel::assumptions::collect_proposition_conjuncts(fact, &mut parts);
+            }
+            let mut stated = allocation_assumptions.clone();
+            let mut names = Vec::new();
+            for part in parts {
+                crate::instrumentation::record_deterministic_work(1);
+                let Some((left, right)) = PureFactContext::stated_pointer_equality(&part) else {
+                    continue;
+                };
+                let sides = [left.address(), right.address()];
+                names.extend(sides.map(Address::clone));
+                // `o->p + 1 == q` names the block at `o->p` by `q - 1`.
+                for (this, other) in [(sides[0], sides[1]), (sides[1], sides[0])] {
+                    if let Some(bytes) = this.offset.as_const()
+                        && bytes != 0
+                        && let Some(back) = bytes.checked_neg()
+                    {
+                        names.push(other.with_offset(AddressOffset::add(
+                            other.offset.clone(),
+                            AddressOffset::constant(back),
+                        )));
+                    }
+                }
+                stated = stated.assume_proposition(part);
+            }
+            let mut filed = BTreeMap::<_, Vec<_>>::new();
+            for name in names {
+                let class = stated.numeric_address_class(&name);
+                filed.entry(class).or_default().push(name);
+            }
+            (filed, stated)
+        };
+        named_by_bodies.get_or_init(|| {
+            crate::instrumentation::measure_operation(
+                "kernel",
+                "verified call",
+                "names of freed blocks",
+                read,
+            )
+        })
+    };
+    // What the caller held before the call: what it keeps, and what the call
+    // was given, opened. A cell that names a freed block is mostly in the
+    // latter, and a store before the call left it alone only beside both.
+    let held_at_entry = std::cell::OnceCell::new();
+    let held_at_entry = || -> &ResourceContext {
+        held_at_entry.get_or_init(|| {
+            crate::instrumentation::measure_operation(
+                "kernel",
+                "verified call",
+                "memory held before a freeing call",
+                || {
+                    preserved_caller_resources
+                        .clone()
+                        .unchecked_with_facts(input.memory_input_facts().keys().cloned())
+                },
+            )
+        })
+    };
     // A call may retire a consumed allocation, so inspect the frame for
     // resources it would leave stale or tokens that continue it. Returned
     // projections affect continuity, but cannot be stale caller resources.
@@ -13695,13 +13772,27 @@ fn apply_verified_heap_allocation_delta(
                     RuntimeError::InvalidFree(InvalidFree::NonHeapPointer),
                 ))?;
         }
+        let (named, stated) = named_by_bodies();
+        let mut other_names = named
+            .get(&stated.numeric_address_class(&base))
+            .into_iter()
+            .flatten()
+            .filter(|name| **name != base)
+            .cloned()
+            .collect::<Vec<_>>();
+        other_names.extend(crate::kernel::eval::names_before_kept_calls(
+            &base,
+            held_at_entry(),
+            assumptions,
+        ));
         // The caller's retained frame was just checked separate from the
         // allocation's whole extent, so the free keeps what it covers.
         memory = memory
-            .free_heap_block_with_owned_frame(&base, assumptions, &preserved)
+            .free_heap_block_and_owned_pointer_frames(&base, assumptions, &preserved, other_names)
             .map_err(|error| {
                 VerifiedAllocationDeltaError::Runtime(RuntimeError::InvalidFree(error))
-            })?;
+            })?
+            .0;
     }
 
     // Only what the call returns can be a new allocation. An allocation one
