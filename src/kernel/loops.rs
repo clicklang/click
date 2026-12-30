@@ -9552,6 +9552,9 @@ fn loop_borrow_separation(
     range: &MemoryRange,
     context: &'static str,
 ) -> Option<ProofObligation> {
+    if ledger.writes_own_object_beside_incoming_memory(range) {
+        return None;
+    }
     ledger.memory_access_requirement(range).map(|requirement| {
         ProofObligation::verification_condition(requirement)
             .with_statement_entry_required(true)
