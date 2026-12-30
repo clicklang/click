@@ -946,22 +946,22 @@ fn borrowed_ranges_returned_written(
 }
 
 /// Rejoins returned owned pieces with their immediate indexed neighbours.
-/// `recovered` names the owners stable-view recovery restored, which come back
-/// the same way. A piece still under a borrow keeps its own occurrence. The
-/// caller frame is not rebuilt. The second result is the partition held before
+/// `recovered` names the owners stable-view recovery restored, and `produced`
+/// the memory the contract gives the caller, which come back the same way. A
+/// piece still under a borrow keeps its own occurrence. The caller frame is
+/// not rebuilt. The second result is the partition held before
 /// a join at a symbolic edge (`ResourceContext::rejoined_memory_around`).
-///
-/// A range taken for good and produced again, written, rejoins as a borrowed
-/// one does: `memset` takes unwritten bytes and hands them back written. One
-/// indexed lookup for each range taken.
 ///
 /// An owner the call set aside comes back in place of its returned pieces.
 /// The caller's frame did not show it during the call, so the ownership the
 /// call produced is checked against it here.
 fn rejoin_borrowed_memory(
     mut resources: ResourceContext,
+    caller: &ResourceContext,
     transfer: &FunctionResourceTransfer,
     recovered: Vec<ResourceFact>,
+    produced: Vec<ResourceFact>,
+    returned: &SymbolicMemory,
     boundary: &EscrowRecoveryBoundary,
     assumptions: &PureFactContext,
 ) -> Result<(ResourceContext, Option<ResourceContext>), RuntimeError> {
@@ -1000,21 +1000,104 @@ fn rejoin_borrowed_memory(
         .borrowed_inputs
         .iter()
         .filter(|input| input.fact.memory_own_range().is_some())
-        .chain(transfer.consumed_inputs.iter().filter(|input| {
-            input.fact.memory_own_range().is_some_and(|range| {
-                resources
-                    .memory_ranges_beside(range)
-                    .any(|held| held == range && !held.promises_no_value)
-            })
-        }))
         .map(|input| input.fact.clone())
         .chain(recovered)
         .collect::<Vec<_>>();
-    if seeds.is_empty() {
+    if seeds.is_empty() && produced.is_empty() {
         return Ok((resources, separate));
     }
-    let (resources, joined) = resources.rejoined_memory_around(&seeds, assumptions);
+    let suppliers = consumed_memory_suppliers(caller, transfer, assumptions);
+    // Each range the call consumed, with the caller's range that supplied it.
+    let taken = taken_memory(caller, transfer)
+        .filter(|(checked, _)| checked.role == ResourceTransferRole::Consume)
+        .filter_map(|(checked, supplier)| Some((checked.fact.memory_own_range()?, supplier)))
+        .collect::<BTreeMap<_, _>>();
+    // Only the ledger's edge tells where such a range ends.
+    let unwritten = |range: &MemoryRange| {
+        let start = assumptions
+            .equality_graph
+            .storage_address(&range.start_pointer());
+        returned.is_unwritten_to_an_unknown_end(&start)
+    };
+    let produced = produced
+        .into_iter()
+        .map(|fact| {
+            let taken_from = fact
+                .memory_own_range()
+                .filter(|range| !unwritten(range))
+                .and_then(|range| taken.get(range))
+                .map(|range| (*range).clone());
+            (fact, taken_from)
+        })
+        .collect::<Vec<_>>();
+    let (resources, joined) =
+        resources.rejoined_memory_around(&seeds, &produced, &suppliers, unwritten, assumptions);
     Ok((resources, separate.or(joined)))
+}
+
+/// Each owned range this call took, with the caller's range that supplied it.
+fn taken_memory<'a>(
+    caller: &'a ResourceContext,
+    transfer: &'a FunctionResourceTransfer,
+) -> impl Iterator<Item = (&'a CheckedResourceFact, &'a MemoryRange)> {
+    transfer.stable_view_plan.iter().flat_map(|plan| {
+        plan.transferred_ownership
+            .iter()
+            .zip(&plan.transferred_ownership_sources)
+            .filter_map(|(checked, source)| {
+                let supplier = caller.owned_fact_for_occurrence((*source)?)?;
+                Some((checked, supplier.memory_own_range()?))
+            })
+    })
+}
+
+/// The caller's ranges this call took memory from over another base, by the
+/// object the call named it over, each with the place in the caller's object
+/// where that object starts. That is the same place, or a constant distance
+/// into it: a call given `d + 1` with `d == a + 1` took from `a`. At most one
+/// entry per input, viewed or owned; a range held under another name goes
+/// before one held over another base.
+fn consumed_memory_suppliers(
+    caller: &ResourceContext,
+    transfer: &FunctionResourceTransfer,
+    assumptions: &PureFactContext,
+) -> BTreeMap<Address, (Address, MemoryRange)> {
+    let mut suppliers = BTreeMap::new();
+    let owned = taken_memory(caller, transfer)
+        .filter_map(|(checked, supplier)| Some((checked.fact.memory_own_range()?, supplier)));
+    let viewed = transfer
+        .stable_view_plan
+        .iter()
+        .flat_map(|plan| &plan.stable_views)
+        .filter_map(|view| {
+            let supplier = caller.owned_fact_for_occurrence(view.support)?;
+            let range = view.requirement.fact.memory_view_range()?;
+            Some((range, supplier.memory_own_range()?))
+        });
+    for (range, supplier) in owned.chain(viewed) {
+        let named = range.base().object_base();
+        let object = supplier.base().object_base();
+        if named == object {
+            if range.base() != supplier.base() {
+                suppliers
+                    .entry(named)
+                    .or_insert_with(|| (object, supplier.clone()));
+            }
+        } else if assumptions.pointers_known_equal(&named, &object) {
+            suppliers.insert(named, (object, supplier.clone()));
+        } else if let Some(start) = assumptions
+            .equality_graph
+            .pointer_at_base(&named, &object)
+            .filter(|start| {
+                start
+                    .offset_from_base(&object)
+                    .is_some_and(|by| by.as_const().is_some())
+            })
+        {
+            suppliers.insert(named, (start, supplier.clone()));
+        }
+    }
+    suppliers
 }
 
 /// `output_assumptions` carries the call's certified output facts (the
@@ -1024,6 +1107,7 @@ fn rejoin_borrowed_memory(
 /// `return_resources` and `transfer.candidate_output_views` come from the same
 /// contract-return construction: the latter names every newly declared view.
 /// The unchanged frame and supported owner projections need no new authority.
+/// `produced` is the memory the contract gives the caller, for it to rejoin.
 /// The last result is the partition the return held before its pieces rejoined,
 /// for the caller to record (`joined_partition_facts`).
 fn recover_candidate_stable_view_resources(
@@ -1031,6 +1115,7 @@ fn recover_candidate_stable_view_resources(
     callee_state: &ExecutionState,
     transfer: &FunctionResourceTransfer,
     return_resources: ResourceContext,
+    produced: Vec<ResourceFact>,
     escrow_boundary: EscrowRecoveryBoundary,
     assumptions: &PureFactContext,
     output_assumptions: &PureFactContext,
@@ -1064,8 +1149,11 @@ fn recover_candidate_stable_view_resources(
         }
         let (return_resources, separate) = rejoin_borrowed_memory(
             return_resources,
+            caller_state.resources(),
             transfer,
             Vec::new(),
+            produced,
+            callee_state.memory(),
             &escrow_boundary,
             assumptions,
         )?;
@@ -1103,8 +1191,11 @@ fn recover_candidate_stable_view_resources(
     {
         let (return_resources, separate) = rejoin_borrowed_memory(
             return_resources,
+            caller_state.resources(),
             transfer,
             Vec::new(),
+            produced,
+            callee_state.memory(),
             &escrow_boundary,
             assumptions,
         )?;
@@ -1306,9 +1397,9 @@ fn recover_candidate_stable_view_resources(
                 .is_some_and(|(support_occurrence, support)| {
                     residual.support_occurrence_is_live(support_occurrence, support)
                 });
-        // A view of read-only storage is intrinsic read authority rather
+        // A view of permanent constant storage is intrinsic read authority rather
         // than a capability this call lent, minted, or must recover: no
-        // path may write those bytes, so nothing has to stabilize them,
+        // path may write or end those bytes, so nothing has to stabilize them,
         // and the caller held the same authority before the call. Entry
         // already decides it with this exact block test, in
         // `install_borrowed_contract_inputs` (such a contract input view
@@ -1323,7 +1414,7 @@ fn recover_candidate_stable_view_resources(
         let intrinsic_read_only = matches!(
             fact.resource(),
             Resource::Memory(range)
-                if caller_state.memory().is_read_only_block(&range.base().base)
+                if caller_state.memory().is_permanent_constant_block(&range.base().base)
         );
         if !returned_input && !preserved_outer && !projected_from_owner && !intrinsic_read_only {
             return Err(RuntimeError::UnbackedReturnedView {
@@ -1414,8 +1505,11 @@ fn recover_candidate_stable_view_resources(
     };
     let (recovered_resources, separate) = rejoin_borrowed_memory(
         recovered_resources,
+        caller_state.resources(),
         transfer,
         returned_memory,
+        produced,
+        callee_state.memory(),
         &escrow_boundary,
         assumptions,
     )?;
@@ -1427,6 +1521,27 @@ fn recover_candidate_stable_view_resources(
         Some(borrow_evidence),
         separate,
     ))
+}
+
+/// The owned memory among a call's checked outputs that the contract produces.
+/// The outputs also hold what the call borrowed, under the caller's name for
+/// it. That is not new memory, and it comes back as a borrow does.
+fn produced_memory(
+    output_resources: &ResourceContext,
+    transfer: &FunctionResourceTransfer,
+) -> Vec<ResourceFact> {
+    let borrowed = transfer
+        .canonical_borrowed_owners
+        .iter()
+        .map(|(_, caller)| caller)
+        .chain(transfer.borrowed_inputs.iter().map(|input| &input.fact))
+        .collect::<BTreeSet<_>>();
+    output_resources
+        .facts()
+        .iter()
+        .filter(|fact| fact.memory_own_range().is_some() && !borrowed.contains(fact))
+        .cloned()
+        .collect()
 }
 
 /// The facts of the partition a call's return held before its pieces rejoined.
@@ -5974,11 +6089,27 @@ fn execute_verified_function_applications_with_suspension(
             "verified function rule application",
             "verified call replaced blocks",
             || {
-                let lent = folds_given_back(
+                let mut lent = folds_given_back(
                     transfer.borrowed_inputs.iter().map(|input| &input.fact),
                     transfer.consumed_inputs.iter().map(|input| &input.fact),
                     output_resources.facts(),
                 );
+                // So may the resource in a mutex that the callee may lock.
+                let deposits = |state: &'_ ExecutionState| -> Vec<ResourceFact> {
+                    let uses = transfer
+                        .stable_view_plan
+                        .iter()
+                        .flat_map(|plan| &plan.mutex_uses);
+                    uses.filter_map(|usage| match usage.required_resource().resource() {
+                        Resource::MutexUse(usage) => {
+                            state.mutex_ledger.as_ref()?.deposit(&usage.mutex).cloned()
+                        }
+                        _ => None,
+                    })
+                    .collect()
+                };
+                let (deposited, handed_back) = (deposits(caller_state), deposits(&post_state));
+                lent.extend(&deposited);
                 let blocks = blocks_by_case(
                     lent.iter().copied(),
                     definitions,
@@ -5988,13 +6119,19 @@ fn execute_verified_function_applications_with_suspension(
                 if blocks.is_empty() {
                     return;
                 }
-                let returned = output_resources.facts();
+                let returned = || output_resources.facts().iter().chain(&handed_back);
                 let known =
                     assumptions_with_path_context(&effective_assumptions, &facts, &obligations);
                 let known = with_fold_facts(known, lent.iter().copied(), definitions, &entry_state);
-                let known = with_fold_facts(known, returned, definitions, &post_state);
-                let unshown =
-                    blocks_not_shown_held(blocks, returned, definitions, &post_state, None, &known);
+                let known = with_fold_facts(known, returned(), definitions, &post_state);
+                let unshown = blocks_not_shown_held(
+                    blocks,
+                    returned(),
+                    definitions,
+                    &post_state,
+                    None,
+                    &known,
+                );
                 post_state.note_possibly_freed(at_equal_fields(unshown, lent, &known));
             },
         );
@@ -6227,6 +6364,7 @@ fn execute_verified_function_applications_with_suspension(
             None => assumptions_with_path_context(&effective_assumptions, &facts, &[]),
         });
         let return_assumptions = postconditions.as_ref().unwrap_or(&effective_assumptions);
+        let produced = produced_memory(&output_resources, &transfer);
         let (
             return_resources,
             return_ledger,
@@ -6241,6 +6379,7 @@ fn execute_verified_function_applications_with_suspension(
             // Claimed before a returned piece rejoins the range it came from,
             // which keeps one written part.
             claiming_produced(&return_resources),
+            produced,
             escrow_boundary,
             &effective_assumptions,
             return_assumptions,
@@ -6901,6 +7040,7 @@ fn exceptional_direct_function_path(
             &post_state,
             &transfer,
             return_resources,
+            produced_memory(&output_resources, &transfer),
             escrow_boundary,
             effective_assumptions,
             &post_assumptions,
@@ -8757,14 +8897,28 @@ fn prepare_verified_function_call<'a>(
     // a callee that declares it mutable would let the call store there:
     // string-literal bytes are the reachable case, since C models a
     // literal as an ordinary `uint8*` and no qualifier catches it.
-    if let Some(range) = mutable_ranges
+    // The storage asked about is the one the footprint's address is known to equal, or the
+    // one whose owner the caller supplies, however the argument names it.
+    let supplied = transfer
+        .canonical_borrowed_owners
         .iter()
-        .find(|range| entry_state.memory().is_read_only_block(&range.base().base))
-    {
+        .filter_map(|(_, owner)| owner.memory_own_range());
+    if let Some(storage) = mutable_ranges.iter().chain(supplied).find_map(|range| {
+        let storage = effective_assumptions
+            .equality_graph
+            .storage_address(range.base());
+        // All parameters are places in one block, so one that equals a constant
+        // relates each other to it too, at an unknown distance. No caller can
+        // supply an owner that lies in a constant.
+        let beside_a_parameter = range.base().base == AddressBase::ExternalArgument
+            && !matches!(storage.offset.view(), OffsetView::Constant(_));
+        (!beside_a_parameter && entry_state.memory().is_read_only_block(&storage.base))
+            .then_some(storage)
+    }) {
         return Ok(Err(FunctionPath::new(
             FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(format!(
                 "mutable footprint covers read-only storage `{}`",
-                range.base().base
+                storage.base
             ))),
             facts,
             obligations,
@@ -12976,8 +13130,9 @@ mod allocation_continuity_tests;
 mod given_up_folds;
 pub(in crate::kernel) use given_up_folds::{
     AllocationsByAddress, KeptByLoop, allocations_given_up, at_equal_fields, blocks_by_case,
-    blocks_held, blocks_left_unowned, blocks_not_shown_held, blocks_of_folds, describe_after_marks,
-    folds_given_back, owns_only_definite_blocks, with_fold_facts,
+    blocks_held, blocks_left_unowned, blocks_not_shown_held, blocks_of_folds,
+    blocks_others_may_free, describe_after_marks, folds_given_back, owns_only_definite_blocks,
+    with_fold_facts,
 };
 mod heap_retirement;
 pub(in crate::kernel) use heap_retirement::{
@@ -13463,7 +13618,7 @@ fn apply_verified_heap_allocation_delta(
                 &allocation_assumptions,
             )
         });
-        blocks.contain(base, bytes, &allocation_assumptions)
+        blocks.contain(base, Some(bytes), &allocation_assumptions)
     };
 
     for &(fact, pointer, ref bytes) in &input_allocations {
@@ -15726,7 +15881,8 @@ fn prepare_contract_resource_transfer_unexplained(
     }
     // Implicit local storage authority has no owned fact to escrow. At a
     // call site it backs a checked local borrow, so writes and lifetime ends
-    // remain blocked even when a worker outlives the call. Read-only storage
+    // remain blocked even when a worker outlives the call; a constant local
+    // ends with its scope like any other. Permanent constant storage
     // retains intrinsic read authority. An explicitly supplied owner or view
     // takes the ordinary lend/reborrow route, including stale-binding checks.
     let unsupplied_local = |range: &MemoryRange| {
@@ -15747,7 +15903,7 @@ fn prepare_contract_resource_transfer_unexplained(
                 Resource::Memory(range)
                     if requirement.fact.is_view()
                         && (unsupplied_local(range)
-                            || callee_state.memory().is_read_only_block(&range.base().base))
+                            || callee_state.memory().is_permanent_constant_block(&range.base().base))
             )
         })
         .cloned()
@@ -15869,9 +16025,11 @@ fn prepare_contract_resource_transfer_unexplained(
             }
         }
     }
-    let (local_read_views, intrinsic_read_views): (Vec<_>, Vec<_>) = implicit_read_views.into_iter()
-        .partition(|requirement| matches!(requirement.fact.resource(), Resource::Memory(range)
-            if range.base().base.is_local_block() && !callee_state.memory().is_read_only_block(&range.base().base)));
+    let (local_read_views, intrinsic_read_views): (Vec<_>, Vec<_>) =
+        implicit_read_views.into_iter().partition(|requirement| {
+            matches!(requirement.fact.resource(), Resource::Memory(range)
+            if range.base().base.is_local_block())
+        });
     // A composite view whose checked body is empty on this path protects no
     // bytes and holds no token, so there is nothing to lend and nothing a
     // borrow could suspend (D6: an empty permission grants no dereference).
@@ -16423,7 +16581,7 @@ fn prepare_contract_resource_transfer_unexplained(
             Resource::Memory(range)
                 if (range.base().base.is_local_block()
                     && !local_view_range_within_block(range, callee_state.memory()))
-                    || (callee_state.memory().is_read_only_block(&range.base().base)
+                    || (callee_state.memory().is_permanent_constant_block(&range.base().base)
                         && !super::borrows::block_storage_covers(
                             callee_state.memory(),
                             range,
@@ -16775,9 +16933,7 @@ fn initialize_produced_memory(
         let storage_address = |at: &Address| assumptions.equality_graph.storage_address(at);
         let start = storage_address(&range.start_pointer());
         if segment.is_uninitialized() {
-            let effect = byte_span
-                .is_none()
-                .then(|| intern_derivation_base(&mut memory));
+            let effect = intern_derivation_base(&mut memory);
             // The evidence may sit under any address stated equal to it.
             let span = byte_span.unwrap_or(SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN);
             let spellings = unwritten_overlap::spellings_on_its_line(&start, assumptions);
@@ -16831,10 +16987,9 @@ fn initialize_produced_memory(
             memory = memory.with_dropped_object(start, span, dropped);
             // The call's effect wrote these bytes; leaving them unwritten
             // changes the value of no others.
-            if let Some(base) = effect
-                && !memory.same_storage_roots(base.memory())
-            {
-                record_memory_derivation(&mut memory, MemoryDerivation::CellsForgotten { base });
+            if !memory.same_storage_roots(effect.memory()) {
+                let forgotten = MemoryDerivation::CellsForgotten { base: effect };
+                record_memory_derivation(&mut memory, forgotten);
             }
             continue;
         }
@@ -27109,6 +27264,8 @@ fn function_outcome_from_body_with_resource_transfer(
         &state,
         &transfer,
         return_resources,
+        // The return's own outputs are checked already; nothing here uses them.
+        Vec::new(),
         escrow_boundary,
         assumptions,
         assumptions,

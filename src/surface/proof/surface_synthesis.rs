@@ -12111,8 +12111,8 @@ fn synthesize_member_array_element_address(
 }
 
 /// Whether a parameter's bare name still means the value it was passed: false
-/// once the function has reassigned it, when the bare name means the new value
-/// and the passed one is spelled at function entry instead.
+/// once the function has reassigned it or a local hides it, when the bare name
+/// means another value and the passed one is spelled at function entry instead.
 fn parameter_names_its_argument(
     name: &crate::kernel::BindingName,
     argument: &ProgramExpression,
@@ -12126,6 +12126,10 @@ fn parameter_names_its_argument(
         return argument
             .pointer_literal()
             .is_none_or(|passed| passed.address() == slot);
+    }
+    // An array, or a local that has no value yet, hides it too.
+    if state.locals().hides_parameter(name.source_name()) {
+        return false;
     }
     let ProgramExpression::Value(passed) = argument else {
         return true;
@@ -15481,10 +15485,13 @@ fn parameter_element_pointer(
                     bytes: offset.into(),
                 }
             };
-            let first = synthesize_observation_operand(
-                SyntaxTerm::ProgramExpression(first),
-                element.ptr(),
-            )?;
+            let mut first = SyntaxTerm::ProgramExpression(first);
+            // A direct cast to a character pointer views the whole
+            // allocation; through `Pointer` it keeps the member's view.
+            if element.ptr().is_character_pointer() {
+                first = synthesize_observation_operand(first, ProgramType::Opaque.ptr())?;
+            }
+            let first = synthesize_observation_operand(first, element.ptr())?;
             (
                 contract_expression_to_program_expression(&first)?,
                 Some(base.address().offset_by_bytes(offset)),
