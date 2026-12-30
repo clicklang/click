@@ -1,8 +1,8 @@
 # Typeclasses in Click
 
-**Implemented.** A Click bound declares pure operations and laws.
+**Implemented.** A Click bound declares functions, predicates and laws.
 Each instance supplies definitions and names a proof of every law.
-Program contracts relate actual calls to the pure operations. The
+Program contracts relate actual calls to those operations. The
 [ordered keys example](../examples/ordered-keys/README.md) shares one
 proof across a Rust trait, a C callback and two C++ interfaces. See the
 [supported cases and limits](#implementation-and-acceptance).

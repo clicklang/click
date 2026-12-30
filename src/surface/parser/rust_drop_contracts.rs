@@ -61,13 +61,24 @@ struct Instance {
     owner: Option<(String, String)>,
 }
 
+/// Keep a logical declaration in a Rust sidecar under its own Click
+/// binders. Only program contracts have nominal Rust receivers.
+enum Region {
+    Logical(Range<usize>),
+    Instance(Instance),
+}
+
 #[derive(Default)]
 pub(super) struct DropContracts {
     pub(super) implementations: Vec<usize>,
-    instances: Vec<Instance>,
+    regions: Vec<Region>,
 }
 
 impl DropContracts {
+    pub(super) fn logical(&mut self, tokens: Range<usize>) {
+        self.regions.push(Region::Logical(tokens));
+    }
+
     pub(super) fn instance(
         &mut self,
         name: String,
@@ -86,20 +97,20 @@ impl DropContracts {
         } else {
             None
         };
-        self.instances.push(Instance {
+        self.regions.push(Region::Instance(Instance {
             name,
             tokens,
             owner,
-        });
+        }));
         Ok(())
     }
 
     pub(super) fn method(&mut self, target: &str, tokens: Range<usize>) {
-        self.instances.push(Instance {
+        self.regions.push(Region::Instance(Instance {
             name: target.to_owned(),
             tokens,
             owner: None,
-        });
+        }));
     }
 
     pub(super) fn specialize(
@@ -123,7 +134,10 @@ impl DropContracts {
                 return Err(error_at(&source[at].1, "duplicate Destruct contract"));
             }
         }
-        for instance in &self.instances {
+        for region in &self.regions {
+            let Region::Instance(instance) = region else {
+                continue;
+            };
             work(1);
             if let Some((ty, parameter)) = &instance.owner {
                 let declaration = &source[instance.tokens.clone()];
@@ -155,14 +169,16 @@ impl DropContracts {
         let mut edits = Vec::new();
         let mut deferred = Vec::new();
         let mut start = 0;
-        for instance in &self.instances {
-            operations.expand(
-                &source,
-                start..instance.tokens.start,
-                None,
-                callbacks,
-                &mut edits,
-            )?;
+        for region in &self.regions {
+            let tokens = match region {
+                Region::Instance(instance) => &instance.tokens,
+                Region::Logical(tokens) => tokens,
+            };
+            operations.expand(&source, start..tokens.start, None, callbacks, &mut edits)?;
+            start = tokens.end;
+            let Region::Instance(instance) = region else {
+                continue;
+            };
             if let Some((owner, _)) = &instance.owner
                 && types.destructors.contract_methods.contains(&instance.name)
             {
@@ -176,7 +192,6 @@ impl DropContracts {
                     &mut edits,
                 )?;
             }
-            start = instance.tokens.end;
         }
         operations.expand(&source, start..source.len(), None, callbacks, &mut edits)?;
         for (owner, instance) in deferred {

@@ -246,10 +246,12 @@ variant               := identifier ("(" field-type ("," field-type)* ")")?
 bound-declaration    := "bound" identifier "<" identifier ">"
                         ("extends" parent ("," parent)*)? "{" bound-operation* bound-law* "}"
 bound-operation      := "function" identifier parameters "->" type ";"
+                      | "predicate" identifier parameters ";"
 bound-law            := "law" identifier parameters "{" ("requires" proposition ";")* ("ensures" proposition ";")+ "}"
 parent               := identifier "<" identifier ">"
 bound-instance       := "instance" identifier "<" type ">" "{" operation-binding* law-binding* "}"
 operation-binding    := "function" identifier "=" binding-reference ";"
+                      | "predicate" identifier "=" (binding-reference | "requires" "(" binding-reference ")") ";"
 law-binding          := "law" identifier "=" binding-reference ";"
 binding-reference    := identifier ("::" identifier)*
 generic-parameters   := "<" parameter ("," parameter)* ">"
@@ -498,7 +500,7 @@ complete example and [generic calls](#generic-calls) for argument inference.
 A bound can declare pure functions, for example
 `bound Label<T> { function value(x: T) -> Integer; }`.
 Write `instance Label<Direction> { function value = displacement; }`.
-Give each operation exactly one ordinary function definition with the
+Give each function member exactly one ordinary function definition with the
 signature obtained by substituting the concrete type. The implementation
 must be independent of memory. A call through an operation cannot introduce
 a recursive dependency, including through a generic helper.

@@ -11646,7 +11646,8 @@ predicate Destruct::ready in "library/rust/destruct.click" = requires(Destruct::
 ```
 
 Write `Destruct::ready<T>(value)` with an explicit type argument in
-Rust proofs. This [predicate member](../language/grammar.md#declared-bounds)
+Rust program contracts. A pure Click theorem under `T: Destruct` can
+write `Destruct::ready(value)`. This [predicate member](../language/grammar.md#declared-bounds)
 has no axioms. The [generic contract](../rust.md#generic-destructor-effects)
 uses it to specify the conditions under which a value may be destroyed.
 At a known type Click uses the selected consuming contract's

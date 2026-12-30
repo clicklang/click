@@ -3636,7 +3636,9 @@ states both `consumes T(x);` and `requires Destruct::ready<T>(x);`.
 the library's [`Destruct<T>` bound](https://github.com/clicklang/click/blob/master/library/rust/destruct.click).
 Rust supplies this bound implicitly for a program type parameter. Its
 predicate is opaque in the generic proof. Use an explicit type argument
-to select the nominal Rust owner. Callers receive exactly the declared
+to select the nominal Rust owner in a program contract. A Click theorem
+in the same sidecar declares its own `T: Destruct` bound and can infer
+the type argument from the value. Callers receive exactly the declared
 contract specialized at the supplied types. A scalar or `Copy` type
 needs no readiness proof. For a known owner the operation expands to
 the value preconditions of its consuming contract, including those of

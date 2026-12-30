@@ -422,9 +422,20 @@ pub(super) fn expand_generic_functions(
     let source: Vec<Spanned> = tokens.into_iter().zip(positions).collect();
     let mut output = Vec::with_capacity(source.len());
     let mut depth = 0i32;
+    let mut logical = None;
     let mut index = 0;
     while index < source.len() {
         if depth == 0
+            && let [(Token::Ident(kind), _), (Token::Ident(_), _), ..] = &source[index..]
+            && matches!(
+                kind.as_str(),
+                "bound" | "instance" | "predicate" | "theorem" | "function" | "resource"
+            )
+        {
+            logical = Some(output.len());
+        }
+        if depth == 0
+            && logical.is_none()
             && is_ident(source.get(index), "fn")
             && let Some((name, block)) = block_at(&source, index)?
         {
@@ -461,7 +472,7 @@ pub(super) fn expand_generic_functions(
             index = block.end;
             continue;
         }
-        if depth == 0 && is_ident(source.get(index), "impl") {
+        if depth == 0 && logical.is_none() && is_ident(source.get(index), "impl") {
             drops.implementations.push(output.len());
             if let Some((name, block)) = impl_block_at(&source, index)? {
                 output.extend(source[index..block.end].iter().cloned());
@@ -495,6 +506,12 @@ pub(super) fn expand_generic_functions(
             _ => {}
         }
         output.push(source[index].clone());
+        if depth == 0
+            && matches!(source[index].0, Token::RBrace | Token::Semicolon)
+            && let Some(start) = logical.take()
+        {
+            drops.logical(start..output.len());
+        }
         index += 1;
     }
     let (output, written) = drops.specialize(output, written, enums, drop_types, callbacks)?;
