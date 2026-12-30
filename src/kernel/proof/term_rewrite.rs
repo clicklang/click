@@ -4574,9 +4574,11 @@ impl<'a> TermRewrite<'a> {
                             }
                         }
                         PointerEquality::Address(arguments) => {
-                            let addresses = arguments.each_ref().map(|address| {
-                                let written = address.export().expect("written address operand");
-                                let updated = self.pointer(&written);
+                            let before = arguments
+                                .each_ref()
+                                .map(|address| address.written().expect("written address operand"));
+                            let addresses = before.map(|written| {
+                                let updated = self.pointer(written);
                                 // Lowering folds literal indices to byte offsets even
                                 // on a symbolic base. Keep a scaled index if its
                                 // exact displacement is not representable in i64.
@@ -4611,6 +4613,17 @@ impl<'a> TermRewrite<'a> {
                                 && addresses.iter().all(SharedAddress::is_null)
                             {
                                 KernelTerm::address_equal(addresses)
+                            } else if let [left, right] = addresses
+                                .each_ref()
+                                .map(|address| address.written().expect("rewritten address"))
+                                && !renaming()
+                                && super::equality_rewrite::rewrite_leaves_object(
+                                    before,
+                                    [left, right],
+                                )
+                            {
+                                StoredConditionTerm::numeric_pointer_address_equal(left, right)
+                                    .kernel_operand()
                             } else {
                                 // Written address equality keeps even a reflexive pair as evidence.
                                 KernelTerm::address_equal_raw(addresses)

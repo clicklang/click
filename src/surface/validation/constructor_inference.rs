@@ -959,15 +959,23 @@ impl ConstructorTypes {
             return Ok(resolved);
         }
         if let Some(ClickType::Algebraic(application)) = &receiver_type {
-            // A vector's index `v[i]` is `vec::get(v, i)`, as Rust's `Index`.
-            if application.name == "Vec"
-                && method == "[]"
-                && let [index] = arguments.as_slice()
+            if let Some(owner) =
+                crate::languages::rust::standard_library::indexed_owner(&application.name)
             {
-                return Ok(SyntaxTerm::Call {
-                    name: "click::rust::vec::get".to_string(),
-                    arguments: vec![receiver, index.clone()].into(),
-                });
+                let projection = match (method, arguments.len()) {
+                    ("[]", 1) => Some(owner.element),
+                    ("len", 0) => Some(owner.length),
+                    _ => None,
+                };
+                if let Some(name) = projection {
+                    return Ok(SyntaxTerm::Call {
+                        name: name.to_owned(),
+                        arguments: std::iter::once(receiver)
+                            .chain(arguments)
+                            .collect::<Vec<_>>()
+                            .into(),
+                    });
+                }
             }
             // Any other method is the library function of that name over
             // the receiver's type: `v.len()` is `vec::len(v)`.

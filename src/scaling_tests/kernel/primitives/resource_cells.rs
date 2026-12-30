@@ -38,6 +38,43 @@ fn naming_beside_equalities_to_written_storage_visits_neither_elements_nor_unrel
     );
 }
 
+/// The cells an unfold names are looked up under their own pointer and the
+/// ones equal to it, however many other parameters hold unwritten bytes.
+#[test]
+fn naming_does_not_visit_unwritten_objects_under_unrelated_parameters() {
+    let mut samples = Vec::new();
+    for unrelated in [1, 8, 32, 128, 512] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let parameter = |id| {
+            Address::new(
+                AddressBase::ExternalArgument,
+                AddressOffset::variable(crate::kernel::Variable(id)),
+            )
+        };
+        let (pointer, unwritten) = (parameter(937_000), parameter(937_001));
+        let facts = stating_equal(
+            PureFactContext::new(),
+            &pointer.offset_by_bytes(2),
+            &unwritten,
+        );
+        let mut memory = SymbolicMemory::new().with_uninitialized_object(unwritten, 1);
+        for index in 0..unrelated {
+            memory = memory.with_uninitialized_object(parameter(938_000 + index), 4);
+        }
+        let point = ProgramPoint::starting_at(&memory);
+        let (named, work) = crate::instrumentation::measure_deterministic_work(|| {
+            name_bytes(&point, &memory, &pointer, 4, &facts)
+        });
+        assert!(named.known_value(&pointer.offset_by_bytes(2)).is_none());
+        assert!(named.known_value(&pointer.offset_by_bytes(1)).is_some());
+        samples.push(work);
+    }
+    assert!(
+        samples.iter().all(|work| *work <= samples[0] + 8),
+        "{samples:?}"
+    );
+}
+
 #[test]
 fn naming_beside_an_unwritten_object_does_not_visit_unrelated_facts() {
     let mut samples = Vec::new();

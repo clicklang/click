@@ -1550,6 +1550,20 @@ fn synthesize_local_array_element_address(
         .try_into()
         .ok()?;
     let width = element_type.byte_width();
+    // `(array + a) + b` keeps both additions. `&array[a + b]` lowers to one.
+    if matches!(slot.offset.view(), OffsetView::Constant(0))
+        && matches!(address.offset.view(), OffsetView::Add(..))
+    {
+        return named_element_pointer(
+            address,
+            slot,
+            width,
+            ProgramExpression::Variable(surface_local_name(name)),
+            parameter_binding,
+            state,
+            bound_variables,
+        );
+    }
     let index = if address.base.is_static_storage_block() {
         synthesis_element_index(address, slot, width)?
     } else {
@@ -3194,10 +3208,14 @@ fn synthesize_zero_based_loadable_segment(
             })
         });
     let Some(semantic_base) = semantic_base else {
-        // The pointer can come from a resource field or an earlier point
-        // while the range is viewable in the enclosing proposition's memory.
+        // The pointer can come from a resource field, a call's result or an
+        // earlier point while the range is viewable in the enclosing
+        // proposition's memory.
         if let Some(
-            base @ (SyntaxTerm::ResourceField(_) | SyntaxTerm::Old(_) | SyntaxTerm::At { .. }),
+            base @ (SyntaxTerm::ResourceField(_)
+            | SyntaxTerm::RegionResult(_)
+            | SyntaxTerm::Old(_)
+            | SyntaxTerm::At { .. }),
         ) =
             synthesize_surface_pointer_expression(base, parameter_binding, state, bound_variables)
         {
@@ -4296,6 +4314,28 @@ impl<T> OrDeclined<T> for Option<T> {
     }
 }
 
+/// The recorded state at `state`'s own point `id` that holds `memory`, when
+/// `state` does not. Proof steps name more cells of a point's memory, so a
+/// fact stated about the state recorded there reads an earlier view of it,
+/// which only that point's selector lowers back to. One keyed lookup.
+fn recorded_view_of_current_point(
+    state: &ExecutionState,
+    memory: &SymbolicMemory,
+    id: Option<&crate::kernel::program_point::ProgramPointId>,
+) -> Option<(ProgramPointSelector, ExecutionState)> {
+    let id = *id?;
+    if state.observation_point_id() != Some(id) || state.memory() == memory {
+        return None;
+    }
+    SYNTHESIS_RECORDED_POINTS.with(|slot| {
+        let slot = slot.borrow();
+        let points = slot.as_ref()?;
+        let selector = points.point_name(id)?;
+        let recorded = points.get_exact(selector)?;
+        (recorded.memory() == memory).then(|| (selector.clone(), recorded.clone()))
+    })
+}
+
 fn synthesize_surface_atomic_proposition(
     proposition: &Proposition,
     parameter_binding: ParameterBinding<'_>,
@@ -4848,7 +4888,10 @@ fn synthesize_surface_atomic_proposition(
             Some(id) => candidate.observation_point_id() == Some(*id),
             None => candidate.memory() == memory,
         };
-        let historical = if matches_point(state) {
+        let recorded_here = recorded_view_of_current_point(state, memory, at.as_ref());
+        let historical = if recorded_here.is_some() {
+            recorded_here
+        } else if matches_point(state) {
             None
         } else {
             Some(
@@ -9721,6 +9764,14 @@ fn named_wide_variable(
     Some((spelled, sign))
 }
 
+/// Whether `name` is one identifier, as a contract writes a binder.
+pub(in crate::surface) fn is_plain_name(name: &str) -> bool {
+    name.starts_with(|first: char| first.is_ascii_alphabetic() || first == '_')
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+}
+
 /// The declared type of the value a raised scalar spelling names.
 fn spelled_declared_type(
     spelled: &SyntaxTerm,
@@ -9750,6 +9801,19 @@ fn spelled_declared_type(
             Some(ClickType::Program(interface_type)) => Some(interface_type.to_kernel_type()),
             _ => None,
         },
+        // A field of an instance a call's region names, as lowering types it.
+        SyntaxTerm::Field { .. } => {
+            let field = SYNTHESIS_RECORDED_POINTS.with(|slot| {
+                crate::surface::lowering::resolve_region_instance_read(
+                    slot.borrow().as_ref(),
+                    spelled,
+                )
+            })?;
+            match field.ok()?.click_type? {
+                ClickType::Program(interface_type) => Some(interface_type.to_kernel_type()),
+                _ => None,
+            }
+        }
         SyntaxTerm::Old(expression) | SyntaxTerm::At { expression, .. } => {
             spelled_declared_type(expression, parameter_binding, state)
         }
@@ -10863,6 +10927,32 @@ pub(super) fn synthesize_surface_resource_subject(
         let Some((name, by_entry_call)) = spelling else {
             if let Some(subject) = recorded_proof_resource() {
                 return Some(subject);
+            }
+            // One no binder names is spelled by the call that handed it
+            // back: as it is now, else as that call left it.
+            if let Some((region, name)) = handed_back_by_call(instance) {
+                let subject = ResourceSubject::RegionResource { region, name };
+                if state
+                    .resource_instance_at_path(identity, &[])
+                    .is_some_and(|held| held.is_same_value(instance))
+                {
+                    return Some(subject);
+                }
+                let left_at = SYNTHESIS_RECORDED_POINTS.with(|slot| {
+                    let points = slot.borrow();
+                    let (selector, left) = points
+                        .as_ref()?
+                        .minted_point(instance.introduction()?.mint_id?)?;
+                    left.resource_instance_at_path(identity, &[])
+                        .is_some_and(|held| held.is_same_value(instance))
+                        .then_some(selector)
+                });
+                if let Some(selector) = left_at {
+                    return Some(ResourceSubject::At {
+                        selector,
+                        resource: Box::new(subject),
+                    });
+                }
             }
             crate::surface::proof::raise_lower_audit::note_reason(|| {
                 "resource instance: no binder in the proof scope names it".to_string()
@@ -15298,9 +15388,9 @@ fn parameter_element_pointer(
             )
         }
     };
-    // `p->arr[k]` steps an array member of structs from the member's own start.
-    let member_array = struct_array_member_at(pointer, parameter, base)
-        .filter(|(_, _, size)| *size != element_width);
+    // `p->arr[k]` steps an array member from the member's own start.
+    let member_array =
+        array_member_at(pointer, parameter, base).filter(|(_, _, size)| *size != element_width);
     let (name, start, element_width) = match member_array {
         None => (name, None, element_width),
         Some((element, offset, size)) => {
@@ -15345,11 +15435,11 @@ fn parameter_element_pointer(
     Some(expression)
 }
 
-/// The array of structs inside `parameter`'s struct whose element `pointer` is
-/// in: its element type, its offset, and its element's size. The pointer's
-/// offset holds the member's start under one scaled step, itself under at most
-/// one constant displacement within the element.
-fn struct_array_member_at(
+/// The array inside `parameter`'s struct whose element `pointer` is in: its
+/// element type, its offset, and its element's size. The pointer's offset
+/// holds the member's start under one scaled step, itself under at most one
+/// constant displacement within the element.
+fn array_member_at(
     pointer: &Address,
     parameter: &crate::languages::interface::ImportedParameter,
     base: &crate::kernel::Pointer,
@@ -15374,7 +15464,6 @@ fn struct_array_member_at(
         .find_map(|field| {
             crate::instrumentation::record_deterministic_work(1);
             let (element, length) = field.interface_type().to_kernel_type().flat_array_parts()?;
-            element.struct_name()?;
             let size = field.byte_width().checked_div(length)?;
             (i64::from(size) == byte_width
                 && base.address().offset_by_bytes(field.offset_bytes()) == start)
@@ -15420,9 +15509,12 @@ fn named_element_pointer(
     };
     // Keep separately applied pointer additions separate from arithmetic
     // inside one index. Folding this sum changes the stored offset tree.
+    // From a base at offset zero, the first addition leaves no sum of its own.
     let nested_addition = matches!(
         pointer.offset.view(),
-        OffsetView::Add(inner, _) if inner != &base.offset && matches!(inner.view(), OffsetView::Add(..))
+        OffsetView::Add(inner, _) if inner != &base.offset
+            && (matches!(inner.view(), OffsetView::Add(..))
+                || matches!(base.offset.view(), OffsetView::Constant(0)))
     );
     let index = (!nested_addition)
         .then(|| synthesis_element_index(pointer, base, element_width))
@@ -18698,6 +18790,15 @@ fn scalar_model_field_variable(
     crate::kernel::proof::term_rewrite::program_declaration_variable(value)
 }
 
+/// The call and contract name of `instance` where the mint that introduced
+/// it is one a call handed back: keyed lookups.
+fn handed_back_by_call(
+    instance: &crate::kernel::ResourceInstance,
+) -> Option<(CodeRegionRef, String)> {
+    let mint = instance.introduction()?.mint_id?;
+    SYNTHESIS_RECORDED_POINTS.with(|slot| slot.borrow().as_ref()?.handed_back_resource(mint))
+}
+
 /// The spelling of a model-field value by the mint that introduced it. While
 /// the state being read holds the instance that very mint introduced, the
 /// value is that instance's field, `o.f`. Otherwise it is `old(o.f)` for a
@@ -18752,10 +18853,28 @@ fn spell_minted_model_field(
                     .map(std::sync::Arc::from);
             }
         });
+        // One no binder names, which a call handed back, is spelled by the
+        // call's name for it.
+        let by_call = holder
+            .owner
+            .is_none()
+            .then(|| handed_back_by_call(instance))
+            .flatten()
+            .map(|(region, name)| SyntaxTerm::RegionResource { region, name });
+        if let Some(named) = &by_call {
+            holder.owner = Some(std::sync::Arc::from(
+                crate::surface::diagnostics::describe_contract_expression(named),
+            ));
+        }
         // A field the instance no longer holds this value in was assigned
         // since; the value is then spelled where it was minted.
         if let Some(field) = field_at(&holder, instance) {
-            return Some(field);
+            return Some(match (by_call, field) {
+                (Some(named), SyntaxTerm::ResourceField(access)) => {
+                    SyntaxTerm::call_field(named, access.field)
+                }
+                (_, field) => field,
+            });
         }
     }
     // A value its binder named before a later binding replaced it is spelled
@@ -18855,18 +18974,29 @@ fn spell_model_field_at_mint(
                 let binder = points
                     .as_ref()
                     .and_then(|points| points.scope_binder_at(&selector, origin.identity));
-                // No binder names the view a reference binding produced; the
-                // call names it by its parameter, `call(f, k).parameter(s)`.
-                let view = binder
+                // An instance no binder names is named by its call: a view a
+                // reference binding produced by its parameter,
+                // `call(f, k).parameter(s)`, and a resource the call handed
+                // back by the contract's name for it, `call(f, k).resource(c)`.
+                let by_call = binder
                     .is_none()
-                    .then(|| points.as_ref()?.view_parameter(origin.identity))
+                    .then(|| {
+                        let points = points.as_ref()?;
+                        points
+                            .view_parameter(origin.identity)
+                            .map(|(region, name)| SyntaxTerm::RegionParameter { region, name })
+                            .or_else(|| {
+                                points.handed_back_resource(mint_id).map(|(region, name)| {
+                                    SyntaxTerm::RegionResource { region, name }
+                                })
+                            })
+                    })
                     .flatten();
-                let owner = match (&binder, &view) {
+                let owner = match (&binder, &by_call) {
                     (Some(owner), _) => owner.to_string(),
-                    (None, Some((region, name))) => format!(
-                        "{}.parameter({name})",
-                        crate::surface::diagnostics::describe_code_region_ref(region)
-                    ),
+                    (None, Some(named)) => {
+                        crate::surface::diagnostics::describe_contract_expression(named)
+                    }
                     (None, None) => {
                         return refuse(format!(
                             "model field: no proof binder names its instance at `{described}`, where its {minted_by:?} mint is named"
@@ -18893,13 +19023,10 @@ fn spell_model_field_at_mint(
                         "model field: the instance `at({described}, ...)` reads, where its {minted_by:?} mint is named, holds another value"
                     ));
                 };
-                let field = match (view, field) {
+                let field = match (by_call, field) {
                     // As the parser reads `R.parameter(s).field`.
-                    (Some((region, name)), SyntaxTerm::ResourceField(access)) => {
-                        SyntaxTerm::call_field(
-                            SyntaxTerm::RegionParameter { region, name },
-                            access.field,
-                        )
+                    (Some(named), SyntaxTerm::ResourceField(access)) => {
+                        SyntaxTerm::call_field(named, access.field)
                     }
                     (_, field) => field,
                 };

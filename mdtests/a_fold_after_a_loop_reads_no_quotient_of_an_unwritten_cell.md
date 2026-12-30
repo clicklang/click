@@ -1,6 +1,7 @@
 # A fold after a loop reads no quotient of an unwritten cell
 
-The loop writes `p[0]` and leaves `p[1]` as the caller lent it, unwritten.
+The loop writes `p[0]` and leaves `p[1]` as the caller lent it, unwritten. The
+fold is asked to show its bytes written before it reads the quotient.
 
 ```c filename=q.c
 int f(int *p) {
@@ -41,5 +42,5 @@ int32 f(int32* p) {
 ```
 
 ```expect
-fail: could not evaluate member 3 of composite `box`
+fail: holds `p[0]` as initialized memory, but this function has not initialized every byte of it
 ```
