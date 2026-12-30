@@ -803,9 +803,10 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     },
                 }));
             };
-            let surface = spelling.into_implicit_goal(&current, requirement);
             let checkpoint = current.checkpoint();
-            let have = match current.driver().open_have(surface.clone()) {
+            let (surface, selected) = spelling.open_if_lowered(requirement);
+            let opened = selected.unwrap_or_else(|| current.driver().open_have(surface.clone()));
+            let have = match opened {
                 Ok(have) => have,
                 Err(error)
                     if error.kind() != crate::surface::ClickErrorKind::Proof

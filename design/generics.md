@@ -2,8 +2,9 @@
 
 The [Rust design](abstract-types.md) explains how a generic function can
 move and drop an unknown value. This document compares the four clients
-of Click's generic machinery and [assesses the architecture](#architecture-assessment)
-after adding computed borrow origins and consolidating returned loans.
+of Click's generic machinery. The [design](#one-contract-many-instances)
+starts with a substitution law. The [architecture assessment](#architecture-assessment)
+applies it to ownership, destruction and returned loans.
 
 ## Verifier design check
 
@@ -26,6 +27,10 @@ after adding computed borrow origins and consolidating returned loans.
   indexed lookup on hits and misses and linear work in new nodes for
   substitution. Opening one container must leave nested containers folded.
   Include failed lookups and expansion replay in each increment.
+- **Refusal.** A missing declaration, an unbound parameter, a cycle that
+  grows an argument, or an unsupported destructor or loan must identify
+  the offending operation. None implies an empty resource, an unconditional
+  destructor or a loan with no expiry.
 
 ## What travels with T?
 
@@ -80,6 +85,83 @@ same substitution to preconditions, results, nested fields and drop
 contracts. Retain the selected rule in the folded instance so a later
 unfold cannot choose again. A missing rule on a required program argument
 is an error. Only a known empty rule may erase a clause.
+
+## One contract, many instances
+
+Start with a generic declaration and a use. Resolve the declaration at
+the use site. Bind its type parameters to arguments by position, including
+when two parameters get the same argument. Resolve every use of a formal
+in the declaration's scope. The substitution is simultaneous. At
+`Pair<B, A>` a reference to the first formal becomes the caller's `B`
+even when the second formal is also spelled `B`. A field named `A`, a
+constructor named `A` and a shadowing quantifier are independent names.
+
+Keep the following information until the operation that needs it.
+
+| Input | Identity | Used for |
+| --- | --- | --- |
+| Logical type | Constructor and argument types, or binder and slot | Type checking pure terms and applying theorems |
+| Program type | Resolved source declaration and arguments, including representation facts supplied by the frontend | Storage, calling convention and source-language operations |
+| Ownership | Selected resource declaration and arguments, or a derived rule over fields and cases | What crosses a move, an explicit transfer or an expiry |
+| Operation | Selected method or callback and its bound evidence | Preconditions, effects, results, destruction and reborrowing |
+
+Use a typed tree for the parts of a contract that vary. A type application
+has child types. An expression referring to a parameter has a slot and a
+type. Substitute children before printing any source spelling. Preserve
+the declaration's source positions for diagnostics. The existing parser
+can still receive tokens at its boundary. Neither a rendered type prefix
+nor a search for a parameter's name in a string determines a contract.
+
+**Ownership.** Resolve each moved parameter and result after applying
+the substitution. Use the same lookup as an explicit `T(x)` clause.
+An explicit transfer replaces the corresponding default. This matters
+for operations like `take` that exchange a whole owner for a payload and
+a new owner. A reference grants access to storage under a separate rule.
+An opaque type, a known empty owner and an unknown type are distinct.
+
+**Destruction.** A product owns its initialized fields. A sum owns the
+fields of the selected arm. An indexed owner declares an index domain
+and a value projection. For an owner `c` of elements `E` its cleanup
+precondition includes
+
+```text
+forall i. live(c, i) implies ready(E, element(c, i))
+```
+
+Bind a fresh index at every level. Substitute the *current* projected
+value in both the domain and the next projection. A checked consuming
+destructor takes responsibility for its own children. Its caller proves
+its precondition once. A transfer out removes the child from future
+cleanup of the parent. These rules cover a deque of optional vectors and
+a vector of optional deques without a rule for either nesting.
+
+**Loans.** The opening contract specifies the permission handed out.
+The interface states how to find its backing, what to save at entry,
+whether the result is needed at expiry and which companion restores the
+owner. A forwarding method may preserve an existing loan. A total
+read-only observation of a receiver needs an explicit declaration and a
+matching contract. A method name or a shared input and integer output
+alone cannot justify taking a snapshot. Source analysis determines *when*
+a loan can expire. Click checks the associated resource transfer.
+
+**Where the languages differ.** Pure Click needs only the logical
+substitution unless a proof explicitly names a resource. C and C++ can
+select two different resources for the same representation. A C callback
+uses the selected contract at each indirect call. C++ also supplies
+overload selection, lifetime boundaries and obligations on moved-from
+objects. Rust supplies the selected generic instance, moves, active drop
+paths and borrow frontiers. The source adapter resolves declarations
+and emits these events. The contract says what each event transfers.
+Do not give another language Rust's implicit move or lifetime rules.
+
+**Acceptance test.** Add a second indexed owner with different source
+names, operations and a different logical model. Only the library and
+the mapping from source names to declarations should know which owner
+it is. Check a move through an unbounded generic function, a returned
+mutable loan and a nested destructor. Reject a bad index, an attempt
+to keep the owner while it is lent, an unsatisfied cleanup condition
+and using one owner's resource as the other's. A passing test obtained
+by treating both source types as the same sequence would be unsound.
 
 ## One move, four clients
 
@@ -261,11 +343,19 @@ still need their own selection rules.
    arithmetic on entry values through helpers, including into the update
    that restores the owner.
 
+5. [Indexed owners](charon-trial/indexed-owners/items.click) pass a
+   `VecDeque<Option<Box<T>>>` through an unbounded `T`, move elements
+   at each end, transfer a `T` between collections, return shared and
+   mutable elements and clean up a deque of vectors and a vector of
+   deques. Their logical projections have different names. Each nested
+   level uses its own declaration.
+
 ## Architecture assessment
 
 **Keep the split between values, resources and method contracts.** The
-[Click](../mdtests/generic_resource_composition.md) and
-[C](../mdtests/generic_resource_composition_c.md) examples specialize a
+[Click](../mdtests/generic_resource_composition.md),
+[C](../mdtests/generic_resource_composition_c.md) and
+[C++](../mdtests/generic_resource_composition_cpp.md) examples specialize a
 resource inside another resource. Opening the outer one supplies exactly
 the selected inner permission. The [dispatch example](../examples/trait-dispatch/README.md)
 shows why a separate method contract matters. The pure model selects
@@ -285,9 +375,11 @@ use that same expression. The definition proves Rust's panic checks,
 and expiry uses the operands saved at the call. This works independently
 of whether the element is a word or an `Option<Box<T>>`.
 
-The [library mapping](../src/languages/rust/standard_library.rs) describes
-how a library call passes its receiver, optional parent pointer, result
-and entry snapshot to its expiry companion. The [Click interfaces](../library/rust/borrowed.interface.click)
+The [effect declarations](../library/rust/effects.interface.click)
+state how a library call passes its receiver, optional parent pointer,
+result and entry snapshot to its expiry companion. The
+[library mapping](../src/languages/rust/standard_library.rs) binds those
+declarations to resolved methods. The [Click interfaces](../library/rust/borrowed.interface.click)
 specify what that companion restores. [ReturnedLoan](../src/languages/rust/loans.rs)
 binds these operations to a receiver and argument expressions in the
 current function. [Resolution](../src/languages/rust/lowering/returned_loans.rs)
@@ -318,21 +410,50 @@ The pointer identifies the payload. The iterator contract supplies permission
 to write it. The same example's loops return a Boolean, so a zero test on
 the returned byte must come back as a Boolean claim about `result`.
 
-**Two translation risks remain.**
+**Bind before specializing.** The [contract type tree](../src/surface/parser/contract_types.rs)
+represents applications, tuples and functions over resolved leaves.
+[Composition](../src/surface/parser/generic_resources/composition.rs)
+binds the enclosing slots once. Each use substitutes its arguments
+simultaneously and shares closed subtrees. A dependency cycle that keeps
+adding constructors is rejected before enumeration. [Contract bindings](../src/surface/parser/contract_bindings.rs)
+separate type and value slots. The Rust and C++ importers supply their
+respective argument types, value names and source-specific syntax. The
+ordinary parser still reads the specialized signature and clauses.
+The typed representation covers the varying parts of a contract.
+Proofs keep their existing AST.
 
-- [Generic resource composition](../src/surface/parser/generic_resources/composition.rs)
-  substitutes into source type spellings. Returned loans similarly
-  render arithmetic back into contract tokens. Correctness depends on
-  preserving grouping, binder scope and machine types through that second
-  parse. In particular, the `usize` binder in the frame for untouched
-  elements must still be unsigned when a proof is printed and replayed.
-- One expression can occur in a source program and in its logical
-  contract. In `stride_mut`, Rust requires a nonzero divisor for `%`.
-  In a [resource argument](../mdtests/quotients_in_resource_arguments.md)
-  the same operation is total at zero. A signed quotient can still
-  require an overflow exclusion. The resource evaluator has to check
-  that premise in the incoming context. Passing a source expression
-  through unchanged can accidentally apply the execution rules twice.
+The ordinary type parser resolves nested Click models in pure, C and
+C++ code. Clang's integer ranks are part of C++ program identity.
+`ticket<Option<int32>>` and `ticket<Option<int>>` select the same
+resource, while the [unsigned application](../mdtests/generic_resource_composition_cpp_wrong_payload.md)
+selects a different one. An [unbound payload](../mdtests/generic_resource_composition_cpp_unbound.md)
+is an error. A C++ template binds its type parameters in its signature,
+contract and proof. A class member selection like `p->T` preserves its
+field name even inside a template with a type parameter `T`.
+Rust uses the compiler's nominal type paths
+and the [interface header types](../src/languages/rust/standard_library/effects/signature.rs)
+to bind the same slots even when an expiry companion renames them.
+
+**Keep the two meanings of arithmetic distinct.** A returned loan's
+arithmetic reaches the expression parser as a [typed input](../src/surface/parser/rust_generic_functions.rs).
+In `stride_mut`, Rust requires a nonzero divisor for `%`. In a
+[resource argument](../mdtests/quotients_in_resource_arguments.md) the
+same operation is total at zero. A signed quotient can still require
+an overflow exclusion. The resource evaluator checks that premise in
+the incoming context.
+
+**Use a nominal owner at every level.** [Move defaults](../src/surface/parser/rust_reference_authority.rs)
+consult the [same ownership lookup](../src/surface/parser/rust_type_resources.rs)
+as an explicit transfer. A concrete layout can expose the cells of a
+declared resource when the function needs direct record access.
+[Cleanup](../src/surface/parser/rust_drop_contracts.rs) instantiates the
+library's `drops` clause at the owner, composes the active payload
+guards and retains edges to the methods responsible for each child.
+A consuming method's value tests are bound on first use. Its callers
+substitute the projected receiver without rereading the method.
+A deque containing a vector uses `deque::item` to select a row and
+`vec::get` for its elements. Reversing the nesting reverses these
+observations automatically.
 
 **Observe a parameter at entry.** In
 [`tail_mut`](charon-trial/observed-origins/ranges.rs) the callee computes
@@ -349,6 +470,19 @@ parameter at the call boundary. Expiry uses the saved scalar. The
 timing observable. The callee grows the vector that supplied the index
 before returning a different vector's slot through a forwarding helper.
 
-The next boundary is registering an observer for a user-defined collection.
-A shared receiver and a `usize` result alone cannot promise a total,
-read-only projection of the entry value.
+The [deque](../library/rust/deque.click) uses a second observer with
+the same protocol. Its size is symbolic. A computed resource argument
+that observes `old(*q)` needs permission over the entire typed object
+at the recorded point. Equal bytes at a later point cannot supply that
+permission. The trusted library currently registers both observers. A
+shared receiver and a `usize` result alone cannot promise a total,
+read-only projection of the entry value. Extending registration to
+user code would require checking that promise.
+
+**Limits.** The indexed protocol covers dense zero-based sequences.
+It supplies neither a sparse key domain nor an argument that a buffer
+is contiguous. Only the vector has the slice and iterator interfaces.
+A checked consuming destructor can expose the supported value guards
+over its receiver. Arbitrary caller memory in those guards would need
+a specified permission transfer. Neither C nor C++ implicitly adopts
+Rust's move, cleanup or borrowing conventions.

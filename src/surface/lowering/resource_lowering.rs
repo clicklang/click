@@ -3038,6 +3038,7 @@ pub(in crate::surface) fn resource_argument_to_program_expression(
         | SyntaxTerm::RegionResult(_)
         | SyntaxTerm::RegionAllocation(_)
         | SyntaxTerm::RegionParameter { .. }
+        | SyntaxTerm::RegionResource { .. }
         | SyntaxTerm::At { .. }
         | SyntaxTerm::If { .. }
         | SyntaxTerm::RangeFold { .. }
