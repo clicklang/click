@@ -4408,6 +4408,8 @@ struct RecordedStates {
     /// The call that produced each algebraic value a call returned, a Rust
     /// enum's: the value is spelled `<region>.result`.
     algebraic_call_results: crate::persistent::PersistentMap<StoredProgramValue, usize>,
+    /// Calls by the floating-point variable they returned, at its width.
+    float_call_results: crate::persistent::PersistentMap<(ProgramType, Variable), usize>,
     /// The call that produced each pointer a call returned, by the
     /// pointer's address: the value is spelled `<region>.result`, which
     /// lowers to the exact returned value.
@@ -4692,6 +4694,7 @@ impl Default for RecordedStates {
             read_event_scalar_names: Default::default(),
             read_event_pointer_names: Default::default(),
             algebraic_call_results: crate::persistent::PersistentMap::default(),
+            float_call_results: crate::persistent::PersistentMap::default(),
             pointer_call_results: crate::persistent::PersistentMap::default(),
             pointer_completions: Default::default(),
             loop_iterations: crate::persistent::PersistentMap::default(),
@@ -5342,6 +5345,11 @@ impl RecordedStates {
         matches!(value.program_type(), ProgramType::Parameter(_)).then(|| value.clone().into())
     }
 
+    fn recorded_float_key(value: &RetainedProgramValue) -> Option<(ProgramType, Variable)> {
+        let variable = value.value().float()?.variable()?;
+        Some((value.program_type(), variable))
+    }
+
     fn record_read_retained_event_values(
         &mut self,
         index: usize,
@@ -5789,6 +5797,11 @@ impl RecordedStates {
                 {
                     self.algebraic_call_results.remove(&key);
                 }
+                if let Some(key) = Self::recorded_float_key(previous)
+                    && self.float_call_results.get(&key) == Some(&index)
+                {
+                    self.float_call_results.remove(&key);
+                }
                 if let Some(pointer) = previous.value().pointer()
                     && self.pointer_call_results.get(pointer.address()) == Some(&index)
                 {
@@ -5816,6 +5829,11 @@ impl RecordedStates {
                     && self.algebraic_call_results.get(&key).is_none()
                 {
                     self.algebraic_call_results.insert(key, index);
+                }
+                if let Some(key) = Self::recorded_float_key(value)
+                    && self.float_call_results.get(&key).is_none()
+                {
+                    self.float_call_results.insert(key, index);
                 }
                 if let Some(pointer) = value.value().pointer()
                     && self.pointer_call_results.get(pointer.address()).is_none()
@@ -6106,6 +6124,20 @@ impl RecordedStates {
         let key = StoredProgramValue::from(ProgramValue::Parameter(Box::new(term.clone())));
         let index = *self.algebraic_call_results.get(&key)?;
         (Self::recorded_algebraic_key(self.call_results.get(&index)?)? == key)
+            .then(|| self.source_call_region(CodeRegionRef::Region(index)))
+    }
+
+    /// The call that returned the floating-point variable `variable` at the
+    /// width of `ty`: one index lookup.
+    fn call_result_naming_float(
+        &self,
+        ty: ProgramType,
+        variable: Variable,
+    ) -> Option<CodeRegionRef> {
+        crate::instrumentation::record_deterministic_work(1);
+        let key = (ty, variable);
+        let index = *self.float_call_results.get(&key)?;
+        (Self::recorded_float_key(self.call_results.get(&index)?)? == key)
             .then(|| self.source_call_region(CodeRegionRef::Region(index)))
     }
 

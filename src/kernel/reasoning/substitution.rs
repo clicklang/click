@@ -7624,7 +7624,9 @@ fn substitute_bitvector_variable_in_memory_contents(
                 .map(|(base, bytes)| {
                     (
                         substitution.pointer(base),
-                        substitution.allocation_size(bytes),
+                        bytes
+                            .as_ref()
+                            .map(|bytes| substitution.allocation_size(bytes)),
                     )
                 })
                 .collect(),
@@ -7735,7 +7737,9 @@ fn substitute_bitvector_variable_in_memory_contents(
                 .map(|(old, bytes)| {
                     (
                         substitution.pointer(old),
-                        substitution.allocation_size(bytes),
+                        bytes
+                            .as_ref()
+                            .map(|bytes| substitution.allocation_size(bytes)),
                     )
                 })
                 .collect(),

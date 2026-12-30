@@ -7055,6 +7055,23 @@ fn address_equality_operand_type(
     }
 }
 
+/// Whether a rewrite put a parameter's address on a pointer that a memory read
+/// supplied: the parameter's name alone is another pointer.
+fn parameter_address_in_loaded_domain(value: &crate::kernel::SharedPointer) -> bool {
+    let value = value.node();
+    value.address != value.provenance
+        && value.address.export().is_ok_and(|address| {
+            matches!(
+                address.base,
+                AddressBase::ExternalArgument | AddressBase::ExternalObject(_)
+            )
+        })
+        && value
+            .provenance
+            .export()
+            .is_ok_and(|origin| matches!(origin.base, AddressBase::Load(_)))
+}
+
 fn raise_pointer_comparison(
     term: &crate::kernel::KernelTerm,
     inputs: SynthesisInputs<'_>,
@@ -7072,7 +7089,10 @@ fn raise_pointer_comparison(
                         name.into(),
                     )));
                 }
-                if shared_address || value.node().address.integer_address_root().is_some() {
+                if shared_address
+                    || value.node().address.integer_address_root().is_some()
+                    || parameter_address_in_loaded_domain(value)
+                {
                     return synthesize_pointer_equality_operand(
                         &value.export().ok()?,
                         inputs.parameter_binding,
@@ -9325,8 +9345,19 @@ fn raise_kernel_term_dispatch(
             {
                 SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.into()))
             } else {
-                let (parameter, argument) =
-                    parameter_binding.naming?.float_source(*ty, *variable)?;
+                let Some((parameter, argument)) = parameter_binding
+                    .naming
+                    .and_then(|naming| naming.float_source(*ty, *variable))
+                else {
+                    // Any other float variable is a recorded call's result.
+                    return SYNTHESIS_RECORDED_POINTS.with(|points| {
+                        let region = points
+                            .borrow()
+                            .as_ref()?
+                            .call_result_naming_float(*ty, *variable)?;
+                        Some(SyntaxTerm::RegionResult(region))
+                    });
+                };
                 let name = crate::surface::surface_parameter_binding(parameter.binding_name());
                 let expression = program_operand(ProgramExpression::Variable(name.clone()));
                 if parameter_names_its_argument(&name, argument, state) {
@@ -12080,8 +12111,8 @@ fn synthesize_member_array_element_address(
 }
 
 /// Whether a parameter's bare name still means the value it was passed: false
-/// once the function has reassigned it, when the bare name means the new value
-/// and the passed one is spelled at function entry instead.
+/// once the function has reassigned it or a local hides it, when the bare name
+/// means another value and the passed one is spelled at function entry instead.
 fn parameter_names_its_argument(
     name: &crate::kernel::BindingName,
     argument: &ProgramExpression,
@@ -12095,6 +12126,10 @@ fn parameter_names_its_argument(
         return argument
             .pointer_literal()
             .is_none_or(|passed| passed.address() == slot);
+    }
+    // An array, or a local that has no value yet, hides it too.
+    if state.locals().hides_parameter(name.source_name()) {
+        return false;
     }
     let ProgramExpression::Value(passed) = argument else {
         return true;
@@ -16657,11 +16692,14 @@ fn synthesize_pointer_equality_operand(
             arguments: vec![source, address].into(),
         });
     }
-    // A binder or pure call can name the rewritten address of a pointer
-    // whose domain still comes from a complete memory read.
+    // A parameter, binder or pure call can name the rewritten address of a
+    // pointer whose domain still comes from a complete memory read.
     if matches!(
         value.address().base,
-        AddressBase::PureFunctionApplication(_) | AddressBase::Symbolic(_)
+        AddressBase::PureFunctionApplication(_)
+            | AddressBase::Symbolic(_)
+            | AddressBase::ExternalArgument
+            | AddressBase::ExternalObject(_)
     ) && value.shared().node().qualifiers.is_none()
         && let Some(origin) = value.complete_word_read_origin()
         && matches!(origin.displacement.view(), OffsetView::Constant(0))
@@ -17621,6 +17659,23 @@ fn synthesize_pointer_equality_address(
             let value = points.borrow().as_ref()?.region_result_value(region).ok()?;
             Some(value.value().program_type())
         }),
+        // A pointer to a C++ base class can hold the address of a derived
+        // object, whose name gives the derived type.
+        SyntaxTerm::ProgramExpression(ProgramExpression::AddressOf(object))
+            if let ProgramExpression::Variable(name) = object.as_ref() =>
+        {
+            let base = program_type.pointee().and_then(ProgramType::struct_name);
+            let object = state
+                .locals()
+                .aggregate_layout(name.clone())
+                .and_then(|layout| layout.program_type().struct_name());
+            if let (Some(base), Some(object)) = (base, object)
+                && base != object
+            {
+                return synthesize_observation_operand(expression, program_type);
+            }
+            None
+        }
         _ => None,
     };
     // A byte displacement keeps the base's type, even when it
