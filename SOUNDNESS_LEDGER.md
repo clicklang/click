@@ -5080,3 +5080,4 @@ generated in resource bodies. Speed not measured.
 - 05:08 (real, 12-30): 549 head = dd24943037.
 - 05:19 (real, 12-30): 498 attacked by 23 (~4,300 programs): 0 lost, 549 wrong ones newly refused, 4 left = 545. Waits for 7's gate/sets/design line. #8255 in queue.
 - 05:23 (real, 12-30): merged #8255 519.
+- 05:27 (real, 12-30): #7710 (14): merged locally with master 86b9e31b2a, round running. No false program known newly accepted (all 231 read); 28 more false refused (518 units). Cost of the unit rule: 6 of 24 contracts priced (units of a resource owning only part of its hidden block, caller also owning something else; way round: the resource owns the whole block). Old programs (~7,350), sets, gate, Rust/C++ left; hash later.
