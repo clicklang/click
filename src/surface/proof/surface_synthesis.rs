@@ -15388,9 +15388,9 @@ fn parameter_element_pointer(
             )
         }
     };
-    // `p->arr[k]` steps an array member of structs from the member's own start.
-    let member_array = struct_array_member_at(pointer, parameter, base)
-        .filter(|(_, _, size)| *size != element_width);
+    // `p->arr[k]` steps an array member from the member's own start.
+    let member_array =
+        array_member_at(pointer, parameter, base).filter(|(_, _, size)| *size != element_width);
     let (name, start, element_width) = match member_array {
         None => (name, None, element_width),
         Some((element, offset, size)) => {
@@ -15435,11 +15435,11 @@ fn parameter_element_pointer(
     Some(expression)
 }
 
-/// The array of structs inside `parameter`'s struct whose element `pointer` is
-/// in: its element type, its offset, and its element's size. The pointer's
-/// offset holds the member's start under one scaled step, itself under at most
-/// one constant displacement within the element.
-fn struct_array_member_at(
+/// The array inside `parameter`'s struct whose element `pointer` is in: its
+/// element type, its offset, and its element's size. The pointer's offset
+/// holds the member's start under one scaled step, itself under at most one
+/// constant displacement within the element.
+fn array_member_at(
     pointer: &Address,
     parameter: &crate::languages::interface::ImportedParameter,
     base: &crate::kernel::Pointer,
@@ -15464,7 +15464,6 @@ fn struct_array_member_at(
         .find_map(|field| {
             crate::instrumentation::record_deterministic_work(1);
             let (element, length) = field.interface_type().to_kernel_type().flat_array_parts()?;
-            element.struct_name()?;
             let size = field.byte_width().checked_div(length)?;
             (i64::from(size) == byte_width
                 && base.address().offset_by_bytes(field.offset_bytes()) == start)
