@@ -223,7 +223,8 @@ pub use eval::with_load_variable_registry_capacity;
 pub use eval::written_read_operand;
 pub use eval::{ScalarReadObservation, scalar_read_observation};
 pub use eval::{
-    UndefinedBehaviorSite, locate_undefined_behavior, locate_undefined_behavior_in_condition,
+    UndefinedBehaviorSite, locate_freed_pointer, locate_undefined_behavior,
+    locate_undefined_behavior_in_condition, owned_field_holding,
 };
 pub use eval::{load_term_access_extent_at, load_term_access_width_at};
 pub use eval::{registered_load_for_variable, registered_load_point_for_variable};

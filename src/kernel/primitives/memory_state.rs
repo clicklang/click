@@ -7742,6 +7742,11 @@ impl SymbolicMemory {
         );
     }
 
+    /// Whether the block at `base` is recorded as freed, or as possibly freed.
+    pub fn records_freed_block(&self, base: &Address) -> bool {
+        self.heap.deallocated_allocations.contains_key(base)
+    }
+
     /// Records that `block` may have been freed, so that a pointer into it is
     /// not used. No byte changes, and nothing follows from the record but
     /// refusals.

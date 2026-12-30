@@ -3195,14 +3195,23 @@ fn execute_step_from_frontier_position_selecting_path(
                     });
                     break 'select_prepared;
                 }
+                let known = context
+                    .cloned()
+                    .unwrap_or_else(|| available_pure_facts.context());
                 let site = crate::surface::diagnostics::describe_undefined_behavior_site(
                     &current_state,
                     &step_statement,
-                    &context
-                        .cloned()
-                        .unwrap_or_else(|| available_pure_facts.context()),
+                    &known,
                     &kind,
-                );
+                )
+                    + &crate::surface::diagnostics::describe_block_a_loop_may_have_replaced(
+                        &current_state,
+                        &step_statement,
+                        &known,
+                        &kind,
+                        &execution.presentation.recorded_states,
+                        function_block,
+                    );
                 let required = kind.required_goal().cloned();
                 let refusal_kind =
                     crate::surface::diagnostics::undefined_behavior_refusal_kind(&kind);
@@ -4231,13 +4240,21 @@ fn apply_certified_statement_successor(
             execution.core.state = execution_state.into();
         }
         StatementOutcome::UndefinedBehavior(kind) => {
+            let known = context
+                .cloned()
+                .unwrap_or_else(|| available_pure_facts.context());
             let site = crate::surface::diagnostics::describe_undefined_behavior_site(
                 &current_state,
                 &step_statement,
-                &context
-                    .cloned()
-                    .unwrap_or_else(|| available_pure_facts.context()),
+                &known,
                 &kind,
+            ) + &crate::surface::diagnostics::describe_block_a_loop_may_have_replaced(
+                &current_state,
+                &step_statement,
+                &known,
+                &kind,
+                &execution.presentation.recorded_states,
+                function_block,
             );
             let required = kind.required_goal().cloned();
             let refusal_kind = crate::surface::diagnostics::undefined_behavior_refusal_kind(&kind);
