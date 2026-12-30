@@ -6525,6 +6525,24 @@ impl RecordedStates {
     /// exit, a nested statement before the one holding it. Runs before the
     /// recorded point itself is named. Costs the points named.
     fn name_region_points(&mut self, selector: &ProgramPointSelector, state: &ExecutionState) {
+        // A loop's head notes, one step after its write effect, what a pass may
+        // have freed. Reads there are of the effect's point.
+        if let ProgramPointSelector::ProgramPoint(ProgramPointRef {
+            kind: ProgramPointKind::Head,
+            ..
+        }) = selector
+        {
+            if let Some(head) = state.path_link().loop_head()
+                && Some(head) != state.program_point_id()
+                && !self.point_names.contains_key(&head)
+            {
+                self.point_names
+                    .insert(head, RecordedPointNames::new(selector.clone()));
+                self.region_points
+                    .insert(selector.clone(), vec![head].into());
+            }
+            return;
+        }
         let ProgramPointSelector::ProgramPoint(ProgramPointRef {
             region: CodeRegionRef::Region(_),
             kind: ProgramPointKind::Entry | ProgramPointKind::Exit | ProgramPointKind::Effect,

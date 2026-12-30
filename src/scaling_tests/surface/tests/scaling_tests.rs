@@ -15042,6 +15042,7 @@ fn renewed_hidden_block_sample(
     let c = format!(
         "struct box {{ int *p; }};
         void look(struct box *b); void end(struct box *b);
+        void keep(struct box *b, struct box *o);
         int f(struct box *b, int k{}) {{ int *x = b->p; {} end(b); return 0; }}",
         others(&|index| format!(", struct box *u{index}")),
         body.repeat(steps),
@@ -15053,6 +15054,9 @@ fn renewed_hidden_block_sample(
         }}
         verifying \"probe.c\";
         extern void look(struct box* b) {{ owns bx(b); }}
+        extern void keep(struct box* b, struct box* o) {{
+            owns bx(b); owns bx(o); ensures b->p == old(b->p);
+        }}
         extern void end(struct box* b) {{ consumes bx(b); }}
         int32 f(struct box* b, int32 k{}) {{ consumes bx(b); {} ensures result == 0; }} by {{
             unfold(bx(b)); step(); step(); fold(bx(b)); {} step_until(function.exit); close();
@@ -15068,11 +15072,83 @@ fn renewed_hidden_block_sample(
     sample
 }
 
+/// Work to verify a function that saves the pointers that `width` resources
+/// hide, lends them all to one call `calls` times, and then frees the blocks
+/// of `freed` of them.
+fn lent_together_sample(calls: usize, width: usize, freed: usize) -> ScalingSample {
+    let each = |one: &dyn Fn(usize) -> String| (0..width).map(one).collect::<String>();
+    let list = |one: &dyn Fn(usize) -> String| (0..width).map(one).collect::<Vec<_>>().join(", ");
+    let ends = |one: &dyn Fn(usize) -> String| (0..freed).map(one).collect::<String>();
+    let boxes = list(&|index| format!("struct box *b{index}"));
+    let look = format!("look({}); ", list(&|index| format!("b{index}")));
+    let c = format!(
+        "struct box {{ int *p; }};
+        void look({boxes}); void end(struct box *b);
+        int f({boxes}) {{ {} {} {} return 0; }}",
+        each(&|index| format!("int *x{index} = b{index}->p; ")),
+        look.repeat(calls),
+        ends(&|index| format!("end(b{index}); ")),
+    );
+    let clicked = list(&|index| format!("struct box* b{index}"));
+    let click = format!(
+        "resource bx(b: struct box*) {{
+            let q: int32* where b->p == q;
+            owns b->p; owns q[0..1]; owns allocation(q, 4); fact q != 0;
+        }}
+        verifying \"probe.c\";
+        extern void look({clicked}) {{ {} }}
+        extern void end(struct box* b) {{ consumes bx(b); }}
+        int32 f({clicked}) {{ {} ensures result == 0; }} by {{
+            {} step_until(function.exit); close();
+        }}",
+        each(&|index| format!("owns bx(b{index}); ")),
+        each(&|index| match index < freed {
+            true => format!("consumes bx(b{index}); "),
+            false => format!("owns bx(b{index}); "),
+        }),
+        each(&|index| format!("unfold(bx(b{index})); step(); step(); fold(bx(b{index})); ")),
+    );
+    let (verified, sample) = scaling_sample(calls.max(freed), || {
+        verify_c_sources(&click, &[("probe.c", &c)])
+    });
+    verified.unwrap_or_else(|error| panic!("{calls} {width} {freed}: {}", error.message()));
+    sample
+}
+
+/// Resources that a call returns may each have any block given to it. They
+/// share one list of what was given, so a free reads each call's list once.
+#[test]
+fn freeing_a_block_lent_beside_others_is_linear_in_the_calls() {
+    let samples = [4, 8, 16, 32].map(|calls| lent_together_sample(calls, 4, 1));
+    assert_near_linear_scaling("calls that lend four resources", &samples);
+}
+
+/// The names one free recorded end the search of the next.
+#[test]
+fn freeing_blocks_lent_together_does_not_search_their_calls_again() {
+    let work = |calls, freed| lent_together_sample(calls, 8, freed).work;
+    let added = [4, 16].map(|calls| work(calls, 8) - work(calls, 1));
+    assert!(added[1] <= 2 * added[0], "{added:?}");
+}
+
 const LENT: (&str, &str) = ("look(b); ", "step(); ");
 const LENT_IN_AN_ARM: (&str, &str) = (
     "if (k) { look(b); } ",
     "branch { true => { step(); } false => { } } ",
 );
+
+const KEPT_IN_AN_ARM: (&str, &str) = (
+    "if (k) { keep(b, u0); } ",
+    "branch { true => { step(); } false => { } } ",
+);
+
+/// Each branch shows on one of its arms that a name is of another block. The
+/// arms make twice as many ways back, and the search does not take each.
+#[test]
+fn freeing_a_block_kept_in_an_arm_is_linear_in_the_branches() {
+    let samples = [4, 8, 16, 32].map(|size| renewed_hidden_block_sample(KEPT_IN_AN_ARM, size, 1));
+    assert_near_linear_scaling("branches that keep the block", &samples);
+}
 
 /// A free follows a block back through every renewal of the resource that
 /// hides it, each once.

@@ -1034,8 +1034,7 @@ pub struct PathLink(
 /// Where the held instance is known ([`super::HeldInstance`]), the name belongs
 /// to it instead, for as long as it is held: whatever replaces an instance, or
 /// may have, gives a new one. So what folds chose for instances outlives a
-/// stretch. Of arms that meet, the first one's record is kept: an instance both
-/// hold was folded before they split.
+/// stretch, and arms that meet keep what each recorded.
 ///
 /// Links share one value until a fold or an opening adds to it, so arms that
 /// did neither meet with the names they split with.
@@ -1044,13 +1043,13 @@ struct WitnessNames {
     /// The start of the stretch.
     since: Option<ProgramPointId>,
     /// The pointers folds on the stretch closed a body with, by name.
-    chosen: imbl::HashMap<u64, super::Address>,
+    chosen: imbl::OrdMap<u64, super::Address>,
     /// The instance a fold or an opening of these arguments last selected: the
     /// one a clause that names no instance means until the next.
     selected: imbl::HashMap<u64, super::HeldInstance>,
     /// The instances a fold put inside another, by the outer instance and the
     /// position of the clause.
-    nested: imbl::HashMap<
+    nested: imbl::OrdMap<
         super::HeldInstance,
         Arc<std::collections::BTreeMap<usize, super::HeldInstance>>,
     >,
@@ -1058,12 +1057,50 @@ struct WitnessNames {
     /// witness position. A fold may propose one, and then owes the body of it.
     /// No opening reads them, so they outlive the stretch.
     proposals: imbl::HashMap<(u64, usize), super::Address>,
-    /// The instances each renewed one may be, from before it was. Unlike the
-    /// rest, arms that meet keep the records of all.
-    succeeded: imbl::OrdMap<super::HeldInstance, Arc<[super::HeldInstance]>>,
-    /// What the block a returned resource hides was called where a call
-    /// consumed it, or may have been, by the pointer that hides it now.
-    continued: imbl::OrdMap<super::Variable, Arc<[super::Address]>>,
+    /// The instances this path has named, each with where what it hides comes
+    /// from. Arms that meet keep the records of all.
+    origins: imbl::OrdMap<super::HeldInstance, InstanceOrigin>,
+    /// The instance a fold put each nested one in.
+    within: imbl::OrdMap<super::HeldInstance, super::HeldInstance>,
+    /// What the block of a hidden pointer was called before a call or a loop,
+    /// where a contract or an invariant shows it, and the other way round.
+    kept_from: imbl::OrdMap<super::Variable, Arc<[super::Address]>>,
+    kept_as: imbl::OrdMap<super::Variable, super::Variable>,
+}
+
+/// Everything given where resources change hands: a call, a loop's passes or
+/// arms that meet.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(in crate::kernel) struct GivenInstances {
+    pub(in crate::kernel) instances: Vec<super::HeldInstance>,
+    /// What their blocks were called there, as far as their bodies say.
+    pub(in crate::kernel) names: Vec<super::Address>,
+    /// Whether one of them was no known instance.
+    pub(in crate::kernel) unknown: bool,
+}
+
+/// What the blocks an instance hides may have been, for the end of one: every
+/// pointer the path has seen for them is then of an ended block. An instance
+/// with no record is [`Self::Unknown`], so a place that makes one and does not
+/// say is one whose end reaches every hidden pointer the path has named.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::kernel) enum InstanceOrigin {
+    /// Nothing the path had before it.
+    New,
+    /// A fold closed it over pointers the path names, and the instances it
+    /// recorded at its clauses.
+    Folded,
+    /// Anything given there, except the blocks shown to be in another of those
+    /// that came back.
+    Given(Arc<GivenInstances>, imbl::OrdSet<super::Address>),
+    /// Anything.
+    Unknown,
+}
+
+impl InstanceOrigin {
+    pub(in crate::kernel) fn given(given: GivenInstances) -> Self {
+        Self::Given(Arc::new(given), imbl::OrdSet::new())
+    }
 }
 
 /// `first` with what the others add. Shared parts are not visited.
@@ -1097,17 +1134,16 @@ impl WitnessNames {
         Some(Arc::new(Self {
             since: Some(id),
             selected: Default::default(),
-            chosen: first.chosen.clone(),
-            nested: first.nested.clone(),
+            chosen: union_of_arms(&first.chosen, rest.iter().map(|arm| arm.chosen.clone())),
+            nested: union_of_arms(&first.nested, rest.iter().map(|arm| arm.nested.clone())),
             proposals: first.proposals.clone(),
-            succeeded: union_of_arms(
-                &first.succeeded,
-                rest.iter().map(|arm| arm.succeeded.clone()),
+            origins: union_of_arms(&first.origins, rest.iter().map(|arm| arm.origins.clone())),
+            within: union_of_arms(&first.within, rest.iter().map(|arm| arm.within.clone())),
+            kept_from: union_of_arms(
+                &first.kept_from,
+                rest.iter().map(|arm| arm.kept_from.clone()),
             ),
-            continued: union_of_arms(
-                &first.continued,
-                rest.iter().map(|arm| arm.continued.clone()),
-            ),
+            kept_as: union_of_arms(&first.kept_as, rest.iter().map(|arm| arm.kept_as.clone())),
         }))
     }
 }
@@ -1683,66 +1719,97 @@ impl PathLink {
             .is_some_and(|names| names.nested.contains_key(&outer))
     }
 
-    /// Whether anything on the way here was renewed.
-    pub(in crate::kernel) fn renews_instances(&self) -> bool {
-        (self.3.as_ref())
-            .is_some_and(|names| !(names.succeeded.is_empty() && names.continued.is_empty()))
-    }
-
-    /// Record that `renewed` may be any of `earlier`.
-    pub(in crate::kernel) fn succeed_instances(
+    /// Record where what `instance` hides comes from.
+    pub(in crate::kernel) fn record_origin(
         &mut self,
-        renewed: super::HeldInstance,
-        earlier: Vec<super::HeldInstance>,
-    ) {
-        self.witness_names_mut()
-            .succeeded
-            .insert(renewed, earlier.into());
-    }
-
-    /// The instances `instance` may have been: those it was recorded for, and
-    /// for the one at a clause of another, those at that clause of what the
-    /// other may have been.
-    pub(in crate::kernel) fn succeeded_by(
-        &self,
         instance: super::HeldInstance,
-    ) -> Vec<super::HeldInstance> {
-        crate::instrumentation::record_deterministic_work(1);
-        let Some(names) = &self.3 else {
-            return Vec::new();
-        };
-        let mut earlier =
-            (names.succeeded.get(&instance)).map_or_else(Vec::new, |all| all.to_vec());
-        if let Some((outer, index)) = instance.place() {
-            earlier.extend(self.succeeded_by(outer).into_iter().map(|outer| {
-                self.nested_instance(outer, index)
-                    .unwrap_or_else(|| outer.inside(index))
-            }));
-        }
-        earlier
-    }
-
-    /// Record that `block` may be the block the hidden pointer `returned` is of.
-    pub(in crate::kernel) fn record_continued_block(
-        &mut self,
-        returned: super::Variable,
-        block: super::Address,
+        origin: InstanceOrigin,
     ) {
-        let continued = &mut self.witness_names_mut().continued;
-        let mut blocks = continued
-            .get(&returned)
-            .map_or_else(Vec::new, |blocks| blocks.to_vec());
-        blocks.push(block);
-        continued.insert(returned, blocks.into());
+        self.witness_names_mut().origins.insert(instance, origin);
     }
 
-    pub(in crate::kernel) fn continued_blocks(
+    /// Lists `instance` among those of this path. Unless its origin was
+    /// recorded, nothing is known about it.
+    pub(in crate::kernel) fn list_instance(&mut self, instance: super::HeldInstance) {
+        let listed = (self.3.as_ref()).is_some_and(|names| names.origins.contains_key(&instance));
+        if !listed && instance.place().is_none() {
+            self.record_origin(instance, InstanceOrigin::Unknown);
+        }
+    }
+
+    /// Every instance this path has named.
+    pub(in crate::kernel) fn listed_instances(&self) -> Vec<super::HeldInstance> {
+        self.3.as_ref().map_or_else(Vec::new, |names| {
+            crate::instrumentation::record_deterministic_work(names.origins.len());
+            names.origins.keys().copied().collect()
+        })
+    }
+
+    /// Where what `instance` hides comes from. The one at a clause of another
+    /// has what the other says of that clause.
+    pub(in crate::kernel) fn origin_of(&self, instance: super::HeldInstance) -> InstanceOrigin {
+        crate::instrumentation::record_deterministic_work(1);
+        let recorded = (self.3.as_ref()).and_then(|names| names.origins.get(&instance));
+        if let Some(origin) = recorded {
+            return origin.clone();
+        }
+        let Some((outer, _)) = instance.place() else {
+            return InstanceOrigin::Unknown;
+        };
+        match self.origin_of(outer) {
+            // A fold that did not record what it put there cannot say.
+            InstanceOrigin::Folded => InstanceOrigin::Unknown,
+            origin => origin,
+        }
+    }
+
+    /// The instances folds put directly inside `outer`.
+    pub(in crate::kernel) fn nested_instances(
         &self,
-        returned: super::Variable,
-    ) -> &[super::Address] {
+        outer: super::HeldInstance,
+    ) -> Vec<super::HeldInstance> {
         (self.3.as_ref())
-            .and_then(|names| names.continued.get(&returned))
+            .and_then(|names| names.nested.get(&outer))
+            .map_or_else(Vec::new, |inner| inner.values().copied().collect())
+    }
+
+    /// Record that the block `before` names is shown to be the one the hidden
+    /// pointer `now` is of.
+    pub(in crate::kernel) fn record_kept_block(
+        &mut self,
+        now: super::Variable,
+        before: super::Address,
+    ) {
+        let names = self.witness_names_mut();
+        if let Some(hidden) = super::super::functions::hidden_pointer_block(&before) {
+            names.kept_as.insert(hidden, now);
+        }
+        let mut blocks = names
+            .kept_from
+            .get(&now)
+            .map_or_else(Vec::new, |blocks| blocks.to_vec());
+        blocks.push(before);
+        names.kept_from.insert(now, blocks.into());
+    }
+
+    /// What the block of the hidden pointer `now` was shown to be called.
+    pub(in crate::kernel) fn kept_from(&self, now: super::Variable) -> &[super::Address] {
+        (self.3.as_ref())
+            .and_then(|names| names.kept_from.get(&now))
             .map_or(&[], |blocks| blocks)
+    }
+
+    /// The hidden pointer that the block of `before` was last shown to be of.
+    pub(in crate::kernel) fn kept_as(&self, before: super::Variable) -> Option<super::Variable> {
+        self.3.as_ref()?.kept_as.get(&before).copied()
+    }
+
+    /// The instance that a fold put `inner` in.
+    pub(in crate::kernel) fn nested_in(
+        &self,
+        inner: super::HeldInstance,
+    ) -> Option<super::HeldInstance> {
+        self.3.as_ref()?.within.get(&inner).copied()
     }
 
     pub(in crate::kernel) fn nest_instance(
@@ -1751,8 +1818,9 @@ impl PathLink {
         index: usize,
         inner: super::HeldInstance,
     ) {
-        let nested = &mut self.witness_names_mut().nested;
-        Arc::make_mut(nested.entry(outer).or_default()).insert(index, inner);
+        let names = self.witness_names_mut();
+        Arc::make_mut(names.nested.entry(outer).or_default()).insert(index, inner);
+        names.within.insert(inner, outer);
     }
 
     pub(in crate::kernel) fn proposed_witness(
@@ -1930,7 +1998,7 @@ impl PathLink {
 
     /// The head point of the loop whose head step this point's log holds
     /// last, when it holds one: the point a loop's iterations return to.
-    pub(crate) fn loop_head(&self) -> Option<ProgramPointId> {
+    pub fn loop_head(&self) -> Option<ProgramPointId> {
         let node = self.node()?;
         let log = node.steps.as_deref()?;
         match (&*log.step, &*node.predecessors) {

@@ -17046,7 +17046,7 @@ impl KernelProposition {
     }
 
     /// The two ranges of a separation between two memory resources.
-    pub(crate) fn memory_separation(&self) -> Option<(&MemoryRange, &MemoryRange)> {
+    pub fn memory_separation(&self) -> Option<(&MemoryRange, &MemoryRange)> {
         match self {
             Self::ResourceSeparate { left, right } => match (&**left, &**right) {
                 (Resource::Memory(left), Resource::Memory(right)) => Some((left, right)),

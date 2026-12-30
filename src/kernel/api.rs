@@ -4664,6 +4664,8 @@ fn program_function_entry_state_with(
     // This API rebinds a proof frontier, including an explicitly unfolded
     // entry representation. It is not the modular call ownership transfer.
     entry.instance_field_scope = caller_state.instance_field_scope.clone();
+    let given = entry.resources().clone();
+    entry.receive_instances(&given, &crate::kernel::program_point::InstanceOrigin::New);
     Ok(entry)
 }
 

@@ -15101,9 +15101,32 @@ impl ExecutionState {
     ) {
         for (instance, earlier) in renewed {
             crate::instrumentation::record_deterministic_work(1);
-            self.state_at_mut()
-                .point
-                .succeed_instances(instance, earlier);
+            self.record_origin(instance, earlier);
+        }
+    }
+
+    /// See [`super::program_point::PathLink::list_instance`].
+    pub(in crate::kernel) fn list_instance(&mut self, instance: super::HeldInstance) {
+        self.state_at_mut().point.list_instance(instance);
+    }
+
+    /// See [`super::program_point::PathLink::record_origin`].
+    pub(in crate::kernel) fn record_origin(
+        &mut self,
+        instance: super::HeldInstance,
+        origin: super::program_point::InstanceOrigin,
+    ) {
+        self.state_at_mut().point.record_origin(instance, origin);
+    }
+
+    /// Records where what the instances `held` owns hide comes from.
+    pub(in crate::kernel) fn receive_instances(
+        &mut self,
+        held: &ResourceContext,
+        origin: &super::program_point::InstanceOrigin,
+    ) {
+        for instance in held.instances_that_hide_a_pointer() {
+            self.record_origin(instance, origin.clone());
         }
     }
 

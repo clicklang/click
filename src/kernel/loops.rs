@@ -3,6 +3,7 @@ use super::borrows::{
     empty_checked_borrow_evidence_sequence,
 };
 use super::prelude::*;
+use super::program_point::{GivenInstances, InstanceOrigin};
 pub use overwritten_locals::LocalsLeftFreed;
 pub(super) use overwritten_locals::{FreedMark, local_freed_mark};
 use overwritten_locals::{
@@ -6355,12 +6356,11 @@ pub(super) fn prepare_loop_top_state(
     // models are the fresh ones an arbitrary visit carries.
     let mut kept_with_frame = None;
     let mut renewed = <[Vec<ResourceFact>; 2]>::default();
+    let mut renewed_owners = Vec::new();
     if resource_specs.is_empty() {
         let mut resources = top_state.resources().clone();
-        let succeeding;
-        (renewed, succeeding) = resources.renew_instances_at_loop_head(None);
+        (renewed, renewed_owners) = resources.renew_instances_at_loop_head(None);
         top_state = top_state.with_resource_context(resources);
-        top_state.succeed_instances(succeeding);
     }
     if let Ok((declared, withheld)) = loop_declared_and_withheld_resources(
         &head_state,
@@ -6371,9 +6371,8 @@ pub(super) fn prepare_loop_top_state(
     )? {
         let mut resources = top_state.resources().clone();
         if !resource_specs.is_empty() {
-            let succeeding;
-            (renewed, succeeding) = resources.renew_instances_at_loop_head(Some(&declared));
-            top_state.succeed_instances(succeeding);
+            (renewed, renewed_owners) =
+                resources.renew_instances_at_loop_head(Some((&withheld, &declared)));
         }
         let refreshed = with_owner_read_authority_rederived(
             resources,
@@ -6387,8 +6386,16 @@ pub(super) fn prepare_loop_top_state(
         kept_with_frame = Some(withheld);
     }
     // The caller's names for a block one of these hid may be of a block that
-    // an earlier pass gave up.
-    if !renewed[0].is_empty() && statement_may_end_a_block(body, environment) {
+    // an earlier pass gave up, or moved to another of them. An invariant that
+    // names the block shows where it is.
+    let may_end_a_block = statement_may_end_a_block(body, environment);
+    if !renewed[0].is_empty() {
+        let mut given = GivenInstances {
+            instances: (renewed[0].iter())
+                .filter_map(ResourceFact::owned_held_instance)
+                .collect(),
+            ..GivenInstances::default()
+        };
         let contexts = assume_invariant_checks(
             &top_state,
             &entry_state,
@@ -6405,16 +6412,29 @@ pub(super) fn prepare_loop_top_state(
                 assumptions_with_path_context(assumptions, facts, obligations)
             })
             .collect();
-        let left_behind = super::functions::hidden_blocks_left_behind(
+        let blocks = super::functions::hidden_blocks_left_behind(
             renewed,
             [&entry_state, &top_state],
+            kept_with_frame.as_ref().unwrap_or(&ResourceContext::new()),
             definitions,
             &known,
             assumptions,
         );
-        let head = top_state.clone();
-        top_state.note_possibly_freed(left_behind);
-        top_state.continue_held_since(&head);
+        if may_end_a_block {
+            let head = top_state.clone();
+            top_state.note_possibly_freed(blocks.left_behind);
+            top_state.continue_held_since(&head);
+        }
+        let link = top_state.path_link_mut();
+        for (now, before) in blocks.continued {
+            link.record_kept_block(now, before);
+        }
+        // What one of them keeps, no other holds.
+        given.names = blocks.names;
+        let origin = InstanceOrigin::Given(std::sync::Arc::new(given), blocks.kept);
+        for instance in renewed_owners {
+            link.record_origin(instance, origin.clone());
+        }
     }
     // The body holds none of the resources outside the loop's declarations, so
     // a loop that declares nothing with a body, only memory and abstract

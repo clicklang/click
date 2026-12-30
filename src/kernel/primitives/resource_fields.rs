@@ -214,7 +214,13 @@ pub struct InstanceMark {
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct HeldInstance(std::num::NonZeroU64);
 
-type InstancePlaces = std::collections::HashMap<HeldInstance, (HeldInstance, usize)>;
+/// The instances [`HeldInstance::inside`] gave, by where they are, and the
+/// other way round.
+#[derive(Default)]
+struct InstancePlaces {
+    outer: std::collections::HashMap<HeldInstance, (HeldInstance, usize)>,
+    inner: std::collections::HashMap<HeldInstance, Vec<HeldInstance>>,
+}
 static PLACES: std::sync::LazyLock<std::sync::Mutex<InstancePlaces>> =
     std::sync::LazyLock::new(std::sync::Mutex::default);
 
@@ -235,11 +241,17 @@ impl HeldInstance {
         let inner = Self(
             std::num::NonZeroU64::new(hasher.finish() | (1 << 63)).expect("the top bit is set"),
         );
-        PLACES
-            .lock()
-            .expect("instance places")
-            .insert(inner, (self, index));
+        let mut places = PLACES.lock().expect("instance places");
+        if places.outer.insert(inner, (self, index)).is_none() {
+            places.inner.entry(self).or_default().push(inner);
+        }
         inner
+    }
+
+    /// Those [`Self::inside`] gave for this one.
+    pub(in crate::kernel) fn inner(self) -> Vec<Self> {
+        let places = PLACES.lock().expect("instance places");
+        places.inner.get(&self).cloned().unwrap_or_default()
     }
 
     /// The instance whose body [`Self::inside`] gave this one, and the clause.
@@ -248,6 +260,7 @@ impl HeldInstance {
             PLACES
                 .lock()
                 .expect("instance places")
+                .outer
                 .get(&self)
                 .copied()
                 .expect("an inner instance has a place")
