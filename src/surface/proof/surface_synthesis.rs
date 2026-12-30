@@ -5762,6 +5762,46 @@ fn raise_low_word_sum(
     Some(sum)
 }
 
+/// A narrowed sum read as an Integer. Kept out of the recursive raiser's stack
+/// frame.
+#[inline(never)]
+fn raise_low_word_observation(
+    operand: &KernelTerm,
+    format: MachineIntegerType,
+    inputs: SynthesisInputs<'_>,
+) -> Option<SyntaxTerm> {
+    if format.bits() != 32 {
+        return None;
+    }
+    let sum = raise_low_word_sum(MachineOperandView::Shared(operand), format, inputs)?;
+    Some(SyntaxTerm::Call {
+        name: "to_integer".into(),
+        arguments: vec![sum].into(),
+    })
+}
+
+/// A narrowed sum converted back to 64 bits. Kept out of the recursive raiser's
+/// stack frame.
+#[inline(never)]
+fn raise_widened_low_word(
+    operand: &KernelTerm,
+    source: MachineIntegerType,
+    destination: MachineIntegerType,
+    inputs: SynthesisInputs<'_>,
+) -> Option<SyntaxTerm> {
+    if source.bits() != 32 || destination.bits() != 64 {
+        return None;
+    }
+    let sum = raise_low_word_sum(MachineOperandView::Shared(operand), source, inputs)?;
+    Some(SyntaxTerm::CUnary {
+        operand: Box::new(sum),
+        op: CUnaryOp::Cast(CastShape::new(
+            destination.program_type(),
+            crate::kernel::IntegerCastMode::CConversion,
+        )),
+    })
+}
+
 /// When an equality is printed as a directed rewrite, a bare sum can
 /// become Integer arithmetic and a complement can take the signed type
 /// of the other operand's literal.
@@ -8855,14 +8895,8 @@ fn raise_kernel_term_dispatch(
             }
         }
         Node::MachineObservation { format, operand } => {
-            if format.bits() == 32
-                && let Some(sum) =
-                    raise_low_word_sum(MachineOperandView::Shared(operand), *format, inputs)
-            {
-                return Some(SyntaxTerm::Call {
-                    name: "to_integer".into(),
-                    arguments: vec![sum].into(),
-                });
+            if let Some(observed) = raise_low_word_observation(operand, *format, inputs) {
+                return Some(observed);
             }
             let mut expression = recurse(operand)?;
             // Observe a low word directly at its signed type. Going through
@@ -9452,18 +9486,8 @@ fn raise_kernel_term_dispatch(
             ) {
                 return Some(named);
             }
-            if source.bits() == 32
-                && destination.bits() == 64
-                && let Some(sum) =
-                    raise_low_word_sum(MachineOperandView::Shared(operand), *source, inputs)
-            {
-                return Some(SyntaxTerm::CUnary {
-                    operand: Box::new(sum),
-                    op: CUnaryOp::Cast(CastShape::new(
-                        destination.program_type(),
-                        crate::kernel::IntegerCastMode::CConversion,
-                    )),
-                });
+            if let Some(widened) = raise_widened_low_word(operand, *source, *destination, inputs) {
+                return Some(widened);
             }
             let mut expression = recurse(operand)?;
             if *encoding == MachineCastSpelling::UInt64FromInt64
