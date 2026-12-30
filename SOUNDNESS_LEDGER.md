@@ -5062,3 +5062,4 @@ generated in resource bodies. Speed not measured.
 - 04:26 (real, 12-30): merged #8252 527.
 - 04:29 (real, 12-30): merged #8251 504.
 - 04:40 (real, 12-30): 498 (7): 4cbec0fa13 clean: 0 lost, 0 wrong gained, 74 wrong programs now refused, design same; approved; final hash on current master to come (fac9aa08d9 superseded once #8251/#8252 merged in). 545 trial: three forms refused, copies ok, loop with passes calling re still accepted; loss count running.
+- 04:44 (real, 12-30): 549 attacked by 23 (235 programs, 0 wrong, 11 gained, 0 lost) → approved, final round with 3. 548(b) reduced: a parameter pointer set to a local in a loop is refused at the join → 3. 473: gate hit one scaling limit, index fixed, rerunning. 539 (3a92ede825): first older set 0 lost of 540.
