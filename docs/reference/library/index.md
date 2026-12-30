@@ -12571,7 +12571,9 @@ of a value of a type parameter (`mem::drop<T>`) or of such a generic struct
 which is dropped before `Box::drop` frees the box (`mem::drop<T>(*b)`, then
 `Box::drop<T>(b)`). A box in a box is dropped by Rust's box drop again, not
 by this call. At an instance it is the type's drop glue, which consumes the
-same resource.
+same resource. When the glue invokes user code, the generic function's
+instance also requires the [destructor conditions](../rust.md#generic-destructor-effects)
+for the inputs it can drop.
 
 **Kind:** Rust core model. Each declaration is an explicit verification assumption, reported as `Rust core`.
 
@@ -12593,6 +12595,8 @@ supplies two initialized writable places of the same supported type.
 The call exchanges their values without a copy bound or a destructor call.
 The contract needs only the slots. Resources for the values stay with
 the caller, who can use the equalities to recover them at the new places.
+The interface declares `no_drop mem::swap` so a generic caller can
+exchange values that do not yet meet their destructor's preconditions.
 
 **Kind:** Rust core model. Each declaration is an explicit verification assumption, reported as `Rust core`.
 
