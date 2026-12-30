@@ -1685,15 +1685,7 @@ pub(in crate::kernel) fn with_other_names(
             let stated = BlockNamesInBodies::stated_by(&opened.facts, assumptions);
             let mut named = Vec::with_capacity(blocks.len());
             for (start, size) in blocks {
-                let mut names = stated.of(&start);
-                // Only an address read from a cell had names before.
-                if start.as_loaded_value().is_some() {
-                    names.extend(crate::kernel::eval::names_before_kept_calls(
-                        &start,
-                        &opened.memory,
-                        assumptions,
-                    ));
-                }
+                let mut names = stated.of(&start, || &opened.memory, assumptions);
                 names.retain(|name| {
                     kept.and_then(|kept| {
                         kept.owned_memory_member_covering_access(name, 1, assumptions)

@@ -11293,12 +11293,15 @@ fn instance_body_and_matched_children(
                 .prefer_symbolic_external_loads()
                 .assume_entry_clause_spans()
                 .assume_held_resource_domains();
-            facts.extend(lowered_body_facts(
+            // Where a store came before, a fact reads its cells through the
+            // equations that name them at the earlier point.
+            let stated = lowered_body_facts_with_reads(
                 &evaluation,
                 &definition.contains,
                 definition.facts.iter().collect(),
                 &evaluation_assumptions,
-            ));
+            );
+            facts.extend(stated.flat_map(|(reads, fact)| reads.into_iter().chain([fact])));
         }
         if !definition.children.is_empty()
             && let Ok(mut evaluation) = instance_body_evaluation(state, instance, definition)
@@ -13893,15 +13896,12 @@ fn apply_verified_heap_allocation_delta(
                     RuntimeError::InvalidFree(InvalidFree::NonHeapPointer),
                 ))?;
         }
-        let mut other_names = named_by_bodies().of(&base);
-        // Only an address read from a cell had names before.
-        if base.as_loaded_value().is_some() {
-            other_names.extend(crate::kernel::eval::names_before_kept_calls(
-                &base,
-                held_at_entry(),
-                assumptions,
-            ));
-        }
+        let other_names = crate::instrumentation::measure_operation(
+            "kernel",
+            "verified call",
+            "other names of a freed block",
+            || named_by_bodies().of(&base, held_at_entry, assumptions),
+        );
         // The caller's retained frame was just checked separate from the
         // allocation's whole extent, so the free keeps what it covers.
         memory = memory

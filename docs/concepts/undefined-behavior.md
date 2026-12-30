@@ -284,14 +284,16 @@ to be the field `q` is refused too
 (`mdtests/a_pointer_known_by_a_resource_field_is_not_usable_after_a_call_frees_it.md`,
 `mdtests/a_pointer_known_by_a_resource_field_stays_usable_after_a_call_frees_another.md`).
 A name stated only as one side of an `or`, or under a condition as in
-`fact o->k == 0 implies o->p == q`, is not followed. Neither is a name that only a
-`fact` gives, when the function stored to other memory between its entry and the
-call: this is a gap, and such a pointer is still accepted after the free.
+`fact o->k == 0 implies o->p == q`, is not followed.
 
 The names the block had before stores to other memory are freed as well, when the
 caller held the cell apart from the bytes written until the call took it
 (`mdtests/a_pointer_read_before_a_store_is_not_usable_after_a_call_frees_its_block.md`,
 `mdtests/a_pointer_read_before_a_store_stays_usable_after_a_call_frees_another_block.md`).
+This holds for the names the `fact`s give too
+(`mdtests/a_pointer_a_field_names_is_not_usable_after_a_store_and_a_call_that_frees_it.md`,
+`mdtests/a_pointer_a_field_names_stays_usable_after_a_store_and_a_call_that_frees_another.md`,
+`mdtests/a_second_name_read_before_a_call_and_a_store_is_not_usable_after_the_free.md`).
 
 A list or other resource defined by a `match` or an `if` has no definite block,
 since it may be empty. When a call takes one, the blocks it could own at the
