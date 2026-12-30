@@ -5187,3 +5187,4 @@ generated in resource bodies. Speed not measured.
 - 15:46 (real, 12-30): 576 PR opened with auto-merge (201e8f0989 + master 7a78282a13).
 - 16:05 (real, 12-30): 567 PR opened with auto-merge (152af7af78 + master 38910390d4); 23 cleared it. 29 attacks the user's #8293 (loop-exit facts, shares in loops).
 - 16:12 (real, 12-30): padding fix (13) merged with 38910390d4, full round running; plain master still accepts 208 of its 363 wrong programs. Losses from #8291 itself, for the user: float/double memcpy, a loop-local refilled by memcpy, a loop that copies a padded struct over a written one by memcpy (13, 21 have programs).
+- 16:20 (real, 12-30): 576 merged (#8295). 583 PR opened (a1bab54df2 + master). 586: #7710 refuses all 9 variants. 580 closes 37 more, ordinary sets running (17).
