@@ -106,7 +106,7 @@ The kernel then applies their shared effects consistently, including at calls.
 | Read typed value | Valid object/access type, phase, alignment, initialized representation and read permission | Observe the value at that state |
 | Assign/store | Existing writable object and valid converted value | Update affected representation; preserve object identity |
 | Copy a value | Valid initialized source and destination operation | Copy modeled values, including pointer provenance; no pointer rebasing |
-| Copy representation | A checked representation-copy rule and covered source/destination | Transport supported representation and initialization under that rule |
+| Copy representation | A contract that states equal snapshots, and covered source/destination | The laws of `click::bytes` read values and initialization from the snapshots |
 | Complete construction | The selected destination and required initialized value fields | Certify completion; no allocation, copy or padding initialization |
 | Move or consume | Language-specific move and cleanup evidence | Transfer value/authority as specified; change source availability only as justified |
 | Destroy/end lifetime | Checked cleanup order and lifecycle event | Apply cleanup, retire the relevant object/storage and resources as appropriate |
@@ -117,8 +117,8 @@ the admitted const destination. Assignment must not reuse that privilege.
 
 Value copying and representation copying have different preconditions. Existing
 aggregate field-copy returns do not imply byte-for-byte padding preservation.
-The recognized `memcpy` contract is a separately reported external assumption
-with a checked kernel representation-copy effect. Neither mechanism licenses
+The `memcpy` contract is a separately reported external assumption that states
+equal snapshots. Neither mechanism licenses
 arbitrary object creation from four byte cells or pointer creation from bits.
 
 Construction-return mode continues to bind the caller-selected destination

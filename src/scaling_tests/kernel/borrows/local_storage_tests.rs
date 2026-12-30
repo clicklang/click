@@ -147,3 +147,62 @@ fn local_borrow_admission_tracks_selected_backing_with_live_borrows_and_aliases(
         assert!(samples[2] <= samples[0] + 48, "{worker}: {samples:?}");
     }
 }
+
+/// Two objects are separate only while both are alive, and deciding it looks up
+/// the two bases: other blocks, owners and views cost nothing.
+#[test]
+fn separating_living_objects_visits_only_the_two_bases() {
+    let range = |base: &Address, start, end| {
+        crate::kernel::test_terms::int32_literal_range(base.clone(), start, end)
+    };
+    let local = |index: u64| SymbolicMemory::local_lifetime_pointer(index, "x");
+    let (first, second, ended) = (local(1), local(2), local(3));
+    let parameter = |offset| Address::new(AddressBase::ExternalArgument, offset);
+    let viewed = parameter(
+        crate::kernel::AddressOffset::try_from_shared(
+            crate::kernel::KernelAddressOffset::Variable(Variable(70))
+                .into_shared()
+                .unwrap(),
+        )
+        .unwrap(),
+    );
+    let mut work = Vec::new();
+    for unrelated in [4u32, 64, 512] {
+        let mut memory = SymbolicMemory::new();
+        for base in [&first, &second, &ended] {
+            memory = memory.with_block(base.base.clone(), 4);
+        }
+        for index in 0..unrelated {
+            memory = memory.with_block(local(10 + u64::from(index)).base.clone(), 4);
+        }
+        let memory = memory.without_local_block(&ended.base);
+        let held = (0..unrelated)
+            .map(|index| {
+                let base = parameter(crate::kernel::AddressOffset::constant(
+                    16 + 8 * i64::from(index),
+                ));
+                ResourceFact::own_memory(range(&base, 0, 1))
+            })
+            .chain([ResourceFact::view_memory(range(&viewed, 0, 2))]);
+        let state = ExecutionState::new()
+            .with_memory(memory)
+            .with_resource_context(ResourceContext::new().unchecked_with_facts(held));
+        let facts = PureFactContext::new();
+        let (_, units) = crate::instrumentation::measure_deterministic_work(|| {
+            let apart =
+                |left: MemoryRange, right| state.separates_living_objects(&left, &right, &facts);
+            assert!(apart(range(&first, 0, 1), range(&second, 0, 1)));
+            assert!(apart(range(&first, 0, 1), range(&viewed, 1, 2)));
+            assert!(!apart(range(&first, 0, 1), range(&first, 0, 1)));
+            assert!(!apart(range(&first, 0, 1), range(&ended, 0, 1)));
+            assert!(!apart(range(&ended, 0, 1), range(&first, 0, 1)));
+            assert!(apart(range(&first, 0, 2), range(&second, 0, 1)));
+            assert!(!apart(range(&first, 0, 1), range(&viewed, 2, 3)));
+        });
+        work.push(units);
+    }
+    assert!(
+        work.iter().all(|units| *units <= work[0] + 32),
+        "separating two living objects visited others: {work:?}"
+    );
+}

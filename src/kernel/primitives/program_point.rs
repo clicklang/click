@@ -2784,6 +2784,18 @@ impl ProgramPoint {
         }
     }
 
+    /// The point where the loop whose head this is was entered, whatever the
+    /// loop changed: the state on the path where it has not run yet.
+    pub(in crate::kernel) fn loop_entry(&self) -> Option<Self> {
+        let (before, step) = self.last_step()?;
+        match &*step {
+            MemoryDerivation::LoopHavoc { .. } => {
+                Some(Self::of_fact(before.memory()?.memory(), &before))
+            }
+            _ => None,
+        }
+    }
+
     /// The point before this one, when the step here is a store of so many
     /// bytes at a place that `misses` accepts.
     pub(in crate::kernel) fn before_store(

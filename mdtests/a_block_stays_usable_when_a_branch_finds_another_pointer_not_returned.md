@@ -1,7 +1,7 @@
 # A block stays usable when a branch finds another pointer not returned
 
 `renew` says that the block it returns is not `x`, but here `x` is not at the
-address of `p`. The block at `p` may be the one it returned.
+address of `p`, whose block it says that it returned.
 
 ```c filename=t.c
 int *renew(int *p, int *x);
@@ -27,6 +27,7 @@ extern int32* renew(int32* p, int32* x) {
     produces result[0..1];
     produces allocation(result, 4);
     ensures result != x;
+    ensures result == p;
 }
 extern void release(int32* x) {
     consumes x[0..1];

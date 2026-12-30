@@ -3038,6 +3038,7 @@ impl<'a> Proof<'a> {
             .scope_name_of(instance.identity())
             .or_else(|| instance.source_name().map(str::to_owned));
         let binding = ResourceInstanceBinding {
+            shared: false,
             unnamed: name.is_none(),
             name: name
                 .unwrap_or_else(|| crate::surface::printing::format_resource_call(source_resource)),
