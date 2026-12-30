@@ -14213,17 +14213,20 @@ pub(in crate::kernel) fn hidden_blocks_left_behind(
                     })
             });
         let (called, spellings) = ties.names_of(block);
+        // What an open fact may mean by it, as in `b->p == q or b->p == 0`.
+        let possible = ties.possible_names_of(block, &called);
         let called: Vec<_> = (called.into_iter().map(|name| name.address))
             .chain(spellings)
             .chain(std::iter::once(block.clone()))
             .collect();
-        for name in &called {
-            if kept {
+        if kept {
+            for name in &called {
                 kept_names.insert(name.clone());
                 kept_names.extend(entry.names_of_same_witness(name));
-            } else {
-                given_up.push((name.clone(), bytes.clone()));
             }
+        } else {
+            let names = called.iter().cloned().chain(possible);
+            given_up.extend(names.map(|name| (name, bytes.clone())));
         }
         names.extend(called);
     }
