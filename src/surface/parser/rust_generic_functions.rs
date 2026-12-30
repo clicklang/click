@@ -378,6 +378,10 @@ struct Block<'a> {
 /// position.
 pub(super) type Instances = BTreeMap<Vec<String>, Vec<String>>;
 
+/// Each instance of an `impl` block, by its type arguments, with those of
+/// its methods that have type parameters of their own, by method.
+pub(super) type ImplInstances = BTreeMap<Vec<String>, BTreeMap<String, BTreeSet<Vec<String>>>>;
+
 #[derive(Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(super) enum ImplKey {
     Inherent(String),
@@ -399,12 +403,14 @@ pub(super) enum ImplKey {
 /// out the same way at each instance of the struct whose methods a call
 /// names, `impl cells::Cell<i32> { extern fn get(&self) -> i32 { ... } }`,
 /// by the struct's importer name in `impl_instances`; the written `impl`
-/// token's index is returned with the `fn` ones.
+/// token's index is returned with the `fn` ones. A method with type parameters
+/// of its own is written at each of its instances in that block, `extern fn
+/// put<u8>(...)`, for a struct that is not generic too.
 pub(super) fn expand_generic_functions(
     tokens: Vec<Token>,
     positions: Vec<SourcePosition>,
     instances: &BTreeMap<String, Instances>,
-    impl_instances: &BTreeMap<ImplKey, BTreeSet<Vec<String>>>,
+    impl_instances: &BTreeMap<ImplKey, ImplInstances>,
     enums: &crate::languages::rust::EnumInstances,
     generic_drops: &crate::languages::rust::schema::GenericDrops,
     callbacks: &mut InterfaceCallbacks,
@@ -477,11 +483,22 @@ pub(super) fn expand_generic_functions(
             drops.implementations.push(output.len());
             if let Some((name, block)) = impl_block_at(&source, index)? {
                 output.extend(source[index..block.end].iter().cloned());
-                for arguments in impl_instances.get(&name).into_iter().flatten() {
-                    if arguments.len() == block.arguments.len() {
+                for (arguments, methods) in impl_instances.get(&name).into_iter().flatten() {
+                    // Generic code calls the block's own instance. Only its
+                    // generic methods have an instance that is not the
+                    // definition.
+                    let own = *arguments == block.arguments;
+                    if arguments.len() == block.arguments.len() && !(own && methods.is_empty()) {
                         drops.implementations.push(output.len());
                         written.insert(output.len());
-                        output.extend(impl_instance(&source, index, &block, arguments)?);
+                        impl_instance(
+                            &source,
+                            index,
+                            &block,
+                            arguments,
+                            (methods, !own),
+                            (&mut output, &mut written),
+                        )?;
                     }
                 }
                 index = block.end;
@@ -620,6 +637,18 @@ struct ImplBlock<'a> {
     arguments: Vec<String>,
     /// Each method from `fn` through its proof-free clause block.
     methods: Vec<ContractPart<'a>>,
+    /// Each method with type parameters of its own.
+    generic_methods: Vec<GenericMethod<'a>>,
+}
+
+struct GenericMethod<'a> {
+    name: &'a str,
+    /// The `fn` token.
+    at: usize,
+    parameters: usize,
+    /// Its signature after its type parameters and its clauses, over the
+    /// block's parameters and then its own.
+    contract: ContractPart<'a>,
 }
 
 /// The path at `start` with its type arguments, `path::Keep<T, i32>`: its
@@ -665,27 +694,26 @@ fn impl_block_at(
     start: usize,
 ) -> Result<Option<(ImplKey, ImplBlock<'_>)>, ClickError> {
     let open = start + 1;
-    if source.get(open).map(|(token, _)| token) != Some(&Token::LessThan) {
-        return Ok(None);
-    }
-    let Some(close) = matching(source, open) else {
-        return Ok(None);
-    };
-    let Some(parameters) =
-        abstract_parameters(source, open, close, |name| INSTANCE_SCALARS.contains(&name))
-    else {
-        return Ok(None);
+    // A type that is not generic can have generic methods.
+    let generic = source.get(open).map(|(token, _)| token) == Some(&Token::LessThan);
+    let (head, parameters) = if generic {
+        let Some(close) = matching(source, open) else {
+            return Ok(None);
+        };
+        let Some(parameters) =
+            abstract_parameters(source, open, close, |name| INSTANCE_SCALARS.contains(&name))
+        else {
+            return Ok(None);
+        };
+        (close + 1, parameters)
+    } else {
+        (open, Vec::new())
     };
     // `impl<T> Destruct for path::Node<T>` names the glue's struct after
     // `for`, as a crate trait's implementation names its type.
-    let destruct =
-        is_ident(source.get(close + 1), "Destruct") && is_ident(source.get(close + 2), "for");
-    let drop = is_ident(source.get(close + 1), "Drop") && is_ident(source.get(close + 2), "for");
-    let first = if destruct || drop {
-        close + 3
-    } else {
-        close + 1
-    };
+    let destruct = is_ident(source.get(head), "Destruct") && is_ident(source.get(head + 1), "for");
+    let drop = is_ident(source.get(head), "Drop") && is_ident(source.get(head + 1), "for");
+    let first = if destruct || drop { head + 2 } else { head };
     let Some((mut name, arguments, mut body_open)) = instance_path(source, first) else {
         return Ok(None);
     };
@@ -707,7 +735,9 @@ fn impl_block_at(
             return Ok(None);
         }
     }
-    if arguments.is_empty() || source.get(body_open).map(|(token, _)| token) != Some(&Token::LBrace)
+    let inherent = !destruct && !drop && !implements;
+    if (arguments.is_empty() && (generic || !inherent))
+        || source.get(body_open).map(|(token, _)| token) != Some(&Token::LBrace)
     {
         return Ok(None);
     }
@@ -715,6 +745,7 @@ fn impl_block_at(
     let unterminated = || error_at(position, "unterminated `impl` block");
     let body_close = matching(source, body_open).ok_or_else(unterminated)?;
     let mut methods = Vec::new();
+    let mut generic_methods = Vec::new();
     let mut at = body_open + 1;
     while at < body_close {
         if !is_ident(source.get(at), "fn") {
@@ -732,8 +763,28 @@ fn impl_block_at(
             clauses_open += 1;
         }
         let clauses_end = matching(source, clauses_open).ok_or_else(unterminated)?;
-        // A method with type parameters of its own is not written out.
-        if source.get(at + 2).map(|(token, _)| token) != Some(&Token::LessThan) {
+        if source.get(at + 2).map(|(token, _)| token) == Some(&Token::LessThan) {
+            // A trait's own methods have no type parameters.
+            if inherent
+                && let Some((Token::Ident(name), _)) = source.get(at + 1)
+                && let Some(close) = matching(source, at + 2)
+                && let Some(own) = abstract_parameters(source, at + 2, close, |name| {
+                    INSTANCE_SCALARS.contains(&name)
+                })
+            {
+                let names = [arguments.as_slice(), &own].concat();
+                generic_methods.push(GenericMethod {
+                    name,
+                    at,
+                    parameters: own.len(),
+                    contract: ContractPart::new(
+                        instance_contract(&source[close + 1..=clauses_end]),
+                        &names,
+                        Syntax::Rust,
+                    ),
+                });
+            }
+        } else if generic {
             methods.push(ContractPart::new(
                 instance_contract(&source[at..=clauses_end]),
                 &arguments,
@@ -761,36 +812,70 @@ fn impl_block_at(
         ImplBlock {
             end: body_close + 1,
             head: ContractPart::new(
-                Cow::Borrowed(&source[close + 1..body_open]),
+                Cow::Borrowed(&source[head..body_open]),
                 &arguments,
                 Syntax::Rust,
             ),
             arguments,
             methods,
+            generic_methods,
         },
     )))
 }
 
-/// The instance block of the generic struct `impl` block at `start` at
-/// `arguments`: `impl path::Cell<i32> { extern fn ... }`, each method's
-/// signature and clauses with each type parameter read as its argument.
+/// Write the instance block of the `impl` block at `start` at `arguments`:
+/// `impl path::Cell<i32> { extern fn ... }`, each method's signature and
+/// clauses with each type parameter read as its argument. `methods` holds the
+/// instances of its generic methods. The others are written when `plain`.
 fn impl_instance(
     source: &[Spanned],
     start: usize,
     block: &ImplBlock<'_>,
     arguments: &[String],
-) -> Result<Vec<Spanned>, ClickError> {
+    (methods, plain): (&BTreeMap<String, BTreeSet<Vec<String>>>, bool),
+    (tokens, written): (&mut Vec<Spanned>, &mut BTreeSet<usize>),
+) -> Result<(), ClickError> {
     let position = source[start].1.clone();
     let types = type_arguments(arguments)?;
-    let mut tokens = vec![source[start].clone()];
-    block.head.write(&types, &mut tokens);
+    tokens.push(source[start].clone());
+    block.head.write(&types, tokens);
     tokens.push((Token::LBrace, position.clone()));
-    for method in &block.methods {
+    for method in block.methods.iter().filter(|_| plain) {
         tokens.push((Token::Ident("extern".into()), method.source[0].1.clone()));
-        method.write(&types, &mut tokens);
+        method.write(&types, tokens);
+    }
+    for method in &block.generic_methods {
+        for own in methods.get(method.name).into_iter().flatten() {
+            if own.len() != method.parameters {
+                continue;
+            }
+            let position = &source[method.at].1;
+            tokens.push((Token::Ident("extern".into()), position.clone()));
+            written.insert(tokens.len());
+            tokens.extend_from_slice(&source[method.at..method.at + 2]);
+            write_instance_arguments(tokens, own, position);
+            let types = [types.as_slice(), &type_arguments(own)?].concat();
+            method.contract.write(&types, tokens);
+        }
     }
     tokens.push((Token::RBrace, position));
-    Ok(tokens)
+    Ok(())
+}
+
+/// The `<i32, u8>` after a written instance's name.
+fn write_instance_arguments(
+    tokens: &mut Vec<Spanned>,
+    arguments: &[String],
+    position: &SourcePosition,
+) {
+    tokens.push((Token::LessThan, position.clone()));
+    for (at, argument) in arguments.iter().enumerate() {
+        if at > 0 {
+            tokens.push((Token::Comma, position.clone()));
+        }
+        tokens.push((Token::Ident(argument.clone()), position.clone()));
+    }
+    tokens.push((Token::GreaterThan, position.clone()));
 }
 
 pub(super) fn type_arguments(arguments: &[String]) -> Result<Vec<Vec<Token>>, ClickError> {
@@ -830,14 +915,7 @@ fn instance(
         source[start].clone(),
     ];
     tokens.extend(source[block.path_start..block.path_end].iter().cloned());
-    tokens.push((Token::LessThan, position.clone()));
-    for (at, argument) in arguments.iter().enumerate() {
-        if at > 0 {
-            tokens.push((Token::Comma, position.clone()));
-        }
-        tokens.push((Token::Ident(argument.clone()), position.clone()));
-    }
-    tokens.push((Token::GreaterThan, position.clone()));
+    write_instance_arguments(&mut tokens, arguments, &position);
     write_specialized_contract(&mut tokens, block, arguments, &renaming, Some(parameters))?;
     Ok(tokens)
 }
@@ -1126,8 +1204,8 @@ mod tests {
             &name(&["m", "Pick"], &["T", "i32"]),
             "",
         ));
-        let instances =
-            BTreeMap::from([(key, BTreeSet::from([vec!["bool".into(), "i32".into()]]))]);
+        let arguments = vec!["bool".into(), "i32".into()];
+        let instances = BTreeMap::from([(key, BTreeMap::from([(arguments, BTreeMap::new())]))]);
         let (tokens, _, written) = expand_generic_functions(
             tokens,
             positions,

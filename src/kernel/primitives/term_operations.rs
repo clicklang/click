@@ -1504,6 +1504,15 @@ mod index_order_guard_tests {
 }
 
 impl AddressOffset {
+    /// Whether an index of this offset is a 64-bit value.
+    pub(in crate::kernel) fn has_wide_index(&self) -> bool {
+        match self.view() {
+            OffsetView::Int64Scaled { .. } => true,
+            OffsetView::Add(left, right) => left.has_wide_index() || right.has_wide_index(),
+            _ => false,
+        }
+    }
+
     /// Match sums in written order. Only equally scaled int32 leaves
     /// consult the caller's equality relation.
     pub(in crate::kernel) fn matches_with_int32_indices(
