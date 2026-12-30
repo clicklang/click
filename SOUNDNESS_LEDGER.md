@@ -5230,3 +5230,4 @@ generated in resource bodies. Speed not measured.
 - 23:41 (real, 12-30): #8312 merged; #8313, #8215 queued. 330 cleared by 23 (548 wrong, 0 accepted, master 24; 12 of 265 correct lost, split `if r == g` repairs each); merged with 60617a3c2f as 0b3131596a, Clippy running; waits for 3's last sets. 523's first 1,000 on 768cd213c5: 0 wrong accepted (master 101).
 - 23:49 (real, 12-30): #8313 (fold message) and #8215 (569, 578, 581, block headers, contested names) merged. 330's merged head passes Clippy.
 - 23:56 (real, 12-30): #8315 opened for 330 (0b3131596a); 3: ~5,570 wrong programs, none accepted. 523 = 768cd213c5 + master = 85d98c3c8f, Clippy running, then opened (29 of 171 wrong ones stay). 579: none of 21's 5,807 lost, gate running.
+- 23:56 (real, 12-30): #8316 opened for 523 (85d98c3c8f).
