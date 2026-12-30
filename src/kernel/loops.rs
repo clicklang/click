@@ -4,7 +4,9 @@ use super::borrows::{
 };
 use super::prelude::*;
 pub use overwritten_locals::LocalsLeftFreed;
-pub(super) use overwritten_locals::{FreedMark, local_freed_mark};
+pub(super) use overwritten_locals::{
+    FreedMark, local_freed_mark, pointers_only_an_arm_knows_freed,
+};
 use overwritten_locals::{
     freed_local_read_next_pass, pointers_overwritten_before_read, settle_marks,
     with_equal_pointers_freed,
@@ -1139,14 +1141,24 @@ fn loop_state_components_match_at_back_edge_inner(
     if !top_state
         .memory()
         .heap
-        .has_same_allocation_lifetimes_up_to_ended(&next_state.memory().heap)
-        || !super::functions::new_marks_touch_only_folded_memory(top_state, next_state, assumptions)
+        .has_same_allocation_lifetimes_up_to_ended(&next_state.memory().heap, |object, size| {
+            super::functions::every_value_is_written(
+                next_state.memory(),
+                &next_state.memory_point(),
+                object,
+                size,
+                assumptions,
+            )
+        })
     {
         changed.push("heap allocation lifetime");
     }
     // The head trusts its clauses' claims of written bytes, which a copy of
     // possibly unwritten ones ends.
-    if top_state.memory().holds_copied_unwritten() != next_state.memory().holds_copied_unwritten() {
+    if !super::functions::new_marks_touch_only_folded_memory(top_state, next_state, assumptions)
+        || top_state.memory().holds_copied_unwritten()
+            != next_state.memory().holds_copied_unwritten()
+    {
         changed.push("which bytes are initialized: the loop body leaves memory uninitialized that was initialized at the loop head");
     }
     // The read authority an owned instance publishes is an observation of
@@ -7473,6 +7485,14 @@ fn rebind_one_loop_binder_instance(
         }
         selected
     };
+    // A loan is keyed by its actual identity and fixed arguments. Only
+    // the exact match above may carry it. Renaming the folded instance
+    // would detach it from the ledger and expose it as an exclusive owner.
+    if state.is_shared_input(identity) || state.is_shared_input(selected.identity()) {
+        return Err(LoopResourceFailure::Tactic(format!(
+            "loop binder `{binder}` cannot rebind a shared input"
+        )));
+    }
     claimed.insert(identity);
     let held = ResourceFact::own(Resource::Instance(selected.clone()));
     let Some(rebound) = ResourceInstance::new_with_resource_arguments(

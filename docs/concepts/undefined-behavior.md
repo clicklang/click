@@ -252,10 +252,6 @@ converted. Write `ensures result == x` where it holds
 `mdtests/a_pointer_is_stepped_after_a_call_that_returns_its_block.md`). The same
 holds after a loop whose passes make such a call
 (`mdtests/a_pointer_is_not_usable_after_a_loop_that_may_replace_its_block.md`).
-A call that takes a resource and frees its block frees every pointer known to be
-equal to a field that the body ties to that block, as `fact o->item == item` does. A
-pointer tied to a field of another resource stays usable
-(`mdtests/a_pointer_tied_to_the_field_of_another_owner_is_used_after_a_call_frees_a_block.md`).
 
 Where branches join, or a loop with several ways out ends, a local that holds a
 different pointer on each path may be any of them. It is freed once one of those
@@ -281,6 +277,11 @@ that, split the proof before the `if`, with the rest in each arm
 (`mdtests/a_pointer_is_used_after_one_path_replaced_its_block.md`,
 `mdtests/a_pointer_is_used_after_a_break_that_replaced_its_block.md`,
 `mdtests/a_pointer_is_not_used_after_a_box_that_one_path_refilled_frees_its_block.md`).
+If only facts of one arm say that a pointer is to a block that arm freed, as a call's
+`ensures b->p == old(b->p)` may, it counts as freed after the join too
+(`mdtests/a_pointer_that_only_one_arm_knows_freed_is_not_used_after_the_join.md`,
+`mdtests/a_joined_pointer_that_only_its_arm_knows_freed_is_not_used.md`,
+`mdtests/a_joined_pointer_that_each_arm_read_again_is_used.md`).
 The arms are followed
 back to at most 64 pointers; a local that joins more counts as freed after any
 free. A memory cell that the arms leave different is not covered, which is a known
@@ -684,9 +685,9 @@ new allocation or does not check the comparison:
   integer member, or was copied to in an arm of an `if`;
 - of integers whose bytes were copied from the pointers one part at a time by
   the program, or by a called function, unless its contract states the copy as
-  `memcpy`'s does: with `owns uninitialized(d[0..n])` and
-  `ensures representation(d[0..n]) == old(representation(s[0..n]))`. Copies by
-  `memcpy` and `memmove` are checked, back through the last 16 writes;
+  `memcpy`'s does, with
+  `ensures representation(d[0..n]) == old(representation(s[0..n]))`. Such copies
+  are checked, back through the last 16 writes;
 - of the two integers after each is converted to floating point, as in
   `(double)(uintptr_t)q == (double)(uintptr_t)n`;
 - of each integer with a third one, as in

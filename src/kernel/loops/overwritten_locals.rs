@@ -620,6 +620,49 @@ pub(in crate::kernel) fn local_freed_mark(
     Some(mark.cloned().unwrap_or(FreedMark::Freed))
 }
 
+/// The pointers that `facts` state equal to another.
+fn pointers_stated_equal<'a>(facts: impl Iterator<Item = &'a Proposition>) -> BTreeSet<Address> {
+    let mut equal = BTreeSet::new();
+    for fact in facts {
+        crate::instrumentation::record_deterministic_work(1);
+        if let Proposition::ConditionIs(condition, true) = fact {
+            condition.with_written_pointer_equality(|pair| match pair {
+                WrittenPointerEquality::Address(pair) => equal.extend(pair.map(Address::clone)),
+                WrittenPointerEquality::Pointer(pair) => {
+                    equal.extend(pair.map(|pointer| pointer.address().clone()))
+                }
+                WrittenPointerEquality::Offset(_) => {}
+            });
+        }
+    }
+    equal
+}
+
+/// The pointers that only `arm`'s own facts show to be freed, where it joins another
+/// arm that `start` led to, each with the size of the block. The join keeps none of
+/// those facts. Reads what the arm added to the facts at `root`, if it freed anything.
+pub(in crate::kernel) fn pointers_only_an_arm_knows_freed(
+    start: &ExecutionState,
+    arm: &ExecutionState,
+    facts: &crate::kernel::proof::PureFactStore,
+    root: &crate::kernel::proof::PureFactStore,
+) -> Vec<(Address, Option<AllocationSize>)> {
+    let memory = arm.memory();
+    if memory.blocks_freed_since(start.memory()).next().is_none() {
+        return Vec::new();
+    }
+    let added = facts.introduced_since(root).unwrap_or_default();
+    pointers_stated_equal(added.iter())
+        .into_iter()
+        .filter_map(|pointer| {
+            let block = freed_allocation_at(arm, &pointer, facts.assumptions())?;
+            let known = freed_allocation_at(arm, &pointer, root.assumptions()).is_some();
+            let size = || memory.heap.deallocated_allocations.get(&block).cloned();
+            (!known).then(|| (pointer, size().flatten()))
+        })
+        .collect()
+}
+
 /// `state` as the paths after a loop may use it. A loop's exit keeps few of
 /// the facts its body proved. A pointer that one of them states equal to a
 /// freed one is recorded as freed, since later uses can't ask that fact.
@@ -632,19 +675,7 @@ pub(super) fn with_equal_pointers_freed(
     if state.memory().heap.deallocated_allocations.is_empty() {
         return state;
     }
-    let mut equal = BTreeSet::new();
-    for fact in facts.fact_iter() {
-        crate::instrumentation::record_deterministic_work(1);
-        if let Proposition::ConditionIs(condition, true) = fact.proposition() {
-            condition.with_written_pointer_equality(|pair| match pair {
-                WrittenPointerEquality::Address(pair) => equal.extend(pair.map(Address::clone)),
-                WrittenPointerEquality::Pointer(pair) => {
-                    equal.extend(pair.map(|pointer| pointer.address().clone()))
-                }
-                WrittenPointerEquality::Offset(_) => {}
-            });
-        }
-    }
+    let equal = pointers_stated_equal(facts.fact_iter().map(|fact| fact.proposition()));
     if equal.is_empty() {
         return state;
     }
