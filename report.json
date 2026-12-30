@@ -1,8 +1,8 @@
 {
- "commit": "5976a08b9836b8f28458951c17d3bb12737a4b0d",
- "run_url": "https://github.com/clicklang/click/actions/runs/52546540511",
- "date": "2026-12-29",
- "previous_commit": "11bbb1953ea1fcd4477cd0fa480fc489a64f4c37",
+ "commit": "ea4c65cd9f530b3e1b138c6e09f26e77ea9504e6",
+ "run_url": "https://github.com/clicklang/click/actions/runs/52767408819",
+ "date": "2026-12-30",
+ "previous_commit": "5976a08b9836b8f28458951c17d3bb12737a4b0d",
  "jobs": [
   {
    "job": "slow-tests",
@@ -10,7 +10,7 @@
   },
   {
    "job": "expansion-audit",
-   "result": "success"
+   "result": "failure"
   },
   {
    "job": "raise-lower-audit",
@@ -28,176 +28,313 @@
  "phases": [
   {
    "name": "expansion",
-   "seconds": 2231,
-   "status": 0
+   "seconds": 2187,
+   "status": 1
   },
   {
    "name": "fact-stability",
-   "seconds": 146,
+   "seconds": 158,
    "status": 0
   },
   {
    "name": "raise-lower",
-   "seconds": 152,
+   "seconds": 194,
    "status": 0
   },
   {
    "name": "clippy",
-   "seconds": 193,
+   "seconds": 186,
    "status": 0
   },
   {
    "name": "tests-1/3",
-   "seconds": 2186,
+   "seconds": 1923,
    "status": 100
   },
   {
    "name": "fixtures",
-   "seconds": 277,
+   "seconds": 238,
    "status": 100
   },
   {
    "name": "tests-2/3",
-   "seconds": 2807,
+   "seconds": 2858,
    "status": 100
   },
   {
    "name": "tests-3/3",
-   "seconds": 2556,
+   "seconds": 1842,
    "status": 100
   }
  ],
  "failures": [
   {
-   "kind": "integration",
-   "name": "cjson",
-   "summary": "failed: cjson-parse-string-tokens.click",
-   "seconds": 74.0,
-   "reproduce": "scripts/integrations.sh cjson",
-   "id": "integration:cjson",
+   "kind": "audit",
+   "name": "mdtests/cpp_a_byte_of_a_generic_value_is_named_by_its_offset.md:37:52",
+   "summary": "expanded source: could not locate `cpp_a_byte_of_a_generic_value_is_named_by_its_offset.md:35:3` in the rewritten sidecar: cpp_a_byte_of_a_generic_value_is_named_by_its_offset.md:41: expected `)`, got identifier `as`",
+   "seconds": 0.0,
+   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/cpp_a_byte_of_a_generic_value_is_named_by_its_offset.md:37:52 mdtests/cpp_a_byte_of_a_generic_value_is_named_by_its_offset.md",
+   "id": "audit:mdtests/cpp_a_byte_of_a_generic_value_is_named_by_its_offset.md:37:52",
    "status": "new",
-   "signature": "failed: cjson-parse-string-tokens.click"
+   "signature": "expected `\u2026`, got identifier `\u2026`"
+  },
+  {
+   "kind": "audit",
+   "name": "mdtests/snprintf_character_and_percent.md",
+   "summary": "`snprintf_character_and_percent.md:27:3 (in run)` tactic 6: `step()` requires an explicit prerequisite proof (precondition clause 5 of `snprintf`)",
+   "seconds": 0.0,
+   "reproduce": "cargo run --release --bin click -- audit mdtests/snprintf_character_and_percent.md",
+   "id": "audit:mdtests/snprintf_character_and_percent.md",
+   "status": "new",
+   "signature": "`\u2026` tactic N: `\u2026` requires an explicit prerequisite proof (precondition clause N of `\u2026`)"
+  },
+  {
+   "kind": "audit",
+   "name": "mdtests/snprintf_length_modifiers.md",
+   "summary": "`snprintf_length_modifiers.md:29:3 (in fmt)` proof step implicit step (implicit tail): path 0, tactic 2: checked outcome `implicit tail` search did not retain a complete proof for `snprintf_length_modifiers.md:18:5 (in fmt)`",
+   "seconds": 0.0,
+   "reproduce": "cargo run --release --bin click -- audit mdtests/snprintf_length_modifiers.md",
+   "id": "audit:mdtests/snprintf_length_modifiers.md",
+   "status": "new",
+   "signature": "`\u2026` proof step implicit step (implicit tail): path N, tactic N: checked outcome `\u2026` search did not retain a complete pro"
+  },
+  {
+   "kind": "audit",
+   "name": "mdtests/user_tactic_infers_inputs.md:27:5",
+   "summary": "retained replay: `user_tactic_infers_inputs.md:24:3 (in caller)` proof step tactic 0: could not lower `have` proposition: `item.revision` reads a field of `item`, which is not held here; no checked fold or unfold of this instance is recorded here; no held field value is available to bind",
+   "seconds": 0.0,
+   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/user_tactic_infers_inputs.md:27:5 mdtests/user_tactic_infers_inputs.md",
+   "id": "audit:mdtests/user_tactic_infers_inputs.md:27:5",
+   "status": "new",
+   "signature": "`\u2026` reads a field of `\u2026`, which is not held here; no checked fold or unfold of this instance is recorded here; no held f"
+  },
+  {
+   "kind": "integration",
+   "name": "json-c-printbuf-append",
+   "summary": "unsuccessful search: `close()` failed for `printbuf-append.click:118:3 (in printbuf_memappend)`",
+   "seconds": 4.0,
+   "reproduce": "scripts/integrations.sh json-c-printbuf-append",
+   "id": "integration:json-c-printbuf-append",
+   "status": "new",
+   "signature": "unsuccessful search: `\u2026` failed for `\u2026`"
+  },
+  {
+   "kind": "mdtest",
+   "name": "snprintf_character_and_percent.md",
+   "summary": "expected pass, but failed: `16:3 (in run)` tactic 6: `step()` requires an explicit prerequisite proof (precondition clause 5 of `snprintf`)",
+   "seconds": 0.2,
+   "reproduce": "RUST_MIN_STACK=8388608 MDTEST_FILTER=snprintf_character_and_percent.md cargo test --test mdtests -- --exact mdtests",
+   "id": "mdtest:snprintf_character_and_percent.md",
+   "status": "new",
+   "signature": "expected pass, but failed: `\u2026` tactic N: `\u2026` requires an explicit prerequisite proof (precondition clause N of `\u2026`)"
+  },
+  {
+   "kind": "mdtest",
+   "name": "snprintf_length_modifiers.md",
+   "summary": "expected pass, but failed: `18:3 (in fmt)` proof step implicit step (implicit tail): path 0, tactic 2: checked outcome `implicit tail` search did not retain a complete proof for `7:5 (in fmt)`",
+   "seconds": 0.05,
+   "reproduce": "RUST_MIN_STACK=8388608 MDTEST_FILTER=snprintf_length_modifiers.md cargo test --test mdtests -- --exact mdtests",
+   "id": "mdtest:snprintf_length_modifiers.md",
+   "status": "new",
+   "signature": "checked outcome `\u2026` search did not retain a complete proof for `\u2026`"
+  },
+  {
+   "kind": "test",
+   "name": "click-verifier surface::proof::raise_lower_audit::tests::a_static_array_element_at_a_loop_index_raises_its_index",
+   "summary": "[",
+   "seconds": 1.51,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::proof::raise_lower_audit::tests::a_static_array_element_at_a_loop_index_raises_its_index)'",
+   "id": "test:click-verifier surface::proof::raise_lower_audit::tests::a_static_array_element_at_a_loop_index_raises_its_index",
+   "status": "new",
+   "signature": "["
+  },
+  {
+   "kind": "test",
+   "name": "click-verifier surface::tests::expansion_tests::cpp_generic_field_reads_through_an_object_field_expand_and_replay",
+   "summary": "import click::integer;",
+   "seconds": 0.69,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::tests::expansion_tests::cpp_generic_field_reads_through_an_object_field_expand_and_replay)'",
+   "id": "test:click-verifier surface::tests::expansion_tests::cpp_generic_field_reads_through_an_object_field_expand_and_replay",
+   "status": "new",
+   "signature": "import click::integer;"
+  },
+  {
+   "kind": "test",
+   "name": "click-verifier surface::tests::scaling_tests::mixed_width_owned_entry_work_is_independent_of_segment_length",
+   "summary": "assertion `left == right` failed: length 1024: full entry work depends on numeric length",
+   "seconds": 0.25,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --lib -E 'test(=surface::tests::scaling_tests::mixed_width_owned_entry_work_is_independent_of_segment_length)'",
+   "id": "test:click-verifier surface::tests::scaling_tests::mixed_width_owned_entry_work_is_independent_of_segment_length",
+   "status": "new",
+   "signature": "assertion `\u2026` failed: length N: full entry work depends on numeric length"
+  },
+  {
+   "kind": "test",
+   "name": "clicklang::bitcoin_core_money_range pinned_spanreader_read_verifies_and_replays_both_outcomes_offline",
+   "summary": "called `Result::unwrap()` on an `Err` value: `SpanReaderRead.click:15:3 (in SpanReader::read)` proof step tactic 25: `requires forall (k: uint64) { 0u64 <= k and k < copy_size implies defined(load<uint8>((input_pointer + k))) }` matches no obligation this step leaves open: it does not require it; i\u2026",
+   "seconds": 3.44,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test bitcoin_core_money_range -E 'test(=pinned_spanreader_read_verifies_and_replays_both_outcomes_offline)'",
+   "id": "test:clicklang::bitcoin_core_money_range pinned_spanreader_read_verifies_and_replays_both_outcomes_offline",
+   "status": "new",
+   "signature": "it does not require it; i\u2026"
+  },
+  {
+   "kind": "test",
+   "name": "clicklang::compiler_import compiler_import_refuses_unmodeled_system_headers_by_name",
+   "summary": "unit `main`: preprocess main.c: compiler exited with exit status: 1: main.c:1:10: fatal error: openssl/ssl.h: No such file or directory",
+   "seconds": 0.33,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test compiler_import -E 'test(=compiler_import_refuses_unmodeled_system_headers_by_name)'",
+   "id": "test:clicklang::compiler_import compiler_import_refuses_unmodeled_system_headers_by_name",
+   "status": "new",
+   "signature": "No such file or directory"
+  },
+  {
+   "kind": "test",
+   "name": "clicklang::cpp_import cpp_reference_into_destroyed_local_backing_cannot_be_read_offline",
+   "summary": "called `Result::unwrap()` on an `Err` value: `expired.click:17:27 (in run)` tactic 0: `step()` produced undefined behavior: use of a pointer to a local whose lifetime has ended: its value is indeterminate proof context:   pure facts: [at(<state A>, cell.value) == input, at(<state B>, cell.state) ==\u2026",
+   "seconds": 0.48,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test cpp_import -E 'test(=cpp_reference_into_destroyed_local_backing_cannot_be_read_offline)'",
+   "id": "test:clicklang::cpp_import cpp_reference_into_destroyed_local_backing_cannot_be_read_offline",
+   "status": "new",
+   "signature": "[at(<state A>, cell.value) == input, at(<state B>, cell.state) ==\u2026"
+  },
+  {
+   "kind": "test",
+   "name": "clicklang::examples separation_history_repairs_expand_and_replay",
+   "summary": "`ensures region->arena->data[r.start + index] == value;",
+   "seconds": 3.95,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test examples -E 'test(=separation_history_repairs_expand_and_replay)'",
+   "id": "test:clicklang::examples separation_history_repairs_expand_and_replay",
+   "status": "new",
+   "signature": "`ensures region->arena->data[r.start + index] == value;"
+  },
+  {
+   "kind": "test",
+   "name": "clicklang::rust_import charon_a_destructor_contract_at_an_instance_has_no_body_to_verify",
+   "summary": "assertion `left == right` failed: unsuccessful search: `borrow.click:17:11 (in pairs::release)` tactic 1",
+   "seconds": 1.44,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test rust_import -E 'test(=charon_a_destructor_contract_at_an_instance_has_no_body_to_verify)'",
+   "id": "test:clicklang::rust_import charon_a_destructor_contract_at_an_instance_has_no_body_to_verify",
+   "status": "new",
+   "signature": "assertion `\u2026` failed: unsuccessful search: `\u2026` tactic N"
+  },
+  {
+   "kind": "test",
+   "name": "clicklang::rust_import charon_copy_bound_is_local_to_the_binder",
+   "summary": "`3:4 (in borrow::discard)` tactic 0: `step()` requires an explicit prerequisite proof (precondition clause 2 of `__rust_q_I3_mem_I4_drop_A1_T`)",
+   "seconds": 1.33,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test rust_import -E 'test(=charon_copy_bound_is_local_to_the_binder)'",
+   "id": "test:clicklang::rust_import charon_copy_bound_is_local_to_the_binder",
+   "status": "new",
+   "signature": "`\u2026` tactic N: `\u2026` requires an explicit prerequisite proof (precondition clause N of `\u2026`)"
+  },
+  {
+   "kind": "test",
+   "name": "clicklang::rust_import charon_generic_structs_pass_through_calls_and_loops",
+   "summary": "`3:4 (in borrow::dis)` tactic 0: `step()` requires an explicit prerequisite proof (precondition clause 2 of `__rust_q_I3_mem_I4_drop_A28___rust_q_I6_borrow_I1_W_A1_T`)   unproved obligation: `click::rust::destruct::ready<T>(call(mem::drop<borrow::W<T>>, 0).parameter(x).v) == true`",
+   "seconds": 0.63,
+   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test rust_import -E 'test(=charon_generic_structs_pass_through_calls_and_loops)'",
+   "id": "test:clicklang::rust_import charon_generic_structs_pass_through_calls_and_loops",
+   "status": "new",
+   "signature": "`\u2026` tactic N: `\u2026` requires an explicit prerequisite proof (precondition clause N of `\u2026`)   unproved obligation: `\u2026`"
   },
   {
    "kind": "mdtest",
    "name": "array_fact_does_not_survive_a_callee_that_frees_the_array.md",
    "summary": "expected failure containing `a fact about `a` as a whole does not carry across the release of `a`. Only a step the kernel proves leaves the whole object alone carries one, and a stated `separate(...)` is not read here.`, got ``26:3 (in caller)` tactic 10: `have` failed for `icount(a, 0, 1) == 5`: `\u2026",
-   "seconds": 0.21,
+   "seconds": 0.16,
    "reproduce": "RUST_MIN_STACK=8388608 MDTEST_FILTER=array_fact_does_not_survive_a_callee_that_frees_the_array.md cargo test --test mdtests -- --exact mdtests",
    "id": "mdtest:array_fact_does_not_survive_a_callee_that_frees_the_array.md",
-   "status": "new",
+   "status": "persisting",
    "signature": "expected failure containing `\u2026`a`\u2026`a`\u2026`separate(...)`\u2026`, got `\u2026`N:N (in caller)`\u2026`have`\u2026`icount(a, N, N) == N`\u2026`\u2026"
   },
   {
    "kind": "mdtest",
    "name": "symbolic_owned_pieces_caller_must_prove_separation.md",
    "summary": "expected failure containing `missing resource fact`, got ``22:1 (in call_pieces)` tactic 0: `step()` could not verify C operation: call cannot finish with unresolved proof obligations: context: memory borrowed by two arguments must be separate",
-   "seconds": 0.13,
+   "seconds": 0.11,
    "reproduce": "RUST_MIN_STACK=8388608 MDTEST_FILTER=symbolic_owned_pieces_caller_must_prove_separation.md cargo test --test mdtests -- --exact mdtests",
    "id": "mdtest:symbolic_owned_pieces_caller_must_prove_separation.md",
-   "status": "new",
+   "status": "persisting",
    "signature": "memory borrowed by two arguments must be separate"
-  },
-  {
-   "kind": "test",
-   "name": "clicklang::rust_import adler2_helpers::charon_adler2_resumed_client_tools_check_all_original_bodies",
-   "summary": "[\"expand\", \"--claim\", \"/tmp/click-rust-fixture-part-27364-0/design/adler32/project/adler2/borrow.click:4219:3\", \"--in-place\"]: stdout: stderr: click: expanding `adler_resumed::resumed` grouped contract proof at line 4219, column 3: the expansion did not parse as Click (report this as a bug)",
-   "seconds": 77.97,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test rust_import -E 'test(=adler2_helpers::charon_adler2_resumed_client_tools_check_all_original_bodies)'",
-   "id": "test:clicklang::rust_import adler2_helpers::charon_adler2_resumed_client_tools_check_all_original_bodies",
-   "status": "new",
-   "signature": "the expansion did not parse as Click (report this as a bug)"
-  },
-  {
-   "kind": "test",
-   "name": "clicklang::rust_import charon_stack_transport_repairs_expand_and_replay",
-   "summary": "recursive-drop: expanding `__rust_q_I14_recursive_drop_T36___rust_q_I14_recursive_drop_I5_Stack_I3_pop` grouped contract proof at line 104, column 7: the expansion did not parse as Click (report this as a bug)",
-   "seconds": 0.93,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test rust_import -E 'test(=charon_stack_transport_repairs_expand_and_replay)'",
-   "id": "test:clicklang::rust_import charon_stack_transport_repairs_expand_and_replay",
-   "status": "new",
-   "signature": "recursive-drop: expanding `\u2026` grouped contract proof at line N, column N: the expansion did not parse as Click (report t"
-  },
-  {
-   "kind": "test",
-   "name": "clicklang::rust_import charon_vector_loan_proofs_expand_and_replay",
-   "summary": "write_right: expanding `__rust_q_I16_borrowed_vectors_I11_write_right` grouped contract proof at line 538, column 3: the expansion did not parse as Click (report this as a bug)",
-   "seconds": 101.43,
-   "reproduce": "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1 cargo nextest run --run-ignored all --test rust_import -E 'test(=charon_vector_loan_proofs_expand_and_replay)'",
-   "id": "test:clicklang::rust_import charon_vector_loan_proofs_expand_and_replay",
-   "status": "new",
-   "signature": "write_right: expanding `\u2026` grouped contract proof at line N, column N: the expansion did not parse as Click (report this"
   }
  ],
  "fixed": [
-  "audit:examples/rbtree/rbtree-augmented/rbtree_size_insert_mirrored_double_rotation.click",
-  "example:rbtree/rbtree-augmented",
-  "test:click-verifier surface::proof::proof_object::tests::contextual_store_step_scales_with_unrelated_named_facts",
-  "test:clicklang::bin/click tests::documented_entry_restrictions_report_contract_errors",
-  "test:clicklang::examples rbtree_sized_mirrored_double_rotation_retained_session_expansion_rechecks"
+  "integration:cjson",
+  "test:clicklang::rust_import adler2_helpers::charon_adler2_resumed_client_tools_check_all_original_bodies",
+  "test:clicklang::rust_import charon_stack_transport_repairs_expand_and_replay",
+  "test:clicklang::rust_import charon_vector_loan_proofs_expand_and_replay"
  ],
  "not_run": [],
- "groups": [],
+ "groups": [
+  {
+   "signature": "`\u2026` tactic N: `\u2026` requires an explicit prerequisite proof (precondition clause N of `\u2026`)",
+   "ids": [
+    "audit:mdtests/snprintf_character_and_percent.md",
+    "test:clicklang::rust_import charon_copy_bound_is_local_to_the_binder"
+   ]
+  }
+ ],
  "slowest": [
   {
    "id": "test:click-verifier surface::tests::execution_tests::every_mdtest_names_each_read_once",
-   "seconds": 829.82
+   "seconds": 609.45
   },
   {
    "id": "test:clicklang::compiler_import pinned_zlib_full_stream_matches_checked_shared_specification_offline",
-   "seconds": 365.11
-  },
-  {
-   "id": "test:clicklang::compiler_import pinned_zlib_incremental_c_matches_checked_shared_specification_offline",
-   "seconds": 301.94
+   "seconds": 370.32
   },
   {
    "id": "test:clicklang::rust_import charon_a_mutable_reference_cannot_exchange_the_loan_it_holds",
-   "seconds": 298.89
-  },
-  {
-   "id": "test:clicklang::compiler_import pinned_zlib_canonical_seed_matches_checked_shared_specification_offline",
-   "seconds": 268.93
-  },
-  {
-   "id": "test:clicklang::rust_import adler2_helpers::charon_adler2_general_compute_tools_recheck_original_contract",
-   "seconds": 238.52
-  },
-  {
-   "id": "test:clicklang::rust_import adler2_helpers::adler32_prepared_demonstration_verifies_offline",
-   "seconds": 238.01
+   "seconds": 299.42
   },
   {
    "id": "test:clicklang::compiler_import pinned_zlib_canonical_seed_lemmas_have_checked_bodies",
-   "seconds": 228.38
+   "seconds": 242.94
   },
   {
-   "id": "test:clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_tools_recheck_original_contract",
-   "seconds": 224.68
+   "id": "test:clicklang::compiler_import pinned_zlib_incremental_c_matches_checked_shared_specification_offline",
+   "seconds": 236.43
   },
   {
-   "id": "test:clicklang::compiler_import pinned_zlib_stream_matches_checked_shared_specification_offline",
-   "seconds": 223.38
+   "id": "test:clicklang::rust_import adler2_helpers::adler32_prepared_demonstration_verifies_offline",
+   "seconds": 231.95
   },
   {
-   "id": "test:clicklang::compiler_import pinned_zlib_seeded_batch_lemmas_have_checked_bodies",
-   "seconds": 200.31
+   "id": "test:clicklang::compiler_import pinned_zlib_canonical_seed_matches_checked_shared_specification_offline",
+   "seconds": 206.62
+  },
+  {
+   "id": "test:clicklang::rust_import adler2_helpers::charon_adler2_general_compute_tools_recheck_original_contract",
+   "seconds": 191.95
   },
   {
    "id": "test:clicklang::compiler_import pinned_zlib_repeated_blocks_match_checked_shared_specification_offline",
-   "seconds": 182.1
+   "seconds": 189.31
   },
   {
-   "id": "test:clicklang::compiler_import pinned_zlib_full_stream_lemmas_have_checked_bodies",
-   "seconds": 161.25
-  },
-  {
-   "id": "test:clicklang::compiler_import pinned_zlib_nmax_batch_matches_checked_shared_specification_offline",
-   "seconds": 140.87
+   "id": "test:clicklang::compiler_import pinned_zlib_stream_matches_checked_shared_specification_offline",
+   "seconds": 171.55
   },
   {
    "id": "test:clicklang::compiler_import pinned_zlib_sixteen_block_matches_checked_shared_specification_offline",
-   "seconds": 140.78
+   "seconds": 145.0
+  },
+  {
+   "id": "test:clicklang::rust_import adler2_helpers::charon_adler2_small_batch_compute_tools_recheck_original_contract",
+   "seconds": 133.71
+  },
+  {
+   "id": "test:clicklang::rust_import adler2_helpers::charon_adler2_public_serial_tails_tools_check_all_original_bodies",
+   "seconds": 132.19
+  },
+  {
+   "id": "test:clicklang::rust_import adler2_helpers::charon_adler2_public_boundaries_tools_check_all_original_bodies",
+   "seconds": 124.52
+  },
+  {
+   "id": "test:clicklang::compiler_import pinned_zlib_full_stream_lemmas_have_checked_bodies",
+   "seconds": 121.93
   }
  ],
  "counts": [
@@ -211,23 +348,23 @@
   {
    "audit": "fact-stability",
    "outcome": "checked",
-   "count": 1023944,
-   "previous": 1013067,
+   "count": 941675,
+   "previous": 1023944,
    "rose": false
   },
   {
    "audit": "fact-stability",
    "outcome": "tracked",
-   "count": 242,
+   "count": 96,
    "previous": 242,
    "rose": false
   },
   {
    "audit": "fact-stability",
    "outcome": "unexpected",
-   "count": 0,
-   "previous": 1,
-   "rose": false
+   "count": 2,
+   "previous": 0,
+   "rose": true
   },
   {
    "audit": "fact-stability",
@@ -239,22 +376,22 @@
   {
    "audit": "fact-stability",
    "outcome": "refused",
-   "count": 242,
+   "count": 96,
    "previous": 242,
    "rose": false
   },
   {
    "audit": "raise-lower",
    "outcome": "failing",
-   "count": 33,
-   "previous": 115,
+   "count": 14,
+   "previous": 33,
    "rose": false
   },
   {
    "audit": "raise-lower",
    "outcome": "checked",
-   "count": 197662,
-   "previous": 195180,
+   "count": 205264,
+   "previous": 197662,
    "rose": false
   },
   {
@@ -267,367 +404,334 @@
   {
    "audit": "raise-lower",
    "outcome": "unexpected",
-   "count": 0,
-   "previous": 1,
-   "rose": false
+   "count": 2,
+   "previous": 0,
+   "rose": true
   },
   {
    "audit": "raise-lower",
    "outcome": "differs",
    "count": 9,
-   "previous": 84,
+   "previous": 9,
    "rose": false
   },
   {
    "audit": "raise-lower",
    "outcome": "same",
-   "count": 197632,
-   "previous": 195085,
+   "count": 205250,
+   "previous": 197632,
    "rose": false
   },
   {
    "audit": "raise-lower",
-   "outcome": "unlowered",
-   "count": 8,
-   "previous": 7,
-   "rose": true
-  },
-  {
-   "audit": "raise-lower",
    "outcome": "unraised",
-   "count": 16,
-   "previous": 24,
+   "count": 5,
+   "previous": 16,
    "rose": false
   }
  ],
  "failure_first_seen": {
-  "f555def314cb": "2026-12-23 50b6018b62ac",
-  "7adf8380ad41": "2026-12-23 50b6018b62ac",
-  "64b63c01740f": "2026-12-23 50b6018b62ac",
-  "c1bfbcd948ee": "2026-12-25 7cd2653e01ba",
-  "dc1c5946650a": "2026-12-29 5976a08b9836",
-  "2fc0f218ab69": "2026-12-29 5976a08b9836",
-  "db9f85d33b0d": "2026-12-29 5976a08b9836",
-  "612dac252c3c": "2026-12-29 5976a08b9836",
-  "d8a8e23fc63c": "2026-12-29 5976a08b9836",
-  "268ac1b9921c": "2026-12-29 5976a08b9836",
-  "7c8a500f28ef": "2026-12-24 98b485c25928",
-  "78ded892210e": "2026-12-25 7cd2653e01ba",
-  "9dd2786a9ad4": "2026-12-25 7cd2653e01ba",
-  "4b948ece08f6": "2026-12-25 7cd2653e01ba",
-  "cc1758a3600c": "2026-12-25 7cd2653e01ba",
-  "bebb16537ba2": "2026-12-23 50b6018b62ac",
-  "aa2abe5757e3": "2026-12-26 e3e13af0e9c1",
-  "562b0aa20467": "2026-12-26 e3e13af0e9c1",
-  "9d42e9658f0d": "2026-12-23 50b6018b62ac",
-  "8f5e831b6eac": "2026-12-23 50b6018b62ac",
-  "59790097b20a": "2026-12-26 e3e13af0e9c1",
-  "514ed61bceaa": "2026-12-26 e3e13af0e9c1",
-  "0d31e8f3d4f5": "2026-12-29 5976a08b9836",
-  "5f31ca63149a": "2026-12-24 98b485c25928",
-  "a5034bcb7547": "2026-12-24 98b485c25928",
-  "2e00f5dd6eae": "2026-12-24 98b485c25928",
-  "a6f280851e2e": "2026-12-24 98b485c25928",
-  "ae99485cd889": "2026-12-25 7cd2653e01ba",
-  "192c1a52c921": "2026-12-25 7cd2653e01ba",
-  "2d6deba5260b": "2026-12-25 7cd2653e01ba",
-  "cc30d180e879": "2026-12-25 7cd2653e01ba",
-  "c148d9a68041": "2026-12-24 98b485c25928",
-  "68dabe6357cb": "2026-12-25 7cd2653e01ba"
+  "d1112d14a4c0": "2026-12-30 ea4c65cd9f53",
+  "8de297f6643a": "2026-12-30 ea4c65cd9f53",
+  "2f1e46458a56": "2026-12-30 ea4c65cd9f53",
+  "4c487ac9c597": "2026-12-30 ea4c65cd9f53",
+  "a3f4dc9f85a1": "2026-12-30 ea4c65cd9f53",
+  "8044a1d6d9d1": "2026-12-30 ea4c65cd9f53",
+  "a595fe64cb88": "2026-12-30 ea4c65cd9f53",
+  "267f9cb41593": "2026-12-30 ea4c65cd9f53",
+  "e35e690f4433": "2026-12-30 ea4c65cd9f53",
+  "d10f1c67ce1c": "2026-12-30 ea4c65cd9f53",
+  "69435f630c71": "2026-12-30 ea4c65cd9f53",
+  "b992826dc202": "2026-12-30 ea4c65cd9f53",
+  "56f76d864f36": "2026-12-30 ea4c65cd9f53",
+  "b868c0bf460b": "2026-12-30 ea4c65cd9f53",
+  "aedf643d0b34": "2026-12-30 ea4c65cd9f53",
+  "231a6f57557b": "2026-12-30 ea4c65cd9f53",
+  "966805e8bcbf": "2026-12-30 ea4c65cd9f53",
+  "89ac1c6cef73": "2026-12-30 ea4c65cd9f53"
  },
  "new_audit_failures": [
   {
-   "audit": "raise-lower",
-   "outcome": "unlowered",
-   "kind": "predicate:internal",
-   "container": "mdtests/pointers_in_one_allocation_can_be_too_far_apart_to_subtract.md",
-   "place": "pointers_in_one_allocation_can_be_too_far_apart_to_subtract.md:12:5",
-   "fact": "defined((char *)p + 5000000000000000000 - (char *)p + -5000000000000000000)",
-   "raised": "defined(((p + 5000000000000000000u64) - (p + -5000000000000000000i64)))",
+   "audit": "expansion",
+   "outcome": "failed",
+   "kind": "site",
+   "container": "mdtests/snprintf_character_and_percent.md",
+   "place": "mdtests/snprintf_character_and_percent.md",
+   "fact": "`snprintf_character_and_percent.md:27:3 (in run)` tactic 6: `step()` requires an explicit prerequisite proof (precondition clause 5 of `snprintf`)",
+   "raised": "",
    "lowered": "",
-   "reproduce": "click audit raise-lower --claim pointers_in_one_allocation_can_be_too_far_apart_to_subtract.md:12:5 mdtests/pointers_in_one_allocation_can_be_too_far_apart_to_subtract.md",
-   "id": "0d31e8f3d4f5"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "unlowered",
-   "kind": "predicate",
-   "container": "mdtests/a_proof_may_address_a_local_another_function_shares_the_name_of.md",
-   "place": "a_proof_may_address_a_local_another_function_shares_the_name_of.md:41:3",
-   "fact": "ok2(&i)",
-   "raised": "ok2((\"s.c\"::g.local(0).storage(implicit) as (uint8 *)))",
-   "lowered": "",
-   "reproduce": "click audit raise-lower --claim a_proof_may_address_a_local_another_function_shares_the_name_of.md:41:3 mdtests/a_proof_may_address_a_local_another_function_shares_the_name_of.md",
-   "id": "268ac1b9921c"
+   "reproduce": "cargo run --release --bin click -- audit mdtests/snprintf_character_and_percent.md",
+   "id": "231a6f57557b"
   },
   {
    "audit": "raise-lower",
    "outcome": "unraised",
-   "kind": "not/equal:algebraic",
-   "container": "mdtests/a_node_stays_usable_while_a_returned_list_may_hold_it.md",
-   "place": "a_node_stays_usable_while_a_returned_list_may_hold_it.md:61:119",
-   "fact": "not (<unnamed A> == Links::Nil)",
+   "kind": "exists/condition:PointerEqual",
+   "container": "mdtests/a_witness_block_owned_through_its_cell_survives_a_call_that_may_replace_it.md",
+   "place": "a_witness_block_owned_through_its_cell_survives_a_call_that_may_replace_it.md:34:3",
+   "fact": "exists (q: int32*) { at(<state A>, b->p) == <pointer A> }   where     <state A> is the program bytes recorded at `statement(2).exit`",
    "raised": "",
    "lowered": "",
-   "reproduce": "click audit raise-lower --claim a_node_stays_usable_while_a_returned_list_may_hold_it.md:61:119 mdtests/a_node_stays_usable_while_a_returned_list_may_hold_it.md",
-   "id": "2fc0f218ab69"
+   "reproduce": "click audit raise-lower --claim a_witness_block_owned_through_its_cell_survives_a_call_that_may_replace_it.md:34:3 mdtests/a_witness_block_owned_through_its_cell_survives_a_call_that_may_replace_it.md",
+   "id": "267f9cb41593"
   },
   {
    "audit": "raise-lower",
-   "outcome": "unlowered",
-   "kind": "predicate:internal",
-   "container": "mdtests/a_pointer_distance_at_byte_offsets_must_fit.md",
-   "place": "a_pointer_distance_at_byte_offsets_must_fit.md:12:5",
-   "fact": "defined((char *)p + 8000000000000000000 - (char *)p + -8000000000000000000)",
-   "raised": "defined(((p + 8000000000000000000u64) as (int32 *) - (p + -8000000000000000000i64) as (int32 *)))",
-   "lowered": "",
-   "reproduce": "click audit raise-lower --claim a_pointer_distance_at_byte_offsets_must_fit.md:12:5 mdtests/a_pointer_distance_at_byte_offsets_must_fit.md",
-   "id": "612dac252c3c"
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "unlowered",
-   "kind": "and/implies/condition:Compare(int32 ==)",
-   "container": "mdtests/a_proof_may_address_a_local_another_function_shares_the_name_of.md",
-   "place": "a_proof_may_address_a_local_another_function_shares_the_name_of.md:41:3",
-   "fact": "(ok2(&i) implies idp(&i) == 1) and (idp(&i) == 1 implies ok2(&i))",
-   "raised": "(ok2((\"s.c\"::g.local(0).storage(implicit) as (uint8 *))) implies idp((\"s.c\"::g.local(0).storage(implicit) as (int32 *))) == 1) and (idp((\"s.c\"::g.local(0).storage(implicit) as (int32 *))) == 1 implies ok2((\"s.c\"::g.local(0).storage(implicit) as (uint8 *))))",
-   "lowered": "",
-   "reproduce": "click audit raise-lower --claim a_proof_may_address_a_local_another_function_shares_the_name_of.md:41:3 mdtests/a_proof_may_address_a_local_another_function_shares_the_name_of.md",
-   "id": "d8a8e23fc63c"
+   "outcome": "differs",
+   "kind": "equal:algebraic",
+   "container": "examples/string-get-size/string_get_size.click",
+   "place": "string_get_size.click:207:3",
+   "fact": "(if type(uint32) == type(uint32) { if click::c::stdio::format_accepts(\"string_get_size.c\"::string_get_size.string_literal(20), 1u64, 1, List::Cons(VarArg::Arg(CArgType::UInt, pack(x)), List::Nil), FormatState::Directive(0u64, 0u64, 0u64)) { PrintField::Unsigned(x, 0u64, 0u64) } else { PrintField::In",
+   "raised": "(if (if type(uint32) == type(uint32) { true } else { false }) == true { if click::c::stdio::format_accepts((\"string_get_size.c\"::string_get_size.string_literal(20) as (uint8 *)), 1u64, 1, List<VarArg>::Cons(VarArg::Arg(CArgType::UInt(), pack(x)), List<VarArg>::Nil()), FormatState::Directive(0u64, 0u",
+   "lowered": "(if click::c::stdio::format_accepts(\"string_get_size.c\"::string_get_size.string_literal(20), 1u64, 1, List::Cons(VarArg::Arg(CArgType::UInt, pack(x)), List::Nil), FormatState::Directive(0u64, 0u64, 0u64)) { PrintField::Unsigned(x, 0u64, 0u64) } else { PrintField::Invalid }) == PrintField::Unsigned(x",
+   "reproduce": "click audit raise-lower --claim string_get_size.click:207:3 examples/string-get-size/string_get_size.click",
+   "id": "2f1e46458a56"
   },
   {
    "audit": "raise-lower",
    "outcome": "unraised",
-   "kind": "ResourceContains",
-   "container": "mdtests/a_node_stays_usable_while_a_returned_list_may_hold_it.md",
-   "place": "a_node_stays_usable_while_a_returned_list_may_hold_it.md:61:119",
-   "fact": "contains(list_at(r), region(6).footprint)",
+   "kind": "condition:PointerEqual",
+   "container": "mdtests/a_witness_block_owned_at_an_offset_is_refused_after_a_call_may_replace_it.md",
+   "place": "a_witness_block_owned_at_an_offset_is_refused_after_a_call_may_replace_it.md:36:3",
+   "fact": "x == ((char *)q0 + -4)",
    "raised": "",
    "lowered": "",
-   "reproduce": "click audit raise-lower --claim a_node_stays_usable_while_a_returned_list_may_hold_it.md:61:119 mdtests/a_node_stays_usable_while_a_returned_list_may_hold_it.md",
-   "id": "db9f85d33b0d"
+   "reproduce": "click audit raise-lower --claim a_witness_block_owned_at_an_offset_is_refused_after_a_call_may_replace_it.md:36:3 mdtests/a_witness_block_owned_at_an_offset_is_refused_after_a_call_may_replace_it.md",
+   "id": "4c487ac9c597"
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "differs",
+   "kind": "equal:algebraic",
+   "container": "mdtests/snprintf_length_modifiers.md",
+   "place": "snprintf_length_modifiers.md:29:3",
+   "fact": "List::Cons(if type(uint64) == type(uint64) { if click::c::stdio::format_accepts(\"modifiers.c\"::fmt.string_literal(0), 3u64, 1, List::Cons(VarArg::Arg(CArgType::ULong, pack(17u64)), List::Nil), FormatState::Directive(1u64, 0u64, 1u64)) { PrintField::Number(VarArg::Arg(CArgType::ULong, pack(17u64)), 5",
+   "raised": "List<PrintField>::Cons((if (if type(uint64) == type(uint64) { true } else { false }) == true { if click::c::stdio::format_accepts((\"modifiers.c\"::fmt.string_literal(0) as (uint8 *)), 3u64, 1, List<VarArg>::Cons(VarArg::Arg(CArgType::ULong(), pack((17u64 : uint64))), List<VarArg>::Nil()), FormatState",
+   "lowered": "List::Cons(if click::c::stdio::format_accepts(\"modifiers.c\"::fmt.string_literal(0), 3u64, 1, List::Cons(VarArg::Arg(CArgType::ULong, pack(17u64)), List::Nil), FormatState::Directive(1u64, 0u64, 1u64)) { PrintField::Number(VarArg::Arg(CArgType::ULong, pack(17u64)), 5u64, 1u64) } else { PrintField::In",
+   "reproduce": "click audit raise-lower --claim snprintf_length_modifiers.md:29:3 mdtests/snprintf_length_modifiers.md",
+   "id": "56f76d864f36"
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "differs",
+   "kind": "equal:algebraic",
+   "container": "mdtests/snprintf_counts_the_characters_that_do_not_fit.md",
+   "place": "snprintf_counts_the_characters_that_do_not_fit.md:18:3",
+   "fact": "(if type(uint32) == type(uint32) { if click::c::stdio::format_accepts(\"out.c\"::run.string_literal(0), 1u64, 1, List::Cons(VarArg::Arg(CArgType::UInt, pack(123u32)), List::Nil), FormatState::Directive(0u64, 0u64, 0u64)) { PrintField::Unsigned(123u32, 0u64, 0u64) } else { PrintField::Invalid } } else ",
+   "raised": "(if (if type(uint32) == type(uint32) { true } else { false }) == true { if click::c::stdio::format_accepts((\"out.c\"::run.string_literal(0) as (uint8 *)), 1u64, 1, List<VarArg>::Cons(VarArg::Arg(CArgType::UInt(), pack((123u32 : uint32))), List<VarArg>::Nil()), FormatState::Directive(0u64, 0u64, 0u64)",
+   "lowered": "(if click::c::stdio::format_accepts(\"out.c\"::run.string_literal(0), 1u64, 1, List::Cons(VarArg::Arg(CArgType::UInt, pack(123u32)), List::Nil), FormatState::Directive(0u64, 0u64, 0u64)) { PrintField::Unsigned(123u32, 0u64, 0u64) } else { PrintField::Invalid }) == PrintField::Unsigned(123u32, 0u64, 0u",
+   "reproduce": "click audit raise-lower --claim snprintf_counts_the_characters_that_do_not_fit.md:18:3 mdtests/snprintf_counts_the_characters_that_do_not_fit.md",
+   "id": "69435f630c71"
   },
   {
    "audit": "raise-lower",
    "outcome": "unraised",
-   "kind": "not/equal:algebraic",
-   "container": "mdtests/a_node_is_not_usable_after_a_call_returns_a_list_that_owns_no_block.md",
-   "place": "a_node_is_not_usable_after_a_call_returns_a_list_that_owns_no_block.md:72:119",
-   "fact": "not (<unnamed A> == Links::Nil)",
+   "kind": "exists/ResourceContains",
+   "container": "mdtests/a_witness_block_owned_at_an_offset_is_refused_after_a_call_may_replace_it.md",
+   "place": "a_witness_block_owned_at_an_offset_is_refused_after_a_call_may_replace_it.md:36:3",
+   "fact": "exists (q: int32*) { contains(st(b), allocation(<pointer A>, 8)) }",
    "raised": "",
    "lowered": "",
-   "reproduce": "click audit raise-lower --claim a_node_is_not_usable_after_a_call_returns_a_list_that_owns_no_block.md:72:119 mdtests/a_node_is_not_usable_after_a_call_returns_a_list_that_owns_no_block.md",
-   "id": "dc1c5946650a"
+   "reproduce": "click audit raise-lower --claim a_witness_block_owned_at_an_offset_is_refused_after_a_call_may_replace_it.md:36:3 mdtests/a_witness_block_owned_at_an_offset_is_refused_after_a_call_may_replace_it.md",
+   "id": "8044a1d6d9d1"
+  },
+  {
+   "audit": "expansion",
+   "outcome": "failed",
+   "kind": "site",
+   "container": "mdtests/user_tactic_infers_inputs.md",
+   "place": "mdtests/user_tactic_infers_inputs.md:27:5",
+   "fact": "retained replay: `user_tactic_infers_inputs.md:24:3 (in caller)` proof step tactic 0: could not lower `have` proposition: `item.revision` reads a field of `item`, which is not held here; no checked fold or unfold of this instance is recorded here; no held field value is available to bind",
+   "raised": "",
+   "lowered": "",
+   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/user_tactic_infers_inputs.md:27:5 mdtests/user_tactic_infers_inputs.md",
+   "id": "89ac1c6cef73"
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "differs",
+   "kind": "equal:algebraic",
+   "container": "mdtests/a_formatted_length_with_empty_pieces_round_trips.md",
+   "place": "a_formatted_length_with_empty_pieces_round_trips.md:34:3",
+   "fact": "(if type(uint32) == type(uint32) { if click::c::stdio::format_accepts(\"empty_pieces.c\"::empty_pieces.string_literal(0), 1u64, 1, List::Cons(VarArg::Arg(CArgType::UInt, pack(value)), List::Nil), FormatState::Directive(0u64, 0u64, 0u64)) { PrintField::Unsigned(value, 0u64, 0u64) } else { PrintField::I",
+   "raised": "(if (if type(uint32) == type(uint32) { true } else { false }) == true { if click::c::stdio::format_accepts((\"empty_pieces.c\"::empty_pieces.string_literal(0) as (uint8 *)), 1u64, 1, List<VarArg>::Cons(VarArg::Arg(CArgType::UInt(), pack(value)), List<VarArg>::Nil()), FormatState::Directive(0u64, 0u64,",
+   "lowered": "(if click::c::stdio::format_accepts(\"empty_pieces.c\"::empty_pieces.string_literal(0), 1u64, 1, List::Cons(VarArg::Arg(CArgType::UInt, pack(value)), List::Nil), FormatState::Directive(0u64, 0u64, 0u64)) { PrintField::Unsigned(value, 0u64, 0u64) } else { PrintField::Invalid }) == PrintField::Unsigned(",
+   "reproduce": "click audit raise-lower --claim a_formatted_length_with_empty_pieces_round_trips.md:34:3 mdtests/a_formatted_length_with_empty_pieces_round_trips.md",
+   "id": "8de297f6643a"
+  },
+  {
+   "audit": "expansion",
+   "outcome": "failed",
+   "kind": "site",
+   "container": "mdtests/snprintf_length_modifiers.md",
+   "place": "mdtests/snprintf_length_modifiers.md",
+   "fact": "`snprintf_length_modifiers.md:29:3 (in fmt)` proof step implicit step (implicit tail): path 0, tactic 2: checked outcome `implicit tail` search did not retain a complete proof for `snprintf_length_modifiers.md:18:5 (in fmt)`",
+   "raised": "",
+   "lowered": "",
+   "reproduce": "cargo run --release --bin click -- audit mdtests/snprintf_length_modifiers.md",
+   "id": "966805e8bcbf"
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "unraised",
+   "kind": "condition:PointerEqual",
+   "container": "mdtests/a_witness_block_owned_through_its_cell_survives_a_call_that_may_replace_it.md",
+   "place": "a_witness_block_owned_through_its_cell_survives_a_call_that_may_replace_it.md:34:3",
+   "fact": "x == ((char *)q0 + -4)",
+   "raised": "",
+   "lowered": "",
+   "reproduce": "click audit raise-lower --claim a_witness_block_owned_through_its_cell_survives_a_call_that_may_replace_it.md:34:3 mdtests/a_witness_block_owned_through_its_cell_survives_a_call_that_may_replace_it.md",
+   "id": "a3f4dc9f85a1"
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "unraised",
+   "kind": "exists/condition:PointerEqual",
+   "container": "mdtests/a_witness_block_owned_at_an_offset_is_refused_after_a_call_may_replace_it.md",
+   "place": "a_witness_block_owned_at_an_offset_is_refused_after_a_call_may_replace_it.md:36:3",
+   "fact": "exists (q: int32*) { at(<state A>, b->p) == <pointer A> }   where     <state A> is the program bytes recorded at `statement(2).exit`",
+   "raised": "",
+   "lowered": "",
+   "reproduce": "click audit raise-lower --claim a_witness_block_owned_at_an_offset_is_refused_after_a_call_may_replace_it.md:36:3 mdtests/a_witness_block_owned_at_an_offset_is_refused_after_a_call_may_replace_it.md",
+   "id": "a595fe64cb88"
+  },
+  {
+   "audit": "expansion",
+   "outcome": "failed",
+   "kind": "site",
+   "container": "mdtests/cpp_a_byte_of_a_generic_value_is_named_by_its_offset.md",
+   "place": "mdtests/cpp_a_byte_of_a_generic_value_is_named_by_its_offset.md:37:52",
+   "fact": "expanded source: could not locate `cpp_a_byte_of_a_generic_value_is_named_by_its_offset.md:35:3` in the rewritten sidecar: cpp_a_byte_of_a_generic_value_is_named_by_its_offset.md:41: expected `)`, got identifier `as`",
+   "raised": "",
+   "lowered": "",
+   "reproduce": "cargo run --release --bin click -- audit --claim mdtests/cpp_a_byte_of_a_generic_value_is_named_by_its_offset.md:37:52 mdtests/cpp_a_byte_of_a_generic_value_is_named_by_its_offset.md",
+   "id": "aedf643d0b34"
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "differs",
+   "kind": "equal:algebraic",
+   "container": "mdtests/variadic_malformed_pairs.md",
+   "place": "variadic_malformed_pairs.md:11:5",
+   "fact": "(if type(int32) == type(uint32) { if old(s[0]) == 99 { PrintField::Byte(x as uint8) } else { if old(s[0]) == 37 { PrintField::Invalid } else { if click::c::stdio::format_accepts(old(s), 0u64, 1, List::Cons(VarArg::Arg(CArgType::UInt, pack(x)), List::Nil), FormatState::Directive(0u64, 0u64, 0u64)) { ",
+   "raised": "(if (if type(int32) == type(uint32) { true } else { false }) == true { if (load<uint8>(s as (uint8 *)) as uint8) == (99u8 as uint8) { PrintField::Byte((x as uint8)) } else { if (load<uint8>(s as (uint8 *)) as uint8) == (37u8 as uint8) { PrintField::Invalid() } else { if click::c::stdio::format_accep",
+   "lowered": "PrintField::Invalid == PrintField::Invalid",
+   "reproduce": "click audit raise-lower --claim variadic_malformed_pairs.md:11:5 mdtests/variadic_malformed_pairs.md",
+   "id": "b868c0bf460b"
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "differs",
+   "kind": "equal:algebraic",
+   "container": "mdtests/snprintf_integer_rank.md",
+   "place": "snprintf_integer_rank.md:36:3",
+   "fact": "(if type(uint64) == type(uint64) { if click::c::stdio::format_accepts(\"out.c\"::run.string_literal(0), 3u64, 1, List::Cons(VarArg::Arg(CArgType::ULongLong, pack(123u64)), List::Nil), FormatState::Directive(0u64, 0u64, 2u64)) { PrintField::Number(VarArg::Arg(CArgType::ULongLong, pack(123u64)), 0u64, 0",
+   "raised": "(if (if type(uint64) == type(uint64) { true } else { false }) == true { if click::c::stdio::format_accepts((\"out.c\"::run.string_literal(0) as (uint8 *)), 3u64, 1, List<VarArg>::Cons(VarArg::Arg(CArgType::ULongLong(), pack((123u64 : uint64))), List<VarArg>::Nil()), FormatState::Directive(0u64, 0u64, ",
+   "lowered": "(if click::c::stdio::format_accepts(\"out.c\"::run.string_literal(0), 3u64, 1, List::Cons(VarArg::Arg(CArgType::ULongLong, pack(123u64)), List::Nil), FormatState::Directive(0u64, 0u64, 2u64)) { PrintField::Number(VarArg::Arg(CArgType::ULongLong, pack(123u64)), 0u64, 0u64) } else { PrintField::Invalid ",
+   "reproduce": "click audit raise-lower --claim snprintf_integer_rank.md:36:3 mdtests/snprintf_integer_rank.md",
+   "id": "b992826dc202"
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "differs",
+   "kind": "equal:algebraic",
+   "container": "mdtests/snprintf_character_and_percent.md",
+   "place": "snprintf_character_and_percent.md:27:3",
+   "fact": "List::Cons(PrintField::Byte(65u8), List::Cons(PrintField::Byte(37u8), List::Nil)) == List::Cons(if type(int32) == type(int32) { PrintField::Byte(65u8) } else { PrintField::Invalid }, click::c::stdio::buffer_fields(\"out.c\"::run.string_literal(0), 2u64, 2, List::Nil, List::Nil, 0, false, 0u64, 0u64))",
+   "raised": "List<PrintField>::Cons(PrintField::Byte(65u8), List<PrintField>::Cons(PrintField::Byte(37u8), List<PrintField>::Nil())) == List<PrintField>::Cons((if (if type(int32) == type(int32) { true } else { false }) == true { PrintField::Byte(65u8) } else { PrintField::Invalid() }), click::c::stdio::buffer_fi",
+   "lowered": "List::Cons(PrintField::Byte(65u8), List::Cons(PrintField::Byte(37u8), List::Nil)) == List::Cons(PrintField::Byte(65u8), click::c::stdio::buffer_fields(\"out.c\"::run.string_literal(0), 2u64, 2, List::Nil, List::Nil, 0, false, 0u64, 0u64))",
+   "reproduce": "click audit raise-lower --claim snprintf_character_and_percent.md:27:3 mdtests/snprintf_character_and_percent.md",
+   "id": "d10f1c67ce1c"
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "differs",
+   "kind": "equal:algebraic",
+   "container": "examples/string-get-size/string_get_size.click",
+   "place": "string_get_size.click:351:3",
+   "fact": "(if type(uint32) == type(uint32) { if click::c::stdio::format_accepts(\"string_get_size.c\"::string_get_size.string_literal(18), 4u64, 1, List::Cons(VarArg::Arg(CArgType::UInt, pack(remainder)), List::Nil), FormatState::Directive(1u64, 0u64, 0u64)) { PrintField::Unsigned(remainder, 3u64, 1u64) } else ",
+   "raised": "(if (if type(uint32) == type(uint32) { true } else { false }) == true { if click::c::stdio::format_accepts((\"string_get_size.c\"::string_get_size.string_literal(18) as (uint8 *)), 4u64, 1, List<VarArg>::Cons(VarArg::Arg(CArgType::UInt(), pack(remainder)), List<VarArg>::Nil()), FormatState::Directive(",
+   "lowered": "(if click::c::stdio::format_accepts(\"string_get_size.c\"::string_get_size.string_literal(18), 4u64, 1, List::Cons(VarArg::Arg(CArgType::UInt, pack(remainder)), List::Nil), FormatState::Directive(1u64, 0u64, 0u64)) { PrintField::Unsigned(remainder, 3u64, 1u64) } else { PrintField::Invalid }) == PrintF",
+   "reproduce": "click audit raise-lower --claim string_get_size.click:351:3 examples/string-get-size/string_get_size.click",
+   "id": "d1112d14a4c0"
+  },
+  {
+   "audit": "raise-lower",
+   "outcome": "differs",
+   "kind": "equal:algebraic",
+   "container": "mdtests/a_wrong_snprintf_count_is_refused.md",
+   "place": "a_wrong_snprintf_count_is_refused.md:18:3",
+   "fact": "(if type(uint32) == type(uint32) { if click::c::stdio::format_accepts(\"out.c\"::run.string_literal(0), 1u64, 1, List::Cons(VarArg::Arg(CArgType::UInt, pack(123u32)), List::Nil), FormatState::Directive(0u64, 0u64, 0u64)) { PrintField::Unsigned(123u32, 0u64, 0u64) } else { PrintField::Invalid } } else ",
+   "raised": "(if (if type(uint32) == type(uint32) { true } else { false }) == true { if click::c::stdio::format_accepts((\"out.c\"::run.string_literal(0) as (uint8 *)), 1u64, 1, List<VarArg>::Cons(VarArg::Arg(CArgType::UInt(), pack((123u32 : uint32))), List<VarArg>::Nil()), FormatState::Directive(0u64, 0u64, 0u64)",
+   "lowered": "(if click::c::stdio::format_accepts(\"out.c\"::run.string_literal(0), 1u64, 1, List::Cons(VarArg::Arg(CArgType::UInt, pack(123u32)), List::Nil), FormatState::Directive(0u64, 0u64, 0u64)) { PrintField::Unsigned(123u32, 0u64, 0u64) } else { PrintField::Invalid }) == PrintField::Unsigned(123u32, 0u64, 0u",
+   "reproduce": "click audit raise-lower --claim a_wrong_snprintf_count_is_refused.md:18:3 mdtests/a_wrong_snprintf_count_is_refused.md",
+   "id": "e35e690f4433"
   }
  ],
  "shapes": [
   {
    "audit": "raise-lower",
-   "outcome": "unraised",
-   "kind": "condition:Compare(int32 ==)",
-   "count": 6,
-   "new": 0,
-   "example": {
-    "id": "64b63c01740f",
-    "container": "mdtests/a_first_statement_passes_the_address_of_a_parameter.md",
-    "fact": "k == 5",
-    "reproduce": "click audit raise-lower --claim a_first_statement_passes_the_address_of_a_parameter.md:59:5 mdtests/a_first_statement_passes_the_address_of_a_parameter.md"
-   }
-  },
-  {
-   "audit": "raise-lower",
    "outcome": "differs",
-   "kind": "predicate:internal",
-   "count": 5,
-   "new": 0,
+   "kind": "equal:algebraic",
+   "count": 9,
+   "new": 9,
    "example": {
-    "id": "ae99485cd889",
-    "container": "mdtests/two_cursors_of_one_buffer_can_be_too_far_apart.md",
-    "fact": "defined(&p[end] - &p[i])",
-    "reproduce": "click audit raise-lower --claim two_cursors_of_one_buffer_can_be_too_far_apart.md:12:5 mdtests/two_cursors_of_one_buffer_can_be_too_far_apart.md"
+    "id": "2f1e46458a56",
+    "container": "examples/string-get-size/string_get_size.click",
+    "fact": "(if type(uint32) == type(uint32) { if click::c::stdio::format_accepts(\"string_get_size.c\"::string_get_size.string_literal(20), 1u64, 1, List::Cons(VarArg::Arg(CArgType::UInt, pack(x)), List::Nil), FormatState::Directive(0u64, 0u64, 0u64)) { PrintField::Unsigned(x, 0u64, 0u64) } else { PrintField::In",
+    "reproduce": "click audit raise-lower --claim string_get_size.click:207:3 examples/string-get-size/string_get_size.click"
    }
   },
   {
-   "audit": "raise-lower",
-   "outcome": "unraised",
-   "kind": "implies/condition:Float64",
+   "audit": "expansion",
+   "outcome": "failed",
+   "kind": "site",
    "count": 4,
-   "new": 0,
+   "new": 4,
    "example": {
-    "id": "2e00f5dd6eae",
-    "container": "mdtests/promises_a_library_contract_implies_are_accepted.md",
-    "fact": "x < float64_from_bits(0x0000000000000000u64) implies statement(1).call(fabs, 0).result == -x",
-    "reproduce": "click audit raise-lower --claim promises_a_library_contract_implies_are_accepted.md:33:1 mdtests/promises_a_library_contract_implies_are_accepted.md"
+    "id": "aedf643d0b34",
+    "container": "mdtests/cpp_a_byte_of_a_generic_value_is_named_by_its_offset.md",
+    "fact": "expanded source: could not locate `cpp_a_byte_of_a_generic_value_is_named_by_its_offset.md:35:3` in the rewritten sidecar: cpp_a_byte_of_a_generic_value_is_named_by_its_offset.md:41: expected `)`, got identifier `as`",
+    "reproduce": "cargo run --release --bin click -- audit --claim mdtests/cpp_a_byte_of_a_generic_value_is_named_by_its_offset.md:37:52 mdtests/cpp_a_byte_of_a_generic_value_is_named_by_its_offset.md"
    }
   },
   {
    "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:Compare(int32 ==)",
-   "count": 2,
-   "new": 0,
-   "example": {
-    "id": "514ed61bceaa",
-    "container": "mdtests/decode_does_not_mix_up_two_members.md",
-    "fact": "click::bytes::decode<int32>(representation(statement(0).result, 0u64, 4u64)) == old(s->y)",
-    "reproduce": "click audit raise-lower --claim decode_does_not_mix_up_two_members.md:29:3 mdtests/decode_does_not_mix_up_two_members.md"
-   }
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "unlowered",
+   "outcome": "unraised",
    "kind": "condition:PointerEqual",
-   "count": 2,
-   "new": 0,
-   "example": {
-    "id": "9d42e9658f0d",
-    "container": "mdtests/cpp_returned_polymorphic_reference_must_be_live.md",
-    "fact": "call(same, 0).result == &square",
-    "reproduce": "click audit raise-lower --claim cpp_returned_polymorphic_reference_must_be_live.md:41:5 mdtests/cpp_returned_polymorphic_reference_must_be_live.md"
-   }
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "unlowered",
-   "kind": "predicate:internal",
    "count": 2,
    "new": 2,
    "example": {
-    "id": "612dac252c3c",
-    "container": "mdtests/a_pointer_distance_at_byte_offsets_must_fit.md",
-    "fact": "defined((char *)p + 8000000000000000000 - (char *)p + -8000000000000000000)",
-    "reproduce": "click audit raise-lower --claim a_pointer_distance_at_byte_offsets_must_fit.md:12:5 mdtests/a_pointer_distance_at_byte_offsets_must_fit.md"
+    "id": "4c487ac9c597",
+    "container": "mdtests/a_witness_block_owned_at_an_offset_is_refused_after_a_call_may_replace_it.md",
+    "fact": "x == ((char *)q0 + -4)",
+    "reproduce": "click audit raise-lower --claim a_witness_block_owned_at_an_offset_is_refused_after_a_call_may_replace_it.md:36:3 mdtests/a_witness_block_owned_at_an_offset_is_refused_after_a_call_may_replace_it.md"
    }
   },
   {
    "audit": "raise-lower",
    "outcome": "unraised",
-   "kind": "implies/condition:Compare(int32 ==)",
-   "count": 2,
-   "new": 0,
-   "example": {
-    "id": "7adf8380ad41",
-    "container": "mdtests/a_first_statement_passes_the_address_of_a_parameter.md",
-    "fact": "8u64 == 8u64 implies k == 5",
-    "reproduce": "click audit raise-lower --claim a_first_statement_passes_the_address_of_a_parameter.md:59:5 mdtests/a_first_statement_passes_the_address_of_a_parameter.md"
-   }
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "unraised",
-   "kind": "not/equal:algebraic",
+   "kind": "exists/condition:PointerEqual",
    "count": 2,
    "new": 2,
    "example": {
-    "id": "dc1c5946650a",
-    "container": "mdtests/a_node_is_not_usable_after_a_call_returns_a_list_that_owns_no_block.md",
-    "fact": "not (<unnamed A> == Links::Nil)",
-    "reproduce": "click audit raise-lower --claim a_node_is_not_usable_after_a_call_returns_a_list_that_owns_no_block.md:72:119 mdtests/a_node_is_not_usable_after_a_call_returns_a_list_that_owns_no_block.md"
-   }
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:AddressEqual",
-   "count": 1,
-   "new": 0,
-   "example": {
-    "id": "c1bfbcd948ee",
-    "container": "mdtests/a_fold_may_hide_the_address_of_an_unaddressed_local.md",
-    "fact": "&i != 0",
-    "reproduce": "click audit raise-lower --claim a_fold_may_hide_the_address_of_an_unaddressed_local.md:28:3 mdtests/a_fold_may_hide_the_address_of_an_unaddressed_local.md"
-   }
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "differs",
-   "kind": "condition:PointerEqual",
-   "count": 1,
-   "new": 0,
-   "example": {
-    "id": "7c8a500f28ef",
-    "container": "mdtests/a_struct_copy_keeps_no_other_pointer_in_a_word.md",
-    "fact": "q == v",
-    "reproduce": "click audit raise-lower --claim a_struct_copy_keeps_no_other_pointer_in_a_word.md:21:3 mdtests/a_struct_copy_keeps_no_other_pointer_in_a_word.md"
-   }
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "unlowered",
-   "kind": "ResourceSeparate",
-   "count": 1,
-   "new": 0,
-   "example": {
-    "id": "aa2abe5757e3",
-    "container": "mdtests/cpp_a_call_writes_past_the_first_bytes_of_a_generic_value.md",
-    "fact": "separate(memory(v), memory(((char *)&v)[8]))",
-    "reproduce": "click audit raise-lower --claim cpp_a_call_writes_past_the_first_bytes_of_a_generic_value.md:41:3 mdtests/cpp_a_call_writes_past_the_first_bytes_of_a_generic_value.md"
-   }
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "unlowered",
-   "kind": "and/implies/condition:Compare(int32 ==)",
-   "count": 1,
-   "new": 1,
-   "example": {
-    "id": "d8a8e23fc63c",
-    "container": "mdtests/a_proof_may_address_a_local_another_function_shares_the_name_of.md",
-    "fact": "(ok2(&i) implies idp(&i) == 1) and (idp(&i) == 1 implies ok2(&i))",
-    "reproduce": "click audit raise-lower --claim a_proof_may_address_a_local_another_function_shares_the_name_of.md:41:3 mdtests/a_proof_may_address_a_local_another_function_shares_the_name_of.md"
-   }
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "unlowered",
-   "kind": "condition:Compare(uint8 ==)",
-   "count": 1,
-   "new": 0,
-   "example": {
-    "id": "562b0aa20467",
-    "container": "mdtests/cpp_a_generic_store_replaces_a_known_byte_past_its_first_bytes.md",
-    "fact": "at(region(1).exit, v[1]) == 1",
-    "reproduce": "click audit raise-lower --claim cpp_a_generic_store_replaces_a_known_byte_past_its_first_bytes.md:35:3 mdtests/cpp_a_generic_store_replaces_a_known_byte_past_its_first_bytes.md"
-   }
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "unlowered",
-   "kind": "predicate",
-   "count": 1,
-   "new": 1,
-   "example": {
-    "id": "268ac1b9921c",
-    "container": "mdtests/a_proof_may_address_a_local_another_function_shares_the_name_of.md",
-    "fact": "ok2(&i)",
-    "reproduce": "click audit raise-lower --claim a_proof_may_address_a_local_another_function_shares_the_name_of.md:41:3 mdtests/a_proof_may_address_a_local_another_function_shares_the_name_of.md"
+    "id": "a595fe64cb88",
+    "container": "mdtests/a_witness_block_owned_at_an_offset_is_refused_after_a_call_may_replace_it.md",
+    "fact": "exists (q: int32*) { at(<state A>, b->p) == <pointer A> }   where     <state A> is the program bytes recorded at `statement(2).exit`",
+    "reproduce": "click audit raise-lower --claim a_witness_block_owned_at_an_offset_is_refused_after_a_call_may_replace_it.md:36:3 mdtests/a_witness_block_owned_at_an_offset_is_refused_after_a_call_may_replace_it.md"
    }
   },
   {
    "audit": "raise-lower",
    "outcome": "unraised",
-   "kind": "ResourceContains",
+   "kind": "exists/ResourceContains",
    "count": 1,
    "new": 1,
    "example": {
-    "id": "db9f85d33b0d",
-    "container": "mdtests/a_node_stays_usable_while_a_returned_list_may_hold_it.md",
-    "fact": "contains(list_at(r), region(6).footprint)",
-    "reproduce": "click audit raise-lower --claim a_node_stays_usable_while_a_returned_list_may_hold_it.md:61:119 mdtests/a_node_stays_usable_while_a_returned_list_may_hold_it.md"
-   }
-  },
-  {
-   "audit": "raise-lower",
-   "outcome": "unraised",
-   "kind": "condition:Float64",
-   "count": 1,
-   "new": 0,
-   "example": {
-    "id": "bebb16537ba2",
-    "container": "mdtests/c_float_negation_of_any_float_operand_keeps_signed_zero.md",
-    "fact": "statement(0).call(identity, 0).result == x",
-    "reproduce": "click audit raise-lower --claim c_float_negation_of_any_float_operand_keeps_signed_zero.md:37:5 mdtests/c_float_negation_of_any_float_operand_keeps_signed_zero.md"
+    "id": "8044a1d6d9d1",
+    "container": "mdtests/a_witness_block_owned_at_an_offset_is_refused_after_a_call_may_replace_it.md",
+    "fact": "exists (q: int32*) { contains(st(b), allocation(<pointer A>, 8)) }",
+    "reproduce": "click audit raise-lower --claim a_witness_block_owned_at_an_offset_is_refused_after_a_call_may_replace_it.md:36:3 mdtests/a_witness_block_owned_at_an_offset_is_refused_after_a_call_may_replace_it.md"
    }
   }
  ],
@@ -635,18 +739,18 @@
   {
    "audit": "fact-stability",
    "failing": 0,
-   "checked": 1023944,
-   "tracked": 242,
-   "unexpected": 0,
+   "checked": 941675,
+   "tracked": 96,
+   "unexpected": 2,
    "previous_failing": 0
   },
   {
    "audit": "raise-lower",
-   "failing": 33,
-   "checked": 197662,
+   "failing": 14,
+   "checked": 205264,
    "tracked": 0,
-   "unexpected": 0,
-   "previous_failing": 115
+   "unexpected": 2,
+   "previous_failing": 33
   }
  ]
 }
