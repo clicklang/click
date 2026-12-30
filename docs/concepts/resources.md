@@ -1008,8 +1008,12 @@ The same holds for its memory: C may read a cell of the body, and a proof may
 take it to be written, only where the count is known to be positive. A view of a
 wrapper likewise shows only the resources its body holds at least once. Where a
 C test shows the count positive inside a branch, `observe(amount of ...)` there
-exposes the body; it also needs `0 <= amount`
+exposes the body; it also needs `0 <= amount`. For an `authorized` member this
+needs no authority: only the total does
 ([`a_resource_held_at_least_once_shows_its_memory.md`](https://github.com/clicklang/click/blob/master/mdtests/a_resource_held_at_least_once_shows_its_memory.md)).
+With no proof written, a step in that branch opens one unit of an ordinary
+resource, and the end of the proof folds it back into the count
+([`a_unit_opened_and_folded_restores_its_symbolic_count.md`](https://github.com/clicklang/click/blob/master/mdtests/a_unit_opened_and_folded_restores_its_symbolic_count.md)).
 Viewed facts remain idempotent and do not carry a count.
 
 Symbolic coefficients are rejected for memory, allocation, and recursively
@@ -2115,6 +2119,9 @@ void unordered(int32 *a, int32 i, int32 j, int32 n) {
     step_until(function.exit);
 }
 ```
+
+`close()` also proves that `have`. Where the call runs in the implicit tail, as
+when no proof is written, the tail proves it and no `have` is needed.
 
 An element the call only `views` must be separate from each one it `owns`, in
 the same way. Two viewed elements may be one cell and need no such fact. When

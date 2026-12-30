@@ -124,7 +124,7 @@ fn expiry_binding_visits_the_composed_inputs_once() {
             LoanInput::Parameter(1),
             LoanInput::Observed {
                 receiver: 0,
-                observer: LoanObserver::VEC_LEN,
+                observer: LoanObserver::named("Vec::len").unwrap(),
             },
         )
         .unwrap();

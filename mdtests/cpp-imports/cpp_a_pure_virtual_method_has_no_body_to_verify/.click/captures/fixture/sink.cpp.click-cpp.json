@@ -1,0 +1,362 @@
+{
+  "constants": [],
+  "dependencies": [],
+  "exception_behavior": "normal_only",
+  "functions": [
+    {
+      "body": [
+        {
+          "initializer": {
+            "kind": "value",
+            "value": {
+              "kind": "integer_literal",
+              "span": {
+                "end_column": 46,
+                "end_line": 2,
+                "file": "sink.cpp",
+                "start_column": 45,
+                "start_line": 2
+              },
+              "value": "1",
+              "value_type": {
+                "bits": 32,
+                "is_const": false,
+                "kind": "integer",
+                "signed": true,
+                "source_aliases": []
+              }
+            }
+          },
+          "kind": "declare",
+          "local": {
+            "declaration_id": "c:sink.cpp@88@F@call#&$@S@Sink#@value",
+            "name": "value",
+            "span": {
+              "end_column": 46,
+              "end_line": 2,
+              "file": "sink.cpp",
+              "start_column": 33,
+              "start_line": 2
+            },
+            "value_type": {
+              "bits": 32,
+              "is_const": false,
+              "kind": "integer",
+              "signed": true,
+              "source_aliases": []
+            }
+          },
+          "span": {
+            "end_column": 47,
+            "end_line": 2,
+            "file": "sink.cpp",
+            "start_column": 33,
+            "start_line": 2
+          }
+        },
+        {
+          "arguments": [
+            {
+              "kind": "reference",
+              "place": {
+                "declaration_id": "c:sink.cpp@65@F@call#&$@S@Sink#@sink",
+                "name": "sink",
+                "span": {
+                  "end_column": 52,
+                  "end_line": 2,
+                  "file": "sink.cpp",
+                  "start_column": 48,
+                  "start_line": 2
+                }
+              }
+            },
+            {
+              "kind": "value",
+              "value": {
+                "kind": "address_of",
+                "place": {
+                  "declaration_id": "c:sink.cpp@88@F@call#&$@S@Sink#@value",
+                  "name": "value",
+                  "span": {
+                    "end_column": 63,
+                    "end_line": 2,
+                    "file": "sink.cpp",
+                    "start_column": 58,
+                    "start_line": 2
+                  }
+                },
+                "span": {
+                  "end_column": 63,
+                  "end_line": 2,
+                  "file": "sink.cpp",
+                  "start_column": 57,
+                  "start_line": 2
+                },
+                "value_type": {
+                  "kind": "pointer",
+                  "pointee": {
+                    "bits": 32,
+                    "is_const": false,
+                    "kind": "integer",
+                    "signed": true,
+                    "source_aliases": []
+                  }
+                }
+              }
+            }
+          ],
+          "callee": {
+            "declaration_id": "c:@S@Sink@F@put#*I#",
+            "name": "Sink_put",
+            "span": {
+              "end_column": 56,
+              "end_line": 2,
+              "file": "sink.cpp",
+              "start_column": 48,
+              "start_line": 2
+            }
+          },
+          "kind": "call",
+          "span": {
+            "end_column": 64,
+            "end_line": 2,
+            "file": "sink.cpp",
+            "start_column": 48,
+            "start_line": 2
+          }
+        },
+        {
+          "cleanups": [],
+          "kind": "return",
+          "span": {
+            "end_column": 78,
+            "end_line": 2,
+            "file": "sink.cpp",
+            "start_column": 66,
+            "start_line": 2
+          },
+          "value": {
+            "kind": "load",
+            "place": {
+              "declaration_id": "c:sink.cpp@88@F@call#&$@S@Sink#@value",
+              "name": "value",
+              "span": {
+                "end_column": 78,
+                "end_line": 2,
+                "file": "sink.cpp",
+                "start_column": 73,
+                "start_line": 2
+              }
+            },
+            "span": {
+              "end_column": 78,
+              "end_line": 2,
+              "file": "sink.cpp",
+              "start_column": 73,
+              "start_line": 2
+            },
+            "value_type": {
+              "bits": 32,
+              "is_const": false,
+              "kind": "integer",
+              "signed": true,
+              "source_aliases": []
+            }
+          }
+        }
+      ],
+      "declaration_id": "c:@F@call#&$@S@Sink#",
+      "declared_noexcept": true,
+      "function_kind": {
+        "kind": "free"
+      },
+      "link_symbol": "_Z4callR4Sink",
+      "name": "call",
+      "parameter_type_spellings": [
+        "Sink &"
+      ],
+      "parameters": [
+        {
+          "declaration_id": "c:sink.cpp@65@F@call#&$@S@Sink#@sink",
+          "name": "sink",
+          "span": {
+            "end_column": 20,
+            "end_line": 2,
+            "file": "sink.cpp",
+            "start_column": 10,
+            "start_line": 2
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@Sink",
+              "is_const": false,
+              "kind": "record",
+              "name": "Sink"
+            }
+          }
+        }
+      ],
+      "path": [
+        "call"
+      ],
+      "return_type": {
+        "bits": 32,
+        "is_const": false,
+        "kind": "integer",
+        "signed": true,
+        "source_aliases": []
+      },
+      "span": {
+        "end_column": 81,
+        "end_line": 2,
+        "file": "sink.cpp",
+        "start_column": 1,
+        "start_line": 2
+      }
+    }
+  ],
+  "language": "c++",
+  "logical_source": "sink.cpp",
+  "preprocessor_files": [
+    {
+      "accessed_path": "$unit/sink.cpp",
+      "canonical_path": "$unit/sink.cpp"
+    }
+  ],
+  "profile": {
+    "compilation_command": [
+      "clang++",
+      "-x",
+      "c++",
+      "-std=c++20",
+      "--target=x86_64-unknown-linux-gnu",
+      "-fno-exceptions",
+      "-fno-rtti",
+      "-O2",
+      "-fno-strict-aliasing",
+      "-funsigned-char",
+      "-ffreestanding",
+      "-nostdinc",
+      "-nostdinc++",
+      "-c",
+      "sink.cpp",
+      "-o",
+      "sink.cpp.o"
+    ],
+    "compilation_directory": "$unit",
+    "compilation_file": "sink.cpp",
+    "exceptions": false,
+    "frontend": "clang",
+    "frontend_version": "clang version 19.1.7",
+    "rtti": false,
+    "standard": "c++20",
+    "target": "x86_64-unknown-linux-gnu"
+  },
+  "reachable_functions": [
+    {
+      "body": [],
+      "declaration_id": "c:@S@Sink@F@put#*I#",
+      "declared_noexcept": true,
+      "function_kind": {
+        "is_const": false,
+        "kind": "method",
+        "record_declaration_id": "c:@S@Sink",
+        "record_name": "Sink"
+      },
+      "link_symbol": "_ZN4Sink3putEPi",
+      "name": "Sink_put",
+      "parameter_type_spellings": [
+        "int *"
+      ],
+      "parameters": [
+        {
+          "declaration_id": "c:@S@Sink@F@put#*I#@this",
+          "name": "self",
+          "span": {
+            "end_column": 31,
+            "end_line": 1,
+            "file": "sink.cpp",
+            "start_column": 28,
+            "start_line": 1
+          },
+          "value_type": {
+            "kind": "lvalue_reference",
+            "pointee": {
+              "declaration_id": "c:@S@Sink",
+              "is_const": false,
+              "kind": "record",
+              "name": "Sink"
+            }
+          }
+        },
+        {
+          "declaration_id": "c:sink.cpp@31@S@Sink@F@put#*I#@x",
+          "name": "x",
+          "span": {
+            "end_column": 38,
+            "end_line": 1,
+            "file": "sink.cpp",
+            "start_column": 32,
+            "start_line": 1
+          },
+          "value_type": {
+            "kind": "pointer",
+            "pointee": {
+              "bits": 32,
+              "is_const": false,
+              "kind": "integer",
+              "signed": true,
+              "source_aliases": []
+            }
+          }
+        }
+      ],
+      "path": [
+        "Sink",
+        "put"
+      ],
+      "return_type": {
+        "kind": "void"
+      },
+      "span": {
+        "end_column": 52,
+        "end_line": 1,
+        "file": "sink.cpp",
+        "start_column": 15,
+        "start_line": 1
+      },
+      "virtual": {
+        "overridden_by": [],
+        "overrides": [],
+        "pure": true
+      }
+    }
+  ],
+  "records": [
+    {
+      "alignment_bytes": 8,
+      "byte_template_arguments": [],
+      "declaration_id": "c:@S@Sink",
+      "destructor": null,
+      "fields": [],
+      "name": "Sink",
+      "path": [
+        "Sink"
+      ],
+      "polymorphic": true,
+      "size_bytes": 8,
+      "span": {
+        "end_column": 55,
+        "end_line": 1,
+        "file": "sink.cpp",
+        "start_column": 1,
+        "start_line": 1
+      },
+      "virtual_methods": [
+        "virtual void put(int *x) noexcept = 0 // 14adb5348fa549ac867ec20ac530ea1cbc9d27644ed28d64a0036591e2b9f31c"
+      ]
+    }
+  ],
+  "schema": 62
+}

@@ -21,11 +21,10 @@ type Vec<T> {
     abstract;
 }
 
-// Each initialized value is consumed using its checked by-value glue.
-// The backing storage and elements stay inside the vector's owner.
+// Follow active enum fields and the live elements of nested collections
+// to checked cleanup. The vector owns the backing storage and those values.
 fn Vec::drop<T>(v: Vec<T>) {
-    consumes Vec<T>(v);
-    requires forall (i: usize) { i < click::rust::vec::len(v) implies drop_ready<T>(click::rust::vec::get(v, i)) };
+    drops Vec<T>(v);
 }
 
 fn Vec::new<T>() -> Vec<T> {
@@ -84,6 +83,75 @@ fn Vec::len<T>(v: &Vec<T>) -> usize {
     views *v;
     views Vec<T>(*v);
     ensures result == click::rust::vec::len(old(*v));
+}
+
+// The deque owns its storage and the resources of every live element
+// in logical order, including when the buffer is split across two runs.
+type VecDeque<T> {
+    abstract;
+}
+
+fn VecDeque::drop<T>(v: VecDeque<T>) {
+    drops VecDeque<T>(v);
+}
+
+fn VecDeque::new<T>() -> VecDeque<T> {
+    produces VecDeque<T>(result);
+    ensures click::rust::deque::count(result) == 0u64;
+}
+
+fn VecDeque::len<T>(v: &VecDeque<T>) -> usize {
+    views *v;
+    views VecDeque<T>(*v);
+    ensures result == click::rust::deque::count(old(*v));
+}
+
+// Moving at the front shifts the logical indices of the retained items.
+fn VecDeque::push_front<T>(v: &mut VecDeque<T>, x: T) {
+    owns *v;
+    consumes VecDeque<T>(*v);
+    moves_in T(x);
+    produces VecDeque<T>(*v);
+    requires click::rust::deque::count(*v) < 18446744073709551615u64;
+    ensures click::rust::deque::count(*v) == click::rust::deque::count(old(*v)) + 1;
+    ensures click::rust::deque::item(*v, 0u64) == x;
+    ensures forall (k: usize) { k < click::rust::deque::count(old(*v)) implies click::rust::deque::item(*v, k + 1) == click::rust::deque::item(old(*v), k) };
+}
+
+fn VecDeque::pop_front<T>(v: &mut VecDeque<T>) -> Option<T> {
+    owns *v;
+    consumes VecDeque<T>(*v);
+    produces VecDeque<T>(*v);
+    moves_out Option<T>(result);
+    ensures click::rust::deque::count(old(*v)) == 0u64 implies *v == old(*v);
+    ensures click::rust::deque::count(old(*v)) == 0u64 implies result == Option<T>::None;
+    ensures 0u64 < click::rust::deque::count(old(*v)) implies click::rust::deque::count(*v) == click::rust::deque::count(old(*v)) - 1;
+    ensures 0u64 < click::rust::deque::count(old(*v)) implies result == Option<T>::Some(click::rust::deque::item(old(*v), 0u64));
+    ensures forall (k: usize) { k < click::rust::deque::count(*v) implies click::rust::deque::item(*v, k) == click::rust::deque::item(old(*v), k + 1) };
+}
+
+// Moving at the back preserves the logical indices of the retained items.
+fn VecDeque::push_back<T>(v: &mut VecDeque<T>, x: T) {
+    owns *v;
+    consumes VecDeque<T>(*v);
+    moves_in T(x);
+    produces VecDeque<T>(*v);
+    requires click::rust::deque::count(*v) < 18446744073709551615u64;
+    ensures click::rust::deque::count(*v) == click::rust::deque::count(old(*v)) + 1;
+    ensures click::rust::deque::item(*v, click::rust::deque::count(old(*v))) == x;
+    ensures forall (k: usize) { k < click::rust::deque::count(old(*v)) implies click::rust::deque::item(*v, k) == click::rust::deque::item(old(*v), k) };
+}
+
+fn VecDeque::pop_back<T>(v: &mut VecDeque<T>) -> Option<T> {
+    owns *v;
+    consumes VecDeque<T>(*v);
+    produces VecDeque<T>(*v);
+    moves_out Option<T>(result);
+    ensures click::rust::deque::count(old(*v)) == 0u64 implies *v == old(*v);
+    ensures click::rust::deque::count(old(*v)) == 0u64 implies result == Option<T>::None;
+    ensures 0u64 < click::rust::deque::count(old(*v)) implies click::rust::deque::count(*v) == click::rust::deque::count(old(*v)) - 1;
+    ensures 0u64 < click::rust::deque::count(old(*v)) implies result == Option<T>::Some(click::rust::deque::item(old(*v), click::rust::deque::count(*v)));
+    ensures forall (k: usize) { k < click::rust::deque::count(*v) implies click::rust::deque::item(*v, k) == click::rust::deque::item(old(*v), k) };
 }
 
 // `<[T]>::swap(s, a, b)`: it owns the slice, Rust panics unless both

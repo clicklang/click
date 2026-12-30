@@ -662,6 +662,16 @@ pub(in crate::kernel) fn known_initialized_index(
     })
 }
 
+/// An earlier `defined` fact about the same cell still holds when no recorded
+/// step may have written the cell since: one lookup by address and type.
+pub(in crate::kernel) fn known_kept_definedness(
+    goal: &Proposition,
+    assumptions: &PureFactContext,
+) -> bool {
+    matches!(goal, Proposition::MemoryReadDefined { memory, point, pointer, value_type, .. }
+        if assumptions.has_memory_read_defined_evidence(memory, point, pointer, *value_type))
+}
+
 /// A declared uint32 has no invalid bit patterns. Its four initialized
 /// representation bytes suffice, even when a call reports them as facts.
 pub(in crate::kernel) fn known_uint32_from_defined_bytes(

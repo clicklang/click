@@ -69,7 +69,7 @@ impl SubobjectBounds {
     }
 
     /// The width's `int32` root.
-    pub(crate) fn width(&self) -> &KernelTerm {
+    pub fn width(&self) -> &KernelTerm {
         self.0.width()
     }
 

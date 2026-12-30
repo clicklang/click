@@ -2605,6 +2605,13 @@ fn exhausted_pointer() -> Address {
     )
 }
 
+/// Whether a rewrite turned a scaled step into the constant displacement its
+/// literal index lowers to. A sum holding it folds as that sum lowers.
+fn literal_step_folded(original: &SharedAddressOffset, rewritten: &SharedAddressOffset) -> bool {
+    matches!(rewritten.node(), KernelAddressOffset::Constant(_))
+        && !matches!(original.node(), KernelAddressOffset::Constant(_))
+}
+
 fn exhausted_offset() -> AddressOffset {
     AddressOffset::constant(0)
 }
@@ -4567,9 +4574,11 @@ impl<'a> TermRewrite<'a> {
                             }
                         }
                         PointerEquality::Address(arguments) => {
-                            let addresses = arguments.each_ref().map(|address| {
-                                let written = address.export().expect("written address operand");
-                                let updated = self.pointer(&written);
+                            let before = arguments
+                                .each_ref()
+                                .map(|address| address.written().expect("written address operand"));
+                            let addresses = before.map(|written| {
+                                let updated = self.pointer(written);
                                 // Lowering folds literal indices to byte offsets even
                                 // on a symbolic base. Keep a scaled index if its
                                 // exact displacement is not representable in i64.
@@ -4604,6 +4613,17 @@ impl<'a> TermRewrite<'a> {
                                 && addresses.iter().all(SharedAddress::is_null)
                             {
                                 KernelTerm::address_equal(addresses)
+                            } else if let [left, right] = addresses
+                                .each_ref()
+                                .map(|address| address.written().expect("rewritten address"))
+                                && !renaming()
+                                && super::equality_rewrite::rewrite_leaves_object(
+                                    before,
+                                    [left, right],
+                                )
+                            {
+                                StoredConditionTerm::numeric_pointer_address_equal(left, right)
+                                    .kernel_operand()
                             } else {
                                 // Written address equality keeps even a reflexive pair as evidence.
                                 KernelTerm::address_equal_raw(addresses)
@@ -7255,9 +7275,9 @@ impl<'a> TermRewrite<'a> {
             .then(|| integer_index_literal(view))
             .flatten();
         let view = converted.as_ref().map_or(view, MachineOperandView::Shared);
-        if self.resolve_registered_loads
-            && let Some(offset) = AddressOffset::fold_retained_literal_index(view, byte_width, wide)
-        {
+        // The rewritten text writes the literal, whose index lowers to its
+        // constant displacement.
+        if let Some(offset) = AddressOffset::fold_retained_literal_index(view, byte_width, wide) {
             return offset;
         }
         // An unfolded literal retains its written bits. The index itself
@@ -7395,7 +7415,10 @@ impl<'a> TermRewrite<'a> {
             }
             Ok(match node {
                 KernelAddressOffset::Add([a, b])
-                    if self.resolve_registered_loads && !renaming() =>
+                    if !renaming()
+                        && (self.resolve_registered_loads
+                            || matches!(original.node(), KernelAddressOffset::Add([x, y])
+                                if literal_step_folded(x, &a) || literal_step_folded(y, &b))) =>
                 {
                     SharedAddressOffset::add(a, b)
                 }
@@ -7495,7 +7518,11 @@ impl<'a> TermRewrite<'a> {
             OffsetView::Add(a, b) => {
                 let left = self.offset(a);
                 let right = self.offset(b);
-                if self.resolve_registered_loads && !renaming() {
+                if !renaming()
+                    && (self.resolve_registered_loads
+                        || literal_step_folded(a.shared(), left.shared())
+                        || literal_step_folded(b.shared(), right.shared()))
+                {
                     AddressOffset::add(left, right)
                 } else {
                     AddressOffset::raw_add(left, right)
@@ -10466,8 +10493,7 @@ mod tests {
                 if resolve_reads {
                     rewrite.enable_registered_load_resolution();
                 }
-                let expected = if resolve_reads { &folded } else { &unfolded };
-                assert_eq!(&rewrite.rebuilt_index(index.clone(), width, wide), expected);
+                assert_eq!(rewrite.rebuilt_index(index.clone(), width, wide), folded);
             }
             assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
