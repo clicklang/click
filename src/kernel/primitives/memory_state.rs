@@ -686,6 +686,10 @@ impl CopiedBytes {
         }
     }
 
+    pub(in crate::kernel) fn destination(&self) -> &Address {
+        &self.destination
+    }
+
     /// What the copy may have left in the `bytes` bytes at `cell`, of the values
     /// `before` held in its source, and the cell whose earlier bytes may be in
     /// it too: the one all of them came from when its value was not known, or
@@ -6791,9 +6795,11 @@ impl SymbolicMemory {
         for aliased in &aliased_blocks {
             std::sync::Arc::make_mut(&mut self.blocks).remove(aliased);
         }
-        std::sync::Arc::make_mut(&mut self.heap)
-            .deallocated_allocations
-            .insert(pointer.clone(), bytes.clone());
+        let freed = &mut std::sync::Arc::make_mut(&mut self.heap).deallocated_allocations;
+        for earlier in crate::kernel::eval::names_before_kept_calls(pointer, kept, assumptions) {
+            freed.insert(earlier, bytes.clone());
+        }
+        freed.insert(pointer.clone(), bytes.clone());
         // Statuses recorded under an aliased spelling of this same allocation
         // die with it: keeping them would let loads through that spelling see
         // uninitialized or zeroed-after-free knowledge nobody retired.
@@ -7483,6 +7489,11 @@ impl SymbolicMemory {
         holds(&pointer.base)
             || matches!(pointer.base, AddressBase::Symbolic(variable)
                 if holds(&AddressBase::Heap(variable.0)))
+    }
+
+    /// A freed allocation, if there is any.
+    pub(in crate::kernel) fn first_freed_allocation(&self) -> Option<Address> {
+        self.heap.deallocated_allocations.keys().next().cloned()
     }
 
     pub(in crate::kernel) fn shares_heap_deallocations_with(&self, other: &Self) -> bool {

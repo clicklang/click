@@ -7870,6 +7870,24 @@ fn integers_possibly_read_as(pointer: &Address, assumptions: &PureFactContext) -
     found
 }
 
+/// The addresses that the last writes to the cell a pointer was read from may
+/// have left there, as pointers or as integers made from them.
+pub(super) fn addresses_written_where_read(
+    pointer: &Address,
+    assumptions: &PureFactContext,
+) -> Vec<Address> {
+    let mut found = Vec::new();
+    if let AddressBase::Load(load) = &pointer.base {
+        for stored in recent_values_written_to(load.cell(), load.point(), assumptions) {
+            match stored {
+                ProgramValue::Pointer(pointer) => found.push(pointer.address().clone()),
+                stored => addresses_in(&stored, assumptions, &mut found),
+            }
+        }
+    }
+    found
+}
+
 /// Whether an operation takes integers made from a new block's pointer and from
 /// one that may have been kept from the freed block it replaced. GCC takes the
 /// two to differ whatever the addresses are, in a comparison or in arithmetic,
