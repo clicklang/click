@@ -12577,6 +12577,10 @@ impl SymbolicMemory {
         forgotten.ended_addressable_local_blocks.insert(base);
     }
 
+    pub(in crate::kernel) fn has_ended_local(&self) -> bool {
+        !self.forgotten.ended_local_blocks.is_empty()
+    }
+
     pub(in crate::kernel) fn is_ended_local_block(&self, block: &AddressBase) -> bool {
         self.forgotten.ended_local_blocks.contains(block)
     }
