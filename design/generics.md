@@ -359,7 +359,10 @@ still need their own selection rules.
    [Nested fields](charon-trial/enum-composition/slot.click) compose a crate
    enum, a vector, library enums, boxes and a record at their declared types.
    The [generic stack](charon-trial/generic-stack/stack.click) stores the
-   enum beside a length. [Stored enum proofs](charon-trial/enum-layouts/slot.click)
+   enum beside a length. Each node holds the element's type resource.
+   Popping transfers it to the result. Dropping a nonempty stack
+   requires readiness of the elements that remain.
+   [Stored enum proofs](charon-trial/enum-layouts/slot.click)
    check distinct compiler sizes and alignments and preserve neighboring fields.
    [Enum destructors](charon-trial/enum-drop/slot.click) verify a generic
    `Drop` method once and apply its contract before selecting the fields

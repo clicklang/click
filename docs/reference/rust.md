@@ -905,8 +905,12 @@ for any method
 
 The interface's receiver is a reference to a value of a type it does not
 know: the interface reads nothing through `self` and holds none of its
-resources, except its trait's object state (below), so an implementation whose contract needs the receiver's
-fields does not refine it. Every implementation a call can reach is in the
+resources, except its trait's object state (below). An implementation
+whose contract needs private receiver fields fails refinement. The
+interface can transfer a by-value argument's own type resource or the
+result's. For example, `Container<T>::put` consumes `T(value)` and
+`Container<T>::take` produces `Option<T>(result)`.
+Every implementation a call can reach is in the
 import, since a generic call names its instance's implementation and a
 `dyn` coercion its vtable, and each one is checked. The importer refuses a
 crate trait with const generics, associated items, or supertraits, a method
@@ -1041,8 +1045,19 @@ once against `impl<T> Destruct for generic_stack::Node<T> { fn
 drop_glue(&mut self) { ... } by { ... } }`; a drop at an instance,
 `Box<Node<u32>>`'s, calls the glue's instance, `Node<u32>`'s, whose contract
 is the block's written out at `u32`. The stack moves its elements. Its
-`impl<T>` supplies no copy guarantee, so its resource declares
-`nodes<T>` with an unbounded element type.
+`impl<T>` supplies no copy guarantee. The `Cons` arm of `nodes<T>`
+owns `T(p.value)` as well as the allocation, storage and tail.
+`push` transfers the value into that resource. `pop` transfers it into
+the returned `Some`. Only destruction requires `Destruct::ready<T>(x)`
+for each `x` listed in the remaining values. The node's glue consumes
+`T(self.value)` and proves `Destruct::ready<T>(self.value)` for
+`mem::drop<T>` before the recursive call. The lemma `listed_tail`
+shows that the same precondition holds for every value in the tail.
+For a stack of `u32`, the readiness check specializes to `true` even
+when the stack still contains elements. The generic `drop_singleton`
+leaves one element on the stack. It uses `push`'s postconditions for
+the initialized head, length and list contents, and its own precondition
+for the element's readiness at scope exit.
 [`design/charon-trial/generic-stack`](https://github.com/clicklang/click/blob/master/design/charon-trial/generic-stack/stack.click)
 verifies a generic stack, imported unchanged: `Stack<T>`'s `new`, `push`, `pop` and `size` are verified
 once for every `T`, `push` and `pop` making the list `Cons(value, old list)`

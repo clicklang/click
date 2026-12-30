@@ -2098,8 +2098,6 @@ fn boundary_tuple(ty: &Type) -> Result<(), String> {
 struct BodyAdapter<'a, 'b> {
     next_literal: std::cell::Cell<u32>,
     adapter: &'a Adapter<'b>,
-    /// Whether the body is the compiler's drop glue of a crate struct.
-    drop_glue: bool,
     body: &'a u::ExprBody,
     plumbing: closures::ClosurePlumbing,
     names: BTreeMap<a::LocalId, MirLocalId>,
@@ -3277,21 +3275,16 @@ impl BodyAdapter<'_, '_> {
                     target: target.index(),
                 }
             }
-            // A field a recursive generic struct's glue drops, `self.value`
-            // of a type parameter's type, and a value of a `Copy` type
-            // parameter: the drop does nothing. A recursive struct's
-            // derived type resource, which would hold the field's `T(v)`, is
-            // not yet given (`design/abstract-types.md`, plan step 5).
-            // Elsewhere a drop in place, `*r = x` dropping the old `*r`, is
-            // the abstract drop below.
+            // Only a Copy bound makes the abstract drop trivial. In
+            // particular, dropping a field in compiler-generated glue
+            // has the same contract as dropping the old value of `*r`.
             u::TerminatorKind::Drop {
                 kind: a::DropKind::Precise,
                 place,
                 target,
                 ..
             } if matches!(self.adapter.ty(&place.ty), Ok(Type::Parameter { name })
-                if (self.drop_glue && place.as_local().is_none())
-                    || self.adapter.copy_parameters.borrow().contains(&name)) =>
+                if self.adapter.copy_parameters.borrow().contains(&name)) =>
             {
                 T::Goto {
                     target: target.index(),
@@ -4707,7 +4700,6 @@ pub(super) fn decode_with_interfaces(
         let b = BodyAdapter {
             next_literal: Default::default(),
             adapter: &adapter,
-            drop_glue,
             body,
             plumbing,
             names,
