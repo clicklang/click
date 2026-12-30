@@ -2591,8 +2591,13 @@ lender keeps the same object and invariant with fresh contents. A
 `views` clause only lends stable observations and cannot supply this
 permission. The cell's bytes cannot also appear in another share,
 ownership clause or stable view in the same contract.
-This first form supports one opaque cell under a pure
-invariant. It grants no permission to split the loan between threads.
+The invariant can also hold ordinary abstract tokens. For example,
+`owns (c.value) of permit(p);` stores one permit when the bit is one
+and none when it is zero. Exchanging zero for the old bit releases
+`result` permits to the caller. Restoring one requires a permit.
+The coefficient and token arguments must be independent of memory loads.
+See the [nonblocking lock](https://github.com/clicklang/click/blob/master/design/spinlock/spin.click).
+This form does not transfer protected memory or split the loan between threads.
 
 ### Uninitialized memory
 
