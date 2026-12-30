@@ -7752,14 +7752,20 @@ fn charon_scalar_boxes_hold_their_value() {
         let expected = claims::named_in_failure(&invalid, &prepared, expected);
         assert!(rendered.contains(&expected), "{rendered}");
     }
-    // `unbox` frees the box it is given: it must consume the box's type
-    // resource, `Box<u64>(b)`.
-    let kept = SCALAR_BOX_SIDECAR.replacen("    consumes Box<u64>(b);\n", "", 1);
-    assert_ne!(kept, SCALAR_BOX_SIDECAR);
-    assert!(
-        ProgramVerificationSession::new_program_prepared(&kept, &prepared).is_err(),
-        "a free of a box the callee does not own must be refused"
-    );
+    // `unbox` frees the box it is given. A box passed by value is consumed
+    // with no clause written, and a contract that keeps it is refused.
+    let clause = "    consumes Box<u64>(b);\n";
+    assert_eq!(SCALAR_BOX_SIDECAR.matches(clause).count(), 1);
+    let derived = SCALAR_BOX_SIDECAR.replacen(clause, "", 1);
+    ProgramVerificationSession::new_program_prepared(&derived, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    let kept = SCALAR_BOX_SIDECAR.replacen(clause, "    owns Box<u64>(b);\n", 1);
+    let error = ProgramVerificationSession::new_program_prepared(&kept, &prepared)
+        .err()
+        .expect("a caller cannot keep a box the callee frees");
+    let report = error.report();
+    let expected = claims::named_in_failure(&kept, &prepared, "owns Box<u64>(b);");
+    assert!(report.contains(&expected), "{report}");
 }
 
 const ZERO_SIZED_BOX_SIDECAR: &str =
@@ -7816,6 +7822,12 @@ fn charon_generic_boxes_verify_once_for_every_type() {
     let prepared = p.prepared().unwrap();
     ProgramVerificationSession::new_program_prepared(GENERIC_BOX_SIDECAR, &prepared)
         .unwrap_or_else(|error| panic!("{error:?}"));
+    // A box passed by value is consumed with no clause written.
+    let clause = "    consumes Box<T>(b);\n";
+    assert_eq!(GENERIC_BOX_SIDECAR.matches(clause).count(), 1);
+    let derived = GENERIC_BOX_SIDECAR.replacen(clause, "", 1);
+    ProgramVerificationSession::new_program_prepared(&derived, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
     for (before, after, expected) in [
         // `sizeof(T)` may be 0.
         (
@@ -7823,11 +7835,11 @@ fn charon_generic_boxes_verify_once_for_every_type() {
             "    ensures result != 0;\n    ensures sizeof(T) > 0;\n",
             "ensures sizeof(T) > 0;",
         ),
-        // A box the callee does not own is not its to free.
+        // A caller cannot keep a box the callee frees.
         (
             "    consumes Box<T>(b);\n",
-            "",
-            "ensures result == old(*b);",
+            "    owns Box<T>(b);\n",
+            "owns Box<T>(b);",
         ),
         (
             "fn generic_boxes::round_trip(x: u32) -> u32 {\n    ensures result == x;",
@@ -8236,6 +8248,106 @@ fn charon_declared_enum_fields_compose_at_their_actual_arguments() {
         facts.any(|fact| fact == "contains(enum_composition::Envelope<T, E>(input), Box<T>(b))")
     );
     assert!(facts.any(|fact| fact.starts_with("contains(Option<enum_composition::Tagged<T>>(input), T(")));
+}
+
+#[test]
+fn charon_crate_enum_payloads_are_written_with_their_type() {
+    let source = include_str!("../design/charon-trial/crate-enum-payloads/slot.click");
+    let p = Project::from_fixture("design/charon-trial/crate-enum-payloads");
+    let prepared = prepared_sidecar(&p.root.join("slot.click")).unwrap();
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    // Each claim is well typed and false: the proof refuses it, not the type.
+    let module = "crate_enum_payloads";
+    for (before, after) in [
+        (
+            "Bit>::Some(b);",
+            "Bit>::Some(crate_enum_payloads::Bit::One);",
+        ),
+        ("result != Option", "result == Option"),
+        ("*slot == Option", "*slot != Option"),
+        ("Err(7u32)", "Err(8u32)"),
+        (
+            "Some(Option<crate_enum_payloads::Bit>::Some(b))",
+            "Some(Option<crate_enum_payloads::Bit>::None)",
+        ),
+        ("Cell::Plain(b)", "Cell::Spare(b)"),
+        (
+            "Cell::Nested(s)",
+            "Cell::Nested(crate_enum_payloads::Slot<u32>::Free)",
+        ),
+        ("Bit>::Full(b)", "Bit>::Free"),
+        (
+            "Tagged(bit, tag)",
+            "Tagged(crate_enum_payloads::Bit::Zero, tag)",
+        ),
+        ("Vec<u32>>::Some(v)", "Vec<u32>>::None"),
+        (
+            "result == crate_enum_payloads::Cell::Empty",
+            "result != crate_enum_payloads::Cell::Empty",
+        ),
+        ("(job != crate_enum_payloads::Job::Pending)", "true"),
+    ] {
+        assert_eq!(source.matches(before).count(), 1, "{before}");
+        let at = source.find(before).unwrap();
+        let start = source[..at].rfind(&format!("fn {module}::")).unwrap();
+        let head = &source[start..start + source[start..].find('(').unwrap() + 1];
+        // Drop the written proof, so that only the clause can fail.
+        let invalid = source.replacen(before, after, 1).replacen(
+            "    have result == Option::Some(b);\n    close();\n",
+            "",
+            1,
+        );
+        let report = verify_rust_proof_after(&invalid, &prepared, head)
+            .expect_err(after)
+            .report();
+        // Dropping the vector asks for what the last clause no longer says.
+        let refusal = if after == "true" {
+            "precondition clause"
+        } else {
+            "unclosed goal"
+        };
+        assert!(report.contains(refusal), "{after}: {report}");
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: search-free replay of crate enum payloads"]
+fn charon_crate_enum_payload_proofs_expand_and_replay() {
+    let source = include_str!("../design/charon-trial/crate-enum-payloads/slot.click");
+    replay_rust_functions(
+        "crate-enum-payloads",
+        source,
+        &[
+            "wrap", "clear", "checked", "twice", "plain", "nested", "fill", "tagged", "keep",
+            "empty", "finish",
+        ],
+    );
+    // A `have` prints the payload type that its author left out.
+    let p = Project::from_fixture("design/charon-trial/crate-enum-payloads");
+    let line = 1 + source
+        .lines()
+        .position(|line| line.contains("have result == Option::Some(b);"))
+        .unwrap();
+    let sidecar = p.root.join("slot.click");
+    let click = |arguments: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_click"))
+            .args(arguments)
+            .output()
+            .unwrap();
+        let report = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{report}");
+    };
+    let site = format!("{}:{line}", sidecar.display());
+    click(&["expand", "--in-place", &site]);
+    let expanded = fs::read_to_string(&sidecar).unwrap();
+    assert!(
+        !expanded.contains("have result == Option::Some(b);"),
+        "{expanded}"
+    );
+    click(&["verify", sidecar.to_str().unwrap()]);
+    check_rust_round_trip("design/charon-trial/crate-enum-payloads", "slot.click");
 }
 
 #[test]
