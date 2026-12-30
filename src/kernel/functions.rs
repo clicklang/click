@@ -17260,6 +17260,7 @@ fn evaluate_contract_return_resource_context(
         // to the other returned clauses, exactly as it does while the
         // entry section is evaluated. Only the contract's own returned
         // clauses are visited.
+        let filed = cached.supply.clone();
         for fact in &returned[cached.absorbed..] {
             let mut views = Vec::new();
             match fact.resource() {
@@ -17289,6 +17290,11 @@ fn evaluate_contract_return_resource_context(
             }
         }
         cached.absorbed = returned.len();
+        // The clause is evaluated in its own copy of the facts. File the memory
+        // just absorbed in these, or every later clause files it again.
+        cached
+            .supply
+            .publish_memory_changes_from(&filed, assumptions);
         let evaluation_state = state.clone().with_resource_context(cached.supply.clone());
         let evaluated = match evaluate_function_resource_spec_with_entry(
             &entry_state_for_argument_reads,
