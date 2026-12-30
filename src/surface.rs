@@ -1375,6 +1375,20 @@ pub enum ClickType {
 }
 
 impl ClickType {
+    /// A model field carrying a source parameter remains a program value
+    /// even when its kernel term has an algebraic sort.
+    fn of_model_field(field_type: &crate::kernel::ResourceFieldType) -> Self {
+        match field_type {
+            crate::kernel::ResourceFieldType::Integer => ClickType::Integer,
+            crate::kernel::ResourceFieldType::Program(field_type) => {
+                ClickType::Program(InterfaceType::from(*field_type))
+            }
+            crate::kernel::ResourceFieldType::Algebraic(field_type) => ClickType::Algebraic(
+                crate::surface::proof::surface_synthesis::surface_algebraic_type(field_type),
+            ),
+        }
+    }
+
     fn type_value() -> Self {
         Self::Algebraic(AlgebraicTypeApplication::concrete("type"))
     }
