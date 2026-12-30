@@ -56,6 +56,19 @@ pub(super) fn bind(
     parameters: &[Option<String>],
     syntax: Syntax,
 ) -> Vec<Binding> {
+    bind_with_locals(source, types, parameters, syntax, |_| Binding::Local)
+}
+
+/// A projected contract can introduce terms, including free names, into
+/// the scope of a quantifier or match. Give the caller the local references
+/// resolved by the same scope walk so it can freshen them together.
+pub(super) fn bind_with_locals<'a>(
+    source: &'a [Spanned],
+    types: &[String],
+    parameters: &[Option<String>],
+    syntax: Syntax,
+    mut local: impl FnMut(&'a str) -> Binding,
+) -> Vec<Binding> {
     crate::instrumentation::record_deterministic_work(
         types.len() + parameters.len() + source.len(),
     );
@@ -106,16 +119,36 @@ pub(super) fn bind(
             && let Some(&slot) = types.get(name)
         {
             Binding::Type(slot)
-        } else if (!positions[at] || matches!(syntax, Syntax::Cpp))
-            && shadowed.get(name).copied().unwrap_or(0) == 0
-            && let Some(&slot) = values.get(name)
-        {
-            Binding::Value(slot)
+        } else if !positions[at] || matches!(syntax, Syntax::Cpp) {
+            if shadowed.get(name).copied().unwrap_or(0) > 0 {
+                local(name)
+            } else if let Some(&slot) = values.get(name) {
+                Binding::Value(slot)
+            } else {
+                Binding::Local
+            }
         } else {
             Binding::Local
         };
     }
     bindings
+}
+
+/// A list open at some point of a contract.
+struct List {
+    end: usize,
+    types: bool,
+    /// Whether it gives fields their values, `Point { x: n }`.
+    values: bool,
+}
+
+/// Whether `token` starts a clause that can name what it states, as
+/// `ensures h: n == 0` does.
+fn takes_label(token: &Token) -> bool {
+    matches!(token, Token::Ident(word) if matches!(
+        word.as_str(),
+        "requires" | "ensures" | "owns" | "views" | "consumes" | "produces"
+    ))
 }
 
 /// Pair delimiters once. A comparison without a closing angle cannot
@@ -148,10 +181,11 @@ impl Groups {
                     angles.push(at)
                 }
                 Token::GreaterThan | Token::ShiftRight => {
+                    // `x < n >> 1` opens no list, so its `>>` is a shift.
                     let count = if *token == Token::ShiftRight { 2 } else { 1 };
-                    for _ in 0..count {
-                        if angles.len() > floor {
-                            closes[angles.pop().unwrap()] = Some(at);
+                    if angles.len() >= floor + count {
+                        for open in angles.drain(angles.len() - count..) {
+                            closes[open] = Some(at);
                         }
                     }
                 }
@@ -190,11 +224,15 @@ impl Groups {
     /// while the same comma in Pair<U,T> introduces a type.
     fn type_positions(&self, source: &[Spanned], syntax: Syntax) -> Vec<bool> {
         let mut out = vec![false; source.len()];
-        let mut lists = Vec::<(usize, bool)>::new();
+        let mut lists = Vec::<List>::new();
         let mut ty = false;
+        // Whether the previous token closed a list of types.
+        let mut closed_types = false;
         for (at, (token, _)) in source.iter().enumerate() {
-            while lists.last().is_some_and(|(end, _)| *end <= at) {
-                lists.pop();
+            let after_types = closed_types;
+            closed_types = false;
+            while let Some(list) = lists.pop_if(|list| list.end <= at) {
+                closed_types = list.types;
             }
             if let Some(end) = self.0[at] {
                 let meta = at > 0
@@ -208,7 +246,16 @@ impl Groups {
                     Token::LBracket => ty,
                     _ => false,
                 };
-                lists.push((end, ty));
+                let values = *token == Token::LBrace
+                    && matches!(
+                        source.get(at + 1..at + 3),
+                        Some([(Token::Ident(_), _), (Token::Colon, _)])
+                    );
+                lists.push(List {
+                    end,
+                    types: ty,
+                    values,
+                });
                 continue;
             }
             ty = match token {
@@ -220,13 +267,44 @@ impl Groups {
                     name == "as" || (ty && matches!(name.as_str(), "mut" | "const" | "fn"))
                 }
                 Token::Amp | Token::Star | Token::Lifetime(_) => ty,
-                Token::Colon | Token::Arrow => true,
-                Token::Comma => lists.last().is_some_and(|(_, types)| *types),
+                // In `Point { x: n }` and `ensures h: n == 0` the colon
+                // introduces a value.
+                Token::Colon => {
+                    !lists.last().is_some_and(|list| list.values)
+                        && !(at >= 2 && takes_label(&source[at - 2].0))
+                }
+                // `p->x` reads a field. A result type follows a list of
+                // types, a lambda's `|` or a Rust or C++ signature.
+                Token::Arrow => match at.checked_sub(1).map(|before| &source[before].0) {
+                    Some(Token::RParen) => {
+                        after_types || !matches!(syntax, Syntax::Resource { .. })
+                    }
+                    Some(Token::Pipe) => true,
+                    _ => after_types,
+                },
+                Token::Comma => lists.last().is_some_and(|list| list.types),
                 _ => false,
             };
         }
         out
     }
+}
+
+/// An operation takes a single expression. A comma inside a nested
+/// invocation, type argument list or match belongs to that expression.
+pub(super) fn single_argument(source: &[Spanned]) -> bool {
+    if source.is_empty() {
+        return false;
+    }
+    let groups = Groups::read(source);
+    let mut at = 0;
+    while at < source.len() {
+        if matches!(source[at].0, Token::Comma | Token::Semicolon) {
+            return false;
+        }
+        at = groups.0[at].unwrap_or(at) + 1;
+    }
+    true
 }
 
 pub(super) fn rust_type_positions(source: &[Spanned]) -> Vec<bool> {
@@ -325,6 +403,73 @@ mod tests {
                 Value(0),
                 Value(0)
             ]
+        );
+    }
+
+    #[test]
+    fn a_field_is_not_the_type_parameter_of_its_name() {
+        use Binding::*;
+        let resource = Syntax::Resource { callback_end: None };
+        assert_eq!(
+            references(
+                "(p: struct T*) { field f: (T, T) -> T; fact p->T == q[0]->T; fact (p)->T == p.T; }",
+                resource
+            ),
+            [
+                Local,
+                Type(0),
+                Type(0),
+                Type(0),
+                Local,
+                Local,
+                Local,
+                Literal
+            ],
+        );
+        assert_eq!(
+            references("fact g(|y: T, z: T| -> T { p->T });", resource),
+            [Type(0), Type(0), Type(0), Local],
+        );
+    }
+
+    #[test]
+    fn a_shift_does_not_close_a_type_list() {
+        use Binding::*;
+        for syntax in [Syntax::Resource { callback_end: None }, Syntax::Rust] {
+            assert_eq!(
+                references("requires i < x >> 1; ensures not (i < T >> 1);", syntax),
+                [Value(0), Local]
+            );
+            assert_eq!(
+                references("owns r<Pair<U, T>>(x); requires i < x >> 1;", syntax),
+                [Type(0), Value(0), Value(0)]
+            );
+        }
+    }
+
+    #[test]
+    fn a_colon_can_introduce_a_value() {
+        use Binding::*;
+        assert_eq!(
+            references(
+                "(x: T) -> T { requires h: x == 0; ensures g: T == x; \
+                 ensures result == Point { x: x, T: x, y: x as T }; }",
+                Syntax::Rust
+            ),
+            [
+                Value(0),
+                Type(0),
+                Type(0),
+                Value(0),
+                Local,
+                Value(0),
+                Value(0),
+                Value(0),
+                Local,
+                Value(0),
+                Value(0),
+                Type(0)
+            ],
         );
     }
 

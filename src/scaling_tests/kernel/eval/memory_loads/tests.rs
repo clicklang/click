@@ -2548,9 +2548,19 @@ fn reads_kept_across_calls_are_dated_in_bounded_work() {
         .unwrap() else {
             panic!("expected a typed pointer read");
         };
-        crate::instrumentation::measure_deterministic_work(|| {
+        // A free of what the read holds records its earlier names by the same
+        // walk: one for each call it looks back over.
+        let (names, naming) = crate::instrumentation::measure_deterministic_work(|| {
+            names_before_kept_calls(read.address(), &ResourceContext::new(), &facts)
+        });
+        assert!(!names.contains(read.address()));
+        if !in_an_arm {
+            assert_eq!(names.len(), KEPT_CALLS_CHECKED.min(calls as usize));
+        }
+        let (older, work) = crate::instrumentation::measure_deterministic_work(|| {
             read_predates_unnamed_blocks(read.address(), &facts)
-        })
+        });
+        (older, work + naming)
     };
     let boxes = [2, 32, 128].map(|boxes| {
         let (older, work) = sample(2, boxes, false);
@@ -2571,6 +2581,41 @@ fn reads_kept_across_calls_are_dated_in_bounded_work() {
         });
         assert!(calls[2] <= calls[1] + 32, "{calls:?}");
     }
+}
+
+/// The names a freed pointer had before the last stores are found by looking up
+/// the owner of each store, whatever else is held and however many stores the
+/// path made.
+#[test]
+fn names_before_stores_beside_a_cell_are_found_in_bounded_work() {
+    let samples = [2u64, 32, 128].map(|count| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let facts = PureFactContext::new();
+        let start = |index: u64| Address::symbolic(Variable(995_000 + index));
+        let held = (0..=count).fold(ResourceContext::new(), |held, index| {
+            held.unchecked_with_fact(ResourceFact::own_memory(
+                crate::kernel::test_terms::int32_width_range(start(index), 0, 1, 8),
+            ))
+        });
+        let mut state = ExecutionState::new()
+            .with_memory(SymbolicMemory::new())
+            .with_resource_context(held.clone());
+        for index in 1..=count {
+            let value = ProgramValue::pointer(Address::symbolic(Variable(994_000 + index)));
+            let next = state.memory().clone().store(start(index), value);
+            state = state.with_memory(next);
+        }
+        let point = state.program_point();
+        let read = crate::kernel::Load::at(point.for_exact_read(), &start(0)).address();
+        let (names, work) = crate::instrumentation::measure_deterministic_work(|| {
+            names_before_kept_calls(&read, &held, &facts)
+        });
+        assert!(!names.is_empty() && names.len() <= KEPT_CALLS_CHECKED);
+        // Nothing shows a store apart from the cell where neither is held.
+        assert!(names_before_kept_calls(&read, &ResourceContext::new(), &facts).is_empty());
+        work
+    });
+    assert!(samples[2] <= samples[1] + 48, "{samples:?}");
 }
 
 /// A read after a new block's pointer was stored looks back through a fixed
@@ -2736,6 +2781,185 @@ fn values_an_integer_read_may_give_are_looked_for_in_bounded_work() {
     assert!(samples[2] <= samples[1] + 8, "{samples:?}");
 }
 
+/// A pointer copied from cell to cell, each time as an unresolved read of the
+/// cell before, is followed through eight copies. With a ninth the read counts
+/// as freed, whichever pointer was copied first.
+#[test]
+fn a_read_of_too_many_copies_counts_as_freed() {
+    let works = [1u64, 8, 9, 16, 64, 256].map(|copies| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let facts = PureFactContext::new();
+        let block = Address::symbolic(Variable(996_700));
+        let memory = SymbolicMemory::new()
+            .with_heap_allocation_claim(block.clone(), AllocationSize::int32(4))
+            .unwrap()
+            .free_heap_block(&block, &facts)
+            .unwrap();
+        let mut state = ExecutionState::new().with_memory(memory);
+        let mut held = ProgramValue::typed_pointer(
+            Address::symbolic(Variable(996_701)),
+            ProgramType::Int32.ptr(),
+        );
+        for index in 0..copies {
+            let cell = Address::new(
+                crate::kernel::primitives::AddressBase::ExternalArgument,
+                crate::kernel::AddressOffset::constant((index * 8) as i64),
+            );
+            let next = state.memory().clone().store(cell.clone(), held);
+            state = state.with_memory(next);
+            held = ProgramValue::Pointer(Pointer::from_point_read(
+                state.program_point().for_exact_read(),
+                ProgramType::Int32.ptr(),
+                &cell,
+            ));
+        }
+        let read = held.pointer().unwrap().address();
+        // The check of the read by itself, which looks back over the whole
+        // chain, is not what this measures: only following the copies is.
+        let alone = || crate::kernel::eval::known_freed_allocation_at(&state, read, &facts);
+        assert_eq!(alone(), None);
+        let (_, alone) = crate::instrumentation::measure_deterministic_work(alone);
+        let (freed, work) = crate::instrumentation::measure_deterministic_work(|| {
+            crate::kernel::eval::freed_allocation_at(&state, read, &facts)
+        });
+        assert_eq!(freed, (copies > 8).then_some(block), "copies={copies}");
+        work - alone
+    });
+    assert!(works[5] <= works[2] + 64, "{works:?}");
+}
+
+/// The same for a pointer that calls copied by bytes from cell to cell. Each
+/// copy is followed as a read of its source, so a long chain does not run out
+/// of steps before it runs out of copies.
+#[test]
+fn a_read_of_too_many_byte_copies_counts_as_freed() {
+    let works = [1u64, 8, 9, 16, 64, 256].map(|copies| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let facts = PureFactContext::new();
+        let block = Address::symbolic(Variable(998_100));
+        let cell = |index: u64| {
+            Address::new(
+                crate::kernel::primitives::AddressBase::ExternalArgument,
+                crate::kernel::AddressOffset::constant((index * 8) as i64),
+            )
+        };
+        let mut state = ExecutionState::new().with_memory(
+            SymbolicMemory::new()
+                .with_heap_allocation_claim(block.clone(), AllocationSize::int32(4))
+                .unwrap()
+                .free_heap_block(&block, &facts)
+                .unwrap(),
+        );
+        for index in 0..copies {
+            let copied =
+                crate::kernel::primitives::CopiedBytes::new(cell(index + 1), cell(index), Some(8));
+            let next = state.memory().clone().with_bounded_call_memory_havoc(
+                Variable(998_200 + index),
+                &[MemoryRange::of_access(
+                    &cell(index + 1),
+                    crate::kernel::primitives::AccessExtent::Bytes(8),
+                )],
+                &facts,
+                None,
+                None,
+                None,
+                &[],
+                None,
+                std::sync::Arc::new([copied]),
+            );
+            state = state.with_memory(next);
+        }
+        let held = Pointer::from_point_read(
+            state.program_point().for_exact_read(),
+            ProgramType::Int32.ptr(),
+            &cell(copies),
+        );
+        let (freed, work) = crate::instrumentation::measure_deterministic_work(|| {
+            crate::kernel::eval::freed_allocation_at(&state, held.address(), &facts)
+        });
+        assert_eq!(freed, (copies > 8).then_some(block), "copies={copies}");
+        work
+    });
+    assert!(works[5] <= works[2] + 64, "{works:?}");
+}
+
+/// While a `realloc` is undecided, a read of a cell that holds a copied pointer
+/// is followed to the old block. How many other cells were written, before the
+/// copy or between it and the read, doesn't change the work.
+#[test]
+fn a_copy_read_while_a_realloc_is_undecided_ignores_other_writes() {
+    let works = [0u64, 16, 64, 256].map(|writes| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let facts = PureFactContext::new();
+        let block = Address::symbolic(Variable(996_800));
+        let cell = |index: u64| {
+            Address::new(
+                crate::kernel::primitives::AddressBase::ExternalArgument,
+                crate::kernel::AddressOffset::constant((index * 8) as i64),
+            )
+        };
+        let pointer =
+            |address: Address| ProgramValue::typed_pointer(address, ProgramType::Int32.ptr());
+        let mut state = ExecutionState::new().with_memory(
+            SymbolicMemory::new()
+                .with_heap_allocation_claim(block.clone(), AllocationSize::int32(4))
+                .unwrap(),
+        );
+        let write = |state: ExecutionState, index: u64, value: ProgramValue| {
+            let next = state.memory().clone().store(cell(index), value);
+            state.with_memory(next)
+        };
+        let read = |state: &ExecutionState, index: u64| {
+            Pointer::from_point_read(
+                state.program_point().for_exact_read(),
+                ProgramType::Int32.ptr(),
+                &cell(index),
+            )
+        };
+        state = write(state, 0, pointer(block.clone()));
+        for index in 0..writes {
+            let other = pointer(Address::symbolic(Variable(996_900 + index)));
+            state = write(state, 2 + index, other);
+        }
+        let copied = ProgramValue::Pointer(read(&state, 0));
+        state = write(state, 1, copied);
+        for index in 0..writes {
+            let other = pointer(Address::symbolic(Variable(997_400 + index)));
+            state = write(state, 2 + writes + index, other);
+        }
+        let result = Address::symbolic(Variable(998_000));
+        let memory = state
+            .memory()
+            .clone()
+            .with_pending_heap_allocation(result.clone(), AllocationSize::int32(8), false)
+            .with_pending_heap_reallocation(
+                result,
+                crate::kernel::primitives::PendingReallocation {
+                    old_pointer: block,
+                    old_bytes: AllocationSize::int32(4),
+                    retirement_separation: None,
+                    zeroed_prefix: None,
+                    copied_cells: Vec::new(),
+                    initialized_prefix: Vec::new(),
+                },
+            );
+        let state = state.with_memory(memory);
+        let held = read(&state, 1);
+        let (used, work) = crate::instrumentation::measure_deterministic_work(|| {
+            crate::kernel::eval::freed_shared_pointer_use(&state, held.shared(), &facts)
+        });
+        assert!(
+            matches!(
+                used,
+                Some(crate::kernel::UndefinedBehavior::ReallocatedPointerUse)
+            ),
+            "{writes}: {used:?}"
+        );
+        work
+    });
+    assert!(works[3] <= works[1] + 64, "{works:?}");
+}
+
 /// Going back through copies, and looking in the source of one that says
 /// nothing of the cell, are bounded however many copies and cells there are.
 #[test]
@@ -2771,7 +2995,7 @@ fn values_a_copied_integer_may_have_are_looked_for_in_bounded_work() {
                 None,
                 &[],
                 None,
-                Some(std::sync::Arc::new(copied)),
+                std::sync::Arc::new([copied]),
             );
             state = state.with_memory(next);
         }

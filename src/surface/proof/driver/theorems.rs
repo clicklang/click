@@ -140,41 +140,11 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             if !proved.insert(spelling.surface.clone()) {
                 return Err(refusal);
             }
-            current = current.driver().prove_application_obligation(
-                spelling.surface,
-                None,
-                true,
-                |_| refusal,
-            )?;
+            let (_, opened) = spelling.open_observed(requirement);
+            current = opened?
+                .driver()
+                .prove_application_obligation(true, |_| refusal)?;
         }
-    }
-
-    /// An application's missing fact is an ordinary nested proof. Retaining
-    /// the joined scope makes the same application replay using checked facts.
-    pub(in crate::surface::proof) fn prove_application_obligation(
-        &self,
-        surface: SyntaxProposition,
-        kernel: Option<Proposition>,
-        allow_solve: bool,
-        refusal: impl FnOnce(&Proof<'a>) -> ClickError,
-    ) -> Result<Proof<'a>, ClickError> {
-        let scope = match kernel {
-            Some(goal) => self.open_have_kernel(goal, surface)?,
-            None => self.open_have(surface)?,
-        };
-        if let Ok(closed) = scope.driver().apply_step(ProofStep::CloseByFact) {
-            return closed.join();
-        }
-        if !allow_solve {
-            return Err(refusal(scope.body()));
-        }
-        let _timing = crate::surface::proof::timing::TacticTiming::implicit_solve();
-        let _origin = crate::surface::proof_trace::TraceOrigin::enter(Some("implicit solve"));
-        let Some(closed) = scope.driver().try_solve_closure()? else {
-            return Err(refusal(scope.body())
-                .with_proof_refusal(crate::surface::ProofRefusal::UnsuccessfulSearch));
-        };
-        closed.join()
     }
 
     /// Apply the theorem after checking its own instantiated requirements.
@@ -218,15 +188,13 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             if current.theorem_obligation_available(requirement) {
                 continue;
             }
-            let surface = current
+            let spelling = current
                 .requirement_surface(requirement, &step)?
                 .ok_or_else(|| {
                     current.step_error("theorem application obligation has no Surface form")
-                })?
-                .surface;
-            current = current.driver().prove_application_obligation(
-                surface.clone(),
-                None,
+                })?;
+            let (surface, opened) = spelling.open_observed(requirement);
+            current = opened?.driver().prove_application_obligation(
                 allow_solve,
                 |body| {
                     let goal = crate::surface::printing::source_click_proposition(&surface);
@@ -259,5 +227,29 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 error.raw_summary()
             ))
         })
+    }
+}
+
+impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
+    /// An application's missing fact is an ordinary nested proof. Retaining
+    /// the joined scope makes the same application replay using checked facts.
+    pub(in crate::surface::proof) fn prove_application_obligation(
+        &self,
+        allow_solve: bool,
+        refusal: impl FnOnce(&Proof<'a>) -> ClickError,
+    ) -> Result<Proof<'a>, ClickError> {
+        if let Ok(closed) = self.apply_step(ProofStep::CloseByFact) {
+            return closed.join();
+        }
+        if !allow_solve {
+            return Err(refusal(self.proof.body()));
+        }
+        let _timing = crate::surface::proof::timing::TacticTiming::implicit_solve();
+        let _origin = crate::surface::proof_trace::TraceOrigin::enter(Some("implicit solve"));
+        let Some(closed) = self.try_solve_closure()? else {
+            return Err(refusal(self.proof.body())
+                .with_proof_refusal(crate::surface::ProofRefusal::UnsuccessfulSearch));
+        };
+        closed.join()
     }
 }

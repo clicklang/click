@@ -702,6 +702,26 @@ impl<'a> Proof<'a> {
         );
     }
 
+    /// Both direct frame checking and generation of a narrower cell
+    /// separation use these same indexed endpoints.
+    pub(in crate::surface::proof) fn observation_regions(
+        &self,
+        frame: FixedStateFrame<'_>,
+    ) -> Vec<CodeRegionRef> {
+        let records = frame.recorded_states;
+        let mut regions =
+            crate::surface::proof::smart_closures::regions_naming_goal_reads(self, records);
+        if let Some(index) = records.latest_statement() {
+            regions.push(CodeRegionRef::Region(index));
+        }
+        if let Some(region) =
+            records.region_writing_memory(&crate::kernel::intern_memory_ref(frame.state.memory()))
+        {
+            regions.push(region.clone());
+        }
+        regions
+    }
+
     /// Select the observed cell from the goal and replay the checked frame rule.
     /// No ambient compositions or candidate resources are enumerated. The
     /// regions come from the kernel goal's reads and memory states; a
@@ -727,16 +747,7 @@ impl<'a> Proof<'a> {
         }
         let view = self.premise_fixed_state_view()?;
         let records = view.fixed_state.recorded_states;
-        let mut regions =
-            crate::surface::proof::smart_closures::regions_naming_goal_reads(self, records);
-        if let Some(index) = records.latest_statement() {
-            regions.push(CodeRegionRef::Region(index));
-        }
-        if let Some(region) = records.region_writing_memory(&crate::kernel::intern_memory_ref(
-            view.fixed_state.state.memory(),
-        )) {
-            regions.push(region.clone());
-        }
+        let regions = self.observation_regions(view.fixed_state);
         if let Some(ok) = self.preserve_from_regions(facts, records, &regions, None) {
             return Some(ok);
         }
@@ -1230,6 +1241,7 @@ impl<'a> Proof<'a> {
     fn universal_goal_renamed_for_intro(
         &self,
         name: &SurfaceBinder,
+        spelled: Option<&SyntaxProposition>,
     ) -> Result<SyntaxProposition, ClickError> {
         if !matches!(self.goal(), Some(Proposition::ForAll { .. })) {
             return Err(self.step_error(format!(
@@ -1239,8 +1251,7 @@ impl<'a> Proof<'a> {
         // A range quantifier keeps its variable in the lambda:
         // `(lo..hi).all(|k| { ... })`. The goal is raised from the kernel
         // goal's retained binder names and range records.
-        let spelled = self.goal_spelling();
-        let (binder, body, c_typed) = match spelled.as_ref() {
+        let (binder, body, c_typed) = match spelled {
             Some(SyntaxProposition::ForAll {
                 click_type,
                 name: binder,
@@ -1274,7 +1285,7 @@ impl<'a> Proof<'a> {
         if let Some(name) = name.written() {
             let mut referenced = BinderSet::new();
             crate::surface::lowering::collect_click_proposition_referenced_binders(
-                spelled.as_ref().expect("matched above"),
+                spelled.expect("matched above"),
                 &mut referenced,
             );
             for reference in referenced {
@@ -1293,7 +1304,7 @@ impl<'a> Proof<'a> {
                 }
             }
         }
-        let range_bounds = match spelled.as_ref() {
+        let range_bounds = match spelled {
             Some(SyntaxProposition::RangeAll { start, end, .. }) => Some((
                 crate::surface::lowering::substitute_contract_expression(start, &shadowing)
                     .map_err(|message| self.step_error(message))?,
@@ -1316,7 +1327,7 @@ impl<'a> Proof<'a> {
         }
         let body = crate::surface::lowering::substitute_click_proposition(body, &shadowing)
             .map_err(|message| self.step_error(message))?;
-        Ok(match spelled.as_ref() {
+        Ok(match spelled {
             Some(SyntaxProposition::RangeAll { .. }) => {
                 let (start, end) = range_bounds.expect("matched range bounds");
                 SyntaxProposition::RangeAll {
@@ -1337,20 +1348,52 @@ impl<'a> Proof<'a> {
         })
     }
 
+    /// Return a replay binder only when a plain `intro()` needs an explicit
+    /// generated name. An explicit rename already carries its own evidence.
     // Preserve the rule/dispatcher frame boundary described above; `intro`
     // owns several by-value proposition variants.
     #[inline(never)]
     pub(super) fn apply_intro(
         &self,
         rename: Option<SurfaceBinder>,
-    ) -> Result<KernelProofHandle, ClickError> {
-        // A named introduction respells the universal goal's binder before the
-        // ordinary introduction runs, so every binding below is made under
-        // the chosen name and the remaining goal is written in terms of it.
-        let inherited_name = if rename.is_none()
-            && matches!(self.goal(), Some(Proposition::ForAll { .. }))
-        {
-            match self.goal_spelling().as_ref() {
+    ) -> Result<(KernelProofHandle, Option<SurfaceBinder>), ClickError> {
+        // A written universal already names the variable to introduce.
+        // Only a rename, a shadowed/generated name or a generic type needs
+        // the binder's structural form. Never consult the message text to
+        // choose a binding.
+        let shadows = |name: &SurfaceBinder| {
+            name.written().is_some_and(|written| {
+                self.proposition_obligation().is_some_and(|goal| goal.surface_bindings.contains_key(name))
+                    || self.state.locals().integer_values.contains_key(name)
+                    || self.state.locals().algebraic_values.contains_key(name)
+                    || matches!(self.context.as_ref(), ProofContext::Pure(context) if context.theorem_context.integer_values.contains_key(name))
+                    || self.intro_outer_surface_value(written).is_some()
+            })
+        };
+        let origin = self.proposition_obligation().and_then(|goal| {
+            let Proposition::ForAll {
+                sort,
+                name: written,
+                ..
+            } = goal.proposition()
+            else {
+                return None;
+            };
+            if rename.is_none()
+                && !matches!(sort, crate::kernel::Sort::Algebraic(_))
+                && let Some(LoweringIntroduction::WrittenUniversal { name, .. }) =
+                    goal.introductions.head()
+                && name.named().is_some_and(|written| written != "result")
+                && name.named() == written.as_str()
+                && !shadows(&SurfaceBinder::from(name))
+            {
+                return None;
+            }
+            self.structural_proposition_candidate(goal.proposition())
+        });
+        let binder_origin = origin.as_ref();
+        let inherited_name = if rename.is_none() {
+            match binder_origin {
                 Some(SyntaxProposition::ForAll {
                     name, written_name, ..
                 })
@@ -1359,18 +1402,20 @@ impl<'a> Proof<'a> {
                     written_item: written_name,
                     ..
                 }) => {
-                    if let Some(written) = written_name {
+                    if matches!(name, SurfaceBinder::Generated(_))
+                        && written_name
+                            .as_deref()
+                            .is_none_or(|written| written == "result")
+                    {
+                        // An unnamed variable needs an identity on replay.
+                        // The reserved spelling `result` names the function result.
+                        Some(name.clone())
+                    } else if let Some(written) = written_name {
                         // A capture-avoiding substitution may have freshened this
                         // binder while preserving the name the author wrote.
                         Some(SurfaceBinder::from(written))
                     } else {
-                        name.written().filter(|written| {
-                            self.proposition_obligation().is_some_and(|goal| goal.surface_bindings.contains_key(name))
-                                || self.state.locals().integer_values.contains_key(name)
-                                || self.state.locals().algebraic_values.contains_key(name)
-                                || matches!(self.context.as_ref(), ProofContext::Pure(context) if context.theorem_context.integer_values.contains_key(name))
-                                || self.intro_outer_surface_value(written).is_some()
-                        }).map(SurfaceBinder::from)
+                        shadows(name).then(|| name.clone())
                     }
                 }
                 _ => None,
@@ -1380,21 +1425,13 @@ impl<'a> Proof<'a> {
         };
         let surface_name = rename.as_ref().or(inherited_name.as_ref());
         let renamed_surface = surface_name
-            .map(|name| self.universal_goal_renamed_for_intro(name))
+            .map(|name| self.universal_goal_renamed_for_intro(name, binder_origin))
             .transpose()?;
-        // The binder a universal introduces is named from the goal raised
-        // from its kernel term; the written copy only keeps message text.
-        let raised_goal = if renamed_surface.is_none() {
-            self.goal_spelling()
-        } else {
-            None
-        };
         let mut locals = self.state.locals().clone();
         let mut shadowed = false;
         let mut integer_binding = None;
         let mut machine_binding = None;
         let mut algebraic_binding = None;
-        let mut antecedent_spelling = None;
         let state = self
             .state
             .apply_intro(|current, introduction, introduced| {
@@ -1425,7 +1462,7 @@ impl<'a> Proof<'a> {
                 let current_surface = renamed_surface
                     .as_ref()
                     .or(current.surface.as_deref());
-                let naming_goal = renamed_surface.as_ref().or(raised_goal.as_ref());
+                let naming_goal = renamed_surface.as_ref().or(binder_origin);
                 // Intro freshens the kernel variable. Keep the source
                 // binder's distinction between a program T and a logical T.
                 let mut bind_algebraic = |name: SurfaceBinder, variable, ty: &crate::kernel::AlgebraicType| {
@@ -1443,6 +1480,20 @@ impl<'a> Proof<'a> {
                         algebraic_binding = Some((name.clone(), variable, ty.clone()));
                         name.reference()
                     }
+                };
+                // A raised universal and a written one introduce the same
+                // program value. Keep the kernel domain, including a pointer's
+                // pointee type, object class and any slice metadata.
+                let bind_program = |variable| {
+                    let Some(Proposition::ForAll { sort, .. }) = self.goal() else {
+                        unreachable!("a universal introduction has a quantified goal")
+                    };
+                    let value = sort.symbolic_pointer_value(variable).unwrap_or_else(|| {
+                        sort.machine_integer_type()
+                            .unwrap_or(MachineIntegerType::Int32)
+                            .symbolic_value(variable)
+                    });
+                    SyntaxTerm::ProgramExpression(ProgramExpression::value(value))
                 };
                 let introduced_name = match (&introduction, recorded, naming_goal) {
                     (
@@ -1516,15 +1567,7 @@ impl<'a> Proof<'a> {
                     {
                         integer_binding = Some((name.kernel_name(), variable));
                     } else {
-                        surface_bindings = surface_bindings.with_inserted(
-                            name.clone(),
-                            SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                                match self.proposition_goal("`intro` requires a proposition goal").expect("intro checked its goal") {
-                                    Proposition::ForAll { sort, .. } if sort.machine_integer_type().is_some() => sort.machine_integer_type().unwrap().symbolic_value(variable),
-                                    _ => MachineIntegerType::Int32.symbolic_value(variable),
-                                },
-                            )),
-                        );
+                        surface_bindings = surface_bindings.with_inserted(name.clone(), bind_program(variable));
                     }
                 }
                 let surface = match (recorded, introduction, current_surface) {
@@ -1549,13 +1592,12 @@ impl<'a> Proof<'a> {
                         PropositionIntroduction::Implication,
                         Some(surface),
                     ) => match written_implication_consequent(surface) {
-                        Some(WrittenAntecedent::Implication {
-                            antecedent: _,
-                            consequent,
-                        }) => {
-                            if let Some(kernel) = introduced {
+                        Some(WrittenAntecedent::Implication { consequent, .. }) => {
+                            // The kernel hypothesis and the scope's binder
+                            // names are sufficient. A citation can raise the
+                            // selected hypothesis where it is used.
+                            if introduced.is_some() {
                                 introduced_antecedents += 1;
-                                antecedent_spelling = Some(kernel.clone());
                             }
                             Some(Arc::new(consequent))
                         }
@@ -1566,18 +1608,8 @@ impl<'a> Proof<'a> {
                         None => Some(Arc::new(surface.clone())),
                     },
                     (
-                        Some(LoweringIntroduction::WrittenUniversal {
-                            name,
-                            pointer,
-                            integer,
-                            ..
-                        }),
-                        PropositionIntroduction::Universal {
-                            variable,
-                            pointer: introduced_pointer,
-                            object_class,
-                            algebraic,
-                        },
+                        Some(LoweringIntroduction::WrittenUniversal { name, integer, .. }),
+                        PropositionIntroduction::Universal { variable, algebraic, .. },
                         surface,
                     ) => {
                         if *integer {
@@ -1586,19 +1618,7 @@ impl<'a> Proof<'a> {
                             let value = bind_algebraic(SurfaceBinder::from(name), variable, algebraic_type);
                             surface_bindings = surface_bindings.with_inserted(name.clone(), value);
                         } else {
-                            let value = match (pointer, introduced_pointer) {
-                                (true, Some(interface_type)) => {
-                                    ProgramValue::typed_pointer(Address::symbolic(variable), interface_type).with_pointer_object_class(object_class)
-                                }
-                                _ => match self.proposition_goal("`intro` requires a proposition goal").expect("intro checked its goal") {
-                                    Proposition::ForAll { sort, .. } if sort.machine_integer_type().is_some() => sort.machine_integer_type().unwrap().symbolic_value(variable),
-                                    _ => MachineIntegerType::Int32.symbolic_value(variable),
-                                },
-                            };
-                            surface_bindings = surface_bindings.with_inserted(
-                                name.clone(),
-                                SyntaxTerm::ProgramExpression(ProgramExpression::value(value)),
-                            );
+                            surface_bindings = surface_bindings.with_inserted(name.clone(), bind_program(variable));
                         }
                         surface.and_then(written_universal_body).map(Arc::new)
                     }
@@ -1681,13 +1701,14 @@ impl<'a> Proof<'a> {
                 ),
                 _ => unreachable!("kernel returned an unrelated intro error"),
             })?;
+        let replay_binder =
+            inherited_name.filter(|name| matches!(name, SurfaceBinder::Generated(_)));
         if !shadowed
             && algebraic_binding.is_none()
             && integer_binding.is_none()
-            && antecedent_spelling.is_none()
             && machine_binding.is_none()
         {
-            return Ok(state);
+            return Ok((state, replay_binder));
         }
         if let Some((name, variable, algebraic_type)) = algebraic_binding {
             locals.set_algebraic_values(locals.algebraic_values.with_inserted(
@@ -1731,19 +1752,7 @@ impl<'a> Proof<'a> {
                     })?;
             }
         }
-        // The introduced antecedent is spelled for premise lookups, as a
-        // pure `have` is; see `ProofLocals::surface_facts`. A spelling is an
-        // index, not authority: one that does not record is left out rather
-        // than failing the step.
-        if let Some(kernel) = &antecedent_spelling
-            && let Some(surface) = self.structural_goal_spelling(kernel)
-        {
-            let mut spelled = locals.surface_facts.clone();
-            if spelled.record_lowering(&surface, kernel).is_ok() {
-                locals.surface_facts = spelled;
-            }
-        }
-        Ok(state.with_locals(locals))
+        Ok((state.with_locals(locals), replay_binder))
     }
 
     #[inline(never)]

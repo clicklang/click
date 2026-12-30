@@ -14454,6 +14454,47 @@ fn source_expander_lowers_smart_apply_inside_have() {
 }
 
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: expands and rechecks a guarded, quantified theorem application"]
+fn prepared_theorem_premises_keep_their_guards_and_avoid_capture() {
+    let sources = [("use.c", "void use_it(int a) {}")];
+    let source = r#"
+verifying "use.c";
+theorem recall(n: int32) {
+    requires n != 0;
+    requires truncating_quotient(7, to_integer(n)) == truncating_quotient(7, to_integer(n));
+    requires forall (a: int32) { a == n implies n == a };
+    ensures n != 0 by close();
+}
+void use_it(int32 a) {
+    requires a > 0;
+    ensures a != 0;
+} by {
+    apply(recall(a));
+    step_until(function.exit);
+    close();
+}
+"#;
+    let expanded = expand_function_proof_source(source, &sources, "use_it")
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    let guard = expanded.find("have a != 0 by").unwrap();
+    let binder = expanded.find("have forall (").unwrap();
+    let application = expanded.find("apply(recall(a))").unwrap();
+    assert!(guard < binder && binder < application, "{expanded}");
+    assert!(
+        expanded[binder..application].contains(" == a implies a == "),
+        "{expanded}"
+    );
+    crate::surface::proof::without_implicit_solve(|| verify_c_sources(&expanded, &sources))
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    let invalid = source.replace("requires a > 0;", "");
+    let error = verify_c_sources(&invalid, &sources).unwrap_err().report();
+    assert!(error.contains("unproved obligation"), "{error}");
+    assert!(error.contains("a != 0"), "{error}");
+}
+
+#[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_49")]
 fn fixed_state_have_bare_apply_retains_and_checks_its_exact_premise() {
     let c_source = r#"
@@ -22065,6 +22106,47 @@ fn two_hop_loop_frame_expands_and_cold_replays() {
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: expanding and replaying a nested field rewrite took 2.5s in parallel"]
+fn an_open_childs_entry_value_keeps_its_old_selector_during_expansion() {
+    // The call gives the child a fresh field equal to its entry value.
+    // A rewrite connecting the two must name both, even inside `with`.
+    let sources = [(
+        "sample.c",
+        "int sample(int *p); int f(int *p) { return sample(p); }",
+    )];
+    let source = r#"abstract resource cell(p: int32*) { field value: int32; }
+resource bit(p: int32*) {
+    owns c: cell(p);
+    fact c.value == 0 or c.value == 1;
+}
+verifying "sample.c";
+extern int32 sample(int32* p) {
+    owns c: cell(p);
+    ensures c.value == old(c.value);
+    ensures result == c.value;
+}
+int32 f(int32* p) {
+    owns b: bit(p);
+    ensures result == 0 or result == 1;
+} by {
+    with(b) {
+        let { result: v } = step(sample, { c: b.c });
+        have v == 0 or v == 1;
+    }
+    step();
+    close();
+}
+"#;
+    let claim = crate::surface::claim_labels::claim(source, &sources, "have v == 0 or v == 1;");
+    let expanded = expand_c_claim_source_by_label(source, &sources, &claim)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    assert!(expanded.contains("old(b.c.value)"), "{expanded}");
+    replay_expanded_claim(source, &expanded, &sources, &claim)
+        .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.1s in the parallel gate"]
 fn an_unfold_bound_scalar_field_expands_and_reverifies() {
     // `let { prefix: p } = unfold(before)` names the folded field value that
@@ -27406,7 +27488,8 @@ int32 distinct(int32* q, int32 j) {
 /// from being decided without a proof.
 #[test]
 fn a_non_null_requirement_on_a_pointer_to_a_pointer_expands_and_replays() {
-    let source = r#"verifying "a.c";
+    let source = r#"import click::bytes;
+verifying "a.c";
 
 int32 parameter(struct node *p, struct node *next, uint64 n) {
     requires n <= 8;
@@ -27429,6 +27512,14 @@ int32 element(struct node *next, uint64 n) {
 int32 member(struct holder *h, struct node *p) {
     owns h->n;
     ensures result == 1;
+} by {
+    apply(bytes::decode_pointer(&p));
+    have defined((&p)[0]) by { close(); }
+    step();
+    apply(bytes::decode_pointer(&h->n));
+    have defined(h->n) by { close(); }
+    step();
+    close();
 }
 "#;
     let sources = [(
@@ -28574,6 +28665,74 @@ void make(int32 x) { requires x > 0; produces positive(x); } by {
             || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
         )
         .unwrap();
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: expands a named fold and rechecks its three entries"]
+fn named_fold_spells_the_predicate_its_definition_and_a_shadowed_binder() {
+    let sources = [("make.c", "void make(int32 x) {}")];
+    let source = r#"
+verifying "make.c";
+predicate positive(y: int32) { y > 0 }
+resource token(n: int32) {
+    field value: int32;
+    fact positive(value);
+    fact forall (x: int32) { x == value implies value == x };
+}
+void make(int32 x) {
+    requires positive(x);
+    requires x > 0;
+    produces p: token(x);
+} by {
+    let p = fold(token(x), { value: x });
+    step_until(function.exit);
+    close();
+}
+"#;
+    let expanded = expand_function_proof_source(source, &sources, "make")
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    let entries = expanded
+        .lines()
+        .filter(|line| line.trim_start().starts_with("requires ") && line.contains(" by "))
+        .collect::<Vec<_>>();
+    assert_eq!(entries.len(), 3, "{expanded}");
+    assert!(entries[0].contains("positive("), "{expanded}");
+    assert!(entries[1].contains("> 0 by"), "{expanded}");
+    assert!(entries[2].contains("forall ("), "{expanded}");
+    crate::surface::proof::without_implicit_solve(|| verify_c_sources(&expanded, &sources))
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: verifies a composite fold under three divisor assumptions"]
+fn composite_fold_checks_the_domain_even_for_a_reflexive_body_fact() {
+    let sources = [("make.c", "void make(int32 x) {}")];
+    let source = r#"
+verifying "make.c";
+resource quotient(n: int32) {
+    fact truncating_quotient(7, to_integer(n)) == truncating_quotient(7, to_integer(n));
+}
+void make(int32 x) {
+    requires x != 0;
+    produces quotient(x);
+} by {
+    fold(quotient(x));
+    step_until(function.exit);
+    close();
+}
+"#;
+    let expanded = expand_function_proof_source(source, &sources, "make")
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    crate::surface::proof::without_implicit_solve(|| verify_c_sources(&expanded, &sources))
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    for premise in ["", "requires x == 0;"] {
+        let invalid = source.replace("requires x != 0;", premise);
+        let error = verify_c_sources(&invalid, &sources).unwrap_err().report();
+        assert!(error.contains("truncating_quotient"), "{error}");
+        assert!(!error.contains("internal error"), "{error}");
     }
 }
 
@@ -33513,7 +33672,8 @@ fn expansions_around_byte_copies_replay() {
         (
             "void f(unsigned char *a, unsigned char *b, unsigned long n) { memcpy(b, a, n - 1); }",
             "void f(uint8* a, uint8* b, uint64 n) { requires 2u64 < n; requires n < 1000u64; \
-             views a[0..n]; owns b[0..n]; ensures true; } by { step(); }",
+             views a[0..n]; consumes b[0..n]; produces uninitialized(b[0..n]); \
+             ensures true; } by { step(); }",
             "requires ((n - 1) as uint64) == 0u64 implies b != 0",
         ),
         (
@@ -33527,27 +33687,47 @@ fn expansions_around_byte_copies_replay() {
              int f(void) { struct pair a[2]; a[1].tag = 1; a[1].value = 7; \
              memmove(a, a + 1, sizeof(struct pair)); return a[0].value; }",
             "int32 f() { ensures result == 7; } by { step_until(statement(3).entry); \
-             step(memmove, { before: 0u64, after: 8u64 }); }",
-            "as (struct pair *)) as (const uint8 *))",
+             apply(bytes::decode_signed(&a[1].value)); \
+             have defined(a[1].value) by { close(); } \
+             step(memmove, { before: 0u64, after: 8u64 }); \
+             apply(bytes::representation_part(a as (uint8*), \
+             at(call(memmove, 0).entry, (a + 1) as (uint8*)), 8u64, 4u64, 4u64)); \
+             apply(bytes::decode_signed(&a[0].value)); \
+             have defined(a[0].value) by { close(); } }",
+            "as (struct pair *)) as (uint8 *))",
+        ),
+        (
+            "struct pair { char tag; int value; }; \
+             int f(void) { struct pair a; struct pair b; b.tag = 1; b.value = 7; \
+             memcpy(&a, &b, sizeof(struct pair)); return a.value; }",
+            "int32 f() { ensures result == 7; } by { step_until(call(memcpy, 0).entry); \
+             apply(bytes::decode_signed(&b.value)); have defined(b.value) by { close(); } step(); \
+             apply(bytes::representation_part(&a as (uint8*), \
+             at(call(memcpy, 0).entry, &b as (uint8*)), 8u64, 4u64, 4u64)); \
+             apply(bytes::decode_signed(&a.value)); have defined(a.value) by { close(); } }",
+            "representation(((&(a.value) as Pointer) as (uint8 *)), 0u64, 4u64)",
         ),
         (
             "void f(int *a) { memmove(a, a + 1, sizeof(int)); }",
-            "void f(int32* a) { owns a[0..2]; ensures true; } \
+            "void f(int32* a) { consumes a[0..2]; \
+             produces uninitialized(a[0..2]); ensures true; } \
              by { step(memmove, { before: 4u64, after: 0u64 }); }",
-            "requires defined(((((a + 1) as Pointer) as (const uint8 *)) + 4u64))",
+            "requires defined(((((a + 1) as Pointer) as (uint8 *)) + 4u64))",
         ),
         // An array member of an indexed struct has no `->` place to name it.
         (
             "struct p { int y; int x[4]; }; \
              void f(struct p *a) { memmove(a[1].x + 1, a[1].x, 12); }",
-            "void f(struct p* a) { owns a[0..2]; ensures true; } \
+            "void f(struct p* a) { consumes a[0..2]; \
+             produces uninitialized(a[0..2]); ensures true; } \
              by { step(memmove, { before: 4u64, after: 0u64 }); }",
             "load<int32[4]>(byte_offset(",
         ),
         (
             "struct in { int u; int v; }; struct p { int y; struct in s[3]; }; \
              void f(struct p *a) { memmove(a[1].s + 1, a[1].s, 16); }",
-            "void f(struct p* a) { owns a[0..2]; ensures true; } \
+            "void f(struct p* a) { consumes a[0..2]; \
+             produces uninitialized(a[0..2]); ensures true; } \
              by { step(memmove, { before: 8u64, after: 0u64 }); }",
             "load<struct in[3]>(byte_offset(",
         ),
@@ -33569,18 +33749,27 @@ fn byte_copies_from_typed_places_round_trip() {
         (
             "void f(int *a) { memmove(a, a + 1, sizeof(int)); }",
             "void f(int32* a) { owns a[0..2]; ensures true; } \
-             by { step(memmove, { before: 0u64, after: 4u64 }); }",
+             by { apply(bytes::decode_signed(&a[1])); have defined(a[1]) by { close(); } \
+             step(memmove, { before: 0u64, after: 4u64 }); \
+             apply(bytes::decode_signed(&a[0])); have defined(a[0]) by { close(); } }",
         ),
         (
             "int f(void) { int a[2]; a[0] = 1; a[1] = 2; \
              memmove(a, a + 1, sizeof(int)); return a[0]; }",
             "int32 f() { ensures result == 2; } by { step_until(statement(3).entry); \
-             step(memmove, { before: 0u64, after: 4u64 }); }",
+             apply(bytes::decode_signed(&a[1])); have defined(a[1]) by { close(); } \
+             step(memmove, { before: 0u64, after: 4u64 }); \
+             apply(bytes::decode_signed(&a[0])); have defined(a[0]) by { close(); } }",
         ),
         (
             "struct two { int left; int right; }; int f(void) { struct two x; struct two y; \
              y.left = 1; y.right = 2; memcpy(&x, &y, sizeof(x)); return x.right; }",
-            "int32 f() { ensures result == 2; }",
+            "int32 f() { ensures result == 2; } by { step_until(call(memcpy, 0).entry); \
+             apply(bytes::decode_signed(&y.right)); have defined(y.right) by { close(); } step(); \
+             apply(bytes::representation_part(&x as (uint8*), \
+             at(call(memcpy, 0).entry, &y as (uint8*)), 8u64, 4u64, 4u64)); \
+             apply(bytes::decode_signed(&x.right)); have defined(x.right) by { close(); } \
+             step(); close(); }",
         ),
     ] {
         let source = format!("import click::bytes; verifying \"copy.c\"; {contract}");

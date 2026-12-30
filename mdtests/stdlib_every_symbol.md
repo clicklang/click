@@ -5,6 +5,9 @@ declaration in the `library/` modules a checked use. The documentation
 inventory separately checks that the source registry and library reference
 remain complete.
 
+The [shared bit](shared_atomic_exchange.md) calls `atomic_exchange`
+with the `atomic_cell` held by its invariant.
+
 The [native range fixture](int_range_native.md) and the
 [Direction instance](bound_direction.md) use the range operations and laws.
 The native instances in [the library](../library/int_range.click) bind the
@@ -269,6 +272,14 @@ and [`variable_arguments_are_promoted.md`](variable_arguments_are_promoted.md).
 [`variadic_malformed_pairs.md`](variadic_malformed_pairs.md) checks
 `stdarg::payload_matches` and `stdarg::well_typed`.
 
+`strncasecmp` and its `bounded_at` views are verified in
+[`strncasecmp_of_equal_text_is_zero.md`](strncasecmp_of_equal_text_is_zero.md).
+`newlocale`, `duplocale`, `freelocale`, `locale_object`, `locale_or_null` and
+`base_after` are verified in
+[`a_locale_object_is_duplicated_and_freed.md`](a_locale_object_is_duplicated_and_freed.md).
+`setlocale` is verified in
+[`setlocale_takes_a_name_or_null.md`](setlocale_takes_a_name_or_null.md).
+
 The borrowed C-string resource `cstr_at` is verified in
 [`cstr_at_view_passes_through_a_call.md`](cstr_at_view_passes_through_a_call.md),
 [`cstr_at_opens_and_lends_a_prefix_to_a_copy.md`](cstr_at_opens_and_lends_a_prefix_to_a_copy.md),
@@ -413,6 +424,7 @@ import click::permutation;
 import click::c::string;
 import click::bytes;
 import click::c::stdio;
+import click::rust::destruct;
 import click::rust::option;
 import click::rust::result;
 import click::rust::i8;
@@ -1176,6 +1188,88 @@ theorem snapshots_hold_equal_bytes(a: uint8[], b: uint8[], n: uint64, i: uint64)
     requires representation(a[0..n]) == representation(b[0..n]);
     ensures a[i] == b[i] by {
         apply(bytes::representation_byte(a, b, 0u64, n, i));
+        close();
+    }
+}
+
+theorem equal_snapshots_are_written_alike(p: int32*, q: int32*) {
+    requires representation((p as Pointer) as (uint8*), 0u64, 4u64) == representation((q as Pointer) as (uint8*), 0u64, 4u64);
+    requires defined(q[0]);
+    ensures bytes::written<int32>(representation((p as Pointer) as (uint8*), 0u64, 4u64)) and defined(p[0]) by {
+        apply(bytes::decode_signed(p));
+        apply(bytes::decode_signed(q));
+        close();
+    }
+}
+
+theorem written_values_have_written_bytes(p: int32*, u: uint32*, a: int32**) {
+    requires defined(p[0]);
+    requires defined(u[0]);
+    requires defined(a[0]);
+    ensures forall (k: uint64) { 0u64 <= k and k < 4u64 implies defined(((p as Pointer) as (uint8*))[k]) } by {
+        apply(bytes::defined_signed(p));
+        close();
+    }
+    ensures forall (k: uint64) { 0u64 <= k and k < 4u64 implies defined(((u as Pointer) as (uint8*))[k]) } by {
+        apply(bytes::defined_unsigned(u));
+        close();
+    }
+    ensures forall (k: uint64) { 0u64 <= k and k < 8u64 implies defined(((a as Pointer) as (uint8*))[k]) } by {
+        apply(bytes::defined_pointer(a));
+        close();
+    }
+}
+
+theorem word_from_its_bytes(p: uint32*) {
+    requires little_endian();
+    requires defined(p[0]);
+    ensures to_integer(p[0]) ==
+        to_integer((p as (uint8*))[0]) + 256 * to_integer((p as (uint8*))[1]) +
+        65536 * to_integer((p as (uint8*))[2]) + 16777216 * to_integer((p as (uint8*))[3]) by {
+        apply(bytes::uint32_little_endian(p));
+        close();
+    }
+}
+
+theorem parts_of_copied_bytes(a: uint8[], b: uint8[], n: uint64, k: uint64, m: uint64) {
+    requires to_integer(k) + to_integer(m) <= to_integer(n);
+    requires representation(a[0..n]) == representation(b[0..n]);
+    requires forall (j: uint64) { 0u64 <= j and j < n implies defined(b[j]) };
+    ensures representation(a + k, 0u64, m) == representation(b + k, 0u64, m) by {
+        apply(bytes::representation_part(a, b, n, k, m));
+        close();
+    }
+    ensures forall (j: uint64) { 0u64 <= j and j < m implies defined((b + k)[j]) } by {
+        apply(bytes::written_part(b, n, k, m));
+        close();
+    }
+    ensures forall (j: uint64) { 0u64 <= j and j < n implies defined(a[j]) } by {
+        apply(bytes::copied_bytes(a, b, n));
+        close();
+    }
+}
+
+theorem one_copied_byte(a: uint8[], b: uint8[], n: uint64, k: uint64) {
+    requires representation(a[0..n]) == representation(b[0..n]);
+    requires k < n;
+    requires defined(b[k]);
+    ensures defined(a[k]) by {
+        apply(bytes::copied_byte(a, b, n, k));
+        close();
+    }
+}
+
+theorem offsets_of_any_element_type(p: int32*, i: uint64, j: uint64, k: int32) {
+    ensures (p + i) + j == p + (i + j : uint64) by {
+        apply(integer::pointer_add_add(p, i, j));
+        close();
+    }
+    ensures p + k == p + (k as uint64) by {
+        apply(integer::pointer_add_int32(p, k));
+        close();
+    }
+    ensures ((p + i) as Pointer) as (uint8*) == ((p as Pointer) as (uint8*)) + (i * 4u64 : uint64) by {
+        apply(integer::pointer_add_bytes(p, i));
         close();
     }
 }
@@ -2405,6 +2499,12 @@ theorem use_rust_usize_product_bound_from_division(x: uint64, y: uint64) {
 theorem use_rust_usize_multiply_to_integer(left: uint64, right: uint64) {
     requires to_integer(left) * to_integer(right) <= 18446744073709551615;
     ensures to_integer(left * right) == to_integer(left) * to_integer(right) by apply(usize::multiply_to_integer(left, right));
+}
+
+theorem use_destruct_ready<T>(x: T, y: T) {
+    requires x == y;
+    requires destruct::ready<T>(x);
+    ensures destruct::ready<T>(y);
 }
 
 theorem use_option_unwrap_or(d: int32) {

@@ -487,7 +487,13 @@ fn reallocating_block_lookup_ignores_unrelated_pending_reallocations() {
     let mut samples = Vec::new();
     for count in [1, 16, 256] {
         let mut memory = SymbolicMemory::new();
+        let mut facts = PureFactContext::new();
+        let equal = |index: u64| Address::symbolic(Variable(980_000 + index));
         for index in 0..count {
+            facts = facts.assume_proposition(Proposition::condition_is(
+                StoredConditionTerm::address_equal(&equal(index), &old(960_000 + index)),
+                true,
+            ));
             memory = memory.with_pending_heap_reallocation(
                 Address::symbolic(Variable(970_000 + index)),
                 PendingReallocation {
@@ -500,15 +506,65 @@ fn reallocating_block_lookup_ignores_unrelated_pending_reallocations() {
                 },
             );
         }
+        memory.retain_freed_allocations(&facts);
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             assert!(memory.is_in_reallocating_block(&old(960_000)));
+            // The name the old block's result had before its null check.
+            assert!(memory.is_in_reallocating_block(&Address::symbolic(Variable(960_000))));
             assert!(!memory.is_in_reallocating_block(&old(969_999)));
+            // The result of a call that returned the old block.
+            assert_eq!(
+                memory.reallocating_block_equal_to(&equal(0), &facts, |_| false),
+                Some(old(960_000))
+            );
+            assert_eq!(
+                memory.reallocating_block_equal_to(&equal(5_000), &facts, |_| false),
+                None
+            );
         });
         samples.push(work);
     }
     assert!(
         samples.windows(2).all(|pair| pair[1] <= pair[0] + 16),
         "{samples:?}"
+    );
+}
+
+/// One class of pointers can hold a freed block and, further on, one whose
+/// `realloc` is undecided. A pointer to the freed one is still found.
+#[test]
+fn a_block_being_reallocated_does_not_hide_a_freed_one_in_its_class() {
+    let _session = VerificationSession::enter();
+    // Blocks that calls returned.
+    let block = |index| Address::symbolic(Variable(index));
+    let (freed, old) = (block(959_000), block(960_000));
+    let alias = Address::symbolic(Variable(986_000));
+    let equal = |left: &Address, right: &Address| {
+        Proposition::condition_is(StoredConditionTerm::address_equal(left, right), true)
+    };
+    let facts = PureFactContext::new()
+        .assume_proposition(equal(&alias, &freed.offset_by_bytes(4)))
+        .assume_proposition(equal(&freed, &old.offset_by_bytes(32)));
+    let memory = SymbolicMemory::new()
+        .with_heap_allocation_claim(freed.clone(), AllocationSize::int32(int32_literal(8)))
+        .expect("a fresh claim")
+        .free_heap_block(&freed, &facts)
+        .expect("a live block");
+    memory.retain_freed_allocations(&facts);
+    let memory = memory.with_pending_heap_reallocation(
+        Address::symbolic(Variable(970_000)),
+        PendingReallocation {
+            old_pointer: old,
+            old_bytes: AllocationSize::int32(8),
+            zeroed_prefix: None,
+            copied_cells: Vec::new(),
+            initialized_prefix: Vec::new(),
+            retirement_separation: None,
+        },
+    );
+    assert_eq!(
+        memory.deallocated_heap_allocation_equal_to(&alias, &facts, |_| false),
+        Some(freed)
     );
 }
 
@@ -546,6 +602,56 @@ fn typed_pending_heap_binding_uses_the_allocation_delta() {
         assert_eq!(next.heap.pending_object_classes.len(), count as usize + 1);
         assert_eq!(resolved.heap.pending_object_classes.len(), count as usize);
         assert!(work > 0);
+        samples.push(work);
+    }
+    assert!(
+        samples.windows(2).all(|pair| pair[1] <= pair[0] + 16),
+        "{samples:?}"
+    );
+}
+
+/// Deciding a pending allocation renames its pointer in the cells that hold it,
+/// found by the block and not among the other cells or pending blocks.
+#[test]
+fn resolving_a_stored_pending_block_ignores_unrelated_cells() {
+    let mut samples = Vec::new();
+    for count in [16, 64, 256, 1024] {
+        let block = Address::symbolic(Variable(970_000));
+        let field = Address::symbolic(Variable(970_001));
+        let mut memory = SymbolicMemory::new();
+        for index in 0..count {
+            memory = memory.store(
+                Address::symbolic(Variable(971_000 + index)),
+                ProgramValue::pointer(Address::symbolic(Variable(973_000 + index))),
+            );
+            memory = memory.with_pending_heap_allocation(
+                Address::symbolic(Variable(975_000 + index)),
+                AllocationSize::int32(4),
+                false,
+            );
+        }
+        let state = ExecutionState::new().with_memory(
+            memory
+                .with_pending_heap_allocation(block.clone(), AllocationSize::int32(4), false)
+                .store(field.clone(), ProgramValue::pointer(block.clone())),
+        );
+        let ((cells, resolved), work) = crate::instrumentation::measure_deterministic_work(|| {
+            let cells = state.memory().pending_allocation_cells(&block);
+            let (memory, _, fresh) = state
+                .memory()
+                .clone()
+                .resolve_pending_heap_allocation(&block, true)
+                .unwrap();
+            let resolved = memory.with_resolved_allocation_cells(&cells, &block, |held| {
+                crate::kernel::eval::rebase_resolved_allocation(held, &block, &fresh)
+            });
+            (cells, resolved)
+        });
+        assert_eq!(cells.iter().collect::<Vec<_>>(), [&field]);
+        let Some(ProgramValue::Pointer(held)) = resolved.known_value(&field) else {
+            panic!("the field holds the fresh block");
+        };
+        assert!(matches!(held.address().base, AddressBase::Heap(970_000)));
         samples.push(work);
     }
     assert!(
@@ -800,7 +906,9 @@ fn typed_validity_uses_one_storage_anchor_among_many_aliases() {
 }
 
 /// Asks whether a pointer equal to a freed block is freed, beside `count`
-/// other pointers of the same class, unrelated equalities and freed blocks.
+/// other pointers of the same class, unrelated equalities and freed blocks. The
+/// block is also asked for by the name its result had before the null check, and
+/// by a pointer equal to that name.
 #[test]
 fn a_freed_pointer_query_through_an_equality_ignores_its_class_and_other_frees() {
     let heap = |id| Address::new(AddressBase::Heap(id), AddressOffset::constant(0));
@@ -826,6 +934,9 @@ fn a_freed_pointer_query_through_an_equality_ignores_its_class_and_other_frees()
                 .expect("a live block");
         }
         let query = Address::symbolic(Variable(981_000));
+        let unchecked = Address::symbolic(Variable(980_000));
+        let copied = Address::symbolic(Variable(985_000));
+        facts = facts.assume_proposition(equal(&copied, &unchecked));
         let live = heap(984_000);
         // File the other frees; the measured delta is the last one.
         assert_eq!(
@@ -839,10 +950,12 @@ fn a_freed_pointer_query_through_an_equality_ignores_its_class_and_other_frees()
             .expect("a live block");
         for samples in [&mut first, &mut repeated] {
             let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
-                assert_eq!(
-                    memory.deallocated_heap_allocation_equal_to(&query, &facts, |_| false),
-                    Some(freed.clone())
-                );
+                for pointer in [&query, &unchecked, &copied] {
+                    assert_eq!(
+                        memory.deallocated_heap_allocation_equal_to(pointer, &facts, |_| false),
+                        Some(freed.clone())
+                    );
+                }
                 assert_eq!(
                     memory.deallocated_heap_allocation_equal_to(&live, &facts, |_| false),
                     None

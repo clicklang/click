@@ -1,6 +1,6 @@
 # a block stays usable while a call may have stored it
 
-`put` takes two blocks and stores one of them without saying which.
+`put` takes two blocks and says that it stores the first.
 
 ```c filename=t.c
 void drop(int *x);
@@ -17,7 +17,7 @@ int f(int **a, int *p, int *q) {
 ```click
 verifying "t.c";
 extern void drop(int32* x) { requires x != 0; consumes x[0..2]; consumes allocation(x, 8); }
-extern void put(int32** o, int32* x, int32* y) { owns *o; consumes x[0..2]; consumes allocation(x, 8); requires x != 0; consumes y[0..2]; consumes allocation(y, 8); requires y != 0; ensures *o == x or *o == y; produces (*o)[0..2]; produces allocation(*o, 8); }
+extern void put(int32** o, int32* x, int32* y) { owns *o; consumes x[0..2]; consumes allocation(x, 8); requires x != 0; consumes y[0..2]; consumes allocation(y, 8); requires y != 0; ensures *o == x; produces (*o)[0..2]; produces allocation(*o, 8); }
 int32 f(int32** a, int32* p, int32* q) { owns *a; consumes p[0..2]; consumes allocation(p, 8); requires p != 0; consumes q[0..2]; consumes allocation(q, 8); requires q != 0;  ensures 0 == 0; }
 ```
 

@@ -753,6 +753,7 @@ pub(super) fn lower(
                         result_type: super::value_program_type(&callee.return_type).ok(),
                         result_aggregate_layout: aggregate_layout,
                         result_pointee_constant: false,
+                        allocated_object: None,
                         dispatch: crate::kernel::CallDispatch::Direct,
                         callee: None,
                     }
@@ -2076,6 +2077,7 @@ mod tests {
                 records: vec![record.clone()],
                 enums: vec![],
                 enum_templates: Default::default(),
+                contract_methods: Default::default(),
                 value_layouts: vec![],
                 functions: vec![owned.clone()],
             };

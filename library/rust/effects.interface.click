@@ -1,8 +1,8 @@
 // Structural effects of the Rust library contracts. Paths name resolved
 // interfaces. Only the corresponding fn clauses grant or consume resources.
 //
-// drops C<T>(v) consumes the owner. Each initialized value at an index
-// below length(v) must meet its consuming destructor's preconditions.
+// A collection's consuming method specifies its preconditions and
+// ownership in the same way as other functions.
 indexed Vec in "library/rust/vec.click" length click::rust::vec::len element click::rust::vec::get cleanup Vec::drop;
 layout Vec global 3 words;
 indexed VecDeque in "library/rust/deque.click" length click::rust::deque::count element click::rust::deque::item cleanup VecDeque::drop;

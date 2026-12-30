@@ -11,6 +11,8 @@ pub(super) struct EnumInstances {
     pub(super) names: BTreeSet<String>,
     active: BTreeSet<a::TypeDeclId>,
     pub(super) ordered: Vec<out::Enum>,
+    /// A type can be imported before the function implementing its Drop.
+    pub(super) consuming: Vec<(a::TypeDeclId, String)>,
     pub(super) products: BTreeMap<String, out::EnumTemplate>,
 }
 
@@ -138,7 +140,11 @@ impl Adapter<'_> {
         if !self.enum_instances.borrow_mut().active.insert(id) {
             return Err(unsupported("recursive enum payload"));
         }
-        let parameters = arguments.iter().cloned().map(Some).collect();
+        let parameters = arguments
+            .iter()
+            .cloned()
+            .map(Some)
+            .collect::<ParameterScope>();
         let result = self.with_callable_parameters(parameters, || {
             self.parameter_spellings.replace(spellings);
             match &decl.kind {
@@ -181,14 +187,27 @@ impl Adapter<'_> {
             arguments,
             variants,
         });
+        if self.drop_types.explicit.contains(&id) {
+            instances.consuming.push((id, name.into()));
+        }
         Ok(())
     }
 
     /// Drop an embedded product by projecting its fields in declaration
     /// order. No address or standalone record object exists for it.
     pub(super) fn payload_drop(&self, ty: &a::Ty) -> Result<out::ValueDrop, String> {
-        if let Some(name) = self.consuming_glue(ty)? {
-            return Ok(out::ValueDrop::Consume { function: name });
+        if let a::TyKind::Adt(r) = ty.kind()
+            && self.enums.contains_key(&r.id)
+            && self.drop_types.explicit.contains(&r.id)
+        {
+            let Type::Enum { name } = self.ty(ty)? else {
+                return Err(unsupported("non-enum payload cleanup"));
+            };
+            let function = RustDestructor::Glue(name).contract_name();
+            if !self.destructors.contains_key(&r.id) {
+                return Err(unsupported("enum Drop method not imported"));
+            }
+            return Ok(out::ValueDrop::Consume { function });
         }
         let Ok(id) = self.struct_id(ty) else {
             return self.value_drop(ty);

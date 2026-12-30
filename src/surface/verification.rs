@@ -3618,8 +3618,8 @@ fn required_functions(
             }
             if crate::languages::c::thread_runtime::is_publication_operation(&name) {
                 return Err(ClickError::new(format!(
-                    "`{name}` is declared by Click's `<stdatomic.h>` projection, but only the modeled-pthread thread runtime models C11 atomic operations"
-                )));
+                    "`{name}` is declared by Click's `<stdatomic.h>` projection, but one-shot publication requires the modeled-pthread runtime"
+                )).with_kind(ClickErrorKind::Type));
             }
             return Err(undefined_callee(&name));
         };
@@ -4602,6 +4602,7 @@ fn c_statement_calls_recording(
             syntax::CStatement::EndAggregateLifetimes { .. }
             | syntax::CStatement::FillArrayTail { .. }
             | syntax::CStatement::Skip
+            | syntax::CStatement::DeclareStatic { .. }
             | syntax::CStatement::Break
             | syntax::CStatement::Continue
             | syntax::CStatement::Goto { .. }
@@ -4650,6 +4651,7 @@ fn c_statement_calls_recording(
         match statement {
             syntax::CStatement::EndAggregateLifetimes { .. }
             | syntax::CStatement::Skip
+            | syntax::CStatement::DeclareStatic { .. }
             | syntax::CStatement::Break
             | syntax::CStatement::Continue => {}
             syntax::CStatement::BuiltinConstantP { .. } => {
@@ -5522,6 +5524,7 @@ impl parser::ProgramLayouts {
             struct_layouts: (*execution.layouts).clone(),
             rust_enum_types: execution.rust_types.carriers.clone(),
             rust_enums: execution.rust_types.enums.clone(),
+            rust_destructors: execution.rust_types.destructors.clone(),
             rust_returned_loans: execution.rust_types.returned_loans.clone(),
             rust_copy_parameters: execution.rust_copy_parameters.clone(),
             record_spellings: execution.record_spellings.clone(),
@@ -7207,7 +7210,7 @@ pub(super) fn function_resource_summary_with_entry_ranges(
     function_block: &FunctionBlock,
     parsed_function: &crate::languages::interface::ImportedFunction,
     spec_definitions: SpecDefinitions<'_>,
-    _resource_environment: &ResourceEnvironment,
+    resource_environment: &ResourceEnvironment,
     mut entry_ranges: Option<&mut BTreeMap<usize, ContractSegment>>,
 ) -> Result<(Vec<ResourceSpec>, Vec<ResourceSpec>), ClickError> {
     // An interface imported as an assumption can also be selected for
@@ -7223,6 +7226,20 @@ pub(super) fn function_resource_summary_with_entry_ranges(
             ClickError::new("moves_in and moves_out require an owned declared resource")
                 .with_kind(ClickErrorKind::Type)
         })
+    };
+    let apply_instance_access = |spec: &mut ResourceSpec| -> Result<(), ClickError> {
+        if let Some(access) = spec
+            .instance_identity()
+            .and_then(|id| function_block.instance_access.get(&id))
+        {
+            let definitions =
+                prepared_composite_resource_definitions(resource_environment, spec_definitions)?;
+            *spec = spec
+                .clone()
+                .with_instance_access(*access, definitions)
+                .map_err(|message| ClickError::new(message).with_kind(ClickErrorKind::Type))?;
+        }
+        Ok(())
     };
     let borrowed_resources = function_block
         .ensures()
@@ -7357,6 +7374,7 @@ pub(super) fn function_resource_summary_with_entry_ranges(
                 .with_role(role)
                 .with_state_source(ResourceStateSource::Entry)
                 .with_clause_position(clause_index, clause_count);
+            apply_instance_access(spec)?;
             if function_block
                 .requirement_source_clauses
                 .get(index)
@@ -7458,6 +7476,7 @@ pub(super) fn function_resource_summary_with_entry_ranges(
                     }
                 };
             }
+            apply_instance_access(&mut spec)?;
             // Instance ownership is identity-borrowed but field-produced: its
             // selected identity comes from entry while its declared fields are
             // checked against the post-call instance.  Keep that exceptional
@@ -8322,7 +8341,8 @@ fn resource_clause_to_resource_spec_with_metadata(
                             lower(inner, result_type)?
                         }
                         (_, Some(Contract(lower) | Body(lower)))
-                            if resource_argument_has_division(inner) =>
+                            if resource_argument_has_division(inner)
+                                || resource_argument_steps_a_record(inner, *ty) =>
                         {
                             lower(inner, result_type)?
                         }

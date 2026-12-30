@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [[ $# != 2 ]]; then
-    echo "Usage: $0 /path/to/json-c-checkout {version|array-list|array-index|array-delete-tail|array-delete-invalid|string-length|string-data|string-getter|printbuf|encode-null|encode-boolean|encode-string-plain}" >&2
+    echo "Usage: $0 /path/to/json-c-checkout {version|array-list|array-index|array-delete-tail|array-delete-invalid|string-length|string-data|string-getter|printbuf|printbuf-new|printbuf-append|encode-null|encode-boolean|encode-string-plain|encode-string-escapes|object-types|object-boolean-new|object-boolean-set|object-refcount|tokener-utf8|tokener-accessors|tokener-reset|tokener-free}" >&2
     exit 2
 fi
 
@@ -53,6 +53,14 @@ case $2 in
         source_file=printbuf.c
         source_options='{"projection": "dependency-closure", "functions": ["printbuf_reset", "printbuf_free"]}'
         ;;
+    printbuf-new)
+        source_file=printbuf.c
+        source_options='{"projection": "dependency-closure", "functions": ["printbuf_new"]}'
+        ;;
+    printbuf-append)
+        source_file=printbuf.c
+        source_options='{"projection": "dependency-closure", "functions": ["printbuf_memappend"]}'
+        ;;
     encode-null)
         source_file=json_object.c
         source_options='{"projection": "dependency-closure", "functions": ["json_object_to_json_string_length"]}'
@@ -64,6 +72,44 @@ case $2 in
     encode-string-plain)
         source_file=json_object.c
         source_options='{"projection": "dependency-closure", "functions": ["json_object_string_to_json_string"]}'
+        ;;
+    encode-string-escapes)
+        source_file=json_object.c
+        source_options='{"projection": "dependency-closure", "functions": ["json_escape_str"]}'
+        ;;
+    object-types)
+        source_file=json_object.c
+        source_options='{"projection": "dependency-closure", "functions": ["json_object_is_type", "json_object_get_type"]}'
+        sidecars=(object-types.click object-types-null.click)
+        ;;
+    object-boolean-new)
+        source_file=json_object.c
+        source_options='{"projection": "dependency-closure", "functions": ["json_object_new_boolean"]}'
+        ;;
+    object-boolean-set)
+        source_file=json_object.c
+        source_options='{"projection": "dependency-closure", "functions": ["json_object_set_boolean"]}'
+        sidecars=(object-boolean-set-null.click object-boolean-set-nonbool.click object-boolean-set.click)
+        ;;
+    object-refcount)
+        source_file=json_object.c
+        source_options='{"projection": "dependency-closure", "functions": ["json_object_get"]}'
+        sidecars=(object-refcount-null.click object-refcount.click)
+        ;;
+    tokener-utf8)
+        source_file=json_tokener.c
+        source_options='{"projection": "dependency-closure", "functions": ["json_tokener_validate_utf8"]}'
+        ;;
+    tokener-accessors)
+        source_file=json_tokener.c
+        source_options='{"projection": "dependency-closure", "functions": ["json_tokener_get_error", "json_tokener_set_flags", "json_tokener_reset", "json_tokener_error_desc"]}'
+        ;;
+    tokener-reset)
+        source_file=json_tokener.c
+        source_options='{"projection": "dependency-closure", "functions": ["json_tokener_reset"]}'
+        ;;
+    tokener-free)
+        sources_json='{"printbuf.c": {"projection": "dependency-closure", "functions": ["printbuf_free"]}, "json_tokener.c": {"projection": "dependency-closure", "functions": ["json_tokener_free"]}}'
         ;;
     *) echo "Unknown json-c proof: $2" >&2; exit 2 ;;
 esac

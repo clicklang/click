@@ -4075,26 +4075,30 @@ impl PureFactContext {
             && self.provenance_equal(left.provenance(), right.provenance())
     }
 
-    fn adjust_pointer_equality(&mut self, proposition: &Proposition) {
-        let pair;
-        let (left, right) = match proposition {
-            Proposition::Equal(
-                term_source_0 @ Term::ProgramValue(_),
-                term_source_1 @ Term::ProgramValue(_),
-            ) if let Some(left) = term_source_0.pointer_value()
-                && let Some(right) = term_source_1.pointer_value() =>
-            {
-                (left, right)
+    /// The two pointers a proposition states equal.
+    pub(in crate::kernel) fn stated_pointer_equality(
+        proposition: &Proposition,
+    ) -> Option<(Pointer, Pointer)> {
+        match proposition {
+            Proposition::Equal(left @ Term::ProgramValue(_), right @ Term::ProgramValue(_)) => {
+                Some((
+                    left.pointer_value()?.clone(),
+                    right.pointer_value()?.clone(),
+                ))
             }
             Proposition::ConditionIs(condition, true) => {
-                let Some(pointers) = condition.producer_view().written_pointer_values() else {
-                    return;
-                };
-                pair = pointers;
-                (&pair[0], &pair[1])
+                let [left, right] = condition.producer_view().written_pointer_values()?;
+                Some((left, right))
             }
-            _ => return,
+            _ => None,
+        }
+    }
+
+    fn adjust_pointer_equality(&mut self, proposition: &Proposition) {
+        let Some((left, right)) = Self::stated_pointer_equality(proposition) else {
+            return;
         };
+        let (left, right) = (&left, &right);
         let key = (left.clone(), right.clone());
         self.equality_graph.admitted.pointer_equalities = self
             .equality_graph
@@ -4717,6 +4721,13 @@ impl PureFactContext {
         crate::instrumentation::record_deterministic_work(1);
         let address = self.equality_graph.register_address(pointer);
         self.equality_graph.address_class(address)
+    }
+
+    /// The class of the number `pointer` has as an address. Pointers that only a
+    /// comparison in the program found equal share it.
+    pub(in crate::kernel) fn numeric_address_class(&self, pointer: &Address) -> u64 {
+        crate::instrumentation::record_deterministic_work(1);
+        self.equality_graph.numeric_address_class(pointer)
     }
 
     /// Files the padded objects `state` holds under their names in this
@@ -5508,6 +5519,11 @@ impl PureFactContext {
                 .unwrap_or_default()
                 .with_value(proposition.clone());
             facts.by_view = facts.by_view.with_inserted(validity, sources);
+            if value_type.is_thin_pointer() {
+                self.defined_pointer_types = self
+                    .defined_pointer_types
+                    .with_inserted(key.0.clone(), *value_type);
+            }
             self.memory_read_defined_facts =
                 self.memory_read_defined_facts.with_inserted(key, facts);
             return;
@@ -7051,6 +7067,18 @@ impl PureFactContext {
     /// bounds cover the member, the fact an entry requirement assumes.
     pub(crate) fn claim_member_coverage(self) -> Self {
         self.with_reasoning_policy(ReasoningPolicy::CLAIM_MEMBER_COVERAGE)
+    }
+
+    /// Evaluate the subtraction `defined(b - a)` claims. The claim is that one
+    /// fact however the two pointers are written, so it raises as written; a
+    /// subtraction a program performs owes bounds on offsets from one origin.
+    pub(in crate::kernel) fn claim_pointer_distance(self) -> Self {
+        self.with_reasoning_policy(ReasoningPolicy::CLAIM_POINTER_DISTANCE)
+    }
+
+    pub(in crate::kernel) fn claims_pointer_distance(&self) -> bool {
+        self.reasoning_policy
+            .contains(ReasoningPolicy::CLAIM_POINTER_DISTANCE)
     }
 
     pub(in crate::kernel) fn assume_clause_places(self) -> Self {
@@ -8970,7 +8998,8 @@ impl PureFactContext {
         let reduced =
             crate::kernel::proof::term_rewrite::TermRewrite::for_decided_guards(&native, &logical)
                 .with_machine_citations(&machine_citations)
-                .proposition(proposition);
+                .proposition(proposition)
+                .ok()?;
         (&reduced != proposition).then_some(reduced)
     }
 

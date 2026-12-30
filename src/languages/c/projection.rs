@@ -98,14 +98,13 @@ pub(crate) fn project_dependency_closure(
     map: &CSourceMap,
     functions: &[String],
 ) -> Result<Projection, String> {
-    project_dependency_closure_with_options(source, map, functions, false, false)
+    project_dependency_closure_with_options(source, map, functions, false)
 }
 
 pub(crate) fn project_dependency_closure_with_options(
     source: &str,
     map: &CSourceMap,
     functions: &[String],
-    native_roots: bool,
     hidden_visibility: bool,
 ) -> Result<Projection, String> {
     let primary = map
@@ -280,8 +279,10 @@ pub(crate) fn project_dependency_closure_with_options(
                 .iter()
                 .position(|token| matches!(token, Token::Ident("asm" | "__asm__" | "__asm")))
             {
-                let isolated_alias =
-                    native_roots && !kept[index] && unused_asm_label(header, asm, &followed);
+                let isolated_alias = !kept[index]
+                    && item.function_header.is_none()
+                    && !item.tokens.contains(&Token::Punct(b'='))
+                    && unused_asm_label(header, asm, &followed);
                 if !isolated_alias {
                     return Err(format!(
                         "{}: function-root projection does not support file-scope assembly or asm labels that may bind a retained symbol",
@@ -1162,7 +1163,7 @@ mod tests {
         }
     }
 
-    /// glibc renames `sscanf` this way in C89 mode.
+    /// glibc renames `sscanf`/`fscanf` this way across C standards.
     #[test]
     fn an_omitted_function_may_call_through_an_unused_asm_label() {
         let unit = |label: &str| {
@@ -1170,10 +1171,12 @@ mod tests {
                 "{HEADER}int scan(int x) __asm__(\"\" \"{label}\");\nint g(void);\n{BODY}int f(void) {{ return g(); }}\nint o(void) {{ return scan(1); }}\n"
             );
             let (text, map) = CSourceMap::decode(&source).expect("line markers");
-            project_dependency_closure_with_options(&text, &map, &["f".to_owned()], true, false)
+            project_dependency_closure_with_options(&text, &map, &["f".to_owned()], false)
         };
         let projection = unit("__isoc99_scan").expect("an unused label");
         assert!(!projection.text.contains("scan"));
+        let c23 = unit("__isoc23_fscanf").expect("an unused C23 redirect label");
+        assert!(!c23.text.contains("scan"));
         assert!(unit("g").is_err());
     }
 
@@ -1253,7 +1256,7 @@ mod tests {
         let root = ["root".to_string()];
         let project = |source: &str| {
             let (clean, map) = CSourceMap::decode_native_roots(source).unwrap();
-            project_dependency_closure_with_options(&clean, &map, &root, true, true)
+            project_dependency_closure_with_options(&clean, &map, &root, true)
         };
         let text = format!(
             "{HEADER}extern int alias(void) __asm__(\"\" \"external_symbol\");\n{BODY}\
@@ -1280,12 +1283,14 @@ mod tests {
         for declaration in [
             r#"__extension__ __asm__(".section x");"#,
             r#"extern int root(void) __asm__("other");"#,
+            r#"int defined_alias(void) __asm__("other") { return 0; }"#,
+            r#"int initialized_alias __asm__("other") = 1;"#,
         ] {
             let source = format!("{HEADER}{BODY}{declaration}\nint root(void) {{ return 1; }}\n");
             let error = project_roots(&source, &["root"]).unwrap_err();
             assert!(
                 error.contains("file-scope assembly or asm labels"),
-                "{error}"
+                "{declaration}: {error}"
             );
         }
     }

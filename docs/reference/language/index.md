@@ -2262,7 +2262,13 @@ such as a composite resource `fact`. The axiom
 stating that the expression's root operation reaches a value rather than
 undefined behavior, with its operands taken as values. Click elaborates the
 operation with the kernel's C expression semantics, so signed overflow,
-division, shifts, and memory-load conditions share the same rules as execution.
+division and shifts share the same rules as execution. For a read,
+`defined(p[i])` claims that the address is in live storage holding an
+initialized value of the type read. It does not claim that `p` may reach it: C
+code also refuses a read outside the member or array `p` was formed from, so
+`defined((&d->x)[1])` can hold where the C read `(&d->x)[1]` is refused
+(`mdtests/a_one_past_scalar_member_pointer_cannot_read_its_sibling.md`). A
+memory clause such as `views p[0..n]` shows that `p` reaches its range.
 An operand's own domain is not part of the claim: it is owed wherever the
 expression is written, as for any term. So `defined(a + b + c)` claims that
 adding `c` to the value of `a + b` is defined and owes `a + b`'s domain
@@ -2340,6 +2346,12 @@ one past its end, their distance in bytes fits in `ptrdiff_t`,
 which is `int64` on this target, and that distance is a whole number of
 elements
 (`mdtests/a_defined_pointer_distance_is_a_whole_number_of_elements.md`).
+The claim is one fact however the pointers are written, so
+`defined((p + end) - (p + i))` and `defined(b - a)` with `a == p + i` and
+`b == p + end` state the same thing. For two offsets from one pointer, `close()`
+proves it from `p != 0` and bounds on the offsets; the claim does not in turn
+supply those bounds
+(`mdtests/a_pointer_distance_within_one_object_is_one_claim.md`).
 It implies `same_allocation(right, left)`,
 but shared provenance does not imply it: a function that subtracts two
 independently supplied pointers requires `defined(right - left)`
@@ -2404,6 +2416,28 @@ allocated for the borrow; `owns`, `consumes`, and
 `produces` supply write access with the transfer behavior described below.
 These are resource facts, not classical predicates, and are carried in the
 verifier's resource context rather than copied as pure facts.
+
+An external contract may borrow under a condition, for an argument that may be
+null. The clause is `views` or `owns`:
+
+<!-- verified-example: mdtests/a_nullable_output_is_borrowed_when_given.md -->
+```click
+extern int32 parse(int32 *end, int32 *flag) {
+    owns *flag;
+    if end != 0 {
+        owns *end;
+    }
+    ensures 0 <= result;
+}
+```
+
+The condition is read when the call starts. Where it is false the call takes
+nothing, and a contract `let` that only such a clause selects needs no value
+(`mdtests/setlocale_takes_a_name_or_null.md`). Where the caller's facts leave it
+undecided, the call is checked for both values. The caller gets an owned borrow
+back even if the call changes what the condition reads. A function with a body
+cannot write these clauses: it takes a resource whose body is `if ... { ... }`
+(`mdtests/a_nullable_argument_is_a_conditional_resource.md`).
 
 Memory a call `produces` holds what the callee left there. The caller keeps no
 earlier value of it, so a contract states each value a caller needs
@@ -2537,6 +2571,56 @@ Top-level verification gets its resource context from the function's resource
 verbs, while function calls apply the callee's verified contract as one opaque
 execution step.
 
+### Sharing an invariant
+
+In a C function contract, `shares bit(p) as b;` lends access to a
+resource for the duration of a call. Any participant may have changed
+its contents between operations. The resource declaration is ordinary.
+
+<!-- verified-example: mdtests/shared_atomic_exchange.md -->
+```click
+resource bit(p: void*) {
+    owns c: atomic_cell(p);
+    fact c.value == 0 or c.value == 1;
+}
+
+int32 direct_pulse(atomic_int* p) {
+    shares bit(p) as b;
+    ensures result == 0 or result == 1;
+} by {
+    with(b) {
+        step(atomic_exchange, { c: b.c });
+    }
+    with(b) {
+        let { result: r } = step(atomic_exchange, { c: b.c });
+        have r == 0 or r == 1;
+    }
+    step();
+    close();
+}
+```
+
+Each `with(b)` exposes a fresh value satisfying the invariant. Pass the
+exposed child to exactly one [atomic exchange](../library/index.md#atomic_exchange).
+The closing proof checks the invariant with the new value. Storing two
+would fail at the first close, even though the next operation stores zero.
+The returned integer remains available as a sample. A field of `b` has
+no readable value outside an opening, including through `old`.
+
+An owner can lend the invariant to a synchronous call. A participant
+can pass it on to another `shares` input. When the call returns the
+lender keeps the same object and invariant with fresh contents. A
+`views` clause only lends stable observations and cannot supply this
+permission. The cell's bytes cannot also appear in another share,
+ownership clause or stable view in the same contract.
+The invariant can also hold ordinary abstract tokens. For example,
+`owns (c.value) of permit(p);` stores one permit when the bit is one
+and none when it is zero. Exchanging zero for the old bit releases
+`result` permits to the caller. Restoring one requires a permit.
+The coefficient and token arguments must be independent of memory loads.
+See the [spinlock](https://github.com/clicklang/click/blob/master/design/spinlock/spin.click).
+This form does not transfer protected memory or split the loan between threads.
+
 ### Uninitialized memory
 
 A plain memory clause holds initialized bytes. `owns p[a..b]`, `views
@@ -2590,7 +2674,7 @@ through an equal pointer leaves its unwritten bytes unwritten
 (`mdtests/unfolding_through_an_equal_pointer_does_not_write_its_bytes.md`).
 
 Lending a range with `owns uninitialized` takes no initialization away unless
-the callee also borrows a [raw view](#uninitialized-memory), as `memcpy` does:
+the callee also borrows a [raw view](#uninitialized-memory):
 what the caller wrote before the call it may still read after it. Consuming the
 range and producing it `uninitialized` does take it away. The caller then needs
 a store after the call
@@ -2644,12 +2728,12 @@ An ordinary load still needs evidence of initialization
 (`mdtests/views_uninitialized_read_is_refused.md`). Only a function contract's
 `views`, `owns`, `consumes` and `produces` clauses and a resource body's `owns`
 clauses accept the form. The generated
-`snprintf` contracts, and `memcpy` and `memset` in `click::c::string`, own
+`snprintf` contracts, and `memcpy` and `memset` in `click::c::string`, take
 their destination as `uninitialized(...)`.
 
-When a function borrows both a raw view and a raw writable range, it
+When a function borrows a raw view and takes a raw writable range, it
 can copy unwritten bytes over initialized ones. A representation equality
-lets the caller track exactly which bytes were initialized. Without that
+lets the caller [prove](../../internals/byte-representation.md#reading-what-a-copy-left) which bytes were initialized. Without that
 guarantee a caller must treat the raw output as possibly unwritten, even
 if it had a value before the call
 (`mdtests/representation_weakened_output.md`). A function that only
@@ -4394,7 +4478,8 @@ preserve a complete pointer. Equal numbers alone cannot establish equal
 representations. Neither equality gives permission to access storage.
 To read a typed value from equal snapshots, apply
 [`bytes::decode_signed`](../library/index.md#bytesdecode_signed) or its
-unsigned or pointer counterpart at both pointers.
+unsigned or pointer counterpart at both pointers. It also says whether the
+value was written.
 See [byte representations](../../internals/byte-representation.md).
 
 **Verified use:** [Facts after a call](https://github.com/clicklang/click/blob/master/mdtests/representation_facts.md)
@@ -5600,7 +5685,7 @@ Resource slices of global and static arrays use the array's declared element
 width, so `owns bytes[0..1]` on a `uint8` array covers one byte.
 
 A loop may declare resources of its own beside its invariants, in the same
-`owns` and `views` forms a contract uses:
+`owns`, `views` and `shares` forms a contract uses:
 
 <!-- verified-example: mdtests/loop_owns_preserves_symbolic_index.md -->
 ```click
@@ -5610,6 +5695,28 @@ loop {
     invariant i <= n;
 }
 ```
+
+A loop may carry a [shared input](#sharing-an-invariant) by repeating
+its declaration. The name, resource family and arguments must identify
+the same loan on entry and on every retry. The loop cannot borrow a
+different cell under that name or turn the loan into an exclusive owner.
+It may pass the loan to a helper or use `with` for one atomic operation.
+
+<!-- verified-example: mdtests/loop_shares_retry.md -->
+```click
+loop diverges {
+    shares spin(p) as s;
+    initialize by close();
+    maintain by {
+        step(try_lock, { s: s });
+    }
+}
+```
+
+Here `try_lock` produces as many permits as its return value.
+A zero result repeats the loop with no permit. A returning call to
+`lock` produces one permit because the last attempt succeeded.
+The enclosing function also declares `diverges`.
 
 An unconditional plain-memory clause evaluates its pointer and bounds at loop
 entry, before modified locals are havocked. For example, `views p[0..n]`

@@ -23,6 +23,10 @@ pub struct RustExport {
     /// parameter identity even when two actual arguments coincide.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub enum_templates: BTreeMap<String, EnumTemplate>,
+    /// Library declarations available for type-directed contract calls
+    /// only. A direct call always selects its own declaration.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub contract_methods: BTreeSet<String>,
     /// The layout of each datatype value the functions and structs hold. A
     /// capture made before layouts were recorded has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

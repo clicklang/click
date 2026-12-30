@@ -1092,6 +1092,7 @@ fn loop_state_components_match_at_back_edge_inner(
         resources: _,
         borrow_ledger: _,
         borrow_participant: _,
+        shared_opening: _,
         thread_ledger: _,
         mutex_ledger: _,
         preserves_mutex_protocols: _,
@@ -1136,14 +1137,24 @@ fn loop_state_components_match_at_back_edge_inner(
     if !top_state
         .memory()
         .heap
-        .has_same_allocation_lifetimes_up_to_ended(&next_state.memory().heap)
-        || !super::functions::new_marks_touch_only_folded_memory(top_state, next_state, assumptions)
+        .has_same_allocation_lifetimes_up_to_ended(&next_state.memory().heap, |object, size| {
+            super::functions::every_value_is_written(
+                next_state.memory(),
+                &next_state.memory_point(),
+                object,
+                size,
+                assumptions,
+            )
+        })
     {
         changed.push("heap allocation lifetime");
     }
     // The head trusts its clauses' claims of written bytes, which a copy of
     // possibly unwritten ones ends.
-    if top_state.memory().holds_copied_unwritten() != next_state.memory().holds_copied_unwritten() {
+    if !super::functions::new_marks_touch_only_folded_memory(top_state, next_state, assumptions)
+        || top_state.memory().holds_copied_unwritten()
+            != next_state.memory().holds_copied_unwritten()
+    {
         changed.push("which bytes are initialized: the loop body leaves memory uninitialized that was initialized at the loop head");
     }
     // The read authority an owned instance publishes is an observation of
@@ -1203,7 +1214,14 @@ fn loop_state_components_match_at_back_edge_inner(
         .find_map(|(name, value)| {
             let head = program_value_object_class(value)?;
             let next = next_state.locals().get(name);
-            let back_edge = next.map(program_value_object_class);
+            // The address of a declared object has the class it was declared
+            // with, though the pointer value does not carry it.
+            let back_edge = next.map(|value| {
+                program_value_object_class(value).or_else(|| {
+                    let pointer = value.pointer()?;
+                    next_state.memory().declared_class(pointer.address())
+                })
+            });
             if back_edge == Some(Some(head.clone()))
                 || next
                     .and_then(|value| value.pointer())
@@ -1217,6 +1235,9 @@ fn loop_state_components_match_at_back_edge_inner(
         });
     if object_class_mismatch.is_some() {
         changed.push("pointer object classes");
+    }
+    if top_state.shared_opening.is_some() || next_state.shared_opening.is_some() {
+        changed.push("open shared invariant");
     }
     if top_state.borrow_participant != next_state.borrow_participant {
         changed.push("stable-view borrow participant");
@@ -1725,7 +1746,7 @@ fn blocks_given_up_at_exit(
     exit: &ExecutionState,
     (facts, obligations): (&ExecutionFacts, &[ProofObligation]),
     assumptions: &PureFactContext,
-) -> Vec<(Address, AllocationSize)> {
+) -> Vec<(Address, Option<AllocationSize>)> {
     if !head.passes_free
         && exit
             .memory()
@@ -1762,7 +1783,7 @@ fn blocks_not_held_since_entry(
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
     assumptions: &PureFactContext,
-) -> Vec<(Address, AllocationSize)> {
+) -> Vec<(Address, Option<AllocationSize>)> {
     let blocks = super::functions::blocks_by_case(
         given.iter().copied(),
         definitions,
@@ -1830,11 +1851,20 @@ fn join_loop_exits(
     for (state, facts, obligations, _, _) in &mut exits {
         head.settled_marks.apply(head, state);
         let path = (&*facts, obligations.as_slice());
-        given_up.extend(blocks_given_up_at_exit(
-            head,
-            definitions,
-            state,
-            path,
+        given_up.extend(super::functions::with_other_names(
+            blocks_given_up_at_exit(head, definitions, state, path, assumptions),
+            || {
+                let entered = head.entry.resources();
+                super::functions::held_with_given(
+                    entered,
+                    entered.facts_added_since(state.resources()).into_iter(),
+                    definitions,
+                    &head.entry,
+                    assumptions,
+                )
+            },
+            // The body may have freed a block and got its address back.
+            None,
             assumptions,
         ));
         given_up.extend(state.memory().blocks_freed_since(head.top.memory()));
@@ -2665,14 +2695,12 @@ impl LoopExitRestatement {
             // A written export can be a disjunction or quantify a model.
             // Use the capture-avoiding walk through the entire proposition.
             let rewritten = if common_only {
-                rewrite.substitute_proposition(current)
+                let rewritten = rewrite.substitute_proposition(current);
+                // A refused walk hands back a placeholder, not a rewritten fact.
+                rewrite.refusal().is_none().then_some(rewritten)?
             } else {
-                rewrite.proposition(current)
+                rewrite.proposition(current).ok()?
             };
-            // A refused walk hands back a placeholder, not a rewritten fact.
-            if rewrite.refusal().is_some() {
-                return None;
-            }
             if rewrite.changed {
                 restated = Some(rewritten);
             }
@@ -3971,6 +3999,7 @@ fn loop_exit_state_difference(
         resource_bindings,
         borrow_ledger,
         borrow_participant,
+        shared_opening,
         // Provenance, like the mint log below.
         opened_resource_views: _,
         held_since: _,
@@ -4062,6 +4091,7 @@ fn loop_exit_state_difference(
     }
     component!(borrow_ledger, "stable-view borrow authority");
     component!(borrow_participant, "stable-view borrow participant");
+    component!(shared_opening, "shared invariant opening");
     if left.borrow_bindings() != right.borrow_bindings() {
         differences.push("stable-view occurrence bindings".to_string());
     }
@@ -7428,6 +7458,14 @@ fn rebind_one_loop_binder_instance(
         }
         selected
     };
+    // A loan is keyed by its actual identity and fixed arguments. Only
+    // the exact match above may carry it. Renaming the folded instance
+    // would detach it from the ledger and expose it as an exclusive owner.
+    if state.is_shared_input(identity) || state.is_shared_input(selected.identity()) {
+        return Err(LoopResourceFailure::Tactic(format!(
+            "loop binder `{binder}` cannot rebind a shared input"
+        )));
+    }
     claimed.insert(identity);
     let held = ResourceFact::own(Resource::Instance(selected.clone()));
     let Some(rebound) = ResourceInstance::new_with_resource_arguments(
@@ -9549,6 +9587,9 @@ fn loop_borrow_separation(
     range: &MemoryRange,
     context: &'static str,
 ) -> Option<ProofObligation> {
+    if ledger.writes_own_object_beside_incoming_memory(range) {
+        return None;
+    }
     ledger.memory_access_requirement(range).map(|requirement| {
         ProofObligation::verification_condition(requirement)
             .with_statement_entry_required(true)
@@ -9715,6 +9756,7 @@ pub(super) fn statement_may_write_memory(
         | ProgramStatement::CreateClosure { .. }
         | ProgramStatement::BuiltinConstantP { .. }
         | ProgramStatement::Skip
+        | ProgramStatement::DeclareStatic { .. }
         | ProgramStatement::Break
         | ProgramStatement::Continue
         | ProgramStatement::Goto { .. }
@@ -9803,7 +9845,12 @@ pub(super) fn collect_loop_modified_locals(
 ) {
     match statement {
         ProgramStatement::EndAutomaticLifetimes { names: retired, .. } => {
-            names.extend(retired.iter().cloned())
+            // The scope of a static ends without changing the object.
+            names.extend(
+                (retired.iter())
+                    .filter(|name| !matches!(name, BindingName::Static(_)))
+                    .cloned(),
+            )
         }
         ProgramStatement::Update {
             target: ProgramExpression::Variable(name),
@@ -10106,6 +10153,7 @@ pub(super) fn visit_direct_expressions<'a>(
         | ProgramStatement::ThrowOpaque(_)
         | ProgramStatement::BuiltinConstantP { .. }
         | ProgramStatement::Skip
+        | ProgramStatement::DeclareStatic { .. }
         | ProgramStatement::Break
         | ProgramStatement::Continue
         | ProgramStatement::Goto { .. }

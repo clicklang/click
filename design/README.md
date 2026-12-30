@@ -71,6 +71,8 @@ and superseded proposals in Git.
 | [Pthread binding](concurrency-probes/pthread-binding-design.md) | Implemented | Create, join and runtime assumptions |
 | [Fork/join](concurrency-probes/README.md) and [counter](concurrency-probes/mutex-shared-protocol.md) | Implemented | Worker authority and contribution counts |
 | [Mutex composition](concurrency-composition/shared_log.click) | Implemented | Shared log under a mutex |
+| [Spinlock operations](spinlock/README.md) | Implemented | Transferring an abstract permit through atomic exchange |
+| [Shared atomic bit](atomic-exchange/README.md) | Implemented | Synchronous invariant loans and C11 atomic exchange |
 | [Publication](concurrency-publication/README.md) | Implemented | One-shot release/acquire transfer |
 
 The [borrow probes](borrow-probes/README.md) and frozen Charon sidecars

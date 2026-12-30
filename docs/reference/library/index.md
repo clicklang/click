@@ -51,8 +51,11 @@ how far it is trusted:
 | [Formatted output contracts](#formatted-output-contracts) | C calls to `fprintf`, `printf` or `snprintf` | C library interface |
 | [`click::c::assert`](#clickcassert) | C declaration or call of `__builtin_abort` | C library interface |
 | [`click::c::errno`](#clickcerrno) | C declaration or call of `__errno_location` | C library interface |
+| [`click::c::locale`](#clickclocale) | `import click::c::locale;`, or when the C declares or calls a modeled locale function | C library interface |
 | [`click::c::math`](#clickcmath) | C declaration or call of a modeled math function | C library interface |
+| [`click::c::stdatomic`](#clickcstdatomic) | direct C with the projected `<stdatomic.h>` | C library interface |
 | [`click::c::string`](#clickcstring) | `import click::c::string;`, or when the C declares or calls a modeled string function | C library interface and specification |
+| [`click::c::strings`](#clickcstrings) | `import click::c::strings;`, or when the C declares or calls `strncasecmp` | C library interface |
 | [`click::cpp::vector_state`](#c-standard-library-interfaces) | `import click::cpp::vector_state;` | specification |
 | [C++ standard library interfaces](#c-standard-library-interfaces), `library/cpp/` (not a module) | when a C++ import calls one of its functions | C++ library interface |
 | [`click::rust::i8` ... `click::rust::usize`](#clickrusti8-through-clickrustusize) | `import click::rust::u32;`; named by path in Rust core-method contracts | specification |
@@ -6619,19 +6622,31 @@ A range that starts at `k` is the range from 0 of the array shifted by `k`. The 
 function decode<T>(r: Representation) -> T;
 ```
 
-The value of type `T` that a snapshot stores. The three laws below describe it for integers and for pointers to pointers. At any other type nothing constrains it.
+The value of type `T` that a snapshot stores. The three `decode_*` laws below describe it for integers and for pointers to pointers. At any other type nothing constrains it.
 
 **Verified use:** [A copied value](https://github.com/clicklang/click/blob/master/mdtests/decode_reads_a_copied_value.md) and [a copied struct](https://github.com/clicklang/click/blob/master/mdtests/decode_reads_the_members_of_a_copied_struct.md).
+
+### `bytes::written`
+
+```click
+function written<T>(r: Representation) -> Bool;
+```
+
+Whether all bytes of a `T` were written, as a snapshot records it. What it says of one type says nothing of another: the bytes of an integer do not make a pointer.
+
+**Verified use:** [a function like `memcpy`](https://github.com/clicklang/click/blob/master/mdtests/any_function_can_copy_bytes_like_memcpy.md) and [integer bytes refused as a pointer](https://github.com/clicklang/click/blob/master/mdtests/byte_representation_integer_bytes_as_pointer_refused.md).
 
 ### `bytes::decode_signed`
 
 ```click
 axiom decode_signed<T: intn>(p: T*) {
     ensures p[0] == bytes::decode<T>(representation((p as Pointer) as (uint8*), 0u64, sizeof(T)));
+    ensures defined(p[0]) implies bytes::written<T>(representation((p as Pointer) as (uint8*), 0u64, sizeof(T)));
+    ensures bytes::written<T>(representation((p as Pointer) as (uint8*), 0u64, sizeof(T))) implies defined(p[0]);
 }
 ```
 
-A read through a pointer to a signed integer decodes the bytes there. To carry a value across a copy, apply the law to the source before the copy and to the destination after it: equal snapshots decode to equal values. It gives no permission to access storage, and `close()` does not apply it. This is a trusted law of snapshots.
+A read through a pointer to a signed integer decodes the bytes there. To carry a value across a copy, apply the law to the source before the copy and to the destination after it: equal snapshots decode to equal values. The other two claims do the same for whether the value is `defined`: state `defined` of the source before the copy, and it follows for the destination. It gives no permission to access storage, and `close()` does not apply it. This is a trusted law of snapshots.
 
 **Verified use:** [A copied value](https://github.com/clicklang/click/blob/master/mdtests/decode_reads_a_copied_value.md) and [a copied struct](https://github.com/clicklang/click/blob/master/mdtests/decode_reads_the_members_of_a_copied_struct.md).
 
@@ -6640,6 +6655,8 @@ A read through a pointer to a signed integer decodes the bytes there. To carry a
 ```click
 axiom decode_unsigned<T: uintn>(p: T*) {
     ensures p[0] == bytes::decode<T>(representation((p as Pointer) as (uint8*), 0u64, sizeof(T)));
+    ensures defined(p[0]) implies bytes::written<T>(representation((p as Pointer) as (uint8*), 0u64, sizeof(T)));
+    ensures bytes::written<T>(representation((p as Pointer) as (uint8*), 0u64, sizeof(T))) implies defined(p[0]);
 }
 ```
 
@@ -6652,12 +6669,73 @@ The same law for an unsigned integer.
 ```click
 axiom decode_pointer<T>(p: T**) {
     ensures p[0] == bytes::decode<T*>(representation((p as Pointer) as (uint8*), 0u64, 8u64));
+    ensures defined(p[0]) implies bytes::written<T*>(representation((p as Pointer) as (uint8*), 0u64, 8u64));
+    ensures bytes::written<T*>(representation((p as Pointer) as (uint8*), 0u64, 8u64)) implies defined(p[0]);
 }
 ```
 
 The same law for a stored pointer. The decoded pointer can be [dereferenced](https://github.com/clicklang/click/blob/master/mdtests/decode_reads_a_copied_value.md) wherever the original could. `T` is a type with a size, so the law does not apply to `void **`.
 
 **Verified use:** [A copied value](https://github.com/clicklang/click/blob/master/mdtests/decode_reads_a_copied_value.md) and [a copied struct](https://github.com/clicklang/click/blob/master/mdtests/decode_reads_the_members_of_a_copied_struct.md).
+
+### `bytes::defined_signed`
+
+```click
+axiom defined_signed<T: intn>(p: T*) {
+    ensures defined(p[0]) implies
+        forall (k: uint64) { 0u64 <= k and k < sizeof(T) implies defined(((p as Pointer) as (uint8*))[k]) };
+    ensures (forall (k: uint64) { 0u64 <= k and k < sizeof(T) implies defined(((p as Pointer) as (uint8*))[k]) })
+        implies defined(p[0]);
+}
+```
+
+An integer is `defined` exactly when each of its bytes is. Use it to go between a typed value and the bytes a function writes or copies. This is a trusted law: every bit pattern is a value of an integer type.
+
+**Verified use:** [a viewed `char` range](https://github.com/clicklang/click/blob/master/mdtests/a_copy_from_a_viewed_range_into_a_symbolic_destination.md).
+
+### `bytes::defined_unsigned`
+
+```click
+axiom defined_unsigned<T: uintn>(p: T*) {
+    ensures defined(p[0]) implies
+        forall (k: uint64) { 0u64 <= k and k < sizeof(T) implies defined(((p as Pointer) as (uint8*))[k]) };
+    ensures (forall (k: uint64) { 0u64 <= k and k < sizeof(T) implies defined(((p as Pointer) as (uint8*))[k]) })
+        implies defined(p[0]);
+}
+```
+
+The same law for an unsigned integer.
+
+**Verified use:** [viewed bytes copied into an integer](https://github.com/clicklang/click/blob/master/mdtests/memcpy_of_viewed_bytes_initializes_an_unwritten_local.md).
+
+### `bytes::defined_pointer`
+
+```click
+axiom defined_pointer<T>(p: T**) {
+    ensures defined(p[0]) implies
+        forall (k: uint64) { 0u64 <= k and k < 8u64 implies defined(((p as Pointer) as (uint8*))[k]) };
+}
+```
+
+The bytes of a `defined` pointer are written. There is no converse: written bytes do not make a pointer. This is a trusted law.
+
+**Verified use:** [a pointer's bytes copied into an integer](https://github.com/clicklang/click/blob/master/mdtests/byte_representation_pointer_bytes_as_integer_refused.md).
+
+### `bytes::uint32_little_endian`
+
+```click
+axiom uint32_little_endian(p: uint32*) {
+    requires little_endian();
+    requires defined(p[0]);
+    ensures to_integer(p[0]) ==
+        to_integer((p as (uint8*))[0]) + 256 * to_integer((p as (uint8*))[1]) +
+        65536 * to_integer((p as (uint8*))[2]) + 16777216 * to_integer((p as (uint8*))[3]);
+}
+```
+
+The value of a `uint32` as its four bytes make it on a little-endian target. This is a trusted law.
+
+**Verified use:** [a word's bytes](https://github.com/clicklang/click/blob/master/mdtests/byte_representation_buffer_byte_read.md).
 
 ### `bytes::representation_byte`
 
@@ -6682,6 +6760,94 @@ theorem representation_byte(a: uint8[], b: uint8[], lo: uint64, hi: uint64, i: u
 Equal snapshots hold equal bytes. A function that promises only an equal snapshot can give its callers each byte this way, and so [`bytes::equal`](#bytesequal). The converse does not hold: equal numbers do not show equal pointer origins. This is a theorem proved from the laws above.
 
 **Verified use:** [A wrapper's callers](https://github.com/clicklang/click/blob/master/mdtests/representation_byte_gives_a_callers_bytes.md).
+
+### `bytes::representation_part`
+
+```click
+theorem representation_part(a: uint8[], b: uint8[], n: uint64, k: uint64, m: uint64) {
+    requires to_integer(k) + to_integer(m) <= to_integer(n);
+    requires representation(a[0u64..n]) == representation(b[0u64..n]);
+    ensures representation(a + k, 0u64, m) == representation(b + k, 0u64, m) by {
+        have to_integer(k) <= to_integer(k + m) by { close(); }
+        have k <= k + m by { close(); }
+        have k + m <= n by { close(); }
+        apply(bytes::representation_slice(a, b, 0u64, n, k, k + m));
+        apply(bytes::representation_shift(a, k, m));
+        apply(bytes::representation_shift(b, k, m));
+        close();
+    }
+}
+```
+
+The `m` bytes at `k` of two equal ranges are equal ranges themselves. Use it to take one member or element out of a larger copy, then apply a decoding law to it. Proved from the slice and shift laws.
+
+**Verified use:** [a copied struct](https://github.com/clicklang/click/blob/master/mdtests/any_function_can_copy_bytes_like_memcpy.md).
+
+### `bytes::written_part`
+
+```click
+theorem written_part(p: uint8[], n: uint64, k: uint64, m: uint64) {
+    requires to_integer(k) + to_integer(m) <= to_integer(n);
+    requires forall (j: uint64) { 0u64 <= j and j < n implies defined(p[j]) };
+    ensures forall (j: uint64) { 0u64 <= j and j < m implies defined((p + k)[j]) } by {
+        intro() {
+            intro() {
+                have 0u64 <= k + j and to_integer(k + j) < to_integer(n) by { close(); }
+                instantiate(forall (j: uint64) { 0u64 <= j and j < n implies defined(p[j]) }, k + j);
+                have p + (k + j) == (p + k) + j by { close(); }
+                close();
+            }
+        }
+    }
+}
+```
+
+A part of a written range is written.
+
+**Verified use:** [a buffer read in part](https://github.com/clicklang/click/blob/master/mdtests/a_call_reads_the_written_part_of_a_buffer.md).
+
+### `bytes::copied_byte`
+
+```click
+theorem copied_byte(p: uint8[], q: uint8[], n: uint64, k: uint64) {
+    requires representation(p[0u64..n]) == representation(q[0u64..n]);
+    requires k < n;
+    requires defined(q[k]);
+    ensures defined(p[k]) by {
+        have to_integer(k) + to_integer(1u64) <= to_integer(n) by { close(); }
+        apply(bytes::representation_part(p, q, n, k, 1u64));
+        apply(bytes::decode_unsigned(q + k));
+        apply(bytes::decode_unsigned(p + k));
+        close();
+    }
+}
+```
+
+A byte copied from a written one is written. Proved from the decoding law for one byte.
+
+**Verified use:** [a loop over elements](https://github.com/clicklang/click/blob/master/mdtests/a_loop_works_on_two_elements_at_a_moving_pointer.md).
+
+### `bytes::copied_bytes`
+
+```click
+theorem copied_bytes(p: uint8[], q: uint8[], n: uint64) {
+    requires representation(p[0u64..n]) == representation(q[0u64..n]);
+    requires forall (k: uint64) { 0u64 <= k and k < n implies defined(q[k]) };
+    ensures forall (k: uint64) { 0u64 <= k and k < n implies defined(p[k]) } by {
+        intro() {
+            intro() {
+                instantiate(forall (k: uint64) { 0u64 <= k and k < n implies defined(q[k]) }, k);
+                apply(bytes::copied_byte(p, q, n, k));
+                close();
+            }
+        }
+    }
+}
+```
+
+The same for a whole range, of any length. After a copy into memory that has to be returned written, it shows that the copied bytes are.
+
+**Verified use:** [a borrowed range](https://github.com/clicklang/click/blob/master/mdtests/any_function_can_copy_bytes_like_memcpy.md).
 
 ### `bytes::equal`
 
@@ -9012,6 +9178,157 @@ The contract gives no access permission or identity guarantee across calls.
 Verification of reads, writes, and library calls that set `errno` needs a
 model of the calling thread's cell and its effects.
 
+## `click::c::strings`
+
+`library/c/strings.interface.click` covers the modeled `<strings.h>`.
+
+### `strings::bounded_at`
+
+```click
+resource bounded_at(p: const uint8*, max: uint64, len: uint64) {
+    owns p[0u64..len];
+    fact len <= max;
+    fact len == max or 0u64 < len;
+    fact forall (k: uint64) {
+        k < len and to_integer(k) + 1 == to_integer(len) and len < max implies p[k] == '\0'
+    };
+}
+```
+
+The bytes a comparison of at most `max` bytes may read: `max` of them, or those
+through a terminator before that.
+
+### `strncasecmp`
+
+```click
+int32 strncasecmp(const uint8* left, const uint8* right, uint64 n) {
+    let a: uint64;
+    let b: uint64;
+    requires left != 0;
+    requires right != 0;
+    views bounded_at(left, n, a);
+    views bounded_at(right, n, b);
+    ensures bytes::same_content(left, a, right, b) implies result == 0;
+}
+```
+
+Neither pointer may be null, even when `n` is zero. Equal text compares equal in
+every locale. Which other letters do depends on the locale, so a zero result
+does not say that the two texts match ignoring ASCII case.
+
+**Verified use:** `mdtests/strncasecmp_of_equal_text_is_zero.md`.
+`mdtests/strncasecmp_requires_readable_bytes.md` checks the required views.
+
+## `click::c::locale`
+
+`library/c/locale.interface.click` covers the locale objects of the modeled
+`<locale.h>`. The header leaves out `uselocale`: no contract can state a locale
+that belongs to the calling thread.
+
+### `locale::locale_object`, `locale::locale_or_null` and `locale::base_after`
+
+```click
+abstract resource locale_object(l: struct __locale_struct *);
+
+// A locale object, or nothing for the null locale.
+resource locale_or_null(l: struct __locale_struct *) {
+    if l != 0 {
+        owns locale_object(l);
+    }
+}
+
+// What `newlocale` leaves of `base`: all of it, if it returned null.
+resource base_after(base: struct __locale_struct *, made: struct __locale_struct *) {
+    if made == 0 {
+        owns locale_or_null(base);
+    }
+}
+```
+
+`locale_object` is a locale the program must free or pass on.
+
+### `newlocale`, `duplocale` and `freelocale`
+
+```click
+struct __locale_struct *newlocale(int32 category_mask, const uint8* name, struct __locale_struct *base) {
+    let n: uint64;
+    views string::cstr_at(name, n);
+    consumes locale_or_null(base);
+    produces locale_or_null(result);
+    produces base_after(base, result);
+}
+
+struct __locale_struct *duplocale(struct __locale_struct *l) {
+    views locale_object(l);
+    produces locale_or_null(result);
+}
+
+void freelocale(struct __locale_struct *l) {
+    consumes locale_object(l);
+}
+```
+
+After a `newlocale` call, test the result and unfold both returned resources in
+each arm. `duplocale` does not accept `LC_GLOBAL_LOCALE`.
+
+**Verified use:** `mdtests/a_locale_object_is_duplicated_and_freed.md`.
+`mdtests/a_locale_object_is_not_freed_twice.md` refuses a second free.
+
+### `setlocale`
+
+```click
+int8* setlocale(int32 category, const uint8* name) {
+    let n: uint64;
+    if name != 0 {
+        views string::cstr_at(name, n);
+    }
+}
+```
+
+A null name asks for the current one and needs no string. The contract gives no
+access to the string the result points to, which a later call may change.
+
+**Verified use:** `mdtests/setlocale_takes_a_name_or_null.md`.
+
+## `click::c::stdatomic`
+
+The [x86-64 Linux C projection](../language/c.md#atomic-exchange) supplies
+one C11 generic operation for `atomic_int` in direct C. The verification
+summary reports the assumed C library contract.
+
+### `atomic_cell`
+
+```click
+abstract resource atomic_cell(p: void*) {
+    field value: int32;
+    owns (p as (uint8*))[0..4];
+}
+```
+
+An instance represents a live, correctly aligned and initialized
+`atomic_int`. The model field holds its value. A proof cannot construct
+the abstract instance from four bytes. A caller supplies it as an input,
+possibly inside an ordinary resource.
+
+### `atomic_exchange`
+
+```click
+int32 atomic_exchange(union __click_atomic_int* object, int32 desired) {
+    owns c: atomic_cell(object);
+    atomic c;
+    ensures result == old(c.value);
+    ensures c.value == desired;
+}
+```
+
+The projected tag is the C typedef `atomic_int` in the caller.
+The `atomic c;` clause designates the named input whose transition is
+indivisible. Only a bundled library interface can declare it. The
+operation returns the previous value and stores `desired` with the
+default sequentially consistent ordering. It accepts any `int32` value.
+The [shared bit](../language/index.md#sharing-an-invariant) restricts
+the acceptable values in the caller's resource.
+
 ## `click::c::math`
 
 `library/c/math.interface.click` covers the binary32 and binary64 hosted
@@ -9205,7 +9522,8 @@ uint8* memcpy(uint8 destination[], const uint8 source[], uint64 bytes) {
     requires bytes == 0u64 implies destination != 0;
     requires bytes == 0u64 implies source != 0;
     views uninitialized(source[0..bytes]);
-    owns uninitialized(destination[0..bytes]);
+    consumes uninitialized(destination[0..bytes]);
+    produces uninitialized(destination[0..bytes]);
     ensures result == destination;
     ensures representation(destination[0..bytes]) == old(representation(source[0..bytes]));
     ensures bytes::equal(destination, 0u64, old(source), 0u64, bytes);
@@ -9214,29 +9532,28 @@ uint8* memcpy(uint8 destination[], const uint8 source[], uint64 bytes) {
 
 **Meaning:** Copies `bytes` bytes, a `size_t` count as in C, from a viewed source to
 an owned destination and returns the destination pointer. The caller lends
-the source for the call from bytes it views or owns. The `owns` and `views`
-clauses of one contract are disjoint, so a call whose source overlaps its
-destination is refused
+the source for the call from bytes it views or owns. The destination is taken and
+given back, so a call whose source overlaps it is refused
 ([`mdtests/byte_representation_overlapping_copy_rejected.md`](https://github.com/clicklang/click/blob/master/mdtests/byte_representation_overlapping_copy_rejected.md)),
 and `viewable` alone, which grants no read authority, does not lend the
 source
-([`mdtests/memcpy_source_needs_a_covering_resource.md`](https://github.com/clicklang/click/blob/master/mdtests/memcpy_source_needs_a_covering_resource.md)). The
-`representation` postcondition also preserves typed cells. After the call,
-each initialized typed cell whose complete byte
-representation lies in the copied range is established at the mapped
-destination offset. A source cell the copy would split, a symbolic range, an
-unaligned destination, and an untyped source establish no typed value. The
-same [representation postcondition](../../internals/byte-representation.md#the-representation-copy-effect)
-can be verified on a
+([`mdtests/memcpy_source_needs_a_covering_resource.md`](https://github.com/clicklang/click/blob/master/mdtests/memcpy_source_needs_a_covering_resource.md)).
+
+The `representation` postcondition says that the destination holds the source's
+bytes, pointer origins included, and that each was written where the source's was. To
+[read a copied value](../../internals/byte-representation.md#reading-what-a-copy-left),
+apply [`bytes::decode_signed`](#bytesdecode_signed) or its unsigned or pointer
+counterpart to the source before the call and to the destination after it. For a
+range of bytes, apply [`bytes::copied_bytes`](#bytescopied_bytes). Nothing here is
+special to `memcpy`:
+[any function](https://github.com/clicklang/click/blob/master/mdtests/any_function_can_copy_bytes_like_memcpy.md)
+with such a contract gives its caller the same. A project can also verify the
+postcondition on a
 [wrapper](https://github.com/clicklang/click/blob/master/mdtests/representation_wrapper.md)
 and on [forward](https://github.com/clicklang/click/blob/master/mdtests/representation_loop.md)
 and [backward](https://github.com/clicklang/click/blob/master/mdtests/representation_loop_backwards.md)
 loops. The loops need an initialized source for their C loads. The library
-accepts a raw view so it can also transfer unwritten padding. Where the caller
-shows every source byte written, the destination comes back written
-([`mdtests/memcpy_from_written_bytes_leaves_its_destination_written.md`](https://github.com/clicklang/click/blob/master/mdtests/memcpy_from_written_bytes_leaves_its_destination_written.md)),
-as bytes: a typed name for them, such as an `int` array, gets no values
-([`mdtests/bytes_copied_under_an_int_pointer_are_not_read_as_an_int.md`](https://github.com/clicklang/click/blob/master/mdtests/bytes_copied_under_an_int_pointer_are_not_read_as_an_int.md)).
+accepts a raw view so it can also copy unwritten padding.
 
 Both pointers must be non-null even when `bytes` is zero (C11 7.24.1p2): GCC at
 `-O2` deletes a later null test of either one
@@ -9249,7 +9566,7 @@ owns or views at least one byte at the pointer proves it with
 
 **Kind:** external C contract. The declaration is an explicit verification assumption.
 
-**Verified use:** [`mdtests/byte_representation_scalar_copy.md`](https://github.com/clicklang/click/blob/master/mdtests/byte_representation_scalar_copy.md) checks its typed-copy effect, and [`mdtests/memcpy_reads_a_viewed_or_borrowed_source.md`](https://github.com/clicklang/click/blob/master/mdtests/memcpy_reads_a_viewed_or_borrowed_source.md) copies from a viewed source and from an owned one lent for the call.
+**Verified use:** [`mdtests/byte_representation_scalar_copy.md`](https://github.com/clicklang/click/blob/master/mdtests/byte_representation_scalar_copy.md) reads a copied value, and [`mdtests/memcpy_reads_a_viewed_or_borrowed_source.md`](https://github.com/clicklang/click/blob/master/mdtests/memcpy_reads_a_viewed_or_borrowed_source.md) copies from a viewed source and from an owned one lent for the call.
 
 ### `memmove`
 
@@ -9265,7 +9582,8 @@ uint8* memmove(uint8 destination[], const uint8 source[], uint64 bytes) {
         (before == 0u64 and source == destination + after);
     views uninitialized(source[0..before]);
     views uninitialized(destination[bytes..bytes + after]);
-    owns uninitialized(destination[0..bytes]);
+    consumes uninitialized(destination[0..bytes]);
+    produces uninitialized(destination[0..bytes]);
     ensures result == destination;
     ensures representation(destination[0..bytes]) == old(representation(source[0..bytes]));
     ensures bytes::equal(destination, 0u64, old(source), 0u64, bytes);
@@ -9273,7 +9591,7 @@ uint8* memmove(uint8 destination[], const uint8 source[], uint64 bytes) {
 ```
 
 **Meaning:** Copies `bytes` bytes as [`memcpy`](#memcpy) does, and the ranges may
-overlap. The call owns the destination and views only the source bytes outside
+overlap. The call takes the destination and views only the source bytes outside
 it, which the caller counts: `before` at the start of the source and `after`
 past the end of the destination.
 
@@ -9290,8 +9608,8 @@ not describe the two pointers
 and so is a source byte the caller
 [does not hold](https://github.com/clicklang/click/blob/master/mdtests/memmove_needs_the_source_byte_past_the_destination.md).
 
-Typed cells, initialization and padding move as `memcpy` moves them, each as it
-was before the call
+The postconditions are `memcpy`'s: values, unwritten bytes and padding move as they
+were before the call
 ([values](https://github.com/clicklang/click/blob/master/mdtests/memmove_carries_values_across_an_overlap.md),
 [unwritten bytes](https://github.com/clicklang/click/blob/master/mdtests/memmove_moves_an_unwritten_int_over_a_written_one.md)).
 Both pointers must be non-null even when `bytes` is zero.
@@ -11308,6 +11626,25 @@ function item<T>(v: VecDeque<T>, i: uint64) -> T;
 
 **Verified use:** [Deque slots](https://github.com/clicklang/click/blob/master/design/charon-trial/indexed-owners/items.click).
 
+## `click::rust::destruct`
+
+The Rust sidecar loads `library/rust/destruct.click` when a contract
+uses the abstract consuming operation.
+
+```click
+function ready<T>(value: T) -> Bool;
+```
+
+Write `Destruct::ready<T>(value)` with an explicit type argument in
+Rust proofs. This pure operation has no axioms. The [generic contract](../rust.md#generic-destructor-effects)
+uses it to specify the conditions under which a value may be destroyed.
+At a known type Click uses the selected consuming contract's
+preconditions. The corresponding ownership transfer is a separate
+clause.
+
+[Verified examples](https://github.com/clicklang/click/blob/master/design/charon-trial/destructor-effects/values.click)
+cover both explicit and implicit drops.
+
 ## `click::rust::vec`
 
 Source: `library/rust/vec.click`, `import click::rust::vec;`.
@@ -12246,7 +12583,8 @@ type VecDeque<T> {
 }
 
 fn VecDeque::drop<T>(v: VecDeque<T>) {
-    drops VecDeque<T>(v);
+    consumes VecDeque<T>(v);
+    requires forall (i: usize) { i < click::rust::deque::count(v) implies Destruct::ready<T>(click::rust::deque::item(v, i)) };
 }
 
 fn VecDeque::new<T>() -> VecDeque<T> {
@@ -12357,7 +12695,8 @@ type Vec<T> {
     abstract;
 }
 fn Vec::drop<T>(v: Vec<T>) {
-    drops Vec<T>(v);
+    consumes Vec<T>(v);
+    requires forall (i: usize) { i < click::rust::vec::len(v) implies Destruct::ready<T>(click::rust::vec::get(v, i)) };
 }
 
 fn Vec::new<T>() -> Vec<T> {
@@ -12457,7 +12796,7 @@ caller. Popping an empty vector returns `None`. Removing an element at
 its resource, leaves the earlier elements in place and shifts every later
 element left by one.
 
-The library clause `drops Vec<T>(v)` consumes the owner and requires
+The `Vec::drop<T>` contract consumes the owner and requires
 each initialized element `x` to be ready for destruction. The
 [indexed owner declaration](../../concepts/library-interfaces.md)
 specifies which positions are live and how to read them.
@@ -12557,6 +12896,7 @@ these for `Box::new` and for each box's drop, at the boxed struct
 ```click
 fn mem::drop<T>(x: T) {
     consumes T(x);
+    requires Destruct::ready<T>(x);
     ensures true;
 }
 ```
@@ -12571,7 +12911,10 @@ of a value of a type parameter (`mem::drop<T>`) or of such a generic struct
 which is dropped before `Box::drop` frees the box (`mem::drop<T>(*b)`, then
 `Box::drop<T>(b)`). A box in a box is dropped by Rust's box drop again, not
 by this call. At an instance it is the type's drop glue, which consumes the
-same resource.
+same resource. The [destructor conditions](../rust.md#generic-destructor-effects)
+are explicit in the generic function's contract wherever a caller must
+provide them. An abstract call checks the stated requirement at its
+actual argument.
 
 **Kind:** Rust core model. Each declaration is an explicit verification assumption, reported as `Rust core`.
 
@@ -12593,6 +12936,8 @@ supplies two initialized writable places of the same supported type.
 The call exchanges their values without a copy bound or a destructor call.
 The contract needs only the slots. Resources for the values stay with
 the caller, who can use the equalities to recover them at the new places.
+The contract imposes no readiness precondition. A generic caller can
+exchange values that are still pending cleanup.
 
 **Kind:** Rust core model. Each declaration is an explicit verification assumption, reported as `Rust core`.
 
@@ -12713,6 +13058,7 @@ fn Option::unwrap_or<T>(o: Option<T>, d: T) -> T {
     consumes Option<T>(o);
     consumes T(d);
     produces T(result);
+    requires o != Option<T>::None implies Destruct::ready<T>(d);
     ensures result == click::rust::option::unwrap_or(o, d);
     ensures forall (v: T) { o == Option<T>::Some(v) implies result == old(v) };
     ensures o == Option<T>::None implies result == d;
@@ -12735,6 +13081,8 @@ fn Result::unwrap_or<T, E>(r: Result<T, E>, d: T) -> T {
     consumes Result<T, E>(r);
     consumes T(d);
     produces T(result);
+    requires (match r { Result::Ok(v) => true, Result::Err(e) => false }) implies Destruct::ready<T>(d);
+    requires forall (error: E) { r == Result<T, E>::Err(error) implies Destruct::ready<E>(error) };
     ensures result == click::rust::result::unwrap_or(r, d);
     ensures forall (v: T) { r == Result<T, E>::Ok(v) implies result == old(v) };
     ensures (match r { Result::Ok(v) => false, Result::Err(e) => true }) implies result == d;
@@ -12747,12 +13095,14 @@ and is not passed. `unwrap_or` is the library's `option::unwrap_or` or
 `result::unwrap_or`. The receiver transfers its active payload's resource.
 An option's `unwrap` and `expect` transfer the contents of an owner
 intact, including the allocation inside a nested `Some(Some(b))`.
-`unwrap_or` also consumes the default. Only the selected result returns
-its type resource. The equality with `old(v)` preserves the payload's
+`unwrap_or` also consumes the default. For `Some` or `Ok`, prove
+`Destruct::ready<T>(d)` because the call destroys the default. For
+`None` or `Err`, the default becomes the result. On `Err(error)` the
+call destroys `error`, so prove `Destruct::ready<E>(error)`. Only the
+selected result returns its type resource. The equality with `old(v)` preserves the payload's
 value across the call, including the cell of a box. When the default
 is selected, `result == d` gives the corresponding guarantee for it.
-Scalar arguments transfer no resources. The error type of these `Result`
-methods must be a scalar.
+Scalar arguments transfer no resources.
 
 **Kind:** Rust core model. Each declaration is an explicit verification assumption, reported as `Rust core`.
 
@@ -14293,6 +14643,43 @@ theorem uint64_or_masked(base: uint64, tag: uint64, mask: uint64) {
 The `uint64` specialization of `integer::or_masked`.
 
 [aligned_address_word_library.md](https://github.com/clicklang/click/blob/master/mdtests/aligned_address_word_library.md) checks this theorem.
+
+### `integer::pointer_add_add`
+
+```click
+axiom pointer_add_add<T>(p: T*, i: uint64, j: uint64) {
+    ensures (p + i) + j == p + (i + j : uint64);
+}
+```
+
+Moving a pointer twice is moving it once by the sum, for elements of any type. No sum has to fit: addresses repeat after 2^64 bytes, as the offsets do. This is a trusted law.
+
+**Verified use:** [moved array elements](https://github.com/clicklang/click/blob/master/mdtests/memmove_deletes_and_inserts_array_elements.md).
+
+### `integer::pointer_add_int32`
+
+```click
+axiom pointer_add_int32<T>(p: T*, i: int32) {
+    ensures p + i == p + (i as uint64);
+}
+```
+
+Moving a pointer by an `int32` moves it by that value as a `uint64`. Use it to go between an `int` index and the `uint64` ranges of `click::bytes`. This is a trusted law.
+
+**Verified use:** [an `int` count](https://github.com/clicklang/click/blob/master/mdtests/a_copy_from_a_viewed_range_into_a_symbolic_destination.md).
+
+### `integer::pointer_add_bytes`
+
+```click
+axiom pointer_add_bytes<T>(p: T*, i: uint64) {
+    ensures ((p + i) as Pointer) as (uint8*) ==
+        ((p as Pointer) as (uint8*)) + (i * sizeof(T) : uint64);
+}
+```
+
+The bytes of element `i` start `i * sizeof(T)` bytes after those of element 0. Use it to find one element in a copy of an array. This is a trusted law.
+
+**Verified use:** [moved array elements](https://github.com/clicklang/click/blob/master/mdtests/memmove_deletes_and_inserts_array_elements.md).
 
 ### `integer::uint8_pointer_add_address_int32`
 

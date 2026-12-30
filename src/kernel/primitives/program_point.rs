@@ -1065,6 +1065,20 @@ impl StepsBack {
         Some(writes.is_some_and(|writes| writes.loop_head.is_none()))
     }
 
+    /// The point before the last step given, when that step began its point.
+    pub(in crate::kernel) fn point_before(&self) -> Option<ProgramPoint> {
+        if self.log.is_some() || self.writes_off_path()? {
+            return None;
+        }
+        let [before] = &*self.point.predecessors() else {
+            return None;
+        };
+        before
+            .matches_indexed_view(&self.after)
+            .then(|| before.node())?
+            .map(|node| ProgramPoint::of_node(&node, ReadSelection::Unselected))
+    }
+
     /// The ends of the arms, when the walk ended at a branch join.
     pub(in crate::kernel) fn arms_reached(&self) -> Option<Box<[PathLink]>> {
         if self.log.is_some() || self.writes_off_path()? {
@@ -2760,6 +2774,48 @@ impl ProgramPoint {
         &self,
         holds: &dyn Fn(&super::CallKeptRanges) -> bool,
     ) -> Option<Self> {
+        let (before, step) = self.last_step()?;
+        match &*step {
+            MemoryDerivation::LoopHavoc {
+                kept_by_function: Some(kept),
+                ..
+            } if holds(kept) => Some(Self::of_fact(before.memory()?.memory(), &before)),
+            _ => None,
+        }
+    }
+
+    /// The point where the loop whose head this is was entered, whatever the
+    /// loop changed: the state on the path where it has not run yet.
+    pub(in crate::kernel) fn loop_entry(&self) -> Option<Self> {
+        let (before, step) = self.last_step()?;
+        match &*step {
+            MemoryDerivation::LoopHavoc { .. } => {
+                Some(Self::of_fact(before.memory()?.memory(), &before))
+            }
+            _ => None,
+        }
+    }
+
+    /// The point before this one, when the step here is a store of so many
+    /// bytes at a place that `misses` accepts.
+    pub(in crate::kernel) fn before_store(
+        &self,
+        misses: &dyn Fn(&Address, u32) -> bool,
+    ) -> Option<Self> {
+        let (before, step) = self.last_step()?;
+        match &*step {
+            MemoryDerivation::Store { pointer, value, .. }
+                if misses(pointer, value.value().byte_width()) =>
+            {
+                Some(Self::of_fact(before.memory()?.memory(), &before))
+            }
+            _ => None,
+        }
+    }
+
+    /// The last step to this point that is no observation of a cell, and the
+    /// one point before it.
+    fn last_step(&self) -> Option<(PathLink, Arc<MemoryDerivation>)> {
         let [before] = &*self.path.predecessors() else {
             return None;
         };
@@ -2771,13 +2827,7 @@ impl ProgramPoint {
             crate::instrumentation::record_deterministic_work(1);
             log = log.previous.clone()?;
         }
-        match &*log.step {
-            MemoryDerivation::LoopHavoc {
-                kept_by_function: Some(kept),
-                ..
-            } if holds(kept) => Some(Self::of_fact(before.memory()?.memory(), before)),
-            _ => None,
-        }
+        Some((before.clone(), log.step.clone()))
     }
 
     /// The point on a path a read through this point was made at: the

@@ -1532,8 +1532,60 @@ pub(super) fn authority_release_retires_control(
     .map(|result| result.map(|returned| !returned))
 }
 
+/// The anchors written in the contract's own `authority(...)` clauses, by the
+/// family they govern.
+pub(super) fn direct_authority_anchors(
+    interface: &FunctionContractInterface,
+) -> BTreeMap<&str, BTreeSet<&SpecExpression>> {
+    let mut anchors = BTreeMap::<_, BTreeSet<_>>::new();
+    for clause in interface.resource_requires() {
+        crate::instrumentation::record_deterministic_work(1);
+        if let ResourceTerm::PopulationAuthority { protected, .. } = clause.term()
+            && let ResourceTerm::Composite {
+                name, arguments, ..
+            } = protected.resource.term()
+        {
+            let family = anchors.entry(name.as_str()).or_default();
+            family.extend(arguments.first());
+        }
+    }
+    anchors
+}
+
+/// Whether each named member the contract takes or gives is written under the
+/// anchor of the authority it comes with. The body counts only the members it
+/// names so, while a caller may pass equal pointers for two names.
+fn named_members_name_their_authority(interface: &FunctionContractInterface) -> bool {
+    let anchors = direct_authority_anchors(interface);
+    anchors.is_empty()
+        || interface
+            .resource_requires()
+            .iter()
+            .chain(interface.resource_ensures())
+            .filter(|clause| clause.role() != ResourceTransferRole::Borrow)
+            .all(|clause| {
+                crate::instrumentation::record_deterministic_work(1);
+                let ResourceTerm::Instance { resource, .. } = clause.term() else {
+                    return true;
+                };
+                let ResourceTerm::Composite {
+                    name, arguments, ..
+                } = resource.as_ref()
+                else {
+                    return true;
+                };
+                anchors.get(name.as_str()).is_none_or(|anchors| {
+                    arguments
+                        .first()
+                        .is_some_and(|anchor| anchors.contains(anchor))
+                })
+            })
+}
+
 pub(super) fn authority_supports_resource_contract(interface: &FunctionContractInterface) -> bool {
-    if !interface.resource_constructors().is_empty() {
+    if !interface.resource_constructors().is_empty()
+        || !named_members_name_their_authority(interface)
+    {
         return false;
     }
     if preserves_mutex_protocols(interface) || guard_contract_refusal(interface).is_some() {

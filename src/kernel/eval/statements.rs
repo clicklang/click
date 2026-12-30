@@ -2901,32 +2901,6 @@ impl RequestedAllocationSize {
             ),
         }
     }
-
-    /// `self < bytes`, compared in the size's format and signedness.
-    fn less_than(&self, bytes: u32) -> StoredConditionTerm {
-        match (self.amount.kind(), self.unsigned) {
-            (AllocationSizeKind::UInt64, _) => {
-                let (count, bound) = crate::kernel::reasoning::uint64_size_in_elements(
-                    self.amount.byte_operand(),
-                    u64::from(bytes),
-                );
-                let bound = KernelTerm::machine_word(MachineIntegerType::UInt64, bound.into());
-                StoredConditionTerm::written_unsigned_word64_order_views(
-                    CompareRelation::LessThan,
-                    count,
-                    MachineOperandView::Shared(&bound),
-                )
-            }
-            (AllocationSizeKind::Int32, unsigned) => size_compare32(
-                unsigned,
-                CompareRelation::LessThan,
-                [
-                    self.amount.byte_operand(),
-                    MachineOperandView::Shared(&super::operators::int32_literal(bytes)),
-                ],
-            ),
-        }
-    }
 }
 
 /// `bytes <= size` for an admitted 64-bit allocation size. A size `n * k`
@@ -3371,6 +3345,73 @@ fn heap_pointer_argument(value: &ExecutionValue, null_type: ProgramType) -> Opti
     (bits == Some(0)).then(|| Pointer::new(Address::null(), null_type))
 }
 
+/// A C allocator whose call execution implements itself, where the program
+/// has no function of its name. `malloc` and `calloc` assigned to a local are
+/// `HeapAllocate` instead.
+#[derive(Clone, Copy)]
+pub(in crate::kernel) enum ModeledAllocator {
+    Malloc,
+    Calloc,
+    Realloc,
+}
+
+impl ModeledAllocator {
+    pub(in crate::kernel) fn named(name: &str) -> Option<Self> {
+        match name {
+            "malloc" => Some(Self::Malloc),
+            "calloc" => Some(Self::Calloc),
+            "realloc" => Some(Self::Realloc),
+            _ => None,
+        }
+    }
+}
+
+fn execute_program_allocation_result_paths(
+    state: &ExecutionState,
+    result_type: Option<ProgramType>,
+    allocator: ModeledAllocator,
+    arguments: &[ProgramExpression],
+    object_type: Option<&(crate::kernel::effective_type::CAccessClass, u32, u32)>,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Vec<StatementExecutionPath>> {
+    let refused = |error| {
+        Ok(vec![StatementExecutionPath::new(
+            StatementOutcome::RuntimeError(error),
+            Vec::new().into(),
+            Vec::new(),
+        )])
+    };
+    let zeroed = matches!(allocator, ModeledAllocator::Calloc);
+    let product;
+    let bytes = match arguments {
+        [bytes] if !zeroed => bytes,
+        [count, width] if zeroed => {
+            product = ProgramExpression::Multiply(Box::new(count.clone()), Box::new(width.clone()));
+            &product
+        }
+        _ => {
+            return refused(RuntimeError::WrongArity {
+                expected: if zeroed { 2 } else { 1 },
+                actual: arguments.len(),
+            });
+        }
+    };
+    let Some(result_type) = result_type else {
+        return refused(RuntimeError::TypeMismatch);
+    };
+    execute_program_heap_allocate_to_paths(
+        state,
+        AllocationDestination::Value(result_type),
+        bytes,
+        zeroed,
+        object_type,
+        false,
+        assumptions,
+        budget,
+    )
+}
+
 fn execute_program_realloc_result_paths(
     state: &ExecutionState,
     result_type: Option<ProgramType>,
@@ -3462,39 +3503,17 @@ fn execute_program_realloc_result_paths(
             continue;
         }
 
-        if state.memory().is_in_reallocating_block(&old_pointer) {
-            paths.push(StatementExecutionPath::new(
-                StatementOutcome::RuntimeError(RuntimeError::UnresolvedAllocationOutcome),
-                facts,
-                obligations,
-            ));
-            continue;
-        }
-
-        let Some(old_bytes) = state
-            .memory()
-            .releasable_heap_block_size(&old_pointer)
-            .cloned()
-        else {
-            let error = if state
-                .memory()
-                .is_deallocated_heap_address(&old_pointer, assumptions)
-            {
-                InvalidFree::DoubleFree
-            } else if state
-                .memory()
-                .is_live_heap_address(&old_pointer, assumptions)
-            {
-                InvalidFree::InteriorPointer
-            } else {
-                InvalidFree::NonHeapPointer
-            };
-            paths.push(StatementExecutionPath::new(
-                StatementOutcome::RuntimeError(RuntimeError::InvalidFree(error)),
-                facts,
-                obligations,
-            ));
-            continue;
+        let released = releasable_heap_allocation(state, &old_argument, &effective_assumptions);
+        let (old_pointer, claimed_memory, old_bytes) = match released {
+            Ok((pointer, memory, bytes)) => (pointer.address().clone(), memory, bytes),
+            Err(error) => {
+                paths.push(StatementExecutionPath::new(
+                    StatementOutcome::RuntimeError(error),
+                    facts,
+                    obligations,
+                ));
+                continue;
+            }
         };
         let (old_complete_range, old_range_width) =
             heap_block_range(old_pointer.clone(), &old_bytes, element_width);
@@ -3687,36 +3706,42 @@ fn execute_program_realloc_result_paths(
             let mut copied_cells = Vec::new();
             let mut copy_is_unsupported = false;
             for (offset, value) in old_cells {
-                let Some(offset) = offset
-                    .as_const()
-                    .and_then(|offset| u32::try_from(offset).ok())
-                else {
-                    copy_is_unsupported = true;
-                    break;
+                // A block the function received starts where its pointer does,
+                // not at offset 0 of the base its address is written from.
+                let Some(offset) = crate::kernel::SymbolicLayoutName::constant_displacement(
+                    Some(&old_pointer.offset),
+                    &offset,
+                ) else {
+                    // Not copied, a value only becomes unknown. It may have
+                    // replaced any of calloc's zeros, though.
+                    if zeroed_prefix.is_some() {
+                        copy_is_unsupported = true;
+                        break;
+                    }
+                    continue;
                 };
                 let Some(end) = offset.checked_add(value.byte_width()) else {
                     zeroed_prefix = zeroed_prefix.map(|prefix| prefix.min(offset));
                     continue;
                 };
-                let fits_condition = new_bytes.at_least(end);
-                let truncated_condition = new_bytes.less_than(end);
-                let fits =
-                    effective_assumptions.decide_boolean_operand(fits_condition.producer_view());
-                if fits == Some(true) {
+                // Such a base also holds the cells of other objects.
+                let holds = |size: StoredConditionTerm| {
+                    effective_assumptions.decide_boolean_operand(size.producer_view()) == Some(true)
+                };
+                let in_old_block = match old_bytes.kind() {
+                    AllocationSizeKind::UInt64 => {
+                        uint64_size_at_least(old_bytes.byte_operand(), u64::from(end))
+                    }
+                    AllocationSizeKind::Int32 => old_bytes.contains_at_least(end),
+                };
+                if holds(new_bytes.at_least(end)) && holds(in_old_block) {
                     copied_cells.push((offset, value));
-                } else if fits == Some(false)
-                    || effective_assumptions
-                        .decide_boolean_operand(truncated_condition.producer_view())
-                        == Some(true)
-                {
-                    // The initialized cell reaches into the truncated tail and
-                    // is intentionally not copied. Its leading bytes can still
-                    // lie in the new block, holding what was stored there, so
-                    // calloc's zeros end where the cell starts.
-                    zeroed_prefix = zeroed_prefix.map(|prefix| prefix.min(offset));
                 } else {
-                    copy_is_unsupported = true;
-                    break;
+                    // The initialized cell reaches into the truncated tail, or
+                    // may, and is intentionally not copied. Its leading bytes
+                    // can still lie in the new block, holding what was stored
+                    // there, so calloc's zeros end where the cell starts.
+                    zeroed_prefix = zeroed_prefix.map(|prefix| prefix.min(offset));
                 }
             }
             // The old block's initialized bytes the new allocation holds,
@@ -3725,7 +3750,12 @@ fn execute_program_realloc_result_paths(
             // the facts place its end inside the new size. A run the facts
             // cannot place is left out, which can only refuse a later read.
             let mut initialized_prefix = Vec::new();
-            for (start, length) in state.memory().initialized_runs_in_block(&old_pointer.base) {
+            let starts_its_base = old_pointer.offset.as_const() == Some(0);
+            let runs = starts_its_base
+                .then(|| state.memory().initialized_runs_in_block(&old_pointer.base))
+                .into_iter()
+                .flatten();
+            for (start, length) in runs {
                 let end = start + i64::from(length);
                 let Ok(end_constant) = u32::try_from(end) else {
                     continue;
@@ -3775,8 +3805,7 @@ fn execute_program_realloc_result_paths(
                     .memory_access_requirement(&range)
                     .map(std::sync::Arc::new)
             });
-            let pending_memory = state
-                .memory()
+            let pending_memory = claimed_memory
                 .clone()
                 .with_pending_heap_allocation(
                     pending_pointer.clone(),
@@ -3803,6 +3832,16 @@ fn execute_program_realloc_result_paths(
             // result is compared with null. A null result gives it back.
             let mut pending_state = state.clone().with_memory(pending_memory);
             pending_state.resources = resources;
+            // A failed resize keeps the block but not the record that this
+            // function created it, which can only refuse a later claim.
+            if let Err(error) = pending_state.retire_population_storage(&old_pointer.base) {
+                paths.push(StatementExecutionPath::new(
+                    StatementOutcome::RuntimeError(error),
+                    all_facts,
+                    all_obligations,
+                ));
+                continue;
+            }
             let assigned = AllocationDestination::Value(target_type).finish(
                 &pending_state,
                 ProgramValue::typed_pointer(pending_pointer, target_type),
@@ -3834,6 +3873,93 @@ fn execute_program_realloc_result_paths(
     }
     budget.check_path_width(paths.len())?;
     Ok(paths)
+}
+
+/// The live block a `free` or `realloc` of `argument` releases: the pointer
+/// under the name the block is live by, the memory with the block's claim
+/// registered, and its size. A block the function received is live by the
+/// `allocation` token it owns.
+fn releasable_heap_allocation(
+    state: &ExecutionState,
+    argument: &Pointer,
+    assumptions: &PureFactContext,
+) -> Result<(Pointer, SymbolicMemory, AllocationSize), RuntimeError> {
+    // Resolve the allocation's owned base through the same argument
+    // equality used to consume its token. A proven alias names that
+    // allocation; it must not create a second lifetime under the alias.
+    // The query's byte count is a placeholder: candidates match by base.
+    let allocation_query =
+        ResourceFact::own_designated_allocation(argument.clone(), &AllocationSize::int32(0));
+    let declared_allocation = state
+        .resources
+        .direct_match_candidates_for(&allocation_query, assumptions)
+        .into_iter()
+        .filter_map(ResourceFact::allocation_size)
+        .find(|(base, _)| {
+            crate::kernel::resource_arguments_proven_equal(
+                &ProgramValue::Pointer((*base).clone()).into(),
+                &ProgramValue::Pointer(argument.clone()).into(),
+                assumptions,
+            )
+        });
+    let (mut pointer, declared_allocation) = match declared_allocation {
+        Some((base, bytes)) => (base.clone().with_type(argument.program_type()), Some(bytes)),
+        None => (argument.clone(), None),
+    };
+    // The owned token can itself be spelled by a returned alias. Resolve
+    // that address to its indexed storage coordinate before asking whether
+    // it is the exact live allocation base. Keep provenance and bounds;
+    // this address spelling grants no permission and preserves offsets.
+    // A call may have ended the allocation under that name and a later one
+    // returned the block, which is then live under the returned name only.
+    let memory = state.memory();
+    let storage = assumptions
+        .equality_graph
+        .storage_address(pointer.address());
+    if memory.live_heap_block_size(&storage).is_some()
+        || memory.live_heap_block_size(pointer.address()).is_none()
+    {
+        pointer.replace_pointer(storage);
+    }
+    if memory.is_in_reallocating_block(pointer.address()) {
+        return Err(RuntimeError::UnresolvedAllocationOutcome);
+    }
+    if let Some(bytes) = memory.releasable_heap_block_size(pointer.address()) {
+        let bytes = bytes.clone();
+        return Ok((pointer, memory.clone(), bytes));
+    }
+    if memory.is_deallocated_heap_address(pointer.address(), assumptions) {
+        return Err(RuntimeError::InvalidFree(InvalidFree::DoubleFree));
+    }
+    if memory.is_live_heap_address(pointer.address(), assumptions) {
+        // The base of a block live under another of its names is not inside
+        // it: what is missing is the right to free it.
+        return Err(assumptions
+            .exact_pointer_aliases(pointer.address())
+            .find_map(|alias| memory.live_heap_block_size(alias))
+            .map_or(
+                RuntimeError::InvalidFree(InvalidFree::InteriorPointer),
+                |bytes| RuntimeError::MissingResource {
+                    resource: Box::new(ResourceFact::own_designated_allocation(
+                        argument.clone(),
+                        bytes,
+                    )),
+                },
+            ));
+    }
+    // A zero-byte token names no block, so there is none to free.
+    let claimed = declared_allocation
+        .filter(|bytes| bytes.constant_bytes() != Some(0))
+        .and_then(|bytes| {
+            let memory = memory
+                .clone()
+                .with_heap_allocation_claim(pointer.address().clone(), bytes.clone())?;
+            Some((memory, bytes))
+        });
+    match claimed {
+        Some((memory, bytes)) => Ok((pointer, memory, bytes)),
+        None => Err(RuntimeError::InvalidFree(InvalidFree::NonHeapPointer)),
+    }
 }
 
 fn execute_program_heap_free_paths(
@@ -3883,119 +4009,19 @@ fn execute_program_heap_free_paths(
         // Retain the argument's spelling for the proof at this program point.
         let argument = pointer.clone();
 
-        // Resolve the allocation's owned base through the same argument
-        // equality used to consume its token. A proven alias names that
-        // allocation; it must not create a second lifetime under the alias.
-        // The query's byte count is a placeholder: candidates match by base.
-        let allocation_query =
-            ResourceFact::own_designated_allocation(pointer.clone(), &AllocationSize::int32(0));
-        let declared_allocation = state
-            .resources
-            .direct_match_candidates_for(&allocation_query, &effective_assumptions)
-            .into_iter()
-            .filter_map(ResourceFact::allocation_size)
-            .find(|(base, _)| {
-                crate::kernel::resource_arguments_proven_equal(
-                    &ProgramValue::Pointer((*base).clone()).into(),
-                    &ProgramValue::Pointer(pointer.clone()).into(),
-                    &effective_assumptions,
-                )
-            });
-        let (mut pointer, declared_allocation) = match declared_allocation {
-            Some((base, bytes)) => (base.clone().with_type(pointer.program_type()), Some(bytes)),
-            None => (pointer, None),
-        };
-        // The owned token can itself be spelled by a returned alias. Resolve
-        // that address to its indexed storage coordinate before asking whether
-        // it is the exact live allocation base. Keep provenance and bounds;
-        // this address spelling grants no permission and preserves offsets.
-        // A call may have ended the allocation under that name and a later one
-        // returned the block, which is then live under the returned name only.
-        let storage = effective_assumptions
-            .equality_graph
-            .storage_address(pointer.address());
-        if state.memory().live_heap_block_size(&storage).is_some()
-            || state
-                .memory()
-                .live_heap_block_size(pointer.address())
-                .is_none()
-        {
-            pointer.replace_pointer(storage);
-        }
-        if state.memory().is_in_reallocating_block(pointer.address()) {
-            paths.push(StatementExecutionPath::new(
-                StatementOutcome::RuntimeError(RuntimeError::UnresolvedAllocationOutcome),
-                facts,
-                obligations,
-            ));
-            continue;
-        }
-
-        let element_width = pointer.program_type().pointee_width().unwrap_or(1);
-        let mut working_memory = state.memory().clone();
-        let bytes = if let Some(bytes) =
-            working_memory.releasable_heap_block_size(pointer.address())
-        {
-            bytes.clone()
-        } else if working_memory
-            .is_deallocated_heap_address(pointer.address(), &effective_assumptions)
-        {
-            let error = InvalidFree::DoubleFree;
-            paths.push(StatementExecutionPath::new(
-                StatementOutcome::RuntimeError(RuntimeError::InvalidFree(error)),
-                facts,
-                obligations,
-            ));
-            continue;
-        } else if working_memory.is_live_heap_address(pointer.address(), &effective_assumptions) {
-            // The base of a block live under another of its names is not inside
-            // it: what is missing is the right to free it.
-            let error = effective_assumptions
-                .exact_pointer_aliases(pointer.address())
-                .find_map(|alias| working_memory.live_heap_block_size(alias))
-                .map_or(
-                    RuntimeError::InvalidFree(InvalidFree::InteriorPointer),
-                    |bytes| RuntimeError::MissingResource {
-                        resource: Box::new(ResourceFact::own_designated_allocation(
-                            argument.clone(),
-                            bytes,
-                        )),
-                    },
-                );
-            paths.push(StatementExecutionPath::new(
-                StatementOutcome::RuntimeError(error),
-                facts,
-                obligations,
-            ));
-            continue;
-        } else if let Some(bytes) =
-            // A zero-byte token names no block, so there is none to free.
-            declared_allocation.filter(|bytes| bytes.constant_bytes() != Some(0))
-        {
-            let Some(memory) =
-                working_memory.with_heap_allocation_claim(pointer.address().clone(), bytes.clone())
-            else {
+        let released = releasable_heap_allocation(state, &pointer, &effective_assumptions);
+        let (pointer, working_memory, bytes) = match released {
+            Ok(released) => released,
+            Err(error) => {
                 paths.push(StatementExecutionPath::new(
-                    StatementOutcome::RuntimeError(RuntimeError::InvalidFree(
-                        InvalidFree::NonHeapPointer,
-                    )),
+                    StatementOutcome::RuntimeError(error),
                     facts,
                     obligations,
                 ));
                 continue;
-            };
-            working_memory = memory;
-            bytes
-        } else {
-            paths.push(StatementExecutionPath::new(
-                StatementOutcome::RuntimeError(RuntimeError::InvalidFree(
-                    InvalidFree::NonHeapPointer,
-                )),
-                facts,
-                obligations,
-            ));
-            continue;
+            }
         };
+        let element_width = pointer.program_type().pointee_width().unwrap_or(1);
         if let Some(error) = state.population_storage_retirement_refusal(&pointer.base) {
             paths.push(StatementExecutionPath::new(
                 StatementOutcome::RuntimeError(error),
@@ -4087,11 +4113,14 @@ fn execute_program_heap_free_paths(
             ));
             continue;
         }
+        let earlier_names =
+            names_before_kept_calls(pointer.address(), &resources, &effective_assumptions);
         let (memory, pointer_frames) = working_memory
             .free_heap_block_and_owned_pointer_frames(
                 pointer.address(),
                 &effective_assumptions,
                 &resources,
+                earlier_names,
             )
             .expect("validated live heap base should free");
         // The freed memory is the next state; its reads are made at its point.
@@ -4194,6 +4223,7 @@ pub(crate) fn resolve_pending_heap_allocations_with<E>(
         // before that rewrite so pointer-array and struct-array resources
         // retain their established coordinate system.
         let element_width = heap_allocation_element_width(&state, &base);
+        let cells = state.memory().pending_allocation_cells(&base);
         if let Some(pending_reallocation) = state
             .memory()
             .heap
@@ -4209,9 +4239,13 @@ pub(crate) fn resolve_pending_heap_allocations_with<E>(
             let (memory, bytes, resolved_base, _) = state
                 .memory()
                 .clone()
-                .resolve_pending_heap_reallocation(&base, !is_null, assumptions)
+                .resolve_pending_heap_reallocation(&base, !is_null, assumptions, state.resources())
                 .expect("collected pending reallocation should still exist");
-            state.stage_memory(memory);
+            state.stage_memory(
+                memory.with_resolved_allocation_cells(&cells, &base, |held| {
+                    rebase_resolved_allocation(held, &base, &resolved_base)
+                }),
+            );
             rebase_allocation_locals(&mut state, &base, &resolved_base);
             // The call took the old block's resources: a successful resize
             // retired it, and a failed one gives it back unchanged.
@@ -4236,7 +4270,11 @@ pub(crate) fn resolve_pending_heap_allocations_with<E>(
             .clone()
             .resolve_pending_heap_allocation(&base, !is_null)
             .expect("collected pending allocation should still exist");
-        state.stage_memory(memory);
+        state.stage_memory(
+            memory.with_resolved_allocation_cells(&cells, &base, |held| {
+                rebase_resolved_allocation(held, &base, &resolved_base)
+            }),
+        );
         state.resolve_pending_population_storage_creation(
             &base.base,
             (!is_null).then(|| resolved_base.base.clone()),
@@ -4379,6 +4417,36 @@ fn own_local_address_return(
     (returned, state)
 }
 
+/// Whether a `return` hands back a pointer the facts equate with one into the
+/// function's own local, or into one that has ended. GCC may return null for it
+/// as in [`own_local_address_return`], so the equality the facts state does not
+/// hold of the result. A pointer the caller passed in is the caller's, whatever
+/// address it has. Facts only refuse here; the value stays as written.
+fn returns_known_own_local(
+    state: &ExecutionState,
+    value: &ExecutionValue,
+    facts: &ExecutionFacts,
+    obligations: &[ProofObligation],
+    assumptions: &PureFactContext,
+) -> bool {
+    let Some(pointer) = value
+        .pointer()
+        .filter(|pointer| pointer.program_type().is_thin_pointer() && !state.returns_record)
+    else {
+        return false;
+    };
+    let address = pointer.address();
+    let assumptions = assumptions_with_path_context(assumptions, facts, obligations);
+    let place = assumptions.equality_graph.storage_address(address);
+    let block = &place.base;
+    *block != address.base
+        && block.is_local_block()
+        && (state.locals().has_slot_in_block(block) || state.memory().is_ended_local_block(block))
+        && assumptions
+            .pointer_in_block(address, &AddressBase::ExternalArgument)
+            .is_none()
+}
+
 fn execute_program_return_expression_paths(
     state: &ExecutionState,
     expression: &ProgramExpression,
@@ -4465,6 +4533,9 @@ fn execute_program_return_expression_paths(
                     ))
                 } else if state.memory().has_pending_heap_allocation() {
                     StatementOutcome::RuntimeError(RuntimeError::UnresolvedAllocationOutcome)
+                } else if returns_known_own_local(state, &value, &facts, &obligations, assumptions)
+                {
+                    StatementOutcome::UndefinedBehavior(UndefinedBehavior::EndedLocalPointerUse)
                 } else {
                     let (value, state) = own_local_address_return(state, value.into());
                     StatementOutcome::Return {
@@ -4560,6 +4631,7 @@ fn collect_scope_declared_names(statement: &ProgramStatement, names: &mut Vec<Bi
         ProgramStatement::Declare { name, .. } | ProgramStatement::DeclareAggregate { name, .. } => {
             names.push(name.binding().clone());
         }
+        ProgramStatement::DeclareStatic { names: declared } => names.extend(declared.iter().cloned()),
         ProgramStatement::Seq(statements) => {
             for statement in statements.iter() {
                 collect_scope_declared_names(statement, names);
@@ -4645,6 +4717,11 @@ fn stage_scope_automatic_lifetimes(
     let mut retired = false;
     for name in declared {
         crate::instrumentation::record_deterministic_work(1);
+        // A static object outlives the scope; only its name ends with it.
+        if matches!(name, BindingName::Static(_)) {
+            state.locals.unindex_source_binding(name);
+            continue;
+        }
         let Some(slot) = state.locals.slot(name).cloned() else {
             continue;
         };
@@ -5152,6 +5229,7 @@ fn is_annotated_loop(statement: &ProgramStatement) -> bool {
 fn verification_operation_name(statement: &ProgramStatement) -> &'static str {
     match statement {
         ProgramStatement::Skip => "verification statement: skip",
+        ProgramStatement::DeclareStatic { .. } => "verification statement: declare static",
         ProgramStatement::Break => "verification statement: break",
         ProgramStatement::LoopTest { .. } => "verification statement: loop test",
         ProgramStatement::Continue => "verification statement: continue",
@@ -5301,7 +5379,9 @@ fn execute_execution_statement_leaf_paths(
                 return Ok(paths);
             }
             ProgramStatement::TypedStore { .. } if pending.has_local_handle_slot(state) => {}
-            ProgramStatement::Skip | ProgramStatement::Seq(_) => {}
+            ProgramStatement::Skip
+            | ProgramStatement::DeclareStatic { .. }
+            | ProgramStatement::Seq(_) => {}
             ProgramStatement::If { condition, .. }
                 if super::super::functions::program_expression_is_state_independent(condition) => {}
             _ => {
@@ -5329,6 +5409,19 @@ fn execute_execution_statement_leaf_paths(
             Vec::new().into(),
             Vec::new(),
         )],
+        ProgramStatement::DeclareStatic { names } => {
+            let mut state = state.clone();
+            for name in names {
+                crate::instrumentation::record_deterministic_work(1);
+                state.locals.hide_ended_scopes_at_declaration(name);
+                state.locals.index_source_binding(name);
+            }
+            vec![StatementExecutionPath::new(
+                StatementOutcome::Normal(Box::new(state)),
+                Vec::new().into(),
+                Vec::new(),
+            )]
+        }
         ProgramStatement::Break => vec![StatementExecutionPath::new(
             StatementOutcome::Break(Box::new(state.clone())),
             Vec::new().into(),
@@ -5764,6 +5857,7 @@ fn execute_execution_statement_leaf_paths(
             result_type,
             result_aggregate_layout,
             result_pointee_constant: _,
+            allocated_object,
             dispatch,
             callee,
             ..
@@ -5781,7 +5875,17 @@ fn execute_execution_statement_leaf_paths(
                     )]);
                 }
             }
-            let mut paths = if function_name == "realloc" && callee.is_none() {
+            let allocator = callee
+                .is_none()
+                .then(|| ModeledAllocator::named(function_name))
+                .flatten()
+                .filter(|_| {
+                    execution_context
+                        .environment
+                        .get_call_function(function_name, *dispatch)
+                        .is_none()
+                });
+            let mut paths = if let Some(allocator) = allocator {
                 if execution_context
                     .environment
                     .selected_call_contract
@@ -5795,13 +5899,26 @@ fn execute_execution_statement_leaf_paths(
                         Vec::new(),
                     )]);
                 }
-                execute_program_realloc_result_paths(
-                    state,
-                    *result_type,
-                    arguments,
-                    assumptions,
-                    budget,
-                )?
+                match allocator {
+                    ModeledAllocator::Realloc => execute_program_realloc_result_paths(
+                        state,
+                        *result_type,
+                        arguments,
+                        assumptions,
+                        budget,
+                    )?,
+                    ModeledAllocator::Malloc | ModeledAllocator::Calloc => {
+                        execute_program_allocation_result_paths(
+                            state,
+                            *result_type,
+                            allocator,
+                            arguments,
+                            allocated_object.as_ref(),
+                            assumptions,
+                            budget,
+                        )?
+                    }
+                }
             } else {
                 execute_program_call_paths(
                     state,

@@ -5,7 +5,7 @@
       "language": "c",
       "lock": {
         "c": {
-          "click_header_catalog_sha256": "9a7cd00f7aa28354e4cebb1c509436974c752023bd45f2d5fff1c2a075f5613e",
+          "click_header_catalog_sha256": "8f8f91f31e7a74578b14b1088d43bbe4104331d8a4d93f300da4df2eb0ce7243",
           "compiler_path": "/usr/bin/x86_64-linux-gnu-gcc-13",
           "config_directory": "$project",
           "mode": "userspace",
@@ -206,7 +206,7 @@
               "path": ".click/captures/label/label_copy.c.i",
               "sha256": "db5b0c06aecb04d4b43eff99b55fb54940dfb72a7894d7e13e17a9f9284693f2"
             },
-            "identity": "72db621c16164115bdce94397d9eabadfb0cf7d5c8cbe8fb43c949f99136ec96",
+            "identity": "553fa13ba2b577037c677b327e77ba8a24355bc0339331a053236df0b8909f99",
             "inputs": {
               "$project/label.h": "6c588c7e8f6e1180c63f8a38a72de5ee0ae7bfc8d2d5574752fab41d5b2e8c91",
               "label_copy.c": "c2165466d1be7415e6a17011bb5808b1c6f09a228692fcc9a6af3fa34d2312bc"
@@ -218,7 +218,7 @@
               "path": ".click/captures/label/label_fit.c.i",
               "sha256": "94dbb747ca3f57be0cbb7a5d715e8f5803a163c3189a58274a2dd7901b828485"
             },
-            "identity": "bd7686856877f90c18a44ba50e53002a412b62aac4e7ed89ad7d8a5f70102f7f",
+            "identity": "6cc2d01803d9e4b926030f1a8166baf8ef116b01ddea2eb464e91024db8545e7",
             "inputs": {
               "$project/include/label_config.h": "0df31092d5991f82d9d0dd156449f5932420fd74b247881d717bff19542fc3b8",
               "$project/label.h": "6c588c7e8f6e1180c63f8a38a72de5ee0ae7bfc8d2d5574752fab41d5b2e8c91",

@@ -1143,6 +1143,8 @@ pub(super) fn project_outcome_resource_facts(
         ClickError::new(format!(
             "`{claim_label}` path {path_index}: could not project folded resource facts: {message}"
         ))
+        // As when `unfold` cannot read the body.
+        .with_proof_refusal(ProofRefusal::Tactic)
     })?;
     Ok(facts.facts)
 }
@@ -4115,7 +4117,9 @@ fn fold_composite_resources_on_outcome_with_facts(
                 ))
             })?
         };
-        for (index, required) in required_facts {
+        for clause in required_facts {
+            let index = clause.ordinal;
+            let required = &clause.proposition;
             let source_fact = body_facts.get(index).ok_or_else(|| {
                 ClickError::new(format!(
                     "registered resource `{}` fact index {index} has no source",
@@ -4123,7 +4127,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                 ))
             })?;
             if let Some(binding) = dynamic_body_fact_dependency(
-                &required,
+                required,
                 authority_closing_fact_state.as_ref().unwrap_or(state),
                 &body_assumptions,
                 &temporary_view_index,
@@ -4157,8 +4161,8 @@ fn fold_composite_resources_on_outcome_with_facts(
             // as it settles a step's: the difference graph, then the
             // decision's checked rules (a tagged pointer word's low bits, say).
             let exactly_available = !collecting
-                && (pure_facts.exact_available_across_effects(&required, execution_pure_facts)
-                    || decided_by_kernel_condition_decision(&body_assumptions, &required));
+                && (pure_facts.exact_available_across_effects(required, execution_pure_facts)
+                    || decided_by_kernel_condition_decision(&body_assumptions, required));
             // A body fact the exact checks miss is a requirement of this
             // `fold`, spelled as the definition's fact over the arguments as
             // written; the fold never searches the proof context for it. A
@@ -4168,11 +4172,8 @@ fn fold_composite_resources_on_outcome_with_facts(
             // value stored there (the read-over-write authority).
             let open = collecting
                 || (!exactly_available
-                    && !matches!(
-                        normalize_proposition(&required),
-                        NormalizedProposition::True
-                    )
-                    && !crate::kernel::holds_by_read_over_write(&required));
+                    && !matches!(normalize_proposition(required), NormalizedProposition::True)
+                    && !crate::kernel::holds_by_read_over_write(required));
             // A witness the proof cannot name has no source expression, so
             // its body fact has no requirement spelling and the fold refuses
             // it. A fact read in the projected authority state is spelled as
@@ -4243,10 +4244,10 @@ fn fold_composite_resources_on_outcome_with_facts(
                         describe_resource_clause(spelling_resource),
                         crate::surface::printing::source_click_proposition(&spelled),
                     ))
-                    .with_spelled_requirement(
-                        required,
-                        spelled,
-                        "fold body fact".to_owned(),
+                    .with_body_requirement(
+                        &clause,
+                        Some(spelled),
+                        Some("fold body fact".to_owned()),
                     ),
                 )?;
                 continue;
@@ -4255,7 +4256,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                 let available_pure_facts = pure_facts.materialize();
                 let resources = state.resources().facts();
                 let required_text =
-                    crate::surface::diagnostics::pure_fact_shape(&required, parameter_binding);
+                    crate::surface::diagnostics::pure_fact_shape(required, parameter_binding);
                 let identically_printed = available_pure_facts
                     .iter()
                     .filter(|fact| {
@@ -4293,7 +4294,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                         "`{claim_label}` path {path_index}: `fold({})` requires an exact body fact: {}{program_point_note}",
                         describe_resource_clause(resource),
                         describe_missing_pure_fact(
-                            &required,
+                            required,
                             &available_pure_facts,
                             resources,
                             parameter_binding,
@@ -4304,13 +4305,13 @@ fn fold_composite_resources_on_outcome_with_facts(
                 let Some(spelled) = spelled else {
                     return Err(error);
                 };
-                refuse_or_record_open_obligation(error.with_spelled_requirement(
-                    required,
-                    spelled,
-                    format!(
+                refuse_or_record_open_obligation(error.with_body_requirement(
+                    &clause,
+                    Some(spelled),
+                    Some(format!(
                         "a body fact of `fold({})`",
                         describe_resource_clause(spelling_resource)
-                    ),
+                    )),
                 ))?;
                 continue;
             }

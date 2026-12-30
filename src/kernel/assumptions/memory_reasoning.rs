@@ -334,6 +334,15 @@ fn int32_end(position: MachineOperandView<'_>, length: u32) -> SharedMachineInte
     )
 }
 
+/// What a query about two separate resources asks for.
+#[derive(Clone, Copy)]
+enum SeparateBy {
+    /// Different objects, or different bytes of one: what framing a write asks.
+    Object,
+    /// Different addresses, now and after either object ends.
+    Address,
+}
+
 impl PureFactContext {
     /// Whether any `defined` fact about a memory read is held.
     pub(in crate::kernel) fn has_memory_read_defined_facts(&self) -> bool {
@@ -353,6 +362,26 @@ impl PureFactContext {
         if self.memory_read_defined_facts.is_empty() {
             return false;
         }
+        // A `_Bool` is one byte, written exactly when that byte is. Whether
+        // the byte is 0 or 1 is owed separately.
+        let same_byte = match value_type {
+            ProgramType::Bool => Some(ProgramType::UInt8),
+            ProgramType::UInt8 => Some(ProgramType::Bool),
+            _ => None,
+        };
+        self.has_read_defined_evidence_of_type(memory, point, pointer, value_type)
+            || same_byte.is_some_and(|same_byte| {
+                self.has_read_defined_evidence_of_type(memory, point, pointer, same_byte)
+            })
+    }
+
+    fn has_read_defined_evidence_of_type(
+        &self,
+        memory: &SymbolicMemory,
+        point: &crate::kernel::program_point::PathLink,
+        pointer: &Address,
+        value_type: ProgramType,
+    ) -> bool {
         let evidence_at = |candidate: &Address| {
             let key = (
                 crate::kernel::api::canonicalize_pointer_loads(candidate),
@@ -470,6 +499,35 @@ impl PureFactContext {
                 .keys()
                 .next()
                 .is_some_and(|(source, kind)| *kind == value_type && evidence_at(source))
+    }
+
+    /// Whether a fact says that the pointer stored at `pointer` may be read,
+    /// whatever its type: one lookup under each name such a fact is kept by.
+    pub(in crate::kernel) fn has_pointer_read_defined_evidence(
+        &self,
+        memory: &SymbolicMemory,
+        point: &crate::kernel::program_point::PathLink,
+        pointer: &Address,
+    ) -> bool {
+        if self.defined_pointer_types.is_empty() {
+            return false;
+        }
+        let kept_as = |name: &Address| {
+            crate::instrumentation::record_deterministic_work(1);
+            self.defined_pointer_types
+                .get(&crate::kernel::api::canonicalize_pointer_loads(name))
+                .copied()
+        };
+        kept_as(pointer)
+            .or_else(|| kept_as(&self.equality_graph.storage_address(pointer)))
+            .or_else(|| {
+                let coordinate = self.equality_graph.canonical_pointer(pointer)?;
+                let offset = coordinate.offset.to_offset_term()?;
+                kept_as(&Address::new(coordinate.representative, offset))
+            })
+            .is_some_and(|value_type| {
+                self.has_memory_read_defined_evidence(memory, point, pointer, value_type)
+            })
     }
 
     /// Whether a live cell cached at `pointer` holds a value of `value_type`.
@@ -3790,14 +3848,33 @@ impl PureFactContext {
         right: &Address,
         right_bytes: u32,
     ) -> Option<crate::kernel::reasoning::AccessByteOverlap> {
-        if !self.equality_graph.has_wide_pointer_sources() {
-            return None;
+        if self.equality_graph.has_wide_pointer_sources() {
+            let (left, right) = self.equality_graph.numeric_address_spellings(left, right);
+            if left.base == right.base
+                && let Some(overlap) = crate::kernel::reasoning::exact_access_byte_overlap(
+                    &left,
+                    left_bytes,
+                    &right,
+                    right_bytes,
+                )
+            {
+                return Some(overlap);
+            }
         }
-        let (left, right) = self.equality_graph.numeric_address_spellings(left, right);
-        if left.base != right.base {
-            return None;
-        }
-        crate::kernel::reasoning::exact_access_byte_overlap(&left, left_bytes, &right, right_bytes)
+        // `e[1]` and `d[1]` are eight bytes apart when `e == d + 2`.
+        let distance = self.equality_graph.constant_gap(left, right)?;
+        Some(
+            if crate::kernel::byte_intervals_disjoint(
+                distance,
+                i64::from(left_bytes),
+                0,
+                i64::from(right_bytes),
+            ) {
+                crate::kernel::reasoning::AccessByteOverlap::Separate
+            } else {
+                crate::kernel::reasoning::AccessByteOverlap::Overlaps
+            },
+        )
     }
 
     /// Whether a recorded separation between these ranges contradicts pointer
@@ -4027,8 +4104,19 @@ impl PureFactContext {
         bounds == Some(true)
     }
 
+    /// Whether a write to one of these resources leaves the other alone. Two
+    /// different objects do, even when one has ended.
     pub(crate) fn proves_resource_separate(&self, left: &Resource, right: &Resource) -> bool {
-        self.proves_resource_separate_inner(left, right)
+        self.proves_resource_separate_inner(left, right, SeparateBy::Object)
+    }
+
+    /// Whether `separate(left, right)` holds as a proof states it: no byte of
+    /// one has the address of a byte of the other. The fact is kept after the
+    /// objects end and decides comparisons of their addresses, so different
+    /// objects are not enough. The state supplies that case for two living
+    /// objects ([`ExecutionState::separates_living_objects`]).
+    pub(crate) fn proves_stated_separation(&self, left: &Resource, right: &Resource) -> bool {
+        self.proves_resource_separate_inner(left, right, SeparateBy::Address)
     }
 
     /// Project one selected separation from the live ownership partition.
@@ -4083,7 +4171,7 @@ impl PureFactContext {
                 .iter()
                 .any(ResourceFact::is_own)
                 && self
-                    .held_member_covering_range(resources, range)
+                    .held_member_covering_range(resources, range, false)
                     .is_some_and(|(_, owner)| !owner.is_string_literal());
         }
         // Finding an operand inside a larger owned member is a memory rule.
@@ -4098,12 +4186,14 @@ impl PureFactContext {
                     .exact_resource_facts(&Resource::Memory(owned.clone()))
                     .iter()
                     .any(ResourceFact::is_own)
-                    || self.held_member_covering_range(resources, owned).is_some();
+                    || self
+                        .held_member_covering_range(resources, owned, false)
+                        .is_some();
             }
         }
         let (Some((left_entry, left_owner)), Some((right_entry, right_owner))) = (
-            self.held_member_covering_range(resources, left_range),
-            self.held_member_covering_range(resources, right_range),
+            self.held_member_covering_range(resources, left_range, false),
+            self.held_member_covering_range(resources, right_range, false),
         ) else {
             return false;
         };
@@ -4133,10 +4223,13 @@ impl PureFactContext {
             .any(|view| view.resource().is_string_literal())
     }
 
-    fn held_member_covering_range<'a>(
+    /// The held member whose bytes hold every byte of `requested`: an owned
+    /// one, or also a viewed one with `include_views`.
+    pub(in crate::kernel) fn held_member_covering_range<'a>(
         &self,
         resources: &'a ResourceContext,
         requested: &MemoryRange,
+        include_views: bool,
     ) -> Option<(u64, &'a MemoryRange)> {
         // Keep symbolic and wide exact ownership on the fast path above.
         // A fixed-size field/range uses the same complete-access membership
@@ -4158,7 +4251,7 @@ impl PureFactContext {
         let pointer = requested.start_pointer();
         for base in additive_base_spellings(&pointer) {
             for alias in std::iter::once(&base).chain(self.exact_pointer_aliases(&base)) {
-                for (entry, range) in resources.owned_memory_members_with_base(alias) {
+                for (entry, range) in resources.memory_members_with_base(alias, include_views) {
                     if self.kept_range_holds_access(range, &pointer, bytes) {
                         return Some((entry, range));
                     }
@@ -4171,7 +4264,12 @@ impl PureFactContext {
         resources.owned_memory_member_covering_access(&pointer, bytes, self)
     }
 
-    fn proves_resource_separate_inner(&self, left: &Resource, right: &Resource) -> bool {
+    fn proves_resource_separate_inner(
+        &self,
+        left: &Resource,
+        right: &Resource,
+        by: SeparateBy,
+    ) -> bool {
         if self.resource_separation_conflicts_with_equalities(left, right) {
             return false;
         }
@@ -4182,9 +4280,15 @@ impl PureFactContext {
         match (left, right) {
             (Resource::Iterated(iterated), Resource::Memory(range))
             | (Resource::Memory(range), Resource::Iterated(iterated)) => {
-                return crate::kernel::iterated::iterated_separate_from_range(
-                    iterated, range, self,
-                );
+                return match by {
+                    SeparateBy::Object => {
+                        crate::kernel::iterated::iterated_separate_from_range(iterated, range, self)
+                    }
+                    SeparateBy::Address => self.proves_stated_separation(
+                        &Resource::Memory(iterated.spanning_range()),
+                        &Resource::Memory(range.clone()),
+                    ),
+                };
             }
             (Resource::Iterated(_), _) | (_, Resource::Iterated(_)) => return false,
             _ => {}
@@ -4233,14 +4337,19 @@ impl PureFactContext {
                 && self.proves_resource_separate_inner(
                     &Resource::Memory(rebased_left.unwrap_or_else(|| left_range.clone())),
                     &Resource::Memory(rebased_right.unwrap_or_else(|| right_range.clone())),
+                    by,
                 )
             {
                 return true;
             }
         }
         if let (Resource::Memory(left), Resource::Memory(right)) = (left, right)
-            && (left.base().blocks_proven_distinct(right.base())
-                || crate::kernel::primitives::symbolic_ranges_disjoint(left, right))
+            && (match by {
+                SeparateBy::Object => left.base().blocks_proven_distinct(right.base()),
+                SeparateBy::Address => {
+                    crate::kernel::primitives::hidden_local_is_apart(left, right)
+                }
+            } || crate::kernel::primitives::symbolic_ranges_disjoint(left, right))
         {
             return true;
         }
@@ -5534,6 +5643,41 @@ impl PureFactContext {
             )
     }
 
+    /// Whether every place the recorded bounds of its indices give an access
+    /// lies in `base[start..end]`, wherever their own bounds leave the ends.
+    /// The distance is taken in exact 64-bit bytes, so `p + 1 + i` with a 64-bit `i` needs no
+    /// 32-bit index. Keyed lookups per index of the distance.
+    fn bounded_access_in_range(
+        &self,
+        pointer: &Address,
+        byte_width: u32,
+        base: &Address,
+        [start, end]: [MachineOperandView<'_>; 2],
+        element_width: u32,
+    ) -> bool {
+        let Some(distance) = pointer.offset_from_base(base) else {
+            return false;
+        };
+        if byte_width == 0 || !distance.has_wide_index() {
+            return false;
+        }
+        let known = |end: MachineOperandView<'_>| {
+            super::exact_signed_constant_view(end, self)
+                .map(|value| (value, value))
+                .or_else(|| self.indexed_constant_interval_view(end, false))
+        };
+        let (Some((_, start)), Some((end, _)), Some((low, high))) = (
+            known(start),
+            known(end),
+            self.indexed_byte_displacement(&distance),
+        ) else {
+            return false;
+        };
+        let element = i128::from(element_width);
+        i128::from(start) * element <= i128::from(low)
+            && i128::from(high) + i128::from(byte_width) <= i128::from(end) * element
+    }
+
     pub(in crate::kernel) fn pointer_access_in_range(
         &self,
         pointer: &Address,
@@ -5575,6 +5719,15 @@ impl PureFactContext {
             let delta = i128::from(at) - i128::from(origin);
             return i128::from(start as i32) <= delta
                 && delta + i128::from(byte_width) <= i128::from(end as i32);
+        }
+        if self.bounded_access_in_range(
+            pointer,
+            byte_width,
+            base,
+            [start.view(), end.view()],
+            element_width,
+        ) {
+            return true;
         }
         // From here on an access's end is exact, or guarded alike.
         let signed_length = |length: u32| i32::try_from(length).is_ok();

@@ -2444,6 +2444,15 @@ fn evaluate_retained_memory_load_case(
             || !continues_split && known_equal(alias_cache, stored_pointer)
     };
     let mut alias_selected: Option<ExecutionValue> = None;
+    // An integer cell at the read's address that holds only its first bytes,
+    // as when they are written one at a time through an equal pointer. It says
+    // nothing of the whole read, which is no value from before that write.
+    let is_narrower_integer = |stored: &ProgramValue| {
+        MachineIntegerType::from_program_type(value_type).is_some()
+            && MachineIntegerType::from_program_type(stored.program_type()).is_some()
+            && stored.byte_width() < value_type.byte_width()
+    };
+    let mut holds_first_bytes = false;
     if let Some(value) =
         known.filter(|value| !names_version || retained_cell_holds_its_own_read(value, &pointer))
     {
@@ -2529,7 +2538,8 @@ fn evaluate_retained_memory_load_case(
                 obligations,
             }];
         }
-        if !pointer_cell_defers_to_symbolic(&native) {
+        holds_first_bytes = is_narrower_integer(&native);
+        if !holds_first_bytes && !pointer_cell_defers_to_symbolic(&native) {
             return vec![ExpressionPath {
                 outcome: ExpressionOutcome::RuntimeError(RuntimeError::LoadTypeMismatch {
                     pointer: pointer.clone(),
@@ -3047,7 +3057,7 @@ fn evaluate_retained_memory_load_case(
                     obligations,
                     context,
                     read_authority,
-                    false,
+                    holds_first_bytes,
                     purpose,
                     origin,
                     &read_point,
@@ -3071,15 +3081,17 @@ fn evaluate_retained_memory_load_case(
     // run's load enters as its side equation. A specification read denotes
     // the value and takes the run's load itself.
     let mut run_selected = alias_selected.take();
-    if let Some(value) = symbolic_index_run_load(
-        &memory,
-        &pointer,
-        value_type,
-        &mut facts,
-        assumptions,
-        source,
-        purpose,
-    ) {
+    if !holds_first_bytes
+        && let Some(value) = symbolic_index_run_load(
+            &memory,
+            &pointer,
+            value_type,
+            &mut facts,
+            assumptions,
+            source,
+            purpose,
+        )
+    {
         if !matches!(purpose, LoadPurpose::Program | LoadPurpose::VolatileProgram) {
             return vec![ExpressionPath {
                 outcome: ExpressionOutcome::Value(value.into()),
@@ -3208,21 +3220,60 @@ fn evaluate_retained_memory_load_case(
                 purpose,
                 site,
             ) {
-                ExpressionOutcome::Value(value.into())
+                Some(ExpressionOutcome::Value(value.into()))
             } else if let Some(value) = value_type.read_cell(&stored_value.native()) {
-                ExpressionOutcome::Value(retained_cell_conversion(&stored_value, value))
+                Some(ExpressionOutcome::Value(retained_cell_conversion(
+                    &stored_value,
+                    value,
+                )))
+            } else if is_narrower_integer(&stored_value.native()) {
+                None
             } else {
-                ExpressionOutcome::RuntimeError(RuntimeError::LoadTypeMismatch {
-                    pointer: pointer.clone(),
-                    value_type,
-                    stored: None,
-                })
+                Some(ExpressionOutcome::RuntimeError(
+                    RuntimeError::LoadTypeMismatch {
+                        pointer: pointer.clone(),
+                        value_type,
+                        stored: None,
+                    },
+                ))
             };
-            paths.push(ExpressionPath {
-                outcome: equal_outcome,
-                facts: equal_facts,
-                obligations: obligations.clone(),
-            });
+            if let Some(outcome) = equal_outcome {
+                paths.push(ExpressionPath {
+                    outcome,
+                    facts: equal_facts,
+                    obligations: obligations.clone(),
+                });
+            } else {
+                // It holds only the first bytes read. The read is its load over
+                // this state, and the other bytes owe their initialization.
+                let mut obligations = obligations.clone();
+                if may_read_unwritten_heap() {
+                    owe_initialized_read(
+                        purpose,
+                        &mut obligations,
+                        assumptions,
+                        written,
+                        &read_point,
+                        &pointer,
+                        value_type,
+                    );
+                }
+                paths.extend(finish_unresolved_load(
+                    &memory,
+                    written,
+                    &pointer,
+                    value_type,
+                    equal_facts,
+                    obligations,
+                    assumptions,
+                    read_authority,
+                    true,
+                    purpose,
+                    None,
+                    &read_point,
+                    symbolic_path,
+                ));
+            }
         }
         if known_equal {
             return paths;
@@ -3339,7 +3390,7 @@ fn evaluate_retained_memory_load_case(
         obligations,
         assumptions,
         read_authority,
-        zeros_undecided,
+        zeros_undecided || holds_first_bytes,
         purpose,
         origin,
         &read_point,
@@ -3366,7 +3417,7 @@ fn evaluate_retained_memory_load_case(
 }
 
 /// The value of `value_type` whose bytes are all zero.
-fn zero_value(value_type: ProgramType) -> Option<ProgramValue> {
+pub(in crate::kernel) fn zero_value(value_type: ProgramType) -> Option<ProgramValue> {
     Some(match value_type {
         ProgramType::Int8 => int8(0),
         ProgramType::Int16 => int16(0),
@@ -5955,9 +6006,11 @@ fn recent_stores_kept_new_blocks_out_of(
                         }
                         if !older
                             && !path.overwritten.contains(written)
-                            && !crate::kernel::reasoning::pointers_proven_distinct_for_memory_resolution(
+                            && !store_misses_cell(
                                 written,
+                                value.value().byte_width(),
                                 cell,
+                                bytes,
                                 assumptions,
                             )
                         {
@@ -6059,6 +6112,23 @@ fn is_older_than_new_blocks(pointer: &Address, memory: &SymbolicMemory) -> bool 
             || pointer.base.is_static_storage_block())
 }
 
+/// Whether a store of `width` bytes at `written` leaves `cell` as it was: at
+/// another address, and not one shown to be inside the same bytes.
+fn store_misses_cell(
+    written: &Address,
+    width: u32,
+    cell: &Address,
+    bytes: u32,
+    assumptions: &PureFactContext,
+) -> bool {
+    crate::kernel::reasoning::pointers_proven_distinct_for_memory_resolution(
+        written,
+        cell,
+        assumptions,
+    ) && access_byte_overlap(written, width, cell, bytes, assumptions)
+        != AccessByteOverlap::Overlaps
+}
+
 /// The values the last stores may have left in the 8-byte `cell` as `point`
 /// reads it, when the read did not resolve to one of them. Looks at a fixed
 /// number of the last steps, past calls shown not to write the cell and in each
@@ -6068,6 +6138,27 @@ fn is_older_than_new_blocks(pointer: &Address, memory: &SymbolicMemory) -> bool 
 pub(in crate::kernel) fn recent_values_possibly_read(
     cell: &Address,
     point: &ProgramPoint,
+    assumptions: &PureFactContext,
+) -> Vec<ProgramValue> {
+    recent_values(cell, point, false, assumptions)
+}
+
+/// Those of [`recent_values_possibly_read`] that were surely written to the
+/// cell itself, not to one that may be another element of its array. A later
+/// write to an undecided element may have replaced them. A copy of bytes with no
+/// known value gives the read of its source instead of going on from there.
+pub(in crate::kernel) fn recent_values_written_to(
+    cell: &Address,
+    point: &ProgramPoint,
+    assumptions: &PureFactContext,
+) -> Vec<ProgramValue> {
+    recent_values(cell, point, true, assumptions)
+}
+
+fn recent_values(
+    cell: &Address,
+    point: &ProgramPoint,
+    only_to_the_cell: bool,
     assumptions: &PureFactContext,
 ) -> Vec<ProgramValue> {
     let bytes = crate::kernel::primitives::C_POINTER_BYTE_WIDTH;
@@ -6081,7 +6172,7 @@ pub(in crate::kernel) fn recent_values_possibly_read(
     )];
     'paths: while let Some((end, memory, mut cell, mut overwritten)) = pending.pop() {
         let mut steps = end.steps_back_from(&memory, STEPS_CHECKED_FOR_A_NEW_BLOCK);
-        for step in steps.by_ref() {
+        while let Some(step) = steps.next() {
             if left == 0 {
                 return found;
             }
@@ -6093,18 +6184,21 @@ pub(in crate::kernel) fn recent_values_possibly_read(
                     ..
                 } => {
                     let width = value.byte_width();
-                    if !overwritten
-                        .iter()
-                        .any(|(later, bytes)| later == written && *bytes >= width)
-                        && !crate::kernel::reasoning::pointers_proven_distinct_for_memory_resolution(
+                    let same = *written == cell
+                        || crate::kernel::reasoning::pointers_proven_equal_for_memory_resolution(
                             written,
                             &cell,
                             assumptions,
-                        )
+                        );
+                    if (same || !only_to_the_cell)
+                        && !overwritten
+                            .iter()
+                            .any(|(later, bytes)| later == written && *bytes >= width)
+                        && !store_misses_cell(written, width, &cell, bytes, assumptions)
                     {
                         found.push(value.value().clone().into_native());
                     }
-                    if *written == cell && width >= bytes {
+                    if same && width >= bytes {
                         continue 'paths;
                     }
                     overwritten.push((written.clone(), width));
@@ -6119,22 +6213,49 @@ pub(in crate::kernel) fn recent_values_possibly_read(
                     {
                         continue;
                     }
-                    let Some(copied) = copied else {
-                        if mutable_ranges
+                    if copied.is_empty()
+                        && mutable_ranges
                             .iter()
                             .any(|range| assumptions.kept_range_holds_access(range, &cell, bytes))
-                        {
-                            continue 'paths;
+                    {
+                        continue 'paths;
+                    }
+                    // Whatever no stated copy covers is as it was.
+                    let mut earlier = Some(cell.clone());
+                    for copied in copied.iter() {
+                        // The copy may be to the same cell under another name.
+                        let named =
+                            crate::kernel::reasoning::pointers_proven_equal_for_memory_resolution(
+                                copied.destination(),
+                                &cell,
+                                assumptions,
+                            );
+                        if named {
+                            cell = copied.destination().clone();
                         }
-                        // The rest of the cell is as it was.
-                        continue;
-                    };
-                    let (held, earlier) = copied.values_reaching(&cell, bytes, base.memory());
-                    found.extend(held);
+                        let (held, before) = copied.values_reaching(&cell, bytes, base.memory());
+                        if !only_to_the_cell || before.as_ref() != Some(&cell) {
+                            found.extend(held);
+                        }
+                        if before.as_ref() != Some(&cell) {
+                            earlier = before;
+                            break;
+                        }
+                    }
                     let Some(earlier) = earlier else {
                         continue 'paths;
                     };
                     if earlier != cell {
+                        // The copy is a read of its source, which the caller
+                        // follows and counts like any other.
+                        if only_to_the_cell && let Some(before) = steps.point_before() {
+                            found.push(ProgramValue::Pointer(Pointer::from_point_read(
+                                before.pointer_read_point(&earlier),
+                                ProgramType::Void.ptr(),
+                                &earlier,
+                            )));
+                            continue 'paths;
+                        }
                         cell = earlier;
                         overwritten.clear();
                     }
@@ -6236,6 +6357,80 @@ pub(in crate::kernel) fn read_predates_unnamed_blocks(
         }
     }
     pending.is_empty()
+}
+
+/// The names `pointer`, read from a cell, had before the last calls that the
+/// function kept the cell across, which its own name does not follow: inside a
+/// folded resource, or at a place only `assumptions` give. Passes a store to
+/// memory `held`, what the function holds, owns apart from the cell, and every
+/// loop, as it may not have run. Each is one value with `pointer` on some path
+/// to the read, so they serve to refuse uses of a freed block. Looks back over a
+/// fixed number of calls, joins, loops and stores.
+pub(in crate::kernel) fn names_before_kept_calls(
+    pointer: &Address,
+    held: &ResourceContext,
+    assumptions: &PureFactContext,
+) -> Vec<Address> {
+    let Some(read) = pointer.as_loaded_value() else {
+        return Vec::new();
+    };
+    let cell = &read.defining_address;
+    let bytes = crate::kernel::primitives::C_POINTER_BYTE_WIDTH;
+    let holds = |kept: &crate::kernel::primitives::CallKeptRanges| {
+        kept.range_holding(assumptions, None, cell, bytes).is_some()
+            || kept.folded_clause_holds(assumptions, cell, bytes)
+    };
+    let mut pending = vec![read.point.clone()];
+    let mut seen = Vec::new();
+    let mut names = Vec::new();
+    for _ in 0..KEPT_CALLS_CHECKED {
+        let Some(point) = pending.pop() else {
+            break;
+        };
+        let before = point.arms_joined_here().unwrap_or_else(|| {
+            kept_read_source_point(&point, cell, &holds)
+                .or_else(|| {
+                    // The loop may not have run, whatever it changed.
+                    point.loop_entry().filter(|_| !cell.base.is_local_block())
+                })
+                .or_else(|| {
+                    point.before_store(&|written, width| {
+                        held.member_keeping_access(
+                            cell,
+                            crate::kernel::AccessExtent::Bytes(bytes),
+                            Some((written, width)),
+                            None,
+                            assumptions,
+                        )
+                        .is_some()
+                    })
+                })
+                .into_iter()
+                .collect()
+        });
+        for before in before {
+            let version = before
+                .place_read_version(cell, ProgramType::Void.ptr())
+                .unwrap_or_else(|| before.pointer_read_point(cell));
+            let id = version.memory_point_id();
+            if seen.contains(&id) {
+                continue;
+            }
+            seen.push(id);
+            let held = before
+                .seen_memory()
+                .memory()
+                .known_value(cell)
+                .and_then(|value| value.pointer().map(|held| held.address().clone()))
+                .unwrap_or_else(|| Load::at(version.clone(), cell).address());
+            names.push(held.with_offset(AddressOffset::raw_add(
+                held.offset.clone(),
+                read.displacement.clone(),
+            )));
+            pending.push(version);
+        }
+    }
+    names
 }
 
 /// [`call_kept_read_source_point`], where `holds` says whether a call's kept

@@ -81,6 +81,8 @@ fn type_resource_work(impls: usize, methods: usize) -> (usize, usize) {
             &enums,
             &BTreeMap::new(),
             BTreeSet::new(),
+            &BTreeSet::new(),
+            &mut BTreeSet::new(),
         )
         .unwrap()
     });
@@ -146,6 +148,8 @@ fn struct_vector_work(uses: usize, unrelated: usize) -> usize {
             &BTreeMap::new(),
             &BTreeMap::new(),
             BTreeSet::new(),
+            &BTreeSet::new(),
+            &mut BTreeSet::new(),
         )
         .unwrap()
     });

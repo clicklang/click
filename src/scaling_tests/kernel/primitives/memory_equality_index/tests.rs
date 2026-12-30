@@ -794,6 +794,187 @@ fn constant_owner_overlap_merges_class_payload_without_scanning_it() {
     check_constant_owner_overlap_population(false, true);
 }
 
+/// An array held in pieces, each written over a pointer into it, is found
+/// through a pointer equal to the array's and one equal at an offset: a read
+/// and an owned cell select one piece each, and a cell no
+/// piece holds selects none, however many pieces and equal names there are.
+#[test]
+fn pieces_of_an_array_are_found_through_displaced_equal_names_without_scans() {
+    let sample =
+        |pieces: u32, names: u32| {
+            let _session = crate::kernel::VerificationSession::enter();
+            let external = |id| {
+                Address::new(
+                    AddressBase::ExternalArgument,
+                    roots::int32_var_offset(Variable(id), 1),
+                )
+            };
+            let array = external(8_780_000);
+            let (equal, shifted) = (external(8_780_001), external(8_780_002));
+            let mut facts = PureFactContext::new()
+                .assume_condition_field(StoredConditionTerm::address_equal(&equal, &array), true)
+                .assume_condition_field(
+                    StoredConditionTerm::address_equal(&shifted, &array.offset_by_bytes(4)),
+                    true,
+                );
+            for name in 0..u64::from(names) {
+                facts = facts
+                    .assume_condition_field(
+                        StoredConditionTerm::address_equal(&external(8_790_000 + name), &array),
+                        true,
+                    )
+                    .assume_condition_field(
+                        StoredConditionTerm::address_equal(
+                            &external(8_800_000 + name),
+                            &array.offset_by_bytes(4),
+                        ),
+                        true,
+                    );
+            }
+            // Piece `k` is the cell at byte `16 * k`, written over a pointer to it;
+            // the twelve bytes after it are not held.
+            let mut held = ResourceContext::new_with_equalities(&facts);
+            for piece in 0..pieces {
+                held = held.unchecked_with_fact(ResourceFact::own_memory(
+                    roots::int32_width_range(array.offset_by_bytes(16 * piece), 0, 1, 4),
+                ));
+            }
+            held.admit_memory_input(&facts);
+            let last = 16 * (pieces - 1);
+            let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+                let _operation =
+                    crate::kernel::search::FastOperationScope::enter("piece through an equal name");
+                for (name, at) in [(&equal, last), (&shifted, last - 4)] {
+                    let cell = name.offset_by_bytes(at);
+                    assert!(held.permits_memory_read(&cell, 4, &facts));
+                    assert!(!held.permits_memory_read(&cell.offset_by_bytes(4), 4, &facts));
+                    assert!(!held.permits_memory_read(&cell.offset_by_bytes(2), 4, &facts));
+                    let own = |at| {
+                        ResourceFact::own_memory(roots::int32_width_range(
+                            name.offset_by_bytes(at),
+                            0,
+                            1,
+                            4,
+                        ))
+                    };
+                    assert!(
+                        held.clone()
+                            .without_fact_incrementally(&own(at), &facts)
+                            .is_some()
+                    );
+                    assert!(
+                        held.clone()
+                            .without_fact_incrementally(&own(at + 4), &facts)
+                            .is_none()
+                    );
+                }
+            });
+            work
+        };
+    for samples in [
+        [4, 16, 64, 256].map(|size| sample(size, 0)),
+        [4, 16, 64, 256].map(|size| sample(4, size)),
+        [4, 16, 64, 256].map(|size| sample(size, size)),
+    ] {
+        eprintln!("pieces through displaced equal names: {samples:?}");
+        assert!(
+            samples.iter().all(|work| *work <= samples[0] * 2 + 64),
+            "{samples:?}"
+        );
+    }
+}
+
+/// Pieces with one constant edge, `a[4 * k + 1..m]` with `4 * k + 3 <= m`, or
+/// `a[m..4 * k + 3]` with `m <= 4 * k + 1`: a constant cell selects the piece
+/// whose constant edge is nearest, through the array's name, an equal one, and
+/// one equal at an offset, however many pieces and equal names there are.
+#[test]
+fn pieces_with_one_constant_edge_are_found_without_scans() {
+    let sample = |pieces: u32, names: u32, starts: bool| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let external = |id| {
+            Address::new(
+                AddressBase::ExternalArgument,
+                roots::int32_var_offset(Variable(id), 1),
+            )
+        };
+        let array = external(8_810_000);
+        let (equal, shifted) = (external(8_810_001), external(8_810_002));
+        let mut facts = PureFactContext::new()
+            .assume_condition_field(StoredConditionTerm::address_equal(&equal, &array), true)
+            .assume_condition_field(
+                StoredConditionTerm::address_equal(&shifted, &array.offset_by_bytes(4)),
+                true,
+            );
+        for name in 0..u64::from(names) {
+            facts = facts.assume_condition_field(
+                StoredConditionTerm::address_equal(&external(8_820_000 + name), &array),
+                true,
+            );
+        }
+        let piece_range = |piece: u32, facts: PureFactContext| {
+            let cut = roots::int32_variable(8_830_000 + u64::from(piece));
+            let (first, past) = (4 * piece + 1, 4 * piece + 3);
+            let literal = KernelTerm::int32_literal;
+            let (low, high, start, end) = if starts {
+                (literal(past), cut.clone(), literal(first), cut)
+            } else {
+                (cut.clone(), literal(first), cut, literal(past))
+            };
+            let bound = StoredConditionTerm::word32_compare_views(
+                MachineIntegerType::Int32,
+                CompareRelation::LessEqual,
+                [
+                    MachineOperandView::Shared(&low),
+                    MachineOperandView::Shared(&high),
+                ],
+            );
+            (
+                roots::int32_range(array.clone(), start, end),
+                facts.assume_condition_field(bound, true),
+            )
+        };
+        let mut ranges = Vec::new();
+        for piece in 0..pieces {
+            let (range, more) = piece_range(piece, facts);
+            facts = more;
+            ranges.push(range);
+        }
+        let mut held = ResourceContext::new_with_equalities(&facts);
+        for range in ranges {
+            held = held.unchecked_with_fact(ResourceFact::own_memory(range));
+        }
+        held.admit_memory_input(&facts);
+        let middle = 4 * (4 * (pieces / 2) + 1);
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            let _operation =
+                crate::kernel::search::FastOperationScope::enter("piece with one constant edge");
+            for (name, at) in [(&array, middle), (&equal, middle), (&shifted, middle - 4)] {
+                let first = name.offset_by_bytes(at);
+                assert!(held.permits_memory_read(&first, 4, &facts));
+                assert!(held.permits_memory_read(&first.offset_by_bytes(4), 4, &facts));
+                // Past the fact on one side, and past the piece on the other.
+                assert!(!held.permits_memory_read(&name.offset_by_bytes(at - 4), 4, &facts));
+                assert!(!held.permits_memory_read(&first.offset_by_bytes(8), 4, &facts));
+            }
+        });
+        work
+    };
+    for starts in [true, false] {
+        for samples in [
+            [4, 16, 64, 256].map(|size| sample(size, 0, starts)),
+            [4, 16, 64, 256].map(|size| sample(4, size, starts)),
+            [4, 16, 64, 256].map(|size| sample(size, size, starts)),
+        ] {
+            eprintln!("pieces with one constant edge: {samples:?}");
+            assert!(
+                samples.iter().all(|work| *work <= samples[0] * 2 + 64),
+                "{samples:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn cold_singleton_return_checks_do_not_enumerate_loaded_pointer_alias_stars() {
     use crate::kernel::test_terms as t;

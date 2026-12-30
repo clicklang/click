@@ -487,6 +487,7 @@ mod tests {
             records: vec![],
             enums: vec![],
             enum_templates: Default::default(),
+            contract_methods: Default::default(),
             value_layouts: vec![],
             functions: vec![Function {
                 sites: Vec::new(),
