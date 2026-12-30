@@ -1774,6 +1774,11 @@ impl PathLink {
         }
     }
 
+    /// Whether this path has named an instance.
+    pub(in crate::kernel) fn lists_instances(&self) -> bool {
+        (self.3.as_ref()).is_some_and(|names| !names.origins.is_empty())
+    }
+
     /// Every instance this path has named.
     pub(in crate::kernel) fn listed_instances(&self) -> Vec<super::HeldInstance> {
         self.3.as_ref().map_or_else(Vec::new, |names| {

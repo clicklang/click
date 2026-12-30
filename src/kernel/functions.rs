@@ -13395,6 +13395,8 @@ struct UnopenedBlock {
 struct Unopened {
     held: ResourceContext,
     known: PureFactContext,
+    /// What the bodies opened on the way to `held` say.
+    facts: Arc<[Proposition]>,
     /// Opened before, and only what is not in it is new.
     before: Option<ResourceContext>,
     /// A family inside itself: the blocks in it stand for all the deeper ones.
@@ -13436,6 +13438,11 @@ fn hidden_blocks_not_opened(
     entry_state: &ExecutionState,
     assumptions: &PureFactContext,
 ) -> Option<Vec<UnopenedBlock>> {
+    // Then no pointer here can be one that a resource hides.
+    if !interface.composite_definitions_hide_pointers && !caller_state.path_link().lists_instances()
+    {
+        return Some(Vec::new());
+    }
     let definitions = interface.composite_resource_definitions();
     let definition = |name: &str| interface.composite_resource_definition(name);
     let may_free = |name: &str| definition(name).is_some_and(|family| family.may_own_allocation());
@@ -13444,6 +13451,7 @@ fn hidden_blocks_not_opened(
     let mut pending = vec![Unopened {
         held: held.clone(),
         known: assumptions.clone(),
+        facts: Default::default(),
         before: Some(ResourceContext::new()),
         repeated: false,
         counted: false,
@@ -13461,11 +13469,11 @@ fn hidden_blocks_not_opened(
         if named_resource_hides_a_block(&opened, interface) {
             return None;
         }
-        let facts: Arc<[Proposition]> = facts.into();
         let known = facts
             .iter()
             .cloned()
             .fold(next.known.clone(), PureFactContext::assume_proposition);
+        let facts: Arc<[Proposition]> = next.facts.iter().cloned().chain(facts).collect();
         // What the call is handed shows its own blocks; they are not new.
         for token in opened.owned_allocation_tokens().filter(|_| !first) {
             let Some((pointer, bytes)) = token.allocation_size() else {
@@ -13499,6 +13507,7 @@ fn hidden_blocks_not_opened(
             pending.push(Unopened {
                 held: ResourceContext::new_with_equalities(&known).unchecked_with_fact(unit),
                 known: known.clone(),
+                facts: Default::default(),
                 before: None,
                 repeated,
                 counted: true,
@@ -13529,9 +13538,11 @@ fn hidden_blocks_not_opened(
                 name: name.clone(),
                 arguments: Default::default(),
             });
+            // Only what the guard decides is left to open.
             pending.push(Unopened {
-                held: next.held.clone(),
+                held: opened.clone(),
                 known: known.clone().assume_proposition(guard),
+                facts: facts.clone(),
                 before: Some(opened.clone()),
                 repeated,
                 counted: next.counted,

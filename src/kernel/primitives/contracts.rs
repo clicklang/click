@@ -763,6 +763,7 @@ impl FunctionContractInterface {
             opaque_contract_supported: true,
             composite_resource_definitions: Default::default(),
             composite_definitions_need_entry_cases: false,
+            composite_definitions_hide_pointers: false,
             ordinary_abstract_families: Arc::default(),
             predicate_unfoldings: Vec::new(),
             predicate_unfolding_clauses: PredicateUnfoldingClauses::default(),
@@ -2283,6 +2284,7 @@ impl ProgramFunction {
     ) -> Self {
         let interface = Arc::make_mut(&mut self.contract_interface);
         interface.composite_definitions_need_entry_cases = prepared.need_entry_cases;
+        interface.composite_definitions_hide_pointers = prepared.hide_pointers;
         interface.composite_resource_definitions = Arc::clone(&prepared.definitions);
         mark_hidden_pointers(interface);
         let rule =
@@ -7012,6 +7014,7 @@ impl PopulationEnsureMarks {
 pub struct PreparedCompositeResourceDefinitions {
     definitions: Arc<[CompositeResourceDefinition]>,
     need_entry_cases: bool,
+    hide_pointers: bool,
 }
 
 /// Whether `name` is a resource of `definitions`, sorted by name, that hides a
@@ -7076,9 +7079,13 @@ impl PreparedCompositeResourceDefinitions {
                     .iter()
                     .any(|clause| clause.guard().is_some())
         });
+        let hide_pointers = definitions
+            .iter()
+            .any(|definition| definition.hides_pointer);
         Self {
             definitions: definitions.into(),
             need_entry_cases,
+            hide_pointers,
         }
     }
 }
