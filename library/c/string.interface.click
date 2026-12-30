@@ -134,8 +134,7 @@ uint8* memcpy(uint8 destination[], const uint8 source[], uint64 bytes) {
     requires bytes == 0u64 implies destination != 0;
     requires bytes == 0u64 implies source != 0;
     views uninitialized(source[0..bytes]);
-    consumes uninitialized(destination[0..bytes]);
-    produces uninitialized(destination[0..bytes]);
+    owns uninitialized(destination[0..bytes]);
     ensures result == destination;
     ensures representation(destination[0..bytes]) == old(representation(source[0..bytes]));
     ensures bytes::equal(destination, 0u64, old(source), 0u64, bytes);
@@ -156,8 +155,7 @@ uint8* memmove(uint8 destination[], const uint8 source[], uint64 bytes) {
         (before == 0u64 and source == destination + after);
     views uninitialized(source[0..before]);
     views uninitialized(destination[bytes..bytes + after]);
-    consumes uninitialized(destination[0..bytes]);
-    produces uninitialized(destination[0..bytes]);
+    owns uninitialized(destination[0..bytes]);
     ensures result == destination;
     ensures representation(destination[0..bytes]) == old(representation(source[0..bytes]));
     ensures bytes::equal(destination, 0u64, old(source), 0u64, bytes);

@@ -694,16 +694,6 @@ fn advance_execution_proof_statement(
                 }
             }
         };
-        // Use the same program points for deciding which facts can be
-        // stated after the loop and for recording the successor below.
-        // Several leaving paths would give one name several states.
-        let leaving_points = match loop_exit_points
-            .and_then(|points| points.get(context_index))
-            .map(Vec::as_slice)
-        {
-            Some([points]) => Some(points),
-            _ => None,
-        };
         let scope_exit_facts = |state: &ExecutionState,
                                 head: &ExecutionState,
                                 iterations: &crate::kernel::IntegerTerm,
@@ -713,7 +703,6 @@ fn advance_execution_proof_statement(
                                 cells_differ| {
             scoped_loop_exit_facts(
                 loop_index.expect("selected loop"),
-                leaving_points,
                 state,
                 head,
                 iterations,
@@ -880,7 +869,15 @@ fn advance_execution_proof_statement(
                         );
                     }
                     recorded_states.insert(exit_point.clone(), *exit_state.clone());
-                    if let Some(points) = leaving_points {
+                    // A loop that leaves on one path names that pass's
+                    // points after it: its calls, its test, its body's
+                    // statements, as the pass recorded them. Several leaving
+                    // paths would give one name several states, so then
+                    // none is recorded.
+                    if let Some([points]) = loop_exit_points
+                        .and_then(|points| points.get(context_index))
+                        .map(Vec::as_slice)
+                    {
                         recorded_states.record_region_points(points);
                     }
                     if let Some(iterations) = &transition.loop_iterations {

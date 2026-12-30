@@ -378,10 +378,9 @@ struct Block<'a> {
 /// position.
 pub(super) type Instances = BTreeMap<Vec<String>, Vec<String>>;
 
-/// Index the compiler's exact method target by the receiver's arguments,
-/// the method identifier and its own arguments (empty for a plain method).
-pub(super) type ImplInstances = BTreeMap<Vec<String>, MethodInstances>;
-type MethodInstances = BTreeMap<String, BTreeMap<Vec<String>, String>>;
+/// Each instance of an `impl` block, by its type arguments, with those of
+/// its methods that have type parameters of their own, by method.
+pub(super) type ImplInstances = BTreeMap<Vec<String>, BTreeMap<String, BTreeSet<Vec<String>>>>;
 
 #[derive(Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(super) enum ImplKey {
@@ -413,12 +412,13 @@ pub(super) fn expand_generic_functions(
     instances: &BTreeMap<String, Instances>,
     impl_instances: &BTreeMap<ImplKey, ImplInstances>,
     enums: &crate::languages::rust::EnumInstances,
-    drop_types: super::rust_drop_contracts::DropTypes<'_>,
+    generic_drops: &crate::languages::rust::schema::GenericDrops,
     callbacks: &mut InterfaceCallbacks,
 ) -> Result<(Vec<Token>, Vec<SourcePosition>, BTreeSet<usize>), ClickError> {
     use crate::languages::rust::names;
     let mut written = BTreeSet::new();
     let mut drops = super::rust_drop_contracts::DropContracts::default();
+    let mut pending = generic_drops.keys().collect::<BTreeSet<_>>();
     let source: Vec<Spanned> = tokens.into_iter().zip(positions).collect();
     let mut output = Vec::with_capacity(source.len());
     let mut depth = 0i32;
@@ -426,9 +426,13 @@ pub(super) fn expand_generic_functions(
     while index < source.len() {
         if depth == 0
             && is_ident(source.get(index), "fn")
-            && let Some((name, block)) = block_at(&source, index)?
+            && let Some((name, mut block)) = block_at(&source, index)?
         {
             let library = crate::languages::rust::standard_library::is_library_generic(&name);
+            let cleanup = crate::languages::rust::standard_library::cleanup_owner(&name);
+            if let Some(owner) = cleanup {
+                super::rust_drop_contracts::prepare(owner, &block.names, &mut block.contract)?;
+            }
             if library {
                 if output
                     .last()
@@ -444,17 +448,31 @@ pub(super) fn expand_generic_functions(
                     // After its `extern`.
                     written.insert(output.len() + 1);
                     let specialized = instance(&source, index, &block, arguments, parameters)?;
-                    let mut caller = name.clone();
-                    for argument in arguments {
-                        names::push_type_argument(&mut caller, argument);
+                    let closing = output.len() + specialized.len() - 1;
+                    if let Some(owner) = cleanup {
+                        drops.register(
+                            owner,
+                            &arguments[0],
+                            parameters,
+                            closing,
+                            &source[index].1,
+                        )?;
+                    } else if !library && !pending.is_empty() {
+                        let mut caller = name.clone();
+                        for argument in arguments {
+                            names::push_type_argument(&mut caller, argument);
+                        }
+                        if pending.remove(&caller) {
+                            let inputs = &generic_drops[&caller];
+                            drops.register_inputs(
+                                caller,
+                                inputs,
+                                parameters,
+                                closing,
+                                &source[index].1,
+                            )?;
+                        }
                     }
-                    drops.instance(
-                        caller,
-                        &name,
-                        arguments,
-                        parameters,
-                        output.len()..output.len() + specialized.len(),
-                    )?;
                     output.extend(specialized);
                 }
             }
@@ -470,9 +488,7 @@ pub(super) fn expand_generic_functions(
                     // generic methods have an instance that is not the
                     // definition.
                     let own = *arguments == block.arguments;
-                    if arguments.len() == block.arguments.len()
-                        && (!own || (!methods.is_empty() && !block.generic_methods.is_empty()))
-                    {
+                    if arguments.len() == block.arguments.len() && !(own && methods.is_empty()) {
                         drops.implementations.push(output.len());
                         written.insert(output.len());
                         impl_instance(
@@ -481,7 +497,7 @@ pub(super) fn expand_generic_functions(
                             &block,
                             arguments,
                             (methods, !own),
-                            (&mut output, &mut written, &mut drops),
+                            (&mut output, &mut written),
                         )?;
                     }
                 }
@@ -497,7 +513,15 @@ pub(super) fn expand_generic_functions(
         output.push(source[index].clone());
         index += 1;
     }
-    let (output, written) = drops.specialize(output, written, enums, drop_types, callbacks)?;
+    // A generic alias without an expanded contract cannot carry a guard.
+    if let Some(caller) = pending.first() {
+        return Err(ClickError::new(format!(
+            "missing generic contract for destructor effects of `{}`",
+            names::display_rust_names(caller)
+        ))
+        .with_proof_refusal(crate::surface::ProofRefusal::Contract));
+    }
+    let (output, written) = drops.specialize(output, written, enums, callbacks)?;
     let (tokens, positions) = output.into_iter().unzip();
     Ok((tokens, positions, written))
 }
@@ -808,12 +832,8 @@ fn impl_instance(
     start: usize,
     block: &ImplBlock<'_>,
     arguments: &[String],
-    (methods, plain): (&MethodInstances, bool),
-    (tokens, written, drops): (
-        &mut Vec<Spanned>,
-        &mut BTreeSet<usize>,
-        &mut super::rust_drop_contracts::DropContracts,
-    ),
+    (methods, plain): (&BTreeMap<String, BTreeSet<Vec<String>>>, bool),
+    (tokens, written): (&mut Vec<Spanned>, &mut BTreeSet<usize>),
 ) -> Result<(), ClickError> {
     let position = source[start].1.clone();
     let types = type_arguments(arguments)?;
@@ -821,21 +841,14 @@ fn impl_instance(
     block.head.write(&types, tokens);
     tokens.push((Token::LBrace, position.clone()));
     for method in block.methods.iter().filter(|_| plain) {
-        let start = tokens.len();
         tokens.push((Token::Ident("extern".into()), method.source[0].1.clone()));
         method.write(&types, tokens);
-        if let Some((Token::Ident(name), _)) = method.source.get(1)
-            && let Some(target) = methods.get(name).and_then(|calls| calls.get(&[][..]))
-        {
-            drops.method(target, start..tokens.len());
-        }
     }
     for method in &block.generic_methods {
-        for (own, target) in methods.get(method.name).into_iter().flatten() {
+        for own in methods.get(method.name).into_iter().flatten() {
             if own.len() != method.parameters {
                 continue;
             }
-            let start = tokens.len();
             let position = &source[method.at].1;
             tokens.push((Token::Ident("extern".into()), position.clone()));
             written.insert(tokens.len());
@@ -843,7 +856,6 @@ fn impl_instance(
             write_instance_arguments(tokens, own, position);
             let types = [types.as_slice(), &type_arguments(own)?].concat();
             method.contract.write(&types, tokens);
-            drops.method(target, start..tokens.len());
         }
     }
     tokens.push((Token::RBrace, position));
@@ -1003,7 +1015,7 @@ mod tests {
             &map,
             &BTreeMap::new(),
             &BTreeMap::new(),
-            Default::default(),
+            &BTreeMap::new(),
             &mut InterfaceCallbacks::new(),
         )?;
         Ok(tokens
@@ -1021,7 +1033,7 @@ mod tests {
         let owner = crate::languages::rust::names::path_name(&["items", "State"]);
         let written = expand(
             "fn Vec::drop<T>(v: Vec<T>) {
-                consumes Vec<T>(v); requires forall (i: usize) { i < vec::len(v) implies Destruct::ready<T>(vec::get(v, i)) };
+                drops Vec<T>(v);
             }
             impl Destruct for items::State {
                 fn drop_glue(self) {
@@ -1034,7 +1046,7 @@ mod tests {
         );
         let (contract, _) = written.split_once("impl ").unwrap();
         assert_eq!(contract.matches("get").count(), 2, "{contract}");
-        assert!(contract.contains("Pending `)` and `(`"), "{contract}");
+        assert!(contract.contains("Pending `)` and `(` click"), "{contract}");
         assert!(contract.contains("Ready"), "{contract}");
         assert!(!contract.contains("step_until"), "{contract}");
         assert!(written.contains("step_until"), "{written}");
@@ -1047,8 +1059,8 @@ mod tests {
         let flag = path_name(&["items", "Flag"]);
         let row = indexed_path(&["Vec"]).unwrap().instance(&flag);
         let written = expand(
-            "fn VecDeque::drop<T>(bag: VecDeque<T>) { consumes VecDeque<T>(bag); requires forall (i: usize) { i < deque::count(bag) implies Destruct::ready<T>(deque::item(bag, i)) }; }
-             fn Vec::drop<T>(bag: Vec<T>) { consumes Vec<T>(bag); requires forall (i: usize) { i < vec::len(bag) implies Destruct::ready<T>(vec::get(bag, i)) }; }
+            "fn VecDeque::drop<T>(bag: VecDeque<T>) { drops VecDeque<T>(bag); }
+             fn Vec::drop<T>(bag: Vec<T>) { drops Vec<T>(bag); }
              impl Destruct for items::Flag {
                 fn drop_glue(self) { requires self != items::Flag::Pending; }
             }",
@@ -1059,16 +1071,16 @@ mod tests {
         );
         // The outer projection supplies both the inner bound and the
         // receiver of the inner projection. Neither captures the index.
-        assert_eq!(written.matches("vec `::` len").count(), 2, "{written}");
-        assert_eq!(written.matches("vec `::` get").count(), 2, "{written}");
-        assert_eq!(written.matches("deque `::` count").count(), 1, "{written}");
-        assert_eq!(written.matches("deque `::` item").count(), 2, "{written}");
+        assert_eq!(written.matches("vec::len").count(), 2, "{written}");
+        assert_eq!(written.matches("vec::get").count(), 2, "{written}");
+        assert_eq!(written.matches("deque::count").count(), 1, "{written}");
+        assert_eq!(written.matches("deque::item").count(), 2, "{written}");
         assert!(
             written.contains("item `(` element_index0 `,` i `)`"),
             "{written}"
         );
         assert_eq!(
-            written.matches("element_index1 `:`").count(),
+            written.matches("element_index0_ `:`").count(),
             1,
             "{written}"
         );
@@ -1076,127 +1088,21 @@ mod tests {
     }
 
     #[test]
-    fn readiness_takes_one_type_and_one_value_even_if_trivial() {
-        for call in [
-            "Destruct::ready(x)",
-            "Destruct::ready<u32>()",
-            "Destruct::ready<u32>(x, y)",
-            "Destruct::ready<u32, u32>(x)",
-        ] {
-            let error = try_expand(&format!("fn f(x: u32, y: u32) {{ requires {call}; }}"), &[])
-                .unwrap_err();
-            assert!(
-                error.report().contains("expected Destruct::ready"),
-                "{call}: {}",
-                error.report()
-            );
-        }
-        let valid = expand(
-            "fn f(x: u32) { requires Destruct::ready<u32>(get<Pair<A,B>>(x, x)); }",
-            &[],
-        );
-        assert!(valid.contains("requires true"), "{valid}");
-    }
-
-    #[test]
-    fn readiness_needs_a_known_type_and_a_nonrecursive_value_contract() {
-        let missing = try_expand(
-            "fn release(x: u32) { requires Destruct::ready<Missing>(x); }",
-            &[],
-        )
-        .unwrap_err();
-        assert!(
-            missing.report().contains("missing consuming Destruct"),
-            "{}",
-            missing.report()
-        );
-        for (clause, expected) in [
-            ("owns *self.slot;", "explicit contract"),
-            ("consumes Other(self);", "explicit contract"),
-            (
-                "requires Destruct::ready<State>(self);",
-                "recursive Destruct::ready",
-            ),
-        ] {
-            let source = format!(
-                "fn release<T>(x: T) {{ requires Destruct::ready<T>(x); }}
-                 impl Destruct for State {{ fn drop_glue(self) {{ {clause} }} }}"
-            );
-            let error = try_expand(&source, &[(&["release"], &["State"], &["x"])]).unwrap_err();
-            assert!(
-                error.report().contains(expected),
-                "{clause}: {}",
-                error.report()
-            );
-        }
-    }
-
-    #[test]
-    fn nested_operations_keep_their_surrounding_logical_context() {
-        let written = expand(
-            "fn release<T>(x: T) { requires Destruct::ready<T>(x); }
-             impl Destruct for State {
-                 fn drop_glue(self) {
-                     consumes State(self);
-                     requires guard: Destruct::ready<u32>(self.tag) and
-                         (not Destruct::ready<Flag>(self.left) or Destruct::ready<Flag>(self.right));
-                 }
-             }
-             impl Destruct for Flag {
-                 fn drop_glue(self) { requires self != Flag::Invalid; }
-             }",
-            &[(&["release"], &["State"], &["x"])],
-        );
-        let contract = written.split_once("impl ").unwrap().0;
-        assert!(contract.contains("true and"), "{contract}");
-        assert!(
-            contract.contains("not") && contract.contains("or"),
-            "{contract}"
-        );
-        assert!(
-            contract.contains("left") && contract.contains("right"),
-            "{contract}"
-        );
-        assert_eq!(contract.matches("Invalid").count(), 2, "{contract}");
-        assert!(!contract.contains("guard"), "{contract}");
-    }
-
-    #[test]
-    fn projecting_the_receiver_preserves_match_and_quantifier_bindings() {
-        let written = expand(
-            "fn release<T>(value: T) { requires Destruct::ready<T>(value); }
-             impl Destruct for State {
-                 fn drop_glue(self) {
-                     requires match self { State::Item(value) => (self == State::Item(value)), };
-                     requires forall (n: usize) { n == 0 implies self != State::Empty };
-                 }
-             }",
-            &[(&["release"], &["State"], &["value"])],
-        );
-        let contract = written.split_once("impl ").unwrap().0;
-        assert!(contract.contains("match value"), "{contract}");
-        assert!(contract.contains("Item `(` binding0 `)`"), "{contract}");
-        assert!(contract.contains("value `==` State"), "{contract}");
-        assert!(contract.contains("element_index1 `:`"), "{contract}");
-        assert!(!contract.contains("self"), "{contract}");
-    }
-
-    #[test]
     fn composing_a_drop_cannot_discard_an_additional_requirement() {
-        let written = expand(
-            "fn release<T>(x: T) { requires Destruct::ready<T>(x); }
-             fn Vec::drop<T>(v: Vec<T>) {
-                consumes Vec<T>(v);
-                requires forall (i: usize) { i < vec::len(v) implies Destruct::ready<T>(vec::get(v, i)) };
+        let err = try_expand(
+            "fn Vec::drop<T>(v: Vec<T>) {
+                drops Vec<T>(v);
                 requires false;
             }
             impl Destruct for Flag { fn drop_glue(self) { ensures true; } }",
-            &[
-                (&["Vec", "drop"], &["Flag"], &["v"]),
-                (&["release"], &[&crate::languages::rust::names::indexed_path(&["Vec"]).unwrap().instance("Flag")], &["x"]),
-            ],
+            &[(&["Vec", "drop"], &["Flag"], &["v"])],
+        )
+        .unwrap_err();
+        assert!(
+            err.report().contains("requires only `drops"),
+            "{}",
+            err.report()
         );
-        assert_eq!(written.matches("false").count(), 2, "{written}");
     }
 
     #[test]
@@ -1306,7 +1212,7 @@ mod tests {
             &BTreeMap::new(),
             &instances,
             &BTreeMap::new(),
-            Default::default(),
+            &BTreeMap::new(),
             &mut InterfaceCallbacks::new(),
         )
         .unwrap();

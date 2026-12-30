@@ -6145,8 +6145,7 @@ pub(in crate::kernel) fn recent_values_possibly_read(
 
 /// Those of [`recent_values_possibly_read`] that were surely written to the
 /// cell itself, not to one that may be another element of its array. A later
-/// write to an undecided element may have replaced them. A copy of bytes with no
-/// known value gives the read of its source instead of going on from there.
+/// write to an undecided element may have replaced them.
 pub(in crate::kernel) fn recent_values_written_to(
     cell: &Address,
     point: &ProgramPoint,
@@ -6172,7 +6171,7 @@ fn recent_values(
     )];
     'paths: while let Some((end, memory, mut cell, mut overwritten)) = pending.pop() {
         let mut steps = end.steps_back_from(&memory, STEPS_CHECKED_FOR_A_NEW_BLOCK);
-        while let Some(step) = steps.next() {
+        for step in steps.by_ref() {
             if left == 0 {
                 return found;
             }
@@ -6213,49 +6212,32 @@ fn recent_values(
                     {
                         continue;
                     }
-                    if copied.is_empty()
-                        && mutable_ranges
+                    let Some(copied) = copied else {
+                        if mutable_ranges
                             .iter()
                             .any(|range| assumptions.kept_range_holds_access(range, &cell, bytes))
-                    {
-                        continue 'paths;
+                        {
+                            continue 'paths;
+                        }
+                        // The rest of the cell is as it was.
+                        continue;
+                    };
+                    // The copy may be to the same cell under another name.
+                    if crate::kernel::reasoning::pointers_proven_equal_for_memory_resolution(
+                        copied.destination(),
+                        &cell,
+                        assumptions,
+                    ) {
+                        cell = copied.destination().clone();
                     }
-                    // Whatever no stated copy covers is as it was.
-                    let mut earlier = Some(cell.clone());
-                    for copied in copied.iter() {
-                        // The copy may be to the same cell under another name.
-                        let named =
-                            crate::kernel::reasoning::pointers_proven_equal_for_memory_resolution(
-                                copied.destination(),
-                                &cell,
-                                assumptions,
-                            );
-                        if named {
-                            cell = copied.destination().clone();
-                        }
-                        let (held, before) = copied.values_reaching(&cell, bytes, base.memory());
-                        if !only_to_the_cell || before.as_ref() != Some(&cell) {
-                            found.extend(held);
-                        }
-                        if before.as_ref() != Some(&cell) {
-                            earlier = before;
-                            break;
-                        }
+                    let (held, earlier) = copied.values_reaching(&cell, bytes, base.memory());
+                    if !only_to_the_cell || earlier.as_ref() != Some(&cell) {
+                        found.extend(held);
                     }
                     let Some(earlier) = earlier else {
                         continue 'paths;
                     };
                     if earlier != cell {
-                        // The copy is a read of its source, which the caller
-                        // follows and counts like any other.
-                        if only_to_the_cell && let Some(before) = steps.point_before() {
-                            found.push(ProgramValue::Pointer(Pointer::from_point_read(
-                                before.pointer_read_point(&earlier),
-                                ProgramType::Void.ptr(),
-                                &earlier,
-                            )));
-                            continue 'paths;
-                        }
                         cell = earlier;
                         overwritten.clear();
                     }

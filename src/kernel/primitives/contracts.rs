@@ -731,7 +731,7 @@ impl StringLiteral {
 impl FunctionContractInterface {
     pub(crate) fn new(return_type: ProgramType, parameters: Vec<ProgramParameter>) -> Self {
         Self {
-            stated_copies: Vec::new(),
+            representation_copy: None,
             return_type,
             return_pointee_constant: false,
             return_pointee_class: None,
@@ -955,18 +955,35 @@ impl FunctionContractInterface {
             })
     }
 
-    /// The copies the postconditions state. This indexes clauses the caller
-    /// receives as facts anyway, and proves nothing.
-    fn compile_stated_copies(&self) -> Vec<StatedCopy> {
-        fn snapshot(term: &SpecAlgebraicExpression) -> Option<(&SpecPoint, CopiedRange)> {
+    /// Compile the typed-cell consequence of a whole-range postcondition.
+    /// This is only an index into the ordinary checked contract. It cannot
+    /// be installed separately and never discharges a proof obligation.
+    fn representation_transfer(&self) -> Option<RepresentationCopyEffect> {
+        fn snapshot(
+            term: &SpecAlgebraicExpression,
+        ) -> Option<(&SpecPoint, &BindingName, &BindingName)> {
             use SpecPureFunctionArgument::{ArrayRef, Value};
             let SpecAlgebraicExpressionNode::PureFunctionApplication { call } = &term.node else {
                 return None;
             };
+            if call.name() != REPRESENTATION_FUNCTION_NAME
+                || !matches!(call.function().result(), crate::kernel::KernelType::Algebraic(ty)
+                    if *ty == AlgebraicType::representation() && ty == &term.algebraic_type)
+            {
+                return None;
+            }
+            // The surface checks both bounds at uint64, retaining the
+            // argument conversion even for parameters already of that type.
+            fn bound(value: &SpecExpression) -> &SpecExpression {
+                match value {
+                    SpecExpression::Cast(argument, ProgramType::UInt64) => argument,
+                    _ => value,
+                }
+            }
             let [
                 ArrayRef {
                     point: Some(point),
-                    pointer,
+                    pointer: SpecExpression::ProgramExpression(ProgramExpression::Variable(base)),
                     element_type: ProgramType::UInt8,
                 },
                 Value(start),
@@ -975,16 +992,16 @@ impl FunctionContractInterface {
             else {
                 return None;
             };
-            (call.name() == REPRESENTATION_FUNCTION_NAME).then(|| {
-                let range = CopiedRange {
-                    pointer: pointer.clone(),
-                    start: start.clone(),
-                    end: end.clone(),
-                };
-                (point, range)
-            })
+            let SpecExpression::ProgramExpression(ProgramExpression::Variable(end)) = bound(end)
+            else {
+                return None;
+            };
+            (FunctionContractInterface::nonnegative_literal(bound(start)) == Some(0))
+                .then_some((point, base, end))
         }
-        self.contract_ensures
+
+        let mut equalities = self
+            .contract_ensures
             .iter()
             .filter_map(|clause| {
                 crate::instrumentation::record_deterministic_work(1);
@@ -997,17 +1014,113 @@ impl FunctionContractInterface {
                     return None;
                 };
                 match (snapshot(left)?, snapshot(right)?) {
-                    ((SpecPoint::Current, destination), (SpecPoint::FunctionEntry, source))
-                    | ((SpecPoint::FunctionEntry, source), (SpecPoint::Current, destination)) => {
-                        Some(StatedCopy {
-                            destination,
-                            source,
-                        })
+                    ((SpecPoint::Current, dst, n), (SpecPoint::FunctionEntry, src, m))
+                    | ((SpecPoint::FunctionEntry, src, m), (SpecPoint::Current, dst, n))
+                        if n == m && dst != src =>
+                    {
+                        Some((dst, src, n))
                     }
                     _ => None,
                 }
             })
-            .collect()
+            .peekable();
+        equalities.peek()?;
+
+        // Resolve the parameters and resource clauses once. An unrelated
+        // equality earlier in the contract must not mask a usable one.
+        let mut bindings = BTreeMap::new();
+        let mut names = BTreeMap::new();
+        for (index, parameter) in self.parameters.iter().enumerate() {
+            crate::instrumentation::record_deterministic_work(1);
+            bindings.insert(parameter.binding_name(), index);
+            names
+                .entry(parameter.name())
+                .and_modify(|slot| *slot = None)
+                .or_insert(Some(index));
+        }
+        let parameter = |name: &BindingName, ty| {
+            let index = bindings
+                .get(name)
+                .copied()
+                .or_else(|| *names.get(name.unresolved_name()?)?)?;
+            (self.parameters[index].program_type() == ty).then_some(index)
+        };
+        let mut views = BTreeMap::new();
+        let mut destination = None;
+        let mut has_raw_view = false;
+        for (index, input) in self.resource_requires.iter().enumerate() {
+            crate::instrumentation::record_deterministic_work(1);
+            let segment = input.memory_segment()?;
+            if input.role() != ResourceTransferRole::Borrow
+                || input.guard().is_some()
+                || segment.guard().is_some()
+            {
+                return None;
+            }
+            let range = || {
+                let (ProgramExpression::Variable(base), start, ProgramExpression::Variable(end)) =
+                    segment.source_expressions()
+                else {
+                    return None;
+                };
+                let zero = start
+                    .machine_word(MachineIntegerType::UInt64)
+                    .and_then(|w| w.uint64_constant())
+                    == Some(0)
+                    || start
+                        .machine_word(MachineIntegerType::Int32)
+                        .and_then(|w| w.word32_constant())
+                        == Some(0);
+                if segment.element_width() != 1 || !zero {
+                    return None;
+                }
+                Some((
+                    parameter(base, ProgramType::UInt8.ptr())?,
+                    parameter(end, ProgramType::UInt64)?,
+                ))
+            };
+            if input.is_view() {
+                has_raw_view |= segment.is_uninitialized();
+                if let Some(key) = range() {
+                    views
+                        .entry(key)
+                        .and_modify(|slot| *slot = None)
+                        .or_insert(Some((index, segment.is_uninitialized())));
+                }
+            } else if destination.is_none() && segment.is_uninitialized() {
+                destination = Some((range()?, index));
+            } else {
+                return None;
+            }
+        }
+        let ((dst, len), destination_input) = destination?;
+        equalities.find_map(|(to, from, count)| {
+            let src = parameter(from, ProgramType::UInt8.ptr())?;
+            if dst == src
+                || parameter(to, ProgramType::UInt8.ptr())? != dst
+                || parameter(count, ProgramType::UInt64)? != len
+            {
+                return None;
+            }
+            // The equality describes the source at entry, so it holds whatever
+            // clause lends those bytes. Without one view of them all, they
+            // count as written only by the caller's own evidence.
+            let source = match views.get(&(src, len)) {
+                Some(&view) => match view? {
+                    (index, true) => RepresentationCopySource::RawView(index),
+                    (_, false) => RepresentationCopySource::Initialized,
+                },
+                None if has_raw_view => RepresentationCopySource::RawInParts,
+                None => return None,
+            };
+            Some(RepresentationCopyEffect {
+                destination_input,
+                destination_argument: dst,
+                source_argument: src,
+                bytes_argument: len,
+                source,
+            })
+        })
     }
 
     fn nonnegative_literal(expression: &SpecExpression) -> Option<u64> {
@@ -1096,6 +1209,7 @@ impl FunctionContractInterface {
         let call_count = self.parameters.len().checked_sub(count)?;
         self.value_parameters = self.parameters.split_off(call_count);
         self.refresh_object_types();
+        self.representation_copy = self.representation_transfer();
         Some(self)
     }
 
@@ -1106,6 +1220,7 @@ impl FunctionContractInterface {
         let call_parameters = self.parameters.split_off(count);
         self.value_parameters = std::mem::replace(&mut self.parameters, call_parameters);
         self.refresh_object_types();
+        self.representation_copy = self.representation_transfer();
         Some(self)
     }
 
@@ -1244,7 +1359,7 @@ impl FunctionContractInterface {
     /// population state.
     pub(crate) fn set_contract_ensures(&mut self, ensures: Vec<SpecProposition>) {
         self.contract_ensures = ensures;
-        self.stated_copies = self.compile_stated_copies();
+        self.representation_copy = self.representation_transfer();
         self.refresh_population_ensure_marks();
     }
 
@@ -1921,6 +2036,7 @@ impl ProgramFunction {
         let interface = Arc::make_mut(&mut self.contract_interface);
         interface.resource_requires = requires;
         interface.resource_ensures = ensures;
+        interface.representation_copy = interface.representation_transfer();
         let rule =
             super::super::functions::SummaryResourceTransferRule::compile(&self.contract_interface);
         Arc::make_mut(&mut self.contract_interface).resource_transfer_rule = Arc::new(rule);
@@ -2305,7 +2421,11 @@ impl ProgramFunction {
 
     pub(crate) fn pop_parameter(&mut self) -> Option<ProgramParameter> {
         let interface = Arc::make_mut(&mut self.contract_interface);
-        interface.parameters.pop()
+        let popped = interface.parameters.pop();
+        if interface.representation_copy.is_some() {
+            interface.representation_copy = interface.representation_transfer();
+        }
+        popped
     }
 
     /// This function with its last `count` parameters as contract value
@@ -2786,24 +2906,7 @@ impl CompositeResourceDefinition {
                 ProgramExpression::Variable(name) => parameter(name),
                 ProgramExpression::Value(value) => value.value().pointer().is_none(),
                 ProgramExpression::Cast { expression, .. } => direct(expression, parameter),
-                ProgramExpression::PointerOffsetBytes { pointer, .. }
-                | ProgramExpression::Subobject { pointer, .. } => direct(pointer, parameter),
-                // An array used as a value is the address of its first element.
-                ProgramExpression::TypedLoad {
-                    pointer,
-                    value_type: ProgramType::Array(..),
-                    ..
-                } => direct(pointer, parameter),
-                // The address of an element or of what a pointer is to reads
-                // neither.
-                ProgramExpression::AddressOf(place) => match &**place {
-                    ProgramExpression::Index(left, right) => {
-                        direct(left, parameter) && direct(right, parameter)
-                    }
-                    ProgramExpression::Load(pointer)
-                    | ProgramExpression::TypedLoad { pointer, .. } => direct(pointer, parameter),
-                    _ => false,
-                },
+                ProgramExpression::PointerOffsetBytes { pointer, .. } => direct(pointer, parameter),
                 ProgramExpression::Add(left, right)
                 | ProgramExpression::Subtract(left, right)
                 | ProgramExpression::Multiply(left, right) => {
@@ -2819,19 +2922,7 @@ impl CompositeResourceDefinition {
             match expression {
                 ProgramExpression::Variable(name) => parameter(name),
                 ProgramExpression::Cast { expression, .. } => rooted(expression, parameter),
-                ProgramExpression::PointerOffsetBytes { pointer, .. }
-                | ProgramExpression::Subobject { pointer, .. }
-                | ProgramExpression::TypedLoad {
-                    pointer,
-                    value_type: ProgramType::Array(..),
-                    ..
-                } => rooted(pointer, parameter),
-                ProgramExpression::AddressOf(place) => match &**place {
-                    ProgramExpression::Index(pointer, _)
-                    | ProgramExpression::Load(pointer)
-                    | ProgramExpression::TypedLoad { pointer, .. } => rooted(pointer, parameter),
-                    _ => false,
-                },
+                ProgramExpression::PointerOffsetBytes { pointer, .. } => rooted(pointer, parameter),
                 ProgramExpression::Add(left, _) | ProgramExpression::Subtract(left, _) => {
                     rooted(left, parameter)
                 }
@@ -2860,6 +2951,7 @@ impl CompositeResourceDefinition {
     pub(in crate::kernel) fn argument_direct_part(&self) -> Option<Self> {
         if self.matched.is_some()
             || self.payloads.is_some()
+            || self.instance_schema.is_some()
             || self.sealed
             || self.owns_population_authority()
         {

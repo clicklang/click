@@ -1065,20 +1065,6 @@ impl StepsBack {
         Some(writes.is_some_and(|writes| writes.loop_head.is_none()))
     }
 
-    /// The point before the last step given, when that step began its point.
-    pub(in crate::kernel) fn point_before(&self) -> Option<ProgramPoint> {
-        if self.log.is_some() || self.writes_off_path()? {
-            return None;
-        }
-        let [before] = &*self.point.predecessors() else {
-            return None;
-        };
-        before
-            .matches_indexed_view(&self.after)
-            .then(|| before.node())?
-            .map(|node| ProgramPoint::of_node(&node, ReadSelection::Unselected))
-    }
-
     /// The ends of the arms, when the walk ended at a branch join.
     pub(in crate::kernel) fn arms_reached(&self) -> Option<Box<[PathLink]>> {
         if self.log.is_some() || self.writes_off_path()? {

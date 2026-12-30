@@ -612,7 +612,8 @@ pub(in crate::surface) struct ProgramLayouts {
     /// its parameters' names as a head writes them: it has the generic
     /// function's contract at those types.
     pub(in crate::surface) rust_generic_instances: Vec<GenericInstance>,
-    pub(in crate::surface) rust_destructors: std::sync::Arc<crate::languages::rust::Destructors>,
+    pub(in crate::surface) rust_generic_drops:
+        std::sync::Arc<crate::languages::rust::schema::GenericDrops>,
     /// Concrete types whose compiler-provided destructor uses a generic contract.
     pub(in crate::surface) rust_destructor_instances:
         Vec<crate::languages::rust::names::RustDestructor>,
@@ -2512,7 +2513,7 @@ impl Parser {
                     .or_default()
                     .entry(method.method)
                     .or_default()
-                    .insert(method.arguments, instance.clone());
+                    .insert(method.arguments);
             } else if let Some(arguments) =
                 crate::languages::rust::names::instance_type_arguments(instance, generic)
             {
@@ -2520,34 +2521,32 @@ impl Parser {
                     .entry(generic.clone())
                     .or_default()
                     .insert(arguments, parameters.clone());
-            } else if let Some((implementation, arguments, method)) =
+            } else if let Some((record, arguments)) =
+                crate::languages::rust::names::impl_instance_arguments(instance, generic)
+            {
+                impl_instances
+                    .entry(ImplKey::Inherent(record))
+                    .or_default()
+                    .entry(arguments)
+                    .or_default();
+            } else if let Some((implementation, arguments)) =
                 parser.rust_trait_instance(instance, generic)
             {
                 impl_instances
                     .entry(ImplKey::Trait(implementation))
                     .or_default()
                     .entry(arguments)
-                    .or_default()
-                    .entry(method)
-                    .or_default()
-                    .insert(Vec::new(), instance.clone());
+                    .or_default();
             }
         }
         for target in layouts.rust_destructor_instances {
             let (method, arguments) = target.split_instance();
             if !arguments.is_empty() {
-                let name = match target {
-                    crate::languages::rust::names::RustDestructor::Drop(_) => "drop",
-                    crate::languages::rust::names::RustDestructor::Glue(_) => "drop_glue",
-                };
                 impl_instances
                     .entry(ImplKey::Destructor(method))
                     .or_default()
                     .entry(arguments)
-                    .or_default()
-                    .entry(name.into())
-                    .or_default()
-                    .insert(Vec::new(), target.contract_name());
+                    .or_default();
             }
         }
         // An instance is only ever written out: one the sidecar writes is
@@ -2581,18 +2580,9 @@ impl Parser {
                 &function_instances,
                 &impl_instances,
                 &layouts.rust_enums,
-                rust_drop_contracts::DropTypes {
-                    destructors: &layouts.rust_destructors,
-                    records: &parser.struct_layouts,
-                    copy: &copy,
-                },
+                &layouts.rust_generic_drops,
                 &mut parser.interface_callbacks,
             )?;
-            if rust_drop_contracts::uses_abstract_operation(&tokens) {
-                parser
-                    .implied_library_modules
-                    .insert(rust_drop_contracts::MODULE);
-            }
             // A generic resource is written out at each type argument list
             // its uses name, the written function instances' included.
             let (tokens, positions, written, requirements) =
@@ -2715,19 +2705,14 @@ impl Parser {
     /// The generic trait implementation whose method `generic` is, as
     /// `ImplKey::Trait` names it, and the trait's type arguments at its
     /// instance `instance`.
-    fn rust_trait_instance(
-        &self,
-        instance: &str,
-        generic: &str,
-    ) -> Option<(String, Vec<String>, String)> {
+    fn rust_trait_instance(&self, instance: &str, generic: &str) -> Option<(String, Vec<String>)> {
         use crate::languages::rust::names::{generic_interface_method, interface_instance};
         let interface = |name: &str| self.rust_declared_implementations.get(name);
         let ((_, method), _) = generic_interface_method(interface(generic)?)?;
         let (_, arguments) = interface_instance(interface(instance)?)?;
         let mut implementation = generic.strip_suffix(method.as_str())?.to_string();
         crate::languages::rust::names::push_path_segment(&mut implementation, "");
-        let name = crate::languages::rust::names::method_identifier(&method)?;
-        Some((implementation, arguments, name.to_string()))
+        Some((implementation, arguments))
     }
 
     fn new_with_layouts_and_aggregate_objects(
@@ -6651,7 +6636,27 @@ impl Parser {
                         {
                             return Err(self.error("`shares` requires a C function contract"));
                         }
-                        self.parse_shared_resource_binding(false)?
+                        let resource =
+                            self.parse_declared_resource_call_with_access(ResourceAccessMode::Own)?;
+                        let ResourceClause::Declared { name: family, .. } = &resource else {
+                            return Err(self.error("`shares` requires one declared resource"));
+                        };
+                        self.expect_ident_spelling("as")?;
+                        let name = self.expect_resource_binder("shared input name")?;
+                        if self.names.resource_bindings.contains_key(&name)
+                            || self.names.contains(NameKind::ContractBinding, &name)
+                        {
+                            return Err(
+                                self.error(format!("duplicate resource instance binding `{name}`"))
+                            );
+                        }
+                        let identity = self.fresh_resource_identity(Some(family));
+                        let id = identity.instance().ok_or_else(|| {
+                            self.error("`shares` requires a named resource instance")
+                        })?;
+                        self.contract_access
+                            .insert(id, crate::kernel::InstanceAccess::Shared);
+                        self.bind_named_resource(name, family.clone(), identity, resource)
                     } else {
                         if self.value_binder_follows(false) {
                             return Err(self.value_binder_refusal(false));
@@ -7405,7 +7410,6 @@ impl Parser {
             recursion_peers,
             signature,
             external,
-            generated_instance: external && written_instance,
             one_call_proof: false,
             tactic_procedure: false,
             requires,
@@ -9903,7 +9907,6 @@ impl Parser {
             name.to_string(),
             ResourceClause::Named {
                 binding: ResourceInstanceBinding {
-                    shared: false,
                     unnamed: false,
                     name: name.to_string(),
                     identity,
@@ -10120,54 +10123,6 @@ impl Parser {
         resource
     }
 
-    /// A function introduces the loan. A loop carries that same binder
-    /// and cannot introduce a loan by selecting a similarly shaped owner.
-    fn parse_shared_resource_binding(
-        &mut self,
-        in_loop: bool,
-    ) -> Result<ResourceClause, ClickError> {
-        let resource = self.parse_declared_resource_call_with_access(ResourceAccessMode::Own)?;
-        let ResourceClause::Declared { name: family, .. } = &resource else {
-            return Err(self.error("`shares` requires one declared resource"));
-        };
-        self.expect_ident_spelling("as")?;
-        let name = self.expect_resource_binder("shared input name")?;
-        if in_loop {
-            let Some(ResourceClause::Named { binding, .. }) =
-                self.names.resource_targets.get(&name)
-            else {
-                return Err(self.error(format!(
-                    "loop `shares` requires an enclosing shared input `{name}`"
-                )));
-            };
-            if !binding.shared
-                || !self
-                    .names
-                    .resource_bindings
-                    .get(&name)
-                    .is_some_and(|(id, held)| *id == binding.identity && held == family)
-            {
-                return Err(self.error(format!("loop `shares` must carry the enclosing shared input `{name}` of family `{family}`")));
-            }
-            return Ok(ResourceClause::Named {
-                binding: binding.clone(),
-                resource: Box::new(resource),
-            });
-        }
-        if self.names.resource_bindings.contains_key(&name)
-            || self.names.contains(NameKind::ContractBinding, &name)
-        {
-            return Err(self.error(format!("duplicate resource instance binding `{name}`")));
-        }
-        let identity = self.fresh_resource_identity(Some(family));
-        let id = identity
-            .instance()
-            .ok_or_else(|| self.error("`shares` requires a named resource instance"))?;
-        self.contract_access
-            .insert(id, crate::kernel::InstanceAccess::Shared);
-        Ok(self.bind_named_resource(name, family.clone(), identity, resource))
-    }
-
     fn parse_owned_resource_binding(&mut self) -> Result<ResourceClause, ClickError> {
         self.parse_owned_resource_binding_allowing_rebinding(false)
     }
@@ -10273,10 +10228,6 @@ impl Parser {
             .bind_instance(name.clone(), (identity, resource_name));
         let target = ResourceClause::Named {
             binding: ResourceInstanceBinding {
-                shared: identity
-                    .instance()
-                    .and_then(|id| self.contract_access.get(&id))
-                    == Some(&crate::kernel::InstanceAccess::Shared),
                 unnamed: false,
                 name: name.clone(),
                 identity,
@@ -10342,7 +10293,6 @@ impl Parser {
         let name = crate::surface::printing::format_resource_call(&target);
         let named = ResourceClause::Named {
             binding: ResourceInstanceBinding {
-                shared: false,
                 unnamed: true,
                 name,
                 identity: crate::kernel::ResourceBinder::Instance(identity),
@@ -12418,7 +12368,6 @@ impl Parser {
                     name.clone(),
                     ResourceClause::Named {
                         binding: ResourceInstanceBinding {
-                            shared: false,
                             unnamed: false,
                             name: name.clone(),
                             identity,
@@ -12860,7 +12809,6 @@ impl Parser {
         }
         self.expect(Token::RParen)?;
         let binding = ResourceInstanceBinding {
-            shared: false,
             unnamed,
             name: name.clone(),
             identity,
@@ -13553,14 +13501,9 @@ impl Parser {
                     }
                     continue;
                 }
-                if let Some(keyword @ ("owns" | "shares")) = self.peek_ident() {
-                    let shared = keyword == "shares";
+                if self.peek_ident() == Some("owns") {
                     self.position += 1;
-                    let resource = if shared {
-                        self.parse_shared_resource_binding(true)?
-                    } else {
-                        self.parse_loop_resource_binding()?
-                    };
+                    let resource = self.parse_loop_resource_binding()?;
                     self.expect(Token::Semicolon)?;
                     if let ResourceClause::Named { binding, .. } = &resource
                         && resources.iter().any(|existing| {

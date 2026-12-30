@@ -8393,7 +8393,6 @@ const MAX_STATEMENT_HEAD_BYTES: usize = 512;
 pub(super) fn describe_execution_statement_head(statement: &ProgramStatement) -> String {
     let head = match statement {
         ProgramStatement::Skip => ";".to_string(),
-        ProgramStatement::DeclareStatic { .. } => "declare static".to_string(),
         ProgramStatement::Break => "break;".to_string(),
         ProgramStatement::Continue => "continue;".to_string(),
         ProgramStatement::Goto { target, .. } => format!("goto target({});", target.0),

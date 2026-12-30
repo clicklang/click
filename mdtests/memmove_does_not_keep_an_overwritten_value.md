@@ -11,24 +11,16 @@ int f(void) {
 ```
 
 ```click
-import click::bytes;
-
 verifying "move.c";
 
 int32 f() {
     ensures result == 1;
 } by {
     step_until(statement(3).entry);
-    apply(bytes::decode_signed(&a[1]));
-    have defined(a[1]) by { close(); }
     step(memmove, { before: 0u64, after: 4u64 });
-    apply(bytes::decode_signed(&a[0]));
-    have defined(a[0]) by { close(); }
-    step();
-    close();
 }
 ```
 
 ```expect
-fail: `ensures result == 1` failed
+fail: left side evaluated to 2, right side evaluated to 1
 ```

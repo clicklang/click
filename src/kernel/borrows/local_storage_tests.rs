@@ -193,67 +193,6 @@ fn local_borrow_admission_distinguishes_overlap_from_missing_separation() {
     assert!(backing.check_admission(&unrelated, &stated).is_ok());
 }
 
-/// A pointer that equals a local's address reaches that local only while the
-/// range stays inside it. One past the end can be the next object.
-#[test]
-fn a_pointer_equal_to_a_local_is_apart_from_others_only_inside_it() {
-    let x = SymbolicMemory::local_lifetime_pointer(1, "x");
-    let y = SymbolicMemory::local_lifetime_pointer(2, "y");
-    let pointer = Address::symbolic(Variable(90));
-    let past = Address::symbolic(Variable(91));
-    let memory = SymbolicMemory::new()
-        .with_block(x.base.clone(), 4)
-        .with_block(y.base.clone(), 4);
-    let range = |base: &Address, start, end| {
-        crate::kernel::test_terms::int32_literal_range(base.clone(), start, end)
-    };
-    let equal = |facts: PureFactContext, left: &Address, right: &Address| {
-        facts.assume_condition_field(
-            crate::kernel::StoredConditionTerm::address_equal(left, right),
-            true,
-        )
-    };
-    let separate =
-        |left: &MemoryRange, right: &MemoryRange| crate::kernel::Proposition::ResourceSeparate {
-            left: Box::new(Resource::Memory(left.clone())),
-            right: Box::new(Resource::Memory(right.clone())),
-        };
-    let mut work = Vec::new();
-    for unrelated in [4, 64, 512] {
-        let mut facts = equal(PureFactContext::new(), &pointer, &x);
-        facts = equal(facts, &past, &x.offset_by_bytes(4));
-        for index in 0..unrelated {
-            facts = equal(
-                facts,
-                &Address::symbolic(Variable(1_000 + 2 * index)),
-                &Address::symbolic(Variable(1_001 + 2 * index)),
-            );
-        }
-        let written = range(&y, 0, 1);
-        let (_, units) = crate::instrumentation::measure_deterministic_work(|| {
-            let apart = |memory: &SymbolicMemory, base: &Address, start, end| {
-                memory.separates_known_locals(&separate(&written, &range(base, start, end)), &facts)
-            };
-            assert!(apart(&memory, &pointer, 0, 1));
-            assert!(!apart(&memory, &x, 0, 1));
-            assert!(!apart(&memory, &pointer, 0, 2));
-            assert!(!apart(&memory, &pointer, 1, 2));
-            assert!(!apart(&memory, &past, 0, 1));
-            assert!(apart(&memory, &past, u32::MAX, 0));
-            assert!(!apart(&memory.without_local_block(&x.base), &pointer, 0, 1));
-            assert!(!memory.separates_known_locals(
-                &separate(&range(&x, 0, 1), &range(&pointer, 0, 1)),
-                &facts
-            ));
-        });
-        work.push(units);
-    }
-    assert!(
-        work.iter().all(|units| *units <= work[0] + 32),
-        "reading a pointer as its local inspected unrelated equalities: {work:?}"
-    );
-}
-
 /// A local owes nothing to views of the memory parameters reach, only to a view
 /// of memory that may be the local itself, for as long as that view lasts.
 #[test]

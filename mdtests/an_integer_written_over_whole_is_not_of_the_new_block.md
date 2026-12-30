@@ -22,8 +22,6 @@ int f(int *q) {
 ```
 
 ```click
-import click::bytes;
-
 verifying "t.c";
 
 extern int32* make() {
@@ -34,14 +32,6 @@ extern int32* make() {
 
 int32 f(int32* q) {
     ensures 0 == 0;
-} by {
-    step_until(call(memcpy, 1).entry);
-    step();
-    apply(bytes::copied_bytes((&b) as (uint8*), at(call(memcpy, 1).entry, &bytes[0]), 8u64));
-    apply(bytes::defined_unsigned(&b));
-    have defined((&b)[0]) by { close(); }
-    step_until(function.exit);
-    close();
 }
 ```
 

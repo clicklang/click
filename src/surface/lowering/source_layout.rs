@@ -3031,9 +3031,6 @@ fn collect_kernel_automatic_exits(
         match s {
             ProgramStatement::Declare { name, .. }
             | ProgramStatement::DeclareAggregate { name, .. } => names.push(name.binding().clone()),
-            ProgramStatement::DeclareStatic { names: declared } => {
-                names.extend(declared.iter().cloned());
-            }
             ProgramStatement::Seq(statements) => {
                 for statement in statements.iter() {
                     declarations(statement, names);
@@ -3224,9 +3221,6 @@ fn collect_automatic_exits(source: &syntax::CStatement, layout: &mut SourceExecu
     use syntax::CStatement as S;
     fn declarations(s: &S, names: &mut Vec<crate::kernel::BindingName>) {
         match s {
-            S::DeclareStatic {
-                names: declared, ..
-            } => names.extend(declared.iter().cloned()),
             S::Declare { name, .. } | S::DeclareStructValue { name, .. } => {
                 names.push(name.binding().clone())
             }

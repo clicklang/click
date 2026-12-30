@@ -9,11 +9,6 @@ int try_lock(atomic_int *p) {
     return atomic_exchange(p, 0);
 }
 
-void lock(atomic_int *p) {
-    while (!try_lock(p)) {
-    }
-}
-
 void unlock(atomic_int *p) {
     atomic_exchange(p, 1);
 }

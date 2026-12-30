@@ -836,15 +836,6 @@ fn certified_transitions_from_execution(
                 {
                     continue;
                 }
-                // A pointer known to equal a local's address names that local.
-                // The proof cannot always spell what the statement writes, such
-                // as the object `pthread_create` fills.
-                if !rejected_contract_call
-                    && live_view_write == Some(false)
-                    && state.memory().separates_known_locals(proposition, executed_under)
-                {
-                    continue;
-                }
                 // An allocation step can establish this exact separation
                 // before the temporary has a Surface name. Its predecessor
                 // fact is checked here, without opening a source proof.

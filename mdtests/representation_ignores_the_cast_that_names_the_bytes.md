@@ -36,14 +36,6 @@ void implicit(int32 *d, const int32 *s) {
         == old(representation(s as (uint8*), 0u64, 4u64));
     ensures representation((d as Pointer) as (uint8*), 0u64, 4u64)
         == old(representation((s as Pointer) as (uint8*), 0u64, 4u64));
-} by {
-    apply(bytes::decode_signed(s));
-    have defined(s[0]) by { close(); }
-    step();
-    apply(bytes::decode_signed(d));
-    have defined(d[0]) by { close(); }
-    step();
-    close();
 }
 
 void through_void(int32 *d, const int32 *s) {
@@ -53,14 +45,6 @@ void through_void(int32 *d, const int32 *s) {
         == old(representation(s as (uint8*), 0u64, 4u64));
     ensures representation((d as Pointer) as (uint8*), 0u64, 4u64)
         == old(representation((s as Pointer) as (uint8*), 0u64, 4u64));
-} by {
-    apply(bytes::decode_signed(s));
-    have defined(s[0]) by { close(); }
-    step();
-    apply(bytes::decode_signed(d));
-    have defined(d[0]) by { close(); }
-    step();
-    close();
 }
 
 void middle(int32 *d, const int32 *s) {
@@ -69,11 +53,7 @@ void middle(int32 *d, const int32 *s) {
     ensures representation(d as (uint8*), 1u64, 3u64)
         == old(representation(s as (uint8*), 1u64, 3u64));
 } by {
-    apply(bytes::decode_signed(s));
-    have defined(s[0]) by { close(); }
     step();
-    apply(bytes::decode_signed(d));
-    have defined(d[0]) by { close(); }
     apply(bytes::representation_slice(
         d as (uint8*), old(s as (uint8*)), 0u64, 4u64, 1u64, 3u64));
     step();

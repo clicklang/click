@@ -642,66 +642,6 @@ theorem preserve_fold() {
     }
 
     #[test]
-    fn a_rewritten_call_to_an_equality_selects_the_arm_it_guards() {
-        // `s[0u64]` keeps `g` from being computed at once, so the proof
-        // rewrites the guard `m(v)` by `m`'s definition.
-        let source = r#"spec enum V { Arg(any), }
-function m(v: V) -> Bool { match v { V::Arg(p) => tag(p) == type(int32), } }
-function g(s: uint8[], v: V) -> uint64 {
-    if m(v) { if s[0u64] == 9u8 { 1u64 } else { 2u64 } } else { 3u64 }
-}
-function h(s: uint8[], v: V) -> V {
-    if m(v) { if s[0u64] == 9u8 { v } else { V::Arg(pack(0u8)) } } else { V::Arg(pack(1u8)) }
-}
-theorem equal_tags(s: uint8[], x: int32) {
-    requires s[0u64] == 9u8;
-    ensures h(s, V::Arg(pack(x))) == V::Arg(pack(x)) by { close(); }
-    ensures g(s, V::Arg(pack(x))) == 1u64 by { close(); }
-}
-theorem different_tags(s: uint8[], x: uint32) {
-    requires s[0u64] == 9u8;
-    ensures h(s, V::Arg(pack(x))) == V::Arg(pack(1u8)) by { close(); }
-    ensures g(s, V::Arg(pack(x))) == 3u64 by { close(); }
-}"#;
-        let rows = capture(|| {
-            crate::surface::verify_c_sources(source, &[]).unwrap();
-        });
-        assert!(
-            rows.iter()
-                .any(|row| row.starts_with("same\tgoal\t") && row.contains("\trewrite\t")),
-            "{rows:#?}"
-        );
-        assert!(
-            rows.iter().all(|row| !row.starts_with("differs\t")),
-            "{rows:#?}"
-        );
-    }
-
-    #[test]
-    fn a_rewritten_algebraic_equality_keeps_its_boolean_value() {
-        let source = r#"function p<T>(x: T) -> Bool { true }
-
-theorem reflexive_guard<T>(x: T, y: T) {
-    requires p(y);
-    requires x == y;
-    ensures p(y) == (if x == y { true } else { false }) by {
-        rewrite(x, y);
-        close();
-    }
-}"#;
-        let rows = capture(|| {
-            crate::surface::verify_c_sources(source, &[]).unwrap();
-        });
-        assert!(
-            rows.iter()
-                .any(|row| row.starts_with("same\tgoal\tcondition:BoolEqual\t")
-                    && row.contains("\trewrite\twritten\t")
-                    && row.contains("if y == y")),
-            "{rows:#?}"
-        );
-    }
-
-    #[test]
     fn closed_integer_and_algebraic_conditionals_round_trip() {
         let c = r#"int32 int_if(int32 x) { return x; }
 int32 alg_if(int32 x) { return x; }
@@ -3536,21 +3476,6 @@ pass
         assert!(widened.iter().all(|row| row[0] == "same"), "{widened:#?}");
     }
 
-    /// A stored parameter read before the first statement is read where the
-    /// statement starts.
-    #[test]
-    fn a_stored_parameter_read_before_the_first_statement_has_a_name() {
-        let lines = round_trips(
-            "a_first_statement_passes_the_address_of_a_parameter.md",
-            include_str!("../../../mdtests/a_first_statement_passes_the_address_of_a_parameter.md"),
-        );
-        assert!(!lines.is_empty());
-        assert!(
-            lines.iter().all(|(result, _)| result == "same"),
-            "{lines:#?}"
-        );
-    }
-
     #[test]
     fn a_statement_entry_names_the_read_of_a_copied_parameter() {
         let records = round_trip_records(
@@ -5915,37 +5840,6 @@ int32 keep(int32* p) {
         );
     }
 
-    /// A `T` has no known size, so byte 8 of one is its byte offset, never
-    /// `&v + 1`, which Surface refuses. The value is named by a reference and
-    /// by a pointer held in a field.
-    #[test]
-    #[cfg(not(feature = "fast-gate"))]
-    fn a_byte_of_a_generic_value_raises_as_its_offset() {
-        let path = crate::workspace_root()
-            .join("mdtests/cpp_a_byte_of_a_generic_value_is_named_by_its_offset.md");
-        let target = crate::inputs::load_target_inputs(&path, None).unwrap();
-        let records = capture(|| {
-            // `Box<T>::run`, by its exported name.
-            crate::surface::verify_project_functions(
-                &target.project,
-                &target.inputs.program_inputs(),
-                ["__cpp_q_X6_426f783c543e_I3_run".to_string()],
-            )
-            .unwrap();
-        });
-        let raised = records
-            .iter()
-            .map(|row| row.split('\t').collect::<Vec<_>>())
-            .collect::<Vec<_>>();
-        for pointer in ["byte_offset(&v, 8)", "byte_offset(this->q, 8)"] {
-            assert!(
-                raised.iter().any(|row| row[7].contains(pointer)),
-                "{pointer}: {raised:#?}"
-            );
-        }
-        assert!(raised.iter().all(|row| row[0] == "same"), "{raised:#?}");
-    }
-
     /// A pure theorem's array names an index added to a pointer that
     /// already has one, `bytes + prefix + suffix`, as written, and an
     /// element at an index only a function names, `xs + first(xs)`.
@@ -7944,45 +7838,6 @@ void split(struct pr* p) {
             loadable.iter().all(|line| line.starts_with("same\t")),
             "{loadable:#?}"
         );
-    }
-
-    /// A byte element of a member keeps the member's view, though a direct
-    /// cast to a byte pointer views the whole allocation.
-    #[test]
-    fn a_byte_element_of_a_member_array_keeps_the_members_view() {
-        let records = round_trip_records(
-            "member_bytes.md",
-            r#"# Member bytes
-
-```c filename=member_bytes.c
-struct cell { int len; unsigned char data[4]; int tail; };
-void fill(unsigned char *p, unsigned char v);
-int f(struct cell *s, int i) {
-    fill(&s->data[i], 5);
-    return s->data[i];
-}
-```
-
-```click
-verifying "member_bytes.c";
-extern void fill(uint8* p, uint8 v) {
-    owns p[0..1];
-    ensures p[0] == v;
-}
-int32 f(struct cell* s, int32 i) {
-    owns *s;
-    requires 0 <= i and i < 4;
-    ensures result == 5;
-}
-```
-
-```expect
-pass
-```
-"#,
-        );
-        assert!(!records.is_empty());
-        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
     }
 
     /// A range over a struct's array member is formed through the member,

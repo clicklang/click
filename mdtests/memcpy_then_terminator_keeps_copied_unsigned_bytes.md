@@ -28,11 +28,6 @@ void copy_u(uint8* dst, const uint8* src) {
 } by {
     reveal(bytes::equal(dst, 0u64, src, 0u64, 4u64));
     step();
-    apply(bytes::copied_bytes(dst, old(src), 4u64));
-    have defined(dst[0]) by { close(); }
-    have defined(dst[1]) by { close(); }
-    have defined(dst[2]) by { close(); }
-    have defined(dst[3]) by { close(); }
     step();
     have bytes::equal(dst, 0u64, src, 0u64, 4u64) by {
         reveal(bytes::equal(dst, 0u64, src, 0u64, 4u64));
@@ -85,11 +80,6 @@ void copy_u_smart(uint8* dst, const uint8* src) {
 } by {
     reveal(bytes::equal(dst, 0u64, src, 0u64, 4u64));
     step();
-    apply(bytes::copied_bytes(dst, old(src), 4u64));
-    have defined(dst[0]) by { close(); }
-    have defined(dst[1]) by { close(); }
-    have defined(dst[2]) by { close(); }
-    have defined(dst[3]) by { close(); }
     step();
     have bytes::equal(dst, 0u64, src, 0u64, 4u64) by {
         reveal(bytes::equal(dst, 0u64, src, 0u64, 4u64));

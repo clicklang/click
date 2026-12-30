@@ -37,7 +37,6 @@ void append(uint8 *d, const uint8 *s) {
         == at(statement(1).entry, representation(d, 0u64, 4u64)) by close();
     apply(bytes::representation_shift(d, 4u64, 4u64));
     apply(bytes::representation_join(d, old(s), 0u64, 4u64, 8u64));
-    apply(bytes::copied_bytes(d, old(s), 8u64));
     step();
     close();
 }

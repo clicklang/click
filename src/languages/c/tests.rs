@@ -5164,7 +5164,6 @@ fn c_syntax_models_missing_else_and_empty_statements_as_skip() {
             | syntax::CStatement::Goto { .. }
             | syntax::CStatement::Declare { .. }
             | syntax::CStatement::DeclareStructValue { .. }
-            | syntax::CStatement::DeclareStatic { .. }
             | syntax::CStatement::Assign { .. }
             | syntax::CStatement::Call { .. }
             | syntax::CStatement::CallResult { .. }
@@ -14903,7 +14902,7 @@ mod scaling_tests {
 }
 
 #[test]
-fn an_object_pointer_argument_converts_to_a_void_pointer_parameter_of_any_function() {
+fn memory_library_arguments_use_implicit_byte_views_only_for_library_declarations() {
     fn call_arguments(statement: &syntax::CStatement) -> Option<&[syntax::CExpression]> {
         match statement {
             syntax::CStatement::Seq(left, right) => {
@@ -14922,11 +14921,6 @@ fn an_object_pointer_argument_converts_to_a_void_pointer_parameter_of_any_functi
         (
             "my_memcpy",
             "static void *my_memcpy(void *d, const void *s, unsigned long n) { return d; }",
-            true,
-        ),
-        (
-            "typed",
-            "static void typed(unsigned int *d, const unsigned int *s, unsigned long n) { }",
             false,
         ),
     ] {
@@ -14936,16 +14930,24 @@ fn an_object_pointer_argument_converts_to_a_void_pointer_parameter_of_any_functi
         );
         let functions = syntax::parse_functions(&source).unwrap();
         let arguments = call_arguments(functions.last().unwrap().body()).unwrap();
-        for argument in &arguments[..2] {
-            assert_eq!(
-                matches!(argument, syntax::CExpression::Cast { .. }),
-                adapted,
-                "{name}: {argument:?}"
-            );
-            if !adapted {
+        for (index, argument) in arguments[..2].iter().enumerate() {
+            if adapted {
+                assert!(
+                    matches!(
+                        argument,
+                        syntax::CExpression::Cast {
+                            interface_type: crate::languages::interface::InterfaceType::Pointer(interned!(crate::languages::interface::InterfaceType::UInt8)),
+                            pointee_constant,
+                            explicit_qualification: false,
+                            ..
+                        } if *pointee_constant == (index == 1)
+                    ),
+                    "{argument:?}"
+                );
+            } else {
                 assert!(
                     matches!(argument, syntax::CExpression::AddressOf(_)),
-                    "{name}: {argument:?}"
+                    "{argument:?}"
                 );
             }
         }

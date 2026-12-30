@@ -602,9 +602,6 @@ fn condition_value(condition: &StoredConditionTerm) -> Option<bool> {
         if let Some(value) = retained_integer_conversion_comparison(format, relation, operands) {
             return Some(value);
         }
-        if let Some(value) = literal_boolean_cast_comparison(format, relation, operands) {
-            return Some(value);
-        }
         if let Some(value) =
             machine_affine_equality(format, relation, operands, retained_affine_atom_key)
         {
@@ -628,52 +625,6 @@ fn literal_at(
     operand: MachineOperandView<'_>,
 ) -> Option<MachineIntegerConstant> {
     operand.written_literal()?.constant_at(format)
-}
-
-/// A Boolean converted to an integer is 1 or 0 at every format. Its value is
-/// read only from a guard that compares literals, or from the literal arm such
-/// a guard selects, which is how a negated comparison is written.
-fn literal_boolean_cast(operand: MachineOperandView<'_>) -> Option<bool> {
-    let (_, guard) = operand.boolean_conversion()?;
-    crate::instrumentation::record_deterministic_work(1);
-    let guard = guard.producer_view();
-    match guard.conditional() {
-        Some([test, yes, no]) => {
-            let arm = if literal_value_if_guard(test)? {
-                yes
-            } else {
-                no
-            };
-            arm.constant()
-        }
-        None => literal_value_if_guard(guard),
-    }
-}
-
-/// Compare such a cast with a literal, or with another one. Wide equality
-/// accepts a literal of either signedness, so an equality can read its bits.
-fn literal_boolean_cast_comparison(
-    format: MachineIntegerType,
-    relation: CompareRelation,
-    operands: [MachineOperandView<'_>; 2],
-) -> Option<bool> {
-    let casts = operands.map(literal_boolean_cast);
-    if casts == [None, None] {
-        return None;
-    }
-    let value = |index: usize| {
-        if let Some(truth) = casts[index] {
-            return Some(num_bigint::BigInt::from(u8::from(truth)));
-        }
-        literal_at(format, operands[index])
-            .map(|literal| literal.to_integer())
-            .or_else(|| {
-                (relation == CompareRelation::Equal)
-                    .then(|| literal_word_bits(operands[index], format.bits()))?
-                    .map(num_bigint::BigInt::from)
-            })
-    };
-    Some(relation.holds(value(0)?, value(1)?))
 }
 
 /// The comparison rules read from the condition's operand views.

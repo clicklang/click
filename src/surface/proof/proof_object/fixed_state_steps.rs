@@ -1338,7 +1338,6 @@ impl<'a> Proof<'a> {
         let pre_state = context
             .old_reference_state(&execution.core.frontier, &execution.core.state)
             .clone();
-        let entered = context.entered_state(&execution).into_owned();
         let algebraic_values = self.theorem_algebraic_values(application.argument_names());
         let checked = check_fixed_state_theorem_application(
             context.theorem_environment,
@@ -1350,7 +1349,7 @@ impl<'a> Proof<'a> {
             context.parameter_binding(),
             FixedStateFrame::new(
                 &pre_state,
-                &entered,
+                &execution.core.state,
                 None,
                 &execution.presentation.recorded_states,
             ),

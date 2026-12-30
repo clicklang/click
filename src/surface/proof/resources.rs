@@ -1143,8 +1143,6 @@ pub(super) fn project_outcome_resource_facts(
         ClickError::new(format!(
             "`{claim_label}` path {path_index}: could not project folded resource facts: {message}"
         ))
-        // As when `unfold` cannot read the body.
-        .with_proof_refusal(ProofRefusal::Tactic)
     })?;
     Ok(facts.facts)
 }

@@ -43,5 +43,5 @@ int32 g(int32** slot) {
 ```
 
 ```expect
-fail: use of a pointer into a freed allocation
+fail: result == 0
 ```

@@ -15,20 +15,8 @@ unsigned int load(const unsigned char *raw) {
 ```
 
 ```click
-import click::bytes;
-
 verifying "copy.c";
-uint32 load(const uint8* raw) {
-    views raw[0..4];
-    ensures result == result;
-} by {
-    step_until(call(memcpy, 0).entry);
-    step();
-    apply(bytes::copied_bytes((&x) as (uint8*), old(raw), 4u64));
-    apply(bytes::defined_unsigned(&x));
-    step();
-    close();
-}
+uint32 load(const uint8* raw) { views raw[0..4]; ensures result == result; }
 ```
 
 ```expect

@@ -33,8 +33,6 @@ int written(long k, unsigned long n) {
 ```
 
 ```click
-import click::bytes;
-
 verifying "address.c";
 
 extern void use(int64* d, uint64 n) {
@@ -50,14 +48,6 @@ extern void use_unsigned(uint64* d, uint64 n) {
 int32 copied(int64* h, int64 p) {
     owns h[0..1];
     ensures result == 0;
-} by {
-    step();
-    apply(bytes::decode_signed(at(statement(0).entry, &p)));
-    have at(statement(0).entry, defined((&p)[0])) by { close(); }
-    apply(bytes::decode_signed(h));
-    have defined(h[0]) by { close(); }
-    step();
-    close();
 }
 
 int32 passed(int64 k, uint64 n) {

@@ -1,12 +1,17 @@
-# A byte of a copied pointer is unknown
+# A byte of a copied pointer is not readable
 
 This is the frozen `rep_copy.c` round trip
 (`examples/byte-representation/rep_copy.c`) cut after its first `memcpy`, reading
-`buf[8]`: the first byte of the copied `target` pointer. The byte is written, as
-the pointer was, so it may be read, but nothing is known about its value.
+`buf[8]`: the first byte of the copied `target` pointer. The representation
+copy planted that field as a typed pointer cell at buffer offset 8, and a
+pointer's bytes are opaque. The byte view of integer cells covers integer
+cells only, so the one-byte load at the pointer cell's own address is refused
+as a load that does not fit the cell's value. Nothing is guessed about the
+address's bytes, which is what keeps a pointer rebuilt from bytes refused.
+The contract is irrelevant; execution stops at the load.
 
-[`byte_representation_pointer_byte_write_refused.md`](byte_representation_pointer_byte_write_refused.md)
-writes that byte.
+Companion: `byte_representation_pointer_byte_write_refused.md` refuses the
+write direction.
 
 ```c filename=pointer_byte_read.c
 void *malloc(unsigned long size);
@@ -55,49 +60,13 @@ int f(void) {
 ```
 
 ```click
-import click::bytes;
-
 verifying "pointer_byte_read.c";
 
 int f() {
     ensures result == 0 or result == -1;
-} by {
-    step();
-    step();
-    branch {
-        true => { step_until(function.exit); close(); }
-        false => {}
-    }
-    step();
-    step();
-    branch {
-        true => { step_until(function.exit); close(); }
-        false => {}
-    }
-    step();
-    step();
-    branch {
-        true => { step_until(function.exit); close(); }
-        false => {}
-    }
-    step();
-    step();
-    branch {
-        true => { step_until(function.exit); close(); }
-        false => {}
-    }
-    step_until(call(memcpy, 0).entry);
-    apply(bytes::defined_pointer(&src->target));
-    have defined(src->target) by { close(); }
-    step();
-    apply(bytes::representation_part(buf, at(call(memcpy, 0).entry, src as (uint8*)), 16u64, 8u64, 8u64));
-    apply(bytes::copied_byte(buf + 8u64, at(call(memcpy, 0).entry, src as (uint8*) + 8u64), 8u64, 0u64));
-    have defined(buf[8]) by { close(); }
-    step_until(function.exit);
-    close();
 }
 ```
 
 ```expect
-fail: `ensures result == 0 or result == -1` failed
+fail: a 1-byte load at `((char *)buf)[8]` did not fit the cell's value
 ```

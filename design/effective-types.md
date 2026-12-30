@@ -170,7 +170,6 @@ allowed cases:
   - Loops keep a pointer local's class across the abstract iteration, and
     refuse a back edge that changes it unless the returned pointer is proved
     null. Null designates no object and gains no object class from this join;
-    a pointer to a declared object returns with that object's class;
     an unclassified pointer without a null proof is still refused.
   - `int *` and `int **` carried no class, because the frontend spells
     struct pointers with them; step 2b separates them.

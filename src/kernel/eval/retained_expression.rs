@@ -1706,15 +1706,8 @@ fn retain_written_pointer_index_bounds(
     assumptions: &PureFactContext,
     obligations: &mut Vec<ProofObligation>,
 ) -> Option<Box<PureFactContext>> {
-    let domain = written_pointer_index_domain(
-        state,
-        left,
-        right,
-        byte_width,
-        operation,
-        result_use,
-        assumptions,
-    )?;
+    let domain =
+        written_pointer_index_domain(state, left, right, byte_width, operation, result_use)?;
     let [lower, upper] = domain.bounds;
     let mut context = assumptions
         .clone()
@@ -1791,7 +1784,6 @@ fn written_pointer_index_domain(
     byte_width: u32,
     operation: Op,
     result_use: PointerResultUse,
-    assumptions: &PureFactContext,
 ) -> Option<WrittenPointerIndexDomain> {
     let inclusive = matches!(result_use, PointerResultUse::Value);
     let (pointer, index) = match operation {
@@ -2057,14 +2049,12 @@ fn written_pointer_index_domain(
                 written_wide_pointer_index_bounds(format, index, start, end, upper_relation)?
             }
         };
-        // Constants or facts that exclude the index say it is not in the piece
-        // written over this base. The array may go on in a piece written over
-        // another, so the ordinary formation check, which reads them all,
-        // decides. The bound would be owed in vain.
-        if [&lower, &upper]
-            .into_iter()
-            .any(|bound| assumptions.decide_boolean_operand(bound.producer_view()) == Some(false))
-        {
+        // Constants that exclude the index say it is not in the piece written
+        // over this base. The array may go on in a piece written over another,
+        // so the ordinary formation check, which reads them all, decides.
+        if [&lower, &upper].into_iter().any(|bound| {
+            PureFactContext::decide_intrinsic_operand(bound.producer_view()) == Some(false)
+        }) {
             return None;
         }
         (lower, upper)
@@ -2498,7 +2488,6 @@ fn prepare_conditional_address_requirements(
         width,
         operation,
         result_use,
-        &right_context,
     ) else {
         return Ok(None);
     };

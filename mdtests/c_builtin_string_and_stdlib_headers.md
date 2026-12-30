@@ -38,40 +38,10 @@ int copy_pair(void) {
 
 ```click
 target "x86_64-unknown-linux-gnu";
-import click::bytes;
 verifying "builtin_libc_headers.c";
 
 int copy_pair() {
     ensures result == 7 or result == -1;
-} by {
-    step();
-    step();
-    branch {
-        true => { step(); close(); }
-        false => {}
-    }
-    step();
-    step();
-    branch {
-        true => { step_until(function.exit); close(); }
-        false => {}
-    }
-    step_until(call(memcpy, 0).entry);
-    have defined(src->a) by { close(); }
-    have defined(src->b) by { close(); }
-    apply(bytes::decode_signed(&src->a));
-    apply(bytes::decode_signed(&src->b));
-    step();
-    apply(bytes::representation_part(dst as (uint8*), at(call(memcpy, 0).entry, src as (uint8*)), 8u64, 0u64, 4u64));
-    apply(bytes::representation_part(dst as (uint8*), at(call(memcpy, 0).entry, src as (uint8*)), 8u64, 4u64, 4u64));
-    apply(bytes::decode_signed(&dst->a));
-    apply(bytes::decode_signed(&dst->b));
-    have defined(dst->a) by { close(); }
-    have defined(dst->b) by { close(); }
-    have dst->a == 3 by { close(); }
-    have dst->b == 4 by { close(); }
-    step_until(function.exit);
-    close();
 }
 ```
 

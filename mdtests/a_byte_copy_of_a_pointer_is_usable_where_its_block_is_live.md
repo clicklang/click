@@ -40,60 +40,19 @@ int another(int **a, int *q) {
 ```
 
 ```click
-import click::bytes;
-
 verifying "t.c";
 
 int32 after_a_failure(int32** a) {
     owns a[0..4];
     ensures 0 == 0;
-} by {
-    step();
-    step();
-    branch {
-        true => { step_until(function.exit); close(); }
-        false => {}
-    }
-    step_until(call(memcpy, 0).entry);
-    apply(bytes::decode_pointer(&m));
-    have defined((&m)[0]) by { close(); }
-    step();
-    apply(bytes::decode_pointer(&a[1]));
-    have defined(a[1]) by { close(); }
 }
 int32 replaced(int32** a) {
     owns a[0..4];
     ensures result == 1 or result == 0;
-} by {
-    step();
-    step();
-    branch {
-        true => { step_until(function.exit); close(); }
-        false => {}
-    }
-    step_until(call(memcpy, 0).entry);
-    apply(bytes::decode_pointer(&m));
-    have defined((&m)[0]) by { close(); }
-    step();
-    apply(bytes::decode_pointer(&a[1]));
-    have defined(a[1]) by { close(); }
 }
 int32 another(int32** a, int32* q) {
     owns a[0..4];
     ensures 0 == 0;
-} by {
-    step();
-    step();
-    branch {
-        true => { step_until(function.exit); close(); }
-        false => {}
-    }
-    step_until(call(memcpy, 0).entry);
-    apply(bytes::decode_pointer(&q));
-    have defined((&q)[0]) by { close(); }
-    step();
-    apply(bytes::decode_pointer(&a[1]));
-    have defined(a[1]) by { close(); }
 }
 ```
 

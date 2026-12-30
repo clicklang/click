@@ -4602,7 +4602,6 @@ fn c_statement_calls_recording(
             syntax::CStatement::EndAggregateLifetimes { .. }
             | syntax::CStatement::FillArrayTail { .. }
             | syntax::CStatement::Skip
-            | syntax::CStatement::DeclareStatic { .. }
             | syntax::CStatement::Break
             | syntax::CStatement::Continue
             | syntax::CStatement::Goto { .. }
@@ -4651,7 +4650,6 @@ fn c_statement_calls_recording(
         match statement {
             syntax::CStatement::EndAggregateLifetimes { .. }
             | syntax::CStatement::Skip
-            | syntax::CStatement::DeclareStatic { .. }
             | syntax::CStatement::Break
             | syntax::CStatement::Continue => {}
             syntax::CStatement::BuiltinConstantP { .. } => {
@@ -5524,7 +5522,7 @@ impl parser::ProgramLayouts {
             struct_layouts: (*execution.layouts).clone(),
             rust_enum_types: execution.rust_types.carriers.clone(),
             rust_enums: execution.rust_types.enums.clone(),
-            rust_destructors: execution.rust_types.destructors.clone(),
+            rust_generic_drops: execution.rust_types.generic_drops.clone(),
             rust_returned_loans: execution.rust_types.returned_loans.clone(),
             rust_copy_parameters: execution.rust_copy_parameters.clone(),
             record_spellings: execution.record_spellings.clone(),
@@ -8341,8 +8339,7 @@ fn resource_clause_to_resource_spec_with_metadata(
                             lower(inner, result_type)?
                         }
                         (_, Some(Contract(lower) | Body(lower)))
-                            if resource_argument_has_division(inner)
-                                || resource_argument_steps_a_record(inner, *ty) =>
+                            if resource_argument_has_division(inner) =>
                         {
                             lower(inner, result_type)?
                         }

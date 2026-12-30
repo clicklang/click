@@ -61,20 +61,8 @@ impl<'a> OwnedCells<'a, '_> {
         let (Some(start), Some(end)) = (constant(&segment.start), constant(&segment.end)) else {
             return;
         };
+        let (root, offset) = root_and_offset(&segment.base);
         let width = u64::from(segment.element_width);
-        // `owns a[1];` owns what `owns a[1..2];` does.
-        let (array, first) = match &segment.base {
-            super::ProgramExpression::AddressOf(place) => match place.as_ref() {
-                super::ProgramExpression::Index(array, index) => match constant(index) {
-                    Some(index) => (array.as_ref(), index * width),
-                    None => (&segment.base, 0),
-                },
-                _ => (&segment.base, 0),
-            },
-            base => (base, 0),
-        };
-        let (root, offset) = root_and_offset(array);
-        let offset = offset + first;
         if start < end {
             self.cells
                 .entry(root)

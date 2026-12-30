@@ -388,7 +388,6 @@ pub fn child_statements<'a>(
         | CStatement::FillArrayTail { .. }
         | CStatement::BuiltinConstantP { .. }
         | CStatement::Skip
-        | CStatement::DeclareStatic { .. }
         | CStatement::Break
         | CStatement::Continue
         | CStatement::Goto { .. }

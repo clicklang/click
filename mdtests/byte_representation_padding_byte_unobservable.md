@@ -3,9 +3,9 @@
 This is the frozen `rep_copy.c` round trip
 (`examples/byte-representation/rep_copy.c`) cut after its first `memcpy`,
 reading `buf[4]`: the first of the four padding bytes between the four-byte
-`tag` at offset 0 and the eight-byte `target` at offset 8. Nothing
-wrote the padding, and the copy says only that the buffer's bytes are the
-record's, so the byte load is refused as a read of uninitialized storage.
+`tag` at offset 0 and the eight-byte `target` at offset 8. The representation
+copy moves typed cells, and padding has no cell, so the buffer holds nothing
+at offset 4 and the byte load is refused as a read of uninitialized storage.
 
 C11 gives padding bytes unspecified values. Click assigns them none: the read
 is refused rather than returning an invented or arbitrary byte, so no proof

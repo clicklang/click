@@ -10228,7 +10228,6 @@ fn evaluate_spec_program_expression_paths_in(
         return join_spec_if_paths_in(
             condition_paths,
             comparison_operand,
-            false,
             assumptions,
             budget,
             |truth, assumptions, budget| {
@@ -10285,19 +10284,9 @@ fn evaluate_spec_if_paths_in(
         budget,
     );
     budget.conditional_guard = previous_guard;
-    // Surface writes a comparison used as a Bool as `if p { true } else { false }`.
-    // Preserve p itself in that case, even when a rewrite made its operands
-    // identical. Ordinary conditionals can still select a known branch.
-    let literal = |branch: &SpecExpression, truth| {
-        matches!(branch,
-            SpecExpression::Value(value)
-            | SpecExpression::ProgramExpression(ProgramExpression::Value(value))
-                if value.program_type() == ProgramType::Bool && *value == ProgramValue::bool_constant(truth))
-    };
     join_spec_if_paths_in(
         condition_paths?,
         comparison_operand,
-        literal(then_branch, true) && literal(else_branch, false),
         assumptions,
         budget,
         |truth, assumptions, budget| {
@@ -10418,7 +10407,6 @@ pub(in crate::kernel) fn logical_machine_if_arm(
 fn join_spec_if_paths_in(
     condition_paths: Vec<SpecPropositionPath>,
     comparison_operand: bool,
-    guard_as_value: bool,
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
     mut evaluate_branch: impl FnMut(
@@ -10442,11 +10430,6 @@ fn join_spec_if_paths_in(
                 if !budget.machine_result_production_disabled =>
             {
                 spec_if_comparison_retention(condition, budget.checked_reads)
-            }
-            Proposition::Equal(Term::Algebraic(_), Term::Algebraic(_))
-                if guard_as_value && !budget.machine_result_production_disabled =>
-            {
-                (true, false)
             }
             _ => (false, false),
         };

@@ -25,8 +25,6 @@ int after(void) {
 ```
 
 ```click
-import click::bytes;
-
 verifying "t.c";
 extern void take(uint8* a) {
     consumes a[0..1];
@@ -34,16 +32,6 @@ extern void take(uint8* a) {
 }
 void rewrite(uint8* a) {
     owns uninitialized(a[0..2]);
-} by {
-    step_until(call(memcpy, 0).entry);
-    have defined(x[0]) by { close(); }
-    have defined(x[1]) by { close(); }
-    step();
-    apply(bytes::copied_bytes(a, at(call(memcpy, 0).entry, &x[0]), 2u64));
-    have defined(a[0]) by { close(); }
-    have defined(a[1]) by { close(); }
-    step_until(function.exit);
-    close();
 }
 int32 after() {
     ensures result >= 0;

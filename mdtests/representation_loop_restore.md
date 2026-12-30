@@ -68,16 +68,6 @@ void copy(uint8* d, const uint8* s, uint64 n) {
 }
 int32 example() {
     ensures result == 42;
-} by {
-    step_until(call(copy, 0).entry);
-    apply(bytes::decode_pointer(&p));
-    have defined((&p)[0]) by { close(); }
-    step();
-    apply(bytes::decode_pointer(&q));
-    have defined((&q)[0]) by { close(); }
-    have q == &x by { close(); }
-    step();
-    close();
 }
 ```
 

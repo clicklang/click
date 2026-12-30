@@ -1139,7 +1139,7 @@ fn callee_entry_state(
     callee_state.kept_since = caller_state.kept_since.clone();
     callee_state.maybe_freed = caller_state.maybe_freed.clone();
     callee_state.joined_from = caller_state.joined_from.clone();
-    callee_state.joined_paths = caller_state.joined_paths.clone();
+    callee_state.held_before_loop = caller_state.held_before_loop.clone();
     callee_state.opened_resource_views = caller_state.opened_resource_views.clone();
     callee_state.preserves_mutex_protocols =
         caller_state.preserves_mutex_protocols || preserves_mutex_protocols(interface);
@@ -1554,14 +1554,6 @@ pub(super) fn coerce_contract_arguments(
                         && parameter
                             .program_type()
                             .is_signedness_view_of(pointer.program_type()) =>
-                {
-                    ProgramValue::Pointer(pointer.clone().with_type(parameter.program_type()))
-                }
-                // A contract may state a C `void *` parameter over the type
-                // its callee converts it to. The value keeps its bounds.
-                ProgramValue::Pointer(pointer)
-                    if pointer.program_type() == ProgramType::Void.ptr()
-                        && parameter.program_type().is_object_pointer() =>
                 {
                     ProgramValue::Pointer(pointer.clone().with_type(parameter.program_type()))
                 }

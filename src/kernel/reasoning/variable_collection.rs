@@ -1290,7 +1290,6 @@ pub(super) fn visit_statement_inputs(
         ProgramStatement::ThrowOpaque(_)
         | ProgramStatement::BuiltinConstantP { .. }
         | ProgramStatement::Skip
-        | ProgramStatement::DeclareStatic { .. }
         | ProgramStatement::EndAutomaticLifetimes { .. }
         | ProgramStatement::Break
         | ProgramStatement::Continue

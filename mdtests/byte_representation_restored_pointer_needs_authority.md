@@ -5,8 +5,9 @@ record, copies all its bytes through a 16-byte heap buffer into a distinct
 heap record, and loads `*dst->target`, with no clause over `p`'s storage. The
 byte round trip still restores `dst->target` with its identity (as in
 [`byte_representation_roundtrip.md`](byte_representation_roundtrip.md), where
-the function owns the pointee and the load succeeds). The load of `*dst->target`
-needs authority over what it points to, and nothing in the function holds it. Copying a
+the function owns the pointee and the load succeeds), which is why the refusal
+names `p`: the load of `*dst->target` needs
+authority over `p[0..1]`, and nothing in the function holds it. Copying a
 pointer's representation copies the address and its allocation identity,
 never its pointee's resource.
 
@@ -50,53 +51,15 @@ int g(unsigned int tag, int *p, int **restored) {
 ```
 
 ```click
-import click::bytes;
-
 verifying "restored_pointer_needs_authority.c";
 
 int32 g(uint32 tag, int32 *p, int32 **restored) {
     owns restored[0..1];
     requires tag <= 1000;
     ensures result == -1 or restored[0] == p;
-} by {
-    step();
-    step();
-    branch {
-        true => { step_until(function.exit); close(); }
-        false => {}
-    }
-    step();
-    step();
-    branch {
-        true => { step_until(function.exit); close(); }
-        false => {}
-    }
-    step();
-    step();
-    branch {
-        true => { step_until(function.exit); close(); }
-        false => {}
-    }
-    step_until(call(memcpy, 0).entry);
-    apply(bytes::decode_unsigned(&src->tag));
-    apply(bytes::decode_pointer(&src->target));
-    have defined(src->tag) by { close(); }
-    have defined(src->target) by { close(); }
-    step();
-    apply(bytes::representation_part(buf, at(call(memcpy, 0).entry, src as (uint8*)), 16u64, 0u64, 4u64));
-    apply(bytes::representation_part(buf, at(call(memcpy, 0).entry, src as (uint8*)), 16u64, 8u64, 8u64));
-    step();
-    apply(bytes::representation_part(dst as (uint8*), at(call(memcpy, 1).entry, buf), 16u64, 0u64, 4u64));
-    apply(bytes::representation_part(dst as (uint8*), at(call(memcpy, 1).entry, buf), 16u64, 8u64, 8u64));
-    apply(bytes::decode_unsigned(&dst->tag));
-    have defined(dst->tag) by { close(); }
-    apply(bytes::decode_pointer(&dst->target));
-    have defined(dst->target) by { close(); }
-    step_until(function.exit);
-    close();
 }
 ```
 
 ```expect
-fail: missing resource fact `views dst->target[0..1]`
+fail: missing resource fact `views p[0]`
 ```

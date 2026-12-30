@@ -26,8 +26,6 @@ int f(int *q, int *r, int *o) {
 ```
 
 ```click
-import click::bytes;
-
 verifying "t.c";
 
 extern int32* make() {
@@ -40,24 +38,6 @@ int32 f(int32* q, int32* r, int32* o) {
     views q[0..1];
     ensures 0 == 0;
 } by {
-    step_until(call(memcpy, 0).entry);
-    apply(bytes::defined_pointer(&p[0]));
-    have defined(p[0]) by { close(); }
-    have forall (k: uint64) { 0u64 <= k and k < 8u64 implies defined(((&p[0] as Pointer) as (uint8*))[k]) } by { close(); }
-    step();
-    apply(bytes::copied_bytes((&a) as (uint8*), at(call(memcpy, 0).entry, (&p[0] as Pointer) as (uint8*)), 8u64));
-    apply(bytes::defined_unsigned(&a));
-    have defined((&a)[0]) by { close(); }
-    step_until(call(memcpy, 1).entry);
-    apply(bytes::defined_pointer(&p[1]));
-    have defined(p[1]) by { close(); }
-    have forall (k: uint64) { 0u64 <= k and k < 8u64 implies defined(((&p[1] as Pointer) as (uint8*))[k]) } by { close(); }
-    step();
-    apply(bytes::copied_bytes((&b) as (uint8*), at(call(memcpy, 1).entry, (&p[1] as Pointer) as (uint8*)), 8u64));
-    apply(bytes::defined_unsigned(&b));
-    have defined((&b)[0]) by { close(); }
-    have separate(statement(7).footprint, memory((&a)[0])) by { close(); }
-    have defined((&a)[0]) by { close(); }
     step_until(function.exit);
     close();
 }

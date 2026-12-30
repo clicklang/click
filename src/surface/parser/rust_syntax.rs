@@ -581,40 +581,9 @@ impl Parser {
         Ok(())
     }
 
-    /// A trait knows the type of each by-value argument and the result.
-    /// Those can transfer their own resources. A receiver can supply
-    /// only the abstract object handle, never its implementation's fields.
-    fn trait_resource(&self, signature: &FunctionSignature, clause: &ResourceClause) -> bool {
-        if let ResourceClause::Declared {
-            access: ResourceAccessMode::Own,
-            name,
-            arguments,
-            resource_arguments,
-            resource_type_arguments,
-            ..
-        } = clause
-            && resource_arguments.is_empty()
-            && resource_type_arguments.is_empty()
-            && let [argument] = arguments.as_slice()
-        {
-            use crate::kernel::BindingName;
-            let value = match argument {
-                SyntaxTerm::Binding(value)
-                | SyntaxTerm::ProgramBinding(value)
-                | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(BindingName::Named(
-                    value,
-                ))) => value.as_str(),
-                SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                    BindingName::ContractResult,
-                )) => "result",
-                _ => return false,
-            };
-            return value != "self"
-                && signature
-                    .rust_declared_values()
-                    .get(value)
-                    .is_some_and(|ty| ty.instance_name() == *name);
-        }
+    /// Whether `clause` is the object a trait method's receiver holds, which
+    /// the token rewrite gives a trait whose object carries state.
+    fn is_object_handle(&self, clause: &ResourceClause) -> bool {
         let Some(trait_name) = &self.rust_trait_interface else {
             return false;
         };
@@ -684,14 +653,14 @@ impl Parser {
                 Ok(block)
                     if block.requires().iter().any(|requirement| {
                         matches!(requirement, Requirement::Resource(clause)
-                            if !self.trait_resource(block.signature(), clause))
+                            if !self.is_object_handle(clause))
                     }) || block.ensures().iter().any(|clause| {
                         matches!(clause.ensure(), Ensure::Resource(resource)
-                                if !self.trait_resource(block.signature(), resource))
+                                if !self.is_object_handle(resource))
                     }) =>
                 {
                     result = Err(self.error(
-                        "a trait method's interface holds no resources beyond its object state and the type resources of its by-value arguments and result",
+                        "a trait method's interface holds no resources: it reads nothing through `self`, whose type it does not know",
                     ));
                     break;
                 }

@@ -1,7 +1,6 @@
-# An integer's bytes are not shown to be a pointer
+# A freed pointer copied as an integer is not converted
 
-The bytes of `w` are those of `m`, so `p` would be a pointer to the freed block.
-No law makes a pointer of an integer's written bytes, so `p` may not be read.
+The bytes of `w` are those of `m`, so `p` is a pointer to the freed block.
 
 ```c filename=t.c
 #include <stdlib.h>
@@ -18,8 +17,6 @@ int f(void) {
 ```
 
 ```click
-import click::bytes;
-
 verifying "t.c";
 
 int32 f() {
@@ -29,19 +26,13 @@ int32 f() {
     step();
     branch {
         true => { step_until(function.exit); close(); }
-        false => {}
+        false => { }
     }
-    step_until(call(memcpy, 0).entry);
-    apply(bytes::defined_unsigned(&w));
-    have defined((&w)[0]) by { close(); }
-    step();
-    apply(bytes::decode_pointer(&p));
-    have defined((&p)[0]) by { close(); }
     step_until(function.exit);
     close();
 }
 ```
 
 ```expect
-fail: could not establish `defined((&p)[0])`
+fail: use of a pointer into a freed allocation
 ```

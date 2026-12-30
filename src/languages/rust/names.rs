@@ -138,8 +138,43 @@ pub fn instance_type_arguments(instance: &str, generic: &str) -> Option<Vec<Stri
     (!arguments.is_empty()).then_some(arguments)
 }
 
-/// An inherent method instantiated at its receiver's arguments, its
-/// own arguments, or both.
+/// The generic struct and type arguments of `instance`, the name of an
+/// instance of generic struct method `generic`: `<impl Cell<i32>>::get` of
+/// `<impl Cell<T>>::get` is `Cell` at `[i32]`. `None` for any other pair.
+pub fn impl_instance_arguments(instance: &str, generic: &str) -> Option<(String, Vec<String>)> {
+    // The one `_T` segment, the `impl` type, that differs; the rest agree.
+    let segment = |name: &str, at: usize| -> Option<(String, usize)> {
+        let tail = name.get(at..)?.strip_prefix("_T")?;
+        let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
+        let length = tail[..digits].parse::<usize>().ok()?;
+        let text = tail[digits..].strip_prefix('_')?.get(..length)?;
+        Some((text.to_string(), at + 2 + digits + 1 + length))
+    };
+    for (at, _) in generic.match_indices("_T") {
+        if instance.get(..at) != Some(&generic[..at]) {
+            continue;
+        }
+        let (Some((generic_type, generic_end)), Some((instance_type, instance_end))) =
+            (segment(generic, at), segment(instance, at))
+        else {
+            continue;
+        };
+        if generic[generic_end..] != instance[instance_end..] {
+            continue;
+        }
+        for (split, _) in generic_type.match_indices("_A") {
+            let base = &generic_type[..split];
+            if instance_type_arguments(&generic_type, base).is_some()
+                && let Some(arguments) = instance_type_arguments(&instance_type, base)
+            {
+                return Some((base.to_string(), arguments));
+            }
+        }
+    }
+    None
+}
+
+/// An instance of an inherent method with type parameters of its own.
 #[derive(Debug, PartialEq, Eq)]
 pub struct GenericMethodInstance {
     /// The receiver's type, `Cell` of `Cell<i32>`, and its arguments. A type
@@ -150,21 +185,9 @@ pub struct GenericMethodInstance {
     pub arguments: Vec<String>,
 }
 
-fn segment<'a>(name: &'a str, kind: &str) -> Option<(&'a str, &'a str)> {
-    let (length, tail) = name.strip_prefix(kind)?.split_once('_')?;
-    tail.split_at_checked(length.parse().ok()?)
-}
-
-/// The unqualified identifier of a single encoded method segment.
-pub fn method_identifier(name: &str) -> Option<&str> {
-    let (method, "") = segment(name, "_I")? else {
-        return None;
-    };
-    Some(method)
-}
-
 /// `<impl Cell<i32>>::put<u8>` is generic method `<impl Cell<T>>::put` of
-/// `Cell` at `[i32]` and `[u8]`. The second list is empty for `Cell<i32>::get`.
+/// `Cell` at `[i32]` and `[u8]`. `None` for any other pair, one whose method
+/// has no type arguments included.
 pub fn method_instance(instance: &str, generic: &str) -> Option<GenericMethodInstance> {
     let (generic_item, instance_item) = (impl_item_suffix(generic)?, impl_item_suffix(instance)?);
     if generic[..generic.len() - generic_item.len()]
@@ -172,19 +195,17 @@ pub fn method_instance(instance: &str, generic: &str) -> Option<GenericMethodIns
     {
         return None;
     }
+    fn segment<'a>(name: &'a str, kind: &str) -> Option<(&'a str, &'a str)> {
+        let (length, tail) = name.strip_prefix(kind)?.split_once('_')?;
+        tail.split_at_checked(length.parse().ok()?)
+    }
     let (generic_type, generic_method) = segment(generic_item, "_T")?;
     let (instance_type, instance_method) = segment(instance_item, "_T")?;
-    let method = method_identifier(generic_method)?;
-    let (record, record_arguments) = split_type_arguments(instance_type);
-    let arguments = if instance_method == generic_method {
-        // The receiver supplies the only substitution.
-        if record_arguments.is_empty() || generic_type == instance_type {
-            return None;
-        }
-        Vec::new()
-    } else {
-        instance_type_arguments(instance_method, generic_method)?
+    let (method, "") = segment(generic_method, "_I")? else {
+        return None;
     };
+    let arguments = instance_type_arguments(instance_method, generic_method)?;
+    let (record, record_arguments) = split_type_arguments(instance_type);
     (split_type_arguments(generic_type).0 == record).then(|| GenericMethodInstance {
         record,
         record_arguments,
@@ -830,10 +851,7 @@ mod tests {
         let plain = inherent_method_name(Some(&module), &at(&[]), "put");
         let method = method_instance(&put(&at(&[]), &["u8"]), &plain).unwrap();
         assert!(method.record_arguments.is_empty());
-        let receiver_only = method_instance(&put(&at(&["u32"]), &[]), &generic).unwrap();
-        assert_eq!(receiver_only.record_arguments, ["u32"]);
-        assert!(receiver_only.arguments.is_empty());
-        assert_eq!(method_instance(&generic, &generic), None);
+        assert_eq!(method_instance(&put(&at(&["u32"]), &[]), &generic), None);
         let other = inherent_method_name(Some(&module), &at(&["T"]), "pu");
         assert_eq!(method_instance(&put(&at(&["u32"]), &["u8"]), &other), None);
     }

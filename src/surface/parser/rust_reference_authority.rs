@@ -242,15 +242,6 @@ impl DeclaredRustType {
         }
     }
 
-    /// Recover the canonical importer spelling of an owned cell.
-    pub(super) fn instance_name(&self) -> String {
-        let mut name = self.name.clone();
-        for argument in &self.arguments {
-            crate::languages::rust::names::push_type_argument(&mut name, &argument.instance_name());
-        }
-        name
-    }
-
     /// The cell a value of this type owns through itself, when its type
     /// declaration says `owns *self`: `Some(Some(t))` where a clause
     /// `owns X(*self)` gives the cell the type `X`, here `t`, and
@@ -519,26 +510,24 @@ pub(super) fn derive_reference_authority(
         {
             receiver = None;
         }
-        if let Some(implementation) = super::rust_type_resources::impl_receiver(source, index)
-            && (implementation.destructor.is_none()
-                || enum_types.contains_key(&implementation.name))
-            && let Some(close) = matching(source, implementation.path.end)
+        if let Some(start) = receiver_start(source, index)
+            && let Some(open) = (start..source.len()).find(|&at| source[at].0 == Token::LBrace)
+            && let Some(close) = matching(source, open)
+            && (start == index + 1
+                || super::rust_type_resources::signature_type(&source[start..open])
+                    .is_some_and(|name| enum_types.contains_key(&name)))
         {
-            let open = implementation.path.end;
-            receiver = Some((
-                &source[implementation.path],
-                close,
-                written.contains(&index),
-            ));
+            receiver = Some((&source[start..open], close, written.contains(&index)));
             for at in index..=open {
                 copy(&mut output, &mut moved, at);
             }
             index = open + 1;
             continue;
         }
-        // The trait-object rule supplies authority in trait blocks and
-        // their implementations. Record destructors state their own.
+        // A trait block and a trait implementation hold their object by the
+        // trait-object rule; a generic `impl` is written out at its instances.
         if (is_ident(source.get(index), "trait") || is_ident(source.get(index), "impl"))
+            && !inherent_impl_at(source, index)
             && let Some(open) = (index..source.len())
                 .find(|&at| matches!(source[at].0, Token::LBrace | Token::Semicolon))
                 .filter(|&at| source[at].0 == Token::LBrace)
@@ -556,17 +545,16 @@ pub(super) fn derive_reference_authority(
         // Written crate instances are checked at the generic declaration.
         // Their substituted signatures grant the same authority to callers.
         let instance = written.contains(&index);
-        let specialized = instance || receiver.is_some_and(|(_, _, generated)| generated);
         let start = output.len();
         if is_ident(source.get(index), "fn")
-            && (!declared_elsewhere || specialized)
+            && (!declared_elsewhere || instance || receiver.is_some_and(|(_, _, written)| written))
             && let Some(next) = rewrite_function(
                 source,
                 index,
                 instance,
                 Types {
                     ownership,
-                    instance: specialized,
+                    instance,
                     structs: struct_layouts,
                     enums: enum_types,
                     receiver: receiver.map(|(path, _, _)| path),
@@ -584,6 +572,42 @@ pub(super) fn derive_reference_authority(
         index += 1;
     }
     Ok((output, moved))
+}
+
+/// A Drop implementation borrows its enum in just the same way as a
+/// function taking an explicit mutable reference to that enum.
+fn receiver_start(source: &[Spanned], index: usize) -> Option<usize> {
+    if inherent_impl_at(source, index) {
+        return Some(index + 1);
+    }
+    if !is_ident(source.get(index), "impl") {
+        return None;
+    }
+    let mut at = index + 1;
+    if matches!(source.get(at), Some((Token::LessThan, _))) {
+        at = matching(source, at)? + 1;
+    }
+    ((is_ident(source.get(at), "Drop") || is_ident(source.get(at), "Destruct"))
+        && is_ident(source.get(at + 1), "for"))
+    .then_some(at + 2)
+}
+
+/// `impl Type {`: an inherent `impl` block, which names no trait and no
+/// type parameters.
+pub(super) fn inherent_impl_at(source: &[Spanned], index: usize) -> bool {
+    if !is_ident(source.get(index), "impl") {
+        return false;
+    }
+    let mut at = index + 1;
+    while let Some((token, _)) = source.get(at) {
+        match token {
+            Token::Ident(word) if word == "for" => return false,
+            Token::Ident(_) | Token::ColonColon => at += 1,
+            Token::LBrace => return true,
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// Writes the `fn` item at `index` with the clauses its reference
@@ -612,7 +636,11 @@ fn rewrite_function(
     if instance {
         // Library instances have their own explicit interface. In particular
         // a slot operation may transfer the value without opening its payload.
-        if super::rust_type_resources::signature_type(&source[index + 1..after_name])
+        let path = source[index + 1..after_name]
+            .iter()
+            .map(|(token, _)| token.clone())
+            .collect::<Vec<_>>();
+        if path_type_name(&path)
             .is_some_and(|name| crate::languages::rust::standard_library::is_library_generic(&name))
         {
             return Ok(None);
@@ -755,7 +783,7 @@ fn reference_parameter(tokens: &[Spanned], types: Types<'_>) -> Option<Reference
         let referent = if imported_value(receiver, types) {
             Referent::Enum(tokens)
         } else {
-            record_referent(receiver, types)?
+            record_referent(&tokens, types)?
         };
         return Some(ReferenceParameter {
             name: "self".into(),
@@ -822,7 +850,13 @@ fn reference_parameter(tokens: &[Spanned], types: Types<'_>) -> Option<Reference
         ] if option == "Option" && rust_syntax::rust_scalar_type(scalar).is_some() => {
             Referent::Value
         }
-        path => record_referent(path, types)?,
+        path => record_referent(
+            &path
+                .iter()
+                .map(|(token, _)| token.clone())
+                .collect::<Vec<_>>(),
+            types,
+        )?,
     };
     Some(ReferenceParameter {
         name: name.clone(),
@@ -831,10 +865,30 @@ fn reference_parameter(tokens: &[Spanned], types: Types<'_>) -> Option<Reference
     })
 }
 
+/// The importer name of a plain path type, `a::b::C`.
+pub(super) fn path_type_name(path: &[Token]) -> Option<String> {
+    let segments = path
+        .iter()
+        .enumerate()
+        .map(|(at, token)| match (at % 2, token) {
+            (0, Token::Ident(segment)) => Some(Some(segment.as_str())),
+            (1, Token::ColonColon) => Some(None),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
+    if segments.is_empty() || path.len().is_multiple_of(2) {
+        return None;
+    }
+    Some(crate::languages::rust::names::path_name(&segments))
+}
+
 /// A crate enum, or a struct of scalar fields, at `path`: `*x` names all of
 /// a value of it.
-fn record_referent(path: &[Spanned], types: Types<'_>) -> Option<Referent> {
-    let name = super::rust_type_resources::signature_type(path)?;
+fn record_referent(path: &[Token], types: Types<'_>) -> Option<Referent> {
+    let name = path_type_name(path)?;
     if types.enums.contains_key(&name) {
         return Some(Referent::Value);
     }
@@ -1180,21 +1234,6 @@ mod tests {
         // Outside the block, `self` names nothing the rule knows.
         let unchanged = "impl m :: Cell { } fn f ( & self ) { }";
         assert_eq!(derived(unchanged).unwrap(), unchanged);
-    }
-
-    #[test]
-    fn inherent_methods_transfer_arguments_from_both_binder_lists() {
-        let signature =
-            "impl < A > m :: Holder < A > { fn replace < B > ( & self , a : A , b : B ) -> A";
-        let written = derived(&format!("{signature} {{ views * self ; }} }}")).unwrap();
-        assert!(written.contains("consumes A ( a ) ;"), "{written}");
-        assert!(written.contains("consumes B ( b ) ;"), "{written}");
-        assert!(written.contains("produces A ( result ) ;"), "{written}");
-        assert_eq!(written.matches("views * self").count(), 1, "{written}");
-
-        let implementation =
-            "impl < A > m :: Trait < A > for m :: Holder { fn call ( & self , a : A ) { } }";
-        assert_eq!(derived(implementation).unwrap(), implementation);
     }
 
     #[test]

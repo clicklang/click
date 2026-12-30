@@ -354,9 +354,6 @@ impl ProgramStatement {
                     })
                     .collect(),
             },
-            Self::DeclareStatic { names } => Self::DeclareStatic {
-                names: names.clone(),
-            },
             Self::EndAutomaticLifetimes { names, steps } => Self::EndAutomaticLifetimes {
                 steps: steps.clone(),
                 names: names.clone(),

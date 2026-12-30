@@ -4,14 +4,14 @@
 
 use super::*;
 
-/// Converting one argument to a `void *` parameter reads declarations by name, not by
+/// Adapting one memory-library argument reads declarations by name, not by
 /// walking the declaration set. The measured work is independent of unrelated
 /// globals and declarations and proportional to the explicit argument count.
 #[test]
-fn void_pointer_argument_conversion_ignores_unrelated_declarations() {
+fn memory_library_argument_adaptation_ignores_unrelated_declarations() {
     let mut samples = Vec::new();
     for count in [16, 64, 256, 1024] {
-        let mut source = String::from("void copy(void *d, const void *s, unsigned long n);");
+        let mut source = String::from("void *memcpy(void *d, const void *s, unsigned long n);");
         for index in 0..count {
             source.push_str(&format!("int g{index}; int f{index}(int x);"));
         }
@@ -34,7 +34,7 @@ fn void_pointer_argument_conversion_ignores_unrelated_declarations() {
                 for _ in 0..calls {
                     let mut argument =
                         CExpression::AddressOf(Box::new(CExpression::Variable("value".into())));
-                    parser.convert_to_void_pointer_parameter(Some("copy"), 0, &mut argument);
+                    parser.adapt_library_memory_argument(Some("memcpy"), 0, &mut argument);
                     assert!(matches!(
                         argument,
                         CExpression::Cast {

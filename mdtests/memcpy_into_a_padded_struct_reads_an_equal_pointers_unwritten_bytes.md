@@ -1,7 +1,7 @@
-# A copy through an equal pointer carries unwritten bytes
+# A copy into a padded struct asks about its source under every name
 
-`r` is the unwritten buffer, and `s` is another name for it. The copy leaves the
-fields of `*d` as unwritten as the buffer, so `d->x` is not read.
+`r` is the unwritten buffer, and `s` is another name for it. The copy would
+leave the fields of `*d` unwritten.
 
 ```c filename=padding.c
 #include <string.h>
@@ -36,5 +36,5 @@ int32 g() {
 ```
 
 ```expect
-fail: read of uninitialized storage
+fail: representation copy with a possibly uninitialized source
 ```

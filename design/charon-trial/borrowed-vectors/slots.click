@@ -78,28 +78,8 @@ fn borrowed_vectors::extract<T>(x: T) -> T {
     have vec::get(v, 0u64) == Option<Box<T>>::None;
     unfold(Box<T>(value));
     have *value == x;
-    let push = statement(4).call(0).entry;
-    step_until(statement(5).call(0).entry);
-    have vec::len(v) == 2u64;
-    have vec::get(v, 1u64) == Option<Box<T>>::None;
-    instantiate(forall (k: usize) { k < vec::len(at(push, v)) implies vec::get(v, k) == vec::get(at(push, v), k) }, 0u64);
-    have vec::get(v, 0u64) == vec::get(at(push, v), 0u64) by {
-        apply(0u64 < vec::len(at(push, v)) implies vec::get(v, 0u64) == vec::get(at(push, v), 0u64));
-    }
-    have vec::get(v, 0u64) == Option<Box<T>>::None;
-    have forall (j: usize) { j < vec::len(v) implies Destruct::ready<Option<Box<T>>>(vec::get(v, j)) } by {
-        intro() {
-            intro() {
-                have j < 2u64;
-                if j == 0u64 { close(); } else {
-                    have j == 1u64;
-                    close();
-                }
-            }
-        }
-    }
     step_until(statement(6).entry);
-    have *value == at(statement(5).call(Vec::drop<core::option::Option<Box<T>>>, 0).entry, *value);
+    have *value == at(statement(5).call(mem::drop<alloc::vec::Vec<core::option::Option<Box<T>>>>, 0).entry, *value);
     have *value == x;
     step_until(function.exit);
 }
@@ -221,7 +201,6 @@ fn borrowed_vectors::write_box(v: &mut Vec<Box<u32>>, i: usize, x: u32) -> u32 {
 // Assignment drops the old payload, including its box, when present.
 fn borrowed_vectors::overwrite<T>(v: &mut Vec<Option<Box<T>>>, i: usize, x: Option<Box<T>>) {
     requires i < v.len();
-    requires forall (q: Option<Box<T>>) { v[i] == q implies Destruct::ready<Option<Box<T>>>(q) };
     ensures v[i] == x;
     ensures v.len() == old(v.len());
 } by {
@@ -231,11 +210,6 @@ fn borrowed_vectors::overwrite<T>(v: &mut Vec<Option<Box<T>>>, i: usize, x: Opti
         Option::Some(b) => {
             unfold(Option<Box<T>>(*slot));
             unfold(Box<T>(b));
-            have old(v[i]) == Option<Box<T>>::Some(b);
-            instantiate(forall (q: Option<Box<T>>) { old(v[i]) == q implies old(Destruct::ready<Option<Box<T>>>(q)) }, Option<Box<T>>::Some(b));
-            have separate(memory(*v), memory((b as (uint8*))[0..sizeof(T)]));
-            have separate(memory(*slot), memory((b as (uint8*))[0..sizeof(T)]));
-            have *b == old(*b);
             have *slot == Option<Box<T>>::Some(b);
             step_until(function.exit);
         },
@@ -335,12 +309,10 @@ fn borrowed_vectors::replace_slot<T>(slot: &mut Option<Box<T>>, value: T) -> Opt
 // Move an arbitrary owner through a directly borrowed slot.
 fn borrowed_vectors::store_any<T>(v: &mut Vec<T>, i: usize, x: T) {
     requires i < v.len();
-    requires Destruct::ready<T>(v[i]);
     ensures v[i] == x;
 }
 
 fn borrowed_vectors::store<T>(slot: &mut T, x: T) {
-    requires Destruct::ready<T>(*slot);
     owns *slot;
     consumes T(*slot);
     consumes T(x);
@@ -373,8 +345,6 @@ fn borrowed_vectors::inline_read<C: Copy>(v: &Vec<Option<Box<C>>>, i: usize, oth
 // In the None arm, Rust drops x instead. Neither case requires Copy.
 fn borrowed_vectors::update<T>(v: &mut Vec<Option<Box<T>>>, i: usize, x: T) {
     requires i < v.len();
-    requires forall (q: Option<Box<T>>) { v[i] == q implies Destruct::ready<Option<Box<T>>>(q) };
-    requires v[i] == Option<Box<T>>::None implies Destruct::ready<T>(x);
     ensures v.len() == old(v.len());
     ensures forall (k: usize) { k < v.len() and k != i implies v[k] == old(v[k]) };
     ensures match v[i] { Option::Some(b) => (*b == x), Option::None => true };
@@ -385,8 +355,6 @@ fn borrowed_vectors::update<T>(v: &mut Vec<Option<Box<T>>>, i: usize, x: T) {
     have *slot == old(v[i]);
     match *slot {
         Option::None => {
-            have old(v[i]) == Option<Box<T>>::None;
-            have Destruct::ready<T>(x);
             step_until(function.exit);
             have *v == at(call(mem::drop<T>, 1).entry, *v);
         },
@@ -397,10 +365,6 @@ fn borrowed_vectors::update<T>(v: &mut Vec<Option<Box<T>>>, i: usize, x: T) {
             // The implicit drop consumes the old T while the box stays in place.
             step_until(call(1).entry);
             have *slot == Option<Box<T>>::Some(p);
-            have old(v[i]) == Option<Box<T>>::Some(p);
-            instantiate(forall (q: Option<Box<T>>) { old(v[i]) == q implies old(Destruct::ready<Option<Box<T>>>(q)) }, Option<Box<T>>::Some(p));
-            have separate(memory(*v), memory((p as (uint8*))[0..sizeof(T)]));
-            have *p == old(*p);
             step();
             have *slot == at(call(1).entry, *slot);
             step_until(call(2).entry);

@@ -27447,8 +27447,7 @@ int32 distinct(int32* q, int32 j) {
 /// from being decided without a proof.
 #[test]
 fn a_non_null_requirement_on_a_pointer_to_a_pointer_expands_and_replays() {
-    let source = r#"import click::bytes;
-verifying "a.c";
+    let source = r#"verifying "a.c";
 
 int32 parameter(struct node *p, struct node *next, uint64 n) {
     requires n <= 8;
@@ -27471,14 +27470,6 @@ int32 element(struct node *next, uint64 n) {
 int32 member(struct holder *h, struct node *p) {
     owns h->n;
     ensures result == 1;
-} by {
-    apply(bytes::decode_pointer(&p));
-    have defined((&p)[0]) by { close(); }
-    step();
-    apply(bytes::decode_pointer(&h->n));
-    have defined(h->n) by { close(); }
-    step();
-    close();
 }
 "#;
     let sources = [(
@@ -33631,8 +33622,7 @@ fn expansions_around_byte_copies_replay() {
         (
             "void f(unsigned char *a, unsigned char *b, unsigned long n) { memcpy(b, a, n - 1); }",
             "void f(uint8* a, uint8* b, uint64 n) { requires 2u64 < n; requires n < 1000u64; \
-             views a[0..n]; consumes b[0..n]; produces uninitialized(b[0..n]); \
-             ensures true; } by { step(); }",
+             views a[0..n]; owns b[0..n]; ensures true; } by { step(); }",
             "requires ((n - 1) as uint64) == 0u64 implies b != 0",
         ),
         (
@@ -33646,47 +33636,27 @@ fn expansions_around_byte_copies_replay() {
              int f(void) { struct pair a[2]; a[1].tag = 1; a[1].value = 7; \
              memmove(a, a + 1, sizeof(struct pair)); return a[0].value; }",
             "int32 f() { ensures result == 7; } by { step_until(statement(3).entry); \
-             apply(bytes::decode_signed(&a[1].value)); \
-             have defined(a[1].value) by { close(); } \
-             step(memmove, { before: 0u64, after: 8u64 }); \
-             apply(bytes::representation_part(a as (uint8*), \
-             at(call(memmove, 0).entry, (a + 1) as (uint8*)), 8u64, 4u64, 4u64)); \
-             apply(bytes::decode_signed(&a[0].value)); \
-             have defined(a[0].value) by { close(); } }",
-            "as (struct pair *)) as (uint8 *))",
-        ),
-        (
-            "struct pair { char tag; int value; }; \
-             int f(void) { struct pair a; struct pair b; b.tag = 1; b.value = 7; \
-             memcpy(&a, &b, sizeof(struct pair)); return a.value; }",
-            "int32 f() { ensures result == 7; } by { step_until(call(memcpy, 0).entry); \
-             apply(bytes::decode_signed(&b.value)); have defined(b.value) by { close(); } step(); \
-             apply(bytes::representation_part(&a as (uint8*), \
-             at(call(memcpy, 0).entry, &b as (uint8*)), 8u64, 4u64, 4u64)); \
-             apply(bytes::decode_signed(&a.value)); have defined(a.value) by { close(); } }",
-            "representation(((&(a.value) as Pointer) as (uint8 *)), 0u64, 4u64)",
+             step(memmove, { before: 0u64, after: 8u64 }); }",
+            "as (struct pair *)) as (const uint8 *))",
         ),
         (
             "void f(int *a) { memmove(a, a + 1, sizeof(int)); }",
-            "void f(int32* a) { consumes a[0..2]; \
-             produces uninitialized(a[0..2]); ensures true; } \
+            "void f(int32* a) { owns a[0..2]; ensures true; } \
              by { step(memmove, { before: 4u64, after: 0u64 }); }",
-            "requires defined(((((a + 1) as Pointer) as (uint8 *)) + 4u64))",
+            "requires defined(((((a + 1) as Pointer) as (const uint8 *)) + 4u64))",
         ),
         // An array member of an indexed struct has no `->` place to name it.
         (
             "struct p { int y; int x[4]; }; \
              void f(struct p *a) { memmove(a[1].x + 1, a[1].x, 12); }",
-            "void f(struct p* a) { consumes a[0..2]; \
-             produces uninitialized(a[0..2]); ensures true; } \
+            "void f(struct p* a) { owns a[0..2]; ensures true; } \
              by { step(memmove, { before: 4u64, after: 0u64 }); }",
             "load<int32[4]>(byte_offset(",
         ),
         (
             "struct in { int u; int v; }; struct p { int y; struct in s[3]; }; \
              void f(struct p *a) { memmove(a[1].s + 1, a[1].s, 16); }",
-            "void f(struct p* a) { consumes a[0..2]; \
-             produces uninitialized(a[0..2]); ensures true; } \
+            "void f(struct p* a) { owns a[0..2]; ensures true; } \
              by { step(memmove, { before: 8u64, after: 0u64 }); }",
             "load<struct in[3]>(byte_offset(",
         ),
@@ -33708,27 +33678,18 @@ fn byte_copies_from_typed_places_round_trip() {
         (
             "void f(int *a) { memmove(a, a + 1, sizeof(int)); }",
             "void f(int32* a) { owns a[0..2]; ensures true; } \
-             by { apply(bytes::decode_signed(&a[1])); have defined(a[1]) by { close(); } \
-             step(memmove, { before: 0u64, after: 4u64 }); \
-             apply(bytes::decode_signed(&a[0])); have defined(a[0]) by { close(); } }",
+             by { step(memmove, { before: 0u64, after: 4u64 }); }",
         ),
         (
             "int f(void) { int a[2]; a[0] = 1; a[1] = 2; \
              memmove(a, a + 1, sizeof(int)); return a[0]; }",
             "int32 f() { ensures result == 2; } by { step_until(statement(3).entry); \
-             apply(bytes::decode_signed(&a[1])); have defined(a[1]) by { close(); } \
-             step(memmove, { before: 0u64, after: 4u64 }); \
-             apply(bytes::decode_signed(&a[0])); have defined(a[0]) by { close(); } }",
+             step(memmove, { before: 0u64, after: 4u64 }); }",
         ),
         (
             "struct two { int left; int right; }; int f(void) { struct two x; struct two y; \
              y.left = 1; y.right = 2; memcpy(&x, &y, sizeof(x)); return x.right; }",
-            "int32 f() { ensures result == 2; } by { step_until(call(memcpy, 0).entry); \
-             apply(bytes::decode_signed(&y.right)); have defined(y.right) by { close(); } step(); \
-             apply(bytes::representation_part(&x as (uint8*), \
-             at(call(memcpy, 0).entry, &y as (uint8*)), 8u64, 4u64, 4u64)); \
-             apply(bytes::decode_signed(&x.right)); have defined(x.right) by { close(); } \
-             step(); close(); }",
+            "int32 f() { ensures result == 2; }",
         ),
     ] {
         let source = format!("import click::bytes; verifying \"copy.c\"; {contract}");

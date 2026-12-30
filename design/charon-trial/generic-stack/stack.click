@@ -19,7 +19,6 @@ resource nodes<T>(link: Option<Box<generic_stack::Node<T>>>) {
         Chain::Cons(p, v, rest, links) => {
             owns allocation(p, sizeof(generic_stack::Node<T>));
             owns *p;
-            owns T(p.value);
             owns tail: nodes<T>(p.next);
             fact link == Option<Box<generic_stack::Node<T>>>::Some(p);
             fact p != 0;
@@ -73,49 +72,14 @@ theorem length_nonnegative<T>(xs: List<T>) {
     }
 }
 
-// Keep the consuming operation in the contract, where it specializes
-// at the element type. Membership depends only on the list model.
-function listed<T>(xs: List<T>, value: T) -> Bool
-    decreases xs
-{
-    match xs {
-        List::Nil => false,
-        List::Cons(v, tail) => (v == value or listed(tail, value)),
-    }
-}
-
-theorem listed_tail<T>(v: T, tail: List<T>, x: T) {
-    requires listed(tail, x);
-    ensures listed(List::Cons(v, tail), x) by {
-        reveal(listed(List::Cons(v, tail), x));
-        if v == x { close(); } else { close(); }
-    }
-}
-
-theorem listed_singleton<T>(x: T, y: T) {
-    requires listed(List::Cons(x, List<T>::Nil), y);
-    ensures x == y by {
-        reveal(listed(List::Cons(x, List<T>::Nil), y));
-        reveal(listed(List<T>::Nil, y));
-        if x == y { close(); } else {
-            have listed(List::Cons(x, List<T>::Nil), y) == listed(List<T>::Nil, y) by {
-                rewrite(listed(List::Cons(x, List<T>::Nil), y), (if x == y { true } else { listed(List<T>::Nil, y) }));
-                close();
-            }
-            close();
-        }
-    }
-}
-
-// Drop the current element, then drop the next box recursively.
+// The compiler's drop of a node drops its `next` box, which drops that
+// node in turn and frees it; the node's value, of the abstract `T`, has no
+// drop at the scalar types the stack is used at.
 impl<T> Destruct for generic_stack::Node<T> {
     fn drop_glue(&mut self) {
         owns self.value;
-        consumes T(self.value);
-        requires Destruct::ready<T>(self.value);
         owns self.next;
         consumes rest: nodes<T>(self.next);
-        requires forall (x: T) { listed(rest.values, x) implies Destruct::ready<T>(x) };
         decreases rest;
     } by {
         match rest.chain {
@@ -124,22 +88,7 @@ impl<T> Destruct for generic_stack::Node<T> {
                 step_until(function.exit);
             }
             Chain::Cons(ptr, v, tail_values, tail_nodes) => {
-                have remaining_ready: forall (x: T) {
-                    listed(rest.values, x) implies Destruct::ready<T>(x)
-                };
                 let { tail: tail } = unfold(rest);
-                reveal(listed(List::Cons(v, tail_values), v));
-                instantiate(remaining_ready, v);
-                have Destruct::ready<T>(ptr.value);
-                have forall (x: T) { listed(tail.values, x) implies Destruct::ready<T>(x) } by {
-                    intro() {
-                        intro() {
-                            apply(listed_tail(v, tail_values, x));
-                            instantiate(remaining_ready, x);
-                            close();
-                        }
-                    }
-                }
                 step_until(function.exit);
             }
         }
@@ -152,7 +101,6 @@ impl<T> Destruct for generic_stack::Stack<T> {
         owns self.head;
         owns self.len;
         consumes rest: nodes<T>(self.head);
-        requires forall (x: T) { listed(rest.values, x) implies Destruct::ready<T>(x) };
     } by {
         match rest.chain {
             Chain::Nil => {
@@ -160,22 +108,7 @@ impl<T> Destruct for generic_stack::Stack<T> {
                 step_until(function.exit);
             }
             Chain::Cons(ptr, v, tail_values, tail_nodes) => {
-                have remaining_ready: forall (x: T) {
-                    listed(rest.values, x) implies Destruct::ready<T>(x)
-                };
                 let { tail: tail } = unfold(rest);
-                reveal(listed(List::Cons(v, tail_values), v));
-                instantiate(remaining_ready, v);
-                have Destruct::ready<T>(ptr.value);
-                have forall (x: T) { listed(tail.values, x) implies Destruct::ready<T>(x) } by {
-                    intro() {
-                        intro() {
-                            apply(listed_tail(v, tail_values, x));
-                            instantiate(remaining_ready, x);
-                            close();
-                        }
-                    }
-                }
                 step_until(function.exit);
             }
         }
@@ -205,9 +138,6 @@ impl<T> generic_stack::Stack<T> {
         produces after: nodes<T>(self.head);
         requires to_integer(self.len) == length(before.values);
         requires self.len < 18446744073709551615usize;
-        // A caller can read both fields after handing over the node chain.
-        ensures defined(self.head);
-        ensures defined(self.len);
         ensures after.values == List::Cons(value, old(before.values));
         ensures to_integer(self.len) == length(after.values);
     } by {
@@ -241,7 +171,6 @@ impl<T> generic_stack::Stack<T> {
                     values: List<T>::Nil,
                     chain: Chain<Box<generic_stack::Node<T>>, T>::Nil
                 });
-                fold(Option<T>(Option<T>::None));
                 reveal(first(List<T>::Nil));
                 reveal(rest(List<T>::Nil));
             }
@@ -258,7 +187,6 @@ impl<T> generic_stack::Stack<T> {
                 reveal(first(List::Cons(v, tail_values)));
                 reveal(rest(List::Cons(v, tail_values)));
                 step_until(function.exit);
-                fold(Option<T>(Option<T>::Some(v)));
                 match tail_nodes {
                     Chain::Nil => {
                         finish();
@@ -319,23 +247,4 @@ fn generic_stack::round_trip(x: u32) -> Option<u32> {
     let { after: remaining } = step(generic_stack::Stack::<u32>::pop, { before: pushed });
     step_until(function.exit);
     reveal(first(List::Cons(x, List<u32>::Nil)));
-}
-
-// Leaving the value on the stack invokes its consuming operation.
-fn generic_stack::drop_singleton<T>(x: T) {
-    requires Destruct::ready<T>(x);
-} by {
-    step_until(statement(0).call(0).entry);
-    let { after: empty } = step(generic_stack::Stack::<T>::new);
-    step_until(statement(1).call(0).entry);
-    let { after: pushed } = step(generic_stack::Stack::<T>::push, { before: empty });
-    have forall (y: T) { listed(pushed.values, y) implies Destruct::ready<T>(y) } by {
-        intro() {
-            intro() {
-                apply(listed_singleton(x, y));
-                close();
-            }
-        }
-    }
-    step_until(function.exit);
 }

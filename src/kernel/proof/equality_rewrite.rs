@@ -234,7 +234,7 @@ use crate::kernel::machine_integer::modular;
 use crate::kernel::test_terms as roots;
 use crate::kernel::*;
 use crate::kernel::{OffsetTree, OffsetView};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// A checked goal refinement and its path-local load-transport evidence.
@@ -568,30 +568,21 @@ pub fn rewrite_proposition_by_exact_equality(
 }
 
 /// Whether `equality` replaces some occurrence in `goal`. Smart planning
-/// uses it to skip a rewrite that cannot apply or whose result it could not
-/// write (see `equality_rewrite_result`); it has no proof authority, and the
-/// checked `rewrite` step decides.
+/// uses it to skip a rewrite that cannot apply; it has no proof authority,
+/// and the checked `rewrite` step decides.
 pub fn equality_rewrite_applies(goal: &Proposition, equality: &Proposition) -> bool {
     equality_rewrite_result(goal, equality).is_some()
 }
 
 /// The goal that `equality` rewrites `goal` to, when it replaces some
 /// occurrence. Like `equality_rewrite_applies`, it has no proof authority.
-///
-/// `None` also where the result would lose the member a pointer is limited
-/// to. `memcpy(d, ..)` returns `d` as a byte pointer; replacing `d` by that
-/// result in `(&d->x as Pointer) as (uint8*)` leaves four bytes at an address
-/// with no struct to name `x` by, which no Surface text states. The search
-/// does not emit that step. The equality's other direction stays available,
-/// and so does the step where an author writes it.
 pub fn equality_rewrite_result(goal: &Proposition, equality: &Proposition) -> Option<Proposition> {
     if equality_is_vacuous(equality) {
         return None;
     }
-    let loses_member = Cell::new(false);
-    rewrite_with_admitted_equality_noting(goal, equality, &loses_member)
+    rewrite_with_admitted_equality(goal, equality)
         .ok()
-        .filter(|rewritten| !loses_member.get() && rewritten != goal)
+        .filter(|rewritten| rewritten != goal)
 }
 
 /// Rewrite `goal` by an admitted equality. A native comparison goal is the
@@ -604,17 +595,7 @@ fn rewrite_with_admitted_equality(
     goal: &Proposition,
     equality: &Proposition,
 ) -> Result<Proposition, String> {
-    rewrite_with_admitted_equality_noting(goal, equality, &Cell::new(false))
-}
-
-/// [`rewrite_with_admitted_equality`], setting `loses_member` when the result
-/// has a pointer whose member no longer has a struct to name it by.
-fn rewrite_with_admitted_equality_noting(
-    goal: &Proposition,
-    equality: &Proposition,
-    loses_member: &Cell<bool>,
-) -> Result<Proposition, String> {
-    let exact = rewrite_with_admitted_equality_reading(goal, equality, None, loses_member);
+    let exact = rewrite_with_admitted_equality_as_written(goal, equality);
     if exact.is_ok() {
         return exact;
     }
@@ -642,7 +623,6 @@ fn rewrite_with_admitted_equality_noting(
                         original: equality,
                         written: &written,
                     }),
-                    loses_member,
                 ) {
                     return Ok(rewritten);
                 }
@@ -665,9 +645,7 @@ fn rewrite_with_admitted_equality_noting(
                 goal,
             )
         {
-            if let Ok(rewritten) =
-                rewrite_with_admitted_equality_reading(&reading, equality, None, loses_member)
-            {
+            if let Ok(rewritten) = rewrite_with_admitted_equality_as_written(&reading, equality) {
                 return Ok(native_reading(rewritten));
             }
         }
@@ -812,12 +790,11 @@ fn native_reading(reading: Proposition) -> Proposition {
     reading
 }
 
-#[cfg(test)]
 fn rewrite_with_admitted_equality_as_written(
     goal: &Proposition,
     equality: &Proposition,
 ) -> Result<Proposition, String> {
-    rewrite_with_admitted_equality_reading(goal, equality, None, &Cell::new(false))
+    rewrite_with_admitted_equality_reading(goal, equality, None)
 }
 
 /// Cheap O(1) filter for whether either operand of a native machine comparison
@@ -880,7 +857,6 @@ fn rewrite_with_admitted_equality_reading(
     goal: &Proposition,
     equality: &Proposition,
     projected: Option<ProjectedEquality<'_>>,
-    loses_member: &Cell<bool>,
 ) -> Result<Proposition, String> {
     if equality_is_vacuous(equality) {
         return Ok(goal.clone());
@@ -889,7 +865,7 @@ fn rewrite_with_admitted_equality_reading(
     let equality = byte_equality.as_ref().unwrap_or(equality);
     let binding_equality = projected.map_or(equality, |projection| projection.original);
     if let Some(rewritten) =
-        rewrite_equality_occurrences(goal, equality, projected, binding_equality, loses_member)?
+        rewrite_equality_occurrences(goal, equality, projected, binding_equality)?
     {
         return Ok(rewritten);
     }
@@ -908,7 +884,7 @@ fn rewrite_with_admitted_equality_reading(
             true,
         );
         if let Some(rewritten) =
-            rewrite_equality_occurrences(goal, &reading, None, binding_equality, loses_member)?
+            rewrite_equality_occurrences(goal, &reading, None, binding_equality)?
         {
             return Ok(rewritten);
         }
@@ -970,7 +946,6 @@ fn rewrite_equality_occurrences(
     equality: &Proposition,
     projected: Option<ProjectedEquality<'_>>,
     binding_equality: &Proposition,
-    loses_member: &Cell<bool>,
 ) -> Result<Option<Proposition>, String> {
     enum RewriteTask<'a> {
         Visit(&'a Proposition),
@@ -1105,7 +1080,7 @@ fn rewrite_equality_occurrences(
                     let rewritten = if let Some(projection) = projected {
                         rewrite_atomic_by_word_equality(selected, equality, projection.written)
                     } else {
-                        rewrite_atomic_proposition_noting(selected, equality, loses_member)
+                        rewrite_atomic_proposition_by_exact_equality(selected, equality)
                     };
                     match rewritten {
                         Ok(Proposition::ConditionIs(condition, value)) => {
@@ -1799,18 +1774,9 @@ fn boolean_equality_literal_claim(
     }
 }
 
-#[cfg(test)]
 fn rewrite_atomic_proposition_by_exact_equality(
     goal: &Proposition,
     equality: &Proposition,
-) -> Result<Proposition, AtomicRewriteRefusal> {
-    rewrite_atomic_proposition_noting(goal, equality, &Cell::new(false))
-}
-
-fn rewrite_atomic_proposition_noting(
-    goal: &Proposition,
-    equality: &Proposition,
-    loses_member: &Cell<bool>,
 ) -> Result<Proposition, AtomicRewriteRefusal> {
     if let Proposition::ConditionIs(condition, true) = equality {
         if let Some(result) = pointer_terms::substitute(goal, condition) {
@@ -1859,13 +1825,6 @@ fn rewrite_atomic_proposition_noting(
                 ));
             }
             if rewritten != *goal {
-                // A byte pointer has no struct whose member can be named.
-                if rewrite.moved_member_limit
-                    && (right.program_type().is_character_pointer()
-                        || right.program_type() == ProgramType::Void.ptr())
-                {
-                    loses_member.set(true);
-                }
                 return Ok(decided_address_test(rewritten));
             }
             if left.bounds().is_some()
@@ -1885,13 +1844,12 @@ fn rewrite_atomic_proposition_noting(
                 left.address().shared().clone(),
                 right.address().shared().clone(),
             ]);
-            return rewrite_atomic_proposition_noting(
+            return rewrite_atomic_proposition_by_exact_equality(
                 goal,
                 &Proposition::condition_is(
                     StoredConditionTerm::from_root(addresses).expect("address equality is Boolean"),
                     true,
                 ),
-                loses_member,
             );
         }
     }
@@ -4035,54 +3993,6 @@ mod tests {
             assert!(left.same_predicate_operand(MachineOperandView::Shared(&operand)));
             assert_eq!(right.written_word32(), Some(255));
             assert!(!root.has_cached_native_argument());
-        }
-    }
-
-    #[test]
-    fn planning_skips_a_rewrite_that_loses_a_member() {
-        let _session = VerificationSession::enter();
-        let from = Address::symbolic(Variable(982_895));
-        let to = Address::symbolic(Variable(982_896));
-        let member = from.with_offset(AddressOffset::constant(16));
-        // `(&d->x as Pointer) as (uint8*)`: a byte pointer kept to `x`.
-        let limited = Pointer::new(member.clone(), ProgramType::UInt8.ptr())
-            .with_provenance(from.clone())
-            .with_bounds(Some(SubobjectBounds::constant(member.clone(), 4)));
-        // `(uint8*)d + 16`: the same byte with no member to lose.
-        let whole = Pointer::new(member, ProgramType::UInt8.ptr()).with_provenance(from.clone());
-        let other = Pointer::new(
-            Address::symbolic(Variable(982_897)),
-            ProgramType::UInt8.ptr(),
-        );
-        let equal = |left: &Pointer, right: &Pointer| {
-            Proposition::condition_is(
-                StoredConditionTerm::from_root(KernelTerm::pointer_equal_raw([
-                    left.clone().into_shared(),
-                    right.clone().into_shared(),
-                ]))
-                .unwrap(),
-                true,
-            )
-        };
-        let block = |address: &Address, ty: &ProgramType| Pointer::new(address.clone(), ty.ptr());
-        for (ty, loses) in [
-            (ProgramType::UInt8, true),
-            (ProgramType::Void, true),
-            (ProgramType::Int32, false),
-        ] {
-            let equality = equal(&block(&from, &ty), &block(&to, &ty));
-            for (pointer, loses) in [(&limited, loses), (&whole, false)] {
-                let goal = equal(pointer, &other);
-                // The step itself stays available to an author.
-                let rewritten = rewrite_with_admitted_equality(&goal, &equality).unwrap();
-                assert_ne!(rewritten, goal);
-                assert_eq!(
-                    equality_rewrite_result(&goal, &equality),
-                    (!loses).then_some(rewritten),
-                    "{ty:?}"
-                );
-                assert_eq!(equality_rewrite_applies(&goal, &equality), !loses);
-            }
         }
     }
 

@@ -66,10 +66,8 @@ void copy_int(int32 *d, const int32 *s) {
     ensures d[0] == old(s[0]);
 } by {
     apply(bytes::decode_signed(s));
-    have defined(s[0]) by { close(); }
     step();
     apply(bytes::decode_signed(d));
-    have defined(d[0]) by { close(); }
     step();
     close();
 }
@@ -80,10 +78,8 @@ void copy_byte(int8 *d, const int8 *s) {
     ensures d[0] == old(s[0]);
 } by {
     apply(bytes::decode_signed(s));
-    have defined(s[0]) by { close(); }
     step();
     apply(bytes::decode_signed(d));
-    have defined(d[0]) by { close(); }
     step();
     close();
 }
@@ -94,10 +90,8 @@ void copy_short(uint16 *d, const uint16 *s) {
     ensures d[0] == old(s[0]);
 } by {
     apply(bytes::decode_unsigned(s));
-    have defined(s[0]) by { close(); }
     step();
     apply(bytes::decode_unsigned(d));
-    have defined(d[0]) by { close(); }
     step();
     close();
 }
@@ -108,10 +102,8 @@ void copy_word(uint64 *d, const uint64 *s) {
     ensures d[0] == old(s[0]);
 } by {
     apply(bytes::decode_unsigned(s));
-    have defined(s[0]) by { close(); }
     step();
     apply(bytes::decode_unsigned(d));
-    have defined(d[0]) by { close(); }
     step();
     close();
 }
@@ -122,10 +114,8 @@ void copy_struct_pointer(struct pair **d, struct pair **s) {
     ensures d[0] == old(s[0]);
 } by {
     apply(bytes::decode_pointer(s));
-    have defined(s[0]) by { close(); }
     step();
     apply(bytes::decode_pointer(d));
-    have defined(d[0]) by { close(); }
     step();
     close();
 }
@@ -135,11 +125,9 @@ int32 copy_to_local(const int32 *s) {
     ensures result == s[0];
 } by {
     apply(bytes::decode_signed(s));
-    have defined(s[0]) by { close(); }
     step();
     step();
     apply(bytes::decode_signed(&y));
-    have defined((&y)[0]) by { close(); }
     step();
     close();
 }
@@ -150,11 +138,9 @@ int32 follow_copied_pointer(int32 **s) {
     ensures result == old(**s);
 } by {
     apply(bytes::decode_pointer(s));
-    have defined(s[0]) by { close(); }
     step();
     step();
     apply(bytes::decode_pointer(&q));
-    have defined((&q)[0]) by { close(); }
     have q == old(s[0]) by close();
     step();
     close();
@@ -165,14 +151,6 @@ void copy_four_bytes(int32 *a, const int32 *b) {
     views *b;
     ensures representation(a as (uint8*), 0u64, 4u64)
         == old(representation(b as (uint8*), 0u64, 4u64));
-} by {
-    have defined(b[0]) by { close(); }
-    step();
-    apply(bytes::decode_signed(old(b)));
-    apply(bytes::decode_signed(a));
-    have defined(a[0]) by { close(); }
-    step();
-    close();
 }
 
 void through_a_wrapper(int32 *d, const int32 *s) {
@@ -181,10 +159,8 @@ void through_a_wrapper(int32 *d, const int32 *s) {
     ensures d[0] == old(s[0]);
 } by {
     apply(bytes::decode_signed(s));
-    have defined(s[0]) by { close(); }
     step();
     apply(bytes::decode_signed(d));
-    have defined(d[0]) by { close(); }
     step();
     close();
 }

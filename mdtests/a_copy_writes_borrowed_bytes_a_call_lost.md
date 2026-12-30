@@ -15,8 +15,6 @@ void rewrite(int *a, const int *x) {
 ```
 
 ```click
-import click::bytes;
-
 verifying "t.c";
 extern void take(int32* a) {
     consumes a[0..2];
@@ -25,21 +23,6 @@ extern void take(int32* a) {
 void rewrite(int32* a, const int32* x) {
     owns uninitialized(a[0..4]);
     views x[0..2];
-} by {
-    step_until(call(memcpy, 0).entry);
-    apply(bytes::decode_signed(&x[0]));
-    apply(bytes::decode_signed(&x[1]));
-    have defined(x[0]) by { close(); }
-    have defined(x[1]) by { close(); }
-    step();
-    apply(bytes::representation_part(a as (uint8*), at(call(memcpy, 0).entry, x as (uint8*)), 8u64, 0u64, 4u64));
-    apply(bytes::representation_part(a as (uint8*), at(call(memcpy, 0).entry, x as (uint8*)), 8u64, 4u64, 4u64));
-    apply(bytes::decode_signed(&a[0]));
-    apply(bytes::decode_signed(&a[1]));
-    have defined(a[0]) by { close(); }
-    have defined(a[1]) by { close(); }
-    step_until(function.exit);
-    close();
 }
 ```
 

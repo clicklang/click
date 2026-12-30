@@ -1481,20 +1481,6 @@ impl<'a> Proof<'a> {
                         name.reference()
                     }
                 };
-                // A raised universal and a written one introduce the same
-                // program value. Keep the kernel domain, including a pointer's
-                // pointee type, object class and any slice metadata.
-                let bind_program = |variable| {
-                    let Some(Proposition::ForAll { sort, .. }) = self.goal() else {
-                        unreachable!("a universal introduction has a quantified goal")
-                    };
-                    let value = sort.symbolic_pointer_value(variable).unwrap_or_else(|| {
-                        sort.machine_integer_type()
-                            .unwrap_or(MachineIntegerType::Int32)
-                            .symbolic_value(variable)
-                    });
-                    SyntaxTerm::ProgramExpression(ProgramExpression::value(value))
-                };
                 let introduced_name = match (&introduction, recorded, naming_goal) {
                     (
                         PropositionIntroduction::Universal { .. },
@@ -1567,7 +1553,15 @@ impl<'a> Proof<'a> {
                     {
                         integer_binding = Some((name.kernel_name(), variable));
                     } else {
-                        surface_bindings = surface_bindings.with_inserted(name.clone(), bind_program(variable));
+                        surface_bindings = surface_bindings.with_inserted(
+                            name.clone(),
+                            SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                                match self.proposition_goal("`intro` requires a proposition goal").expect("intro checked its goal") {
+                                    Proposition::ForAll { sort, .. } if sort.machine_integer_type().is_some() => sort.machine_integer_type().unwrap().symbolic_value(variable),
+                                    _ => MachineIntegerType::Int32.symbolic_value(variable),
+                                },
+                            )),
+                        );
                     }
                 }
                 let surface = match (recorded, introduction, current_surface) {
@@ -1608,8 +1602,18 @@ impl<'a> Proof<'a> {
                         None => Some(Arc::new(surface.clone())),
                     },
                     (
-                        Some(LoweringIntroduction::WrittenUniversal { name, integer, .. }),
-                        PropositionIntroduction::Universal { variable, algebraic, .. },
+                        Some(LoweringIntroduction::WrittenUniversal {
+                            name,
+                            pointer,
+                            integer,
+                            ..
+                        }),
+                        PropositionIntroduction::Universal {
+                            variable,
+                            pointer: introduced_pointer,
+                            object_class,
+                            algebraic,
+                        },
                         surface,
                     ) => {
                         if *integer {
@@ -1618,7 +1622,19 @@ impl<'a> Proof<'a> {
                             let value = bind_algebraic(SurfaceBinder::from(name), variable, algebraic_type);
                             surface_bindings = surface_bindings.with_inserted(name.clone(), value);
                         } else {
-                            surface_bindings = surface_bindings.with_inserted(name.clone(), bind_program(variable));
+                            let value = match (pointer, introduced_pointer) {
+                                (true, Some(interface_type)) => {
+                                    ProgramValue::typed_pointer(Address::symbolic(variable), interface_type).with_pointer_object_class(object_class)
+                                }
+                                _ => match self.proposition_goal("`intro` requires a proposition goal").expect("intro checked its goal") {
+                                    Proposition::ForAll { sort, .. } if sort.machine_integer_type().is_some() => sort.machine_integer_type().unwrap().symbolic_value(variable),
+                                    _ => MachineIntegerType::Int32.symbolic_value(variable),
+                                },
+                            };
+                            surface_bindings = surface_bindings.with_inserted(
+                                name.clone(),
+                                SyntaxTerm::ProgramExpression(ProgramExpression::value(value)),
+                            );
                         }
                         surface.and_then(written_universal_body).map(Arc::new)
                     }

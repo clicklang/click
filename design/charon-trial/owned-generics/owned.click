@@ -109,11 +109,9 @@ fn owned_generics::wrap(b: Box<u32>) -> Box<Box<u32>> {
 // frees the box. At `Box<u32>`, `discard_nested`'s drop frees both boxes.
 
 fn owned_generics::discard<T>(x: T) {
-    requires Destruct::ready<T>(x);
 }
 
 fn owned_generics::discard_box<T>(b: Box<T>) {
-    requires Destruct::ready<T>(*b);
     consumes Box<T>(b);
 }
 
@@ -138,7 +136,6 @@ fn owned_generics::wrap_value<T>(value: T) -> owned_generics::Wrap<T> {
 }
 
 fn owned_generics::discard_wrap<T>(w: owned_generics::Wrap<T>) {
-    requires Destruct::ready<T>(w.value);
 }
 
 fn owned_generics::wrap_nested(x: u32) -> u32 {
@@ -155,7 +152,6 @@ fn owned_generics::wrap_nested(x: u32) -> u32 {
 // frees the box. At `Wrap<Box<u32>>`, `boxed_wrap_nested` frees both boxes.
 
 fn owned_generics::discard_boxed_wrap<T>(w: owned_generics::Wrap<T>) {
-    requires Destruct::ready<T>(w.value);
 }
 
 fn owned_generics::boxed_wrap_nested(x: u32) -> u32 {

@@ -679,7 +679,6 @@ mod tests {
             parameter_field_places: BTreeMap::new(),
             pointee_field_places: BTreeMap::new(),
             witness_count: 0,
-            generated_instance: false,
             one_call_proof: false,
             tactic_procedure: false,
             requires,

@@ -25,8 +25,6 @@ void copy(unsigned char *to, const unsigned char *from) {
 ```
 
 ```click
-import click::bytes;
-
 verifying "promise.c";
 
 double clear(uint8* p, double x) {
@@ -37,11 +35,6 @@ void copy(uint8* to, const uint8* from) {
     owns to[0..4];
     views from[0..4];
     ensures 0 == 0;
-} by {
-    step();
-    apply(bytes::copied_bytes(to, old(from), 4u64));
-    step();
-    close();
 }
 ```
 

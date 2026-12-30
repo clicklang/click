@@ -36,22 +36,6 @@ fn indexed_owners::cycle<T>(x: Option<Box<T>>) -> Option<Option<Box<T>>> {
     have 0u64 < deque::count(q);
     step();
     have statement(3).call(0).result == Option<Option<Box<T>>>::Some(deque::item(at(two, q), 0u64));
-    have deque::count(q) == 1u64;
-    have deque::item(at(two, q), 1u64) == Option<Box<T>>::None;
-    instantiate(forall (k: usize) { k < deque::count(q) implies deque::item(q, k) == deque::item(at(two, q), k + 1) }, 0u64);
-    have deque::item(q, 0u64) == deque::item(at(two, q), 0u64 + 1) by {
-        apply(0u64 < deque::count(q) implies deque::item(q, 0u64) == deque::item(at(two, q), 0u64 + 1));
-    }
-    have deque::item(q, 0u64) == Option<Box<T>>::None;
-    have forall (j: usize) { j < deque::count(q) implies Destruct::ready<Option<Box<T>>>(deque::item(q, j)) } by {
-        intro() {
-            intro() {
-                have j == 0u64;
-                have deque::item(q, j) == Option<Box<T>>::None;
-                close();
-            }
-        }
-    }
     step_until(function.exit);
 }
 
@@ -137,8 +121,6 @@ fn indexed_owners::take_middle<T>(q: &mut VecDeque<Option<Box<T>>>) -> Option<Bo
 impl<T> Drop for indexed_owners::Cleanup<T> {
     fn drop(&mut self) {
         requires *self != indexed_owners::Cleanup<T>::Pending;
-        requires forall (p: Box<T>) { *self == indexed_owners::Cleanup<T>::Ready(p) implies Destruct::ready<T>(*p) };
-        ensures forall (p: Box<T>) { *self == indexed_owners::Cleanup<T>::Ready(p) implies Destruct::ready<T>(*p) };
         ensures *self == old(*self);
     } by {
         match *self {
@@ -151,7 +133,6 @@ impl<T> Drop for indexed_owners::Cleanup<T> {
 impl<T> Destruct for indexed_owners::Cleanup<T> {
     fn drop_glue(self) {
         requires self != indexed_owners::Cleanup<T>::Pending;
-        requires forall (p: Box<T>) { self == indexed_owners::Cleanup<T>::Ready(p) implies Destruct::ready<T>(*p) };
     } by {
         step_until(call(indexed_owners::Cleanup<T>::drop, 0).entry);
         step();
@@ -159,8 +140,6 @@ impl<T> Destruct for indexed_owners::Cleanup<T> {
             indexed_owners::Cleanup::Ready(b) => {
                 unfold(indexed_owners::Cleanup<T>(self));
                 unfold(Box<T>(b));
-                instantiate(forall (p: Box<T>) { self == indexed_owners::Cleanup<T>::Ready(p) implies Destruct::ready<T>(*p) }, b);
-                have Destruct::ready<T>(*b);
                 step_until(function.exit);
             },
             indexed_owners::Cleanup::Pending => { have false; step_until(function.exit); },
@@ -169,27 +148,23 @@ impl<T> Destruct for indexed_owners::Cleanup<T> {
 }
 
 fn indexed_owners::rows<T>(q: VecDeque<Option<Vec<indexed_owners::Cleanup<T>>>>) {
-    requires forall (j: usize) { j < deque::count(q) implies forall (k: usize) { forall (z: Box<T>) {
+    requires forall (j: usize) { j < deque::count(q) implies forall (k: usize) {
         match deque::item(q, j) {
             Option::None => true,
-            Option::Some(row) => (k < vec::len(row) implies
-                vec::get(row, k) != indexed_owners::Cleanup<T>::Pending and
-                (vec::get(row, k) == indexed_owners::Cleanup<T>::Ready(z) implies Destruct::ready<T>(*z))),
+            Option::Some(row) => (k < vec::len(row) implies vec::get(row, k) != indexed_owners::Cleanup<T>::Pending),
         }
-    } } };
+    } };
 } by {
     step_until(function.exit);
 }
 
 fn indexed_owners::columns<T>(v: Vec<Option<VecDeque<indexed_owners::Cleanup<T>>>>) {
-    requires forall (j: usize) { j < vec::len(v) implies forall (k: usize) { forall (z: Box<T>) {
+    requires forall (j: usize) { j < vec::len(v) implies forall (k: usize) {
         match vec::get(v, j) {
             Option::None => true,
-            Option::Some(column) => (k < deque::count(column) implies
-                deque::item(column, k) != indexed_owners::Cleanup<T>::Pending and
-                (deque::item(column, k) == indexed_owners::Cleanup<T>::Ready(z) implies Destruct::ready<T>(*z))),
+            Option::Some(column) => (k < deque::count(column) implies deque::item(column, k) != indexed_owners::Cleanup<T>::Pending),
         }
-    } } };
+    } };
 } by {
     step_until(function.exit);
 }

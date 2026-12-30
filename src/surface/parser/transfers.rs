@@ -598,7 +598,6 @@ impl Parser {
             entry.family = Some(family.clone());
             entry.resource = Some(ResourceClause::Named {
                 binding: ResourceInstanceBinding {
-                    shared: false,
                     unnamed: false,
                     name: name.clone(),
                     identity: entry.identity,

@@ -728,10 +728,7 @@ pub(in crate::surface) fn validate_module_definitions(
         refuse_a_place_returned_twice(function)?;
         refuse_a_borrow_spelled_as_two_transfers(function)?;
 
-        // Check the written declaration. A valid consuming contract may
-        // specialize to no effects, for example consumes T(x) at T = u32.
-        if !function.generated_instance
-            && function.ensures().is_empty()
+        if function.ensures().is_empty()
             && function.exceptional_ensures().is_empty()
             && function.dependent_transfers.is_empty()
             && !function

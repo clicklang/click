@@ -723,10 +723,9 @@ impl Parser {
                 value,
             )]);
         }
-        self.reject_discarded_qualifier(
+        self.reject_discarded_const_pointer(
             field.interface_type,
             field.pointee_constant,
-            false,
             &mut value,
         )?;
         validate_aggregate_initializer(self, field.interface_type, &value)?;
@@ -995,10 +994,9 @@ impl Parser {
             FieldShape::Scalar => {}
         }
         let mut value = self.parse_expression()?;
-        self.reject_discarded_qualifier(
+        self.reject_discarded_const_pointer(
             field.interface_type,
             field.pointee_constant,
-            false,
             &mut value,
         )?;
         Ok(vec![field_store(

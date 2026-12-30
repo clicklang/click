@@ -35,7 +35,7 @@ int Square::area(int scale) const {
     ensures result == scale + 1;
 }
 const Shape& same(const Shape& shape) {
-    ensures true;
+    ensures &result == &shape;
 }
 const Shape& gone() {
     ensures true;

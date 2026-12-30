@@ -731,35 +731,20 @@ struct StaticDeclaration {
     owner: StaticBindingOwner,
     ordinal: u32,
     spelling: String,
-    /// How many scopes enclose the declaration, for the name it hides. Not
-    /// part of the identity.
-    scope_depth: u32,
     fingerprint: u64,
     metadata: OnceLock<StaticBindingMetadata>,
 }
 impl StaticBindingId {
     pub fn new(owner: StaticBindingOwner, ordinal: u32, spelling: String) -> Self {
-        Self::new_in_scope(owner, ordinal, spelling, 0)
-    }
-    pub fn new_in_scope(
-        owner: StaticBindingOwner,
-        ordinal: u32,
-        spelling: String,
-        scope_depth: u32,
-    ) -> Self {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         (&owner, ordinal).hash(&mut hasher);
         Self(Arc::new(StaticDeclaration {
             owner,
             ordinal,
             spelling,
-            scope_depth,
             fingerprint: hasher.finish(),
             metadata: OnceLock::new(),
         }))
-    }
-    pub fn scope_depth(&self) -> u32 {
-        self.0.scope_depth
     }
     pub fn owner(&self) -> &StaticBindingOwner {
         &self.0.owner

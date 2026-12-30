@@ -18,10 +18,8 @@ verifying "c.c";
 void copy_u(uint8* dst, const uint8* src) {
     views src[0..4];
     owns dst[0..4];
-    ensures bytes::equal(dst, 0u64, src, 0u64, 4u64);
-} by {
+    ensures bytes::equal(dst, 0u64, src, 0u64, 4u64) by {
         step();
-        apply(bytes::copied_bytes(dst, old(src), 4u64));
         have separate(statement(0).footprint, memory(src[0..4])) by {
             deduce(separate(memory(dst[0..4]), memory(src[0..4])));
         }
@@ -63,33 +61,13 @@ void copy_u(uint8* dst, const uint8* src) {
             close();
         }
         close();
+    }
 }
 void copy_c(char* dst, const char* src) {
     views src[0..4];
     owns dst[0..4];
-    ensures bytes::equal(dst, 0u64, src, 0u64, 4u64);
-} by {
-        apply(bytes::decode_signed(&src[0]));
-        have defined(src[0]) by { close(); }
-        apply(bytes::decode_signed(&src[1]));
-        have defined(src[1]) by { close(); }
-        apply(bytes::decode_signed(&src[2]));
-        have defined(src[2]) by { close(); }
-        apply(bytes::decode_signed(&src[3]));
-        have defined(src[3]) by { close(); }
+    ensures bytes::equal(dst, 0u64, src, 0u64, 4u64) by {
         step();
-        apply(bytes::representation_part(dst as (uint8*), old(src as (uint8*)), 4u64, 0u64, 1u64));
-        apply(bytes::decode_signed(&dst[0]));
-        have defined(dst[0]) by { close(); }
-        apply(bytes::representation_part(dst as (uint8*), old(src as (uint8*)), 4u64, 1u64, 1u64));
-        apply(bytes::decode_signed(&dst[1]));
-        have defined(dst[1]) by { close(); }
-        apply(bytes::representation_part(dst as (uint8*), old(src as (uint8*)), 4u64, 2u64, 1u64));
-        apply(bytes::decode_signed(&dst[2]));
-        have defined(dst[2]) by { close(); }
-        apply(bytes::representation_part(dst as (uint8*), old(src as (uint8*)), 4u64, 3u64, 1u64));
-        apply(bytes::decode_signed(&dst[3]));
-        have defined(dst[3]) by { close(); }
         have separate(statement(0).footprint, memory(src[0..4])) by {
             deduce(separate(memory(dst[0..4]), memory(src[0..4])));
         }
@@ -131,6 +109,7 @@ void copy_c(char* dst, const char* src) {
             close();
         }
         close();
+    }
 }
 ```
 

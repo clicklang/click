@@ -167,8 +167,8 @@ impl Declarations<'_> {
     }
 
     /// The C object `name` spells where `read` reads it. A state knows the
-    /// locals and hiding statics visible in it: after a block's last statement
-    /// those are still the block's, which the next statement's `source_bindings` no longer have.
+    /// locals visible in it: after a block's last statement that is still the
+    /// block's, which the next statement's `source_bindings` no longer have.
     pub(super) fn source_binding(
         &self,
         name: crate::kernel::BindingName,
@@ -183,13 +183,19 @@ impl Declarations<'_> {
             ReadPoint::Recorded(state) => (state, state.is_some()),
             ReadPoint::Entry(state) => (state.or(self.entry_state), true),
         };
-        if let Some(binding) = state.and_then(|state| state.locals().visible_declaration(source)) {
-            return binding.clone();
+        if let Some(local) =
+            state.and_then(|state| state.locals().visible_local_declaration(source))
+        {
+            return crate::kernel::BindingName::Local(local.clone());
         }
         match declared {
-            // The state read elsewhere is before this position's declaration,
-            // so the name is the parameter or global it hides, if it hides one.
-            Some(_) if elsewhere && self.declared_outside_body(source) => name,
+            // The state read elsewhere is before this position's local, so the
+            // name is the parameter or global the local hides, if it hides one.
+            Some((_, crate::kernel::BindingName::Local(_)))
+                if elsewhere && self.declared_outside_body(source) =>
+            {
+                name
+            }
             Some((_, binding)) => binding.clone(),
             None => name,
         }

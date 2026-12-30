@@ -147,11 +147,10 @@ type Box<T> {
 }
 ```
 
-An abstract drop consumes `T(v)` and requires `Destruct::ready<T>(v)`.
-At an instantiation the consuming function supplies the meaning of
-readiness. A move can transfer the resource to the result without
-invoking drop. A caller supplies the preconditions in the function
-contract, including any conditional requirements on its arguments.
+An abstract drop consumes `T(v)`. At an instantiation the type's drop
+glue consumes the same resource. If it runs user code, the instance
+also needs the preconditions of that glue for each value it can drop.
+A move can transfer the resource to the result without invoking drop.
 
 ### Values that own memory, and `==`
 
@@ -380,8 +379,7 @@ Each step is one pull request.
    - 4b, the abstract drop (implemented; `drop_nested`, `discard`,
      `discard_box` and `discard_nested` in
      `design/charon-trial/owned-generics`): the library's `mem::drop<T>`,
-     `consumes T(x)` and `requires Destruct::ready<T>(x)`. The importer
-     calls it for the compiler's drop of a
+     `consumes T(x)`. The importer calls it for the compiler's drop of a
      value of a type parameter, and for the value in a box of a box or of a
      type parameter before `Box::drop`. At a concrete box type its contract
      is the box's resource, the library's own drop glue for a box; a crate
@@ -446,11 +444,11 @@ which of those operations run and which preconditions to prove. A nested
 vector applies the same rule to its own initialized prefix.
 
 [Generic destructor effects](charon-trial/destructor-effects/values.click)
-are part of the function contract. A generic drop consumes `T(x)` and
-requires `Destruct::ready<T>(x)`. A callee can require it conditionally
-or establish it locally. Callers use the declared requirements at their
-types. A destructor that needs access outside the value's ownership
-requires an explicit memory contract.
+apply these conditions at a generic function's call sites. The importer
+tracks the input a function can drop through moves and direct calls.
+For a type argument with user cleanup, the instance needs a checked
+consuming method for each such path. An unknown receiver or a destructor
+requiring access outside the value's ownership still prevents that use.
 
 For `Vec<T>` start with the [owned range cases](#borrowing-an-owned-range).
 

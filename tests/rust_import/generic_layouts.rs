@@ -427,7 +427,6 @@ pub fn put<T>(v: &mut Vec<T, {allocator}>, w: Vec<T, {allocator}>) {{ *v = w; }}
     };
     let sidecar = "verifying \"borrow.rs\";
 fn borrow::put<T>(v: &mut Vec<T>, w: Vec<T>) {
-    requires Destruct::ready<Vec<T>>(*v);
 } by {
     step_until(function.exit);
     have (v as (uint8 *))[24]

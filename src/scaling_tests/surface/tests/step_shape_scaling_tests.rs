@@ -3630,7 +3630,7 @@ void f(int32* b, int32* q, int32** a, int32 n, int32 i) {
         result.unwrap_or_else(|error| panic!("{rounds} rounds: {}", error.report()));
         tactics.iter().map(|sample| sample.work).sum::<usize>()
     };
-    for (step, times) in [("*q = 1;", 3), ("look(q);", 2)] {
+    for (step, times) in [("*q = 1;", 3), ("look(q);", 1)] {
         let costs = [4, 8, 16].map(|rounds| (work(step, rounds, true), work(step, rounds, false)));
         assert!(
             costs.iter().all(|(after, before)| *after <= times * before),

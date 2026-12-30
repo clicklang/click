@@ -3613,28 +3613,23 @@ impl<'a> Proof<'a> {
                     self.anchor_entry_separation_ranges(registry_surface.proposition, requirement);
                 return Ok(Some(RequirementSpelling::from_lowered(self, surface, goal)));
             }
-            // A projected payload is an executable operand. Its downcast
-            // and temporary have no source spelling. Keep the selected
-            // call and clause above, then raise its instantiated goal in
-            // the caller's scope, where the payload has a binder.
-            if !registry_surface.arguments.iter().any(projects_payload) {
-                let direct_caller =
-                    source_backed_direct_caller_requirement(requirement, step, execution, context);
-                let candidate = match &direct_caller {
-                    Some((predicate_name, _)) => {
-                        let unfolded = vec![predicate_name.clone()];
-                        unfold_surface_predicates(
-                            context.spec_definitions.predicates,
-                            &registry_surface.proposition,
-                            &unfolded,
-                        )
-                        .map_err(|message| self.step_error(message))?
-                    }
-                    None => registry_surface.proposition,
-                };
-                if let Some(spelling) = admit(candidate) {
-                    return Ok(Some(spelling));
+            let direct_caller =
+                source_backed_direct_caller_requirement(requirement, step, execution, context);
+            let candidate = match &direct_caller {
+                Some((predicate_name, _)) => {
+                    let unfolded = vec![predicate_name.clone()];
+                    unfold_surface_predicates(
+                        context.spec_definitions.predicates,
+                        &registry_surface.proposition,
+                        &unfolded,
+                    )
+                    .map_err(|message| self.step_error(message))?
                 }
+                None => registry_surface.proposition,
+            };
+
+            if let Some(spelling) = admit(candidate) {
+                return Ok(Some(spelling));
             }
         }
         check_verification_deadline()?;
@@ -4420,12 +4415,6 @@ struct SourceBackedCallSurface {
     proposition: SyntaxProposition,
 }
 
-fn projects_payload(argument: &ProgramExpression) -> bool {
-    crate::instrumentation::record_deterministic_work(1);
-    matches!(argument, ProgramExpression::EnumField { .. })
-        || crate::kernel::program_expression::any_child(argument, projects_payload)
-}
-
 /// Validate the carrier against the current concrete call before any source
 /// declaration is consulted.  The returned owned call is deliberately small:
 /// the statement splitter does not expose borrowed argument storage.
@@ -4491,48 +4480,6 @@ fn with_written_byte_view(argument: &ProgramExpression) -> ProgramExpression {
             crate::kernel::program_expression::cast((**viewed).clone(), ProgramType::Void.ptr());
     }
     written
-}
-
-/// `argument` as the call binds it to a parameter of type `parameter`. A
-/// contract may state a C `void *` parameter over the type its callee converts
-/// it to; the call retypes the pointer to that type and keeps its bounds.
-fn at_the_contract_parameter_type(
-    argument: &ProgramExpression,
-    parameter: Option<ProgramType>,
-) -> std::borrow::Cow<'_, ProgramExpression> {
-    use std::borrow::Cow;
-    let void_pointer = ProgramType::Void.ptr();
-    let Some(parameter) = parameter.filter(|ty| ty.is_object_pointer() && *ty != void_pointer)
-    else {
-        return Cow::Borrowed(argument);
-    };
-    let converted = |expression: &ProgramExpression| {
-        crate::kernel::program_expression::c_source_integer_conversion(
-            crate::kernel::program_expression::cast(expression.clone(), parameter),
-        )
-    };
-    match argument {
-        ProgramExpression::Cast {
-            expression,
-            target_type,
-            ..
-        } if *target_type == void_pointer && points_to_a_typed_object(expression) => {
-            Cow::Owned(converted(expression))
-        }
-        argument
-            if crate::surface::validation::infer_program_expression_type(
-                argument,
-                &BinderMap::default(),
-            )
-            .is_some_and(|ty| ty.to_kernel_type() == void_pointer) =>
-        {
-            Cow::Owned(converted(&crate::kernel::program_expression::cast(
-                argument.clone(),
-                ProgramType::Opaque.ptr(),
-            )))
-        }
-        argument => Cow::Borrowed(argument),
-    }
 }
 
 /// `argument` for a clause that reads the argument's own bounds. C's implicit
@@ -4946,7 +4893,6 @@ fn source_backed_call_requirement_surface(
         .zip(site.source_arguments.iter())
         .enumerate()
         .map(|(index, ((parameter, parameter_type), argument))| {
-            let argument = &*at_the_contract_parameter_type(argument, *parameter_type);
             // An identity cast of a caller parameter is that parameter: the
             // surface names it as the caller's own requirement does, with the
             // C-string bridge elaborated as its explicit byte view.

@@ -16,8 +16,6 @@ int f(int **a) {
 ```
 
 ```click
-import click::bytes;
-
 verifying "t.c";
 
 int32 f(int32** a) {
@@ -28,14 +26,8 @@ int32 f(int32** a) {
     step();
     branch {
         true => { step_until(function.exit); close(); }
-        false => {}
+        false => { }
     }
-    step_until(call(memcpy, 0).entry);
-    apply(bytes::decode_pointer(&m));
-    have defined((&m)[0]) by { close(); }
-    step();
-    apply(bytes::decode_pointer(&a[1]));
-    have defined(a[1]) by { close(); }
     step_until(function.exit);
     close();
 }

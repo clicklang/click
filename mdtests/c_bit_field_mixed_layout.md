@@ -1,10 +1,4 @@
-# A bit-field that shares a byte with padding is not readable after memcpy
-
-The last bit of `length` lies in a byte whose other bits are padding. A
-snapshot says which bytes were written, so no law of `click::bytes` says the
-copy holds that bit. `c_bit_field_mixed_layout_assignment.md` reads the same
-layout after an assignment.
-
+# Ordinary fields can share a record with allocation-word bit-fields
 
 ```c filename=fields.c
 #include <string.h>
@@ -39,5 +33,5 @@ int32 answer() { ensures result == 1; }
 ```
 
 ```expect
-fail: read of uninitialized storage
+pass
 ```

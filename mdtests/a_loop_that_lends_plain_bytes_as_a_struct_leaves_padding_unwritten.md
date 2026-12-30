@@ -19,26 +19,10 @@ int f(unsigned char *o, struct record *d, const struct record *s, int n) {
 ```
 
 ```click
-import click::bytes;
-
 verifying "padding.c";
 void copy(struct record* d, const struct record* s) {
     owns *d;
     views *s;
-} by {
-    have defined(s->c) by { close(); }
-    have defined(s->x) by { close(); }
-    step();
-    apply(bytes::representation_part(d as (uint8*), old(s as (uint8*)), 8u64, 0u64, 1u64));
-    apply(bytes::representation_part(d as (uint8*), old(s as (uint8*)), 8u64, 4u64, 4u64));
-    apply(bytes::decode_signed(old(&s->c)));
-    apply(bytes::decode_signed(old(&s->x)));
-    apply(bytes::decode_signed(&d->c));
-    apply(bytes::decode_signed(&d->x));
-    have defined(d->c) by { close(); }
-    have defined(d->x) by { close(); }
-    step();
-    close();
 }
 int32 f(uint8* o, struct record* d, const struct record* s, int32 n) {
     owns o[0..8];

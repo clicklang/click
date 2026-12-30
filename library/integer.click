@@ -339,18 +339,6 @@ axiom uint8_pointer_add_address_int64(p: uint8*, index: int64) {
 axiom uint8_pointer_add_address_uint64(p: uint8*, index: uint64) {
     ensures address(p + index) == ((address(p) + index * 1u64) as uint64);
 }
-// Moving a pointer over elements of any type. Addresses repeat after 2^64
-// bytes, as the offsets do, so no sum has to fit.
-axiom pointer_add_add<T>(p: T*, i: uint64, j: uint64) {
-    ensures (p + i) + j == p + (i + j : uint64);
-}
-axiom pointer_add_int32<T>(p: T*, i: int32) {
-    ensures p + i == p + (i as uint64);
-}
-axiom pointer_add_bytes<T>(p: T*, i: uint64) {
-    ensures ((p + i) as Pointer) as (uint8*) ==
-        ((p as Pointer) as (uint8*)) + (i * sizeof(T) : uint64);
-}
 // Two pointers into one allocation, one formed from the other by an offset,
 // are that offset apart (C11 6.5.6p9). The offset must fit in `ptrdiff_t`:
 // the signed difference never equals a larger one.

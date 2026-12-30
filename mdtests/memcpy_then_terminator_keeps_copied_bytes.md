@@ -28,33 +28,8 @@ void copy_n(char* dst, const char* src, uint64 n) {
 } by {
     apply(separation::viewable_offset_nonnull(dst, 0u64, n + 1u64, 0u64));
     reveal(bytes::equal(dst, 0u64, src, 0u64, n));
-    have forall (k: uint64) { 0u64 <= k and k < n implies defined((src as (uint8*))[k]) } by {
-        intro() {
-            intro() {
-                have 0u64 <= k and k < n by { close(); }
-                instantiate(forall (k: uint64) { 0u64 <= k and k < n implies defined(src[k]) }, k);
-                apply(bytes::defined_signed(src + k));
-            instantiate(forall (j: uint64) { 0u64 <= j and j < 1u64 implies defined(((src + k) as (uint8*))[j]) }, 0u64);
-                close();
-            }
-        }
-    }
     step();
-    apply(bytes::copied_bytes(dst as (uint8*), old(src as (uint8*)), n));
     step();
-    have forall (k: uint64) { 0u64 <= k and k < n implies defined((dst as (uint8*))[k]) } by {
-        intro() {
-            intro() {
-                have 0u64 <= k and k < n by { close(); }
-                instantiate(at(statement(1).entry, forall (k: uint64) { 0u64 <= k and k < n implies defined((dst as (uint8*))[k]) }), k);
-                apply(click::separation::separate_elements(dst as (uint8*), n, k));
-                have separate(statement(1).footprint, memory((dst as (uint8*))[k])) by {
-                    deduce(separate(memory((dst as (uint8*))[n]), memory((dst as (uint8*))[k])));
-                }
-                close();
-            }
-        }
-    }
     have bytes::equal(dst, 0u64, src, 0u64, n) by {
         reveal(bytes::equal(dst, 0u64, src, 0u64, n));
         have (0u64..n).all(|k| { (dst as (uint8 *))[0u64 + k] == (src as (uint8 *))[0u64 + k] }) by {

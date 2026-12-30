@@ -5130,42 +5130,6 @@ fn a_range_over_a_function_pointer_is_a_type_error() {
 }
 
 #[test]
-fn a_held_resource_that_cannot_be_read_at_the_exit_is_a_classified_refusal() {
-    // The resource owns its allocation through a pointer that the call may
-    // have freed, so its facts cannot be read where the function returns.
-    let c = "struct box { int *p; };\n\
-        void op(struct box *b);\n\
-        int f(struct box *b) { op(b); return 0; }\n";
-    let source = r#"verifying "t.c";
-        resource st(b: struct box*) {
-            let q: int32* where b->p == q - 1;
-            owns b->p;
-            owns b->p[0..2];
-            owns allocation(q - 1, 8);
-        }
-        extern void op(struct box* b) { owns st(b); }
-        int32 f(struct box* b) {
-            owns st(b);
-            ensures 0 == 0;
-        } by {
-            unfold(st(b));
-            fold(st(b));
-            step(op);
-            step_until(function.exit);
-            close();
-        }
-    "#;
-    let error = verify_c_sources(source, &[("t.c", c)]).unwrap_err();
-    let report = error.report();
-    assert!(
-        report.contains("use of a pointer into a freed allocation"),
-        "{report}"
-    );
-    assert!(!report.contains("internal error"), "{report}");
-    assert!(!report.contains("did not classify"), "{report}");
-}
-
-#[test]
 fn a_selected_function_without_a_c_definition_is_a_classified_refusal() {
     // Selecting a function for verification walks the calls it requires. A
     // contract for a prototype-only function, and a call to one with no

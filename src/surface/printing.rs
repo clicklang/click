@@ -1458,20 +1458,6 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize, follow
                 line(output, &body_prefix, &format!("decreases {rendered};"));
             }
             for resource in loop_clause.resources() {
-                if let ResourceClause::Named { binding, resource } = resource
-                    && binding.shared
-                {
-                    line(
-                        output,
-                        &body_prefix,
-                        &format!(
-                            "shares {} as {};",
-                            format_resource_call(resource),
-                            binding.name
-                        ),
-                    );
-                    continue;
-                }
                 if matches!(resource, ResourceClause::Conditional { .. }) {
                     line(output, &body_prefix, &format_resource_target(resource));
                     continue;

@@ -34,7 +34,6 @@ fn swaps::transfer<T>(value: Option<Box<T>>) -> Option<Box<T>> {
 // where its payload must still be available after the swap.
 fn swaps::boxes<T>(a: Box<T>, b: Box<T>) -> Box<T> {
     consumes Box<T>(a);
-    requires Destruct::ready<T>(*a);
     consumes Box<T>(b);
     produces Box<T>(result);
     ensures result == b;

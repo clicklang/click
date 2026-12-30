@@ -1180,16 +1180,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         sources.push(equality);
                         return Ok(Some((equation, sources)));
                     }
-                    // A Boolean conditional equated with a literal arm lowers to
-                    // its bare guard, which may be no equation to rewrite by.
-                    let Some(rewritten) = attempt::candidate_outcome(
-                        equation
-                            .driver()
-                            .apply_step(ProofStep::Rewrite(equality.spelling.clone())),
-                    )?
-                    else {
-                        continue;
-                    };
+                    let rewritten = equation
+                        .driver()
+                        .apply_step(ProofStep::Rewrite(equality.spelling.clone()))?;
                     if rewritten.goal() == proof.goal() {
                         continue;
                     }

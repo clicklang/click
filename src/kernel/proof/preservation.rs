@@ -334,22 +334,7 @@ fn separated_memory(
 
 /// A snapshot observes an interval, not a scalar at its first address.
 /// Select the same array versions as ordinary expression lowering and require
-/// the entire interval, at both endpoints, to be the separated resource,
-/// whatever bounds the pointers that name it record.
-fn snapshot_observes(
-    footprint: &crate::kernel::RegionFootprint,
-    separated: &MemoryRange,
-    goal: &Proposition,
-) -> bool {
-    let bytes = |range: &MemoryRange| {
-        let carrier = range.pointer_carrier().with_root_bounds();
-        range.clone().with_pointer_carrier(&carrier)
-    };
-    snapshot_observation(footprint, goal)
-        .is_some_and(|observed| bytes(separated) == bytes(&observed))
-}
-
-/// The range a snapshot equality observes across `footprint`.
+/// the entire interval, at both endpoints, to be the separated resource.
 fn snapshot_observation(
     footprint: &crate::kernel::RegionFootprint,
     goal: &Proposition,
@@ -382,15 +367,11 @@ fn snapshot_observation(
     };
     let (x, pointer, start, end) = parts(left)?;
     let (y, other, lo, hi) = parts(right)?;
-    let [value, other] = [pointer, other].map(|pointer| ExecutionValue::Shared(pointer.clone()));
-    let base = value.pointer()?;
-    // Bounds recorded for a pointer are not part of the array it names, as in
-    // the equality graph.
-    if (start, end) != (lo, hi)
-        || base.clone().with_root_bounds() != other.pointer()?.clone().with_root_bounds()
-    {
+    if (pointer, start, end) != (other, lo, hi) {
         return None;
     }
+    let value = ExecutionValue::Shared(pointer.clone());
+    let base = value.pointer()?;
     let version = |point| crate::kernel::spec::array_ref_read_point(point, &base.address().base);
     let before = version(&footprint.before_point);
     let after = version(&footprint.after_point);
@@ -413,7 +394,7 @@ fn preserve_footprint(
 ) -> Result<Proposition, String> {
     let (footprint, range) = separated_memory(separation)
         .ok_or("preserve requires a region footprint separated from a memory range")?;
-    if snapshot_observes(footprint, range, result) {
+    if snapshot_observation(footprint, result).as_ref() == Some(range) {
         return Ok(result.clone());
     }
     let kind = observation_type(comparison, u32::MAX, result)

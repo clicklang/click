@@ -35,33 +35,10 @@ int h(void) {
 ```
 
 ```click
-import click::bytes;
-
 verifying "scalar_memcpy.c";
 
 int h() {
     ensures result == 7 or result == -1;
-} by {
-    step();
-    step();
-    branch {
-        true => { step(); close(); }
-        false => {}
-    }
-    step();
-    step();
-    branch {
-        true => { step_until(function.exit); close(); }
-        false => {}
-    }
-    step_until(call(memcpy, 0).entry);
-    apply(bytes::decode_unsigned(&src->x));
-    have defined(src->x) by { close(); }
-    step();
-    apply(bytes::decode_unsigned(&dst->x));
-    have defined(dst->x) by { close(); }
-    step_until(function.exit);
-    close();
 }
 ```
 

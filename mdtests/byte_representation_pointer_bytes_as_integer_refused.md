@@ -1,12 +1,18 @@
-# Pointer bytes copied onto an integer field give an unknown integer
+# Pointer bytes copied onto an integer field are not an integer
 
 The reverse of
 [`byte_representation_integer_bytes_as_pointer_refused.md`](byte_representation_integer_bytes_as_pointer_refused.md).
 A `struct record` whose `target` field points at a live `int` is copied, all
 `sizeof(struct record)` bytes, onto a `struct word_record` whose field at the
-same offset is an `unsigned long`. A pointer's bytes are written when the pointer
-is, so `dst->bits` may be read. Nothing says what integer they make, not even
-that it is not zero.
+same offset is an `unsigned long`. The copy plants the complete pointer cell
+at `dst + 8`, preserving its allocation identity, but a pointer's
+representation has no integer value in Click's model. The eight-byte integer
+load of `dst->bits` meets a pointer cell and is refused as a load that does
+not fit the cell's value; no address is invented for the pointer.
+
+Both directions are the same kernel rule: a typed load accepts only a cell of
+its own value kind, and a representation copy moves cells without converting
+them. The contract is irrelevant; execution stops at the load.
 
 ```c filename=pointer_bytes_as_integer.c
 void *malloc(unsigned long size);
@@ -32,45 +38,13 @@ int f(void) {
 ```
 
 ```click
-import click::bytes;
-
 verifying "pointer_bytes_as_integer.c";
 
 int f() {
     ensures result == 1 or result == -1;
-} by {
-    step();
-    step();
-    branch {
-        true => { step_until(function.exit); close(); }
-        false => {}
-    }
-    step();
-    step();
-    branch {
-        true => { step_until(function.exit); close(); }
-        false => {}
-    }
-    step();
-    step();
-    branch {
-        true => { step_until(function.exit); close(); }
-        false => {}
-    }
-    step_until(call(memcpy, 0).entry);
-    apply(bytes::defined_pointer(&src->target));
-    have defined(src->target) by { close(); }
-    have forall (k: uint64) { 0u64 <= k and k < 8u64 implies defined((((&src->target) as Pointer) as (uint8*))[k]) } by { close(); }
-    step();
-    apply(bytes::representation_part(dst as (uint8*), at(call(memcpy, 0).entry, src as (uint8*)), 16u64, 8u64, 8u64));
-    apply(bytes::copied_bytes(((&dst->bits) as Pointer) as (uint8*), at(call(memcpy, 0).entry, ((&src->target) as Pointer) as (uint8*)), 8u64));
-    apply(bytes::defined_unsigned(&dst->bits));
-    have defined(dst->bits) by { close(); }
-    step_until(function.exit);
-    close();
 }
 ```
 
 ```expect
-fail: `ensures result == 1 or result == -1` failed
+fail: a 8-byte load at `dst->bits` did not fit the cell's value
 ```

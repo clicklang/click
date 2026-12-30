@@ -113,7 +113,7 @@ fn collection_cleanup_indexes_the_impl_heads_and_only_copies_the_guard() {
         // among n unrelated rules, independent of the declaration order.
         let input = format!(
             "fn Vec::drop<T>(v: Vec<T>) {{
-                consumes Vec<T>(v); requires forall (i: usize) {{ i < vec::len(v) implies Destruct::ready<T>(vec::get(v, i)) }};
+                drops Vec<T>(v);
             }}
             impl<T> Destruct for guard::Cleanup<T> {{
                 fn drop_glue(self) {{
@@ -152,7 +152,7 @@ fn collection_cleanup_indexes_the_impl_heads_and_only_copies_the_guard() {
                 &functions,
                 &methods,
                 &BTreeMap::new(),
-                Default::default(),
+                &BTreeMap::new(),
                 &mut callbacks,
             )
         });
@@ -245,7 +245,7 @@ fn nested_element_cleanup_visits_shared_unguarded_payloads_once() {
             };
             let input = format!(
                 "fn Vec::drop<T>(v: Vec<T>) {{
-                    consumes Vec<T>(v); requires forall (i: usize) {{ i < vec::len(v) implies Destruct::ready<T>(vec::get(v, i)) }};
+                    drops Vec<T>(v);
                  }}
                  impl Destruct for Flag {{ fn drop_glue(self) {{ {clause} }} }}"
             );
@@ -262,7 +262,7 @@ fn nested_element_cleanup_visits_shared_unguarded_payloads_once() {
                     &functions,
                     &BTreeMap::new(),
                     &enums,
-                    Default::default(),
+                    &BTreeMap::new(),
                     &mut callbacks,
                 )
             });
@@ -281,14 +281,12 @@ fn nested_element_cleanup_visits_shared_unguarded_payloads_once() {
                 RustDestructor::Glue("Flag".into()).contract_name()
             };
             assert_eq!(callbacks[&caller], BTreeSet::from([callee]));
-            // Account for both the shared type graph and the emitted
-            // methods. A nested owner has one declaration per layer.
-            let upper = 12 * n + 4 * tokens.len();
-            assert!(
-                (n..=upper).contains(&work),
-                "n={n}, guarded={guarded}, nested={nested_vectors}, tokens={}, work={work}",
-                tokens.len(),
-            );
+            let upper = if nested_vectors {
+                4 * tokens.len()
+            } else {
+                8 * n + 128
+            };
+            assert!((n..=upper).contains(&work), "n={n}, work={work}");
         }
     }
 }
