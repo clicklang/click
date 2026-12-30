@@ -1384,9 +1384,11 @@ fn written_arithmetic_operands(
     Some(children)
 }
 
-/// The domain of the observed operation comes first. A native identity
-/// can request that one condition. An Integer law evaluates the entire
-/// argument and also needs the conditions of any nested operations.
+/// A law can observe a load directly, or evaluate a signed expression
+/// with its own range conditions. Only a direct load supplies an independent
+/// read premise. A load inside a sum is checked when evaluating that sum,
+/// and its producer can name a different memory version from the observation.
+/// Native identities need only the outer condition.
 pub(super) fn observed_domains<'a>(
     value: &'a crate::kernel::SharedMachineIntegerTerm,
     surface: &SyntaxTerm,
@@ -1395,14 +1397,16 @@ pub(super) fn observed_domains<'a>(
     if let Some(expression) = observed_argument(surface) {
         pending.push((
             MachineOperandView::Shared(value.written_producer()),
-            value.ty(),
+            Some(value.ty()),
             expression,
         ));
     }
     std::iter::from_fn(move || {
-        while let Some((operand, ty, expression)) = pending.pop() {
+        while let Some((operand, observation_type, expression)) = pending.pop() {
             crate::instrumentation::record_deterministic_work(1);
-            if let Some(domain) = CitedPremise::read_domain(operand, ty, &expression) {
+            if let Some(ty) = observation_type
+                && let Some(domain) = CitedPremise::read_domain(operand, ty, &expression)
+            {
                 return Some(domain);
             }
             let Some((format, operation, [left, right])) = operand.binary() else {
@@ -1421,7 +1425,7 @@ pub(super) fn observed_domains<'a>(
             let Some([a, b]) = written_arithmetic_operands(&expression, format, operation) else {
                 continue;
             };
-            pending.extend([(right, format, b), (left, format, a)]);
+            pending.extend([(right, None, b), (left, None, a)]);
             return Some(CitedPremise {
                 kernel: Proposition::signed_arithmetic_domain_views(format, operation, left, right),
                 spelling: SyntaxProposition::Defined { expression },
@@ -2607,6 +2611,62 @@ mod tests {
             }
         );
         assert_eq!(domain.spelling, SyntaxProposition::Defined { expression });
+    }
+
+    #[test]
+    fn only_a_directly_observed_load_is_a_separate_read_premise() {
+        use crate::kernel::{
+            Address, KernelTerm, MachineBinaryOp, ProgramPoint, SymbolicMemory, intern_memory,
+            test_terms,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = ProgramPoint::at(&intern_memory(SymbolicMemory::new()));
+        let load = test_terms::int32_read(point, Address::symbolic(Variable(71_232)));
+        let amount = test_terms::int32_variable(2);
+        let sum = test_terms::int32_add(load.clone(), amount.clone());
+        let format = MachineIntegerType::Int32;
+        let read = SyntaxTerm::Old(Box::new(SyntaxTerm::CUnary {
+            op: CUnaryOp::Load,
+            operand: Box::new(SyntaxTerm::Binding("p".into())),
+        }));
+        let add = SyntaxTerm::Add(
+            Box::new(read.clone()),
+            Box::new(SyntaxTerm::Binding("amount".into())),
+        );
+        let observe = |value: &KernelTerm, expression| Operand {
+            term: IntegerTerm::from_machine(format, value.into())
+                .unwrap()
+                .into(),
+            surface: SyntaxTerm::Call {
+                name: "to_integer".into(),
+                arguments: vec![expression].into(),
+            },
+        };
+        let domains = |a, b| {
+            argument_domains(&[integer_application("le_of_eq", vec![a, b], vec![])]).unwrap()
+        };
+        let sum = observe(&sum, add);
+        let nested = domains(sum.clone(), sum.clone());
+        assert_eq!(nested.len(), 1);
+        assert_eq!(
+            nested[0].kernel,
+            Proposition::signed_arithmetic_domain_views(
+                format,
+                MachineBinaryOp::Add,
+                (&load).into(),
+                (&amount).into()
+            )
+        );
+        let direct = domains(sum, observe(&load, read.clone()));
+        assert_eq!(direct.len(), 2);
+        assert!(matches!(
+            direct[1].kernel,
+            Proposition::MemoryReadDefined { .. }
+        ));
+        assert_eq!(
+            direct[1].spelling,
+            SyntaxProposition::Defined { expression: read }
+        );
     }
 
     #[test]
