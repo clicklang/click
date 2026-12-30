@@ -1836,7 +1836,16 @@ fn join_loop_exits(
         let path = (&*facts, obligations.as_slice());
         given_up.extend(super::functions::with_earlier_names(
             blocks_given_up_at_exit(head, definitions, state, path, assumptions),
-            head.entry.resources(),
+            || {
+                let entered = head.entry.resources();
+                super::functions::held_with_given(
+                    entered,
+                    entered.facts_added_since(state.resources()).into_iter(),
+                    definitions,
+                    &head.entry,
+                    assumptions,
+                )
+            },
             assumptions,
         ));
         given_up.extend(state.memory().blocks_freed_since(head.top.memory()));

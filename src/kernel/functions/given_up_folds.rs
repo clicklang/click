@@ -1519,19 +1519,55 @@ fn described_after(
 
 /// `blocks`, each also under the names its start had before the last calls and
 /// loops that kept the cell it was read from. A pointer read back then is to the
-/// same block. The walk back is of a fixed length for each block.
+/// same block. `held` is what the function held when it gave the blocks up, asked
+/// for once and only for a start that was read from a cell. The walk back is of a
+/// fixed length for each block.
 pub(in crate::kernel) fn with_earlier_names(
     blocks: Vec<(Address, Option<AllocationSize>)>,
-    held: &ResourceContext,
+    held: impl FnOnce() -> ResourceContext,
     assumptions: &PureFactContext,
 ) -> Vec<(Address, Option<AllocationSize>)> {
+    if !blocks
+        .iter()
+        .any(|(start, _)| start.as_loaded_value().is_some())
+    {
+        return blocks;
+    }
+    let held = held();
     let mut named = Vec::with_capacity(blocks.len());
     for (start, size) in blocks {
-        let earlier = crate::kernel::eval::names_before_kept_calls(&start, held, assumptions);
+        let earlier = crate::kernel::eval::names_before_kept_calls(&start, &held, assumptions);
         named.extend(earlier.into_iter().map(|name| (name, size.clone())));
         named.push((start, size));
     }
     named
+}
+
+/// The memory of `kept` and of `given`, opened: what a function held at `state`,
+/// where it gave up `given`. The cell that names a block is mostly inside the
+/// fold that owns it, and a store left that cell alone only beside both.
+pub(in crate::kernel) fn held_with_given<'a>(
+    kept: &ResourceContext,
+    given: impl Iterator<Item = &'a ResourceFact>,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> ResourceContext {
+    let given =
+        ResourceContext::new_with_equalities(assumptions).unchecked_with_facts(given.cloned());
+    let (opened, _) = with_instances_opened(
+        &given,
+        definitions,
+        CompositeResourceDefinition::may_own_allocation,
+        || state.clone(),
+        assumptions,
+        None,
+    );
+    let opened =
+        expand_composites_for_frame(&opened, definitions, &state.program_point(), assumptions)
+            .unwrap_or(opened);
+    kept.clone()
+        .unchecked_with_facts(opened.memory_input_facts().keys().cloned())
 }
 
 impl ExecutionState {
