@@ -145,12 +145,24 @@ fn interior_base_alias_frames_only_distinct_objects_and_is_indexed() {
         assert!(!pointers_proven_distinct_for_memory_resolution(
             &local, &interior, &absent
         ));
-        // Different starting addresses in the same object are insufficient
-        // evidence for either an exact interior alias or a multi-byte frame.
-        assert!(!pointers_proven_distinct_for_memory_resolution(
+        // `alias + 1` starts at another address than `base`. That alone frames
+        // no access of several bytes: a store at `base` changes what a four-byte
+        // read one, two or three bytes on returns.
+        assert!(pointers_proven_distinct_for_memory_resolution(
             &base, &interior, &facts
         ));
-        assert!(!separated(&base, &interior, &facts));
+        for distance in [-3i64, -2, -1, 1, 2, 3] {
+            let read = alias.with_offset(AddressOffset::constant(distance));
+            assert_eq!(
+                access_byte_overlap(&base, 4, &read, 4, &facts),
+                AccessByteOverlap::Overlaps
+            );
+            assert!(!separated(&base, &read, &facts));
+        }
+        for distance in [-4i64, 4] {
+            let read = alias.with_offset(AddressOffset::constant(distance));
+            assert!(separated(&base, &read, &facts));
+        }
     }
     eprintln!("interior alias frame (N, units): {samples:?}");
     let baseline = samples[0].1;

@@ -123,7 +123,7 @@ fn collection_cleanup_indexes_the_impl_heads_and_only_copies_the_guard() {
             "step();".repeat(n)
         );
         let mut instances = Instances::new();
-        let mut implementations = BTreeSet::new();
+        let mut implementations = ImplInstances::new();
         let mut elements = Vec::new();
         for i in 0..n {
             let parameter = format!("U{i}");
@@ -135,7 +135,7 @@ fn collection_cleanup_indexes_the_impl_heads_and_only_copies_the_guard() {
             );
             instances.insert(vec![element.clone()], vec!["v".into()]);
             elements.push(element);
-            implementations.insert(vec![parameter]);
+            implementations.insert(vec![parameter], BTreeMap::new());
         }
         let functions = BTreeMap::from([(path_name(&["Vec", "drop"]), instances)]);
         let methods = BTreeMap::from([(
@@ -151,6 +151,7 @@ fn collection_cleanup_indexes_the_impl_heads_and_only_copies_the_guard() {
                 positions,
                 &functions,
                 &methods,
+                &BTreeMap::new(),
                 &BTreeMap::new(),
                 &mut callbacks,
             )
@@ -261,6 +262,7 @@ fn nested_element_cleanup_visits_shared_unguarded_payloads_once() {
                     &functions,
                     &BTreeMap::new(),
                     &enums,
+                    &BTreeMap::new(),
                     &mut callbacks,
                 )
             });

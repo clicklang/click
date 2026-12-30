@@ -580,6 +580,10 @@ pub(in crate::kernel) fn pointers_directly_distinct_for_store(
     }
     if left.blocks_proven_distinct(right)
         || constant_byte_shift(left, right).is_some_and(|shift| shift != 0)
+        || assumptions
+            .equality_graph
+            .constant_gap(left, right)
+            .is_some_and(|gap| gap != 0)
         || assumptions.exact_address_equality_value(left, right) == Some(false)
     {
         return true;
@@ -688,6 +692,11 @@ fn pointers_proven_distinct_for_memory_resolution_unmemoized(
         return false;
     };
     left.blocks_proven_distinct(right)
+        // `e[1]` is not `d[1]` when `e == d + 2`.
+        || assumptions
+            .equality_graph
+            .constant_gap(left, right)
+            .is_some_and(|gap| gap != 0)
         || crate::instrumentation::measure_operation(
             "kernel",
             "general pointer distinctness",
@@ -4676,7 +4685,15 @@ pub(in crate::kernel) fn run_slots_kept_by_store(
             (SlotSet::Except(0, run.count()), true)
         };
     };
-    match run_access(run, pointer) {
+    let access = match run_access(run, pointer) {
+        // Written from another name, a constant distance from the run's.
+        RunAccess::Other => assumptions
+            .equality_graph
+            .constant_gap(pointer, run.base())
+            .map_or(RunAccess::Other, RunAccess::Shift),
+        access => access,
+    };
+    match access {
         RunAccess::DistinctBlock => (SlotSet::All, false),
         RunAccess::Shift(shift) => {
             let (low, high) = run_elements_meeting(run, shift, i64::from(bytes));

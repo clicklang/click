@@ -51,6 +51,22 @@ pub(in crate::surface) fn evaluate_requirement_segment(
     entry_state: &ExecutionState,
     segment: &ContractSegment,
 ) -> Result<EvaluatedContractSegment, String> {
+    evaluate_requirement_segment_under(
+        parameter_binding,
+        entry_state,
+        segment,
+        &PureFactContext::new(),
+    )
+}
+
+/// [`evaluate_requirement_segment`] with premises that may discharge its
+/// evaluation conditions, such as that `j + 1` does not overflow.
+pub(in crate::surface) fn evaluate_requirement_segment_under(
+    parameter_binding: ParameterBinding<'_>,
+    entry_state: &ExecutionState,
+    segment: &ContractSegment,
+    premises: &PureFactContext,
+) -> Result<EvaluatedContractSegment, String> {
     if segment.state != ContractSegmentState::Current {
         return Err(
             "requirement segments are entry-state references; `old(...)` is not supported here"
@@ -70,7 +86,7 @@ pub(in crate::surface) fn evaluate_requirement_segment(
     );
     evaluate_segment_bounds(
         segment,
-        &PureFactContext::new(),
+        premises,
         ContractEnvironment::new(&parameter_values, &array_refs).with_parameters(parameter_binding),
         entry_state,
         segment_cell_width(segment).map_err(|error| error.message)?,
@@ -84,8 +100,28 @@ pub(in crate::surface) fn evaluate_requirement_segment_base(
     entry_state: &ExecutionState,
     segment: &ContractSegment,
 ) -> Result<Address, String> {
-    let value =
-        evaluate_requirement_expression(parameter_binding, entry_state, segment, &segment.base)?;
+    evaluate_requirement_segment_base_under(
+        parameter_binding,
+        entry_state,
+        segment,
+        &PureFactContext::new(),
+    )
+}
+
+/// [`evaluate_requirement_segment_base`] under such premises.
+fn evaluate_requirement_segment_base_under(
+    parameter_binding: ParameterBinding<'_>,
+    entry_state: &ExecutionState,
+    segment: &ContractSegment,
+    premises: &PureFactContext,
+) -> Result<Address, String> {
+    let value = evaluate_requirement_expression(
+        parameter_binding,
+        entry_state,
+        segment,
+        &segment.base,
+        premises,
+    )?;
     let Some(base) = value.pointer() else {
         return Err("segment base did not evaluate to a pointer".to_string());
     };
@@ -98,6 +134,7 @@ fn evaluate_requirement_expression(
     entry_state: &ExecutionState,
     segment: &ContractSegment,
     expression: &ProgramExpression,
+    premises: &PureFactContext,
 ) -> Result<crate::kernel::ExecutionValue, String> {
     let parameter_values = parameter_values_named(
         parameter_binding,
@@ -111,7 +148,7 @@ fn evaluate_requirement_expression(
     );
     crate::surface::proof::evaluate_program_expression_through_kernel(
         expression,
-        &PureFactContext::new(),
+        premises,
         ContractEnvironment::new(&parameter_values, &array_refs).with_parameters(parameter_binding),
         entry_state,
         None,
@@ -125,11 +162,19 @@ pub(in crate::surface) fn evaluate_requirement_segment_start(
     entry_state: &ExecutionState,
     segment: &ContractSegment,
     element_width: u32,
+    premises: &PureFactContext,
 ) -> Result<Address, String> {
     let evaluate = |expression| {
-        evaluate_requirement_expression(parameter_binding, entry_state, segment, expression)
+        evaluate_requirement_expression(
+            parameter_binding,
+            entry_state,
+            segment,
+            expression,
+            premises,
+        )
     };
-    let base = evaluate_requirement_segment_base(parameter_binding, entry_state, segment)?;
+    let base =
+        evaluate_requirement_segment_base_under(parameter_binding, entry_state, segment, premises)?;
     let (Ok(start), Ok(end)) = (evaluate(&segment.start), evaluate(&segment.end)) else {
         return Ok(base);
     };

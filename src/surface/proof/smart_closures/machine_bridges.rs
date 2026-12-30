@@ -926,6 +926,99 @@ pub(super) fn conditional_candidates<'s>(
     Ok(result)
 }
 
+/// Select the first conditional in an order's operands, left first. Never
+/// enter a binder or an inactive arm. The stack holds one slice per level
+/// even for a call with many arguments.
+fn conditional_in_order(
+    mut goal: &Proposition,
+) -> Result<Option<(Proposition, [Proposition; 2])>, &'static str> {
+    use crate::kernel::KernelTermNode as Node;
+    while let Proposition::Not(inner) = goal {
+        goal = inner;
+    }
+    let Proposition::ConditionIs(condition, _) = goal else {
+        return Ok(None);
+    };
+    let root = condition.producer_view().root();
+    let operands = match root.node() {
+        Node::BoolCompare {
+            relation,
+            arguments,
+            ..
+        } if *relation != CompareRelation::Equal => arguments,
+        Node::IntegerCompare {
+            operator,
+            arguments,
+        } if !matches!(operator, Op::Equal | Op::NotEqual) => arguments,
+        _ => return Ok(None),
+    };
+    let mut stack = vec![operands.as_slice()];
+    let mut remaining = 4096;
+    while let Some(level) = stack.last_mut() {
+        let Some((term, rest)) = level.split_first() else {
+            stack.pop();
+            continue;
+        };
+        *level = rest;
+        if remaining == 0 || crate::instrumentation::deadline_exceeded_with_work(1) {
+            return Err("conditional expansion reached its work or 4096-node bound");
+        }
+        remaining -= 1;
+        if stack.len() > 256 {
+            return Err("conditional expansion reached its term depth bound");
+        }
+        match term.node() {
+            Node::If { .. } => return Ok(conditional_equations(term)),
+            Node::IntegerOperation { .. }
+            | Node::MachineObservation { .. }
+            | Node::MachineBinary { .. }
+            | Node::MachineUnary { .. }
+            | Node::MachineWordCall { .. }
+            | Node::Call { .. }
+            | Node::CallArgument(_)
+            | Node::Constructor(_)
+            | Node::AlgebraicCall(_) => stack.push(term.children()),
+            _ => {}
+        }
+    }
+    Ok(None)
+}
+
+/// Both the split and the selected equations use the conditional's own
+/// type. In particular, an observed machine word keeps its native width.
+pub(super) fn conditional_equations(
+    choice: &crate::kernel::KernelTerm,
+) -> Option<(Proposition, [Proposition; 2])> {
+    use crate::kernel::{KernelTerm, KernelTermNode, KernelType};
+    let KernelTermNode::If {
+        arguments: [guard, yes, no],
+    } = choice.node()
+    else {
+        return None;
+    };
+    let equation = |arm: &KernelTerm| {
+        let sides = [choice.clone(), arm.clone()];
+        let equality = match choice.ty() {
+            KernelType::Program(ty) => KernelTerm::boolean_comparison_raw(
+                MachineIntegerType::from_program_type(*ty)?,
+                CompareRelation::Equal,
+                sides,
+            ),
+            KernelType::Integer => KernelTerm::integer_comparison(Op::Equal, sides).ok()?,
+            KernelType::Bool => KernelTerm::boolean_equal_raw(sides),
+            _ => return None,
+        };
+        Some(Proposition::condition_is(
+            StoredConditionTerm::from_root(equality)?,
+            true,
+        ))
+    };
+    Some((
+        Proposition::condition_is(StoredConditionTerm::from_root(guard.clone())?, true),
+        [equation(yes)?, equation(no)?],
+    ))
+}
+
 pub(super) fn non_numeric_conditional_goal(goal: &Proposition) -> bool {
     let goal = match goal {
         Proposition::Not(body) => body.as_ref(),
@@ -1342,68 +1435,54 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_conditional_bound_using");
-        let goal_spelling = input.goal_spelling();
-        let Some(SyntaxProposition::Comparison {
-            left,
-            operator:
-                ComparisonOperator::LessEqual
-                | ComparisonOperator::LessThan
-                | ComparisonOperator::GreaterEqual
-                | ComparisonOperator::GreaterThan,
-            right,
-        }) = goal_spelling
-            .as_ref()
-            .and_then(integer_composition::canonical_surface)
+        let Some(goal) = input.goal() else {
+            return Ok(None);
+        };
+        let Some((guard, equations)) =
+            conditional_in_order(goal).map_err(|message| input.step_error(message))?
         else {
             return Ok(None);
         };
-        // An order may compare exact observations of native operands.
-        // Preserve the conditional's lexical Integer context, if any.
-        let mut remaining = 4096;
-        let candidates = conditional_candidates(&left, &right, false, &mut remaining)
-            .map_err(|message| input.step_error(message))?;
-        let Some((
-            expression @ SyntaxTerm::If {
-                condition,
-                then_branch,
-                else_branch,
-            },
-            mathematical,
-        )) = candidates.first().copied()
-        else {
+        let Some(condition) = input.structural_proposition_candidate(&guard) else {
             return Ok(None);
         };
-        let condition = condition.as_ref().clone();
         let Some((mut proof, split, ids)) =
-            attempt::candidate_outcome(input.split_focused_if(condition.clone()))?
+            attempt::candidate_outcome(input.split_focused_if_kernel(guard.clone()))?
         else {
             return Ok(None);
         };
         let marker = proof.checkpoint();
-        let operand = if mathematical {
-            super::super::surface_synthesis::integer_typed_expression(expression.clone())
-        } else {
-            expression.clone()
-        };
         let mut sources = premises.to_vec();
-        for (id, (guard, arm)) in ids.into_iter().zip([
-            (condition.clone(), then_branch),
+        let Proposition::ConditionIs(predicate, truth) = &guard else {
+            unreachable!("a conditional guard is a condition");
+        };
+        let negation = Proposition::condition_is(predicate.clone(), !*truth);
+        let guards = [
+            (guard, condition.clone()),
             (
+                negation,
                 SyntaxProposition::Not(Box::new(condition.clone())),
-                else_branch,
             ),
-        ]) {
+        ];
+        for ((id, kernel), (guard, written_guard)) in ids.into_iter().zip(equations).zip(guards) {
             let branch = proof.focus_branch(id)?;
-            let equality = eq(operand.clone(), arm.as_ref().clone());
+            let Some(spelling) = branch.structural_proposition_candidate(&kernel) else {
+                return Ok(None);
+            };
+            let equality = CitedPremise { kernel, spelling };
             let stated = branch
                 .driver()
-                .apply_step(have(equality.clone(), vec![ProofStep::CloseByFact]))?;
-            let rewritten = stated
+                .open_have_kernel(equality.kernel.clone(), equality.spelling.clone())?
                 .driver()
-                .apply_step(ProofStep::Rewrite(equality.clone()))?;
+                .apply_step(ProofStep::CloseByFact)?
+                .join()?;
+            let rewritten = stated.driver().apply_cited_rewrite(&equality)?;
             sources.extend([
-                branch.cite_premise(guard, "conditional bound guard")?,
-                stated.cite_premise(equality, "conditional bound arm")?,
+                CitedPremise {
+                    kernel: guard,
+                    spelling: written_guard,
+                },
+                equality,
             ]);
             proof = if let Some(goal) = rewritten.goal() {
                 let listed = || {

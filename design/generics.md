@@ -135,6 +135,29 @@ its precondition once. A transfer out removes the child from future
 cleanup of the parent. These rules cover a deque of optional vectors and
 a vector of optional deques without a rule for either nesting.
 
+**Generic destructor effects.** Moving a value transfers the responsibility
+to destroy it. It need not be ready for destruction yet. For a generic
+function, record which entry values it can destroy separately from what
+its contract consumes. For example, `pass(x)` and `discard(x)` both take
+ownership of `x`. Only the latter needs `ready(T, x)` at entry.
+
+The [Rust importer](../src/languages/rust/charon/generic_drops.rs)
+follows a whole value through unique moves and through a callee that
+returns one of its inputs. It maps each callee's drops back through the
+actual arguments, by position. It treats explicit drop and scope exit
+alike. The body proof still checks every ownership transfer at abstract
+`T`. At an instance requiring user code, the
+[contract generator](../src/surface/parser/rust_drop_contracts.rs)
+projects the same value conditions and callback edges as direct cleanup.
+A guard is a precondition on the selected input. It grants no ownership.
+
+The summary covers all branches and may require a conditional drop's
+guard unconditionally. A projected drop, an ambiguous move or an opaque
+call can make an effect unknown for a type parameter. Refuse substitutions
+that would hide user cleanup there. Another parameter in the same
+definition can still carry a checked owner. The library explicitly
+declares operations that never call a type argument's destructor.
+
 **Loans.** The opening contract specifies the permission handed out.
 The interface states how to find its backing, what to save at entry,
 whether the result is needed at expiry and which companion restores the
@@ -334,6 +357,11 @@ still need their own selection rules.
    `Vec<Option<Vec<Cleanup<T>>>>` this checks every live element of
    each present row against that row's own length. Popping or removing
    a row transfers its cleanup obligation to the result.
+   [Generic calls](charon-trial/destructor-effects/values.click) move and
+   exchange a `Vec<Option<Cleanup<T>>>` containing arbitrary entries.
+   Dropping it requires each live `Some` payload to be ready. In
+   `keep_first(b, a)`, only `a` needs that proof, even though both
+   arguments have the same type.
 4. [Swap](charon-trial/generic-swap/swap.click) moves an opaque `T`
    between initialized cells. [Pop and remove](charon-trial/vector-removal/slots.click)
    return the selected value with its owner. [Iteration](charon-trial/iterator-loans/slots.click)

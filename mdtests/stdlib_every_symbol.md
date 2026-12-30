@@ -5,6 +5,9 @@ declaration in the `library/` modules a checked use. The documentation
 inventory separately checks that the source registry and library reference
 remain complete.
 
+The [shared bit](shared_atomic_exchange.md) calls `atomic_exchange`
+with the `atomic_cell` held by its invariant.
+
 The [native range fixture](int_range_native.md) and the
 [Direction instance](bound_direction.md) use the range operations and laws.
 The native instances in [the library](../library/int_range.click) bind the
@@ -268,6 +271,14 @@ descriptors. Both datatypes are used by
 and [`variable_arguments_are_promoted.md`](variable_arguments_are_promoted.md).
 [`variadic_malformed_pairs.md`](variadic_malformed_pairs.md) checks
 `stdarg::payload_matches` and `stdarg::well_typed`.
+
+`strncasecmp` and its `bounded_at` views are verified in
+[`strncasecmp_of_equal_text_is_zero.md`](strncasecmp_of_equal_text_is_zero.md).
+`newlocale`, `duplocale`, `freelocale`, `locale_object`, `locale_or_null` and
+`base_after` are verified in
+[`a_locale_object_is_duplicated_and_freed.md`](a_locale_object_is_duplicated_and_freed.md).
+`setlocale` is verified in
+[`setlocale_takes_a_name_or_null.md`](setlocale_takes_a_name_or_null.md).
 
 The borrowed C-string resource `cstr_at` is verified in
 [`cstr_at_view_passes_through_a_call.md`](cstr_at_view_passes_through_a_call.md),

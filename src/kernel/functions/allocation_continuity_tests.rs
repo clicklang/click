@@ -81,6 +81,7 @@ fn an_unchecked_range_body_still_has_to_open_at_the_heap_check() {
             &PureFactContext::new(),
             &state,
             &state,
+            &[],
         );
         assert!(matches!(
             result,
@@ -294,6 +295,7 @@ fn preserved_fold_can_continue_an_allocation_loaded_from_another_block() {
         &PureFactContext::new(),
         &state,
         &state,
+        &[],
     )
     .expect("the kept descriptor still supplies the input allocation");
     assert!(result.retired_allocations.is_empty());
@@ -356,6 +358,7 @@ fn contract_retirement_invalidates_creation_history_even_with_replacement() {
             &PureFactContext::new(),
             &state,
             &state,
+            &[],
         )
         .expect("checked allocation retirement");
         assert_eq!(retired.len(), 1);
@@ -430,6 +433,7 @@ fn contract_allocation_retirement_respects_initialized_mutex_storage() {
                 &PureFactContext::new(),
                 &state,
                 &state,
+                &[],
             );
             if symbolic {
                 assert!(matches!(

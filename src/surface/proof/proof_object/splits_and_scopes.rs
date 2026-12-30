@@ -879,15 +879,13 @@ impl<'a> Proof<'a> {
 
     pub(in crate::surface::proof) fn begin_lowered_have(
         &self,
-        surface: &SyntaxProposition,
+        presentation: SyntaxProposition,
         goal: Proposition,
         introductions: Option<crate::kernel::LoweringIntroductions>,
     ) -> Result<ProofScope<'a>, ClickError> {
         #[cfg(test)]
         let _fast_operation = crate::kernel::search::FastOperationScope::enter("begin_have");
         self.check_have_context()?;
-        let presentation =
-            crate::surface::proof::smart_closures::observed_native_arithmetic(&goal, surface);
         self.begin_have_of(presentation, goal, introductions)
     }
 

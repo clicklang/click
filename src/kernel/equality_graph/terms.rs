@@ -1312,6 +1312,11 @@ impl TermClasses {
         map.remove(&moved);
     }
 
+    /// Whether any class retains a sum its members are equal to.
+    pub(super) fn retains_sums(&self) -> bool {
+        !self.additive_addresses.is_empty() || !self.additive_offsets.is_empty()
+    }
+
     pub(super) fn additive_address(&self, id: u64) -> Option<Address> {
         self.additive_addresses
             .get(&self.root(id))

@@ -247,9 +247,17 @@ impl<'a> Proof<'a> {
         let FunctionContractClaimKey::Ensure(index) = key else {
             return Ok((None, false));
         };
+        // The key numbers every written postcondition, and the claim's target
+        // numbers only the resources among them.
         let Some(guard) = function
-            .resource_ensures()
+            .contract_claims()
             .get(index)
+            .and_then(|claim| match claim.target() {
+                FunctionContractClaimTarget::EnsureResource(index) => {
+                    function.resource_ensures().get(*index)
+                }
+                _ => None,
+            })
             .and_then(|resource| resource.guard())
         else {
             return Ok((None, false));
