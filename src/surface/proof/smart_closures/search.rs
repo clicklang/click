@@ -1528,19 +1528,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let (Some(goal), Some(surface_goal)) = (search_input.goal(), goal_spelling.as_ref()) else {
             return Ok(None);
         };
-        // Plan the same Integer observation that the ordinary emitter checks.
-        // A native operation goal and its observed source can have distinct
-        // representations even though the observation is their exact reading.
-        let observed = observed_native_surface_comparison(goal, surface_goal);
-        let observed_goal = if matches!(
-            surface_comparison_with_anchored_operands(&observed),
-            SyntaxProposition::Comparison { .. }
-        ) {
-            search_input.lower_cited_surface_proposition(&observed, "Integer composition goal")?
-        } else {
-            goal.clone()
-        };
-        let goal = &observed_goal;
         if integer_affine_claim(goal).is_none() {
             return Ok(None);
         }
@@ -1600,6 +1587,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 return Ok(Some(closed));
             }
         }
+        let observed = observed_native_surface_comparison(goal, surface_goal);
         if matches!(
             goal.written_integer_comparison().as_ref(),
             Some((crate::kernel::IntegerComparisonOperator::Equal, _, true))

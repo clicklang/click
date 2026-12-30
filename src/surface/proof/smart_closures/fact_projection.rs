@@ -38,9 +38,15 @@ fn disjunction_proof(
 
 /// A selected target in this proof, or a new expression whose interpretation
 /// is still open (in particular, a goal moved to a past program point).
-pub(super) enum SelectedFact<'p> {
+pub(in crate::surface::proof) enum SelectedFact<'p> {
     Kernel(&'p Proposition, &'p SyntaxProposition),
     Surface(&'p SyntaxProposition),
+}
+
+impl<'p> From<&'p SyntaxProposition> for SelectedFact<'p> {
+    fn from(spelling: &'p SyntaxProposition) -> Self {
+        Self::Surface(spelling)
+    }
 }
 
 impl<'a> crate::surface::proof::ProofSearch<'a> {

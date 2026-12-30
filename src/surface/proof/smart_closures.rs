@@ -593,7 +593,7 @@ fn spelled_bound(
     source: BoundSource,
     value: &crate::kernel::SharedIntegerTerm,
     upper: bool,
-) -> Option<SyntaxProposition> {
+) -> Option<CitedPremise> {
     bounds
         .iter()
         .find(|(kind, observed, bound, _)| {
@@ -1006,13 +1006,13 @@ pub(in crate::surface::proof) enum BoundSource {
     Excluded(usize),
 }
 
-/// The written spelling of one such bound, for the node with this source,
+/// The checked bound and its spelling, for the node with this source,
 /// value, and direction.
 pub(in crate::surface::proof) type SpelledBound = (
     BoundSource,
     crate::kernel::SharedIntegerTerm,
     bool,
-    SyntaxProposition,
+    CitedPremise,
 );
 
 enum Spelling {
@@ -2945,7 +2945,32 @@ impl<'a> Proof<'a> {
                     right: spelling,
                 }
             };
-            ranges.push((BoundSource::TypeRange, value.clone(), upper, bound));
+            let (left, right) = if upper {
+                (
+                    value.clone(),
+                    crate::kernel::IntegerTerm::constant(max).into(),
+                )
+            } else {
+                (
+                    crate::kernel::IntegerTerm::constant(min).into(),
+                    value.clone(),
+                )
+            };
+            let (condition, truth) =
+                crate::kernel::machine_integer::comparison::retained_integer_comparison(
+                    crate::kernel::IntegerComparisonOperator::LessEqual,
+                    left,
+                    right,
+                );
+            ranges.push((
+                BoundSource::TypeRange,
+                value.clone(),
+                upper,
+                CitedPremise {
+                    kernel: Proposition::condition_is(condition, truth),
+                    spelling: bound,
+                },
+            ));
         }
         Ok(ranges)
     }
@@ -2999,10 +3024,13 @@ impl<'a> Proof<'a> {
                 source,
                 value,
                 upper,
-                SyntaxProposition::Comparison {
-                    left,
-                    operator: ComparisonOperator::LessEqual,
-                    right,
+                CitedPremise {
+                    kernel: bound,
+                    spelling: SyntaxProposition::Comparison {
+                        left,
+                        operator: ComparisonOperator::LessEqual,
+                        right,
+                    },
                 },
             ));
         }
