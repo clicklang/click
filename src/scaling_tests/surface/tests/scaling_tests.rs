@@ -13591,9 +13591,8 @@ fn a_call_names_the_resource_it_hands_back_in_constant_work_as_calls_grow() {
             "{size}"
         );
         let wide = CodeRegionRef::Region(nested as usize - 1);
-        assert_eq!(
-            recorded_states.region_resource(&wide, "c").is_ok(),
-            false,
+        assert!(
+            recorded_states.region_resource(&wide, "c").is_err(),
             "{size}: one region names the mint"
         );
     }

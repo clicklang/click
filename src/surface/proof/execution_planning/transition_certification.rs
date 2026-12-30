@@ -98,6 +98,10 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+pub(in crate::surface::proof) fn probing_open_obligations() -> bool {
+    OPEN_OBLIGATION_PROBE.with(|probe| probe.borrow().is_some())
+}
+
 /// Presentation checks are observations, not execution steps. Their missing
 /// prerequisites must reject the candidate, never become debts of a surrounding
 /// step probe or let a candidate pass by deferring its prerequisites.
