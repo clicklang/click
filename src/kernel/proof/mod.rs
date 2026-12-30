@@ -95,7 +95,7 @@ pub use obligations::{
     OutcomeProofState, ProofObligation, PropositionObligation,
 };
 pub(crate) use obligations::{ContractClosingGoals, LiveAllocationObligation};
-pub(crate) use storage::SharedValue;
+pub use storage::SharedValue;
 #[cfg(any(test, feature = "test-support"))]
 pub use storage::SharedVec;
 pub use storage::{PersistentOrderedSet, PersistentSequence, PersistentVector};
