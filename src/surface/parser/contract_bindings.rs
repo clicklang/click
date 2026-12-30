@@ -56,6 +56,19 @@ pub(super) fn bind(
     parameters: &[Option<String>],
     syntax: Syntax,
 ) -> Vec<Binding> {
+    bind_with_locals(source, types, parameters, syntax, |_| Binding::Local)
+}
+
+/// A projected contract can introduce terms, including free names, into
+/// the scope of a quantifier or match. Give the caller the local references
+/// resolved by the same scope walk so it can freshen them together.
+pub(super) fn bind_with_locals<'a>(
+    source: &'a [Spanned],
+    types: &[String],
+    parameters: &[Option<String>],
+    syntax: Syntax,
+    mut local: impl FnMut(&'a str) -> Binding,
+) -> Vec<Binding> {
     crate::instrumentation::record_deterministic_work(
         types.len() + parameters.len() + source.len(),
     );
@@ -106,11 +119,14 @@ pub(super) fn bind(
             && let Some(&slot) = types.get(name)
         {
             Binding::Type(slot)
-        } else if (!positions[at] || matches!(syntax, Syntax::Cpp))
-            && shadowed.get(name).copied().unwrap_or(0) == 0
-            && let Some(&slot) = values.get(name)
-        {
-            Binding::Value(slot)
+        } else if !positions[at] || matches!(syntax, Syntax::Cpp) {
+            if shadowed.get(name).copied().unwrap_or(0) > 0 {
+                local(name)
+            } else if let Some(&slot) = values.get(name) {
+                Binding::Value(slot)
+            } else {
+                Binding::Local
+            }
         } else {
             Binding::Local
         };
@@ -272,6 +288,23 @@ impl Groups {
         }
         out
     }
+}
+
+/// An operation takes a single expression. A comma inside a nested
+/// invocation, type argument list or match belongs to that expression.
+pub(super) fn single_argument(source: &[Spanned]) -> bool {
+    if source.is_empty() {
+        return false;
+    }
+    let groups = Groups::read(source);
+    let mut at = 0;
+    while at < source.len() {
+        if matches!(source[at].0, Token::Comma | Token::Semicolon) {
+            return false;
+        }
+        at = groups.0[at].unwrap_or(at) + 1;
+    }
+    true
 }
 
 pub(super) fn rust_type_positions(source: &[Spanned]) -> Vec<bool> {

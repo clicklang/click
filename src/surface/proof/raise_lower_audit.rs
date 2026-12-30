@@ -642,6 +642,30 @@ theorem preserve_fold() {
     }
 
     #[test]
+    fn a_rewritten_algebraic_equality_keeps_its_boolean_value() {
+        let source = r#"function p<T>(x: T) -> Bool { true }
+
+theorem reflexive_guard<T>(x: T, y: T) {
+    requires p(y);
+    requires x == y;
+    ensures p(y) == (if x == y { true } else { false }) by {
+        rewrite(x, y);
+        close();
+    }
+}"#;
+        let rows = capture(|| {
+            crate::surface::verify_c_sources(source, &[]).unwrap();
+        });
+        assert!(
+            rows.iter()
+                .any(|row| row.starts_with("same\tgoal\tcondition:BoolEqual\t")
+                    && row.contains("\trewrite\twritten\t")
+                    && row.contains("if y == y")),
+            "{rows:#?}"
+        );
+    }
+
+    #[test]
     fn closed_integer_and_algebraic_conditionals_round_trip() {
         let c = r#"int32 int_if(int32 x) { return x; }
 int32 alg_if(int32 x) { return x; }
@@ -3475,6 +3499,21 @@ pass
             .collect::<Vec<_>>();
         assert!(!widened.is_empty(), "{records:#?}");
         assert!(widened.iter().all(|row| row[0] == "same"), "{widened:#?}");
+    }
+
+    /// A stored parameter read before the first statement is read where the
+    /// statement starts.
+    #[test]
+    fn a_stored_parameter_read_before_the_first_statement_has_a_name() {
+        let lines = round_trips(
+            "a_first_statement_passes_the_address_of_a_parameter.md",
+            include_str!("../../../mdtests/a_first_statement_passes_the_address_of_a_parameter.md"),
+        );
+        assert!(!lines.is_empty());
+        assert!(
+            lines.iter().all(|(result, _)| result == "same"),
+            "{lines:#?}"
+        );
     }
 
     #[test]

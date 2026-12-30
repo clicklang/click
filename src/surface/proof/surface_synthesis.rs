@@ -13033,6 +13033,30 @@ fn synthesize_symbolic_layout_field_load(
     ))
 }
 
+/// Whether `pointer` is in the body's own copy of a by-value struct
+/// parameter. `old(p.f)` names the input object the copy was made from, so
+/// the copy's fields at entry are read at `statement(0).entry`.
+fn is_by_value_parameter_copy(
+    pointer: &Address,
+    parameter_binding: ParameterBinding<'_>,
+    entry: &ExecutionState,
+) -> bool {
+    parameter_binding
+        .parameters
+        .iter()
+        .zip(parameter_binding.arguments)
+        .filter(|(parameter, _)| parameter.is_struct_value())
+        .any(|(parameter, argument)| {
+            entry
+                .locals()
+                .aggregate_object_pointer(parameter.binding_name())
+                .is_some_and(|copy| copy.base == pointer.base)
+                && argument
+                    .pointer_literal()
+                    .is_none_or(|input| input.base != pointer.base)
+        })
+}
+
 /// The value field of a by-value struct parameter's input object at
 /// `pointer`, spelled `p.f` as the parser builds it. The input object is the
 /// parameter's retained argument, so the field is found from the parameter's
@@ -13228,9 +13252,24 @@ fn synthesize_spelled_point_read(
     // declared type, object or function pointer, and that read must lower to
     // this load.
     let selects_at = |state: &ExecutionState, ty: ProgramType| {
-        state
-            .program_point()
+        let point = state.program_point();
+        point
             .ordinary_typed_version(pointer, ty)
+            .or_else(|| {
+                // As in parameter_cell_load, a value without an indexed
+                // store is read at the version of the complete object.
+                // LoadKind::of_type only describes scalar and pointer cells.
+                let ProgramType::Parameter(parameter) = ty else {
+                    return None;
+                };
+                // An explicit exact read can share a point with the
+                // whole-object version. Keep it exact when a plain
+                // load could return a stored value instead.
+                if version.is_exact_read() && !version.is_cell_version() {
+                    return None;
+                }
+                point.point_for_read(pointer, crate::kernel::LoadKind::Algebraic(parameter))
+            })
             .as_ref()
             == Some(version)
     };
@@ -13332,6 +13371,11 @@ fn synthesize_spelled_point_read(
     };
     let selects_version = |state: &ExecutionState| {
         let point = state.program_point();
+        // A whole-object version can be selected at a later state. Only
+        // an explicit exact read needs the point that named it.
+        if matches!(value_type, ProgramType::Parameter(_)) {
+            return selects_at(state, value_type) || exact_names(state);
+        }
         if pointer_place {
             return exact_names(state)
                 || place(state)
@@ -13375,6 +13419,7 @@ fn synthesize_spelled_point_read(
         return expression(state);
     }
     if let Some(entry) = SYNTHESIS_ENTRY_STATE.with(|slot| slot.borrow().clone())
+        && !is_by_value_parameter_copy(pointer, parameter_binding, &entry)
         && selects_version(&entry)
     {
         if let Some((expression, ty)) = expression(&entry) {
@@ -15395,8 +15440,17 @@ fn parameter_element_size(parameter: &ImportedParameter) -> Option<crate::kernel
     if element.record_name().is_some() {
         return parameter.struct_layout().map(|layout| layout.size());
     }
+    if has_no_known_size(element) {
+        return None;
+    }
     let width = element.byte_width();
     (width != 0).then_some(crate::kernel::LayoutSize::Bytes(width))
+}
+
+/// Whether only `sizeof` names this type's size: a template's `T`, whose
+/// instances differ, supplies no stride.
+fn has_no_known_size(ty: ProgramType) -> bool {
+    matches!(ty, ProgramType::Parameter(parameter) if parameter.has_abstract_size())
 }
 
 /// A pointer into a parameter's object, `p + k`, at the parameter's element
@@ -15419,13 +15473,12 @@ fn parameter_element_pointer(
     }
     let name = parameter_pointer_name(parameter, argument);
     let element_width = match parameter_element_size(parameter) {
-        None if parameter
-            .interface_type()
-            .pointee()
-            .and_then(InterfaceType::record_name)
-            .is_some() =>
+        None if parameter.interface_type().pointee().is_some_and(|pointee| {
+            pointee.record_name().is_some() || has_no_known_size(pointee.to_kernel_type())
+        }) =>
         {
-            // A forward declaration supplies no arithmetic stride.
+            // A forward declaration supplies no arithmetic stride, nor does a
+            // template's `T`.
             let bytes = pointer
                 .shared_element_index_from_base_with_width(base, 1)?
                 .operand_view()

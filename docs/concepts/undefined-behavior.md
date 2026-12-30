@@ -233,16 +233,21 @@ A call that takes the blocks at `x` and `y` and says that the one it gives back
 is `y` has not given back the one at `x`
 (`mdtests/a_block_is_not_usable_after_a_call_stores_the_other_one_it_took.md`,
 `mdtests/a_block_stays_usable_while_a_call_may_have_stored_it.md`).
+If the contract does not say which one it gives back, each of the two may have
+been freed
+(`mdtests/a_block_is_not_usable_after_a_call_that_may_have_stored_another.md`).
 A block that a returned list or other resource defined by a `match` or an `if`
 could own at its own parameter is not counted as freed, as when a push says
 `ensures result == n` and gives back `list_at(result)`
 (`mdtests/a_node_stays_usable_while_a_returned_list_may_hold_it.md`,
 `mdtests/a_node_is_not_usable_after_a_call_returns_a_list_that_owns_no_block.md`).
-If the contract does not say whether `result` is `x`, pointers into the block at
-`x` are not refused, which is a known unsound gap. Write `ensures result == x`
-or `ensures result != x` where one of them holds. The gap also remains when the
-contract says it by an order, as `(result as uint64) < (x as uint64)` does, or
-of displaced pointers, as `result + 1 != x + 1` does.
+If the contract does not say whether `result` is `x`, the call may have freed the
+block at `x`, and a pointer into it may be copied but not stepped, compared or
+converted. Write `ensures result == x` where it holds
+(`mdtests/a_pointer_is_not_stepped_after_a_call_that_may_return_another_block.md`,
+`mdtests/a_pointer_is_stepped_after_a_call_that_returns_its_block.md`). The same
+holds after a loop whose passes make such a call
+(`mdtests/a_pointer_is_not_usable_after_a_loop_that_may_replace_its_block.md`).
 
 A cell the function owns or views across a free keeps its value, so a pointer
 read from it afterwards is tied to the block as it was before: under
@@ -305,6 +310,8 @@ node, so this accepts wrong programs, a known unsound gap: after `r = keep(p)`,
 where `keep` takes one list and gives back another, a use of `p` is accepted
 although the first node may have been freed. The same holds after a loop that
 frees nodes only through such calls.
+If the call gives nothing back, the use is refused, also when the list it takes is
+inside another resource.
 
 A resource that a call borrows with `owns`, or takes and gives back at the same
 arguments, may own another block when it comes back. The blocks it could own before
@@ -717,6 +724,15 @@ Checked examples: `mdtests/a_bool_read_owes_a_byte_of_zero_or_one.md`,
 `mdtests/a_bool_local_assigned_on_every_path_keeps_its_byte.md`,
 `mdtests/a_loop_that_writes_a_bool_local_through_a_stored_pointer_is_refused.md` and
 `mdtests/a_bool_read_after_a_representation_copy_is_refused.md`.
+
+## A cast that drops `volatile` is not checked
+
+An access to an object declared `volatile` through a nonvolatile pointer is
+undefined (C11 6.7.3p6). Click does not check this, a known gap: with
+`volatile int v`, `*(int *)&v = 1` is accepted as an ordinary store. Only the
+explicit cast gets there, since an
+[implicit conversion that drops `volatile`](../reference/language/c.md#sequential-scalar-and-pointer-qualified-volatile-objects)
+is rejected.
 
 ## Requirements are safety facts
 
