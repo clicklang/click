@@ -3236,6 +3236,42 @@ id = "library.extern.strlen"
 path = "reference/library/index.md#strlen"
 
 [[item]]
+id = "library.resource.bounded_at"
+path = "reference/library/index.md#stringsbounded_at"
+
+[[item]]
+id = "library.extern.strncasecmp"
+path = "reference/library/index.md#strncasecmp"
+
+[[item]]
+id = "library.resource.locale_object"
+path = "reference/library/index.md#localelocale_object-localelocale_or_null-and-localebase_after"
+
+[[item]]
+id = "library.resource.locale_or_null"
+path = "reference/library/index.md#localelocale_object-localelocale_or_null-and-localebase_after"
+
+[[item]]
+id = "library.resource.base_after"
+path = "reference/library/index.md#localelocale_object-localelocale_or_null-and-localebase_after"
+
+[[item]]
+id = "library.extern.setlocale"
+path = "reference/library/index.md#setlocale"
+
+[[item]]
+id = "library.extern.newlocale"
+path = "reference/library/index.md#newlocale-duplocale-and-freelocale"
+
+[[item]]
+id = "library.extern.duplocale"
+path = "reference/library/index.md#newlocale-duplocale-and-freelocale"
+
+[[item]]
+id = "library.extern.freelocale"
+path = "reference/library/index.md#newlocale-duplocale-and-freelocale"
+
+[[item]]
 id = "library.resource.atomic_cell"
 path = "reference/library/index.md#atomic_cell"
 

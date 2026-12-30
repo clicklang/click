@@ -4480,6 +4480,7 @@ fn execute_verified_function_applications_with_suspension(
         let first_retirement_ordinal = first_mutex_ordinal + mutex_requirement_count;
         let initialization = match call_initialization::borrowed_outputs(
             &entry_state,
+            caller_state,
             application.interface,
             &argument_values,
             &transfer.borrowed_inputs,
@@ -9192,7 +9193,7 @@ fn call_value_arguments(
             matches!(argument, ProgramExpression::Variable(name)
                 if parameters.iter().any(|parameter| parameter.binding_name() == name))
         };
-        let clause = interface.resource_requires().iter().find_map(|spec| {
+        let selecting = interface.resource_requires().iter().filter_map(|spec| {
             match spec.term() {
             ResourceTerm::Composite {
                 name,
@@ -9210,14 +9211,6 @@ fn call_value_arguments(
             _ => None,
         }
         });
-        let Some((spec, name, arguments, argument_state_sources, parameter_types, position)) =
-            clause
-        else {
-            return Ok(Err(RuntimeError::FunctionContract(format!(
-                "call to `{function}` needs a value for `{}`, which no resource clause selects",
-                parameter.name()
-            ))));
-        };
         let probe_state = probe_state.get_or_insert_with(|| {
             let mut state = entry_state.clone();
             let placeholders = parameters
@@ -9227,6 +9220,42 @@ fn call_value_arguments(
             super::api::bind_contract_value_parameters(&mut state, parameters, &placeholders);
             state
         });
+        // A clause whose condition is false at this call selects nothing.
+        let mut clause = None;
+        let mut selects_nothing = false;
+        for candidate in selecting {
+            let inactive = candidate.0.guard().is_some()
+                && matches!(
+                    resource_spec_guard_is_active(
+                        probe_state,
+                        probe_state,
+                        candidate.0,
+                        assumptions,
+                        budget,
+                    )?,
+                    Ok(false)
+                );
+            if !inactive {
+                clause = Some(candidate);
+                break;
+            }
+            selects_nothing = true;
+        }
+        let Some((spec, name, arguments, argument_state_sources, parameter_types, position)) =
+            clause
+        else {
+            // The contract holds for every value, so any one will do.
+            if selects_nothing
+                && let Some(value) = super::eval::zero_value(parameter.program_type())
+            {
+                values.push(value.into());
+                continue;
+            }
+            return Ok(Err(RuntimeError::FunctionContract(format!(
+                "call to `{function}` needs a value for `{}`, which no resource clause selects",
+                parameter.name()
+            ))));
+        };
         let probe = match evaluate_function_declared_resource_spec(
             probe_state,
             probe_state,
@@ -16948,14 +16977,18 @@ type BorrowedResourceKey = (
     ResourceAccessMode,
     ResourceQuantity,
     ResourceStateSource,
+    Option<SpecProposition>,
 );
 
+/// A conditional borrow and an unconditional one of the same resource are
+/// two clauses, so the condition is part of the key.
 fn borrowed_resource_key(resource: &ResourceSpec) -> BorrowedResourceKey {
     (
         resource.term().clone(),
         resource.access(),
         resource.quantity().clone(),
         resource.quantity_state_source(),
+        resource.guard().cloned(),
     )
 }
 
@@ -17358,7 +17391,20 @@ fn evaluate_contract_return_resource_context(
     let mut deferred: Vec<(usize, &ResourceSpec, RuntimeError)> = Vec::new();
     let mut returned: Vec<ResourceFact> = Vec::new();
     for (clause_index, resource) in interface.resource_ensures().iter().take(count).enumerate() {
-        if let Some(guard) = resource.guard() {
+        let returns_entry_borrow = resource.role() == ResourceTransferRole::Borrow
+            && resource.state_source() == ResourceStateSource::Entry
+            && !resource.is_view();
+        let entry_borrow = returns_entry_borrow
+            .then(|| borrowed_resource_key(resource))
+            .and_then(|key| entry_borrows.get_mut(&key))
+            .and_then(VecDeque::pop_front);
+        if returns_entry_borrow && resource.guard().is_some() {
+            // The condition selected this borrow when the call took it, and
+            // the call may since have changed what the condition reads.
+            if entry_borrow.is_none() {
+                continue;
+            }
+        } else if let Some(guard) = resource.guard() {
             match evaluate_guarded_contract_condition_with_loop_entry(
                 guard,
                 post_state,
@@ -17376,12 +17422,6 @@ fn evaluate_contract_return_resource_context(
                 }
             }
         }
-        let entry_borrow = (resource.role() == ResourceTransferRole::Borrow
-            && resource.state_source() == ResourceStateSource::Entry
-            && !resource.is_view())
-        .then(|| borrowed_resource_key(resource))
-        .and_then(|key| entry_borrows.get_mut(&key))
-        .and_then(VecDeque::pop_front);
         // An instance's fields are post-state observations, so it must be
         // evaluated rather than copied from the entry fact. Its exclusive
         // identity nevertheless retains the checked entry borrow's custody.
@@ -18592,6 +18632,9 @@ pub struct ResourceBodyClauseRecord {
     pub ordinal: usize,
     pub proposition: Proposition,
     pub introductions: LoweringIntroductions,
+    /// Evaluation conditions still to check where a fold states this fact.
+    /// Proving the body proposition alone does not justify a partial operation.
+    pub evaluation: Vec<ProofObligation>,
 }
 
 impl ResourceBodyClauseRecord {
@@ -18726,6 +18769,7 @@ fn lower_selected_resource_body_clauses(
         // includes definedness, and every later use re-checks it. Anything
         // else still refuses as before.
         let retained_start = retained_conditions.len();
+        let mut evaluation = Vec::new();
         for fact in &path.facts {
             if required_obligation_is_exactly_discharged(&context, fact.proposition()) {
                 continue;
@@ -18761,6 +18805,9 @@ fn lower_selected_resource_body_clauses(
             // recorded by arithmetic lowering, regardless of their logical
             // shape. SymbolicMemory/access prerequisites still require evidence.
             if goal.evaluation_domain {
+                if established_assumptions.is_some() && !goal.is_assumable() {
+                    evaluation.push(goal.clone());
+                }
                 retained_conditions.push(goal.proposition().clone());
                 continue;
             }
@@ -18791,6 +18838,7 @@ fn lower_selected_resource_body_clauses(
             ordinal,
             proposition: path.proposition.clone(),
             introductions: path.introductions.clone(),
+            evaluation,
         };
         context = context.assume_proposition(path.proposition.clone());
         records.push(record);

@@ -2548,9 +2548,19 @@ fn reads_kept_across_calls_are_dated_in_bounded_work() {
         .unwrap() else {
             panic!("expected a typed pointer read");
         };
-        crate::instrumentation::measure_deterministic_work(|| {
+        // A free of what the read holds records its earlier names by the same
+        // walk: one for each call it looks back over.
+        let (names, naming) = crate::instrumentation::measure_deterministic_work(|| {
+            names_before_kept_calls(read.address(), &ResourceContext::new(), &facts)
+        });
+        assert!(!names.contains(read.address()));
+        if !in_an_arm {
+            assert_eq!(names.len(), KEPT_CALLS_CHECKED.min(calls as usize));
+        }
+        let (older, work) = crate::instrumentation::measure_deterministic_work(|| {
             read_predates_unnamed_blocks(read.address(), &facts)
-        })
+        });
+        (older, work + naming)
     };
     let boxes = [2, 32, 128].map(|boxes| {
         let (older, work) = sample(2, boxes, false);
@@ -2571,6 +2581,41 @@ fn reads_kept_across_calls_are_dated_in_bounded_work() {
         });
         assert!(calls[2] <= calls[1] + 32, "{calls:?}");
     }
+}
+
+/// The names a freed pointer had before the last stores are found by looking up
+/// the owner of each store, whatever else is held and however many stores the
+/// path made.
+#[test]
+fn names_before_stores_beside_a_cell_are_found_in_bounded_work() {
+    let samples = [2u64, 32, 128].map(|count| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let facts = PureFactContext::new();
+        let start = |index: u64| Address::symbolic(Variable(995_000 + index));
+        let held = (0..=count).fold(ResourceContext::new(), |held, index| {
+            held.unchecked_with_fact(ResourceFact::own_memory(
+                crate::kernel::test_terms::int32_width_range(start(index), 0, 1, 8),
+            ))
+        });
+        let mut state = ExecutionState::new()
+            .with_memory(SymbolicMemory::new())
+            .with_resource_context(held.clone());
+        for index in 1..=count {
+            let value = ProgramValue::pointer(Address::symbolic(Variable(994_000 + index)));
+            let next = state.memory().clone().store(start(index), value);
+            state = state.with_memory(next);
+        }
+        let point = state.program_point();
+        let read = crate::kernel::Load::at(point.for_exact_read(), &start(0)).address();
+        let (names, work) = crate::instrumentation::measure_deterministic_work(|| {
+            names_before_kept_calls(&read, &held, &facts)
+        });
+        assert!(!names.is_empty() && names.len() <= KEPT_CALLS_CHECKED);
+        // Nothing shows a store apart from the cell where neither is held.
+        assert!(names_before_kept_calls(&read, &ResourceContext::new(), &facts).is_empty());
+        work
+    });
+    assert!(samples[2] <= samples[1] + 48, "{samples:?}");
 }
 
 /// A read after a new block's pointer was stored looks back through a fixed

@@ -704,7 +704,12 @@ fn every_state_of_a_reallocation_leads_back_to_the_memory_before_it() {
         for succeeds in [false, true] {
             let (memory, _, _, _) = pending
                 .clone()
-                .resolve_pending_heap_reallocation(&result, succeeds, &PureFactContext::new())
+                .resolve_pending_heap_reallocation(
+                    &result,
+                    succeeds,
+                    &PureFactContext::new(),
+                    &ResourceContext::new(),
+                )
                 .unwrap();
             assert!(leads_back(&memory), "{succeeds}, {zeroed_prefix:?}");
             assert!(!memory.is_in_reallocating_block(&old));
