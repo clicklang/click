@@ -5898,7 +5898,7 @@ fn held_range_membership(
 /// Whether `decide` shows that `position` lies in the `count` elements of
 /// `width` bytes at `from`, the end included. An index is compared in its own
 /// type, or over Integers where `count` is symbolic: a product of words may
-/// wrap.
+/// wrap. There one index is also compared with `count` itself.
 pub(in crate::kernel) fn byte_position_in_range(
     position: &Address,
     from: &Address,
@@ -5921,7 +5921,26 @@ pub(in crate::kernel) fn byte_position_in_range(
         IntegerTerm::from_machine(count_format, count)?,
         IntegerTerm::constant_i64(i64::from(width)),
     );
-    Some(offset_within(&offset, &end, decide))
+    if offset_within(&offset, &end, &decide) {
+        return Some(true);
+    }
+    // An index at most `count`, of a stride no wider than an element, stays
+    // in the range: the facts bound it as `i <= count`, with no product.
+    let ([atom], 0) = (atoms.as_slice(), shift) else {
+        return Some(false);
+    };
+    let stride = match atom.view() {
+        OffsetView::Int32Scaled { byte_width, .. } | OffsetView::Int64Scaled { byte_width, .. } => {
+            byte_width
+        }
+        _ => return Some(false),
+    };
+    if width == 1 || !(1..=i64::from(width)).contains(&stride) {
+        return Some(false);
+    }
+    let index = offset_in_units(&atoms, 0, stride)?;
+    let count = IntegerTerm::from_machine(count_format, count)?;
+    Some(offset_within(&index, &count, decide))
 }
 
 /// The terms `position` adds to those of `from`, and the constant, when both
