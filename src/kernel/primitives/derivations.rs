@@ -1937,6 +1937,7 @@ fn execution_statement_source_cost(statement: &ProgramStatement) -> ProgramSourc
             ProgramStatement::ThrowOpaque(_)
             | ProgramStatement::BuiltinConstantP { .. }
             | ProgramStatement::Skip
+            | ProgramStatement::DeclareStatic { .. }
             | ProgramStatement::EndAutomaticLifetimes { .. }
             | ProgramStatement::Break
             | ProgramStatement::Continue

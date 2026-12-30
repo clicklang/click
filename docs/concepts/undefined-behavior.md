@@ -233,16 +233,21 @@ A call that takes the blocks at `x` and `y` and says that the one it gives back
 is `y` has not given back the one at `x`
 (`mdtests/a_block_is_not_usable_after_a_call_stores_the_other_one_it_took.md`,
 `mdtests/a_block_stays_usable_while_a_call_may_have_stored_it.md`).
+If the contract does not say which one it gives back, each of the two may have
+been freed
+(`mdtests/a_block_is_not_usable_after_a_call_that_may_have_stored_another.md`).
 A block that a returned list or other resource defined by a `match` or an `if`
 could own at its own parameter is not counted as freed, as when a push says
 `ensures result == n` and gives back `list_at(result)`
 (`mdtests/a_node_stays_usable_while_a_returned_list_may_hold_it.md`,
 `mdtests/a_node_is_not_usable_after_a_call_returns_a_list_that_owns_no_block.md`).
-If the contract does not say whether `result` is `x`, pointers into the block at
-`x` are not refused, which is a known unsound gap. Write `ensures result == x`
-or `ensures result != x` where one of them holds. The gap also remains when the
-contract says it by an order, as `(result as uint64) < (x as uint64)` does, or
-of displaced pointers, as `result + 1 != x + 1` does.
+If the contract does not say whether `result` is `x`, the call may have freed the
+block at `x`, and a pointer into it may be copied but not stepped, compared or
+converted. Write `ensures result == x` where it holds
+(`mdtests/a_pointer_is_not_stepped_after_a_call_that_may_return_another_block.md`,
+`mdtests/a_pointer_is_stepped_after_a_call_that_returns_its_block.md`). The same
+holds after a loop whose passes make such a call
+(`mdtests/a_pointer_is_not_usable_after_a_loop_that_may_replace_its_block.md`).
 
 A cell the function owns or views across a free keeps its value, so a pointer
 read from it afterwards is tied to the block as it was before: under
@@ -317,6 +322,8 @@ node, so this accepts wrong programs, a known unsound gap: after `r = keep(p)`,
 where `keep` takes one list and gives back another, a use of `p` is accepted
 although the first node may have been freed. The same holds after a loop that
 frees nodes only through such calls.
+If the call gives nothing back, the use is refused, also when the list it takes is
+inside another resource.
 
 A resource that a call borrows with `owns`, or takes and gives back at the same
 arguments, may own another block when it comes back. The blocks it could own before
@@ -388,6 +395,13 @@ the values read from it before those calls count as freed too, also past stores
 to other memory the function owns
 (`mdtests/a_pointer_read_before_calls_that_kept_its_box_folded_is_freed_through_the_box.md`,
 `mdtests/a_pointer_read_before_calls_that_kept_its_box_folded_outlives_another_box.md`).
+The resource may own the cell by any clause that places it from the resource's
+parameters: `owns b->p;`, `owns a[1];`, `owns a->in.p;` or the member array
+`owns a->w[0..4];`
+(`mdtests/a_pointer_read_from_an_element_of_a_folded_box_is_freed_through_it.md`,
+`mdtests/a_pointer_read_from_a_nested_field_of_a_folded_box_is_freed_through_it.md`,
+`mdtests/a_pointer_read_from_a_member_array_of_a_folded_box_is_freed_through_it.md`,
+`mdtests/a_folded_clause_of_one_element_or_field_keeps_older_pointers_usable.md`).
 The same holds when a call, a loop or another thread only may have freed the block:
 one that a borrowed resource owned before the call, or that a resource owns under an
 `if`
@@ -396,11 +410,11 @@ one that a borrowed resource owned before the call, or that a resource owns unde
 `mdtests/a_pointer_read_before_a_call_is_not_usable_after_its_box_is_given_away.md`,
 `mdtests/a_pointer_read_before_a_call_stays_usable_after_another_box_is_given_away.md`,
 `mdtests/a_pointer_read_before_a_call_under_a_lock_is_not_usable_after_the_unlock.md`).
-This only refuses uses: that `b->p` kept its value across the call is not
-known to a proof. After an `if`, a value `b->p` had on one path counts as freed
-on both. Where one arm replaced `b->p` and the old pointer is used only under
-the same condition, split the proof on the condition before the first of the two
-`if`s, with `if c != 0 { ... } else { ... }`
+This only refuses uses, and tells a proof nothing more about `b->p`. After an
+`if`, a value `b->p` had on one path counts as freed on both. Where one arm
+replaced `b->p` and the old pointer is used only under the same condition, split
+the proof on the condition before the first of the two `if`s, with `if c != 0 {
+... } else { ... }`
 (`mdtests/a_pointer_read_before_an_arm_replaced_it_in_a_folded_box_is_used_there.md`,
 `mdtests/a_pointer_read_before_an_arm_replaced_it_in_a_folded_box_is_freed_on_the_other_path.md`).
 
@@ -418,9 +432,6 @@ This does not yet cover:
 - a value read from a cell of a folded resource before another block was freed;
 - a pointer that moved from the cell of one folded resource to the cell of
   another between two calls, and is freed through the second;
-- a cell that a folded resource owns by a clause naming one element or a field
-  of a nested struct, such as `owns a[0];` or `owns a->b.p;`. With
-  `owns a[0..1];`, `owns *a;` or `owns a->p;` the use is refused;
 - a cell that a folded resource reaches only through memory or through a
   resource inside it, such as `o->in->p` where the box at `o` contains the box
   at `o->in`;

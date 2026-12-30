@@ -3924,14 +3924,23 @@ pub(crate) fn typed_loop_source_bindings(
             ProgramStatement::Declare { name, .. }
             | ProgramStatement::DeclareAggregate { name, .. } => {
                 let binding = name.binding();
-                if let Some(spelling) = binding.local_id().and_then(|id| id.spelling()) {
+                if let Some(spelling) = binding.source_spelling() {
                     let earlier = visible.insert(spelling.to_owned(), (0, binding.clone()));
                     previous.insert(binding.clone(), earlier);
                 }
             }
+            ProgramStatement::DeclareStatic { names } => {
+                for name in names {
+                    let Some(spelling) = name.source_spelling() else {
+                        continue;
+                    };
+                    let earlier = visible.insert(spelling.to_owned(), (0, name.clone()));
+                    previous.insert(name.clone(), earlier);
+                }
+            }
             ProgramStatement::EndAutomaticLifetimes { names, .. } => {
                 for name in names {
-                    let Some(spelling) = name.local_id().and_then(|id| id.spelling()) else {
+                    let Some(spelling) = name.source_spelling() else {
                         continue;
                     };
                     if visible
@@ -7612,6 +7621,26 @@ impl AnnotationLowerer<'_> {
                 return self.lower_program_binding_to_spec(binding.clone(), environment);
             }
         }
+        // Where a static of the body has taken the name over, the name means
+        // the static in the state read. One lookup.
+        let read_state = environment
+            .reference_state
+            .as_ref()
+            .or(match environment.current_point {
+                SpecPoint::Current => self.local_type_state,
+                _ => None,
+            });
+        let name = match name
+            .named()
+            .and_then(|source| read_state?.locals().visible_declaration(source))
+        {
+            Some(hiding @ crate::kernel::BindingName::Static(_))
+                if name.named_in(values).is_none() =>
+            {
+                hiding.clone()
+            }
+            _ => name,
+        };
         match name.named_in(values) {
             Some(SpecBinding::Variable(_)) => Ok(SpecExpression::ProgramExpression(
                 ProgramExpression::Variable(name),
@@ -9396,11 +9425,11 @@ pub(super) fn region_parameter_not_live_message(region: &CodeRegionRef, name: &s
     )
 }
 
-/// Whether `name` is one local at both the earlier `state` and `current`, so
-/// that its value now answers where it had none yet. Constant work.
+/// Whether `name` is one declaration of the body at both the earlier `state`
+/// and `current`, so that its value now answers where it had none yet.
+/// Constant work.
 fn is_the_same_local(state: &ExecutionState, current: &ExecutionState, name: &str) -> bool {
-    state.locals().visible_local_declaration(name)
-        == current.locals().visible_local_declaration(name)
+    state.locals().visible_declaration(name) == current.locals().visible_declaration(name)
 }
 
 /// Whether `name` is a local of `current` and means another object at the
@@ -9437,7 +9466,9 @@ pub(in crate::surface) fn drop_locals_naming_another_object(
                 .locals()
                 .get(name)
                 .map(|value| value.clone().into_value())
-                .or_else(|| current.held_local_value(name).map(Into::into))?;
+                .or_else(|| current.held_local_value(name).map(Into::into))
+                // An array's name is bound to the array's address.
+                .or_else(|| current.locals().array_object_address(name).map(Into::into))?;
             matches!(binding, SpecBinding::Expression(bound)
                 if *bound == SpecExpression::value(value))
             .then(|| name.to_owned())
