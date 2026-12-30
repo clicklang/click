@@ -499,11 +499,17 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_bounded_observation_identity_closure");
-        let goal_spelling = input.goal_spelling();
-        let (Some(goal), Some(surface)) = (input.goal(), goal_spelling.as_ref()) else {
+        let Some(goal) = input
+            .goal()
+            .filter(|goal| bounded_observation_shape(goal).is_some())
+        else {
             return Ok(None);
         };
-        if bounded_observation_shape(goal).is_none() || has_retained_read_source(surface) {
+        if input
+            .goal_spelling()
+            .as_ref()
+            .is_none_or(has_retained_read_source)
+        {
             return Ok(None);
         }
         let Some(candidates) =

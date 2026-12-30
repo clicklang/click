@@ -85,7 +85,7 @@ impl Adapter<'_> {
                 }
                 _ => return Err(refused()),
             };
-            let element = self.collection_element(ty)?;
+            let element = self.composable_type(ty)?;
             let mutable = method == "index_mut";
             let [
                 Type::Reference {
@@ -108,7 +108,7 @@ impl Adapter<'_> {
             // The inherent impl binds its element first. Check both ends
             // of the call against the compiler's instantiated declaration.
             let ty = pointer.generics.types.iter().next().ok_or_else(refused)?;
-            let element = self.collection_element(ty)?;
+            let element = self.composable_type(ty)?;
             let (inputs, output) = self.signature_types_at(callee, &[Some(element.clone())])?;
             if inputs != arguments || output != destination {
                 return Err(refused());

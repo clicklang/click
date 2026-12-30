@@ -1146,6 +1146,8 @@ pub(super) fn write_type_resources(
     enums: &EnumInstances,
     carriers: &BTreeMap<String, crate::kernel::TypeParameterName>,
     copy: BTreeSet<String>,
+    imported: &BTreeSet<String>,
+    defined: &mut BTreeSet<String>,
 ) -> Result<(Vec<Token>, Vec<SourcePosition>, BTreeSet<usize>), ClickError> {
     let source: Vec<Spanned> = tokens.into_iter().zip(positions).collect();
     let types = Ownership::new(&source, struct_layouts, enums, copy);
@@ -1180,16 +1182,25 @@ pub(super) fn write_type_resources(
         return Ok((Vec::new(), Vec::new(), moved));
     };
     // Each resource instance named is defined, and each one a definition
-    // names in turn, a box of a box's inner box.
+    // names in turn, a box of a box's inner box. An imported module's
+    // definition serves here too.
     while let Some((name, owned)) = writer.pending.pop() {
+        if imported.contains(&name) {
+            continue;
+        }
         let mut definition = Vec::new();
         writer.define(&name, &owned, &position, &mut definition)?;
+        defined.insert(name.clone());
         writer.definitions.insert(name, definition);
     }
     output.extend(writer.definitions.into_values().flatten());
     // A type parameter's abstract type resource: what a value of it owns,
     // opaque in generic code, which only contracts move.
     for parameter in writer.abstract_owners.difference(&writer.types.declared) {
+        if imported.contains(parameter) {
+            continue;
+        }
+        defined.insert(parameter.clone());
         output.extend(
             tokenizer::tokenize(
                 &format!("abstract resource {parameter}<{parameter}>(v: {parameter});"),
@@ -1235,6 +1246,8 @@ mod tests {
             &BTreeMap::new(),
             &BTreeMap::new(),
             BTreeSet::new(),
+            &BTreeSet::new(),
+            &mut BTreeSet::new(),
         )
         .map(|(tokens, _, _)| tokens)
     }

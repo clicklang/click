@@ -127,3 +127,44 @@ fn int32_owner_covering_a_wide_member_window_ignores_ambient_facts() {
     crate::instrumentation::assert_constant_work(&hits);
     crate::instrumentation::assert_constant_work(&misses);
 }
+
+/// An `int32` range covers the same elements counted in `uint64` once its end
+/// is known not to be negative. The sign is read from the maintained extrema:
+/// neither unrelated counts nor more bounds on this one add work.
+#[test]
+fn a_nonnegative_int32_end_covers_its_uint64_spelling_at_constant_work() {
+    use crate::kernel::test_terms as t;
+    let (mut hits, mut misses) = (Vec::new(), Vec::new());
+    for size in [64u64, 256, 1024] {
+        let _session = VerificationSession::enter();
+        let base = Address::symbolic(Variable(1_019_600));
+        let count = t::int32_variable(1_019_601);
+        let mut unsigned = PureFactContext::new();
+        for i in 0..size {
+            let other = t::int32_variable(1_019_700 + 2 * i);
+            let larger = t::int32_variable(1_019_701 + 2 * i);
+            for [low, high] in [[t::int32_literal(0), other], [count.clone(), larger]] {
+                unsigned = unsigned
+                    .assume_condition_field(t::root_condition::signed_less_equal(low, high), true);
+            }
+        }
+        let signed = unsigned.clone().assume_condition_field(
+            t::root_condition::signed_less_equal(t::int32_literal(0), count.clone()),
+            true,
+        );
+        let owner = t::int32_width_range(base.clone(), t::int32_literal(0), count.clone(), 1);
+        let wide = t::legacy_cast(MachineCastSpelling::UInt64FromInt32, count);
+        let window = t::wide_range(base, t::uint64_literal(0), wide, 1);
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            assert!(memory_range_covers(&owner, &window, &signed));
+        });
+        hits.push(work);
+        // A negative count sign-extends to a huge one the range does not hold.
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            assert!(!memory_range_covers(&owner, &window, &unsigned));
+        });
+        misses.push(work);
+    }
+    crate::instrumentation::assert_constant_work(&hits);
+    crate::instrumentation::assert_constant_work(&misses);
+}

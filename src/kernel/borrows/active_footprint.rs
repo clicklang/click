@@ -11,6 +11,8 @@ pub(super) struct ActiveFootprint(Option<Arc<Node>>);
 struct Node {
     resource: Resource,
     children: [Option<Arc<Node>>; 2],
+    /// Whether each part is memory reached through a parameter.
+    incoming: bool,
 }
 
 impl PartialEq for ActiveFootprint {
@@ -32,7 +34,16 @@ impl ActiveFootprint {
             .map_or(Resource::Emp, |node| node.resource.clone())
     }
 
+    /// Whether all of it is memory reached through the function's parameters,
+    /// which existed before any of the function's own automatic objects.
+    pub(super) fn is_incoming_memory(&self) -> bool {
+        self.0.as_ref().is_some_and(|node| node.incoming)
+    }
+
     pub(super) fn with_borrow(&self, borrow: BorrowId, ranges: &[MemoryRange]) -> Self {
+        let incoming = ranges
+            .iter()
+            .all(|range| range.base().base == super::AddressBase::ExternalArgument);
         let mut resources = ranges.iter().map(|range| Resource::Memory(range.clone()));
         let resource = resources
             .next()
@@ -41,7 +52,7 @@ impl ActiveFootprint {
             self.0.as_ref(),
             borrow.ordinal,
             64,
-            resource.as_ref(),
+            resource.as_ref().map(|resource| (resource, incoming)),
         ))
     }
 
@@ -90,14 +101,15 @@ fn update(
     node: Option<&Arc<Node>>,
     key: u64,
     remaining: u32,
-    resource: Option<&Resource>,
+    resource: Option<(&Resource, bool)>,
 ) -> Option<Arc<Node>> {
     crate::instrumentation::record_deterministic_work(1);
     if remaining == 0 {
-        return resource.map(|resource| {
+        return resource.map(|(resource, incoming)| {
             Arc::new(Node {
                 resource: resource.clone(),
                 children: [None, None],
+                incoming,
             })
         });
     }
@@ -112,5 +124,10 @@ fn update(
         (Some(node), None) | (None, Some(node)) => node.resource.clone(),
         (Some(left), Some(right)) => Resource::star(left.resource.clone(), right.resource.clone()),
     };
-    Some(Arc::new(Node { resource, children }))
+    let incoming = children.iter().flatten().all(|child| child.incoming);
+    Some(Arc::new(Node {
+        resource,
+        children,
+        incoming,
+    }))
 }

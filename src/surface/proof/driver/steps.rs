@@ -495,38 +495,18 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             return driver_proof.driver().apply_bare_statement_step(step);
         }
 
-        // Give a binder with no source name an explicit identity for replay.
-        // An internally freshened binder with a written name still introduces
-        // that written name, just as a cold parse does.
-        // `result` is the exception: a proof reads it as the function's result.
-        let step = if matches!(step, ProofStep::Intro)
-            && matches!(driver_proof.goal(), Some(Proposition::ForAll { .. }))
-        {
-            match driver_proof.goal_spelling().as_ref() {
-                Some(SyntaxProposition::ForAll {
-                    name, written_name, ..
-                })
-                | Some(SyntaxProposition::RangeAll {
-                    item: name,
-                    written_item: written_name,
-                    ..
-                }) if matches!(name, SurfaceBinder::Generated(_))
-                    && written_name
-                        .as_deref()
-                        .is_none_or(|written| written == "result") =>
-                {
-                    ProofStep::IntroBinder(name.clone())
-                }
-                _ => step,
-            }
-        } else {
-            step
-        };
         if let ProofStep::CheckUintn(surfaces) = &step {
             let premises = driver_proof.cite_premises(surfaces, "check_uintn premise")?;
             return self.apply_unsigned_comparison(step, &premises);
         }
-        let evidence_step = step.clone();
+        // Introduction already chooses the binder. Only an otherwise
+        // unnamed binder needs an explicit name in the replay step.
+        let mut replay_binder = None;
+        let mut introduce = |rename| {
+            let (state, generated) = driver_proof.apply_intro(rename)?;
+            replay_binder = generated;
+            Ok(state)
+        };
         let checked_proposition_successor = match &step {
             ProofStep::CheckTerminationLocal(function) => Some(
                 driver_proof.apply_termination_check(crate::kernel::TerminationCheck::Local(
@@ -552,9 +532,9 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     .step_error("arithmetic search must expand into ordinary proof steps"));
             }
 
-            ProofStep::Intro => Some(driver_proof.apply_intro(None)),
-            ProofStep::IntroAs(name) => Some(driver_proof.apply_intro(Some(name.into()))),
-            ProofStep::IntroBinder(name) => Some(driver_proof.apply_intro(Some(name.clone()))),
+            ProofStep::Intro => Some(introduce(None)),
+            ProofStep::IntroAs(name) => Some(introduce(Some(name.into()))),
+            ProofStep::IntroBinder(name) => Some(introduce(Some(name.clone()))),
             ProofStep::Enumerate => Some(driver_proof.apply_enumerate()),
             ProofStep::CloseUnreachable => Some(driver_proof.apply_close_unreachable()),
             ProofStep::Instantiate {
@@ -567,6 +547,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         };
         if let Some(successor) = checked_proposition_successor {
             let successor = successor?;
+            let evidence_step = replay_binder.map(ProofStep::IntroBinder).unwrap_or(step);
             return Ok(Proof {
                 site: driver_proof.site.clone(),
                 context: driver_proof.context.clone(),

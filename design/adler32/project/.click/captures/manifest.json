@@ -115,7 +115,7 @@
       "language": "c",
       "lock": {
         "c": {
-          "click_header_catalog_sha256": "9a7cd00f7aa28354e4cebb1c509436974c752023bd45f2d5fff1c2a075f5613e",
+          "click_header_catalog_sha256": "8f8f91f31e7a74578b14b1088d43bbe4104331d8a4d93f300da4df2eb0ce7243",
           "compiler_path": "/usr/bin/x86_64-linux-gnu-gcc-13",
           "config_directory": "$project",
           "mode": "userspace",
@@ -312,7 +312,7 @@
               "path": ".click/captures/zlib/adler32.c.i",
               "sha256": "55d04c391215394f4948f42cec0fc46bc5fcc295aae2d03ddfe36abd3dff194e"
             },
-            "identity": "b856f8878dedf7665e16967f6ba90f9e3ad4fb6bad0a9153a075a158ab17b64f",
+            "identity": "0787caa5555a78272f782b93bc7cee81e58b5c561122bc9175b7d3a34292741c",
             "inputs": {
               "$unit/zconf.h": "f5134250a67d57459234b63858f0d9d3ef8dcc48e9e1028d3f4fdcf6eae677ae",
               "$unit/zlib.h": "8a5579af72ea4f427ff00a4150f0ccb3fc5c1e4379f726e101133b1ab9fc600c",
@@ -328,7 +328,7 @@
       "language": "c",
       "lock": {
         "c": {
-          "click_header_catalog_sha256": "9a7cd00f7aa28354e4cebb1c509436974c752023bd45f2d5fff1c2a075f5613e",
+          "click_header_catalog_sha256": "8f8f91f31e7a74578b14b1088d43bbe4104331d8a4d93f300da4df2eb0ce7243",
           "compiler_path": "/usr/bin/x86_64-linux-gnu-gcc-13",
           "config_directory": "$project",
           "mode": "userspace",
@@ -527,7 +527,7 @@
               "path": ".click/captures/zlib_incremental/project/zlib/incremental.c.i",
               "sha256": "cbc51a0fa22cbf939b293c2d898e448473e4f9ec6ca5f3962cce11d409eae7c8"
             },
-            "identity": "769a0385e46694dcc294bd24f635a766d57e34a63f2f57dca197e1310502f2b1",
+            "identity": "fe43fc819cb00328c124a2935d239e1a63a40efe582ca9aeda686f55d25e4701",
             "inputs": {
               "$unit/vendor/zlib-1.3.1/adler32.c": "9cd1443a24ff2a3053961695bd432035c58347386a420d3388232376ebabe211",
               "$unit/vendor/zlib-1.3.1/zconf.h": "f5134250a67d57459234b63858f0d9d3ef8dcc48e9e1028d3f4fdcf6eae677ae",

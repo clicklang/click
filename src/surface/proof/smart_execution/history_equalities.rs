@@ -79,12 +79,17 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 SyntaxTerm::ProgramExpression(*index),
             ),
             // A field's byte offset still has the enclosing record's pointer
-            // type. Take the field's address to retain its own cell width.
+            // type. Take the field's address to retain its own cell width,
+            // keeping the written field: a generic object's has no offset a
+            // name could be found from.
             Some(load @ ProgramExpression::TypedLoad { .. })
                 if matches!(current, SyntaxTerm::Field { .. }) =>
             {
                 (
-                    SyntaxTerm::ProgramExpression(ProgramExpression::AddressOf(Box::new(load))),
+                    crate::surface::lowering::contract_c_unary(
+                        current.clone(),
+                        ProgramExpression::AddressOf(Box::new(load)),
+                    ),
                     SyntaxTerm::IntegerLiteral("0".into()),
                 )
             }
@@ -116,6 +121,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 }
                 let slice = matches!(pointer, ProgramExpression::SliceData(_));
                 (slice, slice)
+            }
+            // The address of a written field.
+            SyntaxTerm::CUnary { .. } if matches!(current, SyntaxTerm::Field { .. }) => {
+                (false, false)
             }
             _ => (true, false),
         };

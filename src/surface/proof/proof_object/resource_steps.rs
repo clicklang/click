@@ -573,6 +573,11 @@ impl<'a> Proof<'a> {
         let before: &ExecutionState =
             outcome.map_or(&*execution.core.state, |goal| &*goal.data.core.state);
         let pre_state = context.old_reference_state(&execution.core.frontier, before);
+        if before.is_shared_input(binding.instance()?)
+            && (saved_instance.is_none() || lifecycle || outcome.is_some())
+        {
+            return Err(self.step_error("use `with` around one atomic call for a shared input"));
+        }
         if !lifecycle
             && !unfold
             && binding.fold_fields.is_some()
@@ -1124,6 +1129,10 @@ impl<'a> Proof<'a> {
                     );
                 }
             }
+            let substitutions = crate::surface::lowering::ContractSubstitutions::for_fold_body(
+                &written,
+                &child_renames,
+            );
             for clause in &rewrite.body_clauses {
                 let declared = context.resource_environment.fold_source(instance.name())?;
                 let body = match &clause.arm {
@@ -1164,39 +1173,40 @@ impl<'a> Proof<'a> {
                     proposition: Box::new(clause.proposition.clone()),
                 }
                 .describe_for(operation);
-                let mut refusal =
-                    ClickError::new(summary).with_unresolved_requirement(&clause.obligation());
-                if let Some(body) = source_body.as_ref() {
-                    let source_ordinal = if clause.arm.is_none() {
-                        definition
-                            .fact_source_index(clause.ordinal)
-                            .ok_or_else(|| {
-                                self.step_error(format!(
-                                    "{operation} body clause lost its source index"
-                                ))
-                            })?
-                    } else {
-                        clause.ordinal
-                    };
-                    let source = body.facts().get(source_ordinal).ok_or_else(|| {
+                let source = if let Some(body) = source_body.as_ref() {
+                    let source = body.facts().get(ordinal).ok_or_else(|| {
                         self.step_error(format!("{operation} body clause lost its source ordinal"))
                     })?;
                     let source = crate::surface::lowering::substitute_click_proposition_in(
                         source,
-                        &crate::surface::lowering::ContractSubstitutions::for_fold_body(
-                            &written,
-                            &child_renames,
-                        ),
+                        &substitutions,
                     )
                     .map_err(ClickError::new)?;
-                    std::sync::Arc::make_mut(
-                        refusal
-                            .unresolved_requirement
-                            .as_mut()
-                            .expect("just attached"),
-                    )
-                    .surface = Some(source);
-                }
+                    // A named predicate compiles to its named fact followed
+                    // by its definition. Give the second obligation its own
+                    // statement even though the source ordinal is shared.
+                    let companion = clause.arm.is_none()
+                        && clause
+                            .ordinal
+                            .checked_sub(1)
+                            .and_then(|index| definition.fact_source_index(index))
+                            == Some(ordinal);
+                    Some(if companion {
+                        crate::surface::lowering::unfold_selected_predicates_in_proposition(
+                            context.spec_definitions.predicates,
+                            &|_| true,
+                            &source,
+                            &mut BTreeSet::new(),
+                            true,
+                        )
+                        .map_err(ClickError::new)?
+                    } else {
+                        source
+                    })
+                } else {
+                    None
+                };
+                let refusal = ClickError::new(summary).with_body_requirement(clause, source, None);
                 crate::surface::proof::execution_planning::refuse_or_record_open_obligation(
                     refusal,
                 )?;
@@ -1390,14 +1400,18 @@ impl<'a> Proof<'a> {
         let ResourceClause::Named { binding, .. } = resource else {
             return Err(self.step_error("`with` after function exit requires a named resource"));
         };
-        let instance = state
-            .resource_instance_at_path(binding.instance()?, &binding.children)
-            .ok_or_else(|| {
-                self.step_error(format!(
-                    "`with` requires a held instance `{}`",
-                    binding.name
-                ))
-            })?;
+        let identity = binding.instance()?;
+        let instance = if state.is_shared_input(identity) && binding.children.is_empty() {
+            state.owned_resource_instance(identity)
+        } else {
+            state.resource_instance_at_path(identity, &binding.children)
+        }
+        .ok_or_else(|| {
+            self.step_error(format!(
+                "`with` requires a held instance `{}`",
+                binding.name
+            ))
+        })?;
         let transition =
             self.apply_instance_rewrite(binding, resource, true, Some(instance), &[], false)?;
         Ok((

@@ -184,7 +184,9 @@ impl TerminationObligations {
                     }
                     CallDependency::Named(callee) => callee,
                 };
-                if callee == MODELED_REALLOC {
+                if crate::kernel::eval::ModeledAllocator::named(callee).is_some()
+                    && !functions.contains_key(callee)
+                {
                     continue;
                 }
                 if recursive_dispatch.contains(callee) {

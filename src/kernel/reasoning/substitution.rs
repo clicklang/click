@@ -1446,6 +1446,7 @@ fn walk_execution_state<S: VariableSubstitution + ?Sized>(
             .with_borrow_dependency_state(state.resources.borrow_dependency_state()),
         borrow_ledger: state.borrow_ledger.clone(),
         borrow_participant: state.borrow_participant,
+        shared_opening: state.shared_opening,
         opened_resource_views: state.opened_resource_views.clone(),
         held_since: None,
         kept_since: Default::default(),
@@ -1594,6 +1595,7 @@ fn walk_execution_statement<S: VariableSubstitution + ?Sized>(
             result_type,
             result_aggregate_layout,
             result_pointee_constant,
+            allocated_object,
             dispatch,
             callee,
             ..
@@ -1608,6 +1610,7 @@ fn walk_execution_statement<S: VariableSubstitution + ?Sized>(
             result_type: *result_type,
             result_aggregate_layout: result_aggregate_layout.clone(),
             result_pointee_constant: *result_pointee_constant,
+            allocated_object: allocated_object.clone(),
             dispatch: *dispatch,
             callee: callee.as_ref().map(|callee| Callee {
                 pointer: s.program_expression(&callee.pointer),
@@ -7621,7 +7624,9 @@ fn substitute_bitvector_variable_in_memory_contents(
                 .map(|(base, bytes)| {
                     (
                         substitution.pointer(base),
-                        substitution.allocation_size(bytes),
+                        bytes
+                            .as_ref()
+                            .map(|bytes| substitution.allocation_size(bytes)),
                     )
                 })
                 .collect(),
@@ -7630,6 +7635,20 @@ fn substitute_bitvector_variable_in_memory_contents(
                 .pending_object_classes
                 .iter()
                 .map(|(base, class)| (substitution.pointer(base), class.clone()))
+                .collect(),
+            pending_allocation_cells: memory
+                .heap
+                .pending_allocation_cells
+                .iter()
+                .map(|(base, cells)| {
+                    (
+                        substitution.pointer(base),
+                        cells
+                            .iter()
+                            .map(|cell| substitution.pointer(cell))
+                            .collect(),
+                    )
+                })
                 .collect(),
             pending_allocations: memory
                 .heap
@@ -7699,6 +7718,12 @@ fn substitute_bitvector_variable_in_memory_contents(
                 .iter()
                 .map(|base| substitution.pointer(base))
                 .collect(),
+            made_by_calls: memory
+                .heap
+                .made_by_calls
+                .iter()
+                .map(|base| substitution.pointer(base))
+                .collect(),
             possibly_returned_arguments: memory
                 .heap
                 .possibly_returned_arguments
@@ -7709,7 +7734,14 @@ fn substitute_bitvector_variable_in_memory_contents(
                 .heap
                 .reallocating_blocks
                 .iter()
-                .map(|(old, result)| (substitution.pointer(old), substitution.pointer(result)))
+                .map(|(old, bytes)| {
+                    (
+                        substitution.pointer(old),
+                        bytes
+                            .as_ref()
+                            .map(|bytes| substitution.allocation_size(bytes)),
+                    )
+                })
                 .collect(),
             pending_reallocations: memory
                 .heap
@@ -8090,6 +8122,20 @@ pub(crate) fn substitute_pointer_variable_in_memory(
                     )
                 })
                 .collect(),
+            pending_allocation_cells: memory
+                .heap
+                .pending_allocation_cells
+                .iter()
+                .map(|(base, cells)| {
+                    (
+                        substitute_pointer_variable_in_pointer(base, from, to),
+                        cells
+                            .iter()
+                            .map(|cell| substitute_pointer_variable_in_pointer(cell, from, to))
+                            .collect(),
+                    )
+                })
+                .collect(),
             pending_allocations: memory
                 .heap
                 .pending_allocations
@@ -8171,6 +8217,12 @@ pub(crate) fn substitute_pointer_variable_in_memory(
                 .iter()
                 .map(|base| substitute_pointer_variable_in_pointer(base, from, to))
                 .collect(),
+            made_by_calls: memory
+                .heap
+                .made_by_calls
+                .iter()
+                .map(|base| substitute_pointer_variable_in_pointer(base, from, to))
+                .collect(),
             possibly_returned_arguments: memory
                 .heap
                 .possibly_returned_arguments
@@ -8181,10 +8233,10 @@ pub(crate) fn substitute_pointer_variable_in_memory(
                 .heap
                 .reallocating_blocks
                 .iter()
-                .map(|(old, result)| {
+                .map(|(old, bytes)| {
                     (
                         substitute_pointer_variable_in_pointer(old, from, to),
-                        substitute_pointer_variable_in_pointer(result, from, to),
+                        bytes.clone(),
                     )
                 })
                 .collect(),

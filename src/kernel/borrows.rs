@@ -9,6 +9,7 @@
 mod active_footprint;
 mod exclusive_calls;
 pub(crate) mod mutex_calls;
+pub(in crate::kernel) mod shared_inputs;
 
 mod return_backing;
 use crate::kernel::constant_u32;
@@ -1113,6 +1114,24 @@ struct BorrowRecord {
 }
 
 impl BorrowRecord {
+    /// Caller retains recovery and close rights. Only a stable view adds
+    /// readable descriptions and their protected ranges to this record.
+    fn contract_input(scope: BorrowScopeId, support: ResourceOccurrenceId) -> Self {
+        Self {
+            scope,
+            support,
+            mutex_root: None,
+            assumed_mutex: None,
+            assumed_mutex_protected: None,
+            escrow: None,
+            restoration_frontier: Arc::new(Vec::new()),
+            permitted: Vec::new().into(),
+            origin: BorrowOrigin::BorrowedContractInput,
+            recovered: false,
+            memory_backing: Vec::new(),
+        }
+    }
+
     fn mutex_identity_description(&self) -> Option<&ResourceFact> {
         match self.origin {
             BorrowOrigin::Escrowed(_) if self.assumed_mutex.is_none() => self
@@ -1187,6 +1206,9 @@ struct BorrowLedgerData {
     scopes: PersistentMap<BorrowScopeId, BorrowScopeRecord>,
     borrows: PersistentMap<BorrowId, BorrowRecord>,
     shares: PersistentMap<BorrowShareId, BorrowShareRecord>,
+    /// The folded support stays in the ordinary call partition. Only the
+    /// holder of this loan may open it, and only for one atomic event.
+    shared_inputs: PersistentMap<super::InstanceId, shared_inputs::SharedInput>,
     active_memory_index: PersistentMap<ResourceMemoryIntervalNode, PersistentSet<BorrowId>>,
     active_memory_subtree: PersistentMap<ResourceMemoryIntervalNode, PersistentSet<BorrowId>>,
     /// Counted from the same live ranges as the interval index. A symbolic
@@ -2231,6 +2253,9 @@ pub(crate) struct StableViewTransferPlan {
     pub(crate) callee_resources: ResourceContext,
     pub(crate) transferred_ownership: Vec<CheckedResourceFact>,
     exclusive_call: Option<ExclusiveCallBinding>,
+    /// A synchronous reborrow moves the existing share with the folded
+    /// instance. Recovery gives the same share back without ending its scope.
+    transferred_shares: Vec<BorrowShareId>,
     /// Caller spellings for transferred ownership. A partial memory borrow
     /// retains its supplier's carrier on only the requested slice; it never
     /// returns the supplier's larger footprint.
@@ -3590,6 +3615,7 @@ pub(crate) fn plan_stable_view_transfer_with_guard_inputs(
     let mut canonical_transferred_ownership = Vec::new();
     let mut transferred_ownership_sources = Vec::new();
     let mut planned_ledger = ledger.clone();
+    let mut transferred_shares = Vec::new();
     let mut entry_transitions = Vec::new();
     let mut mutex_uses = Vec::new();
     let mut mutex_use_requirements = BTreeMap::new();
@@ -3601,6 +3627,18 @@ pub(crate) fn plan_stable_view_transfer_with_guard_inputs(
         .iter()
         .filter(|requirement| requirement.fact.is_own())
     {
+        if let Resource::Instance(instance) = requirement.fact.resource()
+            && let Some(input) = ledger.storage.data.shared_inputs.get(&instance.identity())
+        {
+            if split_reborrowed_views || requirement.role != ResourceTransferRole::Borrow {
+                return Err(StableViewPlanError::InvalidRequirement);
+            }
+            let share = input.authority.share;
+            let transfer = planned_ledger.transfer(share, caller, callee)?;
+            planned_ledger = planned_ledger.apply(&transfer)?;
+            entry_transitions.push(transfer);
+            transferred_shares.push(share);
+        }
         // An empty range has no ownership to reserve or restore. As with
         // an empty view, its endpoints suffice without a backing occurrence.
         if requirement
@@ -4743,6 +4781,7 @@ pub(crate) fn plan_stable_view_transfer_with_guard_inputs(
     };
     Ok(StableViewTransferPlan {
         exclusive_call,
+        transferred_shares,
         caller_resources_after_requirements: residual,
         callee_resources,
         transferred_ownership,
@@ -5416,6 +5455,11 @@ impl StableViewTransferPlan {
             ledger = ledger.apply(&transition)?;
             transitions.push(transition);
         }
+        for share in self.transferred_shares.into_iter().rev() {
+            let transfer = ledger.transfer(share, self.callee, self.caller)?;
+            ledger = ledger.apply(&transfer)?;
+            transitions.push(transfer);
+        }
         let terminal_ledger = ledger.clone();
         ledger = if keep_terminal { ledger } else { parent_ledger };
         let hold_base_ledger = ledger.clone();
@@ -5563,6 +5607,7 @@ impl BorrowLedger {
                     scopes: PersistentMap::default(),
                     borrows: PersistentMap::default(),
                     shares: PersistentMap::default(),
+                    shared_inputs: PersistentMap::default(),
                     active_memory_index: PersistentMap::default(),
                     active_memory_subtree: PersistentMap::default(),
                     active_nonlocal_indexed_ranges: 0,
@@ -7102,6 +7147,15 @@ impl BorrowLedger {
         ))
     }
 
+    /// Whether a write to `range` is apart from all the active borrows protect
+    /// because it writes this function's own automatic object, which did not
+    /// exist when the memory its parameters reach did, and they protect only
+    /// such memory.
+    pub(super) fn writes_own_object_beside_incoming_memory(&self, range: &MemoryRange) -> bool {
+        range.base().base.is_local_block()
+            && self.storage.data.active_footprint.is_incoming_memory()
+    }
+
     /// [`Self::memory_access_requirement`] for a call's write. A range the
     /// caller's facts prove empty writes no byte, as a literally empty one
     /// does, so it owes nothing.
@@ -7493,20 +7547,24 @@ impl BorrowLedger {
         Ok(())
     }
 
-    fn install_lend(
+    fn install_root(
         data: &mut BorrowLedgerData,
         borrow: BorrowId,
         root: BorrowShareId,
-        lender: BorrowParticipantId,
         borrower: BorrowParticipantId,
         record: BorrowRecord,
         protects_memory: bool,
     ) -> Result<(), BorrowRefusal> {
         let scope = record.scope;
+        let lender = match record.origin {
+            BorrowOrigin::Escrowed(lender) | BorrowOrigin::LocalStorage(lender) => Some(lender),
+            BorrowOrigin::BorrowedContractInput => None,
+            BorrowOrigin::Reborrowed => return Err(BorrowRefusal::InvalidEvidence),
+        };
         Self::advance_borrow_ids(data)?;
         data.scopes = data
             .scopes
-            .with_inserted(scope, BorrowScopeRecord::root(borrow, root, Some(lender)));
+            .with_inserted(scope, BorrowScopeRecord::root(borrow, root, lender));
         data.shares = data
             .shares
             .with_inserted(root, BorrowShareRecord::root(scope, borrower));
@@ -7620,11 +7678,10 @@ impl BorrowLedger {
                     recovered: false,
                     memory_backing,
                 };
-                Self::install_lend(
+                Self::install_root(
                     &mut data,
                     *borrow,
                     *root,
-                    *lender,
                     *borrower,
                     record,
                     protects_memory,
@@ -7705,11 +7762,10 @@ impl BorrowLedger {
                     recovered: false,
                     memory_backing,
                 };
-                Self::install_lend(
+                Self::install_root(
                     &mut data,
                     *borrow,
                     *root,
-                    *lender,
                     *borrower,
                     record,
                     protects_memory,
@@ -7738,29 +7794,13 @@ impl BorrowLedger {
                 {
                     return Err(BorrowRefusal::InvalidEvidence);
                 }
-                Self::advance_borrow_ids(&mut data)?;
-                data.scopes = data
-                    .scopes
-                    .with_inserted(*scope, BorrowScopeRecord::root(*borrow, *root, None));
-                data.borrows = data.borrows.with_inserted(
-                    *borrow,
-                    BorrowRecord {
-                        scope: *scope,
-                        mutex_root: Some(*borrow),
-                        support: *support,
-                        assumed_mutex: Some(initialization.description(mutex)),
-                        assumed_mutex_protected: protected.clone(),
-                        escrow: None,
-                        restoration_frontier: Arc::new(Vec::new()),
-                        permitted: Vec::new().into(),
-                        origin: BorrowOrigin::BorrowedContractInput,
-                        recovered: false,
-                        memory_backing: Vec::new(),
-                    },
-                );
-                data.shares = data
-                    .shares
-                    .with_inserted(*root, BorrowShareRecord::root(*scope, *holder));
+                let record = BorrowRecord {
+                    mutex_root: Some(*borrow),
+                    assumed_mutex: Some(initialization.description(mutex)),
+                    assumed_mutex_protected: protected.clone(),
+                    ..BorrowRecord::contract_input(*scope, *support)
+                };
+                Self::install_root(&mut data, *borrow, *root, *holder, record, false)?;
             }
             BorrowTransitionEvidence::BorrowedRoot {
                 local,
@@ -7809,53 +7849,17 @@ impl BorrowLedger {
                     .cloned()
                     .collect::<Vec<_>>();
                 let protects_memory = borrow_protects_memory(&memory_backing, permitted.iter());
-                Self::advance_borrow_ids(&mut data)?;
-                data.scopes = data.scopes.with_inserted(
-                    *scope,
-                    BorrowScopeRecord::root(
-                        *borrow,
-                        *root,
-                        local.as_ref().map(|(lender, _)| *lender),
-                    ),
-                );
-                data.borrows = data.borrows.with_inserted(
-                    *borrow,
-                    BorrowRecord {
-                        scope: *scope,
-                        mutex_root: None,
-                        assumed_mutex: None,
-                        assumed_mutex_protected: None,
-                        support: *support,
-                        escrow: None,
-                        restoration_frontier: Arc::new(Vec::new()),
-                        permitted: permitted.into(),
-                        origin: local
-                            .as_ref()
-                            .map_or(BorrowOrigin::BorrowedContractInput, |(lender, _)| {
-                                BorrowOrigin::LocalStorage(*lender)
-                            }),
-                        recovered: false,
-                        memory_backing: memory_backing.clone(),
-                    },
-                );
-                data.shares = data
-                    .shares
-                    .with_inserted(*root, BorrowShareRecord::root(*scope, *holder));
-                data.active_footprint = data.active_footprint.with_borrow(*borrow, &memory_backing);
-                for range in &memory_backing {
-                    update_indexed_memory_range(&mut data, range, *borrow, true)?;
-                }
-                data.unindexed_memory = with_unindexed_memory(
-                    &data.unindexed_memory,
-                    *borrow,
-                    &symbolic_memory_ranges(&memory_backing),
-                );
-                if protects_memory {
-                    data.active_memory_borrows = data
-                        .active_memory_borrows
-                        .checked_add(1)
-                        .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
-                }
+                let record = BorrowRecord {
+                    permitted: permitted.into(),
+                    origin: local
+                        .as_ref()
+                        .map_or(BorrowOrigin::BorrowedContractInput, |(lender, _)| {
+                            BorrowOrigin::LocalStorage(*lender)
+                        }),
+                    memory_backing,
+                    ..BorrowRecord::contract_input(*scope, *support)
+                };
+                Self::install_root(&mut data, *borrow, *root, *holder, record, protects_memory)?;
             }
             BorrowTransitionEvidence::Reborrow {
                 parent,
