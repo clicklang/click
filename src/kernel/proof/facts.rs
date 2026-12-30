@@ -1612,6 +1612,20 @@ impl PureFactStore {
             .with_prepared_resource_addresses(resources);
     }
 
+    /// For a refusal of `defined(b - a)` over two offsets from one pointer:
+    /// that this pointer is not null, and whether these facts decide it. Reads
+    /// the two written addresses alone.
+    pub fn pointer_distance_origin(&self, goal: &Proposition) -> Option<(Proposition, bool)> {
+        let (left, right) = crate::kernel::assumptions::pointer_distance_pointers(goal)?;
+        let origin = left.address().object_base();
+        if origin != right.address().object_base() {
+            return None;
+        }
+        let null = crate::kernel::eval::pointer_is_null_condition(origin);
+        let known = self.assumptions().decide(&null) == Some(false);
+        Some((Proposition::condition_is(null, false), known))
+    }
+
     pub fn assumptions(&self) -> &PureFactContext {
         &self.assumptions
     }
