@@ -257,6 +257,11 @@ fn a_member_or_position_claim_reads_its_own_coverage_bucket() {
             (coverage(&p, 6, 10), false),
             (end(8), true),
             (end(9), false),
+            (p.block_position_fact(&p.address().offset_by_bytes(8)), true),
+            (
+                p.block_position_fact(&p.address().offset_by_bytes(9)),
+                false,
+            ),
             (coverage(&opaque(1_090_000), 0, 4), false),
         ]
         .map(|(claim, holds)| {
@@ -280,5 +285,47 @@ fn a_member_or_position_claim_reads_its_own_coverage_bucket() {
                 "related={size}: {work} against {base}"
             );
         }
+    }
+}
+
+/// A block's claimed positions are found by place: the claims that name the
+/// position, and a few of the nearest beside it, however many the block has.
+#[test]
+fn a_position_between_claims_costs_the_same_beside_more_claims() {
+    let index = crate::kernel::test_terms::int32_variable;
+    let p = opaque(997_000).with_root_bounds();
+    let at = |id| crate::kernel::test_terms::offset_by_int32_elements(p.address(), index(id), 1);
+    let known = |facts: PureFactContext, left, right| {
+        facts.assume_condition_field(
+            crate::kernel::test_terms::root_condition::signed_less_equal(left, right),
+            true,
+        )
+    };
+    let samples = [1u64, 8, 32, 128].map(|claims| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut facts = known(PureFactContext::new(), int32_literal(0), index(997_001));
+        for i in 0..claims {
+            facts = facts.assume_proposition(p.block_position_fact(&at(997_100 + i)));
+        }
+        let ask = |facts: &PureFactContext, position: &Address| {
+            crate::instrumentation::measure_deterministic_work(|| {
+                facts.knows_member_coverage(&p.block_position_fact(position))
+            })
+        };
+        let (found, miss) = ask(&facts, &at(997_001));
+        assert!(!found);
+        let (first, exact) = ask(&facts, &at(997_100));
+        assert!(first, "a claimed position is found among {claims}");
+        let bounded = known(facts, index(997_001), index(997_100 + claims - 1));
+        let (between, hit) = ask(&bounded, &at(997_001));
+        assert!(between);
+        [miss, exact, hit]
+    });
+    eprintln!("miss, exact, between: {samples:?}");
+    for (kind, few) in samples[1].into_iter().enumerate() {
+        assert!(
+            4 * samples[3][kind] <= 5 * few,
+            "a position lookup read unrelated claims: {samples:?}"
+        );
     }
 }

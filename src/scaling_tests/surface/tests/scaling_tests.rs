@@ -14411,6 +14411,56 @@ fn pointers(count: usize, separator: &str, item: impl Fn(usize) -> String) -> St
     (0..count).map(item).collect::<Vec<_>>().join(separator)
 }
 
+/// A byte pointer's step is checked against the range at its own base, a
+/// containing range found by index, or a stated position: neither the ranges
+/// of other parameters nor more ranges of the same object are read.
+#[test]
+fn a_byte_pointers_step_does_not_ask_unrelated_ranges() {
+    let steps = pointers(8, " ", |_| "b = c + n * 4;".to_string());
+    let work = |parameters: &str, c_parameters: &str, clauses: &str| {
+        let c = format!(
+            "int probe(int *p, unsigned long n{c_parameters}) {{ \
+             unsigned char *c = (unsigned char *)(void *)p; unsigned char *b = c; {steps} \
+             return 0; }}\n"
+        );
+        let click = format!(
+            r#"verifying "probe.c";
+int32 probe(int32* p, uint64 n{parameters}) {{ requires 8 <= n; requires n <= 100; {clauses} }} by {{
+    step_until(function.exit);
+    close();
+}}"#
+        );
+        verified_work_of(&c, &click, |name| name == "step_until")
+    };
+    let samples = [4, 16, 64].map(|count| {
+        let parameters = pointers(count, "", |i| format!(", int32* u{i}"));
+        let c_parameters = pointers(count, "", |i| format!(", int *u{i}"));
+        let ranges = pointers(count, "", |i| format!(" owns u{i}[0..4];"));
+        let stated = work(
+            &parameters,
+            &c_parameters,
+            &format!("requires defined((p as (uint8*)) + n * 4);{ranges}"),
+        );
+        let held = work(
+            &parameters,
+            &c_parameters,
+            &format!("owns p[0..100];{ranges}"),
+        );
+        let siblings = pointers(count, "", |i| {
+            format!(" owns p[{}..{}];", 200 + 2 * i, 201 + 2 * i)
+        });
+        let beside = work("", "", &format!("owns p[0..100];{siblings}"));
+        [held, stated, beside]
+    });
+    eprintln!("held, stated, beside siblings: {samples:?}");
+    for (kind, first) in samples[0].into_iter().enumerate() {
+        assert!(
+            first > 0 && 4 * samples[2][kind] <= 5 * first,
+            "a byte pointer's step asked unrelated ranges: {samples:?}"
+        );
+    }
+}
+
 /// A separation outlives a refold whatever else is held.
 #[test]
 fn a_refolded_separation_holds_beside_unrelated_resources() {

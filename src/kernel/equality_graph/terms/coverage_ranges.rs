@@ -11,6 +11,34 @@ use super::*;
 use crate::kernel::equality_graph::CanonicalPointer;
 use crate::kernel::primitives::{AddressCoordinate, ReadIntervals};
 
+/// What a coverage fact speaks of. Each kind is filed apart, so facts of one
+/// never crowd out a candidate of another.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::kernel::equality_graph) enum CoverageKind {
+    /// A pointer's own opaque bounds.
+    Member,
+    /// A range the pointer's whole block covers.
+    BlockRange,
+    /// Two positions the pointer's whole block contains.
+    BlockPosition,
+}
+
+pub(super) const KINDS: usize = 3;
+
+impl CoverageKind {
+    const ALL: [Self; KINDS] = [Self::Member, Self::BlockRange, Self::BlockPosition];
+
+    /// How many ranges of no constant length one place offers. A contract can
+    /// state several positions of a block from one pointer, and their order is
+    /// symbolic, so the place alone does not choose between a few of them.
+    fn open_candidates(self) -> usize {
+        match self {
+            Self::Member => 1,
+            Self::BlockRange | Self::BlockPosition => 8,
+        }
+    }
+}
+
 /// The representative of a block, and the root of the places a range's
 /// symbolic part is related to. `None` for a start with no symbolic part.
 type Spot = (AddressBase, Option<u64>);
@@ -100,10 +128,12 @@ impl Ranges {
             .next()
     }
 
-    /// The nearest range of no constant length that starts at or before `at`.
-    fn nearest_open(&self, at: i128) -> Option<u64> {
-        self.open
-            .get_less_than(&(at, u64::MAX))
+    /// The nearest ranges of no constant length that start at or before `at`,
+    /// at most `limit` of them.
+    fn nearest_open(&self, at: i128, limit: usize) -> impl Iterator<Item = u64> {
+        let first = self.open.get_less_than(&(at, u64::MAX));
+        std::iter::successors(first, |last| self.open.get_less_than(last))
+            .take(limit)
             .map(|(_, fact)| *fact)
     }
 
@@ -225,7 +255,14 @@ impl TermClasses {
         ((place.block.clone(), Some(root)), at)
     }
 
-    fn file_coverage(&mut self, class: u64, block: &AddressBase, order: u64, filed: Filed) {
+    fn file_coverage(
+        &mut self,
+        kind: CoverageKind,
+        class: u64,
+        block: &AddressBase,
+        order: u64,
+        filed: Filed,
+    ) {
         let place = self.register_place(block, &filed.start);
         let (spot, at) = self.spot(&place);
         // Registering the place can join the bounds class.
@@ -235,14 +272,16 @@ impl TermClasses {
         }
         let mut ranges = Ranges::default();
         ranges.insert(at, filed.length, order);
-        self.coverage_ranges.facts.insert(order, filed);
-        self.coverage_ranges.add(class, spot, ranges, 0);
+        let filing = &mut self.coverage_ranges[kind as usize];
+        filing.facts.insert(order, filed);
+        filing.add(class, spot, ranges, 0);
     }
 
     /// File a coverage fact under the class of the bounds `origin` names.
     /// Nothing is filed if its start has no canonical spelling.
     pub(in crate::kernel::equality_graph) fn admit_coverage_range(
         &mut self,
+        kind: CoverageKind,
         (origin, owner): (&crate::kernel::Address, u64),
         [start, end]: [Option<CanonicalPointer>; 2],
         order: u64,
@@ -251,12 +290,21 @@ impl TermClasses {
         let Some(start) = start else {
             return;
         };
-        if self.coverage_ranges.facts.contains_key(&order) {
+        if self.coverage_ranges[kind as usize]
+            .facts
+            .contains_key(&order)
+        {
             return;
         }
+        let end = end.filter(|end| end.representative == start.representative);
         let length = end
-            .filter(|end| end.representative == start.representative)
+            .as_ref()
             .and_then(|end| end.offset.constant_difference(&start.offset));
+        // Two positions can be stated in either order.
+        let (start, length) = match (end, length) {
+            (Some(end), Some(length)) if length < 0 => (end, Some(-length)),
+            (_, length) => (start, length),
+        };
         let class = self.register_bounds_owner(origin);
         let filed = Filed {
             owner,
@@ -264,7 +312,7 @@ impl TermClasses {
             start: start.offset,
             length,
         };
-        self.file_coverage(class, &start.representative, order, filed);
+        self.file_coverage(kind, class, &start.representative, order, filed);
     }
 
     /// Two blocks became one, `moved` at `delta` past `kept`. A range whose
@@ -275,29 +323,53 @@ impl TermClasses {
         kept: &AddressBase,
         delta: &AffineOffset,
     ) {
-        let Some(users) = self.coverage_ranges.blocks.get(moved).cloned() else {
+        for kind in CoverageKind::ALL {
+            self.merge_coverage_blocks_of(kind, moved, kept, delta);
+        }
+    }
+
+    fn merge_coverage_blocks_of(
+        &mut self,
+        kind: CoverageKind,
+        moved: &AddressBase,
+        kept: &AddressBase,
+        delta: &AffineOffset,
+    ) {
+        let Some(users) = self.coverage_ranges[kind as usize]
+            .blocks
+            .get(moved)
+            .cloned()
+        else {
             return;
         };
         for (class, place) in users.iter() {
             let spot = (moved.clone(), *place);
-            let Some(ranges) = self.coverage_ranges.take(*class, &spot) else {
+            let Some(ranges) = self.coverage_ranges[kind as usize].take(*class, &spot) else {
                 continue;
             };
             for (_, _, order) in ranges.iter() {
-                let Some(mut filed) = self.coverage_ranges.facts.get(&order).cloned() else {
+                let Some(mut filed) = self.coverage_ranges[kind as usize]
+                    .facts
+                    .get(&order)
+                    .cloned()
+                else {
                     continue;
                 };
                 if let Some(start) = filed.start.checked_add(delta) {
                     filed.start = start;
-                    self.file_coverage(*class, kept, order, filed);
+                    self.file_coverage(kind, *class, kept, order, filed);
                 }
             }
         }
     }
 
     /// Whether any range is filed under the registered bounds.
-    pub(in crate::kernel::equality_graph) fn has_coverage(&self, bounds: u64) -> bool {
-        self.coverage_ranges
+    pub(in crate::kernel::equality_graph) fn has_coverage(
+        &self,
+        kind: CoverageKind,
+        bounds: u64,
+    ) -> bool {
+        self.coverage_ranges[kind as usize]
             .classes
             .contains_key(&self.root(bounds))
     }
@@ -332,31 +404,33 @@ impl TermClasses {
         }
     }
 
-    /// At most eight facts that may cover the `bytes` at the position: one of
-    /// constant length around it, and the nearest that starts at or before the
-    /// position or one of its anchors. A fact in the owner's own address class
-    /// is left out. Reads only what the query registered.
+    /// A fixed number of facts that may cover the `bytes` at the position: one of
+    /// constant length around it, and the nearest that start at or before the
+    /// position or one of its anchors. A member fact in the owner's own address
+    /// class is left out. Reads only what the query registered.
     pub(in crate::kernel::equality_graph) fn coverage_candidates(
         &self,
+        kind: CoverageKind,
         query: &CoverageQuery,
         bytes: u32,
     ) -> Vec<Arc<dyn PointerFactSource>> {
         crate::instrumentation::record_deterministic_work(1);
-        let Some(spots) = self.coverage_ranges.classes.get(&self.root(query.bounds)) else {
+        let filing = &self.coverage_ranges[kind as usize];
+        let Some(spots) = filing.classes.get(&self.root(query.bounds)) else {
             return Vec::new();
         };
         let (spot, at) = self.spot(&query.position);
         let mut facts = Vec::new();
         if let Some(ranges) = spots.get(&spot) {
             facts.extend(ranges.around(at, bytes));
-            facts.extend(ranges.nearest_open(at));
+            facts.extend(ranges.nearest_open(at, kind.open_candidates()));
         }
         for anchor in &query.anchors {
             let (other, at) = self.spot(anchor);
             if other != spot
                 && let Some(ranges) = spots.get(&other)
             {
-                facts.extend(ranges.nearest_open(at));
+                facts.extend(ranges.nearest_open(at, kind.open_candidates()));
                 facts.extend(ranges.nearest_closed(at));
             }
         }
@@ -367,9 +441,9 @@ impl TermClasses {
             .iter()
             .filter_map(|fact| {
                 crate::instrumentation::record_deterministic_work(1);
-                self.coverage_ranges.facts.get(fact)
+                filing.facts.get(fact)
             })
-            .filter(|filed| self.root(filed.owner) != own)
+            .filter(|filed| kind != CoverageKind::Member || self.root(filed.owner) != own)
             .map(|filed| filed.source.clone())
             .collect()
     }

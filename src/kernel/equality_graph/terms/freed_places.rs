@@ -161,7 +161,9 @@ impl TermClasses {
 
     fn join_classes_places(&mut self, left: u64, right: u64, distance: i128) {
         if let Some(joined) = self.freed_places.join(left, right, distance) {
-            self.coverage_ranges.merge_places(joined);
+            for ranges in &mut self.coverage_ranges {
+                ranges.merge_places(joined);
+            }
         }
     }
 

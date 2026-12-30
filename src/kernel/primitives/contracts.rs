@@ -5298,10 +5298,13 @@ pub fn memory_range_span_guard_spellings(range: &MemoryRange) -> Vec<Proposition
 pub fn admitted_memory_range_span_facts(range: &MemoryRange) -> Vec<Proposition> {
     let mut guards = memory_range_span_guard_spellings(range);
     guards.extend(range.formation_coverage.iter().cloned());
-    if range.typed_carrier
-        && let Some(coverage) = range.pointer_carrier().opaque_coverage_fact(range)
-    {
-        guards.push(coverage);
+    if range.typed_carrier {
+        let carrier = range.pointer_carrier();
+        guards.extend(
+            carrier
+                .opaque_coverage_fact(range)
+                .or_else(|| carrier.block_coverage_fact(range)),
+        );
     }
     guards
 }

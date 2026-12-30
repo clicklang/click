@@ -98,7 +98,8 @@ read can have:
 
 `load<T[N]>(p)`, such as `load<int32[4]>(p)`, names the array at `p`, as an
 array member `q->f` does: it reads no element and decays to the address of the
-first one, a `T*`. `load<T[M][N]>` is an array of `M` rows. Expansion writes it
+first one, a `T*` that stays inside the array, one past its end included
+(`mdtests/a_typed_load_of_an_array_ends_at_the_array.md`). `load<T[M][N]>` is an array of `M` rows. Expansion writes it
 for an array member of an indexed struct, `a[1].f`.
 
 `volatile T` makes the access volatile. `const T*` reads a pointer whose

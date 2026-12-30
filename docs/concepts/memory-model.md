@@ -344,8 +344,23 @@ it, so a range of `p` neither bounds nor refutes `q + i` under an alias
 `p == q`. Displacing by zero owes nothing, and
 a pointer whose object has no held range owes nothing at formation: the access
 through it is what is refused then. Element coordinates are compared with
-the range's own element width, so a byte pointer into an `int32` range is
-not bounded by that range.
+the range's own element width.
+
+A byte pointer (a cast to a character type, or `void *` arithmetic) may move over
+its whole object, so C code that forms one always owes its position. The
+position is compared with the held range in exact bytes, whatever the range's
+element width: `(unsigned char *)p + n * 4` reaches the end of `p[0..n]`, once
+the facts show that the product does not wrap (`n <= 1000`, say; a bound
+on `n * 4` alone does not show it). An empty range shows no position. With
+no range held, the contract states the position, as in
+`requires defined((p as (uint8*)) + n)`, and the caller proves it. A step
+such as `container_of`'s, back from a member, needs the enclosing struct held or
+its position stated; the member's own bytes do not show it.
+
+A step between two stated positions tries only a few of the positions stated
+from one pointer. When a contract states more than eight, name the right one:
+prove a theorem that takes both positions, and `apply` it before the step
+(`mdtests/a_step_below_one_of_many_stated_positions_names_it.md`).
 
 Pointers into distinct live objects compare unequal under `==` and `!=`, with one
 exception. C11 6.5.9p6 lets a pointer one past the end of an object equal
