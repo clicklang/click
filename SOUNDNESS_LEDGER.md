@@ -5030,3 +5030,4 @@ generated in resource bodies. Speed not measured.
 - 03:18 (real, 12-30): merged #8246 cJSON, #8240 430+437. Opened #8247 (Clippy nested if from #8244, auto-merge). 489 = eed1e67449, 446 index = 0415c2c6d0, both on newest master, Clippy running; 446 design sweep same 28.
 - 03:20 (real, 12-30): 489 PR opened (eed1e67449). 27's stack read, merged b7e42ac898, Clippy running, then PR. 443: 26's three programs refused on master. 26: package 1 rebased on a77d1b34b3, round running. 541 trial: 20 of 21 lost list-freeing loops verify with `n == 0 or n == p` → USER list. Row 547 (27): `rewrite(0, f as int32)` beside a uint32 `if` raised as int32, lowered as uint32; only replay.
 - 03:21 (real, 12-30): 446 index part PR opened (0415c2c6d0, Clippy ok).
+- 03:24 (real, 12-30): 27's stack PR opened (b7e42ac898).
