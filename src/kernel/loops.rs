@@ -1204,7 +1204,14 @@ fn loop_state_components_match_at_back_edge_inner(
         .find_map(|(name, value)| {
             let head = program_value_object_class(value)?;
             let next = next_state.locals().get(name);
-            let back_edge = next.map(program_value_object_class);
+            // The address of a declared object has the class it was declared
+            // with, though the pointer value does not carry it.
+            let back_edge = next.map(|value| {
+                program_value_object_class(value).or_else(|| {
+                    let pointer = value.pointer()?;
+                    next_state.memory().declared_class(pointer.address())
+                })
+            });
             if back_edge == Some(Some(head.clone()))
                 || next
                     .and_then(|value| value.pointer())
