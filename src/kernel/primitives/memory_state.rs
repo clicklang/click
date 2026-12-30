@@ -686,6 +686,10 @@ impl CopiedBytes {
         }
     }
 
+    pub(in crate::kernel) fn destination(&self) -> &Address {
+        &self.destination
+    }
+
     /// What the copy may have left in the `bytes` bytes at `cell`, of the values
     /// `before` held in its source, and the cell whose earlier bytes may be in
     /// it too: the one all of them came from when its value was not known, or
@@ -7488,6 +7492,11 @@ impl SymbolicMemory {
         holds(&pointer.base)
             || matches!(pointer.base, AddressBase::Symbolic(variable)
                 if holds(&AddressBase::Heap(variable.0)))
+    }
+
+    /// A freed allocation, if there is any.
+    pub(in crate::kernel) fn first_freed_allocation(&self) -> Option<Address> {
+        self.heap.deallocated_allocations.keys().next().cloned()
     }
 
     pub(in crate::kernel) fn shares_heap_deallocations_with(&self, other: &Self) -> bool {

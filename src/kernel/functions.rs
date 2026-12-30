@@ -18707,6 +18707,9 @@ pub struct ResourceBodyClauseRecord {
     pub ordinal: usize,
     pub proposition: Proposition,
     pub introductions: LoweringIntroductions,
+    /// Evaluation conditions still to check where a fold states this fact.
+    /// Proving the body proposition alone does not justify a partial operation.
+    pub evaluation: Vec<ProofObligation>,
 }
 
 impl ResourceBodyClauseRecord {
@@ -18841,6 +18844,7 @@ fn lower_selected_resource_body_clauses(
         // includes definedness, and every later use re-checks it. Anything
         // else still refuses as before.
         let retained_start = retained_conditions.len();
+        let mut evaluation = Vec::new();
         for fact in &path.facts {
             if required_obligation_is_exactly_discharged(&context, fact.proposition()) {
                 continue;
@@ -18876,6 +18880,9 @@ fn lower_selected_resource_body_clauses(
             // recorded by arithmetic lowering, regardless of their logical
             // shape. SymbolicMemory/access prerequisites still require evidence.
             if goal.evaluation_domain {
+                if established_assumptions.is_some() && !goal.is_assumable() {
+                    evaluation.push(goal.clone());
+                }
                 retained_conditions.push(goal.proposition().clone());
                 continue;
             }
@@ -18906,6 +18913,7 @@ fn lower_selected_resource_body_clauses(
             ordinal,
             proposition: path.proposition.clone(),
             introductions: path.introductions.clone(),
+            evaluation,
         };
         context = context.assume_proposition(path.proposition.clone());
         records.push(record);

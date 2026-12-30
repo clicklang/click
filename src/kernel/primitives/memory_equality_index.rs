@@ -729,6 +729,17 @@ impl<'a> EntryUpdate<'a> {
 
     fn register(&mut self, graph: &EqualityGraph, symbolic: &mut symbolic::RangeSupports) {
         self.registered = if let Some(range) = self.fact.memory_range() {
+            // `p[k..k]` supplies nothing, and is itself owed to nobody: filed at
+            // its address, it would hide the piece that starts there.
+            if !range.has_wide_bounds()
+                && crate::kernel::machine_operand_syntax_cmp(
+                    range.start_operand(),
+                    range.end_operand(),
+                )
+                .is_eq()
+            {
+                return;
+            }
             let classes = symbolic.register(range, graph);
             // A removal finds the edges it was filed under.
             let edges = if self.insert && self.fact.is_own() {
