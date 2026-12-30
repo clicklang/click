@@ -11056,17 +11056,23 @@ impl SymbolicMemory {
         value_type: ProgramType,
     ) -> bool {
         crate::instrumentation::record_deterministic_work(1);
-        if !self.heap.deallocated_allocations.is_empty() || self.is_ended_local_address(pointer) {
+        // A local is never a heap block, freed or fresh.
+        let local = pointer.base.is_local_block();
+        if (!local && !self.heap.deallocated_allocations.is_empty())
+            || self.is_ended_local_address(pointer)
+        {
             return false;
         }
         // Only fresh heap blocks enter the unwritten allocation indexes.
         // A caller's argument object predates them. Its exact typed cells
         // below remain usable, but an opaque pointer can name a fresh block.
-        if !matches!(
-            pointer.base,
-            AddressBase::ExternalArgument | AddressBase::ExternalObject(_)
-        ) && (!self.heap.uninitialized_allocations.is_empty()
-            || !self.heap.zeroed_prefix_allocations.is_empty())
+        if !local
+            && !matches!(
+                pointer.base,
+                AddressBase::ExternalArgument | AddressBase::ExternalObject(_)
+            )
+            && (!self.heap.uninitialized_allocations.is_empty()
+                || !self.heap.zeroed_prefix_allocations.is_empty())
         {
             // The allocation can still have an unwritten tail. Require the
             // exact stored type and initialization of the entire selected

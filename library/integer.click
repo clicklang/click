@@ -344,6 +344,9 @@ axiom uint8_pointer_add_address_uint64(p: uint8*, index: uint64) {
 axiom pointer_add_add<T>(p: T*, i: uint64, j: uint64) {
     ensures (p + i) + j == p + (i + j : uint64);
 }
+axiom pointer_add_int32<T>(p: T*, i: int32) {
+    ensures p + i == p + (i as uint64);
+}
 axiom pointer_add_bytes<T>(p: T*, i: uint64) {
     ensures ((p + i) as Pointer) as (uint8*) ==
         ((p as Pointer) as (uint8*)) + (i * sizeof(T) : uint64);

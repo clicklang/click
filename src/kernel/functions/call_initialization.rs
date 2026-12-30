@@ -1596,6 +1596,12 @@ pub fn borrowed_range_keeps_initialization(
         .filter(|(object, dropped)| {
             !every_value_is_written(memory, &point, object, dropped.size, assumptions)
         })
+        .filter(|(_, dropped)| {
+            !dropped
+                .range
+                .as_ref()
+                .is_some_and(|dropped| range_is_stated_defined(state, dropped, None, assumptions))
+        })
         // A call that took `p[0..k]` took nothing of `p[k..n]`.
         .filter(|(_, dropped)| {
             !dropped.range.as_ref().is_some_and(|dropped| {
