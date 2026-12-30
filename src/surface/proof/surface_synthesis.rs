@@ -7579,44 +7579,6 @@ fn raise_predicate_pointer_argument(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
-    // A byte argument can retain a scalar member's own bounds. The
-    // untyped pointer cast keeps that view when selecting the byte type.
-    if pointer.program_type().is_character_pointer()
-        && pointer.shared().node().array.owner().is_none()
-        && let Some(bounds) = pointer.bounds()
-        && bounds.start() == pointer.address()
-        && let Some(width) = bounds.constant_width()
-        && let Some(binding) = state
-            .locals()
-            .name_for_slot(&pointer.address().with_offset(AddressOffset::constant(0)))
-        && binding.source_spelling().is_some()
-        && let Some(owner) = state.locals().aggregate_object_pointer(binding)
-        && let Some(layout) = SYNTHESIS_STRUCT_OWNERS.with(|slot| {
-            slot.borrow()
-                .as_ref()?
-                .structs
-                .get(binding.struct_name()?)
-                .cloned()
-        })
-        && let Some(record_type) = layout.record_type()
-        && pointer.provenance() == owner
-        && let Some(member) =
-            synthesize_member_address_in(pointer.address(), width, ProgramType::Void.ptr(), || {
-                [StructOwner {
-                    base: ProgramExpression::AddressOf(Box::new(ProgramExpression::Variable(
-                        surface_local_name(binding),
-                    ))),
-                    pointer: crate::kernel::Pointer::new(
-                        owner.clone(),
-                        record_type.to_kernel_type().ptr(),
-                    ),
-                    layout,
-                }]
-            })
-    {
-        let member = synthesize_observation_operand(member, ProgramType::Opaque.ptr())?;
-        return synthesize_observation_operand(member, pointer.program_type());
-    }
     if let Some(member) = raise_member_byte_view(
         pointer,
         pointer.program_type(),
@@ -17594,6 +17556,56 @@ fn raise_struct_element_owner(
     })
 }
 
+/// The struct local, or the element of a local array of structs, whose member
+/// starts at `start`, found by the local's slot.
+fn raise_local_struct_owner(start: &Address, state: &ExecutionState) -> Option<StructOwner> {
+    let locals = state.locals();
+    let slot = start.with_offset(AddressOffset::constant(0));
+    let binding = locals
+        .name_for_slot(&slot)
+        .filter(|binding| binding.source_spelling().is_some())?;
+    let aggregate = locals.aggregate_object_pointer(binding).is_some();
+    let struct_name = if aggregate {
+        binding.struct_name()?
+    } else {
+        locals.array_object_element_type(binding)?.struct_name()?
+    };
+    let layout = SYNTHESIS_STRUCT_OWNERS
+        .with(|slot| slot.borrow().as_ref()?.structs.get(struct_name).cloned())?;
+    let struct_pointer = layout.record_type()?.to_kernel_type().ptr();
+    if aggregate {
+        return Some(StructOwner {
+            base: ProgramExpression::AddressOf(Box::new(ProgramExpression::Variable(
+                surface_local_name(binding),
+            ))),
+            pointer: crate::kernel::Pointer::new(slot, struct_pointer),
+            layout,
+        });
+    }
+    let stride = i64::from(layout.size().bytes()?);
+    let OffsetView::Constant(offset) = start.offset.view() else {
+        return None;
+    };
+    let index = offset.checked_div(stride)?;
+    let array = ProgramExpression::Variable(surface_local_name(binding));
+    let element = u32::try_from(index).ok()?;
+    Some(StructOwner {
+        base: if element == 0 {
+            array
+        } else {
+            ProgramExpression::Add(
+                Box::new(array),
+                Box::new(crate::kernel::program_expression::int32_literal(element)),
+            )
+        },
+        pointer: crate::kernel::Pointer::new(
+            start.with_offset(AddressOffset::constant(index * stride)),
+            struct_pointer,
+        ),
+        layout,
+    })
+}
+
 /// The bytes of one struct member, as `decode_signed(&s->y)` reads them, or a
 /// position inside them, as `memmove(s->x, s->x + 1, n)` passes. The
 /// pointer's bounds are the member's extent, so they select the member, and
@@ -17623,7 +17635,8 @@ fn raise_member_byte_view(
             .word32_constant()
             .filter(|position| *position <= width)?
     };
-    let element = raise_struct_element_owner(start, parameter_binding, state, bound_variables);
+    let element = raise_local_struct_owner(start, state)
+        .or_else(|| raise_struct_element_owner(start, parameter_binding, state, bound_variables));
     let member = |program_type| {
         synthesize_member_address_in(start, width, program_type, || match &element {
             Some(element) => vec![element.clone()],

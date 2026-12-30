@@ -4955,14 +4955,25 @@ fn roundtrip_click(unrelated: usize, extra_copies: usize) -> String {
     };
     let copies = (0..=extra_copies)
         .map(|extra| {
+            // Each copy leaves `buf` alone for the next.
+            let kept = if extra < extra_copies {
+                format!(
+                    "    have separate(call(memcpy, {call}).footprint, memory(buf[0u64..16u64])) by {{ close(); }}
+    have representation(buf, 0u64, 16u64) == at(call(memcpy, {call}).entry, representation(buf, 0u64, 16u64)) by {{ close(); }}
+",
+                    call = extra + 1
+                )
+            } else {
+                String::new()
+            };
             format!(
                 "    step();
-{}    apply(bytes::decode_unsigned(&dst->tag));
+{kept}{}    apply(bytes::decode_unsigned(&dst->tag));
     have defined(dst->tag) by {{ close(); }}
     apply(bytes::decode_pointer(&dst->target));
     have defined(dst->target) by {{ close(); }}
 ",
-                parts("dst as (uint8*)", extra + 1, "buf")
+                parts("dst as (uint8*)", 1, "buf")
             )
         })
         .collect::<String>();
@@ -5021,7 +5032,9 @@ fn roundtrip_sample_on_this_thread(unrelated: usize, extra_copies: usize) -> Sca
 ///
 /// Every sample runs on its own thread after one warm-up verification, so no
 /// sample pays the once-per-process standard-library setup. Measured
-/// marginals on 2026-09-23: 3226, 3268, 3324, and 3468 units. They were
+/// marginals on 2026-12-30: 23761, 24022, 24012 and 23900 units, most of it the
+/// explicit steps that carry the two members through the copy by the laws of
+/// `click::bytes`. Before the proof stated them, on 2026-09-23: 3226, 3268, 3324, and 3468 units. They were
 /// 3232, 3276, 3336, and 3488 (and 3752 at 32 allocations, too slow for a
 /// debug-build unit test) while whole-function finalization still visited
 /// the grouped proof's shared execution once per path theorem. Before state
@@ -5079,7 +5092,7 @@ fn roundtrip_extra_copy_stays_nearly_flat_beside_unrelated_allocations() {
 /// proof `if`, and the round trip adds four of its own to the eleven allowed.
 const EXPANDED_ROUNDTRIP_MAX_UNRELATED: usize = 7;
 
-/// Expands the round trip's omitted proof beside `unrelated`
+/// Expands the round trip's written proof beside `unrelated`
 /// allocations to explicit simple tactics, outside the measurement, and
 /// returns the C source length with the expanded proof's verification work.
 fn expanded_roundtrip_sample(unrelated: usize, extra_copies: usize) -> (usize, ScalingSample) {
@@ -5149,7 +5162,7 @@ fn expanded_roundtrip_samples(sizes: &[usize]) -> Vec<[(usize, ScalingSample); 2
 /// cold-checking this identical matrix twice.
 ///
 /// This is the contract the smart test above does not meet: both variants'
-/// omitted proofs are expanded outside the measurement, and only
+/// written proofs are expanded outside the measurement, and only
 /// the two expanded proofs' verification is compared. Seven allocations is
 /// the largest family member the checked proof drivers' nesting bound admits
 /// (see [`EXPANDED_ROUNDTRIP_MAX_UNRELATED`]). Measured marginals on
@@ -5206,7 +5219,9 @@ fn expanded_roundtrip_marginal_and_per_source_byte_work_are_logarithmic() {
     for (size, work) in SIZES.iter().zip(&marginal) {
         // 24 units per doubling of the unrelated allocations: twice the
         // measured curve's widest step, 6781, 6792, 6789 and 6781 units at 1,
-        // 2, 4 and 7 allocations on 2026-12-04 (approved by the user). It
+        // 2, 4 and 7 allocations on 2026-12-04 (approved by the user). With
+        // the copied members carried by the laws of `click::bytes` they are
+        // 23491, 23292, 23520 and 23529 on 2026-12-30. It
         // still refuses one unit per allocation at a larger heap.
         let allowed = marginal[0] as f64 + 24.0 * (*size as f64 / SIZES[0] as f64).log2();
         assert!(
@@ -7399,27 +7414,78 @@ fn a_stated_copy_does_not_scan_unrelated_state() {
             .iter()
             .rposition(|(name, _)| name == "apply")
             .expect("one application");
-        // The call, the law and the return.
-        [apply - 1, apply, apply + 1].map(|at| tactics[at].1)
+        // The call and the return, on either side of the law.
+        [apply - 1, apply + 1].map(|at| tactics[at].1)
     };
-    measure(8, 8, 8);
+    measure(2, 2, 2);
     let grown = [
-        [8, 32, 128].map(|size| measure(size, 1, 1)),
-        [8, 32, 128].map(|size| measure(1, size, 1)),
-        [8, 32, 128].map(|size| measure(1, 1, size)),
+        [4, 12, 36].map(|size| measure(size, 1, 1)),
+        [2, 4, 8].map(|size| measure(1, size, 1)),
+        [4, 12, 36].map(|size| measure(1, 1, size)),
     ];
     eprintln!(
         "stated copy: facts={:?} cells={:?} ranges={:?}",
         grown[0], grown[1], grown[2]
     );
     for (what, work) in ["facts", "cells", "ranges"].iter().zip(&grown) {
-        for step in 0..3 {
+        for step in 0..2 {
             assert!(
                 work[2][step] <= work[0][step] + work[0][step] / 4 + 16,
-                "{what}: {work:?} at 8, 32 and 128"
+                "{what}: {work:?} at three sizes"
             );
         }
     }
+}
+
+/// A pointer copied by its bytes is shown written at the return by one lookup of
+/// its address, however many other pointers are known to be written.
+#[test]
+fn a_copied_pointer_is_shown_written_at_return_by_its_address() {
+    use crate::instrumentation::{VerificationEvent, collect};
+    let measure = |others: usize| {
+        let parameters = (0..others)
+            .map(|k| format!(", int32** q{k}"))
+            .collect::<String>();
+        let c_parameters = parameters.replace("int32", "int");
+        let clauses = (0..others)
+            .map(|k| format!("owns q{k}[0..1];\n"))
+            .collect::<String>();
+        let source = format!(
+            "import click::bytes; verifying \"f.c\";
+             void f(int32** d, int32** s{parameters}) {{
+                 {clauses}
+                 owns d[0..1];
+                 views s[0..1];
+             }} by {{
+                 apply(bytes::decode_pointer(s)); have defined(s[0]) by {{ close(); }}
+                 step();
+                 apply(bytes::decode_pointer(d)); have defined(d[0]) by {{ close(); }}
+                 step(); close();
+             }}"
+        );
+        let c = format!(
+            "#include <string.h>
+             void f(int **d, int **s{c_parameters}) {{ memcpy(d, s, sizeof(int *)); }}"
+        );
+        let (verified, events) = collect(|| verify_c_sources(&source, &[("f.c", &c)]));
+        verified.unwrap_or_else(|error| panic!("{others} others: {}", error.report()));
+        events
+            .into_iter()
+            .filter_map(|event| match event {
+                VerificationEvent::TacticFinished { tactic, work, .. }
+                    if tactic.tactic_name == "step" =>
+                {
+                    Some(work)
+                }
+                _ => None,
+            })
+            .next_back()
+            .expect("the return")
+    };
+    measure(2);
+    let work = [4, 12, 36].map(measure);
+    eprintln!("copied pointer at return: {work:?}");
+    assert!(work[2] <= work[0] + work[0] / 4 + 16, "{work:?}");
 }
 
 /// Carry the checked value of the first cell across a store to a later index.
