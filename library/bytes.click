@@ -55,6 +55,23 @@ axiom decode_pointer<T>(p: T**) {
     ensures p[0] == bytes::decode<T*>(representation((p as Pointer) as (uint8*), 0u64, 8u64));
 }
 
+function written<T>(r: Representation) -> Bool;
+
+axiom written_signed<T: intn>(p: T*) {
+    ensures defined(p[0]) implies bytes::written<T>(representation((p as Pointer) as (uint8*), 0u64, sizeof(T)));
+    ensures bytes::written<T>(representation((p as Pointer) as (uint8*), 0u64, sizeof(T))) implies defined(p[0]);
+}
+
+axiom written_unsigned<T: uintn>(p: T*) {
+    ensures defined(p[0]) implies bytes::written<T>(representation((p as Pointer) as (uint8*), 0u64, sizeof(T)));
+    ensures bytes::written<T>(representation((p as Pointer) as (uint8*), 0u64, sizeof(T))) implies defined(p[0]);
+}
+
+axiom written_pointer<T>(p: T**) {
+    ensures defined(p[0]) implies bytes::written<T*>(representation((p as Pointer) as (uint8*), 0u64, 8u64));
+    ensures bytes::written<T*>(representation((p as Pointer) as (uint8*), 0u64, 8u64)) implies defined(p[0]);
+}
+
 // Equal snapshots hold equal bytes. The converse is not a law: equal numbers
 // do not show equal pointer origins.
 theorem representation_byte(a: uint8[], b: uint8[], lo: uint64, hi: uint64, i: uint64) {
