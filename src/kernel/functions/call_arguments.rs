@@ -122,7 +122,7 @@ pub(super) fn with_bound_contract_interface_argument_views(
     }
 }
 
-fn contract_interface_argument_views(
+pub(in crate::kernel) fn contract_interface_argument_views(
     state: &ExecutionState,
     interface: &FunctionContractInterface,
     values: &[impl ContractArgumentValue],
@@ -1552,6 +1552,14 @@ pub(super) fn coerce_contract_arguments(
                         && parameter
                             .program_type()
                             .is_signedness_view_of(pointer.program_type()) =>
+                {
+                    ProgramValue::Pointer(pointer.clone().with_type(parameter.program_type()))
+                }
+                // A contract may state a C `void *` parameter over the type
+                // its callee converts it to. The value keeps its bounds.
+                ProgramValue::Pointer(pointer)
+                    if pointer.program_type() == ProgramType::Void.ptr()
+                        && parameter.program_type().is_object_pointer() =>
                 {
                     ProgramValue::Pointer(pointer.clone().with_type(parameter.program_type()))
                 }

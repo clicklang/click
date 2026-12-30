@@ -1159,8 +1159,15 @@ pub(in crate::surface) fn lower_composite_resource_body(
                 arguments: child
                     .arguments
                     .iter()
-                    .map(|argument| {
-                        if !resource_argument_has_division(argument)
+                    .enumerate()
+                    .map(|(index, argument)| {
+                        let steps_a_record = resources
+                            .get(&child.resource)
+                            .and_then(|definition| definition.parameters().get(index))
+                            .and_then(|parameter| parameter.click_type().interface_type())
+                            .is_some_and(|ty| resource_argument_steps_a_record(argument, ty));
+                        if !steps_a_record
+                            && !resource_argument_has_division(argument)
                             && let Ok(expression) =
                                 resource_argument_to_program_expression(argument)
                         {
@@ -2701,6 +2708,7 @@ pub(in crate::surface) fn lower_fixed_state_program_fragment(
     entry_values: ProgramValueBindings,
     current_values: ProgramValueBindings,
     result: Option<FixedStateResult<'_>>,
+    definitions: Option<SpecDefinitions<'_>>,
 ) -> Result<SpecExpression, String> {
     let retained_states = RecordedStates::new();
     let predicates = PredicateEnvironment::new(&[]);
@@ -2713,7 +2721,7 @@ pub(in crate::surface) fn lower_fixed_state_program_fragment(
         current_values,
         result,
         &retained_states,
-        SpecDefinitions::without_structs(&predicates, &functions),
+        definitions.unwrap_or(SpecDefinitions::without_structs(&predicates, &functions)),
         BTreeSet::new(),
     );
     // A state the fragment enters reads only the names it reads.
@@ -4210,12 +4218,30 @@ fn loop_resource_declarations(
                 continue;
             }
             let resource = &loop_resource_with_field_schema(resource, resource_environment)?;
+            let start = declaration.specs.len();
             append_entry_resource_specs(
                 resource,
                 parsed_function.parameters(),
                 resource_environment,
                 &mut declaration.specs,
             )?;
+            if let ResourceClause::Named { binding, .. } = resource
+                && binding.shared
+            {
+                let definitions =
+                    crate::surface::verification::prepared_composite_resource_definitions(
+                        resource_environment,
+                        lowerer.spec_definitions,
+                    )?;
+                for spec in &mut declaration.specs[start..] {
+                    *spec = spec
+                        .clone()
+                        .with_instance_access(crate::kernel::InstanceAccess::Shared, definitions)
+                        .map_err(|message| {
+                            ClickError::new(message).with_kind(crate::surface::ClickErrorKind::Type)
+                        })?;
+                }
+            }
         }
         if let Some(loop_bindings) = bindings {
             for spec in &mut declaration.specs[loop_start..] {

@@ -18,6 +18,7 @@ int f(void) {
 ```
 
 ```click
+import click::bytes;
 resource box(a: int32) {
     field q: int32*;
     owns *q;
@@ -39,7 +40,11 @@ int32 f() {
     ensures result == 5;
 } by {
     step_until(call(give, 0).entry);
+    apply(bytes::decode_signed(&s));
+    have defined((&s)[0]) by { close(); }
     let { r: held } = step(give);
+    apply(bytes::decode_signed(&d));
+    have defined((&d)[0]) by { close(); }
     let { q: l } = unfold(held);
     have l == &y by close();
     step_until(function.exit);

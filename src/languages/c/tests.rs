@@ -14903,7 +14903,7 @@ mod scaling_tests {
 }
 
 #[test]
-fn memory_library_arguments_use_implicit_byte_views_only_for_library_declarations() {
+fn an_object_pointer_argument_converts_to_a_void_pointer_parameter_of_any_function() {
     fn call_arguments(statement: &syntax::CStatement) -> Option<&[syntax::CExpression]> {
         match statement {
             syntax::CStatement::Seq(left, right) => {
@@ -14922,6 +14922,11 @@ fn memory_library_arguments_use_implicit_byte_views_only_for_library_declaration
         (
             "my_memcpy",
             "static void *my_memcpy(void *d, const void *s, unsigned long n) { return d; }",
+            true,
+        ),
+        (
+            "typed",
+            "static void typed(unsigned int *d, const unsigned int *s, unsigned long n) { }",
             false,
         ),
     ] {
@@ -14931,24 +14936,16 @@ fn memory_library_arguments_use_implicit_byte_views_only_for_library_declaration
         );
         let functions = syntax::parse_functions(&source).unwrap();
         let arguments = call_arguments(functions.last().unwrap().body()).unwrap();
-        for (index, argument) in arguments[..2].iter().enumerate() {
-            if adapted {
-                assert!(
-                    matches!(
-                        argument,
-                        syntax::CExpression::Cast {
-                            interface_type: crate::languages::interface::InterfaceType::Pointer(interned!(crate::languages::interface::InterfaceType::UInt8)),
-                            pointee_constant,
-                            explicit_qualification: false,
-                            ..
-                        } if *pointee_constant == (index == 1)
-                    ),
-                    "{argument:?}"
-                );
-            } else {
+        for argument in &arguments[..2] {
+            assert_eq!(
+                matches!(argument, syntax::CExpression::Cast { .. }),
+                adapted,
+                "{name}: {argument:?}"
+            );
+            if !adapted {
                 assert!(
                     matches!(argument, syntax::CExpression::AddressOf(_)),
-                    "{argument:?}"
+                    "{name}: {argument:?}"
                 );
             }
         }

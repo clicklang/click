@@ -1,9 +1,8 @@
 # An untyped representation copy does not establish a typed value
 
-The representation-copy rule transfers typed cells from the source. A raw byte
-source has no typed cells, so a byte-exact copy of an opaque buffer leaves the
-destination without a typed value and the `dst->x` load is refused. This is the
-guard against reading arbitrary bytes as an invented typed value.
+The proof does not say that the source's bytes are written, so the load of `dst->x`
+after the copy is refused. Without a law that names a value, a copy never gives
+its destination one.
 The copy's proof uses the fresh destination's separation from the source view.
 
 ```c filename=scalar_untyped_memcpy.c

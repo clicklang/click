@@ -125,6 +125,7 @@ fn returned_range_left_uninitialized(
                 segment,
             )
         });
+        let cell = segment.and_then(|segment| segment.element_type);
         let initialized = if unwritten {
             crate::kernel::borrowed_range_keeps_initialization(
                 entry_state,
@@ -133,7 +134,7 @@ fn returned_range_left_uninitialized(
                 runs.as_deref(),
                 definitions,
                 assumptions,
-            )
+            ) || crate::kernel::range_is_stated_defined(post_state, range, cell, assumptions)
         } else {
             let padding = segment.and_then(crate::surface::lowering::contract_segment_padding);
             crate::kernel::returned_range_is_initialized(
@@ -145,7 +146,7 @@ fn returned_range_left_uninitialized(
                 definitions,
                 assumptions,
             ) || crate::kernel::held_range_is_written(post_state, range, assumptions)
-                || crate::kernel::range_is_stated_defined(post_state, range, assumptions)
+                || crate::kernel::range_is_stated_defined(post_state, range, cell, assumptions)
         };
         (!initialized).then(|| {
             let rendered = render_resource_fact_diagnostic(fact, parameter_binding);

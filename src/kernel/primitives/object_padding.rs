@@ -24,11 +24,6 @@ pub struct ObjectPadding {
 }
 
 impl ObjectPadding {
-    /// The bytes from one object to the next.
-    pub(in crate::kernel) fn stride(&self) -> u32 {
-        self.stride
-    }
-
     /// The gaps of `count` objects from `start` on, as spans. Those of more
     /// objects than are worth telling apart, or of an unknown number, are one.
     pub(in crate::kernel) fn gaps_from(&self, start: i64, count: Option<u32>) -> Vec<(i64, i64)> {
@@ -171,18 +166,6 @@ impl PaddedObjects {
     /// The constant offset from `start` of an access inside these objects.
     fn constant_offset(&self, pointer: &Address) -> Option<i64> {
         pointer.offset_from_base(&self.start)?.as_const()
-    }
-
-    /// Whether one gap holds all `width` bytes at `pointer`.
-    fn has_gap_over(&self, pointer: &Address, width: u32) -> bool {
-        let Some(offset) = self.constant_offset(pointer) else {
-            return false;
-        };
-        let at = offset.rem_euclid(i64::from(self.padding.stride));
-        !self.misses_the_objects(offset, width)
-            && self.padding.gaps.iter().any(|&(gap, length)| {
-                i64::from(gap) <= at && at + i64::from(width) <= i64::from(gap) + i64::from(length)
-            })
     }
 
     fn misses_the_objects(&self, offset: i64, width: u32) -> bool {
@@ -807,25 +790,6 @@ impl SymbolicMemory {
         Some((first, None, padding))
     }
 
-    /// The same for a copy of `bytes` bytes over `target` from `source`, where
-    /// `source` is in structs a clause holds and the copy is of one or more.
-    pub(in crate::kernel) fn copied_structs_in_own_block(
-        &self,
-        target: &Address,
-        indexed: bool,
-        source: &Address,
-        bytes: Option<i64>,
-    ) -> Option<(Address, Option<u32>, ObjectPadding)> {
-        let padding = self.padding_at(source)?.clone();
-        let copied = u32::try_from(bytes?).ok()?;
-        if copied < padding.stride {
-            return None;
-        }
-        let count = copied.div_ceil(padding.stride);
-        let (start, one, padding) = self.assigned_struct_in_own_block(target, indexed, padding)?;
-        Some((start, one.map(|_| count), padding))
-    }
-
     /// The padded objects opened clauses named here, but for a local's.
     pub(in crate::kernel) fn padded_clause_objects(
         &self,
@@ -841,6 +805,15 @@ impl SymbolicMemory {
                 )
             })
             .collect()
+    }
+
+    /// The one gap layout of the padded objects `pointer` lies in.
+    pub(in crate::kernel) fn padding_at(&self, pointer: &Address) -> Option<&ObjectPadding> {
+        let held = self.heap.padded_objects.get(&pointer.object_base())?;
+        let first = &held.first()?.padding;
+        held.iter()
+            .all(|objects| objects.padding == *first)
+            .then_some(first)
     }
 
     pub(in crate::kernel) fn has_padded_objects(&self) -> bool {
@@ -1036,51 +1009,6 @@ impl SymbolicMemory {
             record_memory_derivation(&mut self, MemoryDerivation::CellObserved { base });
         }
         self
-    }
-
-    /// Whether the `bytes` bytes at `start` may be left unwritten: a local or
-    /// heap block records it, and a clause's object allows it in its padding.
-    pub(in crate::kernel) fn may_leave_unwritten(&self, start: &Address, bytes: u32) -> bool {
-        if start.base.is_local_block() || matches!(start.base, AddressBase::Heap(_)) {
-            return start.offset.as_const().is_some();
-        }
-        self.heap
-            .padded_objects
-            .get(&start.object_base())
-            .is_some_and(|held| {
-                held.iter()
-                    .any(|objects| objects.has_gap_over(start, bytes))
-            })
-    }
-
-    /// A copy left the `bytes` bytes at `start` unwritten, where
-    /// [`Self::may_leave_unwritten`] allows it.
-    pub(super) fn forget_written_padding(&mut self, start: &Address, bytes: u32) {
-        self.forget_initialized_bytes(start, bytes);
-        let key = start.object_base();
-        if let Some(held) = self.heap.padded_objects.get(&key) {
-            let mut entries = held.to_vec();
-            for objects in &mut entries {
-                if let Some(offset) = objects.constant_offset(start) {
-                    objects.unwrite(offset, offset + i64::from(bytes));
-                }
-            }
-            Arc::make_mut(&mut self.heap)
-                .padded_objects
-                .insert(key, entries.into());
-        }
-        if matches!(start.base, AddressBase::Heap(_)) {
-            self.record_raw_write(start, bytes);
-        }
-    }
-
-    /// The one gap layout of the padded objects `pointer` lies in.
-    pub(in crate::kernel) fn padding_at(&self, pointer: &Address) -> Option<&ObjectPadding> {
-        let held = self.heap.padded_objects.get(&pointer.object_base())?;
-        let first = &held.first()?.padding;
-        held.iter()
-            .all(|objects| objects.padding == *first)
-            .then_some(first)
     }
 
     /// Whether one record holds every object of `range`. One without a count

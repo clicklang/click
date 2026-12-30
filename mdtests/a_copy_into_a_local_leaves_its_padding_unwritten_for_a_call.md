@@ -11,7 +11,7 @@ int f(struct item *from)
     struct item *at = &item;
     unsigned char *bytes = (void *)at;
     memset(at, 0, sizeof(struct item));
-    memcpy(at, from, sizeof(struct item));
+    *at = *from;
     return sum(bytes);
 }
 ```

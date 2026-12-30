@@ -6598,6 +6598,21 @@ impl ResourceContext {
         self
     }
 
+    /// This context without one owner's claim that its bytes are written.
+    pub(in crate::kernel) fn without_written_claim_of(
+        mut self,
+        occurrence: ResourceOccurrenceId,
+    ) -> Self {
+        if let Some(entry) = self.storage.entry_by_occurrence.get(&occurrence).copied() {
+            let fact = self.fact(entry).clone().without_written_claim();
+            let storage = std::sync::Arc::make_mut(&mut self.storage);
+            storage.facts.insert(entry, fact);
+            // A materialized listing would hold the entry with its claim.
+            storage.materialized = std::sync::OnceLock::new();
+        }
+        self
+    }
+
     /// Drops the written-bytes claims of the clauses found beside `range`,
     /// whose bytes another holder may have left unwritten. False where the
     /// owner of those bytes is not among them, as under another name or among
@@ -8929,6 +8944,16 @@ impl ResourceContext {
             .map(|((_, name, _), _)| name.as_ref())
             .inspect(|_| crate::instrumentation::record_deterministic_work(1))
             .filter(move |name: &&str| last.replace(*name) != Some(*name))
+    }
+
+    /// The families of the owned resources with fields here, in name order.
+    pub(in crate::kernel) fn owned_instance_families(&self) -> impl Iterator<Item = &str> {
+        self.storage
+            .index
+            .instance_shapes
+            .keys()
+            .map(|(name, _)| name.as_str())
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
     }
 
     /// Whether an owned resource, folded or abstract, may own a block that only
@@ -11307,7 +11332,9 @@ impl ResourceContext {
     /// caller held it so before the call. Any other join at a symbolic edge
     /// would hide an edge the contract states, which a caller that goes on from
     /// there could not find again. So would a join with a range that is
-    /// `unwritten` from its start to an end only the ledger knows.
+    /// `unwritten` from its start to an end only the ledger knows, except in
+    /// memory the caller held `uninitialized(...)` as a whole: there it had no
+    /// written values beside the range to keep.
     pub(crate) fn rejoined_memory_around(
         mut self,
         seeds: &[ResourceFact],
@@ -11365,7 +11392,7 @@ impl ResourceContext {
                             .is_none_or(|beside| {
                                 beside.end_pointer() == whole.start_pointer()
                                     || beside.start_pointer() == whole.end_pointer()
-                                    || unwritten(beside)
+                                    || (!whole.promises_no_value && unwritten(beside))
                             })
                     }
                 };

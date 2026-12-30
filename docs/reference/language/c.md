@@ -313,11 +313,15 @@ Clang call these for ordinary object copies, clears and comparisons, even with
 `static` body (`mdtests/a_static_memcpy_is_refused.md`,
 `mdtests/a_static_memset_is_refused.md`).
 
-The modeled `memcpy`, `memmove`, `memcmp` and `memset` take native object
-pointers through their `void *` parameters without source-level byte casts. Lowering supplies
-the byte view their contracts use, retaining pointer provenance, subobject
-bounds and qualifiers. For example, `memcpy(&out, &value, sizeof(out))` copies
-a scalar's representation directly (`mdtests/memcpy_typed_scalar_arguments.md`).
+A pointer to an object converts to a `void *` parameter without a cast, whatever
+function is called. The function's contract may name that parameter as bytes, as the
+contracts of `memcpy`, `memmove`, `memcmp` and `memset` do, and gets the same
+pointer with its provenance, subobject bounds and qualifiers. For example,
+`memcpy(&out, &value, sizeof(out))` copies a scalar's representation directly
+(`mdtests/memcpy_typed_scalar_arguments.md`), and
+[so does another function](https://github.com/clicklang/click/blob/master/mdtests/any_function_can_copy_bytes_like_memcpy.md)
+with such a contract. To read a copied value, a proof applies a
+[law of `click::bytes`](../../internals/byte-representation.md#reading-what-a-copy-left).
 
 Taking `&p` for a pointer parameter `p` selects its local pointer slot.
 `memcpy(&copy, &p, sizeof(copy))` preserves the pointer's declared target,
@@ -920,11 +924,10 @@ another `bool`; its integer value is written `flag as int32`.
 
 Boolean objects use Click's one-byte LP64 layout. A store writes the byte
 `b as uint8`, `1` or `0`, and a read of a byte `β` is the `Bool` `β != 0`.
-A `memcpy` straight into a `bool` object is refused
-(`mdtests/a_bool_cell_is_not_copied_into_as_bytes.md`). A byte write or a copy
-over a struct can leave any byte in a `bool` member, so a read owes that the
-byte is 0 or 1
-([the rule](../../concepts/undefined-behavior.md#a-_bool-read-owes-a-byte-of-0-or-1)). Pointers to boolean
+A byte write or a `memcpy` can leave any byte in a `bool` object or member, so
+a read owes that the byte is 0 or 1
+(`mdtests/a_bool_cell_is_not_copied_into_as_bytes.md`,
+[the rule](../../concepts/undefined-behavior.md#a-_bool-read-owes-a-byte-of-0-or-1)). Pointers to boolean
 objects and boolean pointer arithmetic are not modeled.
 
 ## Supported expressions and statements
@@ -1697,12 +1700,12 @@ destination and subsequent field reads see the new bits. A field write
 initializes only its own bits. Reading a whole byte requires all eight bits
 to have been written, including any padding bits it contains.
 
-The modeled `memcpy` transports values and initialization together. Copying
-a partially written record to a local record or character array retains the
-written fields and replaces initialization in the copied span, even when the
-destination was previously initialized. A copy with unwritten source bits
-requires exact source and destination offsets and an exact byte count. Use
-`sizeof(record)` or `sizeof(struct tag)` for the full representation.
+`memcpy` copies the record's bytes as they are. A proof can read a field from the
+copy when every bit of the bytes it occupies was written. A bit-field in a byte
+whose other bits were never written
+[is not readable](https://github.com/clicklang/click/blob/master/mdtests/c_bit_field_memcpy_partial.md)
+after a `memcpy`, because a snapshot has one record for each byte. Assigning the
+struct does copy its written bits.
 
 Typed field access through pointers still requires a fixed local alias.
 Pointer reassignment for such aliases, addresses or unevaluated operands
@@ -1717,11 +1720,9 @@ embedded members.
 <!-- verified-example: mdtests/c_bit_field_pointer_and_promotion.md -->
 <!-- verified-example: mdtests/c_bit_field_assignment_through_pointers.md -->
 <!-- verified-example: mdtests/c_bit_field_byte_interop.md -->
-<!-- verified-example: mdtests/c_bit_field_memcpy_partial.md -->
-<!-- verified-example: mdtests/c_bit_field_memcpy_roundtrip.md -->
 <!-- verified-example: mdtests/c_bit_field_multiword_update_and_copy.md -->
 <!-- verified-example: mdtests/c_bit_field_multiword_memcpy.md -->
-<!-- verified-example: mdtests/c_bit_field_mixed_layout.md -->
+<!-- verified-example: mdtests/c_bit_field_mixed_layout_assignment.md -->
 <!-- verified-example: mdtests/c_bit_field_mixed_composite_layout.md -->
 <!-- verified-example: mdtests/c_bit_field_unnamed_layout.md -->
 
@@ -2051,7 +2052,14 @@ agents changing memory between accesses.
 
 Taking the address of a supported volatile object and accessing it through
 `*p` or `p[i]` are supported, including sequential stores shaped like Linux
-`WRITE_ONCE` pointer-cell updates. Qualifiers below the immediate pointee,
+`WRITE_ONCE` pointer-cell updates. An implicit conversion never drops
+`volatile` from what a pointer points to: initializing, assigning, returning or
+passing such a pointer where a pointer to nonvolatile storage is expected is
+rejected, as it is for `const`. An explicit cast such as `(int *)&v` may drop
+it, and an access through the result is an ordinary, nonvolatile one. C leaves
+that access undefined when the object itself was declared `volatile`, which
+Click [does not check](../../concepts/undefined-behavior.md#a-cast-that-drops-volatile-is-not-checked).
+Qualifiers below the immediate pointee,
 volatile struct or union storage, volatile array objects, volatile struct
 fields, and volatile function-pointer objects remain rejected. Threads,
 atomics, fences, signals, and device protocols require separate semantic
@@ -2059,6 +2067,7 @@ rules. See the [concurrency model](../../internals/concurrency-contracts-and-dia
 
 <!-- verified-example: mdtests/c_volatile_pointer_accesses.md -->
 <!-- verified-example: mdtests/c_volatile_pointer_objects.md -->
+<!-- verified-example: mdtests/a_cast_may_drop_volatile_and_an_implicit_conversion_may_add_it.md -->
 
 ## Checked sequential kernel access primitives
 
@@ -3279,7 +3288,7 @@ arrays, string initializers, and designated initializers are not supported.
 
 Scalar local arrays may have multiple fixed dimensions, such as
 `int32 matrix[3][4]`. A fixed dimension may also use `sizeof` of a supported
-type or object, as in the bit-field representation-copy example. Click
+type or object, as in the bit-field `memcpy` example. Click
 lowers their storage in row-major order while
 retaining the declared element width and each declared dimension. An access
 such as `matrix[i][j]` therefore carries separate obligations for
