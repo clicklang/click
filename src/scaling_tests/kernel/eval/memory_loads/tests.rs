@@ -3028,7 +3028,7 @@ fn values_a_copied_integer_may_have_are_looked_for_in_bounded_work() {
 /// the path made before.
 #[test]
 fn names_before_calls_that_promise_a_cell_are_found_in_bounded_work() {
-    let samples = [2u32, 32, 128].map(|calls| {
+    let samples = [2u64, 32, 128].map(|calls| {
         let _session = crate::kernel::VerificationSession::enter();
         let cell = Address::symbolic(Variable(993_000));
         let written = [crate::kernel::test_terms::int32_width_range(
