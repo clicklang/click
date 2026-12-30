@@ -5065,3 +5065,4 @@ generated in resource bodies. Speed not measured.
 - 04:44 (real, 12-30): 549 attacked by 23 (235 programs, 0 wrong, 11 gained, 0 lost) → approved, final round with 3. 548(b) reduced: a parameter pointer set to a local in a loop is refused at the join → 3. 473: gate hit one scaling limit, index fixed, rerunning. 539 (3a92ede825): first older set 0 lost of 540.
 - 04:45 (real, 12-30): 531 = 56bdbce85d; diff read, fine; merged 4dc656508b in p-531, Clippy running; waits for 3's 2,026 programs + audits. 549 new head 24b7471653.
 - 04:47 (real, 12-30): 545 (7): ~10 lines; 1 correct of 949 mdtests lost (verifies with fuller contracts), 0 in examples/design so far; approved to go on, two tests change verdict; loop form to be tried on master with #8240. 498 frozen = 058a860755 (on 86b9e31b2a), gate building.
+- 04:48 (real, 12-30): 531 PR #8253 opened, auto-merge OFF until 3 reports its 2,026 programs + audits.
