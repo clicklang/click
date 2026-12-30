@@ -4393,6 +4393,9 @@ struct RecordedStates {
     call_result_points: crate::persistent::PersistentMap<(RecordedScalar, usize), ()>,
     /// A typed program expression must lower to the recorded carrier as well as the word.
     machine_call_results: crate::persistent::PersistentMap<(StoredProgramValue, usize), ()>,
+    /// The calls that returned a float variable, by its type and variable.
+    float_call_results:
+        crate::persistent::PersistentMap<((crate::kernel::KernelFloatType, Variable), usize), ()>,
     read_event_results: crate::persistent::PersistentMap<(usize, usize), RetainedProgramValue>,
     read_event_counts: crate::persistent::PersistentMap<usize, usize>,
     read_event_names: ReadEventNames<StoredProgramValue>,
@@ -4679,6 +4682,7 @@ impl Default for RecordedStates {
             stepped_loops: SteppedLoops::default(),
             call_result_points: crate::persistent::PersistentMap::default(),
             machine_call_results: Default::default(),
+            float_call_results: Default::default(),
             read_event_results: Default::default(),
             read_event_counts: Default::default(),
             read_event_names: Default::default(),
@@ -5315,6 +5319,12 @@ impl RecordedStates {
             .map(RecordedScalar::of)
     }
 
+    fn float_variable_key(
+        value: &RetainedProgramValue,
+    ) -> Option<(crate::kernel::KernelFloatType, Variable)> {
+        value.value().float()?.typed_variable()
+    }
+
     fn call_scalar_key(value: &RetainedProgramValue) -> Option<RecordedScalar> {
         Self::read_scalar_key(value).or_else(|| {
             let written = match value.value() {
@@ -5774,6 +5784,9 @@ impl RecordedStates {
                     self.machine_call_results
                         .remove(&(previous.clone().into(), index));
                 }
+                if let Some(key) = Self::float_variable_key(previous) {
+                    self.float_call_results.remove(&(key, index));
+                }
                 if let Some(key) = Self::call_scalar_key(previous) {
                     self.call_result_points.remove(&(key, index));
                 }
@@ -5801,6 +5814,9 @@ impl RecordedStates {
                 if value.value().written_machine().is_some() {
                     self.machine_call_results
                         .insert((value.clone().into(), index), ());
+                }
+                if let Some(key) = Self::float_variable_key(value) {
+                    self.float_call_results.insert((key, index), ());
                 }
                 if let Some(key) = Self::call_scalar_key(value) {
                     self.call_result_points.insert((key, index), ());
@@ -6156,6 +6172,16 @@ impl RecordedStates {
         Some(self.source_call_region(region))
     }
 
+    /// The first recorded call that returned the float `variable`.
+    fn call_result_naming_float(
+        &self,
+        format: crate::kernel::KernelFloatType,
+        variable: Variable,
+    ) -> Option<CodeRegionRef> {
+        let region = first_recorded_call(&self.float_call_results, (format, variable), |_| true)?;
+        Some(self.source_call_region(region))
+    }
+
     /// A recorded call's region as the source wrote it, by the call's
     /// retained provenance: `statement(0).call(f, 0)`. A body without a
     /// source path for the region keeps its numbered `region(N)`.
@@ -6220,8 +6246,8 @@ impl RecordedStates {
         let state = self
             .get(&ProgramPointSelector::ProgramPoint(point))
             .ok_or("`.allocation` names an allocation this proof has not executed yet")?;
-        let result_value = state.locals().get(&local);
-        let Some(result) = result_value.and_then(|value| value.pointer()) else {
+        let result_value = allocation_target_value(state, &local);
+        let Some(result) = result_value.as_ref().and_then(|value| value.pointer()) else {
             return Err("allocation result was not recorded at its exit".to_string());
         };
         state
@@ -7256,10 +7282,10 @@ impl RecordedStates {
             return;
         };
         let result = |state: &ExecutionState| {
-            let value = state.locals().get(local)?.pointer()?;
+            let value = allocation_target_value(state, local)?;
             state
                 .memory()
-                .fresh_allocation_identity(value)
+                .fresh_allocation_identity(value.pointer()?)
                 .map(|value| value.address().clone())
         };
         let region = CodeRegionRef::Region(*index);
@@ -7489,6 +7515,12 @@ impl RecordedStates {
                                 return Some(RetainedProgramValue::from(
                                     value.clone().into_value(),
                                 ));
+                            }
+                            // `h = malloc(n)` on a global leaves it in `h`.
+                            if layout.allocation_result_local(*index).is_some()
+                                && let Some(value) = state.held_global_value(local)
+                            {
+                                return Some(value.into());
                             }
                             local.local_id().filter(|id| id.is_temporary())?;
                             let address = state.locals().aggregate_object_pointer(local)?;
@@ -10708,6 +10740,17 @@ fn first_recorded_call<K: Ord + Clone>(
         entry = calls.get_greater_than(candidate);
     }
     None
+}
+
+/// What an allocation assigned to its target: a local, or a global's cell.
+fn allocation_target_value(
+    state: &ExecutionState,
+    target: &crate::kernel::BindingName,
+) -> Option<crate::kernel::ExecutionValue> {
+    match state.locals().get(target) {
+        Some(value) => Some(value.clone().into_value()),
+        None => state.held_global_value(target),
+    }
 }
 
 fn recorded_scalar_names(

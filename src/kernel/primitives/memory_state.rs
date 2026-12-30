@@ -16051,6 +16051,13 @@ impl ExecutionState {
         }
     }
 
+    /// The value the scalar global `name` holds now, where its cell is known:
+    /// one lookup at the global's own address.
+    pub fn held_global_value(&self, name: impl Into<BindingName>) -> Option<ExecutionValue> {
+        let slot = self.locals.global_object_pointer(name)?;
+        self.state_at().memory.known_retained_value(slot)
+    }
+
     pub fn scalar_local_value(&self, name: impl Into<BindingName>) -> Option<ProgramValue> {
         self.retained_scalar_local_value(name)
             .map(ExecutionValue::into_native)
@@ -18330,6 +18337,19 @@ impl StepResults {
         self.bucket(Some(algebraic_variable_fingerprint(variable)))
     }
 
+    /// The float results that are exactly the variable `variable` in
+    /// `format`, in call order.
+    pub fn keyed_by_float_variable(
+        &self,
+        format: KernelFloatType,
+        variable: Variable,
+    ) -> impl Iterator<Item = (u32, &StoredExecutionValue)> + '_ {
+        self.bucket(Some(float_variable_fingerprint(format, variable)))
+            .filter(move |(_, held)| {
+                held.float().and_then(FloatOperandView::typed_variable) == Some((format, variable))
+            })
+    }
+
     fn bucket<'a>(
         &'a self,
         key: Option<u64>,
@@ -18406,6 +18426,13 @@ fn algebraic_variable_fingerprint(variable: &Variable) -> u64 {
     hasher.finish()
 }
 
+fn float_variable_fingerprint(format: KernelFloatType, variable: Variable) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    ("float", format, variable).hash(&mut hasher);
+    hasher.finish()
+}
+
 fn step_result_address_key(address: &Address) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -18415,14 +18442,18 @@ fn step_result_address_key(address: &Address) -> u64 {
 
 /// The keys a call result is found under: what a local holding it is
 /// indexed by, its address if it is a pointer, and its variable if it is a
-/// named specification value.
+/// named specification value or a float.
 fn step_result_keys(value: &StoredExecutionValue) -> impl Iterator<Item = u64> + use<> {
     let held = held_value_fingerprint(value);
     let address = value
         .pointer()
         .map(|pointer| step_result_address_key(pointer.address()));
     let algebraic = step_result_algebraic_variable(value).map(algebraic_variable_fingerprint);
-    let mut keys = [held, address, algebraic];
+    let float = value
+        .float()
+        .and_then(FloatOperandView::typed_variable)
+        .map(|(format, variable)| float_variable_fingerprint(format, variable));
+    let mut keys = [held, address, algebraic, float];
     keys.sort();
     let mut previous = None;
     keys.into_iter().flatten().filter(move |key| {

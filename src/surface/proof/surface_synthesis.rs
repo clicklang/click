@@ -9324,9 +9324,10 @@ fn raise_kernel_term_dispatch(
                 .or_else(|| proof_binder_name(*variable))
             {
                 SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.into()))
-            } else {
-                let (parameter, argument) =
-                    parameter_binding.naming?.float_source(*ty, *variable)?;
+            } else if let Some((parameter, argument)) = parameter_binding
+                .naming
+                .and_then(|naming| naming.float_source(*ty, *variable))
+            {
                 let name = crate::surface::surface_parameter_binding(parameter.binding_name());
                 let expression = program_operand(ProgramExpression::Variable(name.clone()));
                 if parameter_names_its_argument(&name, argument, state) {
@@ -9334,6 +9335,24 @@ fn raise_kernel_term_dispatch(
                 } else {
                     SyntaxTerm::Old(Box::new(expression))
                 }
+            } else {
+                // Any other float variable is a call's result: a step of the
+                // running statement, or a call the path recorded.
+                let format = crate::kernel::KernelFloatType::from_program_type(*ty)?;
+                if let Some(results) = &state.step_results
+                    && let Some(result) = state_call_result(
+                        results.keyed_by_float_variable(format, *variable),
+                        |_| true,
+                    )
+                {
+                    return result;
+                }
+                SyntaxTerm::RegionResult(SYNTHESIS_RECORDED_POINTS.with(|points| {
+                    points
+                        .borrow()
+                        .as_ref()?
+                        .call_result_naming_float(format, *variable)
+                })?)
             }
         }
         Node::Variable(variable) => {

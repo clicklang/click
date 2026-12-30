@@ -1365,6 +1365,13 @@ impl StoredExecutionValue {
         self.0.value.program_type()
     }
 
+    pub(in crate::kernel) fn float(&self) -> Option<FloatOperandView<'_>> {
+        match &self.0.value {
+            StoredProgramPayload::Value(value) => value.float(),
+            StoredProgramPayload::PointerInteger { .. } => None,
+        }
+    }
+
     pub(in crate::kernel) fn shared_pointer(&self) -> Option<&SharedPointer> {
         match &self.0.value {
             StoredProgramPayload::Value(value) => value.shared_pointer(),

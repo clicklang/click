@@ -209,6 +209,10 @@ impl<'a> FloatOperandView<'a> {
         let (carrier, bits) = self.literal()?;
         self.format().carrier_bits(carrier, bits)
     }
+    /// The format and variable of an operand that is exactly a variable.
+    pub fn typed_variable(self) -> Option<(KernelFloatType, Variable)> {
+        Some((self.format(), self.variable()?))
+    }
     pub fn variable(self) -> Option<Variable> {
         match self {
             Self::Shared(root) => match root.node() {

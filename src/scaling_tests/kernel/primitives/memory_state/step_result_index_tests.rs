@@ -21,6 +21,10 @@ fn step_result_naming_work_does_not_grow_with_unrelated_results() {
         )
     };
     let target_pointer = pointer(7_100_001);
+    let target_float = 7_100_002u64;
+    let float = |id: u64| {
+        crate::kernel::functions::symbolic_call_result(ProgramType::Float64, Variable(id))
+    };
     let mut costs = Vec::new();
     for size in [4u32, 64, 1024] {
         let mut state = ExecutionState::new();
@@ -31,6 +35,10 @@ fn step_result_naming_work_does_not_grow_with_unrelated_results() {
                 ProgramValue::Pointer(pointer(7_400_000 + u64::from(step))),
             );
         }
+        for step in 0..size {
+            state.set_step_result(3 * size + step, float(7_500_000 + u64::from(step)));
+        }
+        state.set_step_result(4 * size, float(target_float));
         state.set_step_result(2 * size, int32_variable_value(target));
         state.set_step_result(2 * size + 1, ProgramValue::Pointer(target_pointer.clone()));
         let results = state.step_results.clone().expect("results were set");
@@ -44,9 +52,13 @@ fn step_result_naming_work_does_not_grow_with_unrelated_results() {
                     .keyed_by_address(target_pointer.address())
                     .map(|(step, _)| step)
                     .collect::<Vec<_>>(),
+                results
+                    .keyed_by_float_variable(KernelFloatType::Float64, Variable(target_float))
+                    .map(|(step, _)| step)
+                    .collect::<Vec<_>>(),
             )
         });
-        assert_eq!(found, (vec![2 * size], vec![2 * size + 1]));
+        assert_eq!(found, (vec![2 * size], vec![2 * size + 1], vec![4 * size]));
         costs.push((size, work));
     }
     assert!(
