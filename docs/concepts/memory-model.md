@@ -374,6 +374,21 @@ follow the same rule, and each must also be known to lie inside its object: one
 past the end of an object may be the start of another. Saved words with tag bits
 are never decided from the objects.
 
+A stated `separate(memory(a), memory(b))` stays known after either object ends,
+and it decides that their addresses differ. So two different objects prove it
+only while both are alive: storage the function's own state records, a
+parameter, or memory it owns or views. The separation of a live object from a
+freed block or an ended local is refused
+(`mdtests/a_separation_from_a_freed_block_is_refused.md`), as is that of bytes
+outside a view that may be empty
+(`mdtests/a_possibly_empty_view_does_not_make_its_pointer_live.md`). State it
+while both are alive
+(`mdtests/a_separation_of_living_objects_outlives_them.md`), and for an
+element of a viewed range at a symbolic index, state the whole range first
+(`mdtests/an_indexed_element_is_separated_through_the_whole_range.md`). A local
+whose address the function never takes is separate from every other object at
+any point.
+
 A block a call returns under `allocates(result, n)` may be empty when the
 contract allows `n == 0`, and an empty block may share another's address. Such a
 block needs a byte shown at the comparison too: a readable first cell, or a size

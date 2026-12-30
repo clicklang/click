@@ -399,7 +399,7 @@ impl PureFactContext {
                 ..
             } => self.proves_memory_access(memory, point, pointer, *byte_width),
             Proposition::ResourceSeparate { left, right } => {
-                self.proves_resource_separate(left, right)
+                self.proves_stated_separation(left, right)
             }
             Proposition::ResourceContains { parent, child } => {
                 self.proves_resource_contains(parent, child)
@@ -720,7 +720,7 @@ impl PureFactContext {
             Proposition::ResourceSeparate { left, right } => {
                 (self.prop_facts.contains(proposition)
                     && !self.resource_separation_conflicts_with_equalities(left, right))
-                    || self.proves_resource_separate(left, right)
+                    || self.proves_stated_separation(left, right)
             }
             Proposition::ResourceContains { parent, child } => {
                 self.prop_facts.contains(proposition)

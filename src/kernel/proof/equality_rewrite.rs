@@ -1486,15 +1486,16 @@ fn rewrite_pointer_inputs(
     // evidence and captured arguments on both sides.
     let rewritten = match goal {
         Proposition::Equal(left @ Term::Algebraic(_), right @ Term::Algebraic(_)) => {
-            Proposition::Equal(rewrite.term(left), rewrite.term(right))
+            let sides = Proposition::Equal(rewrite.term(left), rewrite.term(right));
+            rewrite.refusal().map_or(Ok(sides), Err)
         }
         _ => rewrite.proposition(goal),
     };
-    if rewrite.refusal().is_some() {
+    let Ok(rewritten) = rewritten else {
         return Err(AtomicRewriteRefusal::Refused(
             "pointer rewrite exceeded its supported scope".into(),
         ));
-    }
+    };
     Ok((&rewritten != goal).then_some(rewritten))
 }
 
@@ -1672,12 +1673,11 @@ fn rewrite_atomic_by_word_equality(
     );
     rewrite.preserve_written_words(written);
     rewrite.enable_registered_load_resolution();
-    let result = rewrite.proposition(goal);
-    if rewrite.refusal().is_some() {
+    let Ok(result) = rewrite.proposition(goal) else {
         return Err(AtomicRewriteRefusal::Refused(
             "`rewrite` cannot substitute the projected word equality within its scope or work budget".into(),
         ));
-    }
+    };
     if !rewrite.changed {
         return Err(AtomicRewriteRefusal::Absent(
             "`rewrite` equality does not occur in the current goal".into(),
@@ -1819,12 +1819,11 @@ fn rewrite_atomic_proposition_noting(
         let view = condition.operand_view();
         if let Some([left, right]) = view.float_identity_operands() {
             let mut rewrite = super::term_rewrite::TermRewrite::for_float_exact(left, right);
-            let rewritten = rewrite.proposition(goal);
-            if rewrite.refusal().is_some() {
+            let Ok(rewritten) = rewrite.proposition(goal) else {
                 return Err(AtomicRewriteRefusal::Refused(
                     "floating-point rewrite exceeded its supported scope".into(),
                 ));
-            }
+            };
             return if rewrite.changed {
                 Ok(rewritten)
             } else {
@@ -1852,12 +1851,11 @@ fn rewrite_atomic_proposition_noting(
             let (left, right) = (left.written()?, right.written()?);
             let mut rewrite =
                 super::term_rewrite::TermRewrite::for_pointer_value_exact(&left, &right);
-            let rewritten = rewrite.proposition(goal);
-            if rewrite.refusal().is_some() {
+            let Ok(rewritten) = rewrite.proposition(goal) else {
                 return Err(AtomicRewriteRefusal::Refused(
                     "pointer value rewrite exceeded its supported scope".into(),
                 ));
-            }
+            };
             if rewritten != *goal {
                 // A byte pointer has no struct whose member can be named.
                 if rewrite.moved_member_limit
@@ -1915,12 +1913,11 @@ fn rewrite_atomic_proposition_noting(
     };
     if let Some((left, right)) = bool_equation {
         let mut rewrite = super::term_rewrite::TermRewrite::for_condition_operands(left, right);
-        let rewritten = rewrite.proposition(goal);
-        if rewrite.refusal().is_some() {
+        let Ok(rewritten) = rewrite.proposition(goal) else {
             return Err(AtomicRewriteRefusal::Refused(
                 "`Bool` rewrite exceeded its supported scope".into(),
             ));
-        }
+        };
         return if rewrite.replaced_anything() && rewritten != *goal {
             Ok(rewritten)
         } else {
@@ -1933,14 +1930,13 @@ fn rewrite_atomic_proposition_noting(
         &equality.written_integer_comparison()
     {
         let mut rewrite = super::term_rewrite::TermRewrite::for_integer_exact(left, right);
-        let rewritten = rewrite.proposition(goal);
-        match rewrite.refusal() {
-            Some(super::term_rewrite::RewriteRefusal::WorkExhausted) => {
+        let rewritten = match rewrite.proposition(goal) {
+            Err(super::term_rewrite::RewriteRefusal::WorkExhausted) => {
                 return Err(
                     "`rewrite` exhausted its work budget while rewriting Integer terms".into(),
                 );
             }
-            Some(super::term_rewrite::RewriteRefusal::UnsupportedScope) => {
+            Err(super::term_rewrite::RewriteRefusal::UnsupportedScope) => {
                 return Err(match rewrite.exact_binder_mention() {
                     Some(binder) => format!(
                         "`rewrite` cannot substitute an Integer equality that mentions {binder} inside its scope"
@@ -1950,8 +1946,8 @@ fn rewrite_atomic_proposition_noting(
                 }
                 .into());
             }
-            None => {}
-        }
+            Ok(rewritten) => rewritten,
+        };
         if !rewrite.changed {
             return Err(AtomicRewriteRefusal::Absent(
                 "`rewrite` equality does not occur in the current goal".to_string(),
@@ -1976,8 +1972,9 @@ fn rewrite_atomic_proposition_noting(
         )) = equality_condition.producer_view().comparison_roots()
     {
         let mut rewrite = super::term_rewrite::TermRewrite::for_bits(left, right);
-        let rewritten = rewrite.proposition(goal);
-        if rewrite.refusal().is_none() && rewritten != *goal {
+        if let Ok(rewritten) = rewrite.proposition(goal)
+            && rewritten != *goal
+        {
             return Ok(rewritten);
         }
     }
@@ -2590,12 +2587,11 @@ fn rewrite_atomic_proposition_noting(
             // even when the comparison reads an unsigned word as signed.
             let mut rewrite =
                 super::term_rewrite::TermRewrite::for_bits_checked(source, replacement);
-            let result = rewrite.proposition(goal);
-            if rewrite.refusal().is_some() {
+            let Ok(result) = rewrite.proposition(goal) else {
                 return Err(AtomicRewriteRefusal::Refused(
                     "`rewrite` cannot substitute this equality in the predicate arguments".into(),
                 ));
-            }
+            };
             if !rewrite.replaced_anything() {
                 return Err(AtomicRewriteRefusal::Absent(
                     "`rewrite` equality does not occur in the current goal".into(),
@@ -2606,12 +2602,11 @@ fn rewrite_atomic_proposition_noting(
         Proposition::Equal(Term::Sequence(_), Term::Sequence(_))
         | Proposition::SequenceMembership { .. } => {
             let mut rewrite = super::term_rewrite::TermRewrite::for_bits(operands.0, operands.1);
-            let result = rewrite.proposition(goal);
-            if rewrite.refusal().is_some() {
+            let Ok(result) = rewrite.proposition(goal) else {
                 return Err(AtomicRewriteRefusal::Refused(
                     "`rewrite` cannot substitute this equality in the sequence".into(),
                 ));
-            }
+            };
             result
         }
         Proposition::ConditionIs(condition, expected)
@@ -2690,12 +2685,11 @@ fn rewrite_atomic_proposition_noting(
         Proposition::Equal(Term::Algebraic(_), Term::Algebraic(_)) => {
             // Each side's roots are rewritten by the shared walker.
             let mut rewrite = super::term_rewrite::TermRewrite::for_bits(operands.0, operands.1);
-            let result = rewrite.proposition(goal);
-            if rewrite.refusal().is_some() {
+            let Ok(result) = rewrite.proposition(goal) else {
                 return Err(AtomicRewriteRefusal::Refused(
                     "`rewrite` cannot substitute this equality in the algebraic value".into(),
                 ));
-            }
+            };
             result
         }
         _ => {

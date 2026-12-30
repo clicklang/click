@@ -19155,10 +19155,10 @@ fn body_fact_is_established_through_a_pointer_alias(
     // by the collector: its aliases may include every empty link in a path.
     for pointer in crate::kernel::proof::term_rewrite::proposition_pointer_terms(proposition) {
         for alias in established.exact_pointer_aliases(&pointer) {
-            let candidate =
-                crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_exact(&pointer, alias)
-                    .proposition(proposition);
-            if candidate != *proposition
+            let mut rewrite =
+                crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_exact(&pointer, alias);
+            if let Ok(candidate) = rewrite.proposition(proposition)
+                && candidate != *proposition
                 && required_obligation_is_exactly_discharged(established, &candidate)
             {
                 return true;
@@ -19174,13 +19174,14 @@ fn body_fact_is_established_through_a_pointer_alias(
         established
             .exact_pointer_aliases(&Address::symbolic(variable))
             .any(|alias| {
-                let candidate =
+                let mut rewrite =
                     crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_address_variable(
                         variable, alias,
-                    )
-                    .proposition(proposition);
-                candidate != *proposition
-                    && required_obligation_is_exactly_discharged(established, &candidate)
+                    );
+                rewrite.proposition(proposition).is_ok_and(|candidate| {
+                    candidate != *proposition
+                        && required_obligation_is_exactly_discharged(established, &candidate)
+                })
             })
     })
 }

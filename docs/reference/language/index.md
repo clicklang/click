@@ -2618,7 +2618,7 @@ The invariant can also hold ordinary abstract tokens. For example,
 and none when it is zero. Exchanging zero for the old bit releases
 `result` permits to the caller. Restoring one requires a permit.
 The coefficient and token arguments must be independent of memory loads.
-See the [nonblocking lock](https://github.com/clicklang/click/blob/master/design/spinlock/spin.click).
+See the [spinlock](https://github.com/clicklang/click/blob/master/design/spinlock/spin.click).
 This form does not transfer protected memory or split the loan between threads.
 
 ### Uninitialized memory
@@ -5685,7 +5685,7 @@ Resource slices of global and static arrays use the array's declared element
 width, so `owns bytes[0..1]` on a `uint8` array covers one byte.
 
 A loop may declare resources of its own beside its invariants, in the same
-`owns` and `views` forms a contract uses:
+`owns`, `views` and `shares` forms a contract uses:
 
 <!-- verified-example: mdtests/loop_owns_preserves_symbolic_index.md -->
 ```click
@@ -5695,6 +5695,28 @@ loop {
     invariant i <= n;
 }
 ```
+
+A loop may carry a [shared input](#sharing-an-invariant) by repeating
+its declaration. The name, resource family and arguments must identify
+the same loan on entry and on every retry. The loop cannot borrow a
+different cell under that name or turn the loan into an exclusive owner.
+It may pass the loan to a helper or use `with` for one atomic operation.
+
+<!-- verified-example: mdtests/loop_shares_retry.md -->
+```click
+loop diverges {
+    shares spin(p) as s;
+    initialize by close();
+    maintain by {
+        step(try_lock, { s: s });
+    }
+}
+```
+
+Here `try_lock` produces as many permits as its return value.
+A zero result repeats the loop with no permit. A returning call to
+`lock` produces one permit because the last attempt succeeded.
+The enclosing function also declares `diverges`.
 
 An unconditional plain-memory clause evaluates its pointer and bounds at loop
 entry, before modified locals are havocked. For example, `views p[0..n]`
