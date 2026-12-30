@@ -13381,6 +13381,17 @@ fn charon_stack_transport_repairs_expand_and_replay() {
                 .map_err(|error| error.report())
         })
         .unwrap_or_else(|error| panic!("{directory}: {error}\n{expanded}"));
+        // Both recursive calls need the payload that unpacking the link
+        // named. The executable enum projection has no proof spelling.
+        if directory == "generic-stack" {
+            for proof in [
+                "decreases rest;\n    } ‸by {",
+                "listed(rest.values, x) implies Destruct::ready<T>(x) };\n    } ‸by {",
+                "requires Destruct::ready<T>(x);\n} ‸by {",
+            ] {
+                assert_cli(&p, &["expand", "--claim", &p.claim(proof)]);
+            }
+        }
     }
 }
 
