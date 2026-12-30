@@ -245,10 +245,11 @@ The [escaped-character proof](encode-string-escapes.click) verifies
   the two-byte escape sequence (`\b`, `\n`, `\r`, `\t`, `\f`, `\"`, `\\`, `\/`),
   advances `pb->bpos` by `2`, preserves the prefix, and NUL-terminates.
 
-## Object type queries, boolean mutation, and reference counting
+## Object type queries, boolean allocation/mutation, and reference counting
 
 ```sh
 integrations/json-c/verify.sh json-c object-types
+integrations/json-c/verify.sh json-c object-boolean-new
 integrations/json-c/verify.sh json-c object-boolean-set
 integrations/json-c/verify.sh json-c object-refcount
 ```
@@ -257,6 +258,13 @@ integrations/json-c/verify.sh json-c object-refcount
   share a capture of `json_object.c` rooted at `json_object_is_type` and
   `json_object_get_type`: non-null objects return `jso->o_type` / `jso->o_type == type`,
   and `NULL` returns `json_type_null` (`0`) / `type == json_type_null`.
+- [Boolean constructor](object-boolean-new.click) verifies `json_object_new`
+  (allocating `sizeof(struct json_object_boolean)` and initializing `o_type`,
+  `_ref_count == 1`, `_to_json_string`, `_pb == NULL`, `_user_delete == NULL`,
+  and `_userdata == NULL`) and `json_object_new_boolean` (returning `NULL` on
+  allocation failure, or an owned `maybe_boolean_object` with
+  `o_type == json_type_boolean`, `_ref_count == 1`, `_pb == NULL`,
+  `_userdata == NULL`, and `c_boolean == b`).
 - [Boolean setter](object-boolean-set.click),
   [non-boolean rejection](object-boolean-set-nonbool.click), and
   [null rejection](object-boolean-set-null.click) share a capture rooted at
@@ -275,11 +283,11 @@ integrations/json-c/verify.sh json-c object-refcount
 integrations/json-c/verify.sh json-c tokener-utf8
 integrations/json-c/verify.sh json-c tokener-accessors
 integrations/json-c/verify.sh json-c tokener-reset
+integrations/json-c/verify.sh json-c tokener-free
 ```
 
-The first proof imports `json_tokener.c` with Click's modeled system headers.
-The second uses GCC's native `-isystem` headers, as
-`integrations/cjson/verify.sh` does.
+All tokener proofs import `json_tokener.c` with Click's modeled userspace
+system headers (including `<locale.h>` and `<strings.h>`).
 
 - [UTF-8 validator](tokener-utf8.click) verifies `json_tokener_validate_utf8`
   with no external assumptions: when `*nBytes == 0`, ASCII bytes (`< 0x80`)
@@ -301,5 +309,10 @@ The second uses GCC's native `-isystem` headers, as
   `json_tokener_reset` at `tok->depth == 0` (calling `json_tokener_reset_level`
   and resetting `tok->depth` and `tok->err` while preserving the reset stack
   frame).
+- [Tokener free](tokener-free.click) shares a multi-file capture of `printbuf.c`
+  (`printbuf_free`) and `json_tokener.c` (`json_tokener_free`), composing
+  verified `json_tokener_reset_level`, `json_tokener_reset`, and `printbuf_free`
+  to verify `json_tokener_free` for symbolic `1 <= tok->max_depth <= 32`,
+  freeing `tok->pb->buf`, `tok->pb`, `tok->stack`, and `tok` without leaks.
 
 [release]: https://github.com/json-c/json-c/tree/05180c1fa385eb39274cf0a17223da1b82832773

@@ -709,10 +709,9 @@ impl Parser {
         // one an assignment through a pointer already performs.
         if let Some(expected) = field.interface_type.callback() {
             self.validate_function_pointer_value(expected, &value)?;
-            if !matches!(
-                value,
-                CExpression::Int32Literal(0) | CExpression::FunctionAddress(_)
-            ) {
+            if !is_null_pointer_constant(&value)
+                && !matches!(value, CExpression::FunctionAddress(_))
+            {
                 return Err(self.error_here(
                     "aggregate callback initializers currently support only a function address or the null pointer literal",
                 ));
