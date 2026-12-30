@@ -24,11 +24,12 @@ void copy(int32 *d, const int32 *s) {
     apply(bytes::decode_signed(s));
     step();
     apply(bytes::decode_signed(d));
+    have defined(d[0]) by { close(); }
     step();
     close();
 }
 ```
 
 ```expect
-fail: unclosed goal
+fail: could not establish `defined(d[0])`
 ```

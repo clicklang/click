@@ -291,10 +291,7 @@ and a view reserved from distinct caller occurrences are disjoint by the
 partition invariant, while the same occurrence needs an arithmetic proof.
 An ordinary verified call with exact write ranges requires those ranges to
 be separate from the caller's pre-existing live borrows. The proof uses the
-ranges selected at call entry. The standard-library `memcpy` uses its
-checked destination byte range for this obligation. Its source view still
-participates in the call's resource partition.
-A range the caller's facts prove empty writes no byte, so it owes neither this
+ranges selected at call entry. A range the caller's facts prove empty writes no byte, so it owes neither this
 separation nor one from the caller's owners.
 The call projection retains exact owned ranges from finite folded bodies,
 including nested ordinary owners and named children with known fields.

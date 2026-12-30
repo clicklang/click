@@ -40,6 +40,8 @@ int beside(int **a, int *q) {
 ```
 
 ```click
+import click::bytes;
+
 verifying "t.c";
 
 int32 before(int32** a) {
@@ -51,8 +53,14 @@ int32 before(int32** a) {
     step();
     branch {
         true => { step_until(function.exit); close(); }
-        false => { }
+        false => {}
     }
+    step_until(call(memcpy, 0).entry);
+    apply(bytes::decode_pointer(&m));
+    have defined((&m)[0]) by { close(); }
+    step();
+    apply(bytes::decode_pointer(&a[2]));
+    have defined(a[2]) by { close(); }
     step_until(function.exit);
     close();
 }
@@ -66,8 +74,14 @@ int32 replaced(int32** a, int32* q) {
     step();
     branch {
         true => { step_until(function.exit); close(); }
-        false => { }
+        false => {}
     }
+    step_until(call(memcpy, 0).entry);
+    apply(bytes::decode_pointer(&m));
+    have defined((&m)[0]) by { close(); }
+    step();
+    apply(bytes::decode_pointer(&a[2]));
+    have defined(a[2]) by { close(); }
     step_until(function.exit);
     close();
 }
@@ -80,8 +94,20 @@ int32 beside(int32** a, int32* q) {
     step();
     branch {
         true => { step_until(function.exit); close(); }
-        false => { }
+        false => {}
     }
+    step_until(call(memcpy, 0).entry);
+    apply(bytes::decode_pointer(&m));
+    have defined((&m)[0]) by { close(); }
+    step();
+    apply(bytes::decode_pointer(&a[1]));
+    have defined(a[1]) by { close(); }
+    step_until(call(memcpy, 1).entry);
+    apply(bytes::decode_pointer(&p));
+    have defined((&p)[0]) by { close(); }
+    step();
+    apply(bytes::decode_pointer(&a[2]));
+    have defined(a[2]) by { close(); }
     step_until(function.exit);
     close();
 }

@@ -32,7 +32,24 @@ void shift_only(struct only* a) {
   owns *a;
   ensures true;
 } by {
+  have defined(a->x[1]) by { close(); }
+  have defined(a->x[2]) by { close(); }
+  have defined(a->x[3]) by { close(); }
   step(memmove, { before: 0u64, after: 4u64 });
+  apply(bytes::representation_part(a->x as (uint8*), old((a->x + 1) as (uint8*)), 12u64, 0u64, 4u64));
+  apply(bytes::representation_part(a->x as (uint8*), old((a->x + 1) as (uint8*)), 12u64, 4u64, 4u64));
+  apply(bytes::representation_part(a->x as (uint8*), old((a->x + 1) as (uint8*)), 12u64, 8u64, 4u64));
+  apply(bytes::decode_signed(old(&a->x[1])));
+  apply(bytes::decode_signed(old(&a->x[2])));
+  apply(bytes::decode_signed(old(&a->x[3])));
+  apply(bytes::decode_signed(&a->x[0]));
+  apply(bytes::decode_signed(&a->x[1]));
+  apply(bytes::decode_signed(&a->x[2]));
+  have defined(a->x[0]) by { close(); }
+  have defined(a->x[1]) by { close(); }
+  have defined(a->x[2]) by { close(); }
+  step();
+  close();
 }
 
 void shift_between(struct between* a) {
@@ -40,14 +57,48 @@ void shift_between(struct between* a) {
   ensures a->before == old(a->before);
   ensures a->after == old(a->after);
 } by {
+  have defined(a->x[1]) by { close(); }
+  have defined(a->x[2]) by { close(); }
+  have defined(a->x[3]) by { close(); }
   step(memmove, { before: 0u64, after: 4u64 });
+  apply(bytes::representation_part(a->x as (uint8*), old((a->x + 1) as (uint8*)), 12u64, 0u64, 4u64));
+  apply(bytes::representation_part(a->x as (uint8*), old((a->x + 1) as (uint8*)), 12u64, 4u64, 4u64));
+  apply(bytes::representation_part(a->x as (uint8*), old((a->x + 1) as (uint8*)), 12u64, 8u64, 4u64));
+  apply(bytes::decode_signed(old(&a->x[1])));
+  apply(bytes::decode_signed(old(&a->x[2])));
+  apply(bytes::decode_signed(old(&a->x[3])));
+  apply(bytes::decode_signed(&a->x[0]));
+  apply(bytes::decode_signed(&a->x[1]));
+  apply(bytes::decode_signed(&a->x[2]));
+  have defined(a->x[0]) by { close(); }
+  have defined(a->x[1]) by { close(); }
+  have defined(a->x[2]) by { close(); }
+  step();
+  close();
 }
 
 void shift_first_of_two(struct between* a) {
   owns a[0..2];
   ensures a[1].before == old(a[1].before);
 } by {
+  have defined(a->x[1]) by { close(); }
+  have defined(a->x[2]) by { close(); }
+  have defined(a->x[3]) by { close(); }
   step(memmove, { before: 0u64, after: 4u64 });
+  apply(bytes::representation_part(a->x as (uint8*), old((a->x + 1) as (uint8*)), 12u64, 0u64, 4u64));
+  apply(bytes::representation_part(a->x as (uint8*), old((a->x + 1) as (uint8*)), 12u64, 4u64, 4u64));
+  apply(bytes::representation_part(a->x as (uint8*), old((a->x + 1) as (uint8*)), 12u64, 8u64, 4u64));
+  apply(bytes::decode_signed(old(&a->x[1])));
+  apply(bytes::decode_signed(old(&a->x[2])));
+  apply(bytes::decode_signed(old(&a->x[3])));
+  apply(bytes::decode_signed(&a->x[0]));
+  apply(bytes::decode_signed(&a->x[1]));
+  apply(bytes::decode_signed(&a->x[2]));
+  have defined(a->x[0]) by { close(); }
+  have defined(a->x[1]) by { close(); }
+  have defined(a->x[2]) by { close(); }
+  step();
+  close();
 }
 ```
 
