@@ -5993,6 +5993,7 @@ fn execute_verified_function_applications_with_suspension(
             post_state.note_possibly_freed(with_other_names(
                 unowned,
                 held_when_called,
+                Some(&transfer.caller_resources_after_requirements),
                 &effective_assumptions,
             ));
         }
@@ -6064,6 +6065,7 @@ fn execute_verified_function_applications_with_suspension(
                 post_state.note_possibly_freed(with_other_names(
                     at_equal_fields(unshown, lent, &known),
                     held_when_called,
+                    Some(&transfer.caller_resources_after_requirements),
                     &known,
                 ));
             },
@@ -11186,12 +11188,15 @@ fn instance_body_and_matched_children(
                 .prefer_symbolic_external_loads()
                 .assume_entry_clause_spans()
                 .assume_held_resource_domains();
-            facts.extend(lowered_body_facts(
+            // Where a store came before, a fact reads its cells through the
+            // equations that name them at the earlier point.
+            let stated = lowered_body_facts_with_reads(
                 &evaluation,
                 &definition.contains,
                 definition.facts.iter().collect(),
                 &evaluation_assumptions,
-            ));
+            );
+            facts.extend(stated.flat_map(|(reads, fact)| reads.into_iter().chain([fact])));
         }
         if !definition.children.is_empty()
             && let Ok(mut evaluation) = instance_body_evaluation(state, instance, definition)
@@ -13786,15 +13791,12 @@ fn apply_verified_heap_allocation_delta(
                     RuntimeError::InvalidFree(InvalidFree::NonHeapPointer),
                 ))?;
         }
-        let mut other_names = named_by_bodies().of(&base);
-        // Only an address read from a cell had names before.
-        if base.as_loaded_value().is_some() {
-            other_names.extend(crate::kernel::eval::names_before_kept_calls(
-                &base,
-                held_at_entry(),
-                assumptions,
-            ));
-        }
+        let other_names = crate::instrumentation::measure_operation(
+            "kernel",
+            "verified call",
+            "other names of a freed block",
+            || named_by_bodies().of(&base, held_at_entry, assumptions),
+        );
         // The caller's retained frame was just checked separate from the
         // allocation's whole extent, so the free keeps what it covers.
         memory = memory
@@ -16710,6 +16712,7 @@ fn prepare_contract_resource_transfer_unexplained(
     if purpose.lends()
         && let Some(events) = &caller_state.population_effects.creation
     {
+        let authorities = direct_authority_anchors(interface);
         for checked in &checked_required_resources {
             if checked.role != ResourceTransferRole::Consume {
                 continue;
@@ -16719,6 +16722,14 @@ fn prepare_contract_resource_transfer_unexplained(
             };
             let description = ResourceDescription::from_instance(instance);
             if !events.tracks_population(&description) {
+                // The callee counts this member, but the caller holds it under
+                // an equal name that its own count does not have.
+                if authorities.contains_key(instance.name()) {
+                    return Ok(Err(RuntimeError::FunctionContract(format!(
+                        "named helper consumption refused: {}",
+                        crate::kernel::population_authority::storage_creation::CreationRefusal::MissingMembers
+                    ))));
+                }
                 continue;
             }
             let scope = events
@@ -19163,10 +19174,10 @@ fn body_fact_is_established_through_a_pointer_alias(
     // by the collector: its aliases may include every empty link in a path.
     for pointer in crate::kernel::proof::term_rewrite::proposition_pointer_terms(proposition) {
         for alias in established.exact_pointer_aliases(&pointer) {
-            let candidate =
-                crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_exact(&pointer, alias)
-                    .proposition(proposition);
-            if candidate != *proposition
+            let mut rewrite =
+                crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_exact(&pointer, alias);
+            if let Ok(candidate) = rewrite.proposition(proposition)
+                && candidate != *proposition
                 && required_obligation_is_exactly_discharged(established, &candidate)
             {
                 return true;
@@ -19182,13 +19193,14 @@ fn body_fact_is_established_through_a_pointer_alias(
         established
             .exact_pointer_aliases(&Address::symbolic(variable))
             .any(|alias| {
-                let candidate =
+                let mut rewrite =
                     crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_address_variable(
                         variable, alias,
-                    )
-                    .proposition(proposition);
-                candidate != *proposition
-                    && required_obligation_is_exactly_discharged(established, &candidate)
+                    );
+                rewrite.proposition(proposition).is_ok_and(|candidate| {
+                    candidate != *proposition
+                        && required_obligation_is_exactly_discharged(established, &candidate)
+                })
             })
     })
 }

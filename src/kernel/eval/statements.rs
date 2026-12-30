@@ -4443,7 +4443,13 @@ fn returns_known_own_local(
     };
     let address = pointer.address();
     let assumptions = assumptions_with_path_context(assumptions, facts, obligations);
-    let place = assumptions.equality_graph.storage_address(address);
+    let graph = &assumptions.equality_graph;
+    let mut place = graph.storage_address(address);
+    if place.base == address.base
+        && let Some(open) = graph.open_place(address)
+    {
+        place = graph.storage_address(&open);
+    }
     let block = &place.base;
     *block != address.base
         && block.is_local_block()

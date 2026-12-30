@@ -642,7 +642,7 @@ impl TermRewrite<'_> {
             if crate::instrumentation::deadline_exceeded_with_work(0) {
                 self.integer_work_exhausted = true;
             }
-            if self.refusal().is_some() {
+            if self.refusal_status().is_some() {
                 return None;
             }
             local.borrow_mut().insert(term.id(), value.clone());

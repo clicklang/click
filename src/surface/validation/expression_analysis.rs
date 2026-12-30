@@ -255,6 +255,7 @@ pub(in crate::surface) fn proposition_contains_liveness_claim(
             let mut calls = MemoryCalls {
                 mode: MemoryScan::Conservative,
                 names: Vec::new(),
+                predicate_bindings: None,
             };
             contract_expression_reads_memory(expression, &mut calls)
         }
@@ -277,8 +278,11 @@ pub(in crate::surface) fn proposition_contains_liveness_claim(
                 return false;
             }
             predicate_environment.get(name).is_some_and(|definition| {
+                let Some(body) = definition.body() else {
+                    return true;
+                };
                 proposition_contains_liveness_claim(
-                    &definition.body,
+                    body,
                     owned_bases,
                     predicate_environment,
                     visited_predicates,
@@ -590,35 +594,49 @@ fn collect_input_calls(input: AnalysisInput<'_>, calls: &mut BTreeSet<String>) {
 
 /// Every predicate a proposition applies, wherever it is written: under a
 /// connective or a binder, in a lambda, or in a resource subject's arguments.
-fn collect_applied_predicates<'a>(input: AnalysisInput<'a>, names: &mut BTreeSet<&'a str>) {
+fn collect_applied_predicates<'a>(
+    input: AnalysisInput<'a>,
+    catalog: &'a bounds::Catalog,
+    names: &mut BTreeSet<&'a str>,
+) -> Result<(), ClickError> {
     crate::instrumentation::record_deterministic_work(1);
     match input {
-        AnalysisInput::Proposition(SyntaxProposition::PredicateCall { name, .. }) => {
-            names.insert(generic_instance_source_name(name));
+        AnalysisInput::Proposition(SyntaxProposition::PredicateCall { name, arguments })
+        | AnalysisInput::Term(SyntaxTerm::Call { name, arguments }) => {
+            // A predicate member can also appear in a match arm. The
+            // cycle graph below keeps only edges to declared predicates.
+            // Syntax retains type arguments separately. A definition
+            // published at a concrete instance name (for example from a
+            // contract) is an edge to that definition, not to all instances.
+            names.insert(catalog.predicate_dependency(name, arguments)?);
         }
         AnalysisInput::Proposition(SyntaxProposition::Loadable { segment }) => {
             for expression in segment_expressions(segment).into_iter().flatten() {
-                collect_applied_predicates(AnalysisInput::Term(expression), names);
+                collect_applied_predicates(AnalysisInput::Term(expression), catalog, names)?;
             }
         }
         AnalysisInput::Resource(subject) => {
-            let Ok(()) = try_for_each_resource_input(subject, &mut |input| {
+            try_for_each_resource_input(subject, &mut |input| {
                 match input {
                     ResourceInput::Expression(argument) => {
-                        collect_applied_predicates(AnalysisInput::Term(argument), names);
+                        collect_applied_predicates(AnalysisInput::Term(argument), catalog, names)?;
                     }
                     ResourceInput::Segment(segment) => {
                         for expression in segment_expressions(segment).into_iter().flatten() {
-                            collect_applied_predicates(AnalysisInput::Term(expression), names);
+                            collect_applied_predicates(
+                                AnalysisInput::Term(expression),
+                                catalog,
+                                names,
+                            )?;
                         }
                     }
                 }
-                Ok::<_, std::convert::Infallible>(())
-            });
+                Ok::<_, ClickError>(())
+            })?;
         }
         _ => {}
     }
-    input.for_each_child(|child| collect_applied_predicates(child, names));
+    input.try_for_each_child(|child| collect_applied_predicates(child, catalog, names))
 }
 
 /// A predicate names the proposition its body states, and `reveal` equates
@@ -629,11 +647,16 @@ fn collect_applied_predicates<'a>(input: AnalysisInput<'a>, names: &mut BTreeSet
 /// a predicate, so predicate bodies alone must be acyclic.
 pub(super) fn reject_predicate_cycles<'a>(
     definitions: impl Iterator<Item = &'a PredicateDefinition>,
+    catalog: &'a bounds::Catalog,
 ) -> Result<(), ClickError> {
     let mut callees = BTreeMap::new();
     for definition in definitions {
         let mut names = BTreeSet::new();
-        collect_applied_predicates(AnalysisInput::Proposition(definition.body()), &mut names);
+        if let Some(body) = definition.body() {
+            collect_applied_predicates(AnalysisInput::Proposition(body), catalog, &mut names)?;
+        } else {
+            names.extend(catalog.predicate_targets(definition.name()));
+        }
         callees.insert(definition.name(), names);
     }
     // Discharge each predicate once every predicate it applies is discharged.

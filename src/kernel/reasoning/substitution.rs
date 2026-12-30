@@ -1,5 +1,6 @@
 use super::*;
 use crate::kernel::RetainedInt64;
+use crate::kernel::proof::term_rewrite::RewriteRefusal;
 use crate::kernel::{CompareRelation, SharedAddress, SharedAddressOffset, WrittenPointerEquality};
 
 use num_traits::ToPrimitive;
@@ -630,10 +631,9 @@ impl VariableSubstitution for PointerSubstitution<'_> {
             WrittenPointerEquality::Pointer([left, right]) => {
                 // The native rewriter reserves carriers across both operands
                 // and owns the refusal result of a full-pointer rewrite.
-                crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_variable(
-                    self.from, self.to,
-                )
-                .substitute_written_pointer_comparison(left, right)
+                rewrite_pointer_variable(self.from, self.to, pair.stored(), |rewrite| {
+                    rewrite.substitute_written_pointer_comparison(left, right)
+                })
             }
         }
     }
@@ -768,6 +768,25 @@ fn refused_substitution<T>(error: IntegerPureSubstitutionError, unchanged: T) ->
         return unchanged;
     }
     panic!("integer substitution refused: {error}")
+}
+
+/// Substitute a pointer variable. A refused scope leaves a placeholder in the
+/// result, so it is an invariant failure, as in [`refused_substitution`].
+/// Exhausted work fails the run, which discards `unchanged`.
+fn rewrite_pointer_variable<T>(
+    from: Variable,
+    to: &Address,
+    unchanged: T,
+    rewrite: impl FnOnce(&mut crate::kernel::proof::term_rewrite::TermRewrite<'_>) -> T,
+) -> T {
+    let mut walker =
+        crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_variable(from, to);
+    let rewritten = rewrite(&mut walker);
+    match walker.refusal() {
+        None => rewritten,
+        Some(RewriteRefusal::WorkExhausted) => unchanged,
+        Some(refusal) => panic!("pointer substitution refused: {refusal:?}"),
+    }
 }
 
 /// Restate an exit fact using a scalar equality from that exit. An effect
@@ -3253,20 +3272,26 @@ pub fn open_algebraic_variable_in_proposition(
 /// capture avoidance for constructor-match binders; this traversal adds the
 /// proposition-quantifier layer that its leaf-only proposition API
 /// deliberately does not cross.
-pub fn substitute_algebraic_variable_in_proposition(
+pub(in crate::kernel) fn substitute_algebraic_variable_in_proposition(
     proposition: &Proposition,
     from: Variable,
     to: &AlgebraicTerm,
-) -> Proposition {
-    fn rewritten_term(term: &Term, from: Variable, to: &AlgebraicTerm) -> Term {
+) -> Result<Proposition, RewriteRefusal> {
+    fn rewritten_term(
+        term: &Term,
+        from: Variable,
+        to: &AlgebraicTerm,
+    ) -> Result<Term, RewriteRefusal> {
         let source = AlgebraicTerm {
             algebraic_type: to.algebraic_type.clone(),
             node: AlgebraicTermNode::Variable(from),
         };
-        crate::kernel::proof::term_rewrite::TermRewrite::new(&source, to).term(term)
+        let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::new(&source, to);
+        let rewritten = rewrite.term(term);
+        rewrite.refusal().map_or(Ok(rewritten), Err)
     }
 
-    match proposition {
+    Ok(match proposition {
         // An index such as `p[length(xs)]` puts the variable inside a memory
         // or resource leaf, so these are rewritten like every other leaf: a
         // leaf kept as written would keep the opened quantifier's binder.
@@ -3283,11 +3308,11 @@ pub fn substitute_algebraic_variable_in_proposition(
                 node: AlgebraicTermNode::Variable(from),
             };
             crate::kernel::proof::term_rewrite::TermRewrite::new(&source, to)
-                .proposition(proposition)
+                .proposition(proposition)?
         }
         Proposition::Equal(left, right) => Proposition::Equal(
-            rewritten_term(left, from, to),
-            rewritten_term(right, from, to),
+            rewritten_term(left, from, to)?,
+            rewritten_term(right, from, to)?,
         ),
         Proposition::ConditionIs(condition, value) => {
             let leaf = Proposition::condition_is(condition.clone(), *value);
@@ -3295,35 +3320,41 @@ pub fn substitute_algebraic_variable_in_proposition(
                 algebraic_type: to.algebraic_type.clone(),
                 node: AlgebraicTermNode::Variable(from),
             };
-            crate::kernel::proof::term_rewrite::TermRewrite::new(&source, to).proposition(&leaf)
+            crate::kernel::proof::term_rewrite::TermRewrite::new(&source, to).proposition(&leaf)?
         }
         Proposition::Predicate { name, arguments } => Proposition::Predicate {
             name: name.clone(),
             arguments: arguments
                 .iter()
                 .map(|argument| rewritten_term(argument, from, to))
-                .collect(),
+                .collect::<Result<_, _>>()?,
         },
         Proposition::And(left, right) => Proposition::And(
-            Box::new(substitute_algebraic_variable_in_proposition(left, from, to)),
+            Box::new(substitute_algebraic_variable_in_proposition(
+                left, from, to,
+            )?),
             Box::new(substitute_algebraic_variable_in_proposition(
                 right, from, to,
-            )),
+            )?),
         ),
         Proposition::Or(left, right) => Proposition::Or(
-            Box::new(substitute_algebraic_variable_in_proposition(left, from, to)),
+            Box::new(substitute_algebraic_variable_in_proposition(
+                left, from, to,
+            )?),
             Box::new(substitute_algebraic_variable_in_proposition(
                 right, from, to,
-            )),
+            )?),
         ),
         Proposition::Not(body) => Proposition::Not(Box::new(
-            substitute_algebraic_variable_in_proposition(body, from, to),
+            substitute_algebraic_variable_in_proposition(body, from, to)?,
         )),
         Proposition::Implies(left, right) => Proposition::Implies(
-            Box::new(substitute_algebraic_variable_in_proposition(left, from, to)),
+            Box::new(substitute_algebraic_variable_in_proposition(
+                left, from, to,
+            )?),
             Box::new(substitute_algebraic_variable_in_proposition(
                 right, from, to,
-            )),
+            )?),
         ),
         Proposition::ForAll {
             var,
@@ -3334,7 +3365,9 @@ pub fn substitute_algebraic_variable_in_proposition(
             var: *var,
             sort: sort.clone(),
             name: name.clone(),
-            body: Box::new(substitute_algebraic_variable_in_proposition(body, from, to)),
+            body: Box::new(substitute_algebraic_variable_in_proposition(
+                body, from, to,
+            )?),
         },
         Proposition::Exists {
             name,
@@ -3345,13 +3378,15 @@ pub fn substitute_algebraic_variable_in_proposition(
             name: name.clone(),
             var: *var,
             sort: sort.clone(),
-            body: Box::new(substitute_algebraic_variable_in_proposition(body, from, to)),
+            body: Box::new(substitute_algebraic_variable_in_proposition(
+                body, from, to,
+            )?),
         },
         // Kernel execution propositions cannot contain algebraic terms except
         // through their proposition-valued specification fields, and those
         // are never legal directly under a Surface algebraic quantifier.
         proposition => proposition.clone(),
-    }
+    })
 }
 
 /// Applies a finite substitution to free variables simultaneously.
@@ -5164,13 +5199,13 @@ fn checked_integer_substitution_keeps_the_polarity_of_a_negated_comparison() {
 fn integer_substitution_refusal(
     refusal: Option<crate::kernel::proof::term_rewrite::RewriteRefusal>,
 ) -> Result<(), IntegerPureSubstitutionError> {
-    use crate::kernel::proof::term_rewrite::RewriteRefusal;
+    refusal.map_or(Ok(()), |refusal| Err(integer_refusal(refusal)))
+}
+
+fn integer_refusal(refusal: RewriteRefusal) -> IntegerPureSubstitutionError {
     match refusal {
-        None => Ok(()),
-        Some(RewriteRefusal::WorkExhausted) => Err(IntegerPureSubstitutionError::WorkLimitExceeded),
-        Some(RewriteRefusal::UnsupportedScope) => {
-            Err(IntegerPureSubstitutionError::UnsupportedCarrier)
-        }
+        RewriteRefusal::WorkExhausted => IntegerPureSubstitutionError::WorkLimitExceeded,
+        RewriteRefusal::UnsupportedScope => IntegerPureSubstitutionError::UnsupportedCarrier,
     }
 }
 
@@ -5296,8 +5331,7 @@ fn rewrite_integer_atomic_proposition(
     let mut walker = crate::kernel::proof::term_rewrite::TermRewrite::for_integer_variables(
         from, to, shadowed, renamings,
     );
-    let result = walker.proposition(proposition);
-    integer_substitution_refusal(walker.refusal())?;
+    let result = walker.proposition(proposition).map_err(integer_refusal)?;
     integer_work(0)?;
     Ok(result)
 }
@@ -5307,8 +5341,7 @@ fn rewrite_integer_atomic_proposition_with_walker(
     walker: &mut crate::kernel::proof::term_rewrite::TermRewrite<'_>,
 ) -> Result<Proposition, IntegerPureSubstitutionError> {
     integer_work(1)?;
-    let result = walker.proposition(proposition);
-    integer_substitution_refusal(walker.refusal())?;
+    let result = walker.proposition(proposition).map_err(integer_refusal)?;
     integer_work(0)?;
     Ok(result)
 }
@@ -6872,9 +6905,11 @@ pub(in crate::kernel) fn substitute_pointer_variable_in_common_condition(
         crate::kernel::KernelTermNode::IntegerCompare { .. }
     ) {
         let field = crate::kernel::BooleanOperandView::Shared(condition).stored_field();
-        return crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_variable(from, to)
-            .rewrite_stored_integer_comparison(&field)
-            .map(|result| result.kernel_operand());
+        return rewrite_pointer_variable(from, to, Some(condition.clone()), |rewrite| {
+            rewrite
+                .rewrite_stored_integer_comparison(&field)
+                .map(|result| result.kernel_operand())
+        });
     }
     if matches!(
         condition.node(),
@@ -6883,12 +6918,12 @@ pub(in crate::kernel) fn substitute_pointer_variable_in_common_condition(
         return Some(condition.clone());
     }
     if matches!(condition.node(), KernelTermNode::PointerTermEqual { .. }) {
-        let mut rewrite =
-            crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_variable(from, to);
-        rewrite.enable_registered_load_resolution();
-        return rewrite
-            .rewrite_conditional_pointer_equality(&view.stored_field())
-            .map(|field| field.kernel_operand());
+        return rewrite_pointer_variable(from, to, Some(condition.clone()), |rewrite| {
+            rewrite.enable_registered_load_resolution();
+            rewrite
+                .rewrite_conditional_pointer_equality(&view.stored_field())
+                .map(|field| field.kernel_operand())
+        });
     }
     if crate::kernel::BooleanOperandView::Shared(condition).is_bool_value_form()
         || matches!(
@@ -7903,8 +7938,7 @@ fn substitute_pointer_variable_in_term(term: &Term, from: Variable, to: &Address
             Term::Condition(PointerSubstitution { from, to }.stored_condition(condition))
         }
         Term::Integer(_) => {
-            crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_variable(from, to)
-                .term(term)
+            rewrite_pointer_variable(from, to, term.clone(), |rewrite| rewrite.term(term))
         }
         Term::Bitvector32(_) | Term::PointerOffset(_) => term.clone(),
         Term::ProgramValue(value) => Term::ProgramValue(
@@ -7935,8 +7969,9 @@ fn substitute_pointer_variable_in_condition(
         let substitution = PointerSubstitution { from, to };
         if let WrittenPointerEquality::Pointer(_) = pair {
             // Native inputs reserve the complete pair, including count carriers.
-            return crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_variable(from, to)
-                .condition(condition);
+            return rewrite_pointer_variable(from, to, condition.clone(), |rewrite| {
+                rewrite.condition(condition)
+            });
         }
         substitution.written_pointer_equality(pair)
     }) {
@@ -7950,9 +7985,9 @@ fn substitute_pointer_variable_in_program_value(
     from: Variable,
     to: &Address,
 ) -> ProgramValue {
+    let source = Term::ProgramValue(value.clone().into());
     let Term::ProgramValue(value) =
-        crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_variable(from, to)
-            .term(&Term::ProgramValue(value.clone().into()))
+        rewrite_pointer_variable(from, to, source.clone(), |rewrite| rewrite.term(&source))
     else {
         unreachable!("C value rewriting preserves its carrier")
     };
@@ -8707,9 +8742,9 @@ fn substitute_pointer_variable_in_spec_integer(
             }
         }
         SpecIntegerExpression::Term(term) => {
+            let source = Term::Integer(term.to_stored());
             let Term::Integer(term) =
-                crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_variable(from, to)
-                    .term(&Term::Integer(term.to_stored()))
+                rewrite_pointer_variable(from, to, source.clone(), |rewrite| rewrite.term(&source))
             else {
                 unreachable!()
             };

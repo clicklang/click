@@ -1864,6 +1864,8 @@ fn join_loop_exits(
                     assumptions,
                 )
             },
+            // The body may have freed a block and got its address back.
+            None,
             assumptions,
         ));
         given_up.extend(state.memory().blocks_freed_since(head.top.memory()));
@@ -2696,14 +2698,12 @@ impl LoopExitRestatement {
             // A written export can be a disjunction or quantify a model.
             // Use the capture-avoiding walk through the entire proposition.
             let rewritten = if common_only {
-                rewrite.substitute_proposition(current)
+                let rewritten = rewrite.substitute_proposition(current);
+                // A refused walk hands back a placeholder, not a rewritten fact.
+                rewrite.refusal().is_none().then_some(rewritten)?
             } else {
-                rewrite.proposition(current)
+                rewrite.proposition(current).ok()?
             };
-            // A refused walk hands back a placeholder, not a rewritten fact.
-            if rewrite.refusal().is_some() {
-                return None;
-            }
             if rewrite.changed {
                 restated = Some(rewritten);
             }
