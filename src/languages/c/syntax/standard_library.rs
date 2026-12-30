@@ -9,6 +9,9 @@ pub(super) struct Prototype {
     pub(super) declaration: &'static str,
     return_type: InterfaceType,
     parameters: Vec<CallbackParameter>,
+    /// A C generic operation is supplied by its header. A hand-written
+    /// prototype or a bare call cannot stand in for that projection.
+    header_only: bool,
 }
 
 fn function(
@@ -22,6 +25,7 @@ fn function(
         declaration,
         return_type,
         parameters,
+        header_only: false,
     }
 }
 
@@ -84,12 +88,15 @@ pub(super) struct Library {
 
 // The catalog uses the same types and qualifiers as an imported signature.
 // Initialize it once, after the interned pointer constructors are available.
-static LIBRARIES: LazyLock<[Library; 5]> = LazyLock::new(|| {
+static LIBRARIES: LazyLock<[Library; 8]> = LazyLock::new(|| {
     use InterfaceType::{Float32, Float64, Int32, UInt64, Void};
     use allocator::{CALLOC, FREE, MALLOC, REALLOC};
     let arg = |ty| CallbackParameter::new(ty, false);
     let read_only = |ty: InterfaceType| CallbackParameter::new(ty.ptr(), true);
     let size_t = UInt64(LongRank::Long);
+    let char = InterfaceType::Char(PlainChar::Signed);
+    // `locale_t`, by the tag its header gives it.
+    let locale = InterfaceType::struct_type("__locale_struct").ptr();
     [
         Library {
             header: "string.h",
@@ -133,6 +140,46 @@ static LIBRARIES: LazyLock<[Library; 5]> = LazyLock::new(|| {
                     "size_t strlen(const char *s)",
                     size_t,
                     vec![read_only(InterfaceType::Char(PlainChar::Signed))],
+                ),
+            ],
+        },
+        Library {
+            header: "strings.h",
+            module: Some("library/c/strings.interface.click"),
+            functions: vec![function(
+                "strncasecmp",
+                "int strncasecmp(const char *s1, const char *s2, size_t n)",
+                Int32,
+                vec![read_only(char), read_only(char), arg(size_t)],
+            )],
+        },
+        Library {
+            header: "locale.h",
+            module: Some("library/c/locale.interface.click"),
+            functions: vec![
+                function(
+                    "setlocale",
+                    "char *setlocale(int category, const char *name)",
+                    char.ptr(),
+                    vec![arg(Int32), read_only(char)],
+                ),
+                function(
+                    "newlocale",
+                    "struct __locale_struct *newlocale(int category_mask, const char *name, struct __locale_struct *base)",
+                    locale,
+                    vec![arg(Int32), read_only(char), arg(locale)],
+                ),
+                function(
+                    "duplocale",
+                    "struct __locale_struct *duplocale(struct __locale_struct *locale)",
+                    locale,
+                    vec![arg(locale)],
+                ),
+                function(
+                    "freelocale",
+                    "void freelocale(struct __locale_struct *locale)",
+                    Void,
+                    vec![arg(locale)],
                 ),
             ],
         },
@@ -187,6 +234,20 @@ static LIBRARIES: LazyLock<[Library; 5]> = LazyLock::new(|| {
             )],
         },
         Library {
+            header: "stdatomic.h",
+            module: Some("library/c/stdatomic.interface.click"),
+            functions: vec![Prototype {
+                name: "atomic_exchange",
+                declaration: "int atomic_exchange(atomic_int *object, int desired)",
+                return_type: Int32,
+                parameters: vec![
+                    arg(InterfaceType::union_type("__click_atomic_int").ptr()),
+                    arg(Int32),
+                ],
+                header_only: true,
+            }],
+        },
+        Library {
             header: "math.h",
             module: Some("library/c/math.interface.click"),
             functions: vec![
@@ -227,9 +288,8 @@ pub(super) fn implies(header: &CFunctionHeader, attribute: &str) -> bool {
     declared(header).is_some_and(|(_, function)| {
         function.compatible(header)
             && match function.name {
-                "memcpy" | "memmove" | "memset" | "memcmp" | "strcmp" | "strlen" => {
-                    attribute == "nonnull"
-                }
+                "memcpy" | "memmove" | "memset" | "memcmp" | "strcmp" | "strlen"
+                | "strncasecmp" => attribute == "nonnull",
                 "fabs" | "fabsf" | "__errno_location" => attribute == "const",
                 "__builtin_abort" => attribute == "noreturn",
                 _ => false,
@@ -249,6 +309,11 @@ pub fn library_contract_module(header: &CFunctionHeader) -> Option<&'static str>
     declared(header)?.0.module
 }
 
+pub fn required_library_header(name: &str) -> Option<&'static str> {
+    let (library, prototype) = lookup(|candidate| candidate == name)?;
+    prototype.header_only.then_some(library.header)
+}
+
 pub fn library_contract_module_named(name: &str) -> Option<&'static str> {
     lookup(|candidate| candidate == name)?.0.module
 }
@@ -260,7 +325,11 @@ fn catalog_declarations_match_their_native_types_and_select_the_same_module_as_c
         for function in &library.functions {
             let name = function.name;
             assert!(names.insert(name), "duplicate library function {name}");
-            let source = format!("typedef unsigned long size_t; {};", function.declaration);
+            let source = if function.header_only {
+                include_str!("../modeled_stdatomic.h").replace("#pragma once", "")
+            } else {
+                format!("typedef unsigned long size_t; {};", function.declaration)
+            };
             let unit = super::Parser::new(&source, super::CAbi::SUPPORTED)
                 .and_then(|parser| parser.parse_translation_unit())
                 .unwrap_or_else(|error| panic!("{name}: {error}"));

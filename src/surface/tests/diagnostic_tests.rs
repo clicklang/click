@@ -4396,7 +4396,10 @@ fn failed_branch_interface_retains_its_arm_and_written_requirement() {
             assert!(!trace.contains(&format!("{other} arm")), "{trace}");
             let written = error
                 .unresolved_requirement()
-                .and_then(|requirement| requirement.surface.as_ref())
+                .and_then(|requirement| match requirement.surface.as_ref()? {
+                    crate::surface::RequirementSurface::ToLower(surface) => Some(surface),
+                    _ => None,
+                })
                 .expect("the interface failure must retain its written requirement");
             assert_eq!(
                 crate::surface::printing::source_click_proposition(written),
@@ -5542,5 +5545,32 @@ fn an_entry_clause_with_an_unstated_address_is_a_contract_error() {
         );
         verify(&format!("requires viewable(a[0..3]); {clause}"))
             .unwrap_or_else(|error| panic!("{}", error.report()));
+    }
+}
+
+/// `i * 16` overflows when `i` is 2^59. The facts make `i` a constant, so the
+/// step says so itself, with nothing left for a search to try.
+#[test]
+fn an_overflow_of_known_constants_is_refused_without_a_search() {
+    let c_source = "struct pair { long a; long b; };
+        int f(unsigned long i) { struct pair p[4]; void *t = p + i; return 0; }";
+    for (bound, refusal) in [
+        ("i == 576460752303423488u64", "signed overflow"),
+        ("i == 1152921504606846976u64", "signed overflow"),
+        (
+            "i == 576460752303423487u64",
+            "pointer arithmetic left the pointed-to object",
+        ),
+    ] {
+        let click = format!(
+            "verifying \"x.c\"; int32 f(uint64 i) {{ requires {bound}; ensures result == 0; }}"
+        );
+        let error = verify_c_sources(&click, &[("x.c", c_source)])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("produced undefined behavior") && error.contains(refusal),
+            "{bound}: {error}"
+        );
     }
 }

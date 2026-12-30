@@ -9901,6 +9901,40 @@ fn a_class_template_cannot_step_over_its_type_argument() {
     }
 }
 
+// Copying an object with an array field makes Clang define the class's copy
+// assignment while the export instantiates the generic body, and declare
+// `memcpy` for it. The exporter used to crash there.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+fn generic_class_templates_that_copy_an_array_field_export_or_are_refused() {
+    let bin = "template<class T> struct Bin { int counts[2]; T value; };";
+    let sources = [
+        (
+            "template<class T> struct Cell { Bin<T> in; void put(Bin<T>& o) noexcept { in = o; } };",
+            None,
+        ),
+        (
+            "template<class T> struct Cell { Bin<T> in; void put(Bin<T>& o) noexcept { in = o; *this = *this; } };",
+            Some("can access only current function parameters"),
+        ),
+    ];
+    for (template, diagnostic) in sources {
+        let source = format!(
+            "{bin} {template} void fill(Cell<int>& cell, Bin<int>& o) noexcept {{ cell.put(o); }}"
+        );
+        let project = Project::with_fixture("cell.cpp", "fill", &source);
+        project.write_config_with_templates("fill", &["Bin<T>", "Cell<T>"]);
+        let refused = refresh_import(&project.config()).err();
+        match diagnostic {
+            None => assert_eq!(refused, None, "{source}"),
+            Some(diagnostic) => {
+                let error = refused.unwrap_or_else(|| panic!("{source} exported"));
+                assert!(error.contains(diagnostic), "{source}: {error}");
+            }
+        }
+    }
+}
+
 // Each body here means something else at `int` than at the abstract type: it
 // was verified once there and returned 1, and `Cell<int>` returned 2. The
 // first source is their true control, which exports.

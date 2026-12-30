@@ -5028,8 +5028,42 @@ impl ResourceContext {
         assumptions: &PureFactContext,
     ) -> Option<(ResourceOccurrenceId, &ResourceFact)> {
         crate::instrumentation::record_deterministic_work(1);
-        let singleton = |entries: &ResourceEntryIds| {
-            (entries.len() == 1).then(|| *entries.iter().next().expect("singleton entry"))
+        // One owner beside the view it supports is one source: a call that
+        // produces several units publishes that view with them.
+        let nominated = |entries: &ResourceEntryIds| {
+            let mut entries_in_order = entries.iter().copied();
+            match entries.len() {
+                1 => entries_in_order.next(),
+                2 => {
+                    let [first, second] = [entries_in_order.next()?, entries_in_order.next()?];
+                    let supports = |owner: ResourceEntryId, view: ResourceEntryId| {
+                        self.storage.support_occurrence_by_projection.get(&view)
+                            == Some(&self.occurrence(owner))
+                    };
+                    if supports(first, second) {
+                        Some(first)
+                    } else {
+                        supports(second, first).then_some(second)
+                    }
+                }
+                _ => None,
+            }
+        };
+        // Several owners of one resource may each hold a count. A view of it
+        // names the owner that supports it.
+        let viewed_owner = || {
+            let view = required
+                .is_own()
+                .then(|| ResourceFact::View(required.resource().clone()))?;
+            let view = *self
+                .storage
+                .nonmemory_projections_by_fact
+                .get(&view)?
+                .iter()
+                .next()?;
+            let support = self.storage.support_occurrence_by_projection.get(&view)?;
+            let owner = *self.storage.entry_by_occurrence.get(support)?;
+            (self.fact(owner).resource() == required.resource()).then_some(owner)
         };
         let unit_owner = required
             .is_view()
@@ -5047,12 +5081,14 @@ impl ResourceContext {
             // Equal facts are indexed witnesses. Choosing one retains that
             // occurrence's own support, rather than merging their authority.
             *entries.iter().next()?
+        } else if let Some(owner) = viewed_owner() {
+            owner
         } else if let Some(entries) = self.storage.index.by_resource.get(required.resource()) {
-            singleton(entries)?
+            nominated(entries)?
         } else if let Some(entries) = self.class_shape_candidates(required, assumptions) {
-            singleton(&entries)?
+            nominated(&entries)?
         } else {
-            singleton(self.direct_match_candidate_positions(required)?)?
+            nominated(self.direct_match_candidate_positions(required)?)?
         };
         let candidate = self.fact(entry);
         if !resource_fact_entails(candidate, required, assumptions) {
@@ -9945,6 +9981,24 @@ impl ResourceContext {
         provenance: (&Address, Option<&Address>),
         assumptions: &PureFactContext,
     ) -> bool {
+        self.permits_designated_pointer_position_in(
+            pointer,
+            operand,
+            provenance,
+            assumptions,
+            |_| true,
+        )
+    }
+
+    /// The same, in a range that `accepts`.
+    pub(in crate::kernel) fn permits_designated_pointer_position_in(
+        &self,
+        pointer: &Address,
+        operand: &Address,
+        provenance: (&Address, Option<&Address>),
+        assumptions: &PureFactContext,
+        accepts: impl Fn(&MemoryRange) -> bool,
+    ) -> bool {
         // A field of a symbolic layout formed from `operand` is inside the
         // whole object held at `operand`, by the layout's rule.
         if crate::kernel::SymbolicLayoutName::field_displacement(&pointer.offset).is_some()
@@ -9964,7 +10018,9 @@ impl ResourceContext {
         let Some(range) = resource_fact_read_core_range(self.fact(entry)) else {
             return false;
         };
-        if !assumptions.access_provenance_matches_bytes(provenance, pointer, 0, &range) {
+        if !accepts(&range)
+            || !assumptions.access_provenance_matches_bytes(provenance, pointer, 0, &range)
+        {
             return false;
         }
         if pointer_formation_in_range(&address, operand, &range, assumptions)
@@ -15845,7 +15901,7 @@ pub(in crate::kernel) fn wide_memory_range_covers(
             assumptions,
         ))
     {
-        let Some((start, end)) = shared_wide_range_bounds(available, assumptions) else {
+        let Some((start, end)) = wide_range_bounds_beside(available, required, assumptions) else {
             return false;
         };
         return wide_memory_range_covers_window(
@@ -15857,8 +15913,8 @@ pub(in crate::kernel) fn wide_memory_range_covers(
         );
     }
     let (Some((available_start, available_end)), Some((required_start, required_end))) = (
-        shared_wide_range_bounds(available, assumptions),
-        shared_wide_range_bounds(required, assumptions),
+        wide_range_bounds_beside(available, required, assumptions),
+        wide_range_bounds_beside(required, available, assumptions),
     ) else {
         return false;
     };
@@ -16678,6 +16734,45 @@ pub(in crate::kernel) fn shared_wide_range_bounds(
     }
 }
 
+/// [`shared_wide_range_bounds`] of a range compared with a `uint64` one. An
+/// `int32` end the facts show is not negative is then its own value, which
+/// sign extension keeps. Between two `int32` ranges their own coordinates
+/// stay, so pieces that meet keep one spelling.
+fn wide_range_bounds_beside(
+    range: &MemoryRange,
+    other: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> Option<(SharedMachineIntegerTerm, SharedMachineIntegerTerm)> {
+    if let Some(bounds) = shared_wide_range_bounds(range, assumptions) {
+        return Some(bounds);
+    }
+    if range.has_wide_bounds() || !other.has_wide_bounds() {
+        return None;
+    }
+    let (start, end) = range.retained_bounds();
+    let extended = |term: MachineOperandView<'_>| {
+        if let Some(native) = checked_shared_native_range_endpoint(term, assumptions) {
+            return Some(native);
+        }
+        // Read from the maintained extrema: a general order decision would
+        // walk the other bounds on this term.
+        let (lowest, _) = assumptions.signed_interval_view(term)?;
+        (lowest >= 0).then(|| {
+            let extended = KernelTerm::machine_cast_folded(
+                MachineCastSpelling::UInt64FromInt32,
+                MachineIntegerType::Int32,
+                MachineIntegerType::UInt64,
+                term,
+            );
+            MachineOperandView::Shared(&extended).retain(MachineIntegerType::UInt64)
+        })
+    };
+    Some((
+        extended(start.operand_view())?,
+        extended(end.operand_view())?,
+    ))
+}
+
 /// Rebase only the coordinates: `(base + i)[s..e]` becomes `[i+s..i+e]`.
 /// Held wide ranges bound each summand by `i64::MAX / width`, so the
 /// additions do not wrap. No temporary native range is constructed for a check.
@@ -16748,7 +16843,7 @@ pub(in crate::kernel) fn split_memory_range(
         if let Some(required) = constant_window_in_int32(available, required, assumptions) {
             return split_memory_range(available, &required, assumptions);
         }
-        let (start, end) = shared_wide_range_bounds(available, assumptions)?;
+        let (start, end) = wide_range_bounds_beside(available, required, assumptions)?;
         // A window at another spelling of the base, `(bytes + index)[0..4]`
         // inside `bytes[0..length]`, is restated at the available base. Its
         // coverage is what bounds `index + 4` by the available end.
@@ -17008,18 +17103,24 @@ pub(in crate::kernel) fn contract_entry_memory_overlap(
                         })
             })
     };
-    if wide
+    let overlaps = if wide
         || (constant_memory_coordinates(owned).is_some()
             && constant_memory_coordinates(viewed).is_some())
     {
-        return compare(owned, viewed);
-    }
-    // The byte form keeps the selected start address available to the index
-    // when a symbolic range's bounds are written in different element units.
-    compare(
-        &byte_normalized_memory_range(owned),
-        &byte_normalized_memory_range(viewed),
-    )
+        compare(owned, viewed)
+    } else {
+        // The byte form keeps the selected start address available to the index
+        // when a symbolic range's bounds are written in different element units.
+        compare(
+            &byte_normalized_memory_range(owned),
+            &byte_normalized_memory_range(viewed),
+        )
+    };
+    // A range the facts leave no element overlaps nothing, wherever it starts.
+    overlaps
+        && ![owned, viewed]
+            .into_iter()
+            .any(|range| range.is_empty_under(assumptions))
 }
 
 /// Exact geometry in a shared coordinate system. None means the bases or

@@ -433,8 +433,8 @@ Clang give the C library's headers, so their usual search order applies:
 
 The modeled headers have the same meaning as in direct mode, and also define
 `bool` and the `INT64_C` family as macros: `<stdint.h>`, `<inttypes.h>`, `<stdbool.h>`, and `<limits.h>` on both
-targets, and `<stddef.h>`, `<string.h>`, `<stdlib.h>`, `<assert.h>`, `<errno.h>`,
-`<math.h>`, and `<unistd.h>` on the user-space
+targets, and `<stddef.h>`, `<string.h>`, `<strings.h>`, `<stdlib.h>`,
+`<assert.h>`, `<errno.h>`, `<locale.h>`, `<math.h>`, and `<unistd.h>` on the user-space
 target. See the [C system headers](../language/c.md#system-headers) table.
 `<pthread.h>` and `<stdatomic.h>` belong to the modeled-pthread runtime,
 which refuses compiler-imported sources, so an import refuses them by name.
@@ -837,7 +837,7 @@ Four rules keep the omission checked rather than permissive:
   for any other directive, for a comment, symbol assignment or unpaired quote,
   for an asm label that names a used symbol, and for a section name with
   characters other than letters, digits, `_`, `.`, `$` and `-`. An asm label that
-  names an unused symbol, as glibc writes for `sscanf` in C89 mode, is accepted.
+  names an unused symbol, as glibc writes for `sscanf`, is accepted.
   Some harmless assembly is refused too, such as a file-scope `.set` of a
   private label. The body of an inline function counts only if the compiler
   emits it.
@@ -850,9 +850,11 @@ Four rules keep the omission checked rather than permissive:
   below them such as `.data.x`. What a custom linker script does with other names
   is outside the claim.
 
-With an explicit list of primary functions, Click refuses file-scope assembly and GNU
-asm labels. Both can bind symbols through strings that the name-based
-dependency calculation cannot follow.
+With an explicit list of primary functions, Click refuses file-scope assembly,
+and a GNU asm label unless it is on an omitted declaration, with no body or
+initializer, and names an unused symbol, as for the functions glibc's `<stdio.h>`
+redirects. Both can bind symbols
+through strings that the name-based dependency calculation cannot follow.
 
 Every other declaration that defines a needed name is kept, including
 redeclarations that add attributes such as `weak`. Omitted declarations are

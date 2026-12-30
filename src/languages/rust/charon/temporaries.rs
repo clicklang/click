@@ -30,13 +30,19 @@ use super::super::schema::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+/// These values can move as whole operands, including into an explicit
+/// drop. A record has addressable storage and uses the record move path.
+fn owner_operand(ty: &Type) -> bool {
+    matches!(ty, Type::Box { .. } | Type::Parameter { .. }) || ty.is_algebraic_value()
+}
+
 /// Select scalar expression results with one producer and reads along one
 /// straight-line fragment, or one producer per arm of a two-way branch
 /// followed by reads in its continuation. The final reader ends the result. A slot read
 /// through its address, written by another operation, or live across a
 /// control-flow edge where other paths can enter still needs storage.
-/// A thin reference can be a direct call's saved receiver. A box or an
-/// enum can also be retained for an assignment or a field drop.
+/// A thin reference can be a direct call's saved receiver. A whole
+/// owner can also be retained for an assignment or a drop.
 /// A scalar no one reads, as `let _ = a / b` writes, has no final reader: its
 /// producers evaluate it for its checks.
 pub(in crate::languages::rust) fn scalar_expression_operands(
@@ -183,7 +189,7 @@ pub(in crate::languages::rust) fn scalar_expression_operands(
                 return None;
             }
             let producers = definitions.get(name)?.as_slice();
-            let owner = matches!(local.value_type, Type::Box { .. }) || local.value_type.is_algebraic_value();
+            let owner = owner_operand(&local.value_type);
             if crosses_fragment.contains(name) {
                 return None;
             }
@@ -3765,7 +3771,7 @@ pub(super) fn call_steps(
         // An owner returned directly into an expression can be read
         // before its implicit drop, as in *f(). Capture the result once
         // in the single-entry continuation. Drop is its last use.
-        if (matches!(ty, Type::Box { .. }) || ty.is_algebraic_value())
+        if owner_operand(ty)
             && !through_pointer
             && temporaries.contains(&destination)
             && assigned.get(&destination) == Some(&1)
@@ -3812,10 +3818,11 @@ pub(super) fn call_steps(
         let Some(&(1, reader)) = reads.get(&destination) else {
             continue;
         };
-        // A slice result is one wide value (`design/rust-slice-values.md`,
-        // step 3c), retained to the immediate continuation as a box is.
-        let boxed = matches!(ty, Type::Box { .. }) || ty.is_wide_reference();
-        if !(ty.is_scalar() || matches!(ty, Type::Enum { .. }) || boxed)
+        // Keep an opaque owner or wide slice result only through its
+        // immediate continuation. A generic call can pass a whole T
+        // directly to the next one, as in discard(pass(x)).
+        let immediate = !(ty.is_scalar() || matches!(ty, Type::Enum { .. }));
+        if (immediate && !owner_operand(ty) && !ty.is_wide_reference())
             || (through_pointer && (!ty.is_scalar() || reader != target))
             || target == index
             || predecessors.get(target) != Some(&1)
@@ -3824,10 +3831,8 @@ pub(super) fn call_steps(
         }
         // In `[f(), g()]` the first result is read after the second call.
         // Each edge in this continuation must be forward and single-entry.
-        // Box and slice results are retained only to the
-        // immediate continuation.
         if reader != target
-            && (boxed
+            && (immediate
                 || !(index < target
                     && target < reader
                     && predecessors.get(reader) == Some(&1)

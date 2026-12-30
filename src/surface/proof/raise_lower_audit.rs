@@ -2320,6 +2320,144 @@ void check(struct link* node, struct sized* other) {
         );
     }
 
+    /// Asserts that every record round-trips and that `raised` was written.
+    fn assert_round_trips(records: &[Vec<String>], raised: &[&str]) {
+        for raised in raised {
+            assert!(
+                records.iter().any(|row| row[7].contains(raised)),
+                "{raised}: {records:#?}"
+            );
+        }
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    /// Each float result is named by its own call, at either width, though the
+    /// first is also held by a local.
+    #[test]
+    fn a_float_call_result_raises_by_its_call() {
+        let records = round_trip_records(
+            "float_results.md",
+            r#"# Float results
+
+```c filename=float_results.c
+double same(double x) { return x; }
+float narrow(float x) { return x; }
+double twice(double x, double z) { double y = same(x); return y + same(z); }
+float once(float x) { return -narrow(x); }
+```
+
+```click
+verifying "float_results.c";
+double same(double x) { ensures result == x; }
+float narrow(float x) { ensures result == x; }
+double twice(double x, double z) { ensures result == x + z; }
+float once(float x) { ensures result == -x; }
+```
+
+```expect
+pass
+```
+"#,
+        );
+        assert_round_trips(
+            &records,
+            &[
+                "statement(0).call(same, 0).result == x",
+                "statement(1).call(same, 0).result == z",
+                "statement(0).call(narrow, 0).result == x",
+            ],
+        );
+    }
+
+    /// Before its declaration runs, `i` is named by its storage, which a
+    /// predicate argument reads at the parameter's type, not as bytes.
+    #[test]
+    fn a_predicate_argument_keeps_the_type_of_unnamed_storage() {
+        let records = round_trip_records(
+            "a_proof_may_address_a_local_another_function_shares_the_name_of.md",
+            include_str!(
+                "../../../mdtests/a_proof_may_address_a_local_another_function_shares_the_name_of.md"
+            ),
+        );
+        assert_round_trips(
+            &records,
+            &["ok2((\"s.c\"::g.local(0).storage(implicit) as (int32 *)))"],
+        );
+    }
+
+    /// Rewriting `f as int32` to its value beside a `uint32` conditional
+    /// states a machine equality of the two words. The conditional is read as
+    /// signed beside `-1`: read as unsigned, the goal would be another claim.
+    #[test]
+    fn a_constant_rewritten_beside_an_unsigned_conditional_round_trips() {
+        for (name, source, goal) in [
+            (
+                "a_wrong_scalar_if_over_a_by_value_record_field_is_refused_at_its_claim.md",
+                include_str!(
+                    "../../../mdtests/a_wrong_scalar_if_over_a_by_value_record_field_is_refused_at_its_claim.md"
+                ),
+                "0 == ((if old((p->flag as uint8)) == (0u8 as uint8) { 1u32 } else { old(p->value) }) as int32)",
+            ),
+            (
+                "a_negative_narrow_value_beside_an_unsigned_if_is_refused_at_its_claim.md",
+                include_str!(
+                    "../../../mdtests/a_negative_narrow_value_beside_an_unsigned_if_is_refused_at_its_claim.md"
+                ),
+                "-1 == ((if (f as int8) == ((-1 as int8) as int8) { 1u32 } else { v }) as int32)",
+            ),
+        ] {
+            assert_round_trips(&round_trip_records(name, source), &[goal]);
+        }
+    }
+
+    /// Rewriting `q` to `&i` in `q != 0` compares a local with null, which
+    /// its written form decides, so the goal is that truth value.
+    #[test]
+    fn a_null_test_rewritten_to_a_local_address_round_trips() {
+        let records = round_trip_records(
+            "a_fold_may_hide_the_address_of_an_unaddressed_local.md",
+            include_str!("../../../mdtests/a_fold_may_hide_the_address_of_an_unaddressed_local.md"),
+        );
+        assert_round_trips(&records, &[]);
+        assert!(!records.is_empty());
+    }
+
+    /// A `const Shape&` that refers to a `Square` holds the object's address
+    /// at the base type, so the object's own address is cast to it.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    fn a_derived_object_raises_at_its_base_class_pointer() {
+        let path = crate::workspace_root()
+            .join("mdtests/cpp_returned_polymorphic_reference_to_a_live_object.md");
+        let target = crate::inputs::load_target_inputs(&path, None).unwrap();
+        let records = capture(|| {
+            crate::surface::verify_project_functions(
+                &target.project,
+                &target.inputs.program_inputs(),
+                ["caller".to_string()],
+            )
+            .unwrap();
+        })
+        .iter()
+        .map(|line| line.split('\t').map(str::to_string).collect())
+        .collect::<Vec<Vec<String>>>();
+        assert_round_trips(
+            &records,
+            &["call(same, 0).result == (&square as (struct Shape *))"],
+        );
+    }
+
+    /// Rewriting a copied word's pointer by its equality with `q` gives it
+    /// `q`'s address and keeps the word's provenance, which `q` does not name.
+    #[test]
+    fn a_loaded_pointer_at_a_parameter_address_keeps_its_read() {
+        let records = round_trip_records(
+            "a_struct_copy_keeps_no_other_pointer_in_a_word.md",
+            include_str!("../../../mdtests/a_struct_copy_keeps_no_other_pointer_in_a_word.md"),
+        );
+        assert_round_trips(&records, &["with_address("]);
+    }
+
     fn round_trip_field(name: &str, text: &str, field: usize) -> Vec<(String, String)> {
         round_trip_records(name, text)
             .into_iter()
@@ -7935,6 +8073,24 @@ theorem leaf_depth(left: Tree) {
                 "{member}: {records:#?}"
             );
         }
+    }
+
+    /// Rewriting both pointers onto one base writes a distance no `ptrdiff_t`
+    /// holds. The goal is false, and still lowers back to itself.
+    #[test]
+    fn a_literal_distance_past_the_limit_round_trips() {
+        let records = round_trip_records(
+            "pointers_in_one_allocation_can_be_too_far_apart_to_subtract.md",
+            include_str!(
+                "../../../mdtests/pointers_in_one_allocation_can_be_too_far_apart_to_subtract.md"
+            ),
+        );
+        let raised = "defined(((p + 5000000000000000000u64) - (p + -5000000000000000000i64)))";
+        assert!(
+            records.iter().any(|row| row[7].contains(raised)),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
     }
 
     /// Opening a resource with a hidden pointer leaves its block's coverage
