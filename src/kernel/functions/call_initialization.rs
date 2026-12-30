@@ -1294,7 +1294,8 @@ fn memory_clauses_in_any_arm(
 /// Whether the unwritten marks a loop body added concern only memory it folded
 /// away again, or bytes the head already takes as unwritten. A folded resource
 /// gives no authority to read such bytes, and unfolding it marks them again, so
-/// a head without the marks admits nothing the back edge refuses. Memory the
+/// a head without the marks admits nothing the back edge refuses. The views a
+/// folded owner publishes repeat what it holds, so they are not asked about. Memory the
 /// back edge holds directly is apart from what it holds folded, so only a range
 /// named from a marked object's own pointer can meet a mark; it must count as
 /// written wherever it does. Each mark is judged for itself: that the head
@@ -1314,11 +1315,8 @@ pub(in crate::kernel) fn new_marks_touch_only_folded_memory(
     };
     back_edge
         .resources()
-        .facts()
-        .iter()
-        .filter_map(ResourceFact::memory_range)
+        .memory_ranges_beside_owner_views()
         .all(|range| {
-            crate::instrumentation::record_deterministic_work(1);
             !super::unwritten_overlap::range_may_meet_unwritten_object(
                 &added,
                 range,

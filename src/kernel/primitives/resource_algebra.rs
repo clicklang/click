@@ -11691,6 +11691,25 @@ impl ResourceContext {
             && self.borrow_dependency(self.occurrence(entry)).is_none()
     }
 
+    /// The memory ranges held here for themselves: every one but the read
+    /// authority a folded owner publishes for its body, which only repeats
+    /// what that owner holds. Borrow-bound views are included.
+    pub(in crate::kernel) fn memory_ranges_beside_owner_views(
+        &self,
+    ) -> impl Iterator<Item = &MemoryRange> {
+        self.storage.facts.iter().filter_map(|(entry, fact)| {
+            crate::instrumentation::record_deterministic_work(1);
+            let range = fact.memory_range()?;
+            let repeats_owner =
+                fact.is_view()
+                    && self.storage.supported_by.get(entry).is_some_and(|support| {
+                        support.is_own() && support.memory_range().is_none()
+                    })
+                    && self.borrow_dependency(self.occurrence(*entry)).is_none();
+            (!repeats_owner).then_some(range)
+        })
+    }
+
     fn is_redundant_owned_memory_view(
         &self,
         entry: ResourceEntryId,
