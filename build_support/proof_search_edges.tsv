@@ -93,7 +93,7 @@ src/surface/proof/driver/obligations.rs	driver	ProofDriver::plan_invariant_bundl
 src/surface/proof/driver/obligations.rs	driver	ProofDriver::prepare_loop_invariant_bundle	driver	1
 src/surface/proof/driver/obligations.rs	driver	ProofDriver::prove_cases_disjunction	driver	3
 src/surface/proof/driver/obligations.rs	driver	ProofDriver::prove_cases_disjunction	try_solve_closure	1
-src/surface/proof/driver/obligations.rs	driver	ProofDriver::prove_obligations_by_solve_or_name_the_first_missed	driver	2
+src/surface/proof/driver/obligations.rs	driver	ProofDriver::prove_obligations_by_solve_or_name_the_first_missed	driver	1
 src/surface/proof/driver/obligations.rs	driver	ProofDriver::prove_obligations_by_solve_or_name_the_first_missed	try_solve_closure	1
 src/surface/proof/driver/obligations.rs	driver	ProofDriver::with_proved_lowering_requirements	driver	1
 src/surface/proof/driver/obligations.rs	driver	ProofDriver::plan_bare_statement_step	driver	3
@@ -156,13 +156,13 @@ src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_step_without_outcome
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_step_without_outcome_wrapping_after_wide	driver	3
 src/surface/proof/driver/steps.rs	driver	ProofDriver::apply_theorem_at_returned_outcome	driver	2
 src/surface/proof/driver/steps.rs	driver	ProofDriver::finish_have_step	driver	1
+src/surface/proof/driver/steps.rs	driver	ProofDriver::finish_range_witness	driver	1
 src/surface/proof/driver/steps.rs	driver	ProofDriver::spell_applied_conclusions	driver	1
 src/surface/proof/driver/theorems.rs	driver	ProofDriver::apply_selected_theorem_application	driver	1
 src/surface/proof/driver/theorems.rs	driver	ProofDriver::apply_range_fold_steps	driver	2
 src/surface/proof/driver/theorems.rs	driver	ProofDriver::apply_induction_application	driver	2
 src/surface/proof/driver/theorems.rs	driver	ProofDriver::apply_prepared_theorem	driver	1
 src/surface/proof/driver/theorems.rs	driver	ProofDriver::prove_theorem_obligations	driver	1
-src/surface/proof/driver/theorems.rs	driver	ProofDriver::prove_application_obligation	driver	2
 src/surface/proof/driver/theorems.rs	driver	ProofDriver::prove_application_obligation	try_solve_closure	1
 src/surface/proof/driver/theorems.rs	driver	ProofDriver::apply_theorem_application	driver	1
 src/surface/proof/execution_planning/loop_planning.rs	driver	ProofDriver::close_loop_entry	driver	3
@@ -272,6 +272,7 @@ src/surface/proof/signed_definedness/search.rs	search	ProofSearch::try_signed_de
 src/surface/proof/signed_definedness/search.rs	search	ProofSearch::try_signed_definedness_with_operand_definedness	try_signed_definedness_bounds	1
 src/surface/proof/signed_definedness/search.rs	search	ProofSearch::try_signed_definedness_with_operand_definedness	try_solve_closure	1
 src/surface/proof/smart_closures.rs	import	::	plan_solve_certificate	1
+src/surface/proof/smart_closures.rs	mixed	RequirementSpelling::open_observed	driver	1
 src/surface/proof/smart_closures.rs	presentation	Proof::spell_refutation	resolve_solve_premises	1
 src/surface/proof/smart_closures.rs	presentation	Proof::spelled_goal_for_search	available_surface_fact	2
 src/surface/proof/smart_closures.rs	presentation	Proof::unsigned_surface_fact	available_surface_fact	4
