@@ -3,3 +3,4 @@
 .claude/*
 !.claude/skills/
 /site/node_modules
+__pycache__/
