@@ -261,7 +261,7 @@ pub(crate) use memory_loads::{
 };
 pub(in crate::kernel) use memory_loads::{
     call_kept_read_source_point, names_before_kept_calls, read_predates_unnamed_blocks,
-    recent_values_possibly_read,
+    recent_values_possibly_read, recent_values_written_to,
 };
 
 #[cfg(test)]
