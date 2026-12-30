@@ -686,6 +686,10 @@ impl CopiedBytes {
         }
     }
 
+    pub(in crate::kernel) fn destination(&self) -> &Address {
+        &self.destination
+    }
+
     /// What the copy may have left in the `bytes` bytes at `cell`, of the values
     /// `before` held in its source, and the cell whose earlier bytes may be in
     /// it too: the one all of them came from when its value was not known, or
@@ -6715,6 +6719,7 @@ impl SymbolicMemory {
         memory
     }
 
+    #[cfg(test)]
     pub(in crate::kernel) fn free_heap_block(
         self,
         pointer: &Address,
@@ -6790,9 +6795,11 @@ impl SymbolicMemory {
         for aliased in &aliased_blocks {
             std::sync::Arc::make_mut(&mut self.blocks).remove(aliased);
         }
-        std::sync::Arc::make_mut(&mut self.heap)
-            .deallocated_allocations
-            .insert(pointer.clone(), Some(bytes.clone()));
+        let freed = &mut std::sync::Arc::make_mut(&mut self.heap).deallocated_allocations;
+        for earlier in crate::kernel::eval::names_before_kept_calls(pointer, kept, assumptions) {
+            freed.insert(earlier, Some(bytes.clone()));
+        }
+        freed.insert(pointer.clone(), Some(bytes.clone()));
         // Statuses recorded under an aliased spelling of this same allocation
         // die with it: keeping them would let loads through that spelling see
         // uninitialized or zeroed-after-free knowledge nobody retired.
@@ -7484,6 +7491,16 @@ impl SymbolicMemory {
                 if holds(&AddressBase::Heap(variable.0)))
     }
 
+    /// A freed allocation, if there is any.
+    pub(in crate::kernel) fn first_freed_allocation(&self) -> Option<Address> {
+        self.heap.deallocated_allocations.keys().next().cloned()
+    }
+
+    /// A block passed to a `realloc` whose outcome is undecided, if any.
+    pub(in crate::kernel) fn first_reallocating_block(&self) -> Option<Address> {
+        self.heap.reallocating_blocks.keys().next().cloned()
+    }
+
     pub(in crate::kernel) fn shares_heap_deallocations_with(&self, other: &Self) -> bool {
         self.heap
             .deallocated_allocations
@@ -8034,6 +8051,11 @@ impl SymbolicMemory {
         base: Address,
         pending: PendingReallocation,
     ) -> Self {
+        // Registering which block the pending result replaces changes no
+        // memory, like registering the result itself. Without its edge, a
+        // read after it could not look back at earlier writes.
+        let registered = self.heap.pending_allocations.get(&base).cloned();
+        let prior = registered.map(|bytes| (intern_derivation_base(&mut self), bytes));
         let diagnostic_base = self.clone();
         let mut arguments = vec![
             ProgramValue::pointer(base.clone()),
@@ -8048,12 +8070,23 @@ impl SymbolicMemory {
         let heap = std::sync::Arc::make_mut(&mut self.heap);
         heap.reallocating_blocks
             .insert(pending.old_pointer.clone(), Some(pending.old_bytes.clone()));
-        heap.pending_reallocations.insert(base, pending);
-        self.record_diagnostic_transform(
-            "register pending reallocation",
-            vec![diagnostic_base],
-            arguments,
-        );
+        heap.pending_reallocations.insert(base.clone(), pending);
+        if let Some((prior, bytes)) = prior {
+            record_memory_derivation(
+                &mut self,
+                MemoryDerivation::HeapAllocationPending {
+                    base: prior,
+                    allocation_base: base,
+                    bytes,
+                },
+            );
+        } else {
+            self.record_diagnostic_transform(
+                "register pending reallocation",
+                vec![diagnostic_base],
+                arguments,
+            );
+        }
         self
     }
 
@@ -8192,11 +8225,29 @@ impl SymbolicMemory {
     }
 
     pub(in crate::kernel) fn resolve_pending_heap_allocation(
-        mut self,
+        self,
         base: &Address,
         succeeds: bool,
     ) -> Option<(Self, AllocationSize, Address)> {
+        self.resolve_pending_allocation(base, succeeds)
+            .map(|(memory, bytes, resolved_base, _)| (memory, bytes, resolved_base))
+    }
+
+    /// [`Self::resolve_pending_heap_allocation`], which also takes back what a
+    /// `realloc` registered beside the result. Both belong to the one recorded
+    /// edge, so a read after it can still look back at earlier writes.
+    fn resolve_pending_allocation(
+        mut self,
+        base: &Address,
+        succeeds: bool,
+    ) -> Option<(Self, AllocationSize, Address, Option<PendingReallocation>)> {
         let prior = Some(intern_derivation_base(&mut self));
+        let heap = std::sync::Arc::make_mut(&mut self.heap);
+        let reallocation = heap.pending_reallocations.remove(base);
+        if let Some(reallocation) = &reallocation {
+            heap.reallocating_blocks.remove(&reallocation.old_pointer);
+        }
+        let zeroed_prefix = reallocation.as_ref().and_then(|held| held.zeroed_prefix);
         let bytes = std::sync::Arc::make_mut(&mut self.heap)
             .pending_allocations
             .remove(base)?;
@@ -8214,6 +8265,11 @@ impl SymbolicMemory {
         let object_class = std::sync::Arc::make_mut(&mut self.heap)
             .pending_object_classes
             .remove(base);
+        if self.heap.pending_allocation_cells.contains_key(base) {
+            std::sync::Arc::make_mut(&mut self.heap)
+                .pending_allocation_cells
+                .remove(base);
+        }
         if succeeds {
             let mut block = MemoryBlock::with_symbolic_size(bytes.clone());
             block.declared_class = object_class;
@@ -8221,14 +8277,18 @@ impl SymbolicMemory {
             std::sync::Arc::make_mut(&mut self.heap)
                 .live_allocations
                 .insert(resolved_base.clone(), bytes.clone());
-            if zeroed {
-                std::sync::Arc::make_mut(&mut self.heap)
-                    .zeroed_allocations
-                    .insert(resolved_base.clone());
-            } else {
-                std::sync::Arc::make_mut(&mut self.heap)
-                    .uninitialized_allocations
-                    .insert(resolved_base.clone());
+            let heap = std::sync::Arc::make_mut(&mut self.heap);
+            match zeroed_prefix {
+                Some(prefix) if bytes.constant_bytes() != Some(prefix) => {
+                    heap.zeroed_prefix_allocations
+                        .insert(resolved_base.clone(), prefix);
+                }
+                None if !zeroed => {
+                    heap.uninitialized_allocations.insert(resolved_base.clone());
+                }
+                _ => {
+                    heap.zeroed_allocations.insert(resolved_base.clone());
+                }
             }
             if let Some(prior) = prior {
                 record_memory_derivation(
@@ -8246,52 +8306,73 @@ impl SymbolicMemory {
                 MemoryDerivation::HeapAllocationFailed { base: prior },
             );
         }
-        Some((self, bytes, resolved_base))
+        Some((self, bytes, resolved_base, reallocation))
     }
 
+    /// The cells `pending`'s pointer was stored in while its outcome was
+    /// open. Read before the allocation resolves, which forgets them.
+    pub(in crate::kernel) fn pending_allocation_cells(
+        &self,
+        pending: &Address,
+    ) -> HashedOrdSet<Address> {
+        self.heap
+            .pending_allocation_cells
+            .get(pending)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Stores the resolved pointer in each of `cells` that still holds one
+    /// into the block that was pending. Its value does not change, only the
+    /// name of the block it is in, so this gives no cell an effective type.
+    /// A union member is left as it is: another may have been written since.
+    pub(in crate::kernel) fn with_resolved_allocation_cells(
+        mut self,
+        cells: &HashedOrdSet<Address>,
+        pending: &Address,
+        resolve: impl Fn(&Pointer) -> Pointer,
+    ) -> Self {
+        for cell in cells.iter() {
+            crate::instrumentation::record_deterministic_work(1);
+            let Some(ProgramValue::Pointer(held)) = self.cells.get(cell) else {
+                continue;
+            };
+            if held.address().base != pending.base || self.union_views_at(cell).next().is_some() {
+                continue;
+            }
+            self = self.store_with_effective_type(
+                cell.clone(),
+                ProgramValue::Pointer(resolve(&held)).into(),
+                &PureFactContext::new(),
+                None,
+                false,
+                None,
+            );
+        }
+        self
+    }
+
+    /// Ends the pending outcome of a `realloc`. Success frees the old block;
+    /// `kept` is what the caller still holds, as for a `free`: the call took
+    /// the old block's ownership and refused any view that may meet it.
     pub(in crate::kernel) fn resolve_pending_heap_reallocation(
         mut self,
         base: &Address,
         succeeds: bool,
         assumptions: &PureFactContext,
+        kept: &ResourceContext,
     ) -> Option<(Self, AllocationSize, Address, PendingReallocation)> {
-        let diagnostic_base = self.clone();
-        let heap = std::sync::Arc::make_mut(&mut self.heap);
-        let pending = heap.pending_reallocations.remove(base)?;
-        heap.reallocating_blocks.remove(&pending.old_pointer);
-        self.record_diagnostic_transform(
-            "consume pending reallocation",
-            vec![diagnostic_base.clone()],
-            vec![ProgramValue::pointer(base.clone())],
-        );
-        let (mut memory, bytes, resolved_base) = if succeeds {
-            self = self
-                .free_heap_block(&pending.old_pointer, assumptions)
-                .ok()?;
-            self.resolve_pending_heap_allocation(base, true)?
-        } else {
-            self.resolve_pending_heap_allocation(base, false)?
-        };
+        let old_pointer = &self.heap.pending_reallocations.get(base)?.old_pointer;
         if succeeds {
-            if let Some(zeroed_prefix) = pending.zeroed_prefix {
-                std::sync::Arc::make_mut(&mut memory.heap)
-                    .uninitialized_allocations
-                    .remove(&resolved_base);
-                if bytes.constant_bytes() == Some(zeroed_prefix) {
-                    std::sync::Arc::make_mut(&mut memory.heap)
-                        .zeroed_allocations
-                        .insert(resolved_base.clone());
-                } else {
-                    std::sync::Arc::make_mut(&mut memory.heap)
-                        .zeroed_prefix_allocations
-                        .insert(resolved_base.clone(), zeroed_prefix);
-                }
-            }
-            memory.record_diagnostic_transform(
-                "restore reallocation zeroed prefix",
-                vec![diagnostic_base.clone()],
-                vec![ProgramValue::pointer(resolved_base.clone())],
-            );
+            let old_pointer = old_pointer.clone();
+            self = self
+                .free_heap_block_with_owned_frame(&old_pointer, assumptions, kept)
+                .ok()?;
+        }
+        let (mut memory, bytes, resolved_base, pending) =
+            self.resolve_pending_allocation(base, succeeds)?;
+        let pending = pending?;
+        if succeeds {
             for (offset, value) in &pending.copied_cells {
                 memory = memory.store_with_effective_type(
                     resolved_base.with_offset(offset.clone()),
@@ -8652,6 +8733,8 @@ impl SymbolicMemory {
         {
             return Err("interface arms disagree on pending heap object classes".to_string());
         }
+        // Resolution checks what each cell holds, so one arm's list is sound.
+        let pending_allocation_cells = first.heap.pending_allocation_cells.clone();
         let pending_reallocations = first.heap.pending_reallocations.clone();
         let reallocating_blocks = first.heap.reallocating_blocks.clone();
         if sibling_memories
@@ -8923,6 +9006,7 @@ impl SymbolicMemory {
             deallocated_allocations,
             pending_allocations,
             pending_object_classes,
+            pending_allocation_cells,
             uninitialized_allocations,
             holds_copied_unwritten: incoming
                 .iter()
@@ -10867,6 +10951,17 @@ impl SymbolicMemory {
         // reallocates the shared overlay map.
         if !self.union_cells.is_empty() {
             self.remove_union_views_at(&pointer);
+        }
+        if !self.heap.pending_allocations.is_empty()
+            && let Some(stored) = value.value().pointer()
+        {
+            let block = Address::new(stored.address().base.clone(), AddressOffset::constant(0));
+            if self.heap.pending_allocations.contains_key(&block) {
+                let recorded = &mut Arc::make_mut(&mut self.heap).pending_allocation_cells;
+                let mut cells = recorded.get(&block).cloned().unwrap_or_default();
+                cells.insert(pointer.clone());
+                recorded.insert(block, cells);
+            }
         }
         // A read at a place not known to be this one may still give the block.
         if let Some(stored) = value.value().pointer()
@@ -15974,6 +16069,15 @@ impl ExecutionState {
                 .or_else(|| Some(value.clone().into_value())),
             LocalBinding::Object { slot, .. } => self.state_at().memory.known_retained_value(slot),
             _ => None,
+        }
+    }
+
+    /// The value an assignment to the variable `name` left: a local's
+    /// binding, or the cell of a global.
+    pub fn assigned_value(&self, name: &BindingName) -> Option<ExecutionValue> {
+        match self.locals.global_object_pointer(name) {
+            Some(slot) => self.state_at().memory.known_retained_value(slot),
+            None => Some(self.locals.get(name)?.clone().into_value()),
         }
     }
 
