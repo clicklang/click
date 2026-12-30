@@ -17,6 +17,7 @@ int example(void) {
 ```
 
 ```click
+import click::bytes;
 verifying "copy.c";
 void copy(uint64 n, const uint8* s, uint8* d) {
     requires n == 0u64 implies d != 0;
@@ -34,6 +35,16 @@ void relay(uint8* out, const uint8* in, uint64 n) {
 }
 int32 example() {
     ensures result == 42;
+} by {
+    step_until(call(relay, 0).entry);
+    apply(bytes::decode_pointer(&p));
+    have defined((&p)[0]) by { close(); }
+    step();
+    apply(bytes::decode_pointer(&q));
+    have defined((&q)[0]) by { close(); }
+    have q == &x by { close(); }
+    step();
+    close();
 }
 ```
 

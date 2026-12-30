@@ -53,6 +53,22 @@ void from_the_middle(uint8* p, uint64 i, uint64 m) {
     requires to_integer(i) <= to_integer(m - i);
     owns p[0..m];
     ensures bytes::equal(p, 0u64, old(p + i), 0u64, i);
+} by {
+    have forall (k: uint64) { 0u64 <= k and k < i implies defined((p + i)[k]) } by {
+        intro() {
+            intro() {
+                have 0u64 <= i + k and to_integer(i + k) < m by { close(); }
+                instantiate(forall (k: uint64) { 0u64 <= k and k < m implies defined(p[k]) }, i + k);
+                have defined(p[i + k]) by { close(); }
+                have p + (i + k) == (p + i) + k by { close(); }
+                close();
+            }
+        }
+    }
+    step();
+    apply(bytes::copied_bytes(p, old(p + i), i));
+    step();
+    close();
 }
 ```
 
