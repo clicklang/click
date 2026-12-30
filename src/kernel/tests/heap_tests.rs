@@ -661,6 +661,66 @@ fn realloc_preserves_zeroed_prefix_and_leaves_growth_uninitialized() {
     ));
 }
 
+/// Every memory a `realloc` makes, while it is undecided and on either
+/// branch, can be followed back to the memory before the call. A read after it
+/// finds an earlier write only this way.
+#[test]
+fn every_state_of_a_reallocation_leads_back_to_the_memory_before_it() {
+    let _session = VerificationSession::enter();
+    let request = Address::symbolic(Variable(1_048_140));
+    let (before, _, old) = SymbolicMemory::new()
+        .with_pending_heap_allocation(request.clone(), AllocationSize::int32(8), false)
+        .resolve_pending_heap_allocation(&request, true)
+        .unwrap();
+    let start = intern_memory_ref(&before);
+    let leads_back = |memory: &SymbolicMemory| {
+        let mut at = intern_memory_ref(memory);
+        while at != start {
+            let Some(step) = at.derivation() else {
+                return false;
+            };
+            at = step.base().clone();
+        }
+        true
+    };
+    let result = Address::symbolic(Variable(1_048_141));
+    for zeroed_prefix in [None, Some(8), Some(16)] {
+        let pending = before
+            .clone()
+            .with_pending_heap_allocation(result.clone(), AllocationSize::int32(16), false)
+            .with_pending_heap_reallocation(
+                result.clone(),
+                crate::kernel::primitives::PendingReallocation {
+                    old_pointer: old.clone(),
+                    old_bytes: AllocationSize::int32(8),
+                    retirement_separation: None,
+                    zeroed_prefix,
+                    copied_cells: vec![(AddressOffset::constant(0), int32_value(7).into())],
+                    initialized_prefix: vec![(0, 4)],
+                },
+            );
+        assert!(leads_back(&pending), "undecided, {zeroed_prefix:?}");
+        assert!(pending.is_in_reallocating_block(&old));
+        for succeeds in [false, true] {
+            let (memory, _, _, _) = pending
+                .clone()
+                .resolve_pending_heap_reallocation(
+                    &result,
+                    succeeds,
+                    &PureFactContext::new(),
+                    &ResourceContext::new(),
+                )
+                .unwrap();
+            assert!(leads_back(&memory), "{succeeds}, {zeroed_prefix:?}");
+            assert!(!memory.is_in_reallocating_block(&old));
+            assert_eq!(
+                memory.live_heap_block_size(&old.clone()).is_none(),
+                succeeds
+            );
+        }
+    }
+}
+
 #[test]
 fn pending_and_successful_heap_edges_keep_the_wide_byte_producer() {
     use crate::kernel::{KernelTerm, KernelTermExport, MachineBinaryOp, StoredMachineTerm};

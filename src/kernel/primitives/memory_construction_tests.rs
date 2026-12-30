@@ -165,7 +165,9 @@ fn allocation_lifetimes_up_to_ended_admit_only_new_tombstones() {
     let mut ended_elsewhere = head.clone();
     ended_elsewhere.deallocated_allocations.insert(
         freed.clone(),
-        crate::kernel::test_terms::int32_allocation_size(size.clone()),
+        Some(crate::kernel::test_terms::int32_allocation_size(
+            size.clone(),
+        )),
     );
     assert!(head.has_same_allocation_lifetimes_up_to_ended(&ended_elsewhere));
     assert!(!head.have_same_allocation_lifetimes(&ended_elsewhere));
@@ -177,14 +179,18 @@ fn allocation_lifetimes_up_to_ended_admit_only_new_tombstones() {
     ended_live.live_allocations.remove(&live);
     ended_live.deallocated_allocations.insert(
         live.clone(),
-        crate::kernel::test_terms::int32_allocation_size(size.clone()),
+        Some(crate::kernel::test_terms::int32_allocation_size(
+            size.clone(),
+        )),
     );
     assert!(!head.has_same_allocation_lifetimes_up_to_ended(&ended_live));
 
     let mut tombstone_for_live = head.clone();
     tombstone_for_live.deallocated_allocations.insert(
         live.clone(),
-        crate::kernel::test_terms::int32_allocation_size(size.clone()),
+        Some(crate::kernel::test_terms::int32_allocation_size(
+            size.clone(),
+        )),
     );
     assert!(!head.has_same_allocation_lifetimes_up_to_ended(&tombstone_for_live));
 
