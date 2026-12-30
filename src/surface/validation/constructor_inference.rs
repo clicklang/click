@@ -68,6 +68,9 @@ fn constructor_application(ty: &ClickType) -> Option<Cow<'_, AlgebraicTypeApplic
 /// The signature of a pure function, predicate or theorem, as inference
 /// reads it.
 struct Signature {
+    /// A helper can forward an operation through its own binder. Retain the
+    /// same argument for dependency checking as for later instantiation.
+    forwards_members: bool,
     type_parameters: Vec<String>,
     parameters: Vec<ClickType>,
     result: Option<ClickType>,
@@ -76,6 +79,7 @@ struct Signature {
 impl Signature {
     fn new(type_parameters: &[String], parameters: &[FunctionParameter]) -> Self {
         Self {
+            forwards_members: false,
             type_parameters: type_parameters.to_vec(),
             parameters: parameters
                 .iter()
@@ -220,6 +224,11 @@ impl ConstructorTypes {
             .map(|definition| {
                 let mut signature =
                     Signature::new(definition.type_parameters(), definition.parameters());
+                signature.forwards_members = definition
+                    .type_bounds
+                    .values()
+                    .flatten()
+                    .any(|name| !bounds::builtin(name));
                 signature.result = Some(definition.return_type().clone());
                 (definition.name().to_string(), signature)
             })
@@ -253,6 +262,11 @@ impl ConstructorTypes {
                     .map(|definition| {
                         let mut signature =
                             Signature::new(definition.type_parameters(), definition.parameters());
+                        signature.forwards_members = definition
+                            .type_bounds
+                            .values()
+                            .flatten()
+                            .any(|name| !bounds::builtin(name));
                         if definition.body().is_none() {
                             signature.result = Some(ClickType::Program(InterfaceType::Bool));
                         }
@@ -862,7 +876,14 @@ impl ConstructorTypes {
         // Give even a single numeral its selected domain before an
         // argument validator can ask for a native type (it may have none).
         let calculation = integer_inference::contextual;
-        if !member && !explicit && !pending && !arguments.iter().any(calculation) {
+        let forward = !explicit
+            && match kind {
+                CallKind::Predicate | CallKind::Condition => self.declarations.predicates.get(name),
+                CallKind::Function => self.declarations.value_signature(name),
+                _ => None,
+            }
+            .is_some_and(|signature| signature.forwards_members);
+        if !member && !forward && !explicit && !pending && !arguments.iter().any(calculation) {
             return Ok(None);
         }
         let (kind, signature) = match kind {
@@ -908,6 +929,7 @@ impl ConstructorTypes {
             TypeSubstitution::new()
         } else if signature.parameters.len() == arguments.len()
             && (member
+                || forward
                 || pending
                 || signature
                     .parameters
@@ -930,12 +952,13 @@ impl ConstructorTypes {
         // A guard or match arm can be instantiated later, after lowering
         // has substituted a program pointer for a typed binder. Preserve
         // the inferred receiver here, just like a written type argument.
-        if member
-            && !explicit
-            && let [parameter] = signature.type_parameters.as_slice()
-            && let Some(ty) = substitution.get(parameter)
+        if (member || forward) && !explicit && substitution.len() == signature.type_parameters.len()
         {
-            arguments.types = Box::new([ty.clone()]);
+            arguments.types = signature
+                .type_parameters
+                .iter()
+                .map(|p| substitution[p].clone())
+                .collect();
         }
         Ok(member.then_some(substitution))
     }

@@ -3,7 +3,9 @@
 use super::*;
 use crate::kernel::AlgebraicValueType;
 
+mod dependencies;
 mod laws;
+pub(super) use dependencies::Dependencies;
 mod preconditions;
 pub(super) use laws::{check_proofs, validate_laws};
 
@@ -437,20 +439,6 @@ impl Catalog {
             .values()
             .flat_map(|table| table.values())
             .any(|instance| !instance.predicates.is_empty())
-    }
-
-    /// Declaration checking only. Add the edges from an abstract predicate
-    /// to its implementations, including those in imported modules.
-    pub fn predicate_targets<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a str> {
-        name.split_once("::")
-            .into_iter()
-            .flat_map(|(owner, member)| {
-                self.instances
-                    .get(owner)
-                    .into_iter()
-                    .flat_map(|table| table.values())
-                    .filter_map(move |i| i.predicates.get(member).map(String::as_str))
-            })
     }
 }
 
@@ -978,6 +966,32 @@ mod tests {
         let recursive = entry.replace("x == Tag::A", "not accepted(x)");
         let error = project(interface, &recursive).unwrap_err();
         assert!(error.message().contains("recursive predicate"), "{error}");
+    }
+
+    #[test]
+    fn predicate_dependencies_follow_the_receivers_passed_to_helpers() {
+        let interface = "bound Release<T> { predicate ready(x: T); }
+            predicate forward<U: Release>(v: U) { Release::ready(v) }";
+        let client = "spec enum Maybe<T> { None, Some(T) }
+            predicate ready_if_present<U: Release>(x: Maybe<U>) {
+                match x { Maybe::None => true, Maybe::Some(y) => Release::ready(y), }
+            }
+            spec enum Flag { Clear, Set }
+            predicate set(x: Flag) { x == Flag::Set }
+            instance Release<Flag> { predicate ready = set; }
+            predicate present(x: Maybe<Flag>) { ready_if_present(x) }
+            instance Release<Maybe<Flag>> { predicate ready = present; }";
+        for call in ["ready_if_present(x)", "ready_if_present<Flag>(x)"] {
+            let client = client.replace("ready_if_present(x)", call);
+            project(interface, &client).unwrap();
+            // The inner owner really does depend on the outer one here.
+            let cycle = client.replace(
+                "x == Flag::Set",
+                "not forward<Maybe<Flag>>(Maybe::Some(x))",
+            );
+            let error = project(interface, &cycle).unwrap_err();
+            assert!(error.message().contains("recursive predicate"), "{error}");
+        }
     }
 
     #[test]
