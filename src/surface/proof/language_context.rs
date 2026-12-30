@@ -317,8 +317,7 @@ impl<'a> ExecutionProofContext<'a> {
         if frontier.is_at_function_entry()
             && !frontier.entry_member_prefix
             && self.function.stores_a_scalar_parameter()
-            && let Some(entered) =
-                program_function_entry_state(state, self.function, self.arguments)
+            && let Some(entered) = frontier.entered_state(state, self.function, self.arguments)
         {
             return std::borrow::Cow::Owned(entered);
         }

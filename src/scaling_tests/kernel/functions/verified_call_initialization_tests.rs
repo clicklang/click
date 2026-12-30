@@ -1774,3 +1774,47 @@ fn a_fold_of_a_held_clause_ignores_equal_pointers() {
         assert_eq!(samples[1], samples[2], "{samples:?}");
     }
 }
+
+/// Finding what a copy's destination still holds written walks the unwritten
+/// objects of that destination once, and no others.
+#[test]
+fn a_partly_lost_destination_is_found_in_one_walk_of_its_own_objects() {
+    let parameter = |identity: u64| {
+        Address::new(
+            AddressBase::ExternalArgument,
+            crate::kernel::test_terms::scale_int32_root(
+                crate::kernel::test_terms::int32_var(Variable(identity)),
+                4,
+            ),
+        )
+    };
+    let destination = parameter(939_000);
+    let measure = |lost: u32, elsewhere: u64, length: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut memory = SymbolicMemory::new();
+        for index in 0..lost {
+            memory = memory.with_uninitialized_object(destination.offset_by_bytes(4 * index), 4);
+        }
+        for index in 0..elsewhere {
+            memory = memory.with_uninitialized_object(parameter(940_000 + index), 4);
+        }
+        let held = crate::kernel::test_terms::int32_literal_range(destination.clone(), 0, length);
+        let facts = PureFactContext::new();
+        crate::instrumentation::measure_deterministic_work(|| {
+            unwritten_overlap::is_written_in_part(&memory, &held, &facts)
+        })
+    };
+    for extra in [0, 1] {
+        let own = [16, 64, 256].map(|lost| {
+            let (written, work) = measure(lost, 0, lost + extra);
+            assert_eq!(written, extra == 1);
+            work
+        });
+        assert!(own[1] <= own[0] * 5 && own[2] <= own[1] * 5, "{own:?}");
+        let others = [16, 64, 256].map(|count| measure(16, count, 16 + extra).1);
+        assert!(
+            others.iter().all(|work| *work <= others[0] + 8),
+            "{others:?}"
+        );
+    }
+}

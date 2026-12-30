@@ -483,6 +483,7 @@ impl Parser {
                         self,
                         parsed_type.interface_type,
                         parsed_type.pointee_constant,
+                        parsed_type.pointee_is_volatile(),
                         &initializer,
                         InitializerStorage::Global,
                     )?;
@@ -604,6 +605,7 @@ impl Parser {
                         self,
                         element_type,
                         pointee_constant,
+                        false,
                         &value,
                         InitializerStorage::Global,
                     )?,
@@ -771,6 +773,7 @@ impl Parser {
                     self,
                     element_type,
                     false,
+                    false,
                     &value,
                     InitializerStorage::Global,
                 )
@@ -838,6 +841,7 @@ impl Parser {
                     self,
                     element_type,
                     pointee_constant,
+                    false,
                     &value,
                     storage,
                 )?;
