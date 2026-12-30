@@ -16698,13 +16698,10 @@ fn wide_range_bounds_beside(
         if let Some(native) = checked_shared_native_range_endpoint(term, assumptions) {
             return Some(native);
         }
-        let zero = KernelTerm::int32_literal(0);
-        let nonnegative = StoredConditionTerm::word32_compare_views(
-            MachineIntegerType::Int32,
-            CompareRelation::LessEqual,
-            [MachineOperandView::Shared(&zero), term],
-        );
-        (assumptions.decide_boolean_operand(nonnegative.producer_view()) == Some(true)).then(|| {
+        // Read from the maintained extrema: a general order decision would
+        // walk the other bounds on this term.
+        let (lowest, _) = assumptions.signed_interval_view(term)?;
+        (lowest >= 0).then(|| {
             let extended = KernelTerm::machine_cast_folded(
                 MachineCastSpelling::UInt64FromInt32,
                 MachineIntegerType::Int32,
