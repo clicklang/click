@@ -706,22 +706,9 @@ impl StorageTypes {
             types.declarations.insert(name.clone(), ty);
             types.declarations.insert(spelling.into(), ty);
         };
-        for (spelling, global) in globals {
-            bind(
-                spelling,
-                global.kernel_name(),
-                Complete(global.interface_type().to_kernel_type()),
-            );
-        }
-        for (spelling, array) in global_arrays {
-            bind(spelling, array.kernel_name(), array.into());
-        }
-        for (spelling, record) in aggregates.globals {
-            bind(spelling, record.kernel_name(), record.into());
-        }
-        for (spelling, array) in aggregates.global_arrays {
-            bind(spelling, array.kernel_name(), array.into());
-        }
+        // A static hides a file-scope object of its spelling only inside its
+        // own scope. A contract is read outside the body, so the file-scope
+        // objects come last and keep their spellings.
         for local in static_locals.values() {
             bind(
                 local.name(),
@@ -749,6 +736,22 @@ impl StorageTypes {
                 array.kernel_name(),
                 Complete(array.interface_type().to_kernel_type()),
             );
+        }
+        for (spelling, global) in globals {
+            bind(
+                spelling,
+                global.kernel_name(),
+                Complete(global.interface_type().to_kernel_type()),
+            );
+        }
+        for (spelling, array) in global_arrays {
+            bind(spelling, array.kernel_name(), array.into());
+        }
+        for (spelling, record) in aggregates.globals {
+            bind(spelling, record.kernel_name(), record.into());
+        }
+        for (spelling, array) in aggregates.global_arrays {
+            bind(spelling, array.kernel_name(), array.into());
         }
         types
     }
