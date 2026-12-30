@@ -48,6 +48,13 @@ pub fn indexed_owner(name: &str) -> Option<IndexedOwner> {
     CATALOG.owners.get(name).copied()
 }
 
+/// Only the bundled interface can connect a compiler-selected operation
+/// to a predicate member. The member signature is checked by Click.
+pub fn precondition_predicate(operation: &str) -> Option<(&'static str, &'static str)> {
+    crate::instrumentation::record_deterministic_work(1);
+    CATALOG.preconditions.get(operation).copied()
+}
+
 pub fn cleanup_owner(generic: &str) -> Option<IndexedOwner> {
     CATALOG.drops.get(generic).copied()
 }

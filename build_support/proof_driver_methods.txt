@@ -62,7 +62,6 @@ join_interface
 run_joining_proposition_cases
 run_conjunct_proofs
 run_joining_pure_match
-spell_applied_conclusions
 try_addressed_linear_script
 try_arithmetic_fact_closure
 try_authoritative_linear_script

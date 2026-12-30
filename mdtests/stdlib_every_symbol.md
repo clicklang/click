@@ -2501,10 +2501,10 @@ theorem use_rust_usize_multiply_to_integer(left: uint64, right: uint64) {
     ensures to_integer(left * right) == to_integer(left) * to_integer(right) by apply(usize::multiply_to_integer(left, right));
 }
 
-theorem use_destruct_ready<T>(x: T, y: T) {
+theorem use_destruct_ready<T: Destruct>(x: T, y: T) {
     requires x == y;
-    requires destruct::ready<T>(x);
-    ensures destruct::ready<T>(y);
+    requires Destruct::ready<T>(x);
+    ensures Destruct::ready<T>(y);
 }
 
 theorem use_option_unwrap_or(d: int32) {

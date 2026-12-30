@@ -143,8 +143,10 @@ fn collection_cleanup_indexes_the_impl_heads_and_only_copies_the_guard() {
             implementations,
         )]);
         let (tokens, positions) = tokenizer::tokenize(&input, None).unwrap();
+        let (tokens, positions) = rust_drop_contracts::qualify_calls(tokens, positions);
         let size = tokens.len();
         let mut callbacks = InterfaceCallbacks::new();
+        let types = rust_drop_contracts::DropTypes::default();
         let (expanded, work) = crate::instrumentation::measure_deterministic_work(|| {
             expand_generic_functions(
                 tokens,
@@ -152,7 +154,7 @@ fn collection_cleanup_indexes_the_impl_heads_and_only_copies_the_guard() {
                 &functions,
                 &methods,
                 &BTreeMap::new(),
-                Default::default(),
+                types,
                 &mut callbacks,
             )
         });
@@ -250,11 +252,13 @@ fn nested_element_cleanup_visits_shared_unguarded_payloads_once() {
                  impl Destruct for Flag {{ fn drop_glue(self) {{ {clause} }} }}"
             );
             let (tokens, positions) = tokenizer::tokenize(&input, None).unwrap();
+            let (tokens, positions) = rust_drop_contracts::qualify_calls(tokens, positions);
             let mut caller = names::path_name(&["Vec", "drop"]);
             instances.insert(vec![element.clone()], vec!["v".into()]);
             let functions = BTreeMap::from([(caller.clone(), instances)]);
             names::push_type_argument(&mut caller, &element);
             let mut callbacks = InterfaceCallbacks::new();
+            let types = rust_drop_contracts::DropTypes::default();
             let (expanded, work) = crate::instrumentation::measure_deterministic_work(|| {
                 expand_generic_functions(
                     tokens,
@@ -262,7 +266,7 @@ fn nested_element_cleanup_visits_shared_unguarded_payloads_once() {
                     &functions,
                     &BTreeMap::new(),
                     &enums,
-                    Default::default(),
+                    types,
                     &mut callbacks,
                 )
             });
