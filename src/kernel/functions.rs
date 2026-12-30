@@ -5972,6 +5972,7 @@ fn execute_verified_function_applications_with_suspension(
                 post_state.note_possibly_freed(at_equal_fields(unshown, lent, &known));
             },
         );
+        post_state.note_blocks_held_before_loop(caller_state);
         describe_after_marks(
             &mut facts,
             &before_bodies,

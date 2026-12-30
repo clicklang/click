@@ -4101,6 +4101,7 @@ fn execute_program_heap_free_paths(
             .with_resource_context(resources);
         let after_point = next.program_point();
         next.note_kept_since(state, &next.resources().clone());
+        next.note_blocks_held_before_loop(state);
         for (address, value_type) in pointer_frames {
             let point = state.program_point();
             let before = if let Some(version) = point.indexed_typed_version(&address, value_type) {

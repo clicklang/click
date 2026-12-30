@@ -15262,9 +15262,12 @@ fn a_freeing_loop_records_lists_for_what_it_carries() {
         carried[0] > 0 && carried.windows(2).all(|pair| pair[1] <= 5 * pair[0]),
         "the record grows faster than the lists the loop carries: {carried:?}"
     );
+    // The head also reads the carried list once, for what a pass may free. With
+    // that done, each later reading of any list costs a little less, so the
+    // difference shrinks with the lists kept. It must not grow.
     let kept = [2, 8, 16].map(|size| added(1, size));
     assert!(
-        kept.iter().all(|work| *work == kept[0]),
+        kept[2] > 0 && kept.windows(2).all(|pair| pair[1] <= pair[0]),
         "the record reads what the loop does not carry: {kept:?}"
     );
 }

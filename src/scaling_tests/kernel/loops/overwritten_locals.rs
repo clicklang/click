@@ -242,9 +242,9 @@ fn finding_unfollowed_locals_is_linear_in_the_body_and_its_depth() {
         let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
             assert!(may_free_a_block(&body, &calls));
             let known = PureFactContext::new();
-            unfollowed_locals(&head, &body, &BTreeSet::new(), &[], &known)
+            unfollowed_locals(&head, &body, &BTreeSet::new(), &BTreeMap::new(), &[], &known)
         });
-        assert_eq!(found.len() as u64, size);
+        assert_eq!(found.unknown.len() as u64, size);
         work
     };
     for nested in [false, true] {
@@ -254,4 +254,77 @@ fn finding_unfollowed_locals_is_linear_in_the_body_and_its_depth() {
             "the walk grows faster than the body: {costs:?}"
         );
     }
+}
+
+/// Beside `blocks` blocks held before each of `loops` nested loops, a pass makes
+/// and frees `own` blocks, then frees one it did not make. The frees of its own
+/// visit none of the others, and each of those is marked once.
+#[test]
+fn blocks_held_before_a_loop_are_marked_once_in_a_pass() {
+    let measure = |blocks: u64, loops: u64, own: u64| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let none = PureFactContext::new();
+        let place = |base| Address::new(base, AddressOffset::constant(0));
+        let four = || AllocationSize::int32(4);
+        let foreign = place(AddressBase::Heap(1));
+        let start = SymbolicMemory::new()
+            .with_heap_allocation_claim(foreign.clone(), four())
+            .unwrap();
+        let held_block =
+            |level: u64, index: u64| AddressBase::Symbolic(Variable(1_000 + level * blocks + index));
+        let mut state = ExecutionState::new().with_memory(start.clone());
+        for level in 0..loops {
+            let held = (0..blocks).map(|index| (place(held_block(level, index)), four()));
+            state.held_before_loop = Some(std::sync::Arc::new(HeldBeforeLoop {
+                start: start.clone(),
+                blocks: held.collect(),
+                values: Default::default(),
+                outer: state.held_before_loop.clone(),
+            }));
+        }
+        let free = |state: &mut ExecutionState, block: &Address| {
+            let before = state.clone();
+            let memory = state.memory().clone().free_heap_block(block, &none).ok().unwrap();
+            *state = state.clone().with_memory(memory);
+            let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+                state.note_blocks_held_before_loop(&before)
+            });
+            work
+        };
+        let marked = |state: &ExecutionState, block: AddressBase| {
+            let mut freed = state.memory().blocks_freed_since(&start);
+            freed.any(|(at, _)| at.base == block)
+        };
+        let mut of_its_own = 0;
+        for index in 0..own {
+            let block = place(AddressBase::Heap(10 + index));
+            let memory = state
+                .memory()
+                .clone()
+                .with_heap_allocation_claim(block.clone(), four())
+                .unwrap();
+            state = state.with_memory(memory);
+            of_its_own += free(&mut state, &block);
+        }
+        assert!(!marked(&state, held_block(0, 0)));
+        let of_another = free(&mut state, &foreign);
+        assert!(marked(&state, held_block(0, 0)));
+        assert!(marked(&state, held_block(loops - 1, blocks - 1)));
+        assert!(state.held_before_loop.is_none());
+        (of_its_own, of_another)
+    };
+    let few = measure(1, 1, 16).0;
+    assert!(
+        measure(256, 8, 16).0 <= few + 16,
+        "a free of the pass's own block visits those held before the loop"
+    );
+    assert!(
+        measure(1, 1, 64).0 <= 5 * few,
+        "a free visits the earlier ones of the pass"
+    );
+    let marked = [16, 64, 256].map(|blocks| measure(blocks, 2, 1).1);
+    assert!(
+        marked.windows(2).all(|pair| pair[1] <= 6 * pair[0]),
+        "marking grows faster than the blocks: {marked:?}"
+    );
 }

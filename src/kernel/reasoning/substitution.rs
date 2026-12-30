@@ -1317,6 +1317,30 @@ fn walk_resource_fields<S: VariableSubstitution + ?Sized>(
     }
 }
 
+fn walk_held_before_loop<S: VariableSubstitution + ?Sized>(
+    held: &crate::kernel::loops::HeldBeforeLoop,
+    s: &S,
+) -> crate::kernel::loops::HeldBeforeLoop {
+    let value = |block: &AddressBase| {
+        s.pointer(&Address::new(block.clone(), AddressOffset::constant(0)))
+            .base
+            .clone()
+    };
+    crate::kernel::loops::HeldBeforeLoop {
+        start: s.memory(&held.start),
+        blocks: held
+            .blocks
+            .iter()
+            .map(|(at, bytes)| (s.pointer(at), s.allocation_size(bytes)))
+            .collect(),
+        values: held.values.iter().map(value).collect(),
+        outer: held
+            .outer
+            .as_deref()
+            .map(|outer| std::sync::Arc::new(walk_held_before_loop(outer, s))),
+    }
+}
+
 fn walk_execution_state<S: VariableSubstitution + ?Sized>(
     state: &ExecutionState,
     s: &S,
@@ -1470,6 +1494,10 @@ fn walk_execution_state<S: VariableSubstitution + ?Sized>(
                 joined
             },
         ),
+        held_before_loop: state
+            .held_before_loop
+            .as_deref()
+            .map(|held| std::sync::Arc::new(walk_held_before_loop(held, s))),
         thread_ledger: state.thread_ledger.clone(),
         mutex_ledger: state.mutex_ledger.clone(),
         mutex_input_reservations: state.mutex_input_reservations.clone(),

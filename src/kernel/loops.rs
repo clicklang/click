@@ -3,6 +3,7 @@ use super::borrows::{
     empty_checked_borrow_evidence_sequence,
 };
 use super::prelude::*;
+pub(super) use overwritten_locals::HeldBeforeLoop;
 pub use overwritten_locals::LocalsLeftFreed;
 pub(super) use overwritten_locals::{FreedMark, local_freed_mark};
 use overwritten_locals::{
@@ -1161,6 +1162,7 @@ fn loop_state_components_match_at_back_edge_inner(
         kept_since: _,
         maybe_freed: _,
         joined_from: _,
+        held_before_loop: _,
         // Set only while a resource body or one statement is evaluated.
         instance_field_scope: _,
         body_field_view: _,
@@ -1899,6 +1901,9 @@ fn join_loop_exits(
             // The marks write nothing, so what is held covers what it did.
             state.continue_held_since(&exit);
         }
+        // The path goes on in the pass around this loop, if there is one.
+        state.held_before_loop = head.entry.held_before_loop.clone();
+        state.note_blocks_held_before_loop(&head.entry);
         *state = with_equal_pointers_freed(state.clone(), facts, context.as_ref(), assumptions);
     }
     let exit_state = exits.first()?.0.clone();
@@ -4031,6 +4036,7 @@ fn loop_exit_state_difference(
         resource_definitions: _,
         maybe_freed: _,
         joined_from: _,
+        held_before_loop: _,
         thread_ledger,
         mutex_ledger,
         preserves_mutex_protocols,
@@ -5919,10 +5925,8 @@ pub(super) struct LoopHead {
     overwritten: BTreeMap<BindingName, AddressBase>,
     /// The pointer locals the body reads.
     read: BTreeSet<BindingName>,
-    /// Those a pass may find as an earlier one left them, with the block of the
-    /// head's value, in a body that may free a block. The head does not show
-    /// that it holds the block, so a free of it would not be seen.
-    unfollowed: BTreeMap<BindingName, AddressBase>,
+    /// Those whose block a pass that frees one may not know, in a body that may.
+    unfollowed: overwritten_locals::UnfollowedLocals,
     /// What became of these marks once every pass was checked.
     settled_marks: overwritten_locals::SettledMarks,
     /// Some pass that returns to the head frees a block it did not make itself,
@@ -6797,7 +6801,16 @@ pub(super) fn prepare_loop_top_state(
     };
     let unfollowed = known_at_head
         .as_ref()
-        .map(|known| unfollowed_locals(&body_state, body, &escaped, definitions, known))
+        .map(|known| {
+            unfollowed_locals(
+                &body_state,
+                body,
+                &escaped,
+                &overwritten,
+                definitions,
+                known,
+            )
+        })
         .unwrap_or_default();
     // The exit also keeps each observation attached to its owned instance.
     let mut top_state = attached_top_state;
@@ -6821,7 +6834,7 @@ pub(super) fn prepare_loop_top_state(
     }
     let mut guard_state = guard_state;
     guard_state.share_held_since_of(&top_state);
-    Ok(LoopHead {
+    let mut head = LoopHead {
         top: top_state,
         body: body_state,
         guard: guard_state,
@@ -6837,7 +6850,12 @@ pub(super) fn prepare_loop_top_state(
         settled_marks: Default::default(),
         passes_free: false,
         changed_by_passes: BTreeSet::new(),
-    })
+    };
+    if let Some(known) = &known_at_head {
+        head.body.held_before_loop =
+            overwritten_locals::held_before_loop(&head, definitions, known);
+    }
+    Ok(head)
 }
 
 /// `assumptions` with what the invariants say at `head`. Two readings of them

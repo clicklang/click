@@ -15253,6 +15253,7 @@ impl ExecutionState {
         self.kept_since = from.kept_since.clone();
         self.maybe_freed = from.maybe_freed.clone();
         self.joined_from = from.joined_from.clone();
+        self.held_before_loop = from.held_before_loop.clone();
         self.held_since = from.held_since.clone();
     }
 
@@ -15300,6 +15301,7 @@ impl ExecutionState {
         self.kept_since = from.kept_since.clone();
         self.maybe_freed = from.maybe_freed.clone();
         self.joined_from = from.joined_from.clone();
+        self.held_before_loop = from.held_before_loop.clone();
         // The resources come from that path too, with the views it opened.
         self.opened_resource_views = from.opened_resource_views.clone();
         self.held_since = from.held_since.clone();
@@ -15385,10 +15387,40 @@ impl ExecutionState {
             })
     }
 
+    /// Mark the blocks held before a loop, if the step from `before` to this
+    /// state is the first in a pass to free a block that the pass did not make.
+    /// Visits what the step freed, and each block marked once in a pass.
+    pub(in crate::kernel) fn note_blocks_held_before_loop(&mut self, before: &Self) {
+        let earlier = before.memory().clone();
+        while let Some(held) = self.held_before_loop.clone() {
+            let freed_only_its_own = self.memory().shares_heap_deallocations_with(&earlier)
+                || earlier
+                    .heap
+                    .deallocated_allocations
+                    .diff(&self.memory().heap.deallocated_allocations)
+                    .all(|change| self.memory().made_block_since(change.key(), &held.start));
+            if freed_only_its_own {
+                return;
+            }
+            let unmarked = self.clone();
+            self.note_possibly_freed(held.blocks.clone());
+            // The marks write nothing, so what is held covers what it did.
+            self.continue_held_since(&unmarked);
+            for value in &held.values {
+                self.maybe_freed
+                    .insert(value.clone(), crate::kernel::loops::FreedMark::Freed);
+            }
+            self.held_before_loop = held.outer.clone();
+        }
+    }
+
     /// Take the blocks that `other`, joined with this state, may hold freed.
     /// Visits only what the two do not share.
     pub(in crate::kernel) fn keep_maybe_freed_of(&mut self, other: &Self) {
         use crate::kernel::loops::FreedMark;
+        if self.held_before_loop.is_none() {
+            self.held_before_loop = other.held_before_loop.clone();
+        }
         let own = self.maybe_freed.clone();
         for (block, ours, theirs) in own.changed_entries(&other.maybe_freed) {
             if let Some(theirs) = theirs {

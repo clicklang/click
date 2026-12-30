@@ -12387,6 +12387,9 @@ pub struct ExecutionState {
     /// Blocks standing for the unknown value a local got where paths joined,
     /// with the pointers it held on them. It selects nothing but a refusal.
     pub(super) joined_from: PersistentMap<AddressBase, Arc<[Address]>>,
+    /// In a loop pass that has freed no block it was given: the blocks held
+    /// where the loop was entered that its head does not show held.
+    pub(super) held_before_loop: Option<Arc<super::loops::HeldBeforeLoop>>,
     /// Suspended worker calls and modular invocation obligations on this C
     /// path. The owning completion facts live in the resource context.
     pub(super) thread_ledger: Option<super::threads::ThreadLedger>,
@@ -12518,6 +12521,7 @@ impl ExecutionState {
             kept_since: _,
             maybe_freed: _,
             joined_from: _,
+            held_before_loop: _,
             thread_ledger,
             mutex_ledger,
             preserves_mutex_protocols,

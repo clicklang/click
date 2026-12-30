@@ -355,11 +355,21 @@ The check does not look for a later read, so it also refuses a loop that never u
 the local again. After the loop the local counts as freed if a pass that frees a
 block may have kept it from an earlier one.
 
+A pass that leaves the function, or frees a block before it reads a local, may free a
+block that a pointer saved before the loop still names. So at the first free in a
+pass of a block it did not make, every block the loop took counts as freed unless
+the loop's resources and invariants show that they still hold it. Which block was
+freed is not asked: a pass that frees the block of `b` and then uses `z`, saved
+from `a`, needs an invariant such as `a->item == z`
+(`mdtests/a_pointer_saved_before_a_loop_is_used_after_a_pass_frees_another_block.md`).
+An invariant that also allows null, such as `z == 0 or held.item == z`, lets a pass
+read `z` before that first free but not after it
+(`mdtests/a_pointer_from_the_pass_before_may_be_read_before_the_owner_replaces_it.md`).
+
 This does not yet cover:
 
-- a pointer saved before a loop, when a pass that leaves the function, or some pass
-  that may not assign it, uses it after a free, or a free after the loop ends its
-  block;
+- a pointer saved before a loop that some pass may assign, when a call or a free
+  after the loop ends the block it named;
 - a pointer known only as the field of a resource, such as `s` after
   `ensures result == h.q`, when the call may free its block and the caller does not
   know in which case of a `match`, or under what `if`, the resource was, or the
