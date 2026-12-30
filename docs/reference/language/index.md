@@ -2340,6 +2340,12 @@ one past its end, their distance in bytes fits in `ptrdiff_t`,
 which is `int64` on this target, and that distance is a whole number of
 elements
 (`mdtests/a_defined_pointer_distance_is_a_whole_number_of_elements.md`).
+The claim is one fact however the pointers are written, so
+`defined((p + end) - (p + i))` and `defined(b - a)` with `a == p + i` and
+`b == p + end` state the same thing. For two offsets from one pointer, `close()`
+proves it from `p != 0` and bounds on the offsets; the claim does not in turn
+supply those bounds
+(`mdtests/a_pointer_distance_within_one_object_is_one_claim.md`).
 It implies `same_allocation(right, left)`,
 but shared provenance does not imply it: a function that subtracts two
 independently supplied pointers requires `defined(right - left)`

@@ -7053,6 +7053,18 @@ impl PureFactContext {
         self.with_reasoning_policy(ReasoningPolicy::CLAIM_MEMBER_COVERAGE)
     }
 
+    /// Evaluate the subtraction `defined(b - a)` claims. The claim is that one
+    /// fact however the two pointers are written, so it raises as written; a
+    /// subtraction a program performs owes bounds on offsets from one origin.
+    pub(in crate::kernel) fn claim_pointer_distance(self) -> Self {
+        self.with_reasoning_policy(ReasoningPolicy::CLAIM_POINTER_DISTANCE)
+    }
+
+    pub(in crate::kernel) fn claims_pointer_distance(&self) -> bool {
+        self.reasoning_policy
+            .contains(ReasoningPolicy::CLAIM_POINTER_DISTANCE)
+    }
+
     pub(in crate::kernel) fn assume_clause_places(self) -> Self {
         self.with_reasoning_policy(ReasoningPolicy::ASSUME_CLAUSE_PLACES)
     }

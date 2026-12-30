@@ -18413,6 +18413,9 @@ impl ReasoningPolicy {
     pub(super) const READ_BODY_CELLS_FROM_STORAGE: Self = Self(1 << 16);
     /// Evaluate a plain clause as claiming only bytes the state shows written.
     pub(super) const CHECK_WRITTEN_CLAIMS: Self = Self(1 << 17);
+    /// Evaluate the subtraction `defined(b - a)` claims: one fact, however the
+    /// two pointers are written.
+    pub(super) const CLAIM_POINTER_DISTANCE: Self = Self(1 << 18);
 
     pub(super) fn contains(self, choice: Self) -> bool {
         self.0 & choice.0 != 0
