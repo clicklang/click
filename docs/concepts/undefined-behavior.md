@@ -283,7 +283,10 @@ every name the resource's `fact`s give it. With `fact o->p == q`, a pointer know
 to be the field `q` is refused too
 (`mdtests/a_pointer_known_by_a_resource_field_is_not_usable_after_a_call_frees_it.md`,
 `mdtests/a_pointer_known_by_a_resource_field_stays_usable_after_a_call_frees_another.md`).
-A name stated only as one side of an `or` is not followed.
+A name stated only as one side of an `or`, or under a condition as in
+`fact o->k == 0 implies o->p == q`, is not followed. Neither is a name that only a
+`fact` gives, when the function stored to other memory between its entry and the
+call: this is a gap, and such a pointer is still accepted after the free.
 
 The names the block had before stores to other memory are freed as well, when the
 caller held the cell apart from the bytes written until the call took it
