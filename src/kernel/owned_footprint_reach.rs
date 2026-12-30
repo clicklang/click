@@ -354,9 +354,9 @@ fn state_free_condition(condition: &super::SpecProposition) -> bool {
     }
 }
 
-/// No part of the memory footprint may move with the sampled value. Each
-/// opening supplies only that value and the resource's fixed arguments.
-/// The same restriction applies to every share of this definition.
+/// The atomic child has fixed storage. Each opening may also transfer
+/// tokens and an initialized prefix at a fixed base. Only the sampled
+/// field can determine its extent, never a load of the protected bytes.
 pub(super) fn supports_shared_input(
     name: &str,
     definitions: &[CompositeResourceDefinition],
@@ -375,11 +375,32 @@ pub(super) fn supports_shared_input(
     let [child] = definition.children.as_slice() else {
         return false;
     };
-    // Only ordinary token quantities may move across this boundary.
-    // The existing footprint checks below require unguarded ownership
-    // and no memory loads in the arguments or coefficients. Opening and
-    // closing use the same quantity algebra as unfold and fold.
+    // Alongside abstract tokens allow one initialized prefix whose base is
+    // a fixed parameter and whose extent is the sampled field. Its first
+    // element decides whether the opening can bring any bytes into scope.
+    let Some(schema) = definition.instance_field_schema() else {
+        return false;
+    };
+    let [(field, _)] = schema.fields() else {
+        return false;
+    };
+    let mut prefix = false;
     if !definition.contains.iter().all(|spec| {
+        if let super::ResourceTerm::Memory(segment) = spec.term() {
+            if prefix {
+                return false;
+            }
+            prefix = true;
+            return spec.access() == super::ResourceAccessMode::Own
+                && spec.quantity() == &super::ResourceQuantity::One
+                && !segment.uninitialized
+                && segment.element_width == 4
+                && segment.guard.is_none()
+                && constant(&segment.start) == Some(0)
+                && matches!(&segment.base, super::ProgramExpression::Variable(_))
+                && matches!(&segment.end, super::ProgramExpression::Variable(end)
+                    if end.source_name() == field);
+        }
         matches!(spec.term(), super::ResourceTerm::Token { name, .. }
             if name != super::ResourceFact::ALLOCATION_RESOURCE_NAME
                 && !super::primitives::is_reference_loan_family(name))
@@ -393,9 +414,6 @@ pub(super) fn supports_shared_input(
         || definition.facts_claim_liveness
         || definition.footprint_reads_memory
         || !definition.footprint_reads_only_owned_cells
-        || definition
-            .instance_field_schema()
-            .is_none_or(|schema| schema.fields().len() != 1)
         || child.field_bindings.as_slice() != [ResourceChildField::Parent(0)]
         || !lookup(&child.resource).is_some_and(|leaf| leaf.is_sealed())
     {

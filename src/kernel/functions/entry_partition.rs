@@ -9,6 +9,7 @@ use super::*;
 pub fn admit_declared_entry_resources(
     descriptions: ResourceContext,
     written: &[CheckedResourceFact],
+    specs: &[ResourceSpec],
     state: &ExecutionState,
     definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
@@ -240,6 +241,18 @@ pub fn admit_declared_entry_resources(
         {
             continue;
         }
+        // A shared root reserves the stable child below. Its sampled
+        // payload belongs to an opening, never to the entry partition.
+        // In particular it must not obscure an alias of the child with
+        // an ordinary memory input at the same address.
+        let shared_root = written[source]
+            .section_index
+            .and_then(|index| specs.get(index))
+            .is_some_and(|spec| {
+                spec.instance_access() == crate::kernel::InstanceAccess::Shared
+                    && spec.contained_definition_name() == Some(name)
+            });
+        let contains = if shared_root { &[][..] } else { contains };
         let clauses = contains
             .iter()
             .filter(|clause| {

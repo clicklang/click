@@ -2850,6 +2850,7 @@ fn evaluate_entry_resource_context(
     let evaluated = crate::kernel::admit_declared_entry_resources(
         evaluated,
         &entry_clauses,
+        &resource_specs,
         &evaluation_state,
         definitions,
         &assumptions,

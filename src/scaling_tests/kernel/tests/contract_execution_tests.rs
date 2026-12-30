@@ -352,6 +352,7 @@ fn checking_an_owned_input_for_views_follows_only_its_own_nesting() {
             crate::kernel::functions::admit_declared_entry_resources(
                 resources,
                 &written,
+                &[],
                 &ExecutionState::new(),
                 &definitions,
                 &PureFactContext::new(),

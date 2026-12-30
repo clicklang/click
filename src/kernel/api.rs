@@ -4908,7 +4908,7 @@ pub fn execution_state_with_borrowed_contract_inputs(
 }
 
 fn install_borrowed_contract_inputs(
-    state: ExecutionState,
+    mut state: ExecutionState,
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
     assumptions: &PureFactContext,
@@ -5105,6 +5105,10 @@ fn install_borrowed_contract_inputs(
             .ok_or_else(|| {
                 BorrowRefusal::MissingBacking.diagnostic(BorrowRefusalOperation::Entry)
             })?;
+        // A shared loan cannot retain the owner's folded read projections.
+        state.resources = state
+            .resources
+            .without_memory_views_supported_by_occurrence(support);
         ledger = ledger
             .borrow_shared_input(participant, support, instance)
             .map_err(|error| error.diagnostic(BorrowRefusalOperation::Entry))?;

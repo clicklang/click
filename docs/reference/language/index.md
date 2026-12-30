@@ -2619,7 +2619,15 @@ and none when it is zero. Exchanging zero for the old bit releases
 `result` permits to the caller. Restoring one requires a permit.
 The coefficient and token arguments must be independent of memory loads.
 See the [spinlock](https://github.com/clicklang/click/blob/master/design/spinlock/spin.click).
-This form does not transfer protected memory or split the loan between threads.
+A narrowly supported shared invariant can also hold one initialized
+`int32` prefix at a fixed pointer, with its length given by the sampled
+atomic field. `owns data[0..c.value];` transfers the integer when the
+bit changes from one to zero. A caller that already owns the first
+element cannot obtain a second owner from the loan. The opening forgets
+old values of that memory, and a folded shared input grants no direct
+read access. See [the protected integer example](https://github.com/clicklang/click/blob/master/design/protected-int/guard.click).
+This rule does not yet cover arbitrary memory layouts or split the loan
+between threads.
 
 ### Uninitialized memory
 

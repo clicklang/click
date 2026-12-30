@@ -16885,6 +16885,12 @@ fn initialize_produced_memory(
     let mut word_outputs = Vec::new();
     let mut symbolic_initialized_bytes = Vec::new();
     // Every range whose initialization this sets, conservatively.
+    let has_shared_input = std::cell::LazyCell::new(|| {
+        interface
+            .resource_requires()
+            .iter()
+            .any(|input| input.instance_access() == super::InstanceAccess::Shared)
+    });
     let mut produced_ranges = Vec::new();
     let mut unwritten_starts = Vec::new();
     // Unwritten ranges first: one of unknown length also drops what a written
@@ -16937,6 +16943,17 @@ fn initialize_produced_memory(
         let byte_span = range.constant_byte_count();
         if byte_span == Some(0) {
             continue;
+        }
+        // A loan may return a freshly sampled resource, but cannot
+        // duplicate a cell the caller kept across the operation.
+        if *has_shared_input
+            && byte_span.is_some_and(|bytes| {
+                kept.permits_memory_read(&range.start_pointer(), bytes, assumptions)
+            })
+        {
+            return Ok(Err(RuntimeError::FunctionContract(
+                "a shared call cannot produce memory still held by its caller".into(),
+            )));
         }
         produced_ranges.push(range.clone().claimed_written(segment_claims_whole_cells(
             output_resource_state,
@@ -19428,7 +19445,7 @@ pub(in crate::kernel) use shared_invariants::{
 };
 
 enum InstanceBodyOperation<'a> {
-    OpenShared(&'a ResourceInstance),
+    OpenShared(&'a ResourceInstance, Option<Variable>),
     CloseShared,
     Create,
     Destroy,
@@ -19498,14 +19515,14 @@ fn rewrite_resource_instance_selecting_children_unspelled(
         InstanceBodyOperation::Unfold | InstanceBodyOperation::UnfoldNamingCells => "unfold",
         InstanceBodyOperation::Fold => "fold",
         InstanceBodyOperation::Observe => "observe",
-        InstanceBodyOperation::OpenShared(_) => "open shared invariant",
+        InstanceBodyOperation::OpenShared(..) => "open shared invariant",
         InstanceBodyOperation::CloseShared => "close shared invariant",
     };
     let observe = matches!(operation, InstanceBodyOperation::Observe);
     if state.is_shared_input(instance.identity())
         && !matches!(
             operation,
-            InstanceBodyOperation::OpenShared(_) | InstanceBodyOperation::CloseShared
+            InstanceBodyOperation::OpenShared(..) | InstanceBodyOperation::CloseShared
         )
     {
         return Err("a shared input can only be opened by `with` for one atomic operation".into());
@@ -19542,7 +19559,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
     // Consume the actual folded occurrence, but evaluate the invariant at
     // the arbitrary model for this opening. No fact relates two openings.
     let instance = match operation {
-        InstanceBodyOperation::OpenShared(fresh) => fresh,
+        InstanceBodyOperation::OpenShared(fresh, _) => fresh,
         _ => instance,
     };
     // Capture the caller's closed graph before opening adds temporary facts.
@@ -19969,6 +19986,43 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             super::api::describe_certification_runtime_error(&error)
         ))
     })?;
+    // The environment can change the bytes held inside an invariant, but
+    // cannot change the participant's disjoint frame. A live owner of the
+    // first element rules out every nonempty prefix on this opening.
+    let refreshed;
+    let separated;
+    let (state, assumptions) = if let InstanceBodyOperation::OpenShared(_, Some(marker)) = operation
+        && let Some(range) = body.facts().iter().find_map(ResourceFact::memory_own_range)
+    {
+        if state
+            .resources
+            .memory_write_range(range.base(), range.element_width(), assumptions)
+            .is_some()
+        {
+            let empty = Proposition::condition_is(
+                StoredConditionTerm::word32_compare_views(
+                    MachineIntegerType::Int32,
+                    CompareRelation::Equal,
+                    [range.start_operand(), range.end_operand()],
+                ),
+                true,
+            );
+            separated = assumptions.clone().assume_proposition(empty.clone());
+            opening_facts.push(empty);
+            (state, &separated)
+        } else {
+            let ranges = std::slice::from_ref(range);
+            let memory =
+                state
+                    .memory()
+                    .clone()
+                    .with_call_memory_havoc(marker, ranges, assumptions, None);
+            refreshed = state.clone().with_memory(memory);
+            (&refreshed, assumptions)
+        }
+    } else {
+        (state, assumptions)
+    };
     if !unfold
         && call_initialization::unwritten_body_range(
             state,
@@ -20210,7 +20264,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             }
             child_instance = actual.clone();
         }
-        if let InstanceBodyOperation::OpenShared(fresh) = operation {
+        if let InstanceBodyOperation::OpenShared(fresh, _) = operation {
             child_instance = child_instance.introduced(fresh.introduction.clone());
         }
         resource_bindings.insert_instance(child.binding, identity);
@@ -20353,7 +20407,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
         }
     }
     // What a fold consumes is what holding the folded instance lets C read.
-    let folded_cells = if unfold {
+    let folded_cells = if unfold || matches!(operation, InstanceBodyOperation::CloseShared) {
         Vec::new()
     } else {
         body.facts()
@@ -23523,6 +23577,9 @@ pub fn unmatched_instance_body_views(
     let Resource::Instance(instance) = fact.resource() else {
         return Vec::new();
     };
+    if state.is_shared_input(instance.identity()) {
+        return Vec::new();
+    }
     let Ok(index) =
         definitions.binary_search_by(|definition| definition.name().cmp(instance.name()))
     else {
