@@ -24,5 +24,5 @@ int32 caller(int32 n) {
 ```
 
 ```expect
-fail: could not establish `separate(memory(a[0..n]), memory(b[0..1]))`
+fail: unproved obligation: `separate(memory(a[0..n]), memory(b[0..1]))`
 ```
