@@ -15591,6 +15591,83 @@ fn a_call_that_returns_nodes_beside_a_list_reads_only_what_it_is_given() {
     );
 }
 
+/// The work of the steps over a call that takes `taken` blocks and `named` other
+/// pointers, half of them at the address of the first block, and returns another
+/// block. The contract tells the blocks apart only by address.
+fn work_of_naming_pointers(taken: usize, named: usize) -> usize {
+    use crate::instrumentation::{VerificationEvent, collect};
+
+    let each = |count: usize, item: &dyn Fn(usize) -> String| {
+        (0..count).map(item).collect::<Vec<_>>().join("")
+    };
+    let parameters = |star: &str| {
+        each(taken, &|index| format!("int{star}p{index}, "))
+            + &each(named, &|index| format!("int{star}x{index}, "))
+            + &format!("int{star}y")
+    };
+    let c = format!(
+        "int *renew({0});\nint *f({0}) {{ return renew({1}{2}y); }}\n",
+        parameters(" *"),
+        each(taken, &|index| format!("p{index}, ")),
+        each(named, &|index| format!("x{index}, ")),
+    );
+    let blocks = each(taken, &|index| {
+        format!("    consumes p{index}[0..1];\n    consumes allocation(p{index}, 4);\n")
+    });
+    let apart = each(taken, &|index| {
+        format!("    ensures (result as uint64) != (p{index} as uint64);\n")
+    });
+    let same = each(named / 2, &|index| {
+        format!("    requires (p0 as uint64) == (x{index} as uint64);\n")
+    });
+    let parameters = parameters("32* ");
+    let source = format!(
+        r#"verifying "t.c";
+extern int32* renew({parameters}) {{
+{blocks}    produces result[0..1];
+    produces allocation(result, 4);
+{apart}}}
+int32* f({parameters}) {{
+{same}{blocks}    produces result[0..1];
+    produces allocation(result, 4);
+}} by {{
+    step();
+    step_until(function.exit);
+    close();
+}}
+"#
+    );
+    let (verified, events) = collect(|| verify_c_sources(&source, &[("t.c", &c)]));
+    verified.unwrap_or_else(|error| panic!("{taken} taken, {named} named: {}", error.message()));
+    events
+        .iter()
+        .find_map(|event| match event {
+            VerificationEvent::TacticFinished { tactic, work, .. }
+                if tactic.tactic_name == "step" =>
+            {
+                Some(*work)
+            }
+            _ => None,
+        })
+        .expect("a step over the call")
+}
+
+#[test]
+fn a_call_finds_the_arguments_at_a_block_it_takes_by_address() {
+    let named = [4, 16].map(|size| work_of_naming_pointers(1, size));
+    assert!(
+        named[1] <= 5 * named[0],
+        "the call reads its arguments more than once each: {named:?}"
+    );
+    // Beside more blocks, the same arguments cost no more.
+    let beside =
+        [2, 8].map(|taken| work_of_naming_pointers(taken, 16) - work_of_naming_pointers(taken, 4));
+    assert!(
+        beside[1] <= 2 * beside[0],
+        "the call compares every block with every argument: {beside:?}"
+    );
+}
+
 /// The work of the steps of `f`, which gives `blocks` boxes and `returned`
 /// nodes to one call that gives each node back in a box with `arms` cases.
 /// Without `allocated`, nothing owns an allocation.

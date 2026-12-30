@@ -156,8 +156,11 @@ a pointer that the path found `== p` in a condition
 (`mdtests/a_pointer_a_comparison_found_equal_to_a_freed_one_is_not_usable.md`),
 or a pointer equal to a place inside the block. The equality can be learned
 before or after the free
-(`mdtests/a_freed_pointer_returned_by_a_call_is_refused.md`). The block's end
-is a place in it
+(`mdtests/a_freed_pointer_returned_by_a_call_is_refused.md`). A pointer copied
+from an allocation's result before the null check is tied to the block too
+(`mdtests/a_pointer_copied_before_its_null_check_is_refused_once_freed.md`,
+`mdtests/a_pointer_a_call_returned_before_its_null_check_is_refused_once_freed.md`).
+The block's end is a place in it
 (`mdtests/a_pointer_to_the_end_of_a_freed_block_is_not_usable.md`). When the
 verifier cannot tell whether the place is inside, it refuses the use.
 
@@ -230,7 +233,9 @@ could own at its own parameter is not counted as freed, as when a push says
 `mdtests/a_node_is_not_usable_after_a_call_returns_a_list_that_owns_no_block.md`).
 If the contract does not say whether `result` is `x`, pointers into the block at
 `x` are not refused, which is a known unsound gap. Write `ensures result == x`
-or `ensures result != x` where one of them holds.
+or `ensures result != x` where one of them holds. The gap also remains when the
+contract says it by an order, as `(result as uint64) < (x as uint64)` does, or
+of displaced pointers, as `result + 1 != x + 1` does.
 
 A cell the function owns or views across a free keeps its value, so a pointer
 read from it afterwards is tied to the block as it was before: under
@@ -588,6 +593,10 @@ keeps its value there, although GCC may return null for it too.
 After `q = realloc(p, n)`, `p` may already be freed, so these operations on it
 are refused until `q` is compared with null
 (`mdtests/a_pointer_cannot_be_compared_while_its_realloc_is_undecided.md`).
+So are they on a pointer that a known equality ties to `p`, such as the result of
+a call
+(`mdtests/a_pointer_a_call_returned_cannot_be_compared_while_its_realloc_is_undecided.md`,
+`mdtests/a_pointer_a_call_stored_in_a_field_cannot_be_offset_while_its_realloc_is_undecided.md`).
 On the path where `q` is null, the block is still alive and `p` keeps its
 ordinary meaning.
 

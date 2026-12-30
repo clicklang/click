@@ -205,9 +205,9 @@ diagnostics.
 
 Direct C supports [sequentially consistent exchange](c.md#atomic-exchange)
 on an already initialized `atomic_int`. A [shared input](index.md#sharing-an-invariant)
-can lend one such cell under a pure invariant to synchronous calls.
-Splitting that loan between workers, transferring a payload across an
-opening, explicit exchange orders and fences are outside this subset.
+can lend one such cell and ordinary abstract tokens to synchronous calls.
+Splitting that loan between workers, transferring protected memory across
+an opening, explicit exchange orders and fences are outside this subset.
 
 The modeled-pthread publication protocol initializes a flag to zero and
 publishes one field-less payload once, through a release store and an

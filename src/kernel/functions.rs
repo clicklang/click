@@ -5609,6 +5609,7 @@ fn execute_verified_function_applications_with_suspension(
                 &allocation_assumptions,
                 caller_state,
                 &post_state,
+                argument_values.native_values().unwrap_or_default(),
             )
         };
         let VerifiedAllocationDelta {
@@ -5958,6 +5959,7 @@ fn execute_verified_function_applications_with_suspension(
                     &effective_assumptions,
                 ),
                 output_resources.facts(),
+                argument_values.native_values().unwrap_or_default(),
                 caller_state.resources(),
                 definitions,
                 &post_state,
@@ -12908,18 +12910,57 @@ fn allocations_stated_apart(
         })
 }
 
+/// The pointers a call names its arguments by, filed by address. Its `ensures`
+/// can say of one of these that the block it returns is another.
+#[derive(Default)]
+struct NamedByCall(BTreeMap<u64, Vec<Pointer>>);
+
+impl NamedByCall {
+    fn new(arguments: &[ProgramValue], assumptions: &PureFactContext) -> Self {
+        let mut filed = BTreeMap::<_, Vec<_>>::new();
+        for argument in arguments {
+            if let ProgramValue::Pointer(pointer) = argument {
+                let class = assumptions.numeric_address_class(pointer.address());
+                filed.entry(class).or_default().push(pointer.clone());
+            }
+        }
+        Self(filed)
+    }
+
+    /// Those at the address of `pointer`.
+    fn at(&self, pointer: &Pointer, assumptions: &PureFactContext) -> &[Pointer] {
+        if self.0.is_empty() {
+            return &[];
+        }
+        let class = assumptions.numeric_address_class(pointer.address());
+        self.0.get(&class).map_or(&[], Vec::as_slice)
+    }
+}
+
 /// `allocations_stated_apart`, also where the call says it of a pointer known to
-/// be equal, as `ensures result != q` does under `p == q`. The equality classes
-/// of the two pointers answer it, so no other fact is read.
+/// be equal, as `ensures result != q` does under `p == q`, or says it of the two
+/// addresses. The equality classes of the two pointers answer it, so no other
+/// fact is read. A comparison in the program shows only that two pointers have
+/// one address, so the arguments at the consumed one are asked about too.
 fn allocations_known_apart(
     consumed: &Pointer,
     returned: &Pointer,
+    named: &NamedByCall,
     assumptions: &PureFactContext,
 ) -> bool {
+    let refuted = |condition: StoredConditionTerm| {
+        assumptions.decide_boolean_operand(condition.producer_view()) == Some(false)
+    };
     allocations_stated_apart(consumed, returned, assumptions)
-        || assumptions.decide_boolean_operand(
-            StoredConditionTerm::pointer_equal(returned, consumed).producer_view(),
-        ) == Some(false)
+        || refuted(StoredConditionTerm::pointer_equal(returned, consumed))
+        || refuted(StoredConditionTerm::numeric_pointer_address_equal(
+            returned.address(),
+            consumed.address(),
+        ))
+        || named.at(consumed, assumptions).iter().any(|argument| {
+            crate::instrumentation::record_deterministic_work(1);
+            refuted(StoredConditionTerm::pointer_equal(returned, argument))
+        })
 }
 
 #[cfg(test)]
@@ -13050,6 +13091,7 @@ fn apply_verified_heap_allocation_delta(
     assumptions: &PureFactContext,
     mutex_state: &ExecutionState,
     output_state: &ExecutionState,
+    arguments: &[ProgramValue],
 ) -> Result<VerifiedAllocationDelta, VerifiedAllocationDeltaError> {
     // The output resources are expanded at the call's output point, so
     // whether they expose an allocation is asked there too.
@@ -13174,6 +13216,7 @@ fn apply_verified_heap_allocation_delta(
         .fold(assumptions.clone(), |assumptions, fact| {
             assumptions.assume_proposition(fact)
         });
+    let named = NamedByCall::new(arguments, &allocation_assumptions);
     // A move may hide an allocation in a new owner. Inspect just those
     // explicit inputs at entry, separately from the caller's frame. They
     // contribute continuity but never grant the caller a returned resource.
@@ -13493,6 +13536,7 @@ fn apply_verified_heap_allocation_delta(
                             allocations_known_apart(
                                 pointer,
                                 output_pointer,
+                                &named,
                                 &allocation_assumptions,
                             ) || continued
                                 .get_or_init(|| continues(output_pointer, output_bytes))
@@ -17239,6 +17283,7 @@ fn evaluate_contract_return_resource_context(
         // to the other returned clauses, exactly as it does while the
         // entry section is evaluated. Only the contract's own returned
         // clauses are visited.
+        let filed = cached.supply.clone();
         for fact in &returned[cached.absorbed..] {
             let mut views = Vec::new();
             match fact.resource() {
@@ -17268,6 +17313,11 @@ fn evaluate_contract_return_resource_context(
             }
         }
         cached.absorbed = returned.len();
+        // The clause is evaluated in its own copy of the facts. File the memory
+        // just absorbed in these, or every later clause files it again.
+        cached
+            .supply
+            .publish_memory_changes_from(&filed, assumptions);
         let evaluation_state = state.clone().with_resource_context(cached.supply.clone());
         let evaluated = match evaluate_function_resource_spec_with_entry(
             &entry_state_for_argument_reads,
