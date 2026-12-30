@@ -291,6 +291,11 @@ resource, whatever its cases
 `mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_returns_another_block.md`,
 `mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_returns_the_node_it_took.md`,
 `mdtests/a_pointer_to_a_list_stays_usable_while_a_returned_node_may_be_its_first.md`).
+The block's size need not be known, since blocks are told apart by where they
+start: it may be a value of the resource's case, or be kept in the block
+(`mdtests/a_block_is_not_usable_after_a_call_frees_it_with_a_size_from_its_case.md`,
+`mdtests/a_block_is_not_usable_after_a_call_returns_another_with_its_size_inside.md`,
+`mdtests/a_block_stays_usable_when_a_call_returns_it_with_another_size.md`).
 A resource handed over with `moves_in` is not freed
 (`mdtests/a_pointer_to_a_list_stays_usable_after_it_is_moved_into_an_abstract_owner.md`).
 Any other list given back could, and the block is not looked at again if that
@@ -308,6 +313,13 @@ the call count as freed, unless what comes back is known to own them
 `mdtests/a_pointer_is_not_usable_after_a_call_takes_a_holder_and_gives_another_back.md`).
 The same holds after `pthread_join` for what the worker's contract borrows
 (`mdtests/a_pointer_from_a_box_a_joined_worker_owned_may_be_freed.md`).
+It also holds for the resource in a mutex, once another thread or a callee may lock
+it: after the unlock, a `pthread_create` that lends the mutex, or a call that lends it
+(`mdtests/a_pointer_read_under_a_lock_is_not_usable_after_the_unlock.md`,
+`mdtests/a_pointer_is_not_usable_once_a_worker_may_lock_its_box.md`,
+`mdtests/a_pointer_is_not_usable_after_a_call_that_locks_its_box.md`). Lock again and
+read the pointer again
+(`mdtests/a_pointer_read_again_under_the_next_lock_is_usable.md`).
 To keep using a pointer saved from a cell of the resource, state in the callee's
 contract that the cell is unchanged, as `ensures h.c == old(h.c)` does for a field
 that holds it, or `ensures g.c == old(h.c)` when it consumes the resource as `h` and
@@ -628,7 +640,9 @@ are refused until `q` is compared with null
 So are they on a pointer that a known equality ties to `p`, such as the result of
 a call
 (`mdtests/a_pointer_a_call_returned_cannot_be_compared_while_its_realloc_is_undecided.md`,
-`mdtests/a_pointer_a_call_stored_in_a_field_cannot_be_offset_while_its_realloc_is_undecided.md`).
+`mdtests/a_pointer_a_call_stored_in_a_field_cannot_be_offset_while_its_realloc_is_undecided.md`),
+and on a copy that `memcpy` left in a cell
+(`mdtests/a_byte_copy_of_a_pointer_is_not_compared_while_its_realloc_is_undecided.md`).
 On the path where `q` is null, the block is still alive and `p` keeps its
 ordinary meaning.
 

@@ -7155,6 +7155,15 @@ impl BorrowLedger {
         ))
     }
 
+    /// Whether a write to `range` is apart from all the active borrows protect
+    /// because it writes this function's own automatic object, which did not
+    /// exist when the memory its parameters reach did, and they protect only
+    /// such memory.
+    pub(super) fn writes_own_object_beside_incoming_memory(&self, range: &MemoryRange) -> bool {
+        range.base().base.is_local_block()
+            && self.storage.data.active_footprint.is_incoming_memory()
+    }
+
     /// [`Self::memory_access_requirement`] for a call's write. A range the
     /// caller's facts prove empty writes no byte, as a literally empty one
     /// does, so it owes nothing.

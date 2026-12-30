@@ -35,3 +35,12 @@ struct __locale_struct *duplocale(struct __locale_struct *l) {
 void freelocale(struct __locale_struct *l) {
     consumes locale_object(l);
 }
+
+// The result's storage belongs to the library, and a later call may change it.
+// This contract gives no access to it.
+int8* setlocale(int32 category, const uint8* name) {
+    let n: uint64;
+    if name != 0 {
+        views string::cstr_at(name, n);
+    }
+}
