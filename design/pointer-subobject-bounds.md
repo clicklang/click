@@ -298,7 +298,8 @@ records `__click_block_covers_<width>`. Both are indexed by the pointer's object
 and kept apart from subobject facts: a range held through a byte view says
 nothing of the bounds of the pointer it views.
 A block that contains two positions contains those between, once the distance
-fits an object: each claim on the block is compared with the position once.
+fits an object: claims are found by place, and at most eight of them are compared
+with the position.
 This does not hold for a member's own bounds.
 
 Bounds and bytes are separate questions at an access. A holding of the same
