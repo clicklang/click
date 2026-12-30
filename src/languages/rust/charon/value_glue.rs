@@ -5,17 +5,6 @@
 use super::*;
 
 impl Adapter<'_> {
-    /// An enum transfers its active payload and a collection its live
-    /// elements. Accept either where a drop selects consuming contracts.
-    /// An opaque drop still requires the ordinary type_argument check.
-    pub(super) fn composable_type(&self, ty: &a::Ty) -> Result<Type, String> {
-        if self.imported_enum(ty) || self.indexed_type(ty).is_some() {
-            self.ty(ty)
-        } else {
-            self.type_argument(ty)
-        }
-    }
-
     /// Declare the operation with its receiver type, even if the only use
     /// of that type is a contract or a field. A declaration alone never
     /// obliges the caller to satisfy any of its preconditions.

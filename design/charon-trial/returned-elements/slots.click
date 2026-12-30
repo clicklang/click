@@ -78,7 +78,7 @@ fn returned_elements::read<C: Copy>(v: &Vec<Option<Box<C>>>, i: usize, other: C)
 }
 
 fn returned_elements::update<T>(v: &mut Vec<Option<Box<T>>>, i: usize, x: T) {
-    requires forall (q: Box<T>) { v[i] == Option<Box<T>>::Some(q) implies Destruct::ready<T>(*q) };
+    requires forall (q: Option<Box<T>>) { v[i] == q implies Destruct::ready<Option<Box<T>>>(q) };
     requires v[i] == Option<Box<T>>::None implies Destruct::ready<T>(x);
     requires i < v.len();
     ensures v.len() == old(v.len());
@@ -104,7 +104,7 @@ fn returned_elements::update<T>(v: &mut Vec<Option<Box<T>>>, i: usize, x: T) {
             step_until(call(1).entry);
             have *slot == Option<Box<T>>::Some(p);
             have old(v[i]) == Option<Box<T>>::Some(p);
-            instantiate(forall (q: Box<T>) { old(v[i]) == Option<Box<T>>::Some(q) implies Destruct::ready<T>(old(*q)) }, p);
+            instantiate(forall (q: Option<Box<T>>) { old(v[i]) == q implies old(Destruct::ready<Option<Box<T>>>(q)) }, Option<Box<T>>::Some(p));
             have separate(memory(*v), memory((p as (uint8*))[0..sizeof(T)]));
             have *p == old(*p);
             step();

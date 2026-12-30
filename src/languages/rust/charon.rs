@@ -1426,11 +1426,8 @@ impl Adapter<'_> {
             a::TyKind::Adt(_) if let Some((ok, err)) = self.result_payloads(t) => {
                 self.result_enum(self.enum_field_type(ok)?, self.enum_field_type(err)?)?
             }
-            // A sequence may reach checked consuming glue through its
-            // elements' variant fields and nested sequences.
-            // Other elements obey the ordinary abstract drop restrictions.
             a::TyKind::Adt(_) if let Some((owner, element)) = self.indexed_type(t) => {
-                let element = self.composable_type(element)?;
+                let element = self.type_argument(element)?;
                 if !element.is_scalar()
                     && !element.is_algebraic_value()
                     && !matches!(element, Type::Parameter { .. } | Type::Box { .. })
@@ -1935,34 +1932,25 @@ impl Adapter<'_> {
             _ => out::ValueDrop::Nothing,
         })
     }
-    /// A type argument where no separate memory contract can be supplied.
-    /// Sites with a consuming method use composable_type.
+    /// An embedded argument must have a value representation. An
+    /// address-taking record destructor still needs a separate place.
+    /// For a value, the operation's contract decides what cleanup needs,
+    /// even when another generic owner carries it or a loan borrows it.
     fn type_argument(&self, ty: &a::Ty) -> Result<Type, String> {
-        if self.drop_runs_crate_code(ty) {
-            return Err(unsupported(&format!(
-                "type parameter instantiated at `{}`, whose drop runs the crate's \
-                 `Drop` or frees its box fields",
-                self.describe_type(ty)
-            )));
+        let value = self.ty(ty)?;
+        if matches!(value, Type::Record { .. }) {
+            let id = self.struct_id(ty)?;
+            if self.drop_types.explicit.contains(&id)
+                || self.drop_types.through_fields.contains(&id)
+                || self.record_holds_box(id)?
+            {
+                return Err(unsupported(&format!(
+                    "type parameter instantiated at `{}`, whose destructor needs an explicit memory contract",
+                    self.describe_type(ty)
+                )));
+            }
         }
-        self.ty(ty)
-    }
-    /// Follow the actual arguments as well as the declared field types.
-    /// Neither can hide a checked destructor behind an abstract drop.
-    fn drop_runs_crate_code(&self, ty: &a::Ty) -> bool {
-        let a::TyKind::Adt(r) = ty.kind() else {
-            return false;
-        };
-        if self.drop_types.explicit.contains(&r.id)
-            || self.drop_types.through_fields.contains(&r.id)
-            || self.record_holds_box(r.id) == Ok(true)
-        {
-            return true;
-        }
-        r.generics
-            .types
-            .iter()
-            .any(|argument| self.drop_runs_crate_code(argument))
+        Ok(value)
     }
     /// Like record glue, a method on an enum may be needed at different
     /// arguments in the caller than in the checked implementation.

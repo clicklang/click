@@ -25,7 +25,6 @@
 //!
 //! Every other token is kept, with its position.
 
-use super::rust_reference_authority::{inherent_impl_at, path_type_name};
 use super::rust_trait_objects::{Spanned, is_ident, matching};
 use super::*;
 use crate::languages::interface::RecordLayout;
@@ -323,6 +322,48 @@ pub(super) fn signature_type(source: &[Spanned]) -> Option<String> {
         return None;
     }
     Some(name)
+}
+
+/// The receiver of an inherent or destructor implementation. Its type
+/// can be abstract (`impl<T> m::Cell<T>`) or already specialized.
+/// Trait objects have their own authority and dispatch rules.
+pub(super) struct ImplReceiver {
+    pub path: std::ops::Range<usize>,
+    pub name: String,
+    pub destructor: Option<crate::languages::rust::names::RustDestructor>,
+}
+
+pub(super) fn impl_receiver(source: &[Spanned], index: usize) -> Option<ImplReceiver> {
+    use crate::languages::rust::names::RustDestructor;
+    if !is_ident(source.get(index), "impl") {
+        return None;
+    }
+    let mut head = index + 1;
+    if matches!(source.get(head), Some((Token::LessThan, _))) {
+        head = matching(source, head)? + 1;
+    }
+    let destructor = is_ident(source.get(head + 1), "for");
+    let start = if destructor { head + 2 } else { head };
+    let mut end = start;
+    let mut pending = 0;
+    let name = type_at(source, &mut end, &mut pending)?;
+    if pending != 0 || !matches!(source.get(end), Some((Token::LBrace, _))) {
+        return None;
+    }
+    let destructor = if !destructor {
+        None
+    } else if is_ident(source.get(head), "Destruct") {
+        Some(RustDestructor::Glue(name.clone()))
+    } else if is_ident(source.get(head), "Drop") {
+        Some(RustDestructor::Drop(name.clone()))
+    } else {
+        return None;
+    };
+    Some(ImplReceiver {
+        path: start..end,
+        name,
+        destructor,
+    })
 }
 
 /// The same constructor pattern selects both the resource owned by an
@@ -708,18 +749,12 @@ impl Writer<'_> {
             if receiver.as_ref().is_some_and(|(_, close)| index > *close) {
                 receiver = None;
             }
-            if inherent_impl_at(source, index)
-                && let Some(open) = (index..source.len()).find(|&at| source[at].0 == Token::LBrace)
-                && let Some(close) = matching(source, open)
+            if let Some(implementation) = impl_receiver(source, index)
+                && implementation.destructor.is_none()
+                && let Some(close) = matching(source, implementation.path.end)
             {
-                // Finding the block's braces reads its header and its body
-                // once.
                 crate::instrumentation::record_deterministic_work(close - index);
-                let path = source[index + 1..open]
-                    .iter()
-                    .map(|(token, _)| token.clone())
-                    .collect::<Vec<_>>();
-                receiver = path_type_name(&path).map(|name| (name, close));
+                receiver = Some((implementation.name, close));
             }
             if let Some((access, field, ty, semicolon)) = owned_field(
                 source,

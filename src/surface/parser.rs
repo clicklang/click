@@ -2512,7 +2512,7 @@ impl Parser {
                     .or_default()
                     .entry(method.method)
                     .or_default()
-                    .insert(method.arguments);
+                    .insert(method.arguments, instance.clone());
             } else if let Some(arguments) =
                 crate::languages::rust::names::instance_type_arguments(instance, generic)
             {
@@ -2520,32 +2520,34 @@ impl Parser {
                     .entry(generic.clone())
                     .or_default()
                     .insert(arguments, parameters.clone());
-            } else if let Some((record, arguments)) =
-                crate::languages::rust::names::impl_instance_arguments(instance, generic)
-            {
-                impl_instances
-                    .entry(ImplKey::Inherent(record))
-                    .or_default()
-                    .entry(arguments)
-                    .or_default();
-            } else if let Some((implementation, arguments)) =
+            } else if let Some((implementation, arguments, method)) =
                 parser.rust_trait_instance(instance, generic)
             {
                 impl_instances
                     .entry(ImplKey::Trait(implementation))
                     .or_default()
                     .entry(arguments)
-                    .or_default();
+                    .or_default()
+                    .entry(method)
+                    .or_default()
+                    .insert(Vec::new(), instance.clone());
             }
         }
         for target in layouts.rust_destructor_instances {
             let (method, arguments) = target.split_instance();
             if !arguments.is_empty() {
+                let name = match target {
+                    crate::languages::rust::names::RustDestructor::Drop(_) => "drop",
+                    crate::languages::rust::names::RustDestructor::Glue(_) => "drop_glue",
+                };
                 impl_instances
                     .entry(ImplKey::Destructor(method))
                     .or_default()
                     .entry(arguments)
-                    .or_default();
+                    .or_default()
+                    .entry(name.into())
+                    .or_default()
+                    .insert(Vec::new(), target.contract_name());
             }
         }
         // An instance is only ever written out: one the sidecar writes is
@@ -2713,14 +2715,19 @@ impl Parser {
     /// The generic trait implementation whose method `generic` is, as
     /// `ImplKey::Trait` names it, and the trait's type arguments at its
     /// instance `instance`.
-    fn rust_trait_instance(&self, instance: &str, generic: &str) -> Option<(String, Vec<String>)> {
+    fn rust_trait_instance(
+        &self,
+        instance: &str,
+        generic: &str,
+    ) -> Option<(String, Vec<String>, String)> {
         use crate::languages::rust::names::{generic_interface_method, interface_instance};
         let interface = |name: &str| self.rust_declared_implementations.get(name);
         let ((_, method), _) = generic_interface_method(interface(generic)?)?;
         let (_, arguments) = interface_instance(interface(instance)?)?;
         let mut implementation = generic.strip_suffix(method.as_str())?.to_string();
         crate::languages::rust::names::push_path_segment(&mut implementation, "");
-        Some((implementation, arguments))
+        let name = crate::languages::rust::names::method_identifier(&method)?;
+        Some((implementation, arguments, name.to_string()))
     }
 
     fn new_with_layouts_and_aggregate_objects(
@@ -7369,6 +7376,7 @@ impl Parser {
             recursion_peers,
             signature,
             external,
+            generated_instance: external && written_instance,
             one_call_proof: false,
             tactic_procedure: false,
             requires,

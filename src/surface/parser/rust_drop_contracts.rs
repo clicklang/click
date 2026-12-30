@@ -93,6 +93,14 @@ impl DropContracts {
         Ok(())
     }
 
+    pub(super) fn method(&mut self, target: &str, tokens: Range<usize>) {
+        self.instances.push(Instance {
+            name: target.to_owned(),
+            tokens,
+            owner: None,
+        });
+    }
+
     pub(super) fn specialize(
         self,
         source: Vec<Spanned>,
@@ -297,19 +305,12 @@ fn destructor(
     at: usize,
     instance: bool,
 ) -> Option<(String, ConsumingMethod<'_>)> {
-    let mut head = at + 1;
-    if matches!(source.get(head), Some((Token::LessThan, _))) {
-        head = matching(source, head)? + 1;
-    }
-    if !is_ident(source.get(head), "Destruct") || !is_ident(source.get(head + 1), "for") {
+    let implementation = super::rust_type_resources::impl_receiver(source, at)?;
+    let method_name = implementation.destructor?;
+    let RustDestructor::Glue(_) = &method_name else {
         return None;
-    }
-    let mut open = head + 2;
-    let ty = type_at(source, &mut open, &mut 0)?;
-    if !matches!(source.get(open), Some((Token::LBrace, _))) {
-        return None;
-    }
-    let start = open + 1;
+    };
+    let start = implementation.path.end + 1;
     let external = instance && is_ident(source.get(start), "extern");
     let method = source.get(start + usize::from(external)..)?;
     // Address-taking destructors can require separate memory. An owned
@@ -321,11 +322,10 @@ fn destructor(
         return None;
     }
     let contract = instance_contract(&method[5..=matching(method, 5)?]);
-    let name = RustDestructor::Glue(ty.clone()).contract_name();
     Some((
-        ty,
+        implementation.name,
         ConsumingMethod {
-            name,
+            name: method_name.contract_name(),
             receiver: "self".into(),
             contract,
             requirements: OnceCell::new(),
@@ -469,6 +469,74 @@ impl Operations<'_> {
             callbacks.entry(caller.clone()).or_default().extend(edges);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::languages::interface::InterfaceType;
+
+    #[test]
+    fn a_record_contributes_one_grouped_predicate() {
+        let (tokens, positions) = tokenizer::tokenize(
+            "impl Destruct for Flag {
+                fn drop_glue(self) { requires self != Flag::Pending; }
+            }
+            fn f(x: Pair) { requires not Destruct::ready<Pair>(x); }",
+            None,
+        )
+        .unwrap();
+        let source = tokens.into_iter().zip(positions).collect::<Vec<_>>();
+        let flag = InterfaceType::Parameter(crate::kernel::TypeParameterName::intern("Flag"));
+        for (ty, field) in [("Flag", flag), ("u32", InterfaceType::UInt32)] {
+            let width = field.to_kernel_type().byte_width();
+            let layout = RecordLayout::from_explicit_fields(
+                vec![
+                    ("left".into(), field, 0, width),
+                    ("right".into(), field, width, width),
+                ],
+                2 * width,
+                width,
+            )
+            .unwrap()
+            .with_test_rust_field_type("left", ty.into())
+            .with_test_rust_field_type("right", ty.into());
+            let drops = DropContracts {
+                implementations: vec![0],
+                ..Default::default()
+            };
+            let (output, _) = drops
+                .specialize(
+                    source.clone(),
+                    BTreeSet::new(),
+                    &EnumInstances::new(),
+                    DropTypes {
+                        records: &BTreeMap::from([("Pair".to_string(), layout)]),
+                        ..Default::default()
+                    },
+                    &mut InterfaceCallbacks::new(),
+                )
+                .unwrap();
+            let after_not = output
+                .iter()
+                .position(|s| is_ident(Some(s), "not"))
+                .unwrap()
+                + 1;
+            if field == flag {
+                let close = matching(&output, after_not).unwrap();
+                assert_eq!(output[close + 1].0, Token::Semicolon);
+                assert_eq!(
+                    output[after_not..close]
+                        .iter()
+                        .filter(|s| is_ident(Some(s), "Pending"))
+                        .count(),
+                    2
+                );
+            } else {
+                assert!(is_ident(output.get(after_not), "true"));
+            }
+        }
     }
 }
 

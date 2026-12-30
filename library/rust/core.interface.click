@@ -245,12 +245,14 @@ fn Result::expect<T, E>(r: Result<T, E>) -> T {
     ensures forall (v: T) { r == Result<T, E>::Ok(v) implies result == old(v) };
 }
 
-// `Result::unwrap_or(r, d)` is the library's `result::unwrap_or`.
+// Ok moves the payload and drops the default. Err moves the default
+// and drops the error that was stored in the receiver.
 fn Result::unwrap_or<T, E>(r: Result<T, E>, d: T) -> T {
     consumes Result<T, E>(r);
     consumes T(d);
     produces T(result);
     requires (match r { Result::Ok(v) => true, Result::Err(e) => false }) implies Destruct::ready<T>(d);
+    requires forall (error: E) { r == Result<T, E>::Err(error) implies Destruct::ready<E>(error) };
     ensures result == click::rust::result::unwrap_or(r, d);
     ensures forall (v: T) { r == Result<T, E>::Ok(v) implies result == old(v) };
     ensures (match r { Result::Ok(v) => false, Result::Err(e) => true }) implies result == d;

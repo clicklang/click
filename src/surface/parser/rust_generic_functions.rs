@@ -378,9 +378,10 @@ struct Block<'a> {
 /// position.
 pub(super) type Instances = BTreeMap<Vec<String>, Vec<String>>;
 
-/// Each instance of an `impl` block, by its type arguments, with those of
-/// its methods that have type parameters of their own, by method.
-pub(super) type ImplInstances = BTreeMap<Vec<String>, BTreeMap<String, BTreeSet<Vec<String>>>>;
+/// Index the compiler's exact method target by the receiver's arguments,
+/// the method identifier and its own arguments (empty for a plain method).
+pub(super) type ImplInstances = BTreeMap<Vec<String>, MethodInstances>;
+type MethodInstances = BTreeMap<String, BTreeMap<Vec<String>, String>>;
 
 #[derive(Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(super) enum ImplKey {
@@ -469,7 +470,9 @@ pub(super) fn expand_generic_functions(
                     // generic methods have an instance that is not the
                     // definition.
                     let own = *arguments == block.arguments;
-                    if arguments.len() == block.arguments.len() && !(own && methods.is_empty()) {
+                    if arguments.len() == block.arguments.len()
+                        && (!own || (!methods.is_empty() && !block.generic_methods.is_empty()))
+                    {
                         drops.implementations.push(output.len());
                         written.insert(output.len());
                         impl_instance(
@@ -478,7 +481,7 @@ pub(super) fn expand_generic_functions(
                             &block,
                             arguments,
                             (methods, !own),
-                            (&mut output, &mut written),
+                            (&mut output, &mut written, &mut drops),
                         )?;
                     }
                 }
@@ -805,8 +808,12 @@ fn impl_instance(
     start: usize,
     block: &ImplBlock<'_>,
     arguments: &[String],
-    (methods, plain): (&BTreeMap<String, BTreeSet<Vec<String>>>, bool),
-    (tokens, written): (&mut Vec<Spanned>, &mut BTreeSet<usize>),
+    (methods, plain): (&MethodInstances, bool),
+    (tokens, written, drops): (
+        &mut Vec<Spanned>,
+        &mut BTreeSet<usize>,
+        &mut super::rust_drop_contracts::DropContracts,
+    ),
 ) -> Result<(), ClickError> {
     let position = source[start].1.clone();
     let types = type_arguments(arguments)?;
@@ -814,14 +821,21 @@ fn impl_instance(
     block.head.write(&types, tokens);
     tokens.push((Token::LBrace, position.clone()));
     for method in block.methods.iter().filter(|_| plain) {
+        let start = tokens.len();
         tokens.push((Token::Ident("extern".into()), method.source[0].1.clone()));
         method.write(&types, tokens);
+        if let Some((Token::Ident(name), _)) = method.source.get(1)
+            && let Some(target) = methods.get(name).and_then(|calls| calls.get(&[][..]))
+        {
+            drops.method(target, start..tokens.len());
+        }
     }
     for method in &block.generic_methods {
-        for own in methods.get(method.name).into_iter().flatten() {
+        for (own, target) in methods.get(method.name).into_iter().flatten() {
             if own.len() != method.parameters {
                 continue;
             }
+            let start = tokens.len();
             let position = &source[method.at].1;
             tokens.push((Token::Ident("extern".into()), position.clone()));
             written.insert(tokens.len());
@@ -829,6 +843,7 @@ fn impl_instance(
             write_instance_arguments(tokens, own, position);
             let types = [types.as_slice(), &type_arguments(own)?].concat();
             method.contract.write(&types, tokens);
+            drops.method(target, start..tokens.len());
         }
     }
     tokens.push((Token::RBrace, position));

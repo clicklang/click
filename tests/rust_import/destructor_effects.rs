@@ -1,53 +1,9 @@
 use super::*;
 
-const DESTRUCTOR_EFFECTS: &str =
-    include_str!("../../design/charon-trial/destructor-effects/values.click");
-
 #[test]
-fn charon_generic_destructors_use_the_declared_precondition() {
-    let p = Project::from_fixture("design/charon-trial/destructor-effects");
-    let source = DESTRUCTOR_EFFECTS;
-    fs::write(p.root.join("borrow.click"), source).unwrap();
-    let prepared = p.prepared().unwrap();
-    let verify = |sidecar: &str, function: &str| {
-        verify_rust_proof_after(
-            sidecar,
-            &prepared,
-            &format!("fn destructor_effects::{function}<"),
-        )
-    };
-
-    // The same captured Rust, including the same calls and drop sites.
-    // Removing just the domain breaks the proof of the body.
-    verify(source, "discard").unwrap_or_else(|e| panic!("{}", e.report()));
-    let unguarded = source.replacen("requires Destruct::ready<T>(x);", "", 1);
-    let error = verify(&unguarded, "discard").expect_err("ownership cannot establish readiness");
-    assert!(
-        error.report().contains("precondition clause"),
-        "{}",
-        error.report()
-    );
-
-    // A caller must obey even a stronger-than-necessary contract. The
-    // implementation of pass is available and does not drop anything.
-    let restricted = source.replacen(
-        "fn destructor_effects::pass<T>(x: T) -> T {",
-        "fn destructor_effects::pass<T>(x: T) -> T { requires Destruct::ready<T>(x);",
-        1,
-    );
-    let error = verify(&restricted, "relay").expect_err("use the contract of pass");
-    assert!(
-        error.report().contains("precondition clause"),
-        "{}",
-        error.report()
-    );
-}
-
-#[test]
-#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: generic drops, guards, callbacks and expanded proofs"]
 fn charon_generic_destructor_preconditions_follow_moves_and_calls() {
-    let source = DESTRUCTOR_EFFECTS;
+    let source = include_str!("../../design/charon-trial/destructor-effects/values.click");
     let prepared = replay_rust_functions(
         "destructor-effects",
         source,
@@ -64,9 +20,19 @@ fn charon_generic_destructor_preconditions_follow_moves_and_calls() {
             "select",
             "finish",
             "choose_ready",
+            "clear_wrapper",
         ],
     );
+    // The same captured Rust, including the same calls and drop sites.
+    // Ownership alone cannot justify discard. Even a stronger-than-needed
+    // precondition on pass has to be established by its caller.
     for (function, before, after) in [
+        ("discard", "requires Destruct::ready<T>(x);", ""),
+        (
+            "relay",
+            "fn destructor_effects::pass<T>(x: T) -> T {",
+            "fn destructor_effects::pass<T>(x: T) -> T { requires Destruct::ready<T>(x);",
+        ),
         (
             "keep_first",
             "requires Destruct::ready<U>(second);",
@@ -118,7 +84,7 @@ fn charon_generic_destructor_preconditions_follow_moves_and_calls() {
         assert_ne!(invalid, source);
         let head = format!("fn destructor_effects::{function}<");
         let error = verify_rust_proof_after(&invalid, &prepared, &head)
-            .expect_err("a consumed value needs its own guard");
+            .expect_err("the call must establish the declared precondition");
         assert!(
             error.report().contains("precondition clause"),
             "{function}: {}",
@@ -162,6 +128,20 @@ fn charon_generic_destructor_preconditions_follow_moves_and_calls() {
             "no audited live payload for {function}"
         );
     }
+    // The wrapper exercises the read of a whole T through a match
+    // binding and through a fresh pointer introduced by the call guard.
+    for (step, fact) in [
+        ("unfold", "contains(Box<T>(b), T("),
+        ("intro()", "destruct::ready<T>"),
+    ] {
+        assert!(
+            records.lines().any(|row| row.starts_with("same\t")
+                && row.contains("(in destructor_effects::clear_wrapper)")
+                && row.contains(&format!("\t{step}\t"))
+                && row.contains(fact)),
+            "missing wrapper round trip at {step}"
+        );
+    }
     let p = Project::from_fixture(directory);
     let output = Command::new(env!("CARGO_BIN_EXE_click"))
         .args(["verify", "--locked"])
@@ -192,7 +172,6 @@ fn charon_generic_destructor_preconditions_follow_moves_and_calls() {
     }
 }
 
-#[cfg(not(feature = "fast-gate"))]
 fn project(body: &str) -> Project {
     const GUARD: &str = "pub struct Guard<'a> { slot: &'a mut i32 }
         impl Drop for Guard<'_> { fn drop(&mut self) { *self.slot = 42; } }
@@ -216,7 +195,6 @@ fn project(body: &str) -> Project {
 }
 
 #[test]
-#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: live Charon extraction of generic destructor effects"]
 fn charon_generic_code_refuses_unaccounted_destructor_effects() {
     // Do not inspect discard to decide whether a given type argument
@@ -293,7 +271,6 @@ fn charon_generic_code_refuses_unaccounted_destructor_effects() {
 }
 
 #[test]
-#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: live Charon extraction of nested owners"]
 fn charon_generic_drop_requires_consuming_glue() {
     for ty in [
@@ -321,7 +298,6 @@ fn charon_generic_drop_requires_consuming_glue() {
 }
 
 #[test]
-#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: termination through unconditional generic cleanup"]
 fn charon_generic_drop_cannot_hide_recursion() {
     // There is no receiver guard or payload here. The dependency on
@@ -367,7 +343,6 @@ fn charon_generic_drop_cannot_hide_recursion() {
 // the permissions and proves 42. A consuming method can instead account
 // for cleanup confined to the value and what it owns.
 #[test]
-#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: moves and separate destructor effects"]
 fn charon_generic_drop_tracks_each_type_slot() {
     const GUARD_DROP: &str = r#"verifying "borrow.rs";
@@ -420,7 +395,6 @@ fn charon_generic_drop_tracks_each_type_slot() {
     assert!(ProgramVerificationSession::new_program_prepared(&sidecar("5"), &prepared).is_err());
 }
 #[test]
-#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: live Charon extraction of contract-selected operations"]
 fn charon_only_a_selected_operation_needs_a_consuming_contract() {
     let p = project(
@@ -455,7 +429,6 @@ fn charon_only_a_selected_operation_needs_a_consuming_contract() {
 }
 
 #[test]
-#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: conditional destruction through a library method"]
 fn charon_fallback_checks_the_branch_that_discards_it() {
     let p = project(
@@ -510,8 +483,57 @@ fn charon_fallback_checks_the_branch_that_discards_it() {
     }
 }
 
+// The type parameters can denote the same type. The two branches
+// consume different values, with a different precondition on each.
 #[test]
-#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: the selected destructor in Result::unwrap_or"]
+fn charon_result_fallback_drops_the_error_or_the_default() {
+    let p = project(
+        "pub enum Flag { Pending, Done }
+         impl Drop for Flag { fn drop(&mut self) {} }
+         fn recover<T, E>(r: Result<T, E>, d: T) -> T { r.unwrap_or(d) }
+         pub fn caller(x: Result<Flag, Flag>, y: Flag) -> Flag { recover(x, y) }",
+    );
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    let source = r#"verifying "borrow.rs";
+        impl Drop for guarded::Flag {
+            fn drop(&mut self) { ensures *self == old(*self); }
+        }
+        impl Destruct for guarded::Flag {
+            fn drop_glue(self) { requires self == guarded::Flag::Done; ensures true; }
+        }
+        fn guarded::recover<T, E>(r: Result<T, E>, d: T) -> T {
+            requires (match r { Result::Ok(v) => true, Result::Err(e) => false }) implies Destruct::ready<T>(d);
+            requires forall (error: E) { r == Result<T, E>::Err(error) implies Destruct::ready<E>(error) };
+            ensures (match r { Result::Ok(v) => false, Result::Err(e) => true }) implies result == d;
+        }
+        fn guarded::caller(x: Result<guarded::Flag, guarded::Flag>, y: guarded::Flag) -> guarded::Flag {
+            requires (match x { Result::Ok(v) => true, Result::Err(e) => false }) implies y == guarded::Flag::Done;
+            requires forall (error: guarded::Flag) { x == Result<guarded::Flag, guarded::Flag>::Err(error) implies error == guarded::Flag::Done };
+            ensures (match x { Result::Ok(v) => false, Result::Err(e) => true }) implies result == y;
+        }
+    "#;
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    for (head, condition) in [
+        ("fn guarded::recover<", "Destruct::ready<T>(d)"),
+        ("fn guarded::recover<", "Destruct::ready<E>(error)"),
+        ("fn guarded::caller(", "y == guarded::Flag::Done"),
+        ("fn guarded::caller(", "error == guarded::Flag::Done"),
+    ] {
+        let wrong = source.replace(condition, "true");
+        let error = verify_rust_proof_after(&wrong, &prepared, head)
+            .expect_err("each discarded value needs its own guard");
+        assert!(
+            error.report().contains("precondition clause"),
+            "{condition}: {}",
+            error.report()
+        );
+    }
+}
+
+#[test]
 #[ignore = "nightly: operations available through receiver types"]
 fn charon_contracts_can_select_methods_from_signatures_and_fields() {
     let p = project(
@@ -529,4 +551,131 @@ fn charon_contracts_can_select_methods_from_signatures_and_fields() {
     "#;
     ProgramVerificationSession::new_program_prepared(sidecar, p.prepared().unwrap())
         .unwrap_or_else(|error| panic!("{}", error.report()));
+}
+
+#[test]
+#[ignore = "nightly: consuming contracts at both lists of method arguments"]
+fn charon_generic_method_selects_the_argument_destructor() {
+    let contract = r#"verifying "borrow.rs";
+        impl Drop for guarded::Flag {
+            fn drop(&mut self) { ensures *self == old(*self); }
+        }
+        impl Destruct for guarded::Flag {
+            fn drop_glue(self) { requires self == guarded::Flag::Done; ensures true; }
+        }
+        impl<A: Copy> guarded::Cell<A> {
+            fn release<B>(&self, x: B) -> A {
+                views *self;
+                requires Destruct::ready<B>(x);
+                ensures result == self.tag;
+            }
+        }
+        fn guarded::caller(c: &guarded::Cell<u32>, x: guarded::Flag) -> u32 {
+            views *c;
+            requires x == guarded::Flag::Done;
+            ensures result == c.tag;
+        }
+    "#;
+    for action in ["", "Cell { tag: 5u32 }.release(Flag::Done);"] {
+        let p = project(&format!(
+            "pub struct Cell<A> {{ pub tag: A }}
+             impl<A: Copy> Cell<A> {{
+                 pub fn release<B>(&self, x: B) -> A {{ drop(x); self.tag }}
+             }}
+             pub enum Flag {{ Done, Pending }}
+             impl Drop for Flag {{ fn drop(&mut self) {{ {action} }} }}
+             pub fn caller(c: &Cell<u32>, x: Flag) -> u32 {{ c.release(x) }}"
+        ));
+        p.refresh().unwrap();
+        let prepared = p.prepared().unwrap();
+        if action.is_empty() {
+            ProgramVerificationSession::new_program_prepared(contract, &prepared)
+                .unwrap_or_else(|error| panic!("{}", error.report()));
+            let wrong = contract.replace("requires x == guarded::Flag::Done;", "");
+            let error = verify_rust_proof_after(&wrong, &prepared, "fn guarded::caller(")
+                .expect_err("the receiver is Copy but the argument has a guarded destructor");
+            assert!(
+                error.report().contains("precondition clause"),
+                "{}",
+                error.report()
+            );
+        } else {
+            // Even an unconditional specialization must retain the call
+            // edge from the method instance to the argument's destructor.
+            let plain = contract.replace("requires self == guarded::Flag::Done;", "");
+            let error = ProgramVerificationSession::new_program_prepared(&plain, &prepared)
+                .err()
+                .expect("release calls the same destructor again");
+            let report = error.report();
+            let report = click::languages::rust::names::display_rust_names(&report);
+            assert!(
+                report.contains("could not certify termination") && report.contains("release"),
+                "{report}"
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "nightly: consuming contracts at types without a resource"]
+fn charon_specialization_can_erase_ownership_but_keep_a_value_guard() {
+    let p = project(
+        "pub enum Flag { Done, Pending }
+         impl Drop for Flag { fn drop(&mut self) {} }
+         pub enum Choice<A> { Left(A), Empty }
+         pub fn caller(r: Wrap<Flag>, e: Choice<Flag>, v: &Vec<Flag>) -> usize {
+             discard(r);
+             discard(e);
+             discard(1u32);
+             let _it = v.iter();
+             v.len()
+         }",
+    );
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    let contract = r#"verifying "borrow.rs";
+        impl Drop for guarded::Flag {
+            fn drop(&mut self) { ensures *self == old(*self); }
+        }
+        impl Destruct for guarded::Flag {
+            fn drop_glue(self) { requires self == guarded::Flag::Done; ensures true; }
+        }
+        fn guarded::discard<T>(x: T) {
+            consumes T(x);
+            requires Destruct::ready<T>(x);
+        }
+        fn guarded::caller(r: guarded::Wrap<guarded::Flag>,
+                           e: guarded::Choice<guarded::Flag>, v: &Vec<guarded::Flag>) -> usize {
+            requires r.value == guarded::Flag::Done;
+            requires Destruct::ready<guarded::Choice<guarded::Flag>>(e);
+            ensures result == v.len();
+        }
+    "#;
+    for owner in ["consumes T(x);", ""] {
+        let source = contract.replace("consumes T(x);", owner);
+        ProgramVerificationSession::new_program_prepared(&source, &prepared)
+            .unwrap_or_else(|error| panic!("{}", error.report()));
+    }
+    for condition in [
+        "requires r.value == guarded::Flag::Done;",
+        "requires Destruct::ready<guarded::Choice<guarded::Flag>>(e);",
+    ] {
+        let wrong = contract.replace(condition, "");
+        let error = verify_rust_proof_after(&wrong, &prepared, "fn guarded::caller(")
+            .expect_err("consuming no memory still requires the destructor's precondition");
+        assert!(
+            error.report().contains("precondition clause"),
+            "{}",
+            error.report()
+        );
+    }
+    let empty = contract.replace("ensures true;", "");
+    let error = ProgramVerificationSession::new_program_prepared(&empty, &prepared)
+        .err()
+        .expect("a written contract still needs a claim");
+    assert!(
+        error.report().contains("must contain at least one"),
+        "{}",
+        error.report()
+    );
 }

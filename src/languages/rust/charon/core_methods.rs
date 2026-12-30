@@ -250,8 +250,7 @@ impl Adapter<'_> {
                 a::TyKind::Ref(_, text, a::RefKind::Shared) if matches!(text.kind(), a::TyKind::Adt(r) if r.builtin == Some(a::BuiltinAdt::Str))),
             _ => false,
         };
-        if error.as_ref().is_some_and(|ty| !ty.is_scalar())
-            || callee.signature.is_unsafe
+        if callee.signature.is_unsafe
             || call.safety == a::CallSafety::Unsafe
             || !pointer.generics.const_generics.is_empty()
             || receiver

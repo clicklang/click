@@ -173,7 +173,9 @@ Ordinary sidecar functions use the language parser as before.
 - Moving an owner imposes no readiness condition by itself. `mem::swap`
   states the permissions and writes for exchanging the two values.
   `Option::unwrap_or` consumes both inputs and requires readiness of
-  the default only on `Some`. The ordinary call checks these clauses.
+  the default only on `Some`. `Result::unwrap_or` requires readiness
+  of the default on `Ok` and the error on `Err`. The ordinary call
+  checks these clauses.
 - `loan` selects a backing and whether the expiry contract needs the result.
   The companion receives the saved inputs and, for a mutable owner, the
   receiver's entry value. An inherited loan also carries the parent's

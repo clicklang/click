@@ -12804,6 +12804,7 @@ fn Result::unwrap_or<T, E>(r: Result<T, E>, d: T) -> T {
     consumes T(d);
     produces T(result);
     requires (match r { Result::Ok(v) => true, Result::Err(e) => false }) implies Destruct::ready<T>(d);
+    requires forall (error: E) { r == Result<T, E>::Err(error) implies Destruct::ready<E>(error) };
     ensures result == click::rust::result::unwrap_or(r, d);
     ensures forall (v: T) { r == Result<T, E>::Ok(v) implies result == old(v) };
     ensures (match r { Result::Ok(v) => false, Result::Err(e) => true }) implies result == d;
@@ -12818,12 +12819,12 @@ An option's `unwrap` and `expect` transfer the contents of an owner
 intact, including the allocation inside a nested `Some(Some(b))`.
 `unwrap_or` also consumes the default. For `Some` or `Ok`, prove
 `Destruct::ready<T>(d)` because the call destroys the default. For
-`None` or `Err`, the default becomes the result. Only the selected
-result returns its type resource. The equality with `old(v)` preserves the payload's
+`None` or `Err`, the default becomes the result. On `Err(error)` the
+call destroys `error`, so prove `Destruct::ready<E>(error)`. Only the
+selected result returns its type resource. The equality with `old(v)` preserves the payload's
 value across the call, including the cell of a box. When the default
 is selected, `result == d` gives the corresponding guarantee for it.
-Scalar arguments transfer no resources. The error type of these `Result`
-methods must be a scalar.
+Scalar arguments transfer no resources.
 
 **Kind:** Rust core model. Each declaration is an explicit verification assumption, reported as `Rust core`.
 

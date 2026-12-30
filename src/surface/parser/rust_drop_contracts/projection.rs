@@ -2,6 +2,7 @@
 //! describe a deep or shared graph, even for a small Rust expression.
 //! Walk it on a work list, writing each guard in declaration order.
 
+use super::super::rust_reference_authority::DeclaredRustType;
 use super::*;
 use std::rc::Rc;
 
@@ -94,8 +95,13 @@ enum Part<'a> {
         context: Context,
         before: usize,
         start: usize,
+        depth: usize,
     },
-    EndMethod(&'a ConsumingMethod<'a>, usize, bool),
+    EndGroup {
+        method: Option<&'a ConsumingMethod<'a>>,
+        start: usize,
+        grouped: bool,
+    },
     Clause(&'a Requirement, Rc<[Spanned]>, usize),
     Text(Vec<Spanned>),
     EndClause {
@@ -174,7 +180,14 @@ impl Operations<'_> {
                         context,
                         before,
                         start,
+                        depth: projection.depth,
                     });
+                    // We can lift a universal through a structural field
+                    // or a match arm. An arbitrary subexpression can be
+                    // negative. Keep its quantifiers inside that expression.
+                    if matches!(context, Context::Expression) {
+                        projection.depth = 0;
+                    }
                     if let Some(method) = self.methods.get(&ty) {
                         if direct {
                             edges.insert(method.name.clone());
@@ -189,7 +202,11 @@ impl Operations<'_> {
                             if grouped {
                                 out.push(projection.token(LParen));
                             }
-                            pending.push(EndMethod(method, start, grouped));
+                            pending.push(EndGroup {
+                                method: Some(method),
+                                start,
+                                grouped,
+                            });
                             let value: Rc<[Spanned]> = value.into();
                             pending.extend(
                                 required.iter().rev().map(|requirement| {
@@ -233,7 +250,20 @@ impl Operations<'_> {
                             ));
                         }
                         Some(ValueShape::Record(layout)) => {
-                            for (field, layout) in layout.fields_in_order().into_iter().rev() {
+                            // A structural operation is a single predicate
+                            // even when several fields add conjuncts.
+                            let fields = layout.fields_in_order();
+                            let grouped = fields.len() > 1;
+                            if grouped {
+                                out.push(projection.token(LParen));
+                            }
+                            pending.push(EndGroup {
+                                method: None,
+                                start,
+                                grouped,
+                            });
+                            let first = out.len();
+                            for (field, layout) in fields.into_iter().rev() {
                                 let Some(child) = layout.rust_type() else {
                                     continue;
                                 };
@@ -248,14 +278,15 @@ impl Operations<'_> {
                                     ty: child.into(),
                                     value: item,
                                     direct,
-                                    context: Context::Field(start),
+                                    context: Context::Field(first),
                                 });
                             }
                         }
                         Some(ValueShape::Declared(resource)) => {
-                            let Some(Some(cell)) = super::super::rust_reference_authority::DeclaredRustType::of_instance(&resource).owned_cell() else {
-                            return Err(missing(projection.position, &ty));
-                        };
+                            let declared = DeclaredRustType::of_instance(&resource);
+                            let Some(Some(cell)) = declared.owned_cell() else {
+                                return Err(missing(projection.position, &ty));
+                            };
                             // Use the same `owns T(*self)` as transfers and equality.
                             let mut item = vec![projection.token(Star), projection.token(LParen)];
                             item.extend(value);
@@ -287,7 +318,9 @@ impl Operations<'_> {
                     context,
                     before,
                     start,
+                    depth,
                 } => {
+                    projection.depth = depth;
                     projection.active.remove(&ty);
                     if out.len() == start {
                         projection.unconditional.insert(ty, direct);
@@ -299,10 +332,16 @@ impl Operations<'_> {
                         terms += 1;
                     }
                 }
-                EndMethod(method, start, grouped) => {
+                EndGroup {
+                    method,
+                    start,
+                    grouped,
+                } => {
                     if out.len() == start + usize::from(grouped) {
                         out.truncate(start);
-                        method.unconditional.set(true);
+                        if let Some(method) = method {
+                            method.unconditional.set(true);
+                        }
                     } else if grouped {
                         out.push(projection.token(RParen));
                     }

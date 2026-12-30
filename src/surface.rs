@@ -2005,6 +2005,9 @@ pub struct FunctionBlock {
     local_object_names: std::sync::Arc<BTreeSet<String>>,
     signature: FunctionSignature,
     external: bool,
+    /// An instance generated from a generic contract. Substitution may
+    /// erase every transfer when the type argument owns no resources.
+    generated_instance: bool,
     /// Internal source grouping for an `executes` theorem's call and return.
     /// The kernel still checks the complete ordinary statement sequence.
     one_call_proof: bool,
@@ -13299,6 +13302,7 @@ impl FunctionBlock {
             ));
         }
         let mut alias = self.external_contract_as(name);
+        alias.generated_instance = true;
         for (parameter, interface_type) in
             alias.signature.parameters.iter_mut().zip(parameter_types)
         {

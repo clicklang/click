@@ -237,33 +237,53 @@ fn owned_vectors::owners<T>(x: T, y: T) -> T {
     step_until(function.exit);
 }
 
+// The vector's slot is disjoint from the box. The push moves x intact.
 fn owned_vectors::discard<T>(x: Option<Box<T>>) {
-    requires forall (value: T) { Destruct::ready<T>(value) };
+    requires Destruct::ready<Option<Box<T>>>(x);
 } by {
-    step_until(call(Vec::drop<core::option::Option<Box<T>>>, 0).entry);
-    have vec::len(v) == 1u64;
-    have vec::get(v, 0u64) == x;
-    have forall (j: usize) { j < vec::len(v) implies Destruct::ready<Option<Box<T>>>(vec::get(v, j)) } by {
-        intro() {
-            intro() {
-                apply(singleton_index(j));
-                have vec::get(v, j) == x;
-                rewrite(vec::get(v, j), x);
-                match x {
-                    Option::Some(b) => {
-                        instantiate(forall (value: T) { Destruct::ready<T>(value) }, *b);
-                        rewrite(x, Option<Box<T>>::Some(b));
+    step_until(statement(1).call(0).entry);
+    match x {
+        Option::Some(b) => {
+            unfold(Option<Box<T>>(x));
+            unfold(Box<T>(b));
+            have separate(Vec<Option<Box<T>>>(v), memory((b as (uint8*))[0..sizeof(T)]));
+            have separate(memory(v), memory((b as (uint8*))[0..sizeof(T)]));
+            have separate(statement(0).region(3).footprint, memory((b as (uint8*))[0..sizeof(T)]));
+            have *b == old(*b);
+            fold(Box<T>(b));
+            fold(Option<Box<T>>(x));
+            step_until(call(Vec::drop<core::option::Option<Box<T>>>, 0).entry);
+            have *b == at(statement(1).call(0).entry, *b);
+            have Destruct::ready<T>(*b);
+            have vec::len(v) == 1u64;
+            have vec::get(v, 0u64) == Option<Box<T>>::Some(b);
+            have forall (j: usize) { j < vec::len(v) implies Destruct::ready<Option<Box<T>>>(vec::get(v, j)) } by {
+                intro() {
+                    intro() {
+                        apply(singleton_index(j));
+                        have vec::get(v, j) == Option<Box<T>>::Some(b);
                         close();
-                    },
-                    Option::None => {
-                        rewrite(x, Option<Box<T>>::None);
-                        close();
-                    },
+                    }
                 }
             }
-        }
+            step_until(function.exit);
+        },
+        Option::None => {
+            step_until(call(Vec::drop<core::option::Option<Box<T>>>, 0).entry);
+            have vec::len(v) == 1u64;
+            have vec::get(v, 0u64) == Option<Box<T>>::None;
+            have forall (j: usize) { j < vec::len(v) implies Destruct::ready<Option<Box<T>>>(vec::get(v, j)) } by {
+                intro() {
+                    intro() {
+                        apply(singleton_index(j));
+                        have vec::get(v, j) == Option<Box<T>>::None;
+                        close();
+                    }
+                }
+            }
+            step_until(function.exit);
+        },
     }
-    step_until(function.exit);
 }
 
 fn owned_vectors::scalar(x: u32) -> u32 {

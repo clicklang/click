@@ -8630,7 +8630,7 @@ fn charon_composable_drop_checks_the_active_payload_and_every_live_element() {
     verify_and_replay_rust_contract(
         source,
         &prepared,
-        "requires forall (z: T) { Destruct::ready<T>(z) };\n    } ‸by {",
+        "requires forall (p: Box<T>) { self == composable_drop::Cleanup<T>::Value(p) implies Destruct::ready<T>(*p) };\n    } ‸by {",
     );
     let records = check_rust_round_trip("design/charon-trial/composable-drop", "slot.click");
     assert!(
@@ -8672,7 +8672,7 @@ fn charon_composable_drop_checks_the_active_payload_and_every_live_element() {
         ),
         (
             "fn composable_drop::optional_batch<",
-            "x != composable_drop::Cleanup<U>::Pending and Destruct::ready<U>(z)",
+            "x != composable_drop::Cleanup<U>::Pending",
             "true",
             "precondition clause",
         ),
@@ -8699,7 +8699,7 @@ fn charon_composable_drop_checks_the_active_payload_and_every_live_element() {
         // Neither field of Pair can stand in for the other one.
         (
             "fn composable_drop::parcels<",
-            "y != composable_drop::Cleanup<U>::Pending and Destruct::ready<U>(w)",
+            "y == composable_drop::Cleanup<U>::Value(w) implies Destruct::ready<U>(*w)",
             "true",
             "precondition clause",
         ),
@@ -9505,6 +9505,7 @@ fn charon_vector_proofs_expand_and_replay() {
             "boxed",
             "owners",
             "pop_wrap",
+            "discard",
             "move_one",
         ],
     );
@@ -12731,6 +12732,7 @@ mod capturing_closures;
 mod closures;
 #[path = "rust_import/core_methods.rs"]
 mod core_methods;
+#[cfg(not(feature = "fast-gate"))]
 #[path = "rust_import/destructor_effects.rs"]
 mod destructor_effects;
 #[path = "rust_import/early_exits.rs"]

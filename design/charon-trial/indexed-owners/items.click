@@ -137,6 +137,8 @@ fn indexed_owners::take_middle<T>(q: &mut VecDeque<Option<Box<T>>>) -> Option<Bo
 impl<T> Drop for indexed_owners::Cleanup<T> {
     fn drop(&mut self) {
         requires *self != indexed_owners::Cleanup<T>::Pending;
+        requires forall (p: Box<T>) { *self == indexed_owners::Cleanup<T>::Ready(p) implies Destruct::ready<T>(*p) };
+        ensures forall (p: Box<T>) { *self == indexed_owners::Cleanup<T>::Ready(p) implies Destruct::ready<T>(*p) };
         ensures *self == old(*self);
     } by {
         match *self {
@@ -149,7 +151,7 @@ impl<T> Drop for indexed_owners::Cleanup<T> {
 impl<T> Destruct for indexed_owners::Cleanup<T> {
     fn drop_glue(self) {
         requires self != indexed_owners::Cleanup<T>::Pending;
-        requires forall (z: T) { Destruct::ready<T>(z) };
+        requires forall (p: Box<T>) { self == indexed_owners::Cleanup<T>::Ready(p) implies Destruct::ready<T>(*p) };
     } by {
         step_until(call(indexed_owners::Cleanup<T>::drop, 0).entry);
         step();
@@ -157,7 +159,8 @@ impl<T> Destruct for indexed_owners::Cleanup<T> {
             indexed_owners::Cleanup::Ready(b) => {
                 unfold(indexed_owners::Cleanup<T>(self));
                 unfold(Box<T>(b));
-                instantiate(forall (z: T) { Destruct::ready<T>(z) }, *b);
+                instantiate(forall (p: Box<T>) { self == indexed_owners::Cleanup<T>::Ready(p) implies Destruct::ready<T>(*p) }, b);
+                have Destruct::ready<T>(*b);
                 step_until(function.exit);
             },
             indexed_owners::Cleanup::Pending => { have false; step_until(function.exit); },
@@ -166,11 +169,12 @@ impl<T> Destruct for indexed_owners::Cleanup<T> {
 }
 
 fn indexed_owners::rows<T>(q: VecDeque<Option<Vec<indexed_owners::Cleanup<T>>>>) {
-    requires forall (j: usize) { j < deque::count(q) implies forall (k: usize) { forall (z: T) {
+    requires forall (j: usize) { j < deque::count(q) implies forall (k: usize) { forall (z: Box<T>) {
         match deque::item(q, j) {
             Option::None => true,
             Option::Some(row) => (k < vec::len(row) implies
-                vec::get(row, k) != indexed_owners::Cleanup<T>::Pending and Destruct::ready<T>(z)),
+                vec::get(row, k) != indexed_owners::Cleanup<T>::Pending and
+                (vec::get(row, k) == indexed_owners::Cleanup<T>::Ready(z) implies Destruct::ready<T>(*z))),
         }
     } } };
 } by {
@@ -178,11 +182,12 @@ fn indexed_owners::rows<T>(q: VecDeque<Option<Vec<indexed_owners::Cleanup<T>>>>)
 }
 
 fn indexed_owners::columns<T>(v: Vec<Option<VecDeque<indexed_owners::Cleanup<T>>>>) {
-    requires forall (j: usize) { j < vec::len(v) implies forall (k: usize) { forall (z: T) {
+    requires forall (j: usize) { j < vec::len(v) implies forall (k: usize) { forall (z: Box<T>) {
         match vec::get(v, j) {
             Option::None => true,
             Option::Some(column) => (k < deque::count(column) implies
-                deque::item(column, k) != indexed_owners::Cleanup<T>::Pending and Destruct::ready<T>(z)),
+                deque::item(column, k) != indexed_owners::Cleanup<T>::Pending and
+                (deque::item(column, k) == indexed_owners::Cleanup<T>::Ready(z) implies Destruct::ready<T>(*z))),
         }
     } } };
 } by {

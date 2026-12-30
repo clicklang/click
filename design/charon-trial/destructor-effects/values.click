@@ -117,3 +117,32 @@ fn destructor_effects::choose_ready<A>(a: destructor_effects::Cleanup<A>, b: des
     ensures keep_b == true implies result == b;
     ensures keep_b == false implies result == a;
 }
+
+// A record combines the requirements of its fields. The move into the
+// argument slot copies the record while leaving the pointee unchanged.
+fn destructor_effects::clear_wrapper<T>(v: destructor_effects::Wrapper<destructor_effects::Cleanup<T>>) {
+    requires Destruct::ready<destructor_effects::Wrapper<destructor_effects::Cleanup<T>>>(v);
+} by {
+    step();
+    match v.field {
+        destructor_effects::Cleanup::Ready(b) => {
+            unfold(destructor_effects::Cleanup<T>(v.field));
+            unfold(Box<T>(b));
+            instantiate(forall (p: Box<T>) {
+                old(v.field) == destructor_effects::Cleanup<T>::Ready(p) implies Destruct::ready<T>(old(*p))
+            }, b);
+            step_until(call(0).entry);
+            have separate(
+                memory((statement(0).region(3).result as (uint8*))[0..sizeof(destructor_effects::Wrapper<destructor_effects::Cleanup<T>>)]),
+                memory((b as (uint8*))[0..sizeof(T)])
+            );
+            have separate(statement(0).region(4).footprint, memory((b as (uint8*))[0..sizeof(T)]));
+            have *b == old(*b);
+            have v.field == destructor_effects::Cleanup<T>::Ready(b);
+            fold(Box<T>(b));
+            fold(destructor_effects::Cleanup<T>(v.field));
+            step_until(function.exit);
+        },
+        destructor_effects::Cleanup::Pending => { have false; step_until(function.exit); },
+    }
+}

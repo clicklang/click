@@ -41,8 +41,8 @@ fn removal::remove_slot<T>(v: &mut Vec<Option<Box<T>>>, i: usize) -> Option<Box<
 // Removing the middle shifts the last element down. Pop returns that
 // element while the first remains in the vector and the middle is dropped.
 fn removal::middle<T>(v: &mut Vec<Option<Box<T>>>) -> Option<Box<T>> {
-    requires forall (q: Box<T>) { v[1u64] == Option<Box<T>>::Some(q) implies Destruct::ready<T>(*q) };
     requires v.len() == 3u64;
+    requires forall (q: Option<Box<T>>) { v[1u64] == q implies Destruct::ready<Option<Box<T>>>(q) };
     ensures result == old(v[2u64]);
     ensures v.len() == 1u64;
     ensures v[0u64] == old(v[0u64]);
@@ -78,7 +78,7 @@ fn removal::middle<T>(v: &mut Vec<Option<Box<T>>>) -> Option<Box<T>> {
             unfold(Option<Box<T>>(removed));
             unfold(Box<T>(p));
             have old(v[1u64]) == Option<Box<T>>::Some(p);
-            instantiate(forall (q: Box<T>) { old(v[1u64]) == Option<Box<T>>::Some(q) implies Destruct::ready<T>(old(*q)) }, p);
+            instantiate(forall (q: Option<Box<T>>) { old(v[1u64]) == q implies old(Destruct::ready<Option<Box<T>>>(q)) }, Option<Box<T>>::Some(p));
             have Destruct::ready<T>(old(*p));
             have separate(memory(*v), memory((p as (uint8*))[0..sizeof(T)]));
             have *p == at(two, *p);
