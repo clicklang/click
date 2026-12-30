@@ -362,7 +362,8 @@ known to a proof. After an `if`, a value `b->p` had on one path counts as freed
 on both. Where one arm replaced `b->p` and the old pointer is used only under
 the same condition, split the proof on the condition before the first of the two
 `if`s, with `if c != 0 { ... } else { ... }`
-(`mdtests/a_pointer_read_before_an_arm_replaced_it_in_a_folded_box_is_used_there.md`).
+(`mdtests/a_pointer_read_before_an_arm_replaced_it_in_a_folded_box_is_used_there.md`,
+`mdtests/a_pointer_read_before_an_arm_replaced_it_in_a_folded_box_is_freed_on_the_other_path.md`).
 
 This does not yet cover:
 
