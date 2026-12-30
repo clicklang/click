@@ -187,6 +187,71 @@ fn an_offset_of_many_indexes_is_summed_linearly() {
     }
 }
 
+/// `base + 4 + i * 4` in `base[0..n]`, beside other bounded values and more
+/// bounds of `i` and `n` themselves, whether the access fits or not.
+#[test]
+fn a_wide_index_past_a_start_reads_only_its_own_bounds() {
+    let int32 = MachineIntegerType::Int32;
+    let work = |unrelated: u64, related: u64| {
+        let _session = VerificationSession::enter();
+        let index = |id| t::uint64_var(Variable(id));
+        let below = |index: &KernelTerm, high| {
+            t::conditions::uint64_less_equal(index.clone(), t::uint64_literal(high))
+        };
+        let (i, n) = (
+            index(1018700),
+            t::machine_variable(int32, Variable(1018701)),
+        );
+        let at_least = |low: u64| {
+            crate::kernel::machine_integer::comparison::condition_for_operand_views(
+                int32,
+                CompareRelation::LessEqual,
+                [
+                    MachineOperandView::Shared(&int32_literal(low as u32)),
+                    MachineOperandView::Shared(&n),
+                ],
+            )
+        };
+        let mut facts = PureFactContext::new()
+            .assume_condition_field(below(&i, 4), true)
+            .assume_condition_field(at_least(600), true);
+        for other in 0..unrelated {
+            facts = facts.assume_condition_field(below(&index(1019000 + other), other), true);
+        }
+        for other in 0..related {
+            facts = facts
+                .assume_condition_field(below(&i, 5 + other), true)
+                .assume_condition_field(at_least(other), true);
+        }
+        let base = Address::new("wide_past_a_start".into(), AddressOffset::constant(0));
+        let i = MachineOperandView::Shared(&i).retain(MachineIntegerType::UInt64);
+        let access = base.offset_by_bytes(4).with_offset(AddressOffset::add(
+            AddressOffset::constant(4),
+            AddressOffset::int64_scaled(i, 4, true),
+        ));
+        let zero = int32_literal(0);
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            let within = |start: &KernelTerm| {
+                facts.bounded_access_in_range(
+                    &access,
+                    4,
+                    &base,
+                    [start, &n].map(MachineOperandView::Shared),
+                    4,
+                )
+            };
+            assert!(within(&zero));
+            assert!(!within(&int32_literal(2)));
+        });
+        work
+    };
+    let expected = work(1, 1);
+    for size in [16, 128] {
+        assert!(work(size, 1) <= expected + 8, "unrelated {size}");
+        assert!(work(1, size) <= expected + 8, "related {size}");
+    }
+}
+
 /// A resource step tests an access against every range it holds, and most
 /// ranges refuse it by order. Whether the end of a two-element access fits an
 /// `int32` is a full decision, which once doubled the work of folding many

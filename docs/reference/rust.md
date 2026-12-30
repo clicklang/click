@@ -1020,7 +1020,9 @@ The struct's own methods are written once in a generic `impl` block,
 { ... } }`, named `generic_structs::Cell<T>::get`; a call at `u32` calls
 `generic_structs::Cell<u32>::get`, whose contract is the block's at `u32`,
 and an `impl` block at an instance, `impl generic_structs::Cell<u32>`, is
-refused. A generic struct's field can have a parameter, scalar, enum,
+refused. A method can have type parameters of its own, `fn beside<U: Copy>(&self,
+x: U) -> U`, in a generic `impl` block or a plain one; its contract is also
+written once, and a call uses it at the types of both lists. A generic struct's field can have a parameter, scalar, enum,
 vector or box type. Its inherent `impl` blocks name its parameters in
 order, and it has no `Drop`
 ([`design/charon-trial/generic-structs`](https://github.com/clicklang/click/blob/master/design/charon-trial/generic-structs/cells.click)).
