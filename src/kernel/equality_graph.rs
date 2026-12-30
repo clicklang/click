@@ -735,6 +735,26 @@ const DISPLACED_STEPS: usize = 4;
 /// stated from each other, as `e == a + 1` beside `a == e - 1`, lead back to
 /// the start, and then all of them stand on the same one.
 pub(in crate::kernel) fn undisplaced_in(graph: &EqualityGraph, base: &Address) -> (Address, i128) {
+    undisplaced_through(graph, base, undisplaced)
+}
+
+/// [`undisplaced_in`], where an index the facts give a value is a constant
+/// too: with `x == p + j` and `j == 1`, `x + k` is one element after `p` when
+/// `k == 0`. One more lookup for each index written in a sum followed.
+pub(in crate::kernel) fn undisplaced_by_known_indices(
+    graph: &EqualityGraph,
+    base: &Address,
+) -> (Address, i128) {
+    undisplaced_through(graph, base, |place| {
+        undisplaced(&place.with_offset(graph.known_indices_in(&place.offset)))
+    })
+}
+
+fn undisplaced_through(
+    graph: &EqualityGraph,
+    base: &Address,
+    undisplaced: impl Fn(&Address) -> (Address, i128),
+) -> (Address, i128) {
     let mut place = undisplaced(base);
     if !graph
         .state
@@ -1911,6 +1931,38 @@ impl EqualityGraph {
             return None;
         }
         self.constant_gap(pointer, base)
+    }
+
+    /// `offset` with each 32-bit index the facts give a value written as that
+    /// many bytes, constants last. One lookup for each index in it.
+    fn known_indices_in(&self, offset: &AddressOffset) -> AddressOffset {
+        use crate::kernel::assumptions::SignedConstantResolution::Known;
+        let (mut pending, mut kept, mut bytes) = (vec![offset], Vec::new(), 0_i64);
+        while let Some(part) = pending.pop() {
+            crate::instrumentation::record_deterministic_work(1);
+            let known = match part.view() {
+                OffsetView::Add(left, right) => {
+                    pending.extend([right, left]);
+                    continue;
+                }
+                OffsetView::Constant(bytes) => Some(bytes),
+                OffsetView::Int32Scaled { index, byte_width } => self
+                    .scalar_normalization_class_view(index.operand_view())
+                    .and_then(|(_, constant)| match constant {
+                        Known(index) => index.checked_mul(byte_width),
+                        _ => None,
+                    }),
+                _ => None,
+            };
+            match known.and_then(|known| bytes.checked_add(known)) {
+                Some(sum) => bytes = sum,
+                None => kept.push(part.clone()),
+            }
+        }
+        kept.into_iter()
+            .chain([AddressOffset::constant(bytes)])
+            .reduce(AddressOffset::add)
+            .expect("the constant part")
     }
 
     /// How many bytes `pointer` is after `base`, whichever names they are written
