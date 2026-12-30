@@ -1096,6 +1096,68 @@ pub(in crate::kernel) fn blocks_held<'a>(
         .collect()
 }
 
+/// Those of `blocks` that nothing in `returned` may hold. A resource may hold a
+/// block that one of the clauses left to it owns, or one that it names, if it
+/// can own what no clause at its arguments tells. The work is the clauses of
+/// what is returned, and one lookup for each block.
+pub(in crate::kernel) fn blocks_no_owner_may_hide<'a, 'd>(
+    blocks: Vec<(Pointer, AllocationSize)>,
+    returned: impl Iterator<Item = &'a ResourceFact> + Clone,
+    definitions: &'d [CompositeResourceDefinition],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Vec<FoldBlock<'d>> {
+    if blocks.is_empty() {
+        return Vec::new();
+    }
+    let owned = AllocationsByAddress::new(
+        blocks_of_folds(returned.clone(), definitions, state, assumptions),
+        assumptions,
+    );
+    let mut named = BTreeSet::new();
+    for fact in returned.filter(|fact| fact.is_own()) {
+        crate::instrumentation::record_deterministic_work(1);
+        let (arguments, may_hide) = match fact.resource() {
+            Resource::Token { name, arguments } => (arguments, token_may_hold_memory(name)),
+            Resource::Composite { name, arguments } => (
+                arguments,
+                may_own_untold(fact, name, definitions, state, assumptions),
+            ),
+            Resource::Instance(instance) => (
+                instance.arguments(),
+                may_own_untold(fact, instance.name(), definitions, state, assumptions),
+            ),
+            _ => continue,
+        };
+        if may_hide {
+            let pointers = (0..arguments.len()).filter_map(|index| arguments.pointer(index));
+            named.extend(pointers.map(|pointer| pointer.address().clone()));
+        }
+    }
+    blocks
+        .into_iter()
+        .filter(|(pointer, bytes)| {
+            !named.contains(pointer.address())
+                && !owned.contain(pointer.address(), Some(bytes), assumptions)
+        })
+        .map(|(pointer, bytes)| FoldBlock::owned(pointer, bytes))
+        .collect()
+}
+
+/// Whether the resource `fact`, of the family `name`, can own a block that none
+/// of its allocation clauses, read at its arguments, owns.
+fn may_own_untold(
+    fact: &ResourceFact,
+    name: &str,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> bool {
+    composite_definition(definitions, name)
+        .is_none_or(CompositeResourceDefinition::may_hide_a_block)
+        && allocations_a_fold_could_own(fact, definitions, state, assumptions).is_none()
+}
+
 /// Those of `blocks` that `held` does not show to be owned still: no allocation
 /// and no fold owns a block at a pointer the path proves equal. A fold whose
 /// case is not known owns it if
