@@ -11337,6 +11337,8 @@ pub enum MemoryDerivation {
         /// The cells where the body may have left parts of a pointer to a new
         /// block. What it may have left elsewhere marks the memory.
         new_block_parts: Vec<MemoryRange>,
+        /// Whether it may have left one elsewhere in memory.
+        leaves_new_blocks: bool,
     },
     /// `base` after an automatic-storage object's lifetime ended. The block
     /// is named so the memory-DAG can preserve unrelated loads while stopping
@@ -11372,6 +11374,9 @@ pub enum MemoryDerivation {
         variable: Variable,
         mutable_ranges: Vec<MemoryRange>,
         kept_by_caller: Option<CallKeptRanges>,
+        /// Whether the callee neither was given the address of a new block nor
+        /// returned one, so that it wrote none.
+        given_no_new_address: bool,
         /// The resource every write of the call lies inside, when its
         /// contract bounds its writes by the inputs it consumes and borrows
         /// rather than by ranges alone: `list(child)` for a call that

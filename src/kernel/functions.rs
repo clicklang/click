@@ -4042,6 +4042,29 @@ fn call_may_store_a_new_argument(
         })
 }
 
+/// Whether the callee gets no address of a new block: no argument may be one,
+/// and it may read no memory. It cannot use what an uninitialized range held.
+/// The work is the arguments and the contract's resource clauses.
+fn call_is_given_no_new_address(
+    interface: &FunctionContractInterface,
+    arguments: &VerifiedCallArguments,
+    memory: &SymbolicMemory,
+) -> bool {
+    interface.resource_requires().iter().all(|required| {
+        matches!(required.term(), ResourceTerm::Memory(segment)
+            if segment.is_uninitialized() && required.access() == ResourceAccessMode::Own)
+    }) && arguments
+        .native_values()
+        .into_iter()
+        .flatten()
+        .all(|argument| match argument {
+            ProgramValue::Pointer(pointer) => {
+                crate::kernel::eval::is_older_than_new_blocks(pointer.address(), memory)
+            }
+            other => ExecutionValue::from(other.clone()).is_a_constant_or_parameter(),
+        })
+}
+
 /// The common, obligation-free prefix of the two return checks. Only facts
 /// appended by the returned bodies and additional interfaces can follow it.
 struct ReturnFactPrefix {
@@ -4570,6 +4593,11 @@ fn execute_verified_function_applications_with_suspension(
                     &effective_assumptions,
                 ),
             );
+            let kept = kept.given_no_new_address_if(call_is_given_no_new_address(
+                interface,
+                &argument_values,
+                entry_state.memory(),
+            ));
             // No fact states that unnamed memory misses what the caller
             // keeps, so what it wrote there stays known by its ownership.
             let kept = if transfer

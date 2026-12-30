@@ -7871,10 +7871,19 @@ const INTEGER_TERMS_CHECKED: usize = 256;
 /// The most reads of an integer followed to the stores they may read.
 const INTEGER_READS_FOLLOWED: usize = 16;
 
+/// The addresses a value may be made from.
+#[derive(Default)]
+struct PossibleAddresses {
+    found: Vec<Address>,
+    /// Whether it may also be one that a call or a loop gave, after there may
+    /// have been a new block: possibly that block's.
+    or_a_new_one: bool,
+}
+
 /// Adds the addresses an integer value is computed from, as far as the first
 /// [`INTEGER_TERMS_CHECKED`] terms of it show them. A 64-bit read that did not
 /// resolve to one store may give what any of the last ones left there.
-fn addresses_in(value: &ProgramValue, assumptions: &PureFactContext, into: &mut Vec<Address>) {
+fn addresses_in(value: &ProgramValue, assumptions: &PureFactContext, into: &mut PossibleAddresses) {
     let term_of = |value: &ProgramValue| {
         let value = value.numeric_value();
         let width = scalar_width(value, value)?;
@@ -7892,11 +7901,19 @@ fn addresses_in(value: &ProgramValue, assumptions: &PureFactContext, into: &mut 
         let view = MachineOperandView::Shared(&term);
         if let Some(address) = view.integer_address() {
             if let Ok(address) = address.written() {
-                into.push(address.clone());
+                into.found.push(address.clone());
             }
             continue;
         }
         let Some(read) = term.owned_integer_read() else {
+            // A word that a loop, a join or a call gave, and no parameter.
+            into.or_a_new_one |= matches!(
+                term.ty(),
+                KernelType::Program(ProgramType::Int64 | ProgramType::UInt64)
+            ) && view.written_producer().variable().is_some_and(|variable| {
+                !variable.is_ordinary()
+                    || variable.0 >= crate::kernel::ExecutionBudget::KERNEL_VARIABLE_BASE
+            });
             pending.extend(term.children().iter().cloned());
             continue;
         };
@@ -7906,9 +7923,11 @@ fn addresses_in(value: &ProgramValue, assumptions: &PureFactContext, into: &mut 
         ) && reads < INTEGER_READS_FOLLOWED
         {
             reads += 1;
-            for stored in recent_values_possibly_read(read.address(), read.point(), assumptions) {
+            let recent = recent_values_possibly_read(read.address(), read.point(), assumptions);
+            into.or_a_new_one |= recent.or_a_new_address;
+            for stored in recent.values {
                 match stored {
-                    ProgramValue::Pointer(pointer) => into.push(pointer.address().clone()),
+                    ProgramValue::Pointer(pointer) => into.found.push(pointer.address().clone()),
                     stored => pending.extend(term_of(&stored)),
                 }
             }
@@ -7918,16 +7937,21 @@ fn addresses_in(value: &ProgramValue, assumptions: &PureFactContext, into: &mut 
 
 /// The addresses that integers the last writes may have left in the cell a
 /// pointer was read from were made from.
-fn integers_possibly_read_as(pointer: &Address, assumptions: &PureFactContext) -> Vec<Address> {
-    let mut found = Vec::new();
+fn integers_possibly_read_as(
+    pointer: &Address,
+    assumptions: &PureFactContext,
+) -> PossibleAddresses {
+    let mut addresses = PossibleAddresses::default();
     if let AddressBase::Load(load) = &pointer.base {
-        for stored in recent_values_possibly_read(load.cell(), load.point(), assumptions) {
+        let recent = recent_values_possibly_read(load.cell(), load.point(), assumptions);
+        addresses.or_a_new_one = recent.or_a_new_address;
+        for stored in recent.values {
             if stored.pointer().is_none() {
-                addresses_in(&stored, assumptions, &mut found);
+                addresses_in(&stored, assumptions, &mut addresses);
             }
         }
     }
-    found
+    addresses
 }
 
 /// The addresses that the last writes to the cell a pointer was read from may
@@ -7936,16 +7960,16 @@ pub(super) fn addresses_written_where_read(
     pointer: &Address,
     assumptions: &PureFactContext,
 ) -> Vec<Address> {
-    let mut found = Vec::new();
+    let mut addresses = PossibleAddresses::default();
     if let AddressBase::Load(load) = &pointer.base {
         for stored in recent_values_written_to(load.cell(), load.point(), assumptions) {
             match stored {
-                ProgramValue::Pointer(pointer) => found.push(pointer.address().clone()),
-                stored => addresses_in(&stored, assumptions, &mut found),
+                ProgramValue::Pointer(pointer) => addresses.found.push(pointer.address().clone()),
+                stored => addresses_in(&stored, assumptions, &mut addresses),
             }
         }
     }
-    found
+    addresses.found
 }
 
 /// Whether an operation takes integers made from a new block's pointer and from
@@ -7963,12 +7987,12 @@ pub(in crate::kernel) fn combines_possibly_stale_integers(
     }
     let mut integer = false;
     let [left, right] = values.map(|value| {
-        let mut addresses = Vec::new();
+        let mut addresses = PossibleAddresses::default();
         if let ProgramValue::Pointer(pointer) = value {
-            addresses.push(pointer.address().clone());
+            addresses.found.push(pointer.address().clone());
         } else {
             addresses_in(value, assumptions, &mut addresses);
-            integer |= !addresses.is_empty();
+            integer |= !addresses.found.is_empty();
         }
         addresses
     });
@@ -7990,9 +8014,14 @@ pub(in crate::kernel) fn combines_possibly_stale_integers(
     let may_be_stale = |pointer: &Address| {
         !converted_live(pointer) && !is_shown_live_or_null(state, pointer, assumptions)
     };
+    if left.or_a_new_one && right.found.iter().any(may_be_stale)
+        || right.or_a_new_one && left.found.iter().any(may_be_stale)
+    {
+        return true;
+    }
     integer
-        && left.iter().any(|left| {
-            right.iter().any(|right| {
+        && left.found.iter().any(|left| {
+            right.found.iter().any(|right| {
                 (may_be_stale(left) || may_be_stale(right))
                     && (compares_with_possibly_stale_pointer(state, left, right, assumptions)
                         || (made_here_and_freed(left) && unshown(right)
@@ -8033,9 +8062,11 @@ fn compares_with_possibly_stale_pointer(
                 && assumptions
                     .pointer_in_block(pointer, &AddressBase::ExternalArgument)
                     .is_none()
-            || integers_possibly_read_as(pointer, assumptions)
-                .iter()
-                .any(is_new)
+            || {
+                let read = integers_possibly_read_as(pointer, assumptions);
+                read.found.iter().any(is_new)
+                    || read.or_a_new_one && !read_predates_unnamed_blocks(pointer, assumptions)
+            }
         {
             return Some(pointer.clone());
         }

@@ -2770,7 +2770,7 @@ fn values_an_integer_read_may_give_are_looked_for_in_bounded_work() {
         );
         let facts = PureFactContext::new();
         let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
-            recent_values_possibly_read(read.address(), read.point(), &facts)
+            recent_values_possibly_read(read.address(), read.point(), &facts).values
         });
         assert_eq!(
             found.len(),
@@ -3002,7 +3002,7 @@ fn values_a_copied_integer_may_have_are_looked_for_in_bounded_work() {
         let facts = PureFactContext::new();
         let point = state.program_point();
         crate::instrumentation::measure_deterministic_work(|| {
-            recent_values_possibly_read(&cell(copies), &point, &facts)
+            recent_values_possibly_read(&cell(copies), &point, &facts).values
         })
         .1
     });

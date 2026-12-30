@@ -6310,6 +6310,7 @@ pub(super) fn prepare_loop_top_state(
                 || moved.stored
                 || has_a_new_block
                     && statement_may_store_a_pointer(body, entry_state, &escaped, false),
+            moved: may_leave_a_block || moved.stored,
             parts: moved.parts,
             assigned: Vec::new(),
         },

@@ -4382,6 +4382,8 @@ pub(in crate::kernel) struct CallKeptOwnership {
     keeps_cells: bool,
     /// Whether the call may hand back a block that nothing in the caller names.
     may_leave_a_block: bool,
+    /// Whether the callee is given no address of a new block.
+    given_no_new_address: bool,
 }
 
 /// The kept memory a call havoc records on its edge: owned and viewed ranges,
@@ -5059,6 +5061,12 @@ impl CallKeptOwnership {
         self
     }
 
+    /// Records whether the callee is given no address of a new block.
+    pub(in crate::kernel) fn given_no_new_address_if(mut self, given_no_new_address: bool) -> Self {
+        self.given_no_new_address = given_no_new_address;
+        self
+    }
+
     /// Retain the actual pre-transfer caller composition, sharing its indexes.
     /// This is an exclusion index, never another source of kept ownership.
     pub(in crate::kernel) fn with_caller_before_transfer(
@@ -5088,6 +5096,7 @@ impl CallKeptOwnership {
             placement,
             keeps_cells: false,
             may_leave_a_block: false,
+            given_no_new_address: false,
         }
     }
 
@@ -5751,6 +5760,9 @@ pub(in crate::kernel) struct LoopNewBlocks {
     pub(in crate::kernel) unnamed: bool,
     /// Leave one in memory, and not only in a local.
     pub(in crate::kernel) stored: bool,
+    /// A statement of the body may leave one in memory, whether or not the entry
+    /// had one.
+    pub(in crate::kernel) moved: bool,
     /// Leave parts of one in these cells.
     pub(in crate::kernel) parts: Vec<MemoryRange>,
     /// Leave one in these locals' values at the head.
@@ -8561,6 +8573,7 @@ impl SymbolicMemory {
                     mutable_ranges: mutable_ranges.map(|ranges| ranges.to_vec()),
                     kept_by_function,
                     new_block_parts: new_blocks.parts,
+                    leaves_new_blocks: new_blocks.moved,
                 },
             );
         }
@@ -9337,6 +9350,8 @@ impl SymbolicMemory {
                     variable,
                     mutable_ranges: mutable_ranges.to_vec(),
                     kept_by_caller: kept_ranges,
+                    given_no_new_address: kept
+                        .is_some_and(|kept| kept.given_no_new_address && !kept.may_leave_a_block),
                     resource_bound,
                     copied,
                 },

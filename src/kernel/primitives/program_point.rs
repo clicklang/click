@@ -1056,6 +1056,16 @@ pub(in crate::kernel) struct StepsBack {
 }
 
 impl StepsBack {
+    /// The point whose step was given last, and the one before it.
+    pub(in crate::kernel) fn around_last_step(&self) -> Option<[ProgramPoint; 2]> {
+        let predecessors = self.point.predecessors();
+        let [before] = &*predecessors else {
+            return None;
+        };
+        let at = |path: &PathLink| Some(ProgramPoint::of_fact(path.memory()?.memory(), path));
+        Some([at(&self.point)?, at(before)?])
+    }
+
     /// Whether the point records writes that no step on the path stands for. A
     /// loop's exit records its iterations' writes, and the loop's head has the
     /// step for them.

@@ -2298,6 +2298,15 @@ impl PureFactContext {
         self.equality_graph.are_int32_equal(left, right)
     }
 
+    /// [`Self::int32_values_known_equal_views`] for 64-bit words.
+    pub(in crate::kernel) fn uint64_values_known_equal(
+        &self,
+        left: MachineOperandView<'_>,
+        right: MachineOperandView<'_>,
+    ) -> bool {
+        self.equality_graph.are_uint64_equal(left, right)
+    }
+
     /// The other terms exact equality facts join to `operand`: its equality
     /// component in the exact-premise adjacency index, less `operand` itself,
     /// in canonical form. This enumerates evidence spellings; Boolean value

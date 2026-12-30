@@ -6103,7 +6103,10 @@ struct SearchedPath {
 
 /// Whether `pointer` is null, was passed in or read from memory as it was at
 /// entry, or is to storage that is not allocated.
-fn is_older_than_new_blocks(pointer: &Address, memory: &SymbolicMemory) -> bool {
+pub(in crate::kernel) fn is_older_than_new_blocks(
+    pointer: &Address,
+    memory: &SymbolicMemory,
+) -> bool {
     !memory.may_be_a_named_new_block(pointer)
         && (*pointer == Address::null()
             || pointer.base == AddressBase::ExternalArgument
@@ -6129,17 +6132,63 @@ fn store_misses_cell(
         != AccessByteOverlap::Overlaps
 }
 
+/// What the 8-byte cell of a facts-given read held just before the last step,
+/// where a fact says that the step left it as it was: the value if it is known,
+/// or else the version that names it. `points` are those after and before the
+/// step. Two indexed lookups of the two values.
+fn stated_unchanged(
+    cell: &Address,
+    points: Option<[ProgramPoint; 2]>,
+    assumptions: &PureFactContext,
+) -> Option<Result<ProgramValue, ProgramPoint>> {
+    let points = points?;
+    let known = |point: &ProgramPoint| point.seen_memory().memory().known_value(cell);
+    let names = points
+        .each_ref()
+        .map(|point| Address::canonical_loaded_value(point, cell));
+    if !assumptions.pointers_known_equal(&names[0], &names[1]) {
+        let words = points
+            .each_ref()
+            .map(|point| known(point).unwrap_or_else(|| point.symbolic_uint64_load(cell)));
+        let [now, then] = words
+            .each_ref()
+            .map(|word| word.numeric_value().written_integer_operand());
+        let ((now_format, now), (then_format, then)) = (now?, then?);
+        if now_format != then_format
+            || now_format.bits() != 64
+            || !assumptions.uint64_values_known_equal(now, then)
+        {
+            return None;
+        }
+    }
+    let before = &points[1];
+    Some(known(before).ok_or_else(|| {
+        before
+            .place_read_version(cell, ProgramType::Void.ptr())
+            .unwrap_or_else(|| before.clone())
+    }))
+}
+
+/// What a read that did not resolve to one store may have given.
+pub(in crate::kernel) struct RecentValues {
+    pub(in crate::kernel) values: Vec<ProgramValue>,
+    /// Whether it may also be one that a call or a loop left there, after there
+    /// may have been a new block: possibly that block's address.
+    pub(in crate::kernel) or_a_new_address: bool,
+}
+
 /// The values the last stores may have left in the 8-byte `cell` as `point`
 /// reads it, when the read did not resolve to one of them. Looks at a fixed
-/// number of the last steps, past calls shown not to write the cell and in each
-/// arm of an `if`; a write of any other kind ends the search of its path. A
-/// call that copied the cell's bytes sends it on to where they were, and a write
-/// that may leave some of them in place does not end it.
+/// number of the last steps, past calls and loops shown not to write the cell or
+/// that a fact says left it as it was, and in each arm of an `if`; a write of any
+/// other kind ends the search of its path. A call that copied the cell's bytes
+/// sends it on to where they were, and a write that may leave some of them in
+/// place does not end it.
 pub(in crate::kernel) fn recent_values_possibly_read(
     cell: &Address,
     point: &ProgramPoint,
     assumptions: &PureFactContext,
-) -> Vec<ProgramValue> {
+) -> RecentValues {
     recent_values(cell, point, false, assumptions)
 }
 
@@ -6152,7 +6201,7 @@ pub(in crate::kernel) fn recent_values_written_to(
     point: &ProgramPoint,
     assumptions: &PureFactContext,
 ) -> Vec<ProgramValue> {
-    recent_values(cell, point, true, assumptions)
+    recent_values(cell, point, true, assumptions).values
 }
 
 fn recent_values(
@@ -6160,9 +6209,10 @@ fn recent_values(
     point: &ProgramPoint,
     only_to_the_cell: bool,
     assumptions: &PureFactContext,
-) -> Vec<ProgramValue> {
+) -> RecentValues {
     let bytes = crate::kernel::primitives::C_POINTER_BYTE_WIDTH;
     let mut found = Vec::new();
+    let mut or_a_new_address = false;
     let mut left = STEPS_CHECKED_FOR_A_NEW_BLOCK;
     let mut pending = vec![(
         point.path_link().clone(),
@@ -6172,11 +6222,36 @@ fn recent_values(
     )];
     'paths: while let Some((end, memory, mut cell, mut overwritten)) = pending.pop() {
         let mut steps = end.steps_back_from(&memory, STEPS_CHECKED_FOR_A_NEW_BLOCK);
+        // The memory that the step looked at left.
+        let mut after = memory;
         while let Some(step) = steps.next() {
+            let after = std::mem::replace(&mut after, step.base().clone());
+            let after_a_new_block = || after.memory().heap_may_have_reused_a_block();
             if left == 0 {
-                return found;
+                return RecentValues {
+                    values: found,
+                    or_a_new_address: or_a_new_address || after_a_new_block(),
+                };
             }
             left -= 1;
+            if !only_to_the_cell
+                && matches!(
+                    &*step,
+                    MemoryDerivation::CallHavoc { .. } | MemoryDerivation::LoopHavoc { .. }
+                )
+                && let Some(held) = stated_unchanged(&cell, steps.around_last_step(), assumptions)
+            {
+                match held {
+                    Ok(value) => found.push(value),
+                    Err(version) => pending.push((
+                        version.path_link().clone(),
+                        version.seen_memory(),
+                        cell,
+                        overwritten,
+                    )),
+                }
+                continue 'paths;
+            }
             match &*step {
                 MemoryDerivation::Store {
                     pointer: written,
@@ -6207,18 +6282,27 @@ fn recent_values(
                     base,
                     mutable_ranges,
                     copied,
+                    kept_by_caller,
+                    given_no_new_address,
                     ..
                 } => {
                     if assumptions.ranges_proven_disjoint_from_access(mutable_ranges, &cell, bytes)
+                        || kept_by_caller.as_ref().is_some_and(|kept| {
+                            kept.range_holding(assumptions, None, &cell, bytes)
+                                .is_some()
+                                || kept.folded_clause_holds(assumptions, &cell, bytes)
+                        })
                     {
                         continue;
                     }
-                    if copied.is_empty()
-                        && mutable_ranges
+                    if copied.is_empty() {
+                        or_a_new_address |= !given_no_new_address && after_a_new_block();
+                        if mutable_ranges
                             .iter()
                             .any(|range| assumptions.kept_range_holds_access(range, &cell, bytes))
-                    {
-                        continue 'paths;
+                        {
+                            continue 'paths;
+                        }
                     }
                     // Whatever no stated copy covers is as it was.
                     let mut earlier = Some(cell.clone());
@@ -6272,6 +6356,24 @@ fn recent_values(
                 | MemoryDerivation::HeapFreed { .. } => {}
                 // The arms are looked at below, each from its own end.
                 MemoryDerivation::BranchJoin { .. } => {}
+                MemoryDerivation::LoopHavoc {
+                    mutable_ranges,
+                    new_block_parts,
+                    leaves_new_blocks,
+                    ..
+                } => {
+                    let misses = |ranges: &[MemoryRange]| {
+                        assumptions.ranges_proven_disjoint_from_access(ranges, &cell, bytes)
+                    };
+                    // Else the loop may have left a new block's address there.
+                    if mutable_ranges.as_deref().is_some_and(misses)
+                        || !leaves_new_blocks && misses(new_block_parts)
+                    {
+                        continue;
+                    }
+                    or_a_new_address |= after_a_new_block();
+                    continue 'paths;
+                }
                 _ => continue 'paths,
             }
         }
@@ -6281,7 +6383,10 @@ fn recent_values(
             }
         }
     }
-    found
+    RecentValues {
+        values: found,
+        or_a_new_address,
+    }
 }
 
 /// Whether `pointer`, stored in `memory`, may be to a new block. One read while
