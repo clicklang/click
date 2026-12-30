@@ -420,7 +420,7 @@ mod tests {
         let replacement: SharedIntegerTerm = IntegerTerm::constant_i64(21).into();
         let mut rewrite = TermRewrite::for_integer_exact(&source, &replacement);
         let exports = KernelTermExport::integer_export_count();
-        let rewritten = rewrite.proposition(&goal);
+        let rewritten = rewrite.rewrite_proposition(&goal);
         assert_eq!(rewrite.refusal(), None);
         assert!(rewrite.changed);
         assert_eq!(KernelTermExport::integer_export_count(), exports);

@@ -31,12 +31,16 @@ void copy(struct pair *d, const struct pair *s) {
     apply(bytes::representation_shift(s as (uint8*), 4u64, 4u64));
     apply(bytes::decode_signed(&s->x));
     apply(bytes::decode_signed(&s->y));
+    have defined(s->x) by { close(); }
+    have defined(s->y) by { close(); }
     step();
     apply(bytes::representation_slice(d as (uint8*), old(s as (uint8*)), 0u64, 8u64, 0u64, 4u64));
     apply(bytes::representation_slice(d as (uint8*), old(s as (uint8*)), 0u64, 8u64, 4u64, 8u64));
     apply(bytes::representation_shift(d as (uint8*), 4u64, 4u64));
     apply(bytes::decode_signed(&d->x));
     apply(bytes::decode_signed(&d->y));
+    have defined(d->x) by { close(); }
+    have defined(d->y) by { close(); }
     step();
     close();
 }

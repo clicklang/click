@@ -3002,7 +3002,9 @@ pub(in crate::kernel) fn points_into_live_object(
 ) -> bool {
     let storage = assumptions.equality_graph.storage_address(pointer);
     if match &storage.base {
-        AddressBase::Concrete(name) => name != "null",
+        AddressBase::Concrete(name) => {
+            name != "null" && !state.memory().is_ended_local_block(&storage.base)
+        }
         AddressBase::StaticObject { .. } | AddressBase::StringLiteral { .. } => true,
         _ => false,
     } {
@@ -4469,8 +4471,17 @@ fn pointer_offset_by_elements_paths(
     // pointer's own name a call may have given back only a part of the object.
     // A 64-bit index is not narrowed to meet a range of 32-bit indices written
     // over that name.
+    let place = || {
+        (displaces && !assumptions.should_assume_entry_clause_spans())
+            .then(|| known_place_in_a_sized_block(state, &checked, assumptions))
+            .flatten()
+    };
     let mut membership = if executed_bytes {
         match allocation_position_membership(state, assumptions, &facts, &value, &checked) {
+            HeldRangeMembership::Inside => HeldRangeMembership::Inside,
+            // The size of the block the facts put the pointer in bounds the
+            // position, in bytes, where the ranges held do not show it.
+            _ if place().is_some() => HeldRangeMembership::Unknown,
             HeldRangeMembership::Unknown => HeldRangeMembership::Outside,
             known => known,
         }
@@ -4499,7 +4510,10 @@ fn pointer_offset_by_elements_paths(
         membership = HeldRangeMembership::Inside;
     }
     if !matches!(membership, HeldRangeMembership::Inside) {
-        let Some(bounds) = address_base_bounds(state, &checked, byte_width, false, assumptions)
+        let place = place();
+        let claim = executed_bytes && place.is_some();
+        let placed = place.as_ref().unwrap_or(&checked);
+        let Some(bounds) = address_base_bounds(state, placed, byte_width, claim, assumptions)
         else {
             return Vec::new();
         };
@@ -4688,7 +4702,11 @@ pub(in crate::kernel) fn pointer_offset_by_bytes_paths(
         }];
     }
     let result = pointer.offset_by_layout(bytes);
-    let Some(mut guards) = address_base_bounds(state, &result, 1, false, assumptions) else {
+    let placed = (result != pointer && !assumptions.should_assume_entry_clause_spans())
+        .then(|| known_place_in_a_sized_block(state, &result, assumptions))
+        .flatten();
+    let placed = placed.as_ref().unwrap_or(&result);
+    let Some(mut guards) = address_base_bounds(state, placed, 1, false, assumptions) else {
         return Vec::new();
     };
     match subobject_formation_guards(
@@ -5011,6 +5029,26 @@ fn wide_allocation_element_limit(
     }
     let divisor = KernelTerm::machine_word(format, stride as u128);
     KernelTerm::machine_binary_shared(format, MachineBinaryOp::Divide, [bytes, divisor])
+}
+
+/// The place of an executed sum in the one block of recorded size the facts put
+/// it in, when it is written from another base, as a call's result is. A
+/// specification names an address, which may lie outside any object. One lookup
+/// in the equality graph, which answers nothing when two blocks are possible.
+fn known_place_in_a_sized_block(
+    state: &ExecutionState,
+    address: &Address,
+    assumptions: &PureFactContext,
+) -> Option<Address> {
+    let memory = state.memory();
+    if crate::kernel::eval::SpecificationAccessScope::is_active() || memory.has_block(&address.base)
+    {
+        return None;
+    }
+    let place = assumptions.equality_graph.storage_address(address);
+    (memory.block_allocation_size(&place.base).is_some()
+        && !memory.is_ended_local_block(&place.base))
+    .then_some(place)
 }
 
 /// The conditions that keep `pointer` in its block, one past the end included.
@@ -9720,6 +9758,12 @@ mod held_range_scaling_tests {
 mod held_beyond_scaling_tests {
     use super::*;
     include!("../../scaling_tests/kernel/eval/operators/held_beyond.rs");
+}
+
+#[cfg(test)]
+mod known_place_scaling_tests {
+    use super::*;
+    include!("../../scaling_tests/kernel/eval/operators/known_places.rs");
 }
 
 #[cfg(test)]

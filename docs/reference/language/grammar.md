@@ -149,7 +149,7 @@ documentation inventory keep the following accepted words synchronized.
 | `let`, `where` | Value abbreviation and existential-binding forms. |
 | `requires`, `ensures`, `exceptional`, `throws`, `decreases` | Contract, theorem, function-totality, exceptional-postcondition, and loop-termination clauses. The initial exceptional signature is `throws int32`, with clauses written `exceptional ensures`; a `decreases` clause is one expression, classified after name resolution as a numeric (int32, unsigned, or `Integer`) measure, a resource application, or a resource binder; there is no `decreases resource` form. |
 | `diverges` | Signature and `loop`-head marker declaring that the function or loop may not return. It follows the parameter list, after `throws` when a signature carries both, and excludes a `decreases` clause on the same function or loop. |
-| `shares` | A C function borrows the right to [open an invariant for one atomic operation](index.md#sharing-an-invariant), as in `shares bit(p) as b;`. |
+| `shares` | A C function borrows the right to [open an invariant for one atomic operation](index.md#sharing-an-invariant), as in `shares bit(p) as b;`. A loop can repeat the same declaration to carry that loan. |
 | `atomic` | A bundled library contract identifies the input it updates indivisibly. See [atomic exchange](../library/index.md#atomic_exchange). |
 | `owns`, `views`, `consumes`, `produces` | Resource transfer clauses, in a contract and in a loop header. In a resource body, `owns` and `views` state what the resource holds, memory and child resources alike. `consumes X; produces X;` for one fixed `X` is refused: it is written `owns X;`. |
 | `forall (i: int32) where lo <= i and i < hi { views R(i); }` | An external contract can [borrow a family of composite views](index.md#iterated-views-in-external-contracts). |
@@ -157,7 +157,7 @@ documentation inventory keep the following accepted words synchronized.
 | `moves_in`, `moves_out` | An assumed function interface takes or gives a declared owner with its memory and allocations intact. See [read and write resources](index.md#read-and-write-resources). |
 | `uninitialized` | A function contract can use `uninitialized(p[a..b])` in `owns`, `views`, `consumes` and `produces` clauses, and a resource body in `owns`. The range carries no promise that its bytes are initialized. See [Uninitialized memory](index.md#uninitialized-memory). |
 | `constructs` | Authorizes one function to create an abstract resource token. |
-| `invariant`, `initialize`, `maintain` | Loop structural items and phase proofs; a loop header also takes `owns` and `views` clauses of its own. |
+| `invariant`, `initialize`, `maintain` | Loop structural items and phase proofs; a loop header also takes `owns`, `views` and `shares` clauses. |
 | `contains`, `fact`, `field`, `if` | The containment proposition `contains(parent, child)`, resource facts, pure field declarations, and optional resource guard. A resource holds a child resource with `owns`, as it holds memory. `if` also forms expressions and proof splits. |
 | `object`, `memory`, `of`, `count` | Memory-resource forms, quantified resources, and resource-population expressions. `count(r(args))` is the population operator when its one argument is a resource call; otherwise `count` names the prelude function. |
 | `read`, `write` | Reserved: no resource may be named either. `read(N)` is also an execution target, below. |

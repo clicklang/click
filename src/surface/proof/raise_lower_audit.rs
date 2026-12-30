@@ -642,6 +642,42 @@ theorem preserve_fold() {
     }
 
     #[test]
+    fn a_rewritten_call_to_an_equality_selects_the_arm_it_guards() {
+        // `s[0u64]` keeps `g` from being computed at once, so the proof
+        // rewrites the guard `m(v)` by `m`'s definition.
+        let source = r#"spec enum V { Arg(any), }
+function m(v: V) -> Bool { match v { V::Arg(p) => tag(p) == type(int32), } }
+function g(s: uint8[], v: V) -> uint64 {
+    if m(v) { if s[0u64] == 9u8 { 1u64 } else { 2u64 } } else { 3u64 }
+}
+function h(s: uint8[], v: V) -> V {
+    if m(v) { if s[0u64] == 9u8 { v } else { V::Arg(pack(0u8)) } } else { V::Arg(pack(1u8)) }
+}
+theorem equal_tags(s: uint8[], x: int32) {
+    requires s[0u64] == 9u8;
+    ensures h(s, V::Arg(pack(x))) == V::Arg(pack(x)) by { close(); }
+    ensures g(s, V::Arg(pack(x))) == 1u64 by { close(); }
+}
+theorem different_tags(s: uint8[], x: uint32) {
+    requires s[0u64] == 9u8;
+    ensures h(s, V::Arg(pack(x))) == V::Arg(pack(1u8)) by { close(); }
+    ensures g(s, V::Arg(pack(x))) == 3u64 by { close(); }
+}"#;
+        let rows = capture(|| {
+            crate::surface::verify_c_sources(source, &[]).unwrap();
+        });
+        assert!(
+            rows.iter()
+                .any(|row| row.starts_with("same\tgoal\t") && row.contains("\trewrite\t")),
+            "{rows:#?}"
+        );
+        assert!(
+            rows.iter().all(|row| !row.starts_with("differs\t")),
+            "{rows:#?}"
+        );
+    }
+
+    #[test]
     fn a_rewritten_algebraic_equality_keeps_its_boolean_value() {
         let source = r#"function p<T>(x: T) -> Bool { true }
 
@@ -5878,6 +5914,37 @@ int32 keep(int32* p) {
             lines.iter().all(|(outcome, _)| outcome == "same"),
             "{lines:#?}"
         );
+    }
+
+    /// A `T` has no known size, so byte 8 of one is its byte offset, never
+    /// `&v + 1`, which Surface refuses. The value is named by a reference and
+    /// by a pointer held in a field.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    fn a_byte_of_a_generic_value_raises_as_its_offset() {
+        let path = crate::workspace_root()
+            .join("mdtests/cpp_a_byte_of_a_generic_value_is_named_by_its_offset.md");
+        let target = crate::inputs::load_target_inputs(&path, None).unwrap();
+        let records = capture(|| {
+            // `Box<T>::run`, by its exported name.
+            crate::surface::verify_project_functions(
+                &target.project,
+                &target.inputs.program_inputs(),
+                ["__cpp_q_X6_426f783c543e_I3_run".to_string()],
+            )
+            .unwrap();
+        });
+        let raised = records
+            .iter()
+            .map(|row| row.split('\t').collect::<Vec<_>>())
+            .collect::<Vec<_>>();
+        for pointer in ["byte_offset(&v, 8)", "byte_offset(this->q, 8)"] {
+            assert!(
+                raised.iter().any(|row| row[7].contains(pointer)),
+                "{pointer}: {raised:#?}"
+            );
+        }
+        assert!(raised.iter().all(|row| row[0] == "same"), "{raised:#?}");
     }
 
     /// A pure theorem's array names an index added to a pointer that

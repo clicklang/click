@@ -442,7 +442,8 @@ mod tests {
                     let mut rewrite =
                         TermRewrite::for_bits_checked(&subject_root, &zero_replacement);
                     let claim = Proposition::condition_is(field.clone(), false);
-                    let Proposition::ConditionIs(result, false) = rewrite.proposition(&claim)
+                    let Proposition::ConditionIs(result, false) =
+                        rewrite.rewrite_proposition(&claim)
                     else {
                         panic!("expected a false predicate");
                     };
@@ -853,7 +854,7 @@ mod tests {
         let goal = Proposition::condition_is(input, true);
         crate::instrumentation::with_run_work_limit(4, || {
             let mut rewrite = TermRewrite::for_integer_exact(&from, &to);
-            let _ = rewrite.proposition(&goal);
+            let _ = rewrite.rewrite_proposition(&goal);
             assert_eq!(rewrite.refusal(), Some(RewriteRefusal::WorkExhausted));
         });
         assert!(!root.has_cached_native_argument());
