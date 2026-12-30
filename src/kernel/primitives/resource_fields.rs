@@ -32,6 +32,15 @@ impl<'a> ResourceFieldValue<'a> {
             _ => None,
         }
     }
+    /// A field of a source type parameter carries its algebraic term inside
+    /// the program value. Origin tracking and raising use the same term.
+    pub fn as_algebraic_term(self) -> Option<&'a AlgebraicTerm> {
+        match self {
+            Self::Algebraic(term) => Some(term),
+            Self::Program(ProgramValue::Parameter(term)) => Some(term),
+            _ => None,
+        }
+    }
     pub fn into_native(self) -> AlgebraicValue {
         match self {
             Self::Program(value) => AlgebraicValue::Program(value.clone()),

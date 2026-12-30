@@ -138,8 +138,17 @@ fn resource_bounds_scale_with_written_edges_including_a_missing_bound() {
             }
             let mut parser = Parser::new(&source).unwrap();
             let length = parser.tokens.len();
+            // Resolve the recorded uses at the catalog boundary, including
+            // an edge from a resource with no concrete applications.
+            let mut file = parser::parse_file_items("").unwrap();
+            let env = ClickFunctionEnvironment::new(&[]);
+            let datatypes = env.datatypes().unwrap();
             let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-                parser.expand_click_resources()
+                parser.expand_click_resources()?;
+                file.bounds =
+                    bounds::Catalog::for_source(parser.resource_bounds, std::iter::empty()).into();
+                bounds::resolve(&mut file, None, None)?;
+                bounds::check_parents(&file, &file, datatypes)
             });
             assert!(
                 (length / 2..=8 * length).contains(&work),

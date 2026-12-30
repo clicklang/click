@@ -9682,6 +9682,37 @@ fn verify_and_replay_rust_contract_at(
     .unwrap_or_else(|error| panic!("{error}"));
 }
 
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: two prepared sidecars, 5.9s with resource checks"]
+fn charon_predicates_use_copy_evidence_only_from_their_own_binder() {
+    let project = Project::from_fixture("design/charon-trial/owned-generics");
+    fs::write(project.root.join("borrow.click"), OWNED_GENERICS_SIDECAR).unwrap();
+    let prepared = project.prepared().unwrap();
+    // The same compiler evidence applies to calls of ordinary bounded
+    // predicates. Each T here denotes the parameter of its own declaration.
+    let bounded = OWNED_GENERICS_SIDECAR
+        .replace(
+            "import click::separation;",
+            "import click::separation;\npredicate valid<X: Copy>(x: X) { true }",
+        )
+        .replace(
+            "fn owned_generics::duplicate<T: Copy>(x: T, out: &mut T) -> T {",
+            "fn owned_generics::duplicate<T: Copy>(x: T, out: &mut T) -> T { requires valid<T>(x);",
+        );
+    assert!(bounded.contains("requires valid<T>(x);"));
+    ProgramVerificationSession::new_program_prepared(&bounded, &prepared)
+        .unwrap_or_else(|error| panic!("{error}"));
+    let unbounded = bounded.replace(
+        "fn owned_generics::discard<T>(x: T) {",
+        "fn owned_generics::discard<T>(x: T) { requires valid<T>(x);",
+    );
+    let error = ProgramVerificationSession::new_program_prepared(&unbounded, &prepared)
+        .err()
+        .expect("discard has no Copy bound");
+    assert!(error.report().contains("T: Copy"), "{error}");
+}
+
 // The source contains both duplicate<T: Copy> and discard<T>. Neither
 // the other function nor a concrete owner may borrow duplicate's evidence.
 #[test]

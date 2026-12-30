@@ -9987,15 +9987,6 @@ pub(in crate::surface) fn resolve_region_instance_read(
     else {
         return Some(Err(format!("`{spelled}` has no model field `{field}`")));
     };
-    let click_type = match field_type {
-        crate::kernel::ResourceFieldType::Integer => ClickType::Integer,
-        crate::kernel::ResourceFieldType::Program(field_type) => {
-            ClickType::Program(InterfaceType::from(*field_type))
-        }
-        crate::kernel::ResourceFieldType::Algebraic(field_type) => ClickType::Algebraic(
-            crate::surface::proof::surface_synthesis::surface_algebraic_type(field_type),
-        ),
-    };
     Some(Ok(crate::surface::ResourceFieldAccess {
         owner: spelled,
         resource_name: instance.name().to_string(),
@@ -10003,7 +9994,7 @@ pub(in crate::surface) fn resolve_region_instance_read(
         children: vec![],
         field: field.to_string(),
         field_index,
-        click_type: Some(click_type),
+        click_type: Some(ClickType::of_model_field(field_type)),
         point_scope: crate::surface::PointScope::Lexical,
     }))
 }

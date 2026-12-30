@@ -1652,8 +1652,31 @@ impl<'a> FunctionClaimRef<'a> {
     }
 }
 
-pub(super) fn function_claims(function_block: &FunctionBlock) -> Vec<FunctionClaimRef<'_>> {
-    function_block
+/// Even a contract that only consumes resources needs a proof of safe
+/// execution. Use the same implicit goal for ordinary and one-call bodies.
+pub(super) fn implicit_safety_clause() -> EnsureClause {
+    EnsureClause {
+        refinement: None,
+        proof_bindings: Vec::new(),
+        proof_goal: None,
+        name: None,
+        ensure: Ensure::Proposition(SyntaxProposition::Comparison {
+            left: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
+            operator: ComparisonOperator::Equal,
+            right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
+        }),
+        proof: SourceProof::Tactic(SmartTactic::ImplicitTail),
+        borrowed: false,
+        view_source: None,
+        condition: None,
+    }
+}
+
+pub(super) fn function_claims<'a>(
+    function_block: &'a FunctionBlock,
+    safety: &'a EnsureClause,
+) -> (Vec<FunctionClaimRef<'a>>, bool) {
+    let mut claims: Vec<_> = function_block
         .ensures()
         .iter()
         .enumerate()
@@ -1665,7 +1688,12 @@ pub(super) fn function_claims(function_block: &FunctionBlock) -> Vec<FunctionCla
                 .enumerate()
                 .map(|(index, clause)| FunctionClaimRef::ExceptionalEnsure(index, clause)),
         )
-        .collect()
+        .collect();
+    let has_explicit_claims = !claims.is_empty();
+    if !has_explicit_claims {
+        claims.push(FunctionClaimRef::Ensure(0, safety));
+    }
+    (claims, has_explicit_claims)
 }
 
 /// The entry a function proof was built from, kept with the theorems the
