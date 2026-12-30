@@ -3651,11 +3651,13 @@ fn matched_value_premise_instances(
         ) {
             continue;
         }
-        let instance = crate::kernel::reasoning::substitute_algebraic_variable_in_proposition(
+        let Ok(instance) = crate::kernel::reasoning::substitute_algebraic_variable_in_proposition(
             &premise,
             variable,
             constructor,
-        );
+        ) else {
+            continue;
+        };
         if instance != premise && !instances.contains(&instance) {
             // A premise whose consequent the arm's constructor makes an
             // equation of two constructors says what that equation decides.

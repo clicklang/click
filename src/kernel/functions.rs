@@ -6048,6 +6048,7 @@ fn execute_verified_function_applications_with_suspension(
             post_state.note_possibly_freed(with_other_names(
                 unowned,
                 held_when_called,
+                Some(&transfer.caller_resources_after_requirements),
                 &effective_assumptions,
             ));
         }
@@ -6119,6 +6120,7 @@ fn execute_verified_function_applications_with_suspension(
                 post_state.note_possibly_freed(with_other_names(
                     at_equal_fields(unshown, lent, &known),
                     held_when_called,
+                    Some(&transfer.caller_resources_after_requirements),
                     &known,
                 ));
             },
@@ -18226,6 +18228,7 @@ fn prepare_contract_resource_transfer_unexplained(
     if purpose.lends()
         && let Some(events) = &caller_state.population_effects.creation
     {
+        let authorities = direct_authority_anchors(interface);
         for checked in &checked_required_resources {
             if checked.role != ResourceTransferRole::Consume {
                 continue;
@@ -18235,6 +18238,14 @@ fn prepare_contract_resource_transfer_unexplained(
             };
             let description = ResourceDescription::from_instance(instance);
             if !events.tracks_population(&description) {
+                // The callee counts this member, but the caller holds it under
+                // an equal name that its own count does not have.
+                if authorities.contains_key(instance.name()) {
+                    return Ok(Err(RuntimeError::FunctionContract(format!(
+                        "named helper consumption refused: {}",
+                        crate::kernel::population_authority::storage_creation::CreationRefusal::MissingMembers
+                    ))));
+                }
                 continue;
             }
             let scope = events
@@ -21074,8 +21085,7 @@ fn body_fact_is_established_through_a_pointer_alias(
         for alias in established.exact_pointer_aliases(&pointer) {
             let mut rewrite =
                 crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_exact(&pointer, alias);
-            let candidate = rewrite.proposition(proposition);
-            if rewrite.refusal().is_none()
+            if let Ok(candidate) = rewrite.proposition(proposition)
                 && candidate != *proposition
                 && required_obligation_is_exactly_discharged(established, &candidate)
             {
@@ -21096,10 +21106,10 @@ fn body_fact_is_established_through_a_pointer_alias(
                     crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_address_variable(
                         variable, alias,
                     );
-                let candidate = rewrite.proposition(proposition);
-                rewrite.refusal().is_none()
-                    && candidate != *proposition
-                    && required_obligation_is_exactly_discharged(established, &candidate)
+                rewrite.proposition(proposition).is_ok_and(|candidate| {
+                    candidate != *proposition
+                        && required_obligation_is_exactly_discharged(established, &candidate)
+                })
             })
     })
 }

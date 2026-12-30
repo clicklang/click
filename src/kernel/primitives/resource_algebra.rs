@@ -10009,7 +10009,7 @@ impl ResourceContext {
         }
     }
 
-    fn holds_exactly(&self, required: &MemoryRange) -> bool {
+    pub(in crate::kernel) fn holds_exactly(&self, required: &MemoryRange) -> bool {
         self.contains_exact_representation(&ResourceFact::view_memory(required.clone()))
             || self.contains_exact_representation(&ResourceFact::own_memory(required.clone()))
     }
@@ -17840,6 +17840,16 @@ pub(in crate::kernel) fn contract_entry_memory_overlap(
         && ![owned, viewed]
             .into_iter()
             .any(|range| range.is_empty_under(assumptions))
+}
+
+/// Whether one range is based on a local whose address the function never takes
+/// and the other on a different object. No pointer value reaches such a local,
+/// so it can be thought of as lying far from every other object, before and
+/// after either one ends.
+pub(in crate::kernel) fn hidden_local_is_apart(left: &MemoryRange, right: &MemoryRange) -> bool {
+    let hidden =
+        |range: &MemoryRange| super::block_is_never_address_taken_local(&range.base().base);
+    (hidden(left) || hidden(right)) && left.base().blocks_proven_distinct(right.base())
 }
 
 /// Exact geometry in a shared coordinate system. None means the bases or

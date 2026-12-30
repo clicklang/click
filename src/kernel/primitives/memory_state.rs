@@ -6769,7 +6769,8 @@ impl SymbolicMemory {
     /// names their two reads and publishes their equalities beside the free.
     /// `other_names` are addresses the caller shows to be this block's, though
     /// `assumptions` need not say so, such as `names_before_kept_calls`. They
-    /// are freed with it.
+    /// are freed with it, except where `kept`, which owns none of the block,
+    /// owns the address.
     pub(in crate::kernel) fn free_heap_block_and_owned_pointer_frames(
         mut self,
         pointer: &Address,
@@ -6824,7 +6825,13 @@ impl SymbolicMemory {
         }
         let freed = &mut std::sync::Arc::make_mut(&mut self.heap).deallocated_allocations;
         for name in other_names {
-            freed.insert(name, Some(bytes.clone()));
+            // What `kept` owns is outside the block.
+            let elsewhere = kept
+                .owned_memory_member_covering_access(&name, 1, assumptions)
+                .is_some();
+            if !elsewhere {
+                freed.insert(name, Some(bytes.clone()));
+            }
         }
         freed.insert(pointer.clone(), Some(bytes.clone()));
         // Statuses recorded under an aliased spelling of this same allocation

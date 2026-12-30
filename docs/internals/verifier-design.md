@@ -386,6 +386,16 @@ diagnostics and expansion, including distinct statements for a named predicate
 and its unfolded definition. A spelling recovered from an older fact can
 include extra conjuncts or refer to another state and still needs checking.
 
+Theorem preparation records each instantiated premise and its introduction
+chain. It records the conditions for evaluating the premise first, so the
+application driver can discharge them in order. When a premise needs a
+generated `have`, open that kernel goal directly. Keep its substituted source
+for diagnostics and expansion. The same rule applies when `close()` selects
+the application inside a written `have`. A written statement still goes
+through ordinary lowering. When selection itself must lower a spelling,
+carry that result into the proof on the same state. A provisional lowering
+still needs the driver's prerequisite handling.
+
 Measure lowering at the operation that does the work. Skipping a spelling in
 one strategy can leave the next strategy paying for the same goal. Verify
 the printed proof with implicit search disabled.

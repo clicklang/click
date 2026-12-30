@@ -831,8 +831,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 }));
             };
             let checkpoint = current.checkpoint();
-            let (surface, selected) = spelling.open_if_lowered(requirement, HaveForm::Observed);
-            let opened = selected.unwrap_or_else(|| current.driver().open_have(surface.clone()));
+            let (surface, opened) = spelling.open_observed(requirement);
             let have = match opened {
                 Ok(have) => have,
                 Err(error)

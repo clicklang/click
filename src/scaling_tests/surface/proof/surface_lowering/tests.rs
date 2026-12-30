@@ -293,3 +293,66 @@ void make(int32 x, int32 spare) {{
         assert!(work[3][form] <= work[2][form] + 32, "{work:?}");
     }
 }
+
+/// The written `have` states one goal. The application's quantified premises
+/// each need two introductions but no new statement at the execution frontier.
+#[cfg(not(feature = "fast-gate"))]
+#[test]
+#[ignore = "nightly: verifies theorem applications at several sizes"]
+fn apply_opens_prepared_premises_inside_have() {
+    let c = [("use.c", "void use_it(int a, int spare) {}")];
+    let mut work = Vec::new();
+    for (count, spare) in [(1, 0), (2, 0), (4, 0), (4, 8)] {
+        let clauses = (0..count)
+            .map(|i| format!("    requires forall (k: int32) {{ k < {i} implies k < {i} }};\n"))
+            .collect::<String>();
+        let unrelated = (1..=spare)
+            .map(|i| format!("    requires spare != -{i};\n"))
+            .collect::<String>();
+        let source = format!(
+            r#"verifying "use.c";
+theorem nonnegative(n: int32) {{
+{clauses}    requires n >= 0;
+    ensures n >= 0 by close();
+}}
+void use_it(int32 a, int32 spare) {{
+{unrelated}    requires a >= 0;
+    ensures a == a;
+}} by {{
+    have a >= 0 by {{ apply(nonnegative(a)); close(); }}
+    step_until(function.exit);
+    close();
+}}"#
+        );
+        FRONTIER_LOWERINGS.set(0);
+        let (verified, samples) = crate::instrumentation::collect_tactic_work(|| {
+            crate::surface::verify_c_sources(&source, &c)
+        });
+        verified.unwrap_or_else(|error| panic!("{}", error.report()));
+        assert_eq!(
+            FRONTIER_LOWERINGS.get(),
+            1,
+            "{count} clauses, {spare} unrelated"
+        );
+        assert_eq!(
+            samples
+                .iter()
+                .filter(|sample| sample.tactic.tactic_name == "implicit closer")
+                .count(),
+            count,
+            "each missing premise needs its own proof"
+        );
+        work.push(
+            samples
+                .iter()
+                .find(|sample| sample.tactic.tactic_name == "have")
+                .expect("the written have owns its nested application")
+                .inclusive_work,
+        );
+    }
+    assert!(
+        work[0] > 0 && work[..3].windows(2).all(|w| w[1] <= 3 * w[0]),
+        "{work:?}"
+    );
+    assert!(work[3] <= work[2] + 32, "{work:?}");
+}
