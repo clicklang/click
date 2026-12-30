@@ -606,9 +606,9 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 return Ok(stepped);
             }
         }
-        probe
-            .as_ref()
-            .map_err(|error| refusal_of_failed_preparation(error, &recorded))?;
+        if let Err(error) = &probe {
+            return Err(self.refusal_of_failed_preparation(&step, error, &recorded)?);
+        }
         if recorded.recorded.is_empty() {
             if probe.as_ref().is_ok_and(|candidate| {
                 candidate.execution().is_some_and(|execution| {
@@ -646,9 +646,9 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             };
         }
         let (probe, refusals, recorded) = if let Some((probe, recorded)) = written {
-            probe
-                .as_ref()
-                .map_err(|error| refusal_of_failed_preparation(error, &recorded))?;
+            if let Err(error) = &probe {
+                return Err(self.refusal_of_failed_preparation(&step, error, &recorded)?);
+            }
             (probe, recorded.refusals, recorded.recorded)
         } else {
             (probe, bare_refusals.clone(), bare_recorded.clone())
@@ -776,6 +776,40 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             }
         };
         finish_implicit_step(driver_proof, step, probe, &proved, &recorded, entries)
+    }
+
+    /// The refusal of a step whose preparation failed outright. Preparation
+    /// goes on past a read of bytes not shown initialized with an unknown
+    /// value, and what then failed may only follow from that. So a read the
+    /// implicit closer does not prove initialized is what is wrong.
+    fn refusal_of_failed_preparation(
+        &self,
+        step: &ProofStep,
+        error: &ClickError,
+        recorded: &super::super::execution_planning::OpenObligationProbe,
+    ) -> Result<ClickError, ClickError> {
+        for (requirement, refusal) in recorded.recorded.iter().zip(&recorded.refusals) {
+            if !matches!(
+                requirement.proposition,
+                Proposition::MemoryReadDefined { .. }
+            ) || self
+                .proof
+                .facts()
+                .assumptions()
+                .states_required_goal(&requirement.proposition)
+            {
+                continue;
+            }
+            if implicit_solve_disabled() {
+                return Ok(refusal.clone());
+            }
+            if let Err(missed) =
+                self.prove_obligations_by_solve_or_name_the_first_missed(step, &[requirement])?
+            {
+                return Ok(missed.classify(refusal.clone()));
+            }
+        }
+        Ok(error.clone())
     }
 
     /// Proves each requirement at this pre-state, or returns the index of
@@ -1680,27 +1714,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         )?;
         Ok((proof, boundary))
     }
-}
-
-/// The refusal of a step whose preparation failed outright. A read of bytes not
-/// shown initialized comes first: the preparation went on with an unknown
-/// value, and what then failed may only follow from that.
-fn refusal_of_failed_preparation(
-    error: &ClickError,
-    recorded: &super::super::execution_planning::OpenObligationProbe,
-) -> ClickError {
-    recorded
-        .recorded
-        .iter()
-        .zip(&recorded.refusals)
-        .find(|(requirement, _)| {
-            matches!(
-                requirement.proposition,
-                Proposition::MemoryReadDefined { .. }
-            )
-        })
-        .map_or(error, |(_, refusal)| refusal)
-        .clone()
 }
 
 fn unproved_step_requirement(
