@@ -7864,6 +7864,45 @@ void split(struct pr* p) {
         );
     }
 
+    /// A byte element of a member keeps the member's view, though a direct
+    /// cast to a byte pointer views the whole allocation.
+    #[test]
+    fn a_byte_element_of_a_member_array_keeps_the_members_view() {
+        let records = round_trip_records(
+            "member_bytes.md",
+            r#"# Member bytes
+
+```c filename=member_bytes.c
+struct cell { int len; unsigned char data[4]; int tail; };
+void fill(unsigned char *p, unsigned char v);
+int f(struct cell *s, int i) {
+    fill(&s->data[i], 5);
+    return s->data[i];
+}
+```
+
+```click
+verifying "member_bytes.c";
+extern void fill(uint8* p, uint8 v) {
+    owns p[0..1];
+    ensures p[0] == v;
+}
+int32 f(struct cell* s, int32 i) {
+    owns *s;
+    requires 0 <= i and i < 4;
+    ensures result == 5;
+}
+```
+
+```expect
+pass
+```
+"#,
+        );
+        assert!(!records.is_empty());
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
     /// A range over a struct's array member is formed through the member,
     /// whose subobject carries it; it raises as `p->data[a..b]` or the one
     /// element `p->data[j]`, which lower back to that member subobject,

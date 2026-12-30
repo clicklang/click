@@ -202,11 +202,12 @@ fn returned_symbolic_cell_rejoins_without_scanning_unrelated_ownership() {
 
 /// A call on `a + i` gives back one element between `a[0..i]` and
 /// `a[i + 1..n]`. The rejoin selects those two by their edges, however many
-/// owners lie elsewhere, over the same array or under other pointers.
+/// owners lie elsewhere, over the same array or under other pointers. The same
+/// holds when the call named the element over another pointer.
 #[test]
 fn a_returned_element_rejoins_its_array_without_scanning_other_owners() {
     use crate::kernel::test_terms as t;
-    let sample = |unrelated: u64, same_array: u64| {
+    let sample = |unrelated: u64, same_array: u64, renamed: bool| {
         let base = Address::symbolic(Variable(989_400));
         let index = t::int32_variable(989_401);
         let next = t::int32_sum(index.clone(), t::int32_literal(1));
@@ -237,8 +238,22 @@ fn a_returned_element_rejoins_its_array_without_scanning_other_owners() {
             let end = t::int32_sum(start.clone(), t::int32_literal(1));
             resources = resources.unchecked_with_fact(own(base.clone(), start, end));
         }
+        // The call may have named the element over an equal pointer.
+        let named = if renamed {
+            Address::symbolic(Variable(989_403))
+        } else {
+            base.clone()
+        };
+        let supplier = own(base.clone(), t::int32_literal(0), length.clone());
+        let suppliers = BTreeMap::from([(
+            named.clone(),
+            (
+                base.clone(),
+                supplier.memory_own_range().expect("a range").clone(),
+            ),
+        )]);
         let element = own(
-            base.offset_by_elements(t::view(&index), 4),
+            named.offset_by_elements(t::view(&index), 4),
             t::int32_literal(0),
             t::int32_literal(1),
         );
@@ -249,7 +264,13 @@ fn a_returned_element_rejoins_its_array_without_scanning_other_owners() {
         resources.admit_memory_input(&facts);
         let ((rejoined, separate), work) =
             crate::instrumentation::measure_deterministic_work(|| {
-                resources.rejoined_memory_around(std::slice::from_ref(&element), &facts)
+                resources.rejoined_memory_around(
+                    &[],
+                    &[(element.clone(), supplier.memory_own_range().cloned())],
+                    &suppliers,
+                    |_| false,
+                    &facts,
+                )
             });
         assert_eq!(rejoined.facts().len() as u64, unrelated + same_array + 1);
         assert!(
@@ -264,8 +285,10 @@ fn a_returned_element_rejoins_its_array_without_scanning_other_owners() {
         work
     };
     for samples in [
-        [4, 16, 64, 256].map(|size| sample(size, 0)),
-        [4, 16, 64, 256].map(|size| sample(0, size)),
+        [4, 16, 64, 256].map(|size| sample(size, 0, false)),
+        [4, 16, 64, 256].map(|size| sample(0, size, false)),
+        [4, 16, 64, 256].map(|size| sample(size, 0, true)),
+        [4, 16, 64, 256].map(|size| sample(0, size, true)),
     ] {
         assert!(
             samples.iter().all(|work| *work <= samples[0] + 64),

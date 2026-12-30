@@ -15486,10 +15486,13 @@ fn parameter_element_pointer(
                     bytes: offset.into(),
                 }
             };
-            let first = synthesize_observation_operand(
-                SyntaxTerm::ProgramExpression(first),
-                element.ptr(),
-            )?;
+            let mut first = SyntaxTerm::ProgramExpression(first);
+            // A direct cast to a character pointer views the whole
+            // allocation; through `Pointer` it keeps the member's view.
+            if element.ptr().is_character_pointer() {
+                first = synthesize_observation_operand(first, ProgramType::Opaque.ptr())?;
+            }
+            let first = synthesize_observation_operand(first, element.ptr())?;
             (
                 contract_expression_to_program_expression(&first)?,
                 Some(base.address().offset_by_bytes(offset)),
