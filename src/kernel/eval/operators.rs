@@ -3452,6 +3452,35 @@ fn common_origin_distance_guards<'a>(
     Some(guards)
 }
 
+/// The fact `defined(left - right)` for two pointers into one array whose
+/// written offsets alone put them farther apart than `ptrdiff_t` holds. The
+/// subtraction then has no value, and the fact is its false precondition.
+/// Pointers known to be null or in different arrays have another reason to
+/// have none, which the fact does not say.
+pub(in crate::kernel) fn out_of_range_distance_proposition(
+    left: &Pointer,
+    right: &Pointer,
+) -> Option<Proposition> {
+    if left.program_type() != right.program_type()
+        || left.is_null()
+        || right.is_null()
+        || !matches!(
+            pointer_subtraction_same_array(left, right),
+            SameArray::Holds
+        )
+    {
+        return None;
+    }
+    let (a, b) = pointer_difference_offsets(left.address(), right.address())?;
+    common_origin_distance_guards(a, b)?
+        .iter()
+        .any(|guard| {
+            PureFactContext::decide_intrinsic_operand(guard.condition.producer_view())
+                == Some(!guard.value)
+        })
+        .then(|| pointer_distance_proposition(left, right))
+}
+
 /// Whether C's subtraction precondition for this pair is the retained fact
 /// `defined(left - right)`. Two pointers of one origin state it through their
 /// explicit offsets instead, when those are whole elements as written.

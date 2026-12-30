@@ -2736,6 +2736,7 @@ mod rust_slice_functions;
 #[path = "../scaling_tests/surface/tests/scaling_tests.rs"]
 mod scaling_tests;
 mod shared_entry_reads;
+mod shared_inputs;
 mod spelling_invariance_tests;
 #[path = "../scaling_tests/surface/tests/step_shape_scaling_tests.rs"]
 mod step_shape_scaling_tests;

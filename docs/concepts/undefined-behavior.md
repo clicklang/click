@@ -248,51 +248,128 @@ the read and the block. A store counts as leaving the cell alone when the functi
 holds the cell apart from the bytes written
 (`mdtests/a_freed_pointer_in_a_viewed_field_is_refused_after_a_store.md`).
 
+A cell of a resource still held folded is tied to the block by the resource's own
+`fact`s as well: under `fact q->next == t`, `q->next` is refused once the block at
+`t` is freed, by this function or one it calls
+(`mdtests/a_pointer_a_folded_fact_ties_to_a_freed_block_is_refused.md`,
+`mdtests/a_pointer_a_folded_fact_ties_to_another_block_stays_usable.md`,
+`mdtests/a_pointer_a_returned_fact_ties_to_a_freed_block_is_refused.md`). In a
+resource defined by a `match`, only the facts of a case the function's premises
+decide are read
+(`mdtests/a_pointer_a_decided_case_ties_to_a_freed_block_is_refused.md`). The
+facts are read for this check only: a proof that needs one unfolds the resource.
+A fact counts here as it would in a `requires`: `fact q->next == t or q->next == 0`
+leaves the cell open, so it refuses nothing.
+
 A list or other resource defined by a `match` or an `if` has no definite block,
-since it may be empty. When a call takes one, or a loop that frees
-something declares one, the block it could own at the resource's own parameter
-counts as freed afterwards, unless something the call or loop gives back could
-own it
+since it may be empty. When a call takes one, the blocks it could own at the
+resource's own parameter, or at a pointer in one of its cells, count as freed
+afterwards, unless something the call gives back could own them
 (`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_frees_it.md`,
 `mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_returns_an_empty_list.md`,
-`mdtests/a_pointer_to_a_list_is_not_usable_after_a_loop_frees_it.md`,
-`mdtests/a_pointer_to_a_list_stays_usable_while_a_call_may_return_it.md`,
-`mdtests/a_pointer_to_a_list_stays_usable_while_a_list_may_hold_it.md`). An
+`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_empties_the_box_that_holds_it.md`,
+`mdtests/a_pointer_to_a_list_stays_usable_while_a_call_may_return_it.md`). An
 allocation the caller held beside the resource cannot own it
 (`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_returns_only_its_header.md`).
 Neither can an allocation that the contract says is another one, by
 `ensures result != p` or by naming a block the call took beside the resource,
-whether it is given back on its own or in a resource that has one case and holds
-no other resource
-(`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_returns_another_block.md`,
+whether it is given back on its own or in a resource that holds no other
+resource, whatever its cases
+(`mdtests/a_block_is_not_usable_after_a_call_returns_another_in_a_resource_with_cases.md`,
+`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_returns_another_block.md`,
 `mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_returns_the_node_it_took.md`,
 `mdtests/a_pointer_to_a_list_stays_usable_while_a_returned_node_may_be_its_first.md`).
 A resource handed over with `moves_in` is not freed
 (`mdtests/a_pointer_to_a_list_stays_usable_after_it_is_moved_into_an_abstract_owner.md`).
 Any other list given back could, and the block is not looked at again if that
-list is freed later. Later nodes, and blocks the resource reaches through
-memory, such as `h->first` in a box at `h`, are not covered. Neither is a use
-inside the loop, where the list still held could own the first node. After a
-loop with several ways out, a block that any of them may have freed counts as
-freed
-(`mdtests/a_pointer_to_a_list_is_not_usable_after_a_loop_with_two_ways_out_frees_it.md`,
-`mdtests/a_loop_that_frees_a_list_may_have_two_ways_out.md`).
+list is freed later. Later nodes are not covered. A list given back at other
+arguments, or another resource that holds a resource, need not hold the first
+node, so this accepts wrong programs, a known unsound gap: after `r = keep(p)`,
+where `keep` takes one list and gives back another, a use of `p` is accepted
+although the first node may have been freed. The same holds after a loop that
+frees nodes only through such calls.
 
-A list given back need not hold the first node, so this accepts wrong programs,
-a known unsound gap. After `r = keep(p)`, where `keep` takes one list and gives
-back another, or after a loop that frees some nodes and links the others into
-`r`, a use of `p` is accepted although the first node may have been freed.
+A resource that a call borrows with `owns`, or takes and gives back at the same
+arguments, may own another block when it comes back. The blocks it could own before
+the call count as freed, unless what comes back is known to own them
+(`mdtests/a_pointer_is_not_usable_after_a_call_replaces_the_block_in_its_cell.md`,
+`mdtests/a_pointer_is_not_usable_after_a_call_takes_a_holder_and_gives_another_back.md`).
+The same holds after `pthread_join` for what the worker's contract borrows
+(`mdtests/a_pointer_from_a_box_a_joined_worker_owned_may_be_freed.md`).
+To keep using a pointer saved from a cell of the resource, state in the callee's
+contract that the cell is unchanged, as `ensures h.c == old(h.c)` does for a field
+that holds it, or `ensures g.c == old(h.c)` when it consumes the resource as `h` and
+produces it as `g`
+(`mdtests/a_pointer_stays_usable_after_a_call_that_keeps_the_block_in_its_cell.md`).
+The field may be stated by a resource inside it
+(`mdtests/a_pointer_stays_usable_after_a_call_that_keeps_a_block_in_a_nested_resource.md`).
+
+If the block is owned only in some cases of a `match`, or under an `if`, the cell is
+not enough: the callee may free the block and give back a case that owns nothing
+(`mdtests/a_pointer_is_not_usable_after_a_call_that_keeps_its_cell_but_not_the_case.md`,
+`mdtests/a_pointer_is_not_usable_after_a_call_that_may_change_whether_its_block_is_owned.md`).
+State that the case is kept too, as `ensures h.mode == old(h.mode)` does, or what the
+`if` reads
+(`mdtests/a_pointer_stays_usable_after_a_call_that_keeps_a_block_whose_size_has_no_stated_bound.md`,
+`mdtests/a_pointer_stays_usable_after_a_call_that_keeps_what_decides_whether_its_block_is_owned.md`).
+No line is needed when every case left owns the block, given that its pointer is not
+null: a list whose empty case says `p == 0` is one
+(`mdtests/a_pointer_stays_usable_after_a_call_when_every_case_left_owns_the_block.md`).
+The same holds for loops and their invariants
+(`mdtests/a_pointer_is_not_usable_after_a_loop_that_keeps_its_cell_but_not_the_case.md`).
+
+A loop is held to more. When a pass may free a block it did not make itself, every
+block that the resources the loop took could own counts as freed, unless a
+resource held afterwards is known to own it. This holds after the loop and for a
+local that the next pass may read, and it covers blocks reached through a cell
+(`mdtests/a_pointer_is_not_usable_after_a_loop_replaces_its_block.md`,
+`mdtests/a_pointer_is_not_usable_in_the_pass_after_one_that_replaced_its_block.md`,
+`mdtests/a_pointer_is_not_usable_after_a_loop_replaces_the_block_in_its_cell.md`,
+`mdtests/a_pointer_is_not_usable_after_a_loop_empties_the_box_of_its_list.md`,
+`mdtests/a_pointer_to_a_list_is_not_usable_after_a_loop_frees_it.md`,
+`mdtests/a_loop_that_replaces_a_list_with_no_field_may_free_the_old_one.md`). An invariant
+such as `c == p`, or `h.c == old(h.c)` for a pointer kept in a field, says that a
+block is still held. A cell that the loop only views, as with `views a[0..1]`, needs
+none: no pass can change it
+(`mdtests/a_pointer_to_a_list_stays_usable_after_a_loop_that_only_views_its_cell.md`).
+Blocks the loop did not take, or made itself, stay as they
+were
+(`mdtests/a_pointer_stays_usable_beside_a_loop_that_replaces_another_block.md`,
+`mdtests/a_pointer_stays_usable_beside_a_loop_that_drops_the_blocks_it_makes.md`,
+`mdtests/a_list_with_no_field_stays_usable_while_a_loop_replaces_another.md`,
+`mdtests/a_pointer_to_a_list_stays_usable_while_a_list_may_hold_it.md`). Later nodes
+of a list are not covered. After a loop with several ways out, a block that any of
+them may have freed counts as freed
+(`mdtests/a_pointer_to_a_list_is_not_usable_after_a_loop_with_two_ways_out_frees_it.md`,
+`mdtests/a_pointer_is_not_usable_after_a_loop_replaces_its_block_on_its_way_out.md`,
+`mdtests/a_pointer_stays_usable_after_a_loop_that_keeps_its_block_on_its_way_out.md`,
+`mdtests/a_loop_may_replace_a_block_on_its_way_out.md`,
+`mdtests/a_loop_that_frees_a_list_may_have_two_ways_out.md`).
 
 This does not yet cover:
 
+- a pointer known only as the field of a resource, such as `s` after
+  `ensures result == h.q`, when the call may free its block and the caller does not
+  know in which case of a `match`, or under what `if`, the resource was, or the
+  resource owns memory through a witness (`let t: … where`). Otherwise the use is refused
+  (`mdtests/a_pointer_a_call_returned_is_not_usable_after_another_replaces_its_block.md`);
+- a pointer saved from a cell of a resource that names its block through a witness,
+  as `let q: int32* where b->p == q` does, when a call, a loop or a joined worker may
+  free the block;
+- a use of a pointer in the pass that frees its block, when the pass then returns
+  from the function and frees the block through another local, one that the loop
+  assigns;
+- a local that a pass copied from a cell for the next pass to use, when a call in
+  the next pass frees the block. Where a pass begins, nothing says which block the
+  local points to;
 - a cell read after a store into the same array, such as `a[i]` after `a[0] = r`;
 - an owned cell read after a loop that neither declares its resources nor states
   the cell's value. `invariant b->p == p` keeps the value, and the use is refused;
-- a cell whose value only a folded resource's own `fact` states, such as
-  `fact q->next == t` when `t` is freed. Unfold the resource, and any resource
-  inside it that owns the cell, after the last call before the block is freed, and
-  the use is refused. Unfolding only for an earlier read, or stating `q->next` in
-  the contract, is not always enough;
+- a pointer read from a cell of a folded resource and used after the resource was
+  given away, when only the resource's own `fact` says what the cell holds.
+  Unfold the resource, and any resource inside it that owns the cell, again just
+  before giving it away, and the use is refused. Unfolding it only for the read
+  is not enough when a call comes in between;
 - a cell a call may write, when its contract does not state the cell's new
   value, such as `b->p` after a call that takes `*(b->p)`, its allocation and
   `owns b->p`. With `views b->p`, or `ensures b->p == old(b->p)`, the use is

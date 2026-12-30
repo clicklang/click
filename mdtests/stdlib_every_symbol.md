@@ -5,6 +5,9 @@ declaration in the `library/` modules a checked use. The documentation
 inventory separately checks that the source registry and library reference
 remain complete.
 
+The [shared bit](shared_atomic_exchange.md) calls `atomic_exchange`
+with the `atomic_cell` held by its invariant.
+
 The [native range fixture](int_range_native.md) and the
 [Direction instance](bound_direction.md) use the range operations and laws.
 The native instances in [the library](../library/int_range.click) bind the

@@ -932,6 +932,7 @@ pub(super) fn lower_with_types(
     // Move the same descriptions used by call lowering into the parser.
     // Library methods and monomorphizations have no local opening block.
     let mut types = super::ValueTypes {
+        generic_drops: std::sync::Arc::new(export.generic_drops.clone()),
         returned_loans: std::sync::Arc::new(
             function_index
                 .returns
