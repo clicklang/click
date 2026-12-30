@@ -1439,17 +1439,25 @@ impl MemoryFactEntries {
         if !index.points_initialized {
             return None;
         }
-        self.sole_ordered_start_supplier()
-            .or_else(|| self.one_sided_owner())
-            .or_else(|| self.owner_by_edge())
-            .or_else(|| {
-                index
-                    .query
-                    .sole_access_supplier(&index.symbolic, &start_pointer, self.owned)
-                    .or_else(|| {
-                        ResourceContext::sole_affine_supplier(index, &start_pointer, self.owned)
-                    })
-            })
+        ResourceContext::entries_at_bounded_place(
+            index,
+            &start_pointer,
+            &end_pointer,
+            self.owned,
+            &self.assumptions,
+        )
+        .and_then(|mut entries| entries.next())
+        .or_else(|| self.sole_ordered_start_supplier())
+        .or_else(|| self.one_sided_owner())
+        .or_else(|| self.owner_by_edge())
+        .or_else(|| {
+            index
+                .query
+                .sole_access_supplier(&index.symbolic, &start_pointer, self.owned)
+                .or_else(|| {
+                    ResourceContext::sole_affine_supplier(index, &start_pointer, self.owned)
+                })
+        })
     }
 
     /// The one supplier that starts where `(x + i)[s..e]` does, spelled as one
@@ -3068,6 +3076,42 @@ impl ResourceContext {
         }
     }
 
+    /// The pieces that hold every place the facts leave to `start..end`: with
+    /// `i == 2`, `a[i]` is in `a[0..4]` and not in `a[5..6]`. The bounds of the
+    /// two indices, and one lookup.
+    fn entries_at_bounded_place<'a>(
+        index: &'a PairedMemoryIndex,
+        start: &Address,
+        end: &Address,
+        owned: bool,
+        assumptions: &PureFactContext,
+    ) -> Option<impl Iterator<Item = ResourceEntryId> + use<'a>> {
+        use super::memory_state::byte_offset_bounds;
+
+        let object = start.object_base();
+        if start.offset_from_base(&object)?.as_const().is_some() {
+            return None;
+        }
+        let (low, _) = byte_offset_bounds(&start.offset_from_base(&object)?, assumptions)?;
+        let (_, high) = byte_offset_bounds(&end.offset_from_base(&object)?, assumptions)?;
+        let (root, displacement) = undisplaced_in(&index.graph, &object);
+        let class = index
+            .graph
+            .address_class(index.graph.register_address(&root));
+        let at = |bytes: i64| {
+            displacement
+                .checked_add(i128::from(bytes))
+                .map(|bytes| AddressCoordinate(AffineOffset::constant(bytes)))
+        };
+        (low <= high)
+            .then(|| {
+                index
+                    .symbolic
+                    .relative_byte_entries(class, at(low)?, at(high)?, owned)
+            })
+            .flatten()
+    }
+
     fn access_entries(
         &self,
         pointer: &Address,
@@ -3105,12 +3149,27 @@ impl ResourceContext {
         // additive syntax tree. Its checked class retains a producer spelling
         // with that base; use it for indexed supplier selection only.
         let selected_pointer = index.query.additive.as_ref().unwrap_or(pointer);
+        // An owner the facts show to reach past the access is not hidden by
+        // another one written over the same base.
+        let mut covers = false;
         let entries = if let Some(entries) =
             Self::indexed_access_entries(&index, pointer, bytes, owned)
                 .or_else(|| Self::partial_start_entries(&index, pointer, bytes, owned))
                 .or_else(|| Self::relative_access_entries(&index, selected_pointer, bytes, owned))
         {
             entries
+        } else if index.points_initialized
+            && let Some(entry) = Self::entries_at_bounded_place(
+                &index,
+                selected_pointer,
+                &selected_pointer.offset_by_bytes(bytes),
+                owned,
+                assumptions,
+            )
+            .and_then(|mut entries| entries.next())
+        {
+            covers = true;
+            MemoryAccessEntries::SingleSupplier(Some(entry))
         } else if index.points_initialized
             && let Some(entry) = index.symbolic.one_sided_owner(
                 selected_pointer,
@@ -3120,6 +3179,7 @@ impl ResourceContext {
                 assumptions,
             )
         {
+            covers = true;
             MemoryAccessEntries::SingleSupplier(Some(entry))
         } else {
             if !index.points_initialized {
@@ -3159,7 +3219,7 @@ impl ResourceContext {
                 index,
                 preferred_owner: None,
             }
-            .prefer_owned_supplier(!owned, bytes),
+            .prefer_owned_supplier(!owned && !covers, bytes),
         )
     }
 
