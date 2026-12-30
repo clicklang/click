@@ -10444,10 +10444,10 @@ pub(super) struct HeapMemory {
     /// refined. Success then retires it and installs the copied prefix;
     /// failure simply resolves the new result to null.
     pub(super) pending_reallocations: HashedOrdMap<Address, PendingReallocation>,
-    /// The old block of each entry of `pending_reallocations`, to the result
-    /// it waits for. An index of that map, so comparisons and hashes of heap
-    /// states leave it out.
-    pub(super) reallocating_blocks: HashedOrdMap<Address, Address>,
+    /// The old block of each entry of `pending_reallocations`, and its size.
+    /// An index of that map, so comparisons and hashes of heap states leave it
+    /// out.
+    pub(super) reallocating_blocks: HashedOrdMap<Address, AllocationSize>,
     /// The starts of blocks a call returned ownership of, or may have in a
     /// resource it returned about them. An allocation this function makes itself has a heap
     /// block of its own; see [`SymbolicMemory::is_new_heap_object`].

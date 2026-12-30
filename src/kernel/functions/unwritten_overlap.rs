@@ -559,7 +559,7 @@ pub(in crate::kernel) fn read_meets_unwritten_storage_through_an_alias(
             && !holds_a_stored_cell(written, alias, width)
             && !assumptions.has_memory_read_defined_evidence(written, read_point, alias, value_type)
     }) && !stored_through_it()
-        && !bytes_are_written(written, &spellings, width, assumptions)
+        && !bytes_are_shown_written(written, &spellings, width, assumptions)
 }
 
 /// Whether a store left its value at exactly this spelling, which writes the
@@ -620,7 +620,25 @@ pub(in crate::kernel) fn bytes_are_written_through_an_alias(
     assumptions: &PureFactContext,
 ) -> bool {
     let spellings = base_spellings(pointer, assumptions);
-    spellings.len() > 1 && bytes_are_written(written, &spellings, width, assumptions)
+    spellings.len() > 1 && bytes_are_shown_written(written, &spellings, width, assumptions)
+}
+
+/// [`bytes_are_written`], or a cell held under one of the equal `starts` shows
+/// it, as the record a dropped cell leaves does: no clause names a cell where
+/// another name's bytes are unwritten.
+fn bytes_are_shown_written(
+    memory: &SymbolicMemory,
+    starts: &[Address],
+    bytes: u32,
+    assumptions: &PureFactContext,
+) -> bool {
+    each_byte_is(bytes, |at, width| {
+        starts.iter().any(|start| {
+            let start = start.offset_by_bytes(at);
+            memory.has_initialized_bytes_under(&start, width, assumptions)
+                || (memory.cells.value_width_at(&start)).is_some_and(|held| held >= width)
+        })
+    })
 }
 
 /// Whether the record covers the bytes, as one write or as a write of each:
@@ -632,11 +650,15 @@ pub(super) fn bytes_are_written(
     bytes: u32,
     assumptions: &PureFactContext,
 ) -> bool {
-    let written = |at: u32, width: u32| {
+    each_byte_is(bytes, |at, width| {
         starts.iter().any(|start| {
             memory.has_initialized_bytes_under(&start.offset_by_bytes(at), width, assumptions)
         })
-    };
+    })
+}
+
+/// Whether `written` holds of the bytes, asked of all at once or of each.
+fn each_byte_is(bytes: u32, written: impl Fn(u32, u32) -> bool) -> bool {
     written(0, bytes)
         || ((2..=call_initialization::DEFINED_EVIDENCE_ELEMENT_LIMIT).contains(&bytes)
             && (0..bytes).all(|at| written(at, 1)))

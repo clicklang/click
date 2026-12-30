@@ -826,7 +826,8 @@ pub(in crate::kernel) fn folds_given_back<'a>(
 /// Those of `blocks` that nothing in `held` could own. An allocation could own
 /// a block it is not proven apart from, unless
 /// - it was held `before` too, beside the fold that owned the block,
-/// - the facts say that the two are different, as `ensures result != p` does, or
+/// - the facts say that the two are different, as `ensures result != p` does of
+///   the block or of one of a call's `arguments` at its address, or
 /// - it is one of those in `taken`, which were given up beside that fold.
 ///
 /// A fold with no resource inside it owns only allocations that its cases name.
@@ -836,6 +837,7 @@ pub(in crate::kernel) fn blocks_left_unowned<'a>(
     blocks: Vec<(Pointer, AllocationSize)>,
     taken: Vec<(Pointer, AllocationSize)>,
     held: impl IntoIterator<Item = &'a ResourceFact>,
+    arguments: &[ProgramValue],
     before: &ResourceContext,
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
@@ -893,6 +895,7 @@ pub(in crate::kernel) fn blocks_left_unowned<'a>(
         .collect();
     let unfiled = std::cell::RefCell::new(taken);
     let taken = std::cell::OnceCell::new();
+    let named = std::cell::OnceCell::new();
     blocks
         .into_iter()
         .filter(|block| {
@@ -905,7 +908,12 @@ pub(in crate::kernel) fn blocks_left_unowned<'a>(
                             .get_or_init(|| AllocationsByAddress::new(unfiled.take(), assumptions))
                             .contain(pointer.address(), size, assumptions)
                     })
-                    || allocations_known_apart(&block.0, pointer, assumptions)
+                    || allocations_known_apart(
+                        &block.0,
+                        pointer,
+                        named.get_or_init(|| NamedByCall::new(arguments, assumptions)),
+                        assumptions,
+                    )
                     || {
                         crate::instrumentation::record_deterministic_work(1);
                         let (block, bytes) = block;

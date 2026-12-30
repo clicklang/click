@@ -9769,19 +9769,15 @@ impl ExecutionProofCore {
                 outcome,
                 StatementOutcome::RuntimeError(_) | StatementOutcome::UndefinedBehavior(_)
             )
-        {
-            if opening.spent()
+            && (opening.spent()
                 || !matches!(
                     proved_statement.as_ref(),
                     ProgramStatement::Call { callee: None, .. }
                         | ProgramStatement::CallResult { callee: None, .. }
                 )
-                || !matches!(outcome, StatementOutcome::Normal(next) if next.shared_opening.is_some_and(|item| item.spent()))
-            {
-                return Err(
-                    "a shared opening must execute exactly one direct atomic operation".into(),
-                );
-            }
+                || !matches!(outcome, StatementOutcome::Normal(next) if next.shared_opening.is_some_and(|item| item.spent())))
+        {
+            return Err("a shared opening must execute exactly one direct atomic operation".into());
         }
         match (&**proved_statement, outcome) {
             (
