@@ -1962,9 +1962,7 @@ fn function_claim_holds_on_prepared_path(
             // that kernel-owned evidence rather than rebuilding the resource
             // transition and its population invariant.
             if *checked_resource_transition
-                && checked_resource_claims
-                    .iter()
-                    .any(|key| key == &FunctionContractClaimKey::Ensure(*index))
+                && checked_resource_claims.iter().any(|key| key == claim.key())
             {
                 return Ok(true);
             }
