@@ -1228,7 +1228,7 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
         && state.maybe_freed.contains_key(address.atom())
         && !address
             .export()
-            .is_ok_and(|address| known_null(address, assumptions))
+            .is_ok_and(|address| known_null_or_live(state, &address, assumptions))
     {
         return Some(UndefinedBehavior::FreedPointerUse);
     }
@@ -1246,6 +1246,13 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
     // call block takes its written identity here, as the pointer's export did.
     let address = address.export().expect("retained pointer address");
     if state.memory().is_in_reallocating_block(&address) {
+        return Some(UndefinedBehavior::ReallocatedPointerUse);
+    }
+    if ended_allocation_at(state, &address, assumptions, |memory, place, is_live| {
+        memory.reallocating_block_equal_to(place, assumptions, is_live)
+    })
+    .is_some()
+    {
         return Some(UndefinedBehavior::ReallocatedPointerUse);
     }
     freed_allocation_at(state, &address, assumptions)
@@ -1299,7 +1306,7 @@ fn joined_value_may_be_freed(
     address: &Address,
     assumptions: &PureFactContext,
 ) -> bool {
-    if state.has_no_stale_pointers() || known_null(address.clone(), assumptions) {
+    if state.has_no_stale_pointers() || known_null_or_live(state, address, assumptions) {
         return false;
     }
     let joined = Address::new(address.base.clone(), AddressOffset::constant(0));
@@ -1325,11 +1332,76 @@ fn joined_value_may_be_freed(
         && !usable.into_iter().any(|value| equal(value) == Some(true))
 }
 
-/// The freed allocation that `address` is known to point into, if any.
+/// The most pointers a read is followed to through the writes that may have
+/// left them in its cell.
+const COPIES_FOLLOWED: usize = 8;
+
+/// The freed allocation that `address` is known to point into, or that one of
+/// the last writes to the cell it was read from may have left a pointer into, as
+/// a `memcpy` of a freed pointer does. Follows at most [`COPIES_FOLLOWED`]
+/// pointers, each through a fixed number of steps; when there are more, any
+/// freed allocation is the answer unless the pointer is shown live or null.
 pub(in crate::kernel) fn freed_allocation_at(
     state: &ExecutionState,
     address: &Address,
     assumptions: &PureFactContext,
+) -> Option<Address> {
+    let freed = known_freed_allocation_at(state, address, assumptions);
+    if freed.is_some() || !matches!(address.base, AddressBase::Load(_)) {
+        return freed;
+    }
+    // Asked only once a copy leads to a freed block.
+    let shown = std::cell::OnceCell::new();
+    let shown = || {
+        *shown.get_or_init(|| super::operators::is_shown_live_or_null(state, address, assumptions))
+    };
+    let mut pending = vec![address.clone()];
+    let mut followed = 0;
+    while let Some(read) = pending.pop() {
+        for copied in super::operators::addresses_written_where_read(&read, assumptions) {
+            if followed == COPIES_FOLLOWED {
+                // One of the others may be to a freed block.
+                return state.memory().first_freed_allocation().filter(|_| !shown());
+            }
+            followed += 1;
+            if let Some(freed) = known_freed_allocation_at(state, &copied, assumptions)
+                && !shown()
+                && !known_different(address, &copied, assumptions)
+            {
+                return Some(freed);
+            }
+            pending.push(copied);
+        }
+    }
+    None
+}
+
+/// Whether the facts of this path say that the two pointers differ.
+fn known_different(left: &Address, right: &Address, assumptions: &PureFactContext) -> bool {
+    let equal = StoredConditionTerm::address_equal(left, right);
+    decide_stored_with_facts(assumptions, &ExecutionFacts::new(), &equal) == Some(false)
+}
+
+/// The freed allocation that `address` is known to point into, if any.
+pub(in crate::kernel) fn known_freed_allocation_at(
+    state: &ExecutionState,
+    address: &Address,
+    assumptions: &PureFactContext,
+) -> Option<Address> {
+    ended_allocation_at(state, address, assumptions, |memory, place, is_live| {
+        memory
+            .deallocated_heap_allocation_holding(place, assumptions)
+            .or_else(|| memory.deallocated_heap_allocation_equal_to(place, assumptions, is_live))
+    })
+}
+
+/// The allocation `find` gives for `address`, or for the pointer it was read
+/// as before the last few steps. `find` takes a test for a live place.
+fn ended_allocation_at(
+    state: &ExecutionState,
+    address: &Address,
+    assumptions: &PureFactContext,
+    find: impl Fn(&SymbolicMemory, &Address, &dyn Fn(FreedPlace) -> bool) -> Option<Address>,
 ) -> Option<Address> {
     // A live object, or its end, can have the address of the freed block's
     // end, or a new block that of its start. A null pointer is on a path where
@@ -1344,20 +1416,35 @@ pub(in crate::kernel) fn freed_allocation_at(
     let mut member = None;
     for _ in 0..=KEPT_STEPS {
         let earlier = place?;
-        let memory = state.memory();
-        let freed = memory
-            .deallocated_heap_allocation_holding(&earlier, assumptions)
-            .or_else(|| {
-                memory.deallocated_heap_allocation_equal_to(&earlier, assumptions, |freed| {
-                    known_apart(address, freed) || known_apart(&earlier, freed)
-                })
-            });
-        if freed.is_some() {
-            return freed;
+        let ended = find(state.memory(), &earlier, &|freed| {
+            known_apart(address, freed) || known_apart(&earlier, freed)
+        });
+        if ended.is_some() {
+            return ended;
         }
         place = state.read_before_kept(&earlier, &mut member, assumptions);
     }
     None
+}
+
+/// Whether the facts of this path say that `place` is null, or in an object that
+/// is still live, or one of the two, as `z == 0 or z == p` does. Keyed lookups.
+fn known_null_or_live(
+    state: &ExecutionState,
+    place: &Address,
+    assumptions: &PureFactContext,
+) -> bool {
+    let shown = |known| super::operators::is_shown_live_or_null(state, place, known);
+    if shown(assumptions) {
+        return true;
+    }
+    if !assumptions.has_disjunction_facts() {
+        return false;
+    }
+    let null = super::operators::pointer_is_null_condition(place.clone());
+    let otherwise = Proposition::condition_is(null, false);
+    let otherwise = assumptions.clone().assume_proposition(otherwise);
+    otherwise.is_inconsistent() || shown(&otherwise)
 }
 
 /// Whether the facts of this path say that `place` is null.

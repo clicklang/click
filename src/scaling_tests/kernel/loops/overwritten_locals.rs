@@ -277,16 +277,9 @@ fn finding_unfollowed_locals_is_linear_in_the_body_and_its_depth() {
         let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
             assert!(may_free_a_block(&body, &calls));
             let known = PureFactContext::new();
-            unfollowed_locals(
-                &head,
-                &body,
-                &BTreeSet::new(),
-                &BTreeMap::new(),
-                &[],
-                &known,
-            )
+            unfollowed_locals(&head, &body, &BTreeSet::new(), &[], &known)
         });
-        assert_eq!(found.unknown.len() as u64, size);
+        assert_eq!(found.len() as u64, size);
         work
     };
     for nested in [false, true] {
@@ -374,54 +367,5 @@ fn blocks_held_before_a_loop_are_marked_once_in_a_pass() {
     assert!(
         marked.windows(2).all(|pair| pair[1] <= 6 * pair[0]),
         "marking grows faster than the blocks: {marked:?}"
-    );
-}
-
-/// Which pointers a way out shows null costs one question for each, whatever
-/// else is known there.
-#[test]
-fn asking_what_a_way_out_shows_null_is_linear_in_the_pointers() {
-    let measure = |asked: u64, unrelated: u64| {
-        let _session = crate::kernel::VerificationSession::enter();
-        let place = |id| {
-            Address::new(
-                AddressBase::Symbolic(Variable(id)),
-                AddressOffset::constant(0),
-            )
-        };
-        let null = |id| {
-            Proposition::condition_is(
-                crate::kernel::eval::operators::pointer_is_null_condition(place(id)),
-                true,
-            )
-        };
-        let facts = (0..unrelated).fold(PureFactContext::new(), |facts, index| {
-            facts.assume_proposition(null(10_000 + index))
-        });
-        // The first is null.
-        let facts = facts.assume_proposition(null(1));
-        let pointers = (1..=asked)
-            .map(|id| (AddressBase::Symbolic(Variable(id)), place(id)))
-            .collect();
-        let (left, work) = crate::instrumentation::measure_deterministic_work(|| {
-            not_shown_null(&pointers, &facts)
-        });
-        assert_eq!(left.len() as u64, asked - 1);
-        assert!(!left.contains(&AddressBase::Symbolic(Variable(1))));
-        work
-    };
-    let sizes = [2, 4, 8, 16].map(|asked| measure(asked, 4));
-    assert!(
-        sizes.windows(2).all(|pair| pair[1] <= 3 * pair[0]),
-        "asking grows faster than the pointers: {sizes:?}"
-    );
-    assert!(
-        measure(256, 4) <= 2 * sizes[3] + 256,
-        "every pointer of a large loop is asked"
-    );
-    let few = measure(8, 4);
-    assert!(
-        measure(8, 1024) <= few + 64,
-        "asking visits what else is known"
     );
 }

@@ -1306,9 +1306,9 @@ fn recover_candidate_stable_view_resources(
                 .is_some_and(|(support_occurrence, support)| {
                     residual.support_occurrence_is_live(support_occurrence, support)
                 });
-        // A view of read-only storage is intrinsic read authority rather
+        // A view of permanent constant storage is intrinsic read authority rather
         // than a capability this call lent, minted, or must recover: no
-        // path may write those bytes, so nothing has to stabilize them,
+        // path may write or end those bytes, so nothing has to stabilize them,
         // and the caller held the same authority before the call. Entry
         // already decides it with this exact block test, in
         // `install_borrowed_contract_inputs` (such a contract input view
@@ -1323,7 +1323,7 @@ fn recover_candidate_stable_view_resources(
         let intrinsic_read_only = matches!(
             fact.resource(),
             Resource::Memory(range)
-                if caller_state.memory().is_read_only_block(&range.base().base)
+                if caller_state.memory().is_permanent_constant_block(&range.base().base)
         );
         if !returned_input && !preserved_outer && !projected_from_owner && !intrinsic_read_only {
             return Err(RuntimeError::UnbackedReturnedView {
@@ -4480,6 +4480,7 @@ fn execute_verified_function_applications_with_suspension(
         let first_retirement_ordinal = first_mutex_ordinal + mutex_requirement_count;
         let initialization = match call_initialization::borrowed_outputs(
             &entry_state,
+            caller_state,
             application.interface,
             &argument_values,
             &transfer.borrowed_inputs,
@@ -5609,6 +5610,7 @@ fn execute_verified_function_applications_with_suspension(
                 &allocation_assumptions,
                 caller_state,
                 &post_state,
+                argument_values.native_values().unwrap_or_default(),
             )
         };
         let VerifiedAllocationDelta {
@@ -5967,6 +5969,7 @@ fn execute_verified_function_applications_with_suspension(
                     &effective_assumptions,
                 ),
                 output_resources.facts(),
+                argument_values.native_values().unwrap_or_default(),
                 caller_state.resources(),
                 definitions,
                 &post_state,
@@ -5990,8 +5993,8 @@ fn execute_verified_function_applications_with_suspension(
                 if gone.is_empty() {
                     return;
                 }
-                let known =
-                    assumptions_with_path_context(&effective_assumptions, &facts, &obligations);
+                // Both were so at the entry: what the call returned is not read.
+                let known = effective_assumptions.clone();
                 let known = with_fold_facts(known, named(), definitions, &entry_state);
                 post_state.note_possibly_freed(at_equal_fields(gone, named(), &known));
             },
@@ -8786,14 +8789,28 @@ fn prepare_verified_function_call<'a>(
     // a callee that declares it mutable would let the call store there:
     // string-literal bytes are the reachable case, since C models a
     // literal as an ordinary `uint8*` and no qualifier catches it.
-    if let Some(range) = mutable_ranges
+    // The storage asked about is the one the footprint's address is known to equal, or the
+    // one whose owner the caller supplies, however the argument names it.
+    let supplied = transfer
+        .canonical_borrowed_owners
         .iter()
-        .find(|range| entry_state.memory().is_read_only_block(&range.base().base))
-    {
+        .filter_map(|(_, owner)| owner.memory_own_range());
+    if let Some(storage) = mutable_ranges.iter().chain(supplied).find_map(|range| {
+        let storage = effective_assumptions
+            .equality_graph
+            .storage_address(range.base());
+        // All parameters are places in one block, so one that equals a constant
+        // relates each other to it too, at an unknown distance. No caller can
+        // supply an owner that lies in a constant.
+        let beside_a_parameter = range.base().base == AddressBase::ExternalArgument
+            && !matches!(storage.offset.view(), OffsetView::Constant(_));
+        (!beside_a_parameter && entry_state.memory().is_read_only_block(&storage.base))
+            .then_some(storage)
+    }) {
         return Ok(Err(FunctionPath::new(
             FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(format!(
                 "mutable footprint covers read-only storage `{}`",
-                range.base().base
+                storage.base
             ))),
             facts,
             obligations,
@@ -9222,7 +9239,7 @@ fn call_value_arguments(
             matches!(argument, ProgramExpression::Variable(name)
                 if parameters.iter().any(|parameter| parameter.binding_name() == name))
         };
-        let clause = interface.resource_requires().iter().find_map(|spec| {
+        let selecting = interface.resource_requires().iter().filter_map(|spec| {
             match spec.term() {
             ResourceTerm::Composite {
                 name,
@@ -9240,14 +9257,6 @@ fn call_value_arguments(
             _ => None,
         }
         });
-        let Some((spec, name, arguments, argument_state_sources, parameter_types, position)) =
-            clause
-        else {
-            return Ok(Err(RuntimeError::FunctionContract(format!(
-                "call to `{function}` needs a value for `{}`, which no resource clause selects",
-                parameter.name()
-            ))));
-        };
         let probe_state = probe_state.get_or_insert_with(|| {
             let mut state = entry_state.clone();
             let placeholders = parameters
@@ -9257,6 +9266,42 @@ fn call_value_arguments(
             super::api::bind_contract_value_parameters(&mut state, parameters, &placeholders);
             state
         });
+        // A clause whose condition is false at this call selects nothing.
+        let mut clause = None;
+        let mut selects_nothing = false;
+        for candidate in selecting {
+            let inactive = candidate.0.guard().is_some()
+                && matches!(
+                    resource_spec_guard_is_active(
+                        probe_state,
+                        probe_state,
+                        candidate.0,
+                        assumptions,
+                        budget,
+                    )?,
+                    Ok(false)
+                );
+            if !inactive {
+                clause = Some(candidate);
+                break;
+            }
+            selects_nothing = true;
+        }
+        let Some((spec, name, arguments, argument_state_sources, parameter_types, position)) =
+            clause
+        else {
+            // The contract holds for every value, so any one will do.
+            if selects_nothing
+                && let Some(value) = super::eval::zero_value(parameter.program_type())
+            {
+                values.push(value.into());
+                continue;
+            }
+            return Ok(Err(RuntimeError::FunctionContract(format!(
+                "call to `{function}` needs a value for `{}`, which no resource clause selects",
+                parameter.name()
+            ))));
+        };
         let probe = match evaluate_function_declared_resource_spec(
             probe_state,
             probe_state,
@@ -12918,18 +12963,57 @@ fn allocations_stated_apart(
         })
 }
 
+/// The pointers a call names its arguments by, filed by address. Its `ensures`
+/// can say of one of these that the block it returns is another.
+#[derive(Default)]
+struct NamedByCall(BTreeMap<u64, Vec<Pointer>>);
+
+impl NamedByCall {
+    fn new(arguments: &[ProgramValue], assumptions: &PureFactContext) -> Self {
+        let mut filed = BTreeMap::<_, Vec<_>>::new();
+        for argument in arguments {
+            if let ProgramValue::Pointer(pointer) = argument {
+                let class = assumptions.numeric_address_class(pointer.address());
+                filed.entry(class).or_default().push(pointer.clone());
+            }
+        }
+        Self(filed)
+    }
+
+    /// Those at the address of `pointer`.
+    fn at(&self, pointer: &Pointer, assumptions: &PureFactContext) -> &[Pointer] {
+        if self.0.is_empty() {
+            return &[];
+        }
+        let class = assumptions.numeric_address_class(pointer.address());
+        self.0.get(&class).map_or(&[], Vec::as_slice)
+    }
+}
+
 /// `allocations_stated_apart`, also where the call says it of a pointer known to
-/// be equal, as `ensures result != q` does under `p == q`. The equality classes
-/// of the two pointers answer it, so no other fact is read.
+/// be equal, as `ensures result != q` does under `p == q`, or says it of the two
+/// addresses. The equality classes of the two pointers answer it, so no other
+/// fact is read. A comparison in the program shows only that two pointers have
+/// one address, so the arguments at the consumed one are asked about too.
 fn allocations_known_apart(
     consumed: &Pointer,
     returned: &Pointer,
+    named: &NamedByCall,
     assumptions: &PureFactContext,
 ) -> bool {
+    let refuted = |condition: StoredConditionTerm| {
+        assumptions.decide_boolean_operand(condition.producer_view()) == Some(false)
+    };
     allocations_stated_apart(consumed, returned, assumptions)
-        || assumptions.decide_boolean_operand(
-            StoredConditionTerm::pointer_equal(returned, consumed).producer_view(),
-        ) == Some(false)
+        || refuted(StoredConditionTerm::pointer_equal(returned, consumed))
+        || refuted(StoredConditionTerm::numeric_pointer_address_equal(
+            returned.address(),
+            consumed.address(),
+        ))
+        || named.at(consumed, assumptions).iter().any(|argument| {
+            crate::instrumentation::record_deterministic_work(1);
+            refuted(StoredConditionTerm::pointer_equal(returned, argument))
+        })
 }
 
 #[cfg(test)]
@@ -13060,6 +13144,7 @@ fn apply_verified_heap_allocation_delta(
     assumptions: &PureFactContext,
     mutex_state: &ExecutionState,
     output_state: &ExecutionState,
+    arguments: &[ProgramValue],
 ) -> Result<VerifiedAllocationDelta, VerifiedAllocationDeltaError> {
     // The output resources are expanded at the call's output point, so
     // whether they expose an allocation is asked there too.
@@ -13184,6 +13269,7 @@ fn apply_verified_heap_allocation_delta(
         .fold(assumptions.clone(), |assumptions, fact| {
             assumptions.assume_proposition(fact)
         });
+    let named = NamedByCall::new(arguments, &allocation_assumptions);
     // A move may hide an allocation in a new owner. Inspect just those
     // explicit inputs at entry, separately from the caller's frame. They
     // contribute continuity but never grant the caller a returned resource.
@@ -13503,6 +13589,7 @@ fn apply_verified_heap_allocation_delta(
                             allocations_known_apart(
                                 pointer,
                                 output_pointer,
+                                &named,
                                 &allocation_assumptions,
                             ) || continued
                                 .get_or_init(|| continues(output_pointer, output_bytes))
@@ -15686,7 +15773,8 @@ fn prepare_contract_resource_transfer_unexplained(
     }
     // Implicit local storage authority has no owned fact to escrow. At a
     // call site it backs a checked local borrow, so writes and lifetime ends
-    // remain blocked even when a worker outlives the call. Read-only storage
+    // remain blocked even when a worker outlives the call; a constant local
+    // ends with its scope like any other. Permanent constant storage
     // retains intrinsic read authority. An explicitly supplied owner or view
     // takes the ordinary lend/reborrow route, including stale-binding checks.
     let unsupplied_local = |range: &MemoryRange| {
@@ -15707,7 +15795,7 @@ fn prepare_contract_resource_transfer_unexplained(
                 Resource::Memory(range)
                     if requirement.fact.is_view()
                         && (unsupplied_local(range)
-                            || callee_state.memory().is_read_only_block(&range.base().base))
+                            || callee_state.memory().is_permanent_constant_block(&range.base().base))
             )
         })
         .cloned()
@@ -15829,9 +15917,11 @@ fn prepare_contract_resource_transfer_unexplained(
             }
         }
     }
-    let (local_read_views, intrinsic_read_views): (Vec<_>, Vec<_>) = implicit_read_views.into_iter()
-        .partition(|requirement| matches!(requirement.fact.resource(), Resource::Memory(range)
-            if range.base().base.is_local_block() && !callee_state.memory().is_read_only_block(&range.base().base)));
+    let (local_read_views, intrinsic_read_views): (Vec<_>, Vec<_>) =
+        implicit_read_views.into_iter().partition(|requirement| {
+            matches!(requirement.fact.resource(), Resource::Memory(range)
+            if range.base().base.is_local_block())
+        });
     // A composite view whose checked body is empty on this path protects no
     // bytes and holds no token, so there is nothing to lend and nothing a
     // borrow could suspend (D6: an empty permission grants no dereference).
@@ -16383,7 +16473,7 @@ fn prepare_contract_resource_transfer_unexplained(
             Resource::Memory(range)
                 if (range.base().base.is_local_block()
                     && !local_view_range_within_block(range, callee_state.memory()))
-                    || (callee_state.memory().is_read_only_block(&range.base().base)
+                    || (callee_state.memory().is_permanent_constant_block(&range.base().base)
                         && !super::borrows::block_storage_covers(
                             callee_state.memory(),
                             range,
@@ -16937,14 +17027,18 @@ type BorrowedResourceKey = (
     ResourceAccessMode,
     ResourceQuantity,
     ResourceStateSource,
+    Option<SpecProposition>,
 );
 
+/// A conditional borrow and an unconditional one of the same resource are
+/// two clauses, so the condition is part of the key.
 fn borrowed_resource_key(resource: &ResourceSpec) -> BorrowedResourceKey {
     (
         resource.term().clone(),
         resource.access(),
         resource.quantity().clone(),
         resource.quantity_state_source(),
+        resource.guard().cloned(),
     )
 }
 
@@ -17249,6 +17343,7 @@ fn evaluate_contract_return_resource_context(
         // to the other returned clauses, exactly as it does while the
         // entry section is evaluated. Only the contract's own returned
         // clauses are visited.
+        let filed = cached.supply.clone();
         for fact in &returned[cached.absorbed..] {
             let mut views = Vec::new();
             match fact.resource() {
@@ -17278,6 +17373,11 @@ fn evaluate_contract_return_resource_context(
             }
         }
         cached.absorbed = returned.len();
+        // The clause is evaluated in its own copy of the facts. File the memory
+        // just absorbed in these, or every later clause files it again.
+        cached
+            .supply
+            .publish_memory_changes_from(&filed, assumptions);
         let evaluation_state = state.clone().with_resource_context(cached.supply.clone());
         let evaluated = match evaluate_function_resource_spec_with_entry(
             &entry_state_for_argument_reads,
@@ -17341,7 +17441,20 @@ fn evaluate_contract_return_resource_context(
     let mut deferred: Vec<(usize, &ResourceSpec, RuntimeError)> = Vec::new();
     let mut returned: Vec<ResourceFact> = Vec::new();
     for (clause_index, resource) in interface.resource_ensures().iter().take(count).enumerate() {
-        if let Some(guard) = resource.guard() {
+        let returns_entry_borrow = resource.role() == ResourceTransferRole::Borrow
+            && resource.state_source() == ResourceStateSource::Entry
+            && !resource.is_view();
+        let entry_borrow = returns_entry_borrow
+            .then(|| borrowed_resource_key(resource))
+            .and_then(|key| entry_borrows.get_mut(&key))
+            .and_then(VecDeque::pop_front);
+        if returns_entry_borrow && resource.guard().is_some() {
+            // The condition selected this borrow when the call took it, and
+            // the call may since have changed what the condition reads.
+            if entry_borrow.is_none() {
+                continue;
+            }
+        } else if let Some(guard) = resource.guard() {
             match evaluate_guarded_contract_condition_with_loop_entry(
                 guard,
                 post_state,
@@ -17359,12 +17472,6 @@ fn evaluate_contract_return_resource_context(
                 }
             }
         }
-        let entry_borrow = (resource.role() == ResourceTransferRole::Borrow
-            && resource.state_source() == ResourceStateSource::Entry
-            && !resource.is_view())
-        .then(|| borrowed_resource_key(resource))
-        .and_then(|key| entry_borrows.get_mut(&key))
-        .and_then(VecDeque::pop_front);
         // An instance's fields are post-state observations, so it must be
         // evaluated rather than copied from the entry fact. Its exclusive
         // identity nevertheless retains the checked entry borrow's custody.
@@ -18575,6 +18682,9 @@ pub struct ResourceBodyClauseRecord {
     pub ordinal: usize,
     pub proposition: Proposition,
     pub introductions: LoweringIntroductions,
+    /// Evaluation conditions still to check where a fold states this fact.
+    /// Proving the body proposition alone does not justify a partial operation.
+    pub evaluation: Vec<ProofObligation>,
 }
 
 impl ResourceBodyClauseRecord {
@@ -18709,6 +18819,7 @@ fn lower_selected_resource_body_clauses(
         // includes definedness, and every later use re-checks it. Anything
         // else still refuses as before.
         let retained_start = retained_conditions.len();
+        let mut evaluation = Vec::new();
         for fact in &path.facts {
             if required_obligation_is_exactly_discharged(&context, fact.proposition()) {
                 continue;
@@ -18744,6 +18855,9 @@ fn lower_selected_resource_body_clauses(
             // recorded by arithmetic lowering, regardless of their logical
             // shape. SymbolicMemory/access prerequisites still require evidence.
             if goal.evaluation_domain {
+                if established_assumptions.is_some() && !goal.is_assumable() {
+                    evaluation.push(goal.clone());
+                }
                 retained_conditions.push(goal.proposition().clone());
                 continue;
             }
@@ -18774,6 +18888,7 @@ fn lower_selected_resource_body_clauses(
             ordinal,
             proposition: path.proposition.clone(),
             introductions: path.introductions.clone(),
+            evaluation,
         };
         context = context.assume_proposition(path.proposition.clone());
         records.push(record);

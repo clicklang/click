@@ -130,8 +130,15 @@ return q == p;
 
 A pointer counts as freed when its own block holds an allocation base the
 path has deallocated by the current point: the exact base, or an offset into it.
-Copies count too, so a pointer restored through a byte-representation copy
-is refused in the same way.
+Copies count too: a pointer restored through a byte-representation copy is
+refused in the same way
+(`mdtests/a_copy_of_a_freed_pointer_is_not_compared_with_null.md`). When a recent
+store or copy surely wrote such a pointer to a cell, and a later store to an
+undecided element may have replaced it, the cell counts as still holding it,
+unless the facts show that the pointer read is another one, null, or to a live
+object. A store of a freed pointer to an element that only may be the one read
+does not count, nor does a byte copy made before a `realloc` in between: those
+uses are not yet refused.
 
 A call that takes a resource and does not return its block frees the block,
 whether the resource owns it directly, beside a `field`
@@ -156,8 +163,11 @@ a pointer that the path found `== p` in a condition
 (`mdtests/a_pointer_a_comparison_found_equal_to_a_freed_one_is_not_usable.md`),
 or a pointer equal to a place inside the block. The equality can be learned
 before or after the free
-(`mdtests/a_freed_pointer_returned_by_a_call_is_refused.md`). The block's end
-is a place in it
+(`mdtests/a_freed_pointer_returned_by_a_call_is_refused.md`). A pointer copied
+from an allocation's result before the null check is tied to the block too
+(`mdtests/a_pointer_copied_before_its_null_check_is_refused_once_freed.md`,
+`mdtests/a_pointer_a_call_returned_before_its_null_check_is_refused_once_freed.md`).
+The block's end is a place in it
 (`mdtests/a_pointer_to_the_end_of_a_freed_block_is_not_usable.md`). When the
 verifier cannot tell whether the place is inside, it refuses the use.
 
@@ -238,7 +248,9 @@ pointer tied to a field of another resource stays usable
 (`mdtests/a_pointer_tied_to_the_field_of_another_owner_is_used_after_a_call_frees_a_block.md`).
 If the contract does not say whether `result` is `x`, pointers into the block at
 `x` are not refused, which is a known unsound gap. Write `ensures result == x`
-or `ensures result != x` where one of them holds.
+or `ensures result != x` where one of them holds. The gap also remains when the
+contract says it by an order, as `(result as uint64) < (x as uint64)` does, or
+of displaced pointers, as `result + 1 != x + 1` does.
 
 Where branches join, or a loop with several ways out ends, a local that holds a
 different pointer on each path may be any of them. It is freed once one of those
@@ -369,19 +381,19 @@ them may have freed counts as freed
 
 A pass may end with a block it made itself in a resource that it gives back, in place
 of the one the resource held (`mdtests/a_loop_may_replace_the_block_of_its_owner.md`).
-Where the next pass begins, nothing says which block a local points to that a pass
-left in one of those blocks, so a free of that block would not be seen. A pass that
-leaves a local so is refused, unless
-
-- every pass assigns the local before it reads it;
-- the loop holds the block by name, as with `owns second: block(b)`
-  (`mdtests/a_loop_may_replace_the_blocks_of_two_pointers.md`); or
-- an invariant says which block a resource holds is the local's, as
-  `held.item == z` does.
-
-The check does not look for a later read, so it also refuses a loop that never uses
-the local again. After the loop the local counts as freed if a pass that frees a
-block may have kept it from an earlier one.
+Where the next pass begins, nothing says which block a local points to that an
+earlier pass left in it, unless the loop's resources or invariants do. Such a local
+counts as freed from the first free in a pass of a block that the pass did not make,
+until it is assigned again. So a pass may do `drop(c); c = make();` and may read `c`
+before the drop
+(`mdtests/a_loop_may_drop_the_block_of_a_pointer_and_make_another.md`), but not a
+copy of the old `c` after it
+(`mdtests/a_pointer_to_the_block_of_an_owner_is_not_read_in_a_pass_after_one_that_replaces_it.md`).
+The local also counts as freed after the loop if a pass may have kept it through such
+a free. To use it after that free, say which block it is: hold the block by name, as
+with `owns second: block(b)`
+(`mdtests/a_loop_may_replace_the_blocks_of_two_pointers.md`), or state an invariant
+such as `held.item == z`. For a local that is null at every pass, `z == 0` is enough.
 
 A pass that leaves the function, or frees a block before it reads a local, may free a
 block that a pointer saved before the loop still names. So at the first free in a
@@ -389,15 +401,59 @@ pass of a block it did not make, every block the loop took counts as freed unles
 the loop's resources and invariants show that they still hold it. Which block was
 freed is not asked: a pass that frees the block of `b` and then uses `z`, saved
 from `a`, needs an invariant such as `a->item == z`
-(`mdtests/a_pointer_saved_before_a_loop_is_used_after_a_pass_frees_another_block.md`).
+(`mdtests/a_pointer_saved_before_a_loop_is_used_after_a_pass_frees_another_block.md`,
+`mdtests/a_pointer_saved_before_a_loop_is_not_used_after_a_pass_frees_its_block.md`).
 An invariant that also allows null, such as `z == 0 or held.item == z`, lets a pass
 read `z` before that first free but not after it
 (`mdtests/a_pointer_from_the_pass_before_may_be_read_before_the_owner_replaces_it.md`).
+A pointer that a fact shows null or live, as `z == 0 or z == g` does while the function
+still owns `g`, is usable after the free too
+(`mdtests/a_pointer_an_invariant_shows_null_or_live_is_used_after_a_pass_frees_another_block.md`).
+
+The same holds for a free after the loop: a pointer local that a pass may assign
+counts as freed from the first free of a block that the function held before the
+loop, until it is assigned again
+(`mdtests/a_pointer_a_loop_may_assign_is_not_used_after_a_later_free.md`), unless the
+loop's resources or invariants say which block it is, or that it is null where the
+loop ends
+(`mdtests/a_pointer_a_loop_leaves_null_is_used_after_a_later_free.md`). In
+`while (p) { n = p->next; free(p); p = n; }`, `invariant n == 0 or n == p` says that
+`n` is null after the loop. Only locals are followed so, not cells such as `a[0]`.
+
+A pointer read from a cell is still followed to its block when the cell was
+inside a folded resource that later calls were not given. When `b->p` is freed,
+the values read from it before those calls count as freed too, also past stores
+to other memory the function owns
+(`mdtests/a_pointer_read_before_calls_that_kept_its_box_folded_is_freed_through_the_box.md`,
+`mdtests/a_pointer_read_before_calls_that_kept_its_box_folded_outlives_another_box.md`).
+This only refuses uses: that `b->p` kept its value across the call is not
+known to a proof. After an `if`, a value `b->p` had on one path counts as freed
+on both. Where one arm replaced `b->p` and the old pointer is used only under
+the same condition, split the proof on the condition before the first of the two
+`if`s, with `if c != 0 { ... } else { ... }`
+(`mdtests/a_pointer_read_before_an_arm_replaced_it_in_a_folded_box_is_used_there.md`,
+`mdtests/a_pointer_read_before_an_arm_replaced_it_in_a_folded_box_is_freed_on_the_other_path.md`).
 
 This does not yet cover:
 
-- a pointer saved before a loop that some pass may assign, when a call or a free
-  after the loop ends the block it named;
+- a value read from a cell before more than 16 calls, stores, loops and branch
+  joins, counted over all arms, during which a folded resource held the cell.
+  Older values than that stay usable after the free;
+- a cell in a folded resource across a loop that makes a call and does not
+  declare its resources, or that declares the resource holding the cell. When
+  the loop declares its resources without that one, the use is refused;
+- a cell held before a store through another folded resource, when that one is
+  folded again at the free;
+- a value read in only one arm of an `if` and used after it;
+- a value read from a cell of a folded resource before another block was freed;
+- a pointer that moved from the cell of one folded resource to the cell of
+  another between two calls, and is freed through the second;
+- a cell that a folded resource owns by a clause naming one element or a field
+  of a nested struct, such as `owns a[0];` or `owns a->b.p;`. With
+  `owns a[0..1];`, `owns *a;` or `owns a->p;` the use is refused;
+- a cell that a folded resource reaches only through memory or through a
+  resource inside it, such as `o->in->p` where the box at `o` contains the box
+  at `o->in`;
 - a pointer known only as the field of a resource, such as `s` after
   `ensures result == h.q`, when the call may free its block and the caller does not
   know in which case of a `match`, or under what `if`, the resource was, or the
@@ -625,6 +681,10 @@ keeps its value there, although GCC may return null for it too.
 After `q = realloc(p, n)`, `p` may already be freed, so these operations on it
 are refused until `q` is compared with null
 (`mdtests/a_pointer_cannot_be_compared_while_its_realloc_is_undecided.md`).
+So are they on a pointer that a known equality ties to `p`, such as the result of
+a call
+(`mdtests/a_pointer_a_call_returned_cannot_be_compared_while_its_realloc_is_undecided.md`,
+`mdtests/a_pointer_a_call_stored_in_a_field_cannot_be_offset_while_its_realloc_is_undecided.md`).
 On the path where `q` is null, the block is still alive and `p` keeps its
 ordinary meaning.
 

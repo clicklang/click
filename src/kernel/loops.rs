@@ -1893,7 +1893,7 @@ fn join_loop_exits(
         ));
         given_up.extend(state.memory().blocks_freed_since(head.top.memory()));
     }
-    for (state, facts, obligations, _, context) in &mut exits {
+    for (state, facts, _, _, context) in &mut exits {
         if !given_up.is_empty() {
             let exit = state.clone();
             state.note_possibly_freed(
@@ -1912,8 +1912,7 @@ fn join_loop_exits(
         state.note_blocks_held_before_loop(&head.entry);
         if held.is_some_and(|held| head.starts_with(&held)) {
             let around = state.held_before_loop.take();
-            let at_exit = assumptions_with_path_context(assumptions, facts, obligations);
-            state.held_before_loop = overwritten_locals::held_after_loop(head, around, &at_exit);
+            state.held_before_loop = overwritten_locals::held_after_loop(head, around);
         }
         *state = with_equal_pointers_freed(state.clone(), facts, context.as_ref(), assumptions);
     }
@@ -5939,7 +5938,7 @@ pub(super) struct LoopHead {
     /// The pointer locals the body reads.
     read: BTreeSet<BindingName>,
     /// Those whose block a pass that frees one may not know, in a body that may.
-    unfollowed: overwritten_locals::UnfollowedLocals,
+    unfollowed: BTreeMap<BindingName, Address>,
     /// What became of these marks once every pass was checked.
     settled_marks: overwritten_locals::SettledMarks,
     /// Some pass that returns to the head frees a block it did not make itself,
@@ -6802,8 +6801,7 @@ pub(super) fn prepare_loop_top_state(
         .publish_memory_changes_from(&before_views, assumptions);
     // What the head says of its pointers. A free in the body, or one after the
     // loop, may end the block of one.
-    let body_may_free = overwritten_locals::may_free_a_block(body, &calls);
-    let names_blocks = body_may_free
+    let names_blocks = overwritten_locals::may_free_a_block(body, &calls)
         || overwritten_locals::forgets_a_pointer(&body_state, body, &escaped)
         || !resource_specs.is_empty();
     let known_at_head = match names_blocks {
@@ -6817,22 +6815,10 @@ pub(super) fn prepare_loop_top_state(
         )?),
         false => None,
     };
-    let mut unfollowed = known_at_head
+    let unfollowed = known_at_head
         .as_ref()
-        .map(|known| {
-            unfollowed_locals(
-                &body_state,
-                body,
-                &escaped,
-                &overwritten,
-                definitions,
-                known,
-            )
-        })
+        .map(|known| unfollowed_locals(&body_state, body, &escaped, definitions, known))
         .unwrap_or_default();
-    if !body_may_free {
-        unfollowed.only_after_the_loop();
-    }
     // The exit also keeps each observation attached to its owned instance.
     let mut top_state = attached_top_state;
     let mut body_state = body_state;

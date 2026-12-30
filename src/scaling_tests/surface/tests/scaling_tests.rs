@@ -10013,6 +10013,50 @@ fold(node0(p));
     }
 }
 
+/// Deciding whether a conditional borrow applies, and finding it again when the
+/// call returns, costs the same beside any number of unrelated owners and of
+/// facts about the borrowed pointer.
+#[test]
+fn a_conditional_borrow_costs_a_constant_over_an_unconditional_one() {
+    let call_work = |clause: &str, size: usize| {
+        let parameters = (0..size)
+            .map(|i| format!(", int32* q{i}"))
+            .collect::<String>();
+        let context = (0..size)
+            .map(|i| format!("    owns q{i}[0..1];\n    requires p != q{i};\n"))
+            .collect::<String>();
+        let c = format!("void put(int32* p); void caller(int32* p{parameters}) {{ put(p); }}");
+        let click = format!(
+            "verifying \"put.c\";\n\
+             extern void put(int32* p) {{ {clause} }}\n\
+             void caller(int32* p{parameters}) {{\n\
+             requires p != 0;\n    owns p[0..1];\n{context}\
+             ensures true;\n}} by {{ step(); step(); close(); }}\n"
+        );
+        let (result, samples) = crate::instrumentation::collect_tactic_work(|| {
+            verify_c_sources(&click, &[("put.c", &c)])
+        });
+        result.unwrap_or_else(|error| panic!("{size}: {}", error.message()));
+        samples
+            .iter()
+            .filter(|sample| sample.tactic.tactic_name == "step")
+            .map(|sample| sample.work)
+            .sum::<usize>()
+    };
+    let added = [4usize, 16, 64].map(|size| {
+        let conditional = call_work("if p != 0 { owns p[0..1]; }", size);
+        let unconditional = call_work("owns p[0..1];", size);
+        assert!(unconditional > 0);
+        conditional as isize - unconditional as isize
+    });
+    // 64 units at 4 to 128 owners, but for 65 at 32, on 2026-12-30: the shape
+    // of an index can move a lookup by a unit.
+    assert!(
+        added.iter().all(|work| work.abs_diff(added[0]) <= 2),
+        "the condition's cost grew with the caller's context: {added:?}"
+    );
+}
+
 /// Guarded preparation visits one body; the complete rewrite also pays the
 /// existing linear validation cost for surrounding owners.
 ///
@@ -15591,6 +15635,83 @@ fn a_call_that_returns_nodes_beside_a_list_reads_only_what_it_is_given() {
     assert!(
         kept[1] <= 2 * kept[0],
         "the record reads the nodes the call is not given: {kept:?}"
+    );
+}
+
+/// The work of the steps over a call that takes `taken` blocks and `named` other
+/// pointers, half of them at the address of the first block, and returns another
+/// block. The contract tells the blocks apart only by address.
+fn work_of_naming_pointers(taken: usize, named: usize) -> usize {
+    use crate::instrumentation::{VerificationEvent, collect};
+
+    let each = |count: usize, item: &dyn Fn(usize) -> String| {
+        (0..count).map(item).collect::<Vec<_>>().join("")
+    };
+    let parameters = |star: &str| {
+        each(taken, &|index| format!("int{star}p{index}, "))
+            + &each(named, &|index| format!("int{star}x{index}, "))
+            + &format!("int{star}y")
+    };
+    let c = format!(
+        "int *renew({0});\nint *f({0}) {{ return renew({1}{2}y); }}\n",
+        parameters(" *"),
+        each(taken, &|index| format!("p{index}, ")),
+        each(named, &|index| format!("x{index}, ")),
+    );
+    let blocks = each(taken, &|index| {
+        format!("    consumes p{index}[0..1];\n    consumes allocation(p{index}, 4);\n")
+    });
+    let apart = each(taken, &|index| {
+        format!("    ensures (result as uint64) != (p{index} as uint64);\n")
+    });
+    let same = each(named / 2, &|index| {
+        format!("    requires (p0 as uint64) == (x{index} as uint64);\n")
+    });
+    let parameters = parameters("32* ");
+    let source = format!(
+        r#"verifying "t.c";
+extern int32* renew({parameters}) {{
+{blocks}    produces result[0..1];
+    produces allocation(result, 4);
+{apart}}}
+int32* f({parameters}) {{
+{same}{blocks}    produces result[0..1];
+    produces allocation(result, 4);
+}} by {{
+    step();
+    step_until(function.exit);
+    close();
+}}
+"#
+    );
+    let (verified, events) = collect(|| verify_c_sources(&source, &[("t.c", &c)]));
+    verified.unwrap_or_else(|error| panic!("{taken} taken, {named} named: {}", error.message()));
+    events
+        .iter()
+        .find_map(|event| match event {
+            VerificationEvent::TacticFinished { tactic, work, .. }
+                if tactic.tactic_name == "step" =>
+            {
+                Some(*work)
+            }
+            _ => None,
+        })
+        .expect("a step over the call")
+}
+
+#[test]
+fn a_call_finds_the_arguments_at_a_block_it_takes_by_address() {
+    let named = [4, 16].map(|size| work_of_naming_pointers(1, size));
+    assert!(
+        named[1] <= 5 * named[0],
+        "the call reads its arguments more than once each: {named:?}"
+    );
+    // Beside more blocks, the same arguments cost no more.
+    let beside =
+        [2, 8].map(|taken| work_of_naming_pointers(taken, 16) - work_of_naming_pointers(taken, 4));
+    assert!(
+        beside[1] <= 2 * beside[0],
+        "the call compares every block with every argument: {beside:?}"
     );
 }
 

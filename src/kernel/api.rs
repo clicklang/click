@@ -1231,16 +1231,14 @@ impl LoopPreservationContext {
     }
 
     /// Add to `left` the locals the loop always assigns before reading that a
-    /// pass ending in `state` leaves pointing into a freed allocation, and those
-    /// it leaves in a block that a later pass may free.
+    /// pass ending in `state` leaves pointing into a freed allocation.
     pub fn note_locals_left_freed(
         &self,
         left: &mut super::loops::LocalsLeftFreed,
         state: &ExecutionState,
-        definitions: &[CompositeResourceDefinition],
         assumptions: &PureFactContext,
     ) {
-        left.note_pass(&self.head, state, definitions, assumptions)
+        left.note_pass(&self.head, state, assumptions)
     }
 
     /// Why a pass that returns to the head may not: it wrote memory the
@@ -2798,6 +2796,7 @@ pub fn program_call_value(
             result_type: None,
             result_aggregate_layout: None,
             result_pointee_constant: false,
+            allocated_object: None,
             dispatch: CallDispatch::Direct,
             callee: None,
         },
@@ -5053,9 +5052,16 @@ fn install_borrowed_contract_inputs(
         // context separates the two ranges, and the entry partition is
         // exactly a separation of an owned clause from a viewed one. This is
         // the decision that licenses that fact, so it cannot consume it.
-        if let Some((_, owner)) = state
-            .resources()
-            .directly_supporting_owned_entry_ignoring_separation(&viewed, assumptions)
+        //
+        // A view of no element is no right, and an owner that ends where it
+        // starts covers it: `owns a[0..k]; views a[k..n]` with `n <= k`.
+        let of_no_element = viewed
+            .memory_view_range()
+            .is_some_and(|range| range.is_empty_under(assumptions));
+        if !of_no_element
+            && let Some((_, owner)) = state
+                .resources()
+                .directly_supporting_owned_entry_ignoring_separation(&viewed, assumptions)
         {
             let owner = owner.clone();
             return Err(BorrowRefusal::ActiveDependency
