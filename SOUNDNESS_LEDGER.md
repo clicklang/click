@@ -644,6 +644,7 @@ local libc++ copy, which is not included.
 | 538 | importing an interface that takes Box<u64> can fail with 'conflicting declarations of resource' (refusal; older when both wrote the clause, now also by #8210's default) | lane 29 | 29 fixed locally 22aa0e88f7 (59 lines, 3 files; also Vec, Option, two sidecars; gate running) → USER |
 | 539 | plain folded box, saved `b->p`, a call that takes only an unrelated abstract resource, free, then the saved pointer still usable (Click forgets the kept box's cells across the call); UB, very ordinary shape, on master | lane 23 | 17 builds (~113 lines): freed block also marks names its pointer had before kept calls; 0 of 168 lost; open rest: loop without resource list, nested box; then 23 → standing approval if <150 and 0 lost |
 | 540 | SEVERE wrong value in a contract, on master and all older versions: a struct assignment inside a loop is taken to leave the target's padding VALUE unchanged (C may copy the source's padding; gcc does) | lane 21 | lane 21 fixes first, own small commit on ceef78829a; no C return value reached so far |
+| 541 | saved pointer that a loop pass may reassign, then a call AFTER the loop frees the block, then the pointer is read: accepted (missed use after free, no wrong value); the loop forgets which block it names; on master and b7419973a4 | lane 26 | own commit after 523/508/535/536; price to be counted |
 
 ## Large findings
 
@@ -4967,3 +4968,5 @@ generated in resource bodies. Speed not measured.
 - 00:21 (real, 12-30): 17 on e5aa9c014d: 7 of 27 sets, 0 lost, 0 false; wide reads 188→351.
 - 00:22 (real, 12-30): **12: b7419973a4 count**: 10,813 existing/standing files 0 correct lost, 18 wrong newly refused; 15,224 generated: 907 newly refused = 901 wrong + 6 correct (4: loop looks at a field-less box through a call, way round = field + invariant; 1: old head of a front-growing list, NO way round; 1: a[0] list, invariant). 0 of 177 shapes. gate/Clippy ok; audits running; 23 0 bad so far; clean merge with ceef78829a. Next: same count on 26's port.
 - 00:23 (real, 12-30): 12: the front-growing list has a way round (loop owns only a segment ending at the old head), but it needs a segment resource, a fold AND a different function contract; same loop with 3 passes is refused on master too. Design sweep of b7419973a4: 0 regressions.
+
+- 00:26 (real, 12-30): 26 holds its push: `z == 0 or z == h.q` was unsoundly accepted in its unpushed port (fixed, untested). Correction: 535 loses 5 loops = 3 programs, not 8; the unchanged-z loops are lost to b7419973a4 already (way round `a->p == z`).
