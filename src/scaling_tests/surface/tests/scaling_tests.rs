@@ -96,6 +96,64 @@ fn a_freed_pointer_check_reads_only_the_folded_owner_of_its_cell() {
     assert!(folded_owner_fact_work(4, 1, false).is_empty());
 }
 
+/// The work of `operation`, a part of finding the names of the block a call
+/// frees, beside `held` other resources of the family and with `facts` more
+/// pointers in each.
+fn freed_block_names_work(operation: &str, held: usize, facts: usize) -> Vec<usize> {
+    use crate::instrumentation::{VerificationEvent, collect};
+
+    let each =
+        |count: usize, text: &dyn Fn(usize) -> String| -> String { (0..count).map(text).collect() };
+    let c = format!(
+        "struct s {{ int *p;{} }};\nvoid end(struct s *a);\nvoid f(struct s *a{}) {{\n    end(a);\n}}\n",
+        each(facts, &|index| format!(" int *w{index};")),
+        each(held, &|index| format!(", struct s *k{index}")),
+    );
+    let click = format!(
+        "verifying \"t.c\";\nresource body(o: struct s*) {{\n    field q: int32*;\n    owns *o;\n    owns o->p[0..1];\n    owns allocation(o->p, 4);\n    fact o->p == q;\n{}}}\nextern void end(struct s* a) {{ consumes h: body(a); }}\nvoid f(struct s* a{}) {{\n    consumes h: body(a);\n{}}} by {{ step(end, {{ h: h }}); step_until(function.exit); close(); }}\n",
+        each(facts, &|index| format!("    fact o->w{index} == q;\n")),
+        each(held, &|index| format!(", struct s* k{index}")),
+        each(held, &|index| format!(
+            "    owns b{index}: body(k{index});\n"
+        )),
+    );
+    let (verified, events) = collect(|| verify_c_sources(&click, &[("t.c", &c)]));
+    verified.unwrap_or_else(|error| panic!("held {held}, facts {facts}: {}", error.message()));
+    events
+        .iter()
+        .filter_map(|event| match event {
+            VerificationEvent::OperationFinished { name, work, .. } if name == operation => {
+                Some(*work)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// A call that frees a block reads the facts and the memory of the resources it
+/// consumes, once, and none of those the caller keeps.
+#[test]
+fn a_call_that_frees_reads_only_what_it_consumes() {
+    for operation in ["names of freed blocks", "memory held before a freeing call"] {
+        let work = |held, facts| {
+            let work = freed_block_names_work(operation, held, facts);
+            assert_eq!(work.len(), 1, "one reading for the call: {work:?}");
+            work[0]
+        };
+        let held = [0, 4, 16].map(|held| work(held, 1));
+        assert!(
+            held.iter().all(|work| *work <= held[0] + 16),
+            "{operation} beside 0, 4 and 16 other resources: {held:?}"
+        );
+        let facts = [2, 4, 8, 16].map(|facts| work(0, facts));
+        let per_fact = (facts[1] - facts[0]).div_ceil(2);
+        assert!(
+            facts[3] - facts[2] <= 8 * per_fact * 5 / 4,
+            "{operation} for 2, 4, 8 and 16 facts: {facts:?}"
+        );
+    }
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.3s in the parallel gate"]
