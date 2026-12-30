@@ -5117,3 +5117,4 @@ generated in resource bodies. Speed not measured.
 - 07:05 (real, 12-30): 23 clears 446 rejoining 743dda6a25: 0 of 2,774 wrong; 1 of 367 correct lost (search budget; way round), 249 gained → waits for 19's round.
 - 07:07 (real, 12-30): merged #8263 554+557 (33rd tonight). #8264 queued.
 - 07:14 (real, 12-30): 550 = 87e9b6eca3 read, PR opened with auto-merge; 23 has the hash. 27 runs a full round for the rest of 515, then C, 501 E.
+- 07:15 (real, 12-30): 550 = PR #8266. 17: 561 fix 89 lines: 32 wrong refused, 0 of 2,641 lost → full round. 552: 16 of 16 wrong refused, 0 of 108 lost → own small PR. 533: 27 of 801 lost where the function doesn't own the other pointer (16 need one invariant per field, 11 rightly refused), 0 where it owns; one mdtest is the USER's earlier choice → ask later.
