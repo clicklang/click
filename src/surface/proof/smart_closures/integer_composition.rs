@@ -1336,11 +1336,19 @@ pub(super) fn observed_domain(
     if let Some(domain) = CitedPremise::read_domain(operand, value.ty(), &expression) {
         return Some(domain);
     }
-    let format = value.ty();
+    let (format, operation, [left, right]) = operand.binary()?;
     if !crate::kernel::machine_integer::representation::files_definedness(format) {
         return None;
     }
-    let (_, operation, [left, right]) = operand.binary()?;
+    // The observation can spell the operation with an explicit carrier.
+    // Cite the operation itself when that cast leaves its format unchanged.
+    let expression = match expression {
+        SyntaxTerm::CUnary {
+            operand,
+            op: CUnaryOp::Cast(cast),
+        } if cast.target_type == format.program_type() => *operand,
+        other => other,
+    };
     let mut root = &expression;
     loop {
         match root {
@@ -1352,11 +1360,7 @@ pub(super) fn observed_domain(
             SyntaxTerm::CUnary {
                 operand,
                 op: CUnaryOp::Cast(cast),
-            } if crate::kernel::MachineIntegerType::from_program_type(cast.target_type)
-                == Some(format) =>
-            {
-                root = operand
-            }
+            } if cast.target_type == format.program_type() => root = operand,
             SyntaxTerm::Add(..) | SyntaxTerm::ProgramExpression(ProgramExpression::Add(..))
                 if operation == Binary::Add =>
             {
@@ -2700,7 +2704,13 @@ mod tests {
             let offset = BigInt::from(index);
             pairs.push((
                 eq(
-                    IntegerTerm::add(values[index].clone(), IntegerTerm::Constant(offset.clone())),
+                    // Preserve the written first link, including its `+ 0`.
+                    // The simplifying constructor would give the fixture
+                    // different kernel and surface premises.
+                    IntegerTerm::Add(
+                        values[index].clone().into(),
+                        IntegerTerm::Constant(offset.clone()).into(),
+                    ),
                     values[index + 1].clone(),
                 ),
                 comparison_spelling(
