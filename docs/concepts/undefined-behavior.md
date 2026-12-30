@@ -402,6 +402,17 @@ parameters: `owns b->p;`, `owns a[1];`, `owns a->in.p;` or the member array
 `mdtests/a_pointer_read_from_a_nested_field_of_a_folded_box_is_freed_through_it.md`,
 `mdtests/a_pointer_read_from_a_member_array_of_a_folded_box_is_freed_through_it.md`,
 `mdtests/a_folded_clause_of_one_element_or_field_keeps_older_pointers_usable.md`).
+The same holds when a call, a loop or another thread only may have freed the block:
+one that a borrowed resource owned before the call, or that a resource owns under an
+`if`
+(`mdtests/a_pointer_read_before_a_store_is_not_usable_after_a_call_may_replace_its_block.md`,
+`mdtests/a_pointer_read_before_a_store_stays_usable_after_a_call_that_keeps_its_block.md`,
+`mdtests/a_pointer_read_before_a_call_is_not_usable_after_its_box_is_given_away.md`,
+`mdtests/a_pointer_read_before_a_call_stays_usable_after_another_box_is_given_away.md`,
+`mdtests/a_pointer_read_before_a_call_under_a_lock_is_not_usable_after_the_unlock.md`).
+The resource may have fields
+(`mdtests/a_pointer_read_before_a_call_that_kept_its_box_with_a_field_is_not_usable_after_the_free.md`,
+`mdtests/a_pointer_read_before_a_call_that_kept_its_box_with_a_field_outlives_another_box.md`).
 This only refuses uses, and tells a proof nothing more about `b->p`. After an
 `if`, a value `b->p` had on one path counts as freed on both. Where one arm
 replaced `b->p` and the old pointer is used only under the same condition, split
@@ -433,8 +444,15 @@ This does not yet cover:
   resource owns memory through a witness (`let t: … where`). Otherwise the use is refused
   (`mdtests/a_pointer_a_call_returned_is_not_usable_after_another_replaces_its_block.md`);
 - a pointer saved from a cell of a resource that names its block through a witness,
-  as `let q: int32* where b->p == q` does, when a call, a loop or a joined worker may
-  free the block;
+  when a call, a loop or a joined worker may free the block and no `where` or `fact`
+  equates the witness, or the witness plus or minus a constant, with a value read from
+  the resource outside an `or` and a cast. With `let q: int32* where b->p == q` the
+  use is refused
+  (`mdtests/a_call_may_replace_a_block_its_resource_names_by_a_witness.md`).
+  A resource that owns its allocation at an offset from such a witness, as
+  `owns allocation(q - 1, 8);` does, cannot be read after the call and is refused even
+  in a correct program. Name the block by the cell, `owns allocation(b->p, 8);`
+  (`mdtests/a_witness_block_owned_through_its_cell_survives_a_call_that_may_replace_it.md`);
 - a use of a pointer in the pass that frees its block, when the pass then returns
   from the function and frees the block through another local, one that the loop
   assigns;
@@ -454,9 +472,11 @@ This does not yet cover:
   value, such as `b->p` after a call that takes `*(b->p)`, its allocation and
   `owns b->p`. With `views b->p`, or `ensures b->p == old(b->p)`, the use is
   refused;
-- a pointer that `memcpy` copied into or out of memory the function was given,
-  such as `s[0]` after `memcpy(&s[0], &p, sizeof(p))`. After `s[0] = p`, or a
-  copy between the function's own locals, the use is refused;
+- a pointer that `memcpy` copied into memory the function was given, such as
+  `s[0]` after `memcpy(&s[0], &p, sizeof(p))`, when 15 or more writes through
+  another parameter follow the copy. Click looks back through at most 16 memory
+  steps for where the pointer came from. After fewer such writes, after writes
+  to `s` itself, or after `s[0] = p`, the use is refused;
 - a pointer whose block a call may have freed through an abstract resource, such
   as `p` after `fin(p)` under `consumes own(p)`, where `own` is abstract. Click
   cannot see that `own` holds the block. If the contract also takes
@@ -644,6 +664,9 @@ The same operations are refused on a pointer to a local whose lifetime has
 ended, by the end of its block or the return of its function
 (`use of a pointer to a local whose lifetime has ended`). Moving the pointer
 is not a use, and a load or store through it is an invalid memory access.
+So are they on a pointer that a known equality ties to that local alone, such as
+the result of a call, unless it is shown to be null or in a live object
+(`mdtests/a_pointer_a_call_returned_to_an_ended_local_is_not_usable.md`).
 
 <!-- verified-example: mdtests/a_pointer_to_an_ended_local_may_be_moved.md -->
 
@@ -653,10 +676,20 @@ contract, invariant or `have` can prove it null, non-null, or equal to or
 different from another pointer, including a copy of the same address stored
 elsewhere: GCC returns null for `return &x;` and Clang does not
 (`mdtests/the_returned_address_of_a_local_is_unknown.md`). A function that
-returns a record by value returns its contents and is unaffected. The rule does
-not cover an address known only through a fact, such as a callee's
-`ensures result == p` or a loop's `invariant p == &x`: the returned pointer
-keeps its value there, although GCC may return null for it too.
+returns a record by value returns its contents and is unaffected. A `return` of
+a pointer known to be such an address only through a fact, such as a callee's
+`ensures result == p`, is refused, since the fact does not hold of what GCC
+returns (`mdtests/the_address_of_a_local_is_not_returned_through_a_call.md`).
+The contract of a function that returns such an address does not say so: its
+callers may use the pointer, and that use is not refused.
+
+Both refusals through a fact need an equality that places the pointer in one
+block. A fact that leaves the place open refuses nothing, so the use or `return`
+is accepted: `result == a or result == b`, an implication, even when its premise
+has become known, and `exists (k: int32) { result == a + k }`, the usual contract
+of a search. A `return` of a local's address under such a fact still has the
+value the fact gives it, which GCC may not keep. A comparison in C,
+`if (r == &x)`, shows equal addresses, not one object, and places nothing.
 
 After `q = realloc(p, n)`, `p` may already be freed, so these operations on it
 are refused until `q` is compared with null

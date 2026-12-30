@@ -4608,6 +4608,9 @@ impl CallKeptRanges {
         let folded = self
             .ranges
             .owned_composite_families()
+            .chain(self.ranges.owned_instance_families())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
             .filter_map(|name| {
                 definitions
                     .binary_search_by(|definition| definition.name().cmp(name))
@@ -4616,6 +4619,19 @@ impl CallKeptRanges {
             })
             .collect::<Vec<_>>();
         self.kept_folded = (!folded.is_empty()).then(|| folded.into());
+        self
+    }
+
+    /// Also records how to open the resources with fields that a call left to
+    /// its caller, for [`Self::folded_clause_holds`] alone.
+    pub(in crate::kernel) fn opening_instances_of(
+        mut self,
+        residual: &ResourceContext,
+        definitions: &std::sync::Arc<[CompositeResourceDefinition]>,
+    ) -> Self {
+        if residual.has_owned_instances_with_pointer_arguments() {
+            self.kept_folded = Some(definitions.clone());
+        }
         self
     }
 
@@ -4708,8 +4724,11 @@ impl CallKeptRanges {
         let residual = self.residual.as_ref().unwrap_or(&self.ranges);
         let _placing = PlacingKeptRange::enter();
         let holds = |fact: &ResourceFact| {
-            let Resource::Composite { name, .. } = fact.resource() else {
-                return false;
+            // The fields of an instance place none of the clauses read here.
+            let (name, arguments) = match fact.resource() {
+                Resource::Composite { name, arguments } => (name.as_str(), arguments),
+                Resource::Instance(instance) => (instance.name(), instance.arguments()),
+                _ => return false,
             };
             let Some(part) = definitions
                 .binary_search_by(|definition| definition.name().cmp(name))
@@ -4718,8 +4737,12 @@ impl CallKeptRanges {
             else {
                 return false;
             };
+            let fact = ResourceFact::own(Resource::Composite {
+                name: name.to_owned(),
+                arguments: arguments.clone(),
+            });
             crate::kernel::functions::argument_direct_composite_ranges(
-                fact,
+                &fact,
                 std::slice::from_ref(&part),
             )
             .iter()
@@ -4730,6 +4753,14 @@ impl CallKeptRanges {
             .iter()
             .filter_map(|base| residual.unique_owned_composite_with_pointer_argument(base))
             .any(holds)
+            || bases
+                .iter()
+                .filter_map(|base| {
+                    let mut owners = residual.owned_instances_with_pointer_argument(base);
+                    let (_, owner) = owners.next()?;
+                    owners.next().is_none().then_some(owner)
+                })
+                .any(holds)
             || bases
                 .iter()
                 .map(|base| &base.base)
@@ -12544,6 +12575,10 @@ impl SymbolicMemory {
         let forgotten = std::sync::Arc::make_mut(&mut self.forgotten);
         forgotten.ended_local_blocks.insert(base.clone());
         forgotten.ended_addressable_local_blocks.insert(base);
+    }
+
+    pub(in crate::kernel) fn has_ended_local(&self) -> bool {
+        !self.forgotten.ended_local_blocks.is_empty()
     }
 
     pub(in crate::kernel) fn is_ended_local_block(&self, block: &AddressBase) -> bool {
