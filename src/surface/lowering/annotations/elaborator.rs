@@ -1444,7 +1444,9 @@ impl Elaborator<'_> {
         Some(
             self.definitions
                 .check_type_arguments(&definition.type_bounds, &substitution)
-                .and_then(|()| generics::instantiate_predicate(definition, &substitution)),
+                .and_then(|()| {
+                    bounds::select_predicate(self.definitions, definition, &substitution)
+                }),
         )
     }
 

@@ -11629,15 +11629,27 @@ function item<T>(v: VecDeque<T>, i: uint64) -> T;
 
 ## `click::rust::destruct`
 
-The Rust sidecar loads `library/rust/destruct.click` when a contract
-uses the abstract consuming operation.
+Rust sidecars load `library/rust/destruct.click` implicitly.
+In pure Click, use `import click::rust::destruct;` to declare an
+[instance for a local type](https://github.com/clicklang/click/blob/master/mdtests/bound_predicate_destruct.md).
 
 ```click
-function ready<T>(value: T) -> Bool;
+bound Destruct<T> {
+    predicate ready(value: T);
+}
+```
+
+The bundled `library/rust/effects.interface.click` connects the predicate
+to the operation Rust selects for the nominal type.
+
+```text
+predicate Destruct::ready in "library/rust/destruct.click" = requires(Destruct::drop_glue);
 ```
 
 Write `Destruct::ready<T>(value)` with an explicit type argument in
-Rust proofs. This pure operation has no axioms. The [generic contract](../rust.md#generic-destructor-effects)
+Rust program contracts. A pure Click theorem under `T: Destruct` can
+write `Destruct::ready(value)`. This [predicate member](../language/grammar.md#declared-bounds)
+has no axioms. The [generic contract](../rust.md#generic-destructor-effects)
 uses it to specify the conditions under which a value may be destroyed.
 At a known type Click uses the selected consuming contract's
 preconditions. The corresponding ownership transfer is a separate

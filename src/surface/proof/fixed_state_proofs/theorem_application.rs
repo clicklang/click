@@ -150,7 +150,7 @@ pub(in crate::surface::proof) fn check_fixed_state_theorem_application(
         recorded_states: fixed_state.recorded_states,
         integer_values,
     };
-    let (conclusions, _) = instantiate_theorem_application_with_assumptions(
+    let conclusions = instantiate_theorem_application_with_assumptions(
         theorem_environment,
         application,
         claim_label,

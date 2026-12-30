@@ -6031,14 +6031,7 @@ fn execute_verified_function_applications_with_suspension(
                         .map(|input| &input.fact)
                         .chain(&deposited)
                         .collect();
-                    let undecided = undecided_allocations.into_iter();
-                    blocks.extend(
-                        undecided.map(|(pointer, bytes)| {
-                            given_up_folds::FoldBlock::owned(pointer, bytes)
-                        }),
-                    );
-                }
-                if blocks.is_empty() {
+                } else if blocks.is_empty() {
                     return;
                 }
                 let returned = || output_resources.facts().iter().chain(&handed_back);
@@ -6046,6 +6039,13 @@ fn execute_verified_function_applications_with_suspension(
                     assumptions_with_path_context(&effective_assumptions, &facts, &obligations);
                 let known = with_fold_facts(known, lent.iter().copied(), definitions, &entry_state);
                 let known = with_fold_facts(known, returned(), definitions, &post_state);
+                blocks.extend(blocks_no_owner_may_hide(
+                    undecided_allocations,
+                    returned(),
+                    definitions,
+                    &post_state,
+                    &known,
+                ));
                 let unshown = blocks_not_shown_held(
                     blocks,
                     returned(),
@@ -11180,12 +11180,15 @@ fn instance_body_and_matched_children(
                 .prefer_symbolic_external_loads()
                 .assume_entry_clause_spans()
                 .assume_held_resource_domains();
-            facts.extend(lowered_body_facts(
+            // Where a store came before, a fact reads its cells through the
+            // equations that name them at the earlier point.
+            let stated = lowered_body_facts_with_reads(
                 &evaluation,
                 &definition.contains,
                 definition.facts.iter().collect(),
                 &evaluation_assumptions,
-            ));
+            );
+            facts.extend(stated.flat_map(|(reads, fact)| reads.into_iter().chain([fact])));
         }
         if !definition.children.is_empty()
             && let Ok(mut evaluation) = instance_body_evaluation(state, instance, definition)
@@ -13060,9 +13063,9 @@ use block_names_in_bodies::BlockNamesInBodies;
 mod given_up_folds;
 pub(in crate::kernel) use given_up_folds::{
     AllocationsByAddress, KeptByLoop, allocations_given_up, at_equal_fields, blocks_by_case,
-    blocks_held, blocks_left_unowned, blocks_not_shown_held, blocks_of_folds,
-    blocks_others_may_free, describe_after_marks, folds_given_back, held_with_given,
-    owns_only_definite_blocks, with_fold_facts, with_other_names,
+    blocks_held, blocks_left_unowned, blocks_no_owner_may_hide, blocks_not_shown_held,
+    blocks_of_folds, blocks_others_may_free, describe_after_marks, folds_given_back,
+    held_with_given, owns_only_definite_blocks, with_fold_facts, with_other_names,
 };
 mod heap_retirement;
 pub(in crate::kernel) use heap_retirement::{
@@ -13767,10 +13770,8 @@ fn apply_verified_heap_allocation_delta(
                     &preserved,
                 );
             // The caller asks again once it has the ensures and the facts of
-            // what the call returns, unless that may hold the block.
-            if !may_be_folded && !may_be_kept_inside(pointer) {
-                undecided_allocations.push((pointer.clone(), bytes.clone()));
-            }
+            // what the call returns.
+            undecided_allocations.push((pointer.clone(), bytes.clone()));
             continue;
         }
         if memory.live_heap_block_size(&base).is_none() {
@@ -13780,15 +13781,12 @@ fn apply_verified_heap_allocation_delta(
                     RuntimeError::InvalidFree(InvalidFree::NonHeapPointer),
                 ))?;
         }
-        let mut other_names = named_by_bodies().of(&base);
-        // Only an address read from a cell had names before.
-        if base.as_loaded_value().is_some() {
-            other_names.extend(crate::kernel::eval::names_before_kept_calls(
-                &base,
-                held_at_entry(),
-                assumptions,
-            ));
-        }
+        let other_names = crate::instrumentation::measure_operation(
+            "kernel",
+            "verified call",
+            "other names of a freed block",
+            || named_by_bodies().of(&base, held_at_entry, assumptions),
+        );
         // The caller's retained frame was just checked separate from the
         // allocation's whole extent, so the free keeps what it covers.
         memory = memory
@@ -13882,7 +13880,7 @@ struct VerifiedAllocationDelta {
     effects: ExecutionFacts,
     retired_allocations: Vec<MemoryRange>,
     continued_tokens: Vec<(ResourceFact, ResourceFact)>,
-    /// The consumed blocks that a returned one may be or not, and that nothing
+    /// The consumed blocks that a returned one may be or not, or that something
     /// else the call returns may hold.
     undecided_allocations: Vec<(Pointer, AllocationSize)>,
 }

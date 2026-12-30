@@ -164,7 +164,10 @@ Ordinary sidecar functions use the language parser as before.
   only to the specified allocator on the supported target. A collection
   without a captured or guaranteed layout contributes only the minimum
   alignment of one byte to an enclosing generic record.
-- A consuming method uses ordinary clauses. For example `Vec::drop<T>`
+- The [`Destruct<T>` bound](https://github.com/clicklang/click/blob/master/library/rust/destruct.click)
+  declares a predicate member `ready(value: T)`. The effects file binds
+  it to `requires(Destruct::drop_glue)`. Rust selects the consuming
+  operation for each nominal type. For example `Vec::drop<T>`
   consumes `Vec<T>(v)` and requires `Destruct::ready<T>(vec::get(v, i))`
   for each `i < vec::len(v)`. A nested owner supplies its own contract,
   a sum selects the active payload, and a checked consuming method takes

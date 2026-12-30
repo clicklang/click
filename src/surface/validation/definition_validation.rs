@@ -121,16 +121,16 @@ pub(in crate::surface) fn validate_module_definitions(
         .flat_map(ClickFile::predicate_definitions)
     {
         crate::surface::enter_ambient_declaration(definition.name());
-        if proposition_contains_resource_count(definition.body()) {
+        let Some(body) = definition.body() else {
+            continue;
+        };
+        if proposition_contains_resource_count(body) {
             return Err(ClickError::new(format!(
                 "predicate `{}` cannot read a resource count. Pass `count(...)` as an explicit `int32` argument at the call site",
                 definition.name()
             )));
         }
-        reject_held_outside_execution(
-            definition.body(),
-            &format!("predicate `{}`", definition.name()),
-        )?;
+        reject_held_outside_execution(body, &format!("predicate `{}`", definition.name()))?;
     }
     // The value of an application is fixed by its arguments. A population is
     // not one of them, so a body that reads its size would be one term with
@@ -150,13 +150,16 @@ pub(in crate::surface) fn validate_module_definitions(
             )));
         }
     }
+    let mut click_function_types = BinderMap::new();
     for definition in &predicate_definitions {
         crate::surface::enter_ambient_declaration(definition.name());
-        declarations.declare(
-            DeclarationKind::Predicate,
-            definition.name(),
-            definition.parameters().len(),
-        )?;
+        declarations.declare_predicate(definition)?;
+        if definition.body().is_none() {
+            click_function_types.insert(
+                definition.name().to_owned(),
+                function_type(&definition.opaque_observation()),
+            );
+        }
     }
 
     let mut contracts = BinderMap::new();
@@ -175,7 +178,6 @@ pub(in crate::surface) fn validate_module_definitions(
         );
     }
 
-    let mut click_function_types = BinderMap::new();
     for definition in &click_function_definitions {
         crate::surface::enter_ambient_declaration(definition.name());
         if let ClickType::Program(ty) = definition.return_type()
@@ -197,6 +199,7 @@ pub(in crate::surface) fn validate_module_definitions(
         .iter()
         .map(|definition| (definition.name(), definition))
         .collect();
+    bounds::validate_predicates(file, local, &predicate_definition_map)?;
     let resource_definition_map = resource_definitions
         .clone()
         .map(|definition| (definition.name(), definition))
@@ -304,6 +307,9 @@ pub(in crate::surface) fn validate_module_definitions(
         .flat_map(ClickFile::predicate_definitions)
     {
         crate::surface::enter_ambient_declaration(definition.name());
+        let Some(body) = definition.body() else {
+            continue;
+        };
         let variables = definition
             .parameters()
             .iter()
@@ -315,13 +321,13 @@ pub(in crate::surface) fn validate_module_definitions(
             })
             .collect();
         validate_predicate_calls_in_proposition(
-            definition.body(),
+            body,
             &proposition_calls,
             click_functions,
             &format!("predicate `{}`", definition.name()),
         )?;
         validate_contract_applications_in_proposition(
-            definition.body(),
+            body,
             &contracts,
             &variables,
             &click_function_types,
@@ -329,12 +335,18 @@ pub(in crate::surface) fn validate_module_definitions(
         )?;
     }
 
-    // A predicate cycle cannot cross the acyclic import boundary.
-    reject_predicate_cycles(
-        bodies
-            .into_iter()
-            .flat_map(ClickFile::predicate_definitions),
-    )?;
+    // An instance can implement an imported slot using a helper from
+    // another module. Include those edges in the predicate cycle check.
+    if local.bounds.has_predicate_instances() {
+        reject_predicate_cycles(predicate_definitions.iter(), &file.bounds)?;
+    } else {
+        reject_predicate_cycles(
+            bodies
+                .into_iter()
+                .flat_map(ClickFile::predicate_definitions),
+            &file.bounds,
+        )?;
+    }
 
     // Only an array-reference argument can distinguish applications at
     // different memory states. Pointers nested in algebraic values carry
@@ -377,6 +389,20 @@ pub(in crate::surface) fn validate_module_definitions(
         )?;
         let mut calls = BTreeSet::new();
         collect_click_function_calls(body, &mut calls);
+        // A predicate member can have a Boolean value in a proposition
+        // (for example in a match arm). It remains a predicate. Letting a
+        // total function invoke one would hide both state observations and
+        // cycles through that function from predicate checking.
+        if let Some(name) = calls
+            .iter()
+            .find(|name| predicate_definition_map.contains_key(name.as_str()))
+        {
+            return Err(ClickError::new(format!(
+                "function `{}` cannot call predicate `{name}`",
+                definition.name()
+            ))
+            .with_kind(ClickErrorKind::Type));
+        }
         function_calls.insert(definition.name().to_string(), calls);
     }
     if !local.bounds.instances.is_empty() {
@@ -2276,7 +2302,10 @@ fn collect_resource_fact_scalar_assumptions_from_proposition(
             )
         }
         SyntaxProposition::PredicateCall { name, arguments } => {
-            let Some(definition) = predicate_definitions.get(name.as_str()) else {
+            let Some(definition) = predicate_definitions
+                .get(name.as_str())
+                .filter(|p| p.body().is_some())
+            else {
                 return Ok(());
             };
             if visited_predicates.contains(name) {
@@ -2851,7 +2880,7 @@ impl<'a> ResourceReadCollector<'a> {
                 for argument in arguments {
                     self.expression(argument, reads)?;
                 }
-                let Some(definition) = (self.predicate)(name) else {
+                let Some(definition) = (self.predicate)(name).filter(|p| p.body().is_some()) else {
                     return Ok(());
                 };
                 if self.visited_predicates.contains(name) {

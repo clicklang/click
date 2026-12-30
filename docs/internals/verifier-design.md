@@ -396,6 +396,13 @@ through ordinary lowering. When selection itself must lower a spelling,
 carry that result into the proof on the same state. A provisional lowering
 still needs the driver's prerequisite handling.
 
+Publish a theorem application as one `apply`. Keep all checked conclusions
+in declaration order and report the newly added facts separately. This
+holds for both written applications and premises selected by the planner.
+A synthetic `have` for each conclusion would lower it again and leave
+only the last conclusion in the step's output. A returned path has a
+separate rule for recording evidence a later resource fold can use.
+
 Measure lowering at the operation that does the work. Skipping a spelling in
 one strategy can leave the next strategy paying for the same goal. Verify
 the printed proof with implicit search disabled.

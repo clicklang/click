@@ -64,3 +64,83 @@ fn a_pointer_known_equal_to_a_local_is_placed_without_visiting_others() {
         }
     }
 }
+
+/// `exists k { result == a + k }` files the object of `a` for `result` when it
+/// is assumed. Neither that nor a use visits other such facts, other names of
+/// the pointer, or other objects that ended.
+#[test]
+fn a_pointer_somewhere_in_an_object_is_placed_without_visiting_others() {
+    let start = |index: u64| {
+        if index == 0 {
+            SymbolicMemory::local_pointer("open_place")
+        } else {
+            Address::symbolic(Variable(997_300 + index))
+        }
+    };
+    let somewhere = |result: &Address, index: u64| {
+        let bound = crate::kernel::QuantifierBinder::of_height(0);
+        let place =
+            start(index).with_offset(crate::kernel::test_terms::int32_var_offset(*bound, 4));
+        Proposition::Exists {
+            name: "k".into(),
+            var: bound,
+            sort: Sort::INT32,
+            body: Box::new(Proposition::condition_is(
+                StoredConditionTerm::address_equal(result, &place),
+                true,
+            )),
+        }
+    };
+    for grow in ["places", "aliases", "ended"] {
+        for ended in [true, false] {
+            let samples = [8u64, 32, 128].map(|size| {
+                let _session = crate::kernel::VerificationSession::enter();
+                let returned = Address::symbolic(Variable(997_000));
+                let mut facts = PureFactContext::new();
+                let mut memory = SymbolicMemory::new().with_block(start(0).base.clone(), 8u32);
+                for index in 1..=size {
+                    let other = Address::symbolic(Variable(997_000 + index));
+                    match grow {
+                        "places" => facts = facts.assume_proposition(somewhere(&other, index)),
+                        "aliases" => {
+                            facts = facts.assume_condition_field(
+                                StoredConditionTerm::address_equal(&other, &returned),
+                                true,
+                            );
+                        }
+                        _ => {
+                            let block =
+                                SymbolicMemory::local_pointer(format!("open_{index}").as_str());
+                            memory = memory
+                                .with_block(block.base.clone(), 8u32)
+                                .without_local_block(&block.base);
+                        }
+                    }
+                }
+                if ended {
+                    memory = memory.without_local_block(&start(0).base);
+                }
+                let fact = somewhere(&returned, 0);
+                let (facts, assume_work) =
+                    crate::instrumentation::measure_deterministic_work(|| {
+                        facts.assume_proposition(fact)
+                    });
+                let state = ExecutionState::new().with_memory(memory);
+                let pointer = ProgramValue::typed_pointer(returned, ProgramType::Int32.ptr());
+                let (stale, use_work) = crate::instrumentation::measure_deterministic_work(|| {
+                    super::super::expression::freed_pointer_use(&state, &pointer, &facts)
+                });
+                assert_eq!(stale.is_some(), ended, "{grow}, size={size}");
+                [assume_work, use_work]
+            });
+            for kind in 0..2 {
+                assert!(
+                    samples
+                        .iter()
+                        .all(|work| work[kind] <= samples[0][kind] + 64),
+                    "{grow}, ended={ended}: {samples:?}"
+                );
+            }
+        }
+    }
+}

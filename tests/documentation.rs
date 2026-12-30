@@ -1088,7 +1088,8 @@ fn declare_library_inventory(
         {
             declarations.insert(format!("bound.{owner}"));
             for member in declaration.lines().skip(1) {
-                let Some((kind @ ("function" | "law"), rest)) = member.trim_start().split_once(' ')
+                let Some((kind @ ("function" | "predicate" | "law"), rest)) =
+                    member.trim_start().split_once(' ')
                 else {
                     continue;
                 };

@@ -3022,3 +3022,49 @@ fn values_a_copied_integer_may_have_are_looked_for_in_bounded_work() {
     });
     assert!(sources[2] <= sources[1], "{sources:?}");
 }
+
+/// A call that took the cell is passed where the facts say that it left the
+/// value there: one equality query for each call looked back over, whatever
+/// the path made before.
+#[test]
+fn names_before_calls_that_promise_a_cell_are_found_in_bounded_work() {
+    let samples = [2u64, 32, 128].map(|calls| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = Address::symbolic(Variable(993_000));
+        let written = [crate::kernel::test_terms::int32_width_range(
+            cell.clone(),
+            0,
+            1,
+            8,
+        )];
+        let mut facts = PureFactContext::new();
+        let mut state = ExecutionState::new().with_memory(SymbolicMemory::new());
+        let held = |state: &ExecutionState| {
+            crate::kernel::Load::at(state.program_point().for_exact_read(), &cell).address()
+        };
+        for call in 0..calls {
+            let before = held(&state);
+            let next = state.memory().clone().with_call_memory_havoc(
+                Variable(992_000 + call),
+                &written,
+                &facts,
+                None,
+            );
+            state = state.with_memory(next);
+            let same = StoredConditionTerm::written_pointer_equal(
+                &Pointer::new(held(&state), ProgramType::Int32.ptr()),
+                &Pointer::new(before, ProgramType::Int32.ptr()),
+            );
+            facts = facts.assume_proposition(Proposition::condition_is(same, true));
+        }
+        let (names, work) = crate::instrumentation::measure_deterministic_work(|| {
+            names_before_kept_calls(&held(&state), &ResourceContext::new(), &facts)
+        });
+        assert_eq!(names.len(), KEPT_CALLS_CHECKED.min(calls as usize));
+        let nothing_said = PureFactContext::new();
+        let unsaid = names_before_kept_calls(&held(&state), &ResourceContext::new(), &nothing_said);
+        assert!(unsaid.is_empty());
+        work
+    });
+    assert!(samples[2] <= samples[1] + 48, "{samples:?}");
+}
