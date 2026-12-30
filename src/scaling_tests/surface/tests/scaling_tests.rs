@@ -15591,6 +15591,75 @@ fn a_call_that_returns_nodes_beside_a_list_reads_only_what_it_is_given() {
     );
 }
 
+/// The work of a call that may return another block than the one it takes, after
+/// `before` such calls and beside `held` other blocks.
+fn work_of_a_call_that_may_free(before: usize, held: usize) -> usize {
+    use crate::instrumentation::{VerificationEvent, collect};
+
+    let each =
+        |count: usize, item: &dyn Fn(usize) -> String| (0..count).map(item).collect::<String>();
+    let c = format!(
+        "int *grow(int *p);\nint *f(int *p0{}) {{\n{}    return p{};\n}}\n",
+        each(held, &|index| format!(", int *x{index}")),
+        each(before + 1, &|index| format!(
+            "    int *p{} = grow(p{index});\n",
+            index + 1
+        )),
+        before + 1,
+    );
+    let owned = each(held, &|index| {
+        format!("    owns x{index}[0..1];\n    owns allocation(x{index}, 4);\n")
+    });
+    let source = format!(
+        r#"verifying "t.c";
+extern int32* grow(int32* p) {{
+    consumes p[0..1];
+    consumes allocation(p, 4);
+    produces result[0..1];
+    produces allocation(result, 4);
+}}
+int32* f(int32* p0{}) {{
+    consumes p0[0..1];
+    consumes allocation(p0, 4);
+{owned}    produces result[0..1];
+    produces allocation(result, 4);
+}} by {{
+{}    step_until(function.exit);
+    close();
+}}
+"#,
+        each(held, &|index| format!(", int32* x{index}")),
+        "    step();\n".repeat(before + 1),
+    );
+    let (verified, events) = collect(|| verify_c_sources(&source, &[("t.c", &c)]));
+    verified.unwrap_or_else(|error| panic!("{before} before, {held} held: {}", error.message()));
+    events
+        .iter()
+        .filter_map(|event| match event {
+            VerificationEvent::TacticFinished { tactic, work, .. }
+                if tactic.tactic_name == "step" =>
+            {
+                Some(*work)
+            }
+            _ => None,
+        })
+        .next_back()
+        .expect("the last call is a step")
+}
+
+#[test]
+fn a_call_that_may_free_a_block_costs_the_same_after_others() {
+    let sizes = [4, 8, 16];
+    let before = sizes.map(|size| work_of_a_call_that_may_free(size, 2));
+    let held = sizes.map(|size| work_of_a_call_that_may_free(2, size));
+    for work in [before, held] {
+        assert!(
+            work[2] <= work[0] + work[0] / 4,
+            "after others {before:?}, beside others {held:?}"
+        );
+    }
+}
+
 /// The work of the steps over a call that takes `taken` blocks and `named` other
 /// pointers, half of them at the address of the first block, and returns another
 /// block. The contract tells the blocks apart only by address.
