@@ -2529,6 +2529,29 @@ fn decide_machine_comparison_with_facts(
         })
 }
 
+/// Whether an operation on 64-bit words overflows, when the facts make each of
+/// its operands a constant.
+fn known_constants_overflow(
+    assumptions: &PureFactContext,
+    format: MachineIntegerType,
+    operation: OverflowOperation,
+    operands: [MachineOperandView<'_>; 2],
+) -> Option<bool> {
+    if format.bits() != 64 {
+        return None;
+    }
+    let [left, right] = operands.map(|operand| {
+        let bits = assumptions.equality_graph.uint64_constant_view(operand)?;
+        Some(KernelTerm::machine_word(format, bits.into()))
+    });
+    let condition = StoredConditionTerm::machine_overflows_views(
+        format,
+        operation,
+        [&left?, &right?].map(MachineOperandView::Shared),
+    );
+    PureFactContext::decide_intrinsic_operand(condition.producer_view())
+}
+
 fn decide_overflow_with_facts(
     assumptions: &PureFactContext,
     facts: &(impl ExecutionFactSource + ?Sized),
@@ -2543,6 +2566,7 @@ fn decide_overflow_with_facts(
         })
         .or_else(|| PureFactContext::decide_intrinsic_operand(view))
         .or_else(|| assumptions.known_overflow_as_written(condition, format, operation, operands))
+        .or_else(|| known_constants_overflow(assumptions, format, operation, operands))
         .or_else(|| {
             facts.fact_iter().find_map(|fact| match fact.proposition() {
                 Proposition::ConditionIs(existing, value)

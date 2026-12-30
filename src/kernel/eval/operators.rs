@@ -3452,6 +3452,35 @@ fn common_origin_distance_guards<'a>(
     Some(guards)
 }
 
+/// The fact `defined(left - right)` for two pointers into one array whose
+/// written offsets alone put them farther apart than `ptrdiff_t` holds. The
+/// subtraction then has no value, and the fact is its false precondition.
+/// Pointers known to be null or in different arrays have another reason to
+/// have none, which the fact does not say.
+pub(in crate::kernel) fn out_of_range_distance_proposition(
+    left: &Pointer,
+    right: &Pointer,
+) -> Option<Proposition> {
+    if left.program_type() != right.program_type()
+        || left.is_null()
+        || right.is_null()
+        || !matches!(
+            pointer_subtraction_same_array(left, right),
+            SameArray::Holds
+        )
+    {
+        return None;
+    }
+    let (a, b) = pointer_difference_offsets(left.address(), right.address())?;
+    common_origin_distance_guards(a, b)?
+        .iter()
+        .any(|guard| {
+            PureFactContext::decide_intrinsic_operand(guard.condition.producer_view())
+                == Some(!guard.value)
+        })
+        .then(|| pointer_distance_proposition(left, right))
+}
+
 /// Whether C's subtraction precondition for this pair is the retained fact
 /// `defined(left - right)`. Two pointers of one origin state it through their
 /// explicit offsets instead, when those are whole elements as written.
@@ -4423,8 +4452,22 @@ fn pointer_offset_by_elements_paths(
     // been materialized in the byte map yet. Let that explicit memory range
     // extend the concrete materialization bound; it is still only consulted
     // when the result (including a range endpoint) is provably in the range.
-    let membership =
-        held_range_membership(state, assumptions, &facts, &pointer, &checked, byte_width);
+    // The range an access there would use is asked first: one lookup, also when
+    // the range is written over an equal pointer. Under the pointer's own name
+    // a call may have given back only a part of the object. A 64-bit index is
+    // not narrowed to meet a range of 32-bit indices written over that name.
+    let membership = if displaces
+        && state.resources().permits_designated_pointer_position_in(
+            &checked,
+            &pointer,
+            value.access_provenance(),
+            assumptions,
+            |range| !wide || range.has_wide_bounds() || *range.base() != pointer,
+        ) {
+        HeldRangeMembership::Inside
+    } else {
+        held_range_membership(state, assumptions, &facts, &pointer, &checked, byte_width)
+    };
     if !matches!(membership, HeldRangeMembership::Inside) {
         let Some(bounds) = address_base_bounds(state, &checked, byte_width, assumptions) else {
             return Vec::new();
@@ -5016,6 +5059,17 @@ fn address_base_bounds(
     }
 
     if pointer_offset_contains_int64_scaled(&pointer.offset) {
+        // One wide index at a constant place in a block of constant size is
+        // bounded itself, as in a member; the byte sum below would owe that
+        // its product does not overflow.
+        if let Some(width) = allocation_size
+            .int32_byte_operand()
+            .filter(|size| size.word32_constant().is_some())
+        {
+            let width = KernelTerm::retained_machine_operand(MachineIntegerType::Int32, width);
+            let start = Address::new(pointer.base.clone(), AddressOffset::constant(0));
+            return subobject_position_guards(pointer, 0, &SubobjectBounds::new(start, &width));
+        }
         let mut guards = Vec::new();
         let Some(offset) = exact_pointer_offset_i64_with_guards(&pointer.offset, &mut guards)
         else {
@@ -8030,7 +8084,12 @@ fn subobject_bounds_guards(
         .or_else(|| {
             assumptions_with_path_context(assumptions, facts, obligations)
                 .exact_byte_offset_from_base(pointer, bounds.start())
-        })?;
+        });
+    // A 64-bit index has no 32-bit byte offset. Its position is bounded in
+    // the index's own type, so no product or residue is formed.
+    let Some(offset) = offset else {
+        return subobject_position_guards(pointer, bytes, bounds);
+    };
     let start = PointerFormationGuard {
         condition: crate::kernel::assumptions::index_comparison(
             CompareRelation::LessEqual,

@@ -132,3 +132,49 @@ fn a_store_visits_each_name_of_its_object_once() {
         assert_eq!(work(4, unrelated), work(4, 1), "{unrelated}");
     }
 }
+
+#[test]
+fn a_bounded_index_is_placed_beside_any_number_of_facts() {
+    let work = |count: u32, unrelated: u32, related: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let (memory, start) = opened(Some(count));
+        let mut assumptions = between(Some(count as i32), None);
+        let at_most = |left: &KernelTerm, right: &KernelTerm| {
+            Proposition::condition_is(
+                StoredConditionTerm::machine_compare_views(
+                    MachineIntegerType::Int32,
+                    CompareRelation::LessEqual,
+                    [left, right].map(MachineOperandView::Shared),
+                ),
+                true,
+            )
+        };
+        for other in 0..unrelated {
+            let term = crate::kernel::test_terms::int32_variable(76_000 + u64::from(other));
+            let zero = crate::kernel::test_terms::int32_literal(0);
+            assumptions = assumptions.assume_proposition(at_most(&zero, &term));
+        }
+        // More upper bounds of the index itself.
+        for high in 0..related {
+            let index = crate::kernel::test_terms::int32_variable(71_002);
+            let high = crate::kernel::test_terms::int32_literal(1 << 20 | high);
+            assumptions = assumptions.assume_proposition(at_most(&index, &high));
+        }
+        let at = indexed(&start, 8).offset_by_bytes(1);
+        let (met, work) = crate::instrumentation::measure_deterministic_work(|| {
+            memory.may_meet_unwritten_padding(&at, 1, Some(&assumptions))
+        });
+        assert!(!met);
+        work
+    };
+    let expected = work(1, 1, 1);
+    for size in [16, 256] {
+        for (count, unrelated, related) in [(size, 1, 1), (1, size, 1), (1, 1, size)] {
+            let work = work(count, unrelated, related);
+            assert!(
+                work <= expected + 8,
+                "{count} {unrelated} {related}: {work}"
+            );
+        }
+    }
+}

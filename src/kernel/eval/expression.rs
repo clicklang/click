@@ -1241,7 +1241,52 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
     if state.memory().is_in_reallocating_block(&address) {
         return Some(UndefinedBehavior::ReallocatedPointerUse);
     }
-    freed_allocation_at(state, &address, assumptions).map(|_| UndefinedBehavior::FreedPointerUse)
+    if ended_allocation_at(state, &address, assumptions, |memory, place, is_live| {
+        memory.reallocating_block_equal_to(place, assumptions, is_live)
+    })
+    .is_some()
+    {
+        return Some(UndefinedBehavior::ReallocatedPointerUse);
+    }
+    freed_allocation_at(state, &address, assumptions)
+        .or_else(|| {
+            crate::instrumentation::measure_operation(
+                "kernel",
+                "freed pointer",
+                "folded owner facts",
+                || freed_allocation_told_by_folded_owner(state, &address, assumptions),
+            )
+        })
+        .map(|_| UndefinedBehavior::FreedPointerUse)
+}
+
+/// [`freed_allocation_at`] for a pointer read from a cell of a folded resource,
+/// under what that resource states about its own cells. Its facts are read for
+/// this question only and stay out of the proof.
+///
+/// Two keyed lookups find the resource: the view that holds the cell, and the
+/// owner it was projected from. Only that owner's clauses are read.
+fn freed_allocation_told_by_folded_owner(
+    state: &ExecutionState,
+    address: &Address,
+    assumptions: &PureFactContext,
+) -> Option<Address> {
+    let read = address.as_loaded_value()?;
+    let extent = crate::kernel::AccessExtent::Bytes(crate::kernel::C_POINTER_BYTE_WIDTH);
+    let resources = state.resources();
+    let view =
+        resources.member_keeping_access(&read.defining_address, extent, None, None, assumptions)?;
+    let Resource::Instance(instance) = resources.owner_projecting_view(view)?.resource() else {
+        return None;
+    };
+    let stated = crate::kernel::functions::folded_instance_facts(instance, state, assumptions);
+    if stated.is_empty() {
+        return None;
+    }
+    let told = stated
+        .into_iter()
+        .fold(assumptions.clone(), PureFactContext::assume_proposition);
+    freed_allocation_at(state, address, &told)
 }
 
 /// The freed allocation that `address` is known to point into, if any.
@@ -1249,6 +1294,21 @@ pub(in crate::kernel) fn freed_allocation_at(
     state: &ExecutionState,
     address: &Address,
     assumptions: &PureFactContext,
+) -> Option<Address> {
+    ended_allocation_at(state, address, assumptions, |memory, place, is_live| {
+        memory
+            .deallocated_heap_allocation_holding(place, assumptions)
+            .or_else(|| memory.deallocated_heap_allocation_equal_to(place, assumptions, is_live))
+    })
+}
+
+/// The allocation `find` gives for `address`, or for the pointer it was read
+/// as before the last few steps. `find` takes a test for a live place.
+fn ended_allocation_at(
+    state: &ExecutionState,
+    address: &Address,
+    assumptions: &PureFactContext,
+    find: impl Fn(&SymbolicMemory, &Address, &dyn Fn(FreedPlace) -> bool) -> Option<Address>,
 ) -> Option<Address> {
     // A live object, or its end, can have the address of the freed block's
     // end, or a new block that of its start. A null pointer is on a path where
@@ -1263,16 +1323,11 @@ pub(in crate::kernel) fn freed_allocation_at(
     let mut member = None;
     for _ in 0..=KEPT_STEPS {
         let earlier = place?;
-        let memory = state.memory();
-        let freed = memory
-            .deallocated_heap_allocation_holding(&earlier, assumptions)
-            .or_else(|| {
-                memory.deallocated_heap_allocation_equal_to(&earlier, assumptions, |freed| {
-                    known_apart(address, freed) || known_apart(&earlier, freed)
-                })
-            });
-        if freed.is_some() {
-            return freed;
+        let ended = find(state.memory(), &earlier, &|freed| {
+            known_apart(address, freed) || known_apart(&earlier, freed)
+        });
+        if ended.is_some() {
+            return ended;
         }
         place = state.read_before_kept(&earlier, &mut member, assumptions);
     }
