@@ -6440,8 +6440,8 @@ fn align_up(offset: u32, alignment: u32) -> Option<u32> {
 /// The address of `field` within the struct at `base`. The member is its own
 /// subobject (`design/pointer-subobject-bounds.md`): arithmetic from its
 /// address stays inside it, and an access through it may not reach a sibling
-/// at an adjacent address. A union member is not narrowed; union members
-/// overlap by design.
+/// at an adjacent address. An embedded union is not narrowed as a member of its
+/// struct; each of its members is.
 fn member_pointer(base: CExpression, field: &RecordField) -> CExpression {
     let member = offset_field_pointer(base, field.offset_bytes());
     if field.interface_type.union_name().is_some() || field.byte_width == 0 {
@@ -13863,6 +13863,22 @@ impl Parser {
         }
     }
 
+    /// The size of an object of a complete type. The interned type of a record
+    /// carries no size; its declaration does.
+    fn object_size_bytes(&self, object: InterfaceType) -> Result<u32, CSyntaxError> {
+        let (element, count) = object.flat_array_parts().unwrap_or((object, 1));
+        let element_bytes = if let Some(name) = element.struct_name() {
+            self.structs.get(name).map(|layout| layout.size_bytes())
+        } else if let Some(name) = element.union_name() {
+            self.unions.get(name).map(|layout| layout.size_bytes)
+        } else {
+            Some(element.abi_size_bytes())
+        };
+        element_bytes
+            .and_then(|bytes| bytes.checked_mul(count))
+            .ok_or_else(|| self.error_at_previous("`sizeof` requires a type of known size"))
+    }
+
     fn expression_contains_aggregate(&self, expression: &CExpression) -> bool {
         contains_aggregate_where(expression, &|expr| {
             self.aggregate_struct_name(expr).is_some()
@@ -18650,7 +18666,12 @@ impl Parser {
     }
 
     fn dereference_expression(&self, pointer: CExpression) -> CExpression {
-        if let Some(struct_name) = self.struct_pointer_name(&pointer) {
+        // The row a pointer to an array of structs points to is not a struct.
+        let points_to_a_row = self
+            .source_expression_type(&pointer)
+            .and_then(InterfaceType::subscript_type)
+            .is_some_and(|pointee| pointee.array_parts().is_some());
+        if !points_to_a_row && let Some(struct_name) = self.struct_pointer_name(&pointer) {
             CExpression::AggregateAddress {
                 pointer: Box::new(pointer),
                 struct_name,
@@ -18823,13 +18844,9 @@ impl Parser {
                 )));
             }
             let pointer = offset_field_pointer(base.clone(), field.offset_bytes);
-            let pointer = if field.interface_type.array_length().is_some() {
-                CExpression::Subobject {
-                    pointer: Box::new(pointer),
-                    width: field.byte_width,
-                }
-            } else {
-                pointer
+            let pointer = CExpression::Subobject {
+                pointer: Box::new(pointer),
+                width: field.byte_width,
             };
             return Ok((pointer, field.interface_type, field.pointee_constant, None));
         }
@@ -19094,7 +19111,7 @@ impl Parser {
                 {
                     return Ok(CExpression::SizeOfType {
                         interface_type,
-                        bytes: interface_type.abi_size_bytes(),
+                        bytes: self.object_size_bytes(interface_type)?,
                     });
                 }
                 if let Some(name) = self.aggregate_struct_name(&operand) {
@@ -19150,7 +19167,7 @@ impl Parser {
             }
             return Ok(CExpression::SizeOfType {
                 interface_type: parsed_type.interface_type,
-                bytes: parsed_type.interface_type.abi_size_bytes(),
+                bytes: self.object_size_bytes(parsed_type.interface_type)?,
             });
         }
         let at = self.error_context();

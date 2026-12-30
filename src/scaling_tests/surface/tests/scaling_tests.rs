@@ -29,6 +29,73 @@ void probe(int32 a[], int32 n) {{
     (c_source, click_source)
 }
 
+/// The work of the lookups that ask one folded resource about `q->next`, in a
+/// function that frees `p` when `frees` and keeps `held` other folded resources.
+fn folded_owner_fact_work(held: usize, facts: usize, frees: bool) -> Vec<usize> {
+    use crate::instrumentation::{VerificationEvent, collect};
+
+    let kept = |text: &dyn Fn(usize) -> String| (0..held).map(text).collect::<String>();
+    let fields = (0..facts)
+        .map(|index| format!(" long w{index};"))
+        .collect::<String>();
+    let c = format!(
+        "#include <stdlib.h>\nstruct s {{ struct s *next;{fields} }};\nint f(struct s *p, struct s *q{}) {{\n{}    return q->next == 0;\n}}\n",
+        kept(&|index| format!(", struct s *k{index}")),
+        if frees { "    free(p);\n" } else { "" },
+    );
+    let click = format!(
+        "verifying \"t.c\";\nresource body(q: struct s*) {{\n    field t: struct s*;\n    owns *q;\n    fact q->next == t;\n{}}}\nint32 f(struct s* p, struct s* q{}) {{\n    {}\n    owns b: body(q);\n    requires b.t == 0;\n{}    ensures 0 == 0;\n}} by {{ step_until(function.exit); close(); }}\n",
+        (0..facts)
+            .map(|index| format!("    fact q->w{index} == 1;\n"))
+            .collect::<String>(),
+        kept(&|index| format!(", struct s* k{index}")),
+        if frees {
+            "consumes allocation(p, sizeof(struct s)); consumes *p;"
+        } else {
+            ""
+        },
+        kept(&|index| format!("    owns b{index}: body(k{index});\n")),
+    );
+    let (verified, events) = collect(|| verify_c_sources(&click, &[("t.c", &c)]));
+    verified.unwrap_or_else(|error| panic!("held {held}, facts {facts}: {}", error.message()));
+    events
+        .iter()
+        .filter_map(|event| match event {
+            VerificationEvent::OperationFinished { name, work, .. }
+                if name == "folded owner facts" =>
+            {
+                Some(*work)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// A pointer read from a folded resource's cell after a free asks that resource
+/// alone: the work ignores the others held, grows with its own facts at most in
+/// proportion, and is not done where nothing was freed.
+#[test]
+fn a_freed_pointer_check_reads_only_the_folded_owner_of_its_cell() {
+    let most = |held, facts| {
+        folded_owner_fact_work(held, facts, true)
+            .into_iter()
+            .max()
+            .expect("the check asked the folded resource")
+    };
+    let held = [0, 4, 16].map(|held| most(held, 1));
+    assert!(
+        held.iter().all(|work| *work <= held[0] + 16),
+        "work beside 0, 4 and 16 other folded resources: {held:?}"
+    );
+    let facts = [2, 4, 8, 16].map(|facts| most(0, facts));
+    let per_fact = (facts[1] - facts[0]).div_ceil(2);
+    assert!(
+        facts[3] - facts[2] <= 8 * per_fact * 5 / 4,
+        "work for 2, 4, 8 and 16 facts: {facts:?}"
+    );
+    assert!(folded_owner_fact_work(4, 1, false).is_empty());
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.3s in the parallel gate"]
@@ -13591,9 +13658,8 @@ fn a_call_names_the_resource_it_hands_back_in_constant_work_as_calls_grow() {
             "{size}"
         );
         let wide = CodeRegionRef::Region(nested as usize - 1);
-        assert_eq!(
-            recorded_states.region_resource(&wide, "c").is_ok(),
-            false,
+        assert!(
+            recorded_states.region_resource(&wide, "c").is_err(),
             "{size}: one region names the mint"
         );
     }
@@ -15600,4 +15666,114 @@ fn a_call_finds_the_arguments_at_a_block_it_takes_by_address() {
         beside[1] <= 2 * beside[0],
         "the call compares every block with every argument: {beside:?}"
     );
+}
+
+/// The work of the steps of `f`, which gives `blocks` boxes and `returned`
+/// nodes to one call that gives each node back in a box with `arms` cases.
+/// Without `allocated`, nothing owns an allocation.
+fn work_of_returning_boxes(blocks: usize, returned: usize, arms: usize, allocated: bool) -> usize {
+    use crate::instrumentation::{VerificationEvent, collect};
+
+    let each = |separator: &str, count: usize, item: &dyn Fn(usize) -> String| {
+        (0..count).map(item).collect::<Vec<_>>().join(separator)
+    };
+    let parameters = |of: &str| {
+        let boxes = each(", ", blocks, &|index| format!("{of}p{index}"));
+        let nodes = each("", returned, &|index| format!(", {of}n{index}"));
+        format!("{boxes}{nodes}")
+    };
+    let owned = |verb: &str, pointer: &str| match allocated {
+        true => format!("{verb} allocation({pointer}, 4); "),
+        false => String::new(),
+    };
+    let c = format!(
+        "void swap({});\nvoid f({}) {{ swap({}); }}\n",
+        parameters("int32 *"),
+        parameters("int32 *"),
+        parameters(""),
+    );
+    let contract = format!(
+        "{}\n{}\n{}",
+        each("\n", blocks, &|index| format!(
+            "    consumes x{index}: box(p{index});"
+        )),
+        each("\n", returned, &|index| format!(
+            "    {}consumes *n{index};",
+            owned("consumes", &format!("n{index}"))
+        )),
+        each("\n", returned, &|index| format!(
+            "    produces y{index}: box(n{index});"
+        )),
+    );
+    let source = format!(
+        r#"verifying "t.c";
+spec enum Kind {{ Empty, {} }}
+resource box(p: int32*) {{
+    field kind: Kind;
+    match kind {{
+        Kind::Empty => {{ fact p == 0; }},
+{}
+    }}
+}}
+extern void swap({}) {{
+{contract}
+}}
+void f({}) {{
+{contract}
+}} by {{
+    let {{ {} }} = step(swap, {{ {} }});
+    step_until(function.exit);
+    close();
+}}
+"#,
+        each(", ", arms, &|index| format!("Full{index}")),
+        each("\n", arms, &|index| format!(
+            "        Kind::Full{index} => {{ {}owns *p; fact p != 0; }},",
+            owned("owns", "p")
+        )),
+        parameters("int32* "),
+        parameters("int32* "),
+        each(", ", returned, &|index| format!("y{index}: y{index}")),
+        each(", ", blocks, &|index| format!("x{index}: x{index}")),
+    );
+    let (verified, events) = collect(|| verify_c_sources(&source, &[("t.c", &c)]));
+    verified.unwrap_or_else(|error| {
+        panic!(
+            "{blocks} blocks, {returned} returned, {arms} arms: {}",
+            error.message()
+        )
+    });
+    events
+        .iter()
+        .filter_map(|event| match event {
+            VerificationEvent::TacticFinished { tactic, work, .. }
+                if tactic.tactic_name == "step" =>
+            {
+                Some(*work)
+            }
+            _ => None,
+        })
+        .sum()
+}
+
+#[test]
+fn a_call_that_returns_boxes_reads_each_case_of_each_once() {
+    // Boxes that own no allocation cannot be freed, so the call records nothing.
+    let added = |blocks, returned, arms| {
+        work_of_returning_boxes(blocks, returned, arms, true)
+            - work_of_returning_boxes(blocks, returned, arms, false)
+    };
+    for (what, work) in [
+        ("boxes returned", [2, 8].map(|size| added(1, size, 2))),
+        ("cases", [2, 8].map(|size| added(1, 2, size))),
+        (
+            "boxes given and returned",
+            [2, 8].map(|size| added(size, size, 2)),
+        ),
+    ] {
+        assert!(
+            work[0] > 0 && work[1] <= 5 * work[0],
+            "the record grows faster than the {what}: {work:?}"
+        );
+    }
 }
