@@ -5756,6 +5756,9 @@ pub enum ProgramStatement {
         result_type: Option<ProgramType>,
         result_aggregate_layout: Option<AggregateLayout>,
         result_pointee_constant: bool,
+        /// The object a `malloc` or `calloc` here makes a block for: its
+        /// access class, size and alignment, as in `HeapAllocate`.
+        allocated_object: Option<(super::effective_type::CAccessClass, u32, u32)>,
         dispatch: CallDispatch,
         /// The function pointer the call goes through, when it is not a
         /// call of a named function; `function_name` then only describes it.
@@ -10403,6 +10406,10 @@ pub(super) struct HeapMemory {
     /// Object classes established by a fresh allocation's checked typed binding.
     pub(super) pending_object_classes:
         HashedOrdMap<Address, crate::kernel::effective_type::CAccessClass>,
+    /// The cells each pending allocation's pointer was stored in, which its
+    /// resolution looks at to store the resolved pointer. A cell overwritten
+    /// since stays listed, so resolution checks what it holds.
+    pub(super) pending_allocation_cells: HashedOrdMap<Address, HashedOrdSet<Address>>,
     /// Successful malloc storage remains uninitialized until individual
     /// cells are written. Contract-imported allocations are not placed here.
     pub(super) uninitialized_allocations: HashedOrdSet<Address>,
@@ -10498,6 +10505,10 @@ impl std::hash::Hash for HeapMemory {
             "pending_object_classes".hash(state);
             self.pending_object_classes.hash(state);
         }
+        if !self.pending_allocation_cells.is_empty() {
+            "pending_allocation_cells".hash(state);
+            self.pending_allocation_cells.hash(state);
+        }
         if self.effective_types != HeapEffectiveTypes::default() {
             "effective_types".hash(state);
             self.effective_types.hash(state);
@@ -10534,6 +10545,7 @@ impl HeapMemory {
             deallocated_allocations,
             pending_allocations,
             pending_object_classes,
+            pending_allocation_cells: _,
             uninitialized_allocations,
             uninitialized_objects,
             dropped_objects: _,
@@ -10572,6 +10584,7 @@ impl HeapMemory {
             deallocated_allocations,
             pending_allocations,
             pending_object_classes,
+            pending_allocation_cells,
             uninitialized_allocations,
             uninitialized_objects,
             dropped_objects,
@@ -10599,6 +10612,10 @@ impl HeapMemory {
                 .eq_relative_to(&other.pending_allocations, &base.pending_allocations)
             && pending_object_classes
                 .eq_relative_to(&other.pending_object_classes, &base.pending_object_classes)
+            && pending_allocation_cells.eq_relative_to(
+                &other.pending_allocation_cells,
+                &base.pending_allocation_cells,
+            )
             && uninitialized_allocations.eq_relative_to(
                 &other.uninitialized_allocations,
                 &base.uninitialized_allocations,

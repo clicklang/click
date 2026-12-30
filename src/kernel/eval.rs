@@ -18,10 +18,11 @@ mod statements;
 pub(in crate::kernel) mod typed_reads;
 mod undefined_site;
 pub(in crate::kernel) use statements::{
-    aggregate_copy_bounds_duty, current_store_owner, end_scope_automatic_lifetimes,
-    missing_aggregate_copy_read_resource, rebase_resolved_allocation,
-    refresh_locals_a_pointer_may_reach, refresh_scalar_local_after_memory_store,
-    refresh_scalar_local_from_memory, retire_automatic_storage_owner, return_authority_refusal,
+    ModeledAllocator, aggregate_copy_bounds_duty, current_store_owner,
+    end_scope_automatic_lifetimes, missing_aggregate_copy_read_resource,
+    rebase_resolved_allocation, refresh_locals_a_pointer_may_reach,
+    refresh_scalar_local_after_memory_store, refresh_scalar_local_from_memory,
+    retire_automatic_storage_owner, return_authority_refusal,
     uint64_allocation_size_bytes_are_exact, without_read_step_results,
 };
 pub use undefined_site::{
@@ -260,8 +261,8 @@ pub(crate) use memory_loads::{
     call_kept_object_source_point, pointer_read_over_write_program_value, stored_slice_of_load,
 };
 pub(in crate::kernel) use memory_loads::{
-    call_kept_read_source_point, read_predates_unnamed_blocks, recent_values_possibly_read,
-    recent_values_written_to,
+    call_kept_read_source_point, names_before_kept_calls, read_predates_unnamed_blocks,
+    recent_values_possibly_read, recent_values_written_to,
 };
 
 #[cfg(test)]

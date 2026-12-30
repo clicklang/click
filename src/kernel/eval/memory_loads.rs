@@ -6341,6 +6341,81 @@ pub(in crate::kernel) fn read_predates_unnamed_blocks(
     pending.is_empty()
 }
 
+/// The names `pointer`, read from a cell, had before the last calls and loops
+/// that the function kept the cell across, which its own name does not follow:
+/// inside a folded resource, or at a place only `assumptions` give. Passes a
+/// store to memory `held`, what the function holds now, owns apart from the
+/// cell. Each is one value with `pointer` on some path to the read, so they
+/// serve to refuse uses of a freed block. Looks back over a fixed number of
+/// calls, joins, loops and stores.
+pub(in crate::kernel) fn names_before_kept_calls(
+    pointer: &Address,
+    held: &ResourceContext,
+    assumptions: &PureFactContext,
+) -> Vec<Address> {
+    let Some(read) = pointer.as_loaded_value() else {
+        return Vec::new();
+    };
+    let cell = &read.defining_address;
+    let bytes = crate::kernel::primitives::C_POINTER_BYTE_WIDTH;
+    let holds = |kept: &crate::kernel::primitives::CallKeptRanges| {
+        kept.range_holding(assumptions, None, cell, bytes).is_some()
+            || kept.folded_clause_holds(assumptions, cell, bytes)
+    };
+    let mut pending = vec![read.point.clone()];
+    let mut seen = Vec::new();
+    let mut names = Vec::new();
+    for _ in 0..KEPT_CALLS_CHECKED {
+        let Some(point) = pending.pop() else {
+            break;
+        };
+        let before = point.arms_joined_here().unwrap_or_else(|| {
+            kept_read_source_point(&point, cell, &holds)
+                .or_else(|| {
+                    point
+                        .loop_entry_keeping(&holds)
+                        .filter(|_| !cell.base.is_local_block())
+                })
+                .or_else(|| {
+                    point.before_store(&|written, width| {
+                        held.member_keeping_access(
+                            cell,
+                            crate::kernel::AccessExtent::Bytes(bytes),
+                            Some((written, width)),
+                            None,
+                            assumptions,
+                        )
+                        .is_some()
+                    })
+                })
+                .into_iter()
+                .collect()
+        });
+        for before in before {
+            let version = before
+                .place_read_version(cell, ProgramType::Void.ptr())
+                .unwrap_or_else(|| before.pointer_read_point(cell));
+            let id = version.memory_point_id();
+            if seen.contains(&id) {
+                continue;
+            }
+            seen.push(id);
+            let held = before
+                .seen_memory()
+                .memory()
+                .known_value(cell)
+                .and_then(|value| value.pointer().map(|held| held.address().clone()))
+                .unwrap_or_else(|| Load::at(version.clone(), cell).address());
+            names.push(held.with_offset(AddressOffset::raw_add(
+                held.offset.clone(),
+                read.displacement.clone(),
+            )));
+            pending.push(version);
+        }
+    }
+    names
+}
+
 /// [`call_kept_read_source_point`], where `holds` says whether a call's kept
 /// ranges hold the cell.
 fn kept_read_source_point(

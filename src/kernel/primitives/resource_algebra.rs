@@ -15935,7 +15935,7 @@ pub(in crate::kernel) fn wide_memory_range_covers(
             assumptions,
         ))
     {
-        let Some((start, end)) = shared_wide_range_bounds(available, assumptions) else {
+        let Some((start, end)) = wide_range_bounds_beside(available, required, assumptions) else {
             return false;
         };
         return wide_memory_range_covers_window(
@@ -15947,8 +15947,8 @@ pub(in crate::kernel) fn wide_memory_range_covers(
         );
     }
     let (Some((available_start, available_end)), Some((required_start, required_end))) = (
-        shared_wide_range_bounds(available, assumptions),
-        shared_wide_range_bounds(required, assumptions),
+        wide_range_bounds_beside(available, required, assumptions),
+        wide_range_bounds_beside(required, available, assumptions),
     ) else {
         return false;
     };
@@ -16784,6 +16784,45 @@ pub(in crate::kernel) fn shared_wide_range_bounds(
     }
 }
 
+/// [`shared_wide_range_bounds`] of a range compared with a `uint64` one. An
+/// `int32` end the facts show is not negative is then its own value, which
+/// sign extension keeps. Between two `int32` ranges their own coordinates
+/// stay, so pieces that meet keep one spelling.
+fn wide_range_bounds_beside(
+    range: &MemoryRange,
+    other: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> Option<(SharedMachineIntegerTerm, SharedMachineIntegerTerm)> {
+    if let Some(bounds) = shared_wide_range_bounds(range, assumptions) {
+        return Some(bounds);
+    }
+    if range.has_wide_bounds() || !other.has_wide_bounds() {
+        return None;
+    }
+    let (start, end) = range.retained_bounds();
+    let extended = |term: MachineOperandView<'_>| {
+        if let Some(native) = checked_shared_native_range_endpoint(term, assumptions) {
+            return Some(native);
+        }
+        // Read from the maintained extrema: a general order decision would
+        // walk the other bounds on this term.
+        let (lowest, _) = assumptions.signed_interval_view(term)?;
+        (lowest >= 0).then(|| {
+            let extended = KernelTerm::machine_cast_folded(
+                MachineCastSpelling::UInt64FromInt32,
+                MachineIntegerType::Int32,
+                MachineIntegerType::UInt64,
+                term,
+            );
+            MachineOperandView::Shared(&extended).retain(MachineIntegerType::UInt64)
+        })
+    };
+    Some((
+        extended(start.operand_view())?,
+        extended(end.operand_view())?,
+    ))
+}
+
 /// Rebase only the coordinates: `(base + i)[s..e]` becomes `[i+s..i+e]`.
 /// Held wide ranges bound each summand by `i64::MAX / width`, so the
 /// additions do not wrap. No temporary native range is constructed for a check.
@@ -16854,7 +16893,7 @@ pub(in crate::kernel) fn split_memory_range(
         if let Some(required) = constant_window_in_int32(available, required, assumptions) {
             return split_memory_range(available, &required, assumptions);
         }
-        let (start, end) = shared_wide_range_bounds(available, assumptions)?;
+        let (start, end) = wide_range_bounds_beside(available, required, assumptions)?;
         // A window at another spelling of the base, `(bytes + index)[0..4]`
         // inside `bytes[0..length]`, is restated at the available base. Its
         // coverage is what bounds `index + 4` by the available end.
