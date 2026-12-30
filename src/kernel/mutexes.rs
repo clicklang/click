@@ -2335,8 +2335,6 @@ impl MutexLedger {
             .then(|| (*hold, initialization.resource_fact(&usage.mutex)))
     }
 
-    /// The type authenticated by this initialization, without exposing an
-    /// owned payload or any of its current field observations.
     /// The resource in `mutex` while no thread holds the lock.
     pub(super) fn deposit(&self, mutex: &Address) -> Option<&ResourceFact> {
         match self.get(mutex)? {
@@ -2345,6 +2343,8 @@ impl MutexLedger {
         }
     }
 
+    /// The type authenticated by this initialization, without exposing an
+    /// owned payload or any of its current field observations.
     pub(super) fn protected_type(&self, mutex: &Address) -> Option<&super::ResourceDescription> {
         self.get(mutex)?
             .interface()
