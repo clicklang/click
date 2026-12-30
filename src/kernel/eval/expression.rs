@@ -1241,7 +1241,45 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
     if state.memory().is_in_reallocating_block(&address) {
         return Some(UndefinedBehavior::ReallocatedPointerUse);
     }
-    freed_allocation_at(state, &address, assumptions).map(|_| UndefinedBehavior::FreedPointerUse)
+    freed_allocation_at(state, &address, assumptions)
+        .or_else(|| {
+            crate::instrumentation::measure_operation(
+                "kernel",
+                "freed pointer",
+                "folded owner facts",
+                || freed_allocation_told_by_folded_owner(state, &address, assumptions),
+            )
+        })
+        .map(|_| UndefinedBehavior::FreedPointerUse)
+}
+
+/// [`freed_allocation_at`] for a pointer read from a cell of a folded resource,
+/// under what that resource states about its own cells. Its facts are read for
+/// this question only and stay out of the proof.
+///
+/// Two keyed lookups find the resource: the view that holds the cell, and the
+/// owner it was projected from. Only that owner's clauses are read.
+fn freed_allocation_told_by_folded_owner(
+    state: &ExecutionState,
+    address: &Address,
+    assumptions: &PureFactContext,
+) -> Option<Address> {
+    let read = address.as_loaded_value()?;
+    let extent = crate::kernel::AccessExtent::Bytes(crate::kernel::C_POINTER_BYTE_WIDTH);
+    let resources = state.resources();
+    let view =
+        resources.member_keeping_access(&read.defining_address, extent, None, None, assumptions)?;
+    let Resource::Instance(instance) = resources.owner_projecting_view(view)?.resource() else {
+        return None;
+    };
+    let stated = crate::kernel::functions::folded_instance_facts(instance, state, assumptions);
+    if stated.is_empty() {
+        return None;
+    }
+    let told = stated
+        .into_iter()
+        .fold(assumptions.clone(), PureFactContext::assume_proposition);
+    freed_allocation_at(state, address, &told)
 }
 
 /// The freed allocation that `address` is known to point into, if any.
@@ -3053,14 +3091,13 @@ pub(in crate::kernel) fn enum_variant_paths(
     Ok(Ok(paths))
 }
 
-/// `value is variant` as a `bool`, on each path [`enum_variant_paths`]
-/// splits `value` into.
 /// `term is variant` as one `Bool`, without splitting `term` into its
 /// variants: beside a live state a split cannot invent the fields' witnesses
 /// ([`ExecutionBudget::beside_live_state`]). A variant without fields is the
 /// equation with its constructor; when every other variant is without
 /// fields, as `Option::Some` is, it is unequal to each of theirs. `None` for
-/// a type with two variants that carry fields.
+/// a type with two variants that carry fields, whose test is a match
+/// ([`crate::kernel::spec::variant_test_match`]).
 fn enum_is_without_witnesses(term: &AlgebraicTerm, variant: &str) -> Option<StoredConditionTerm> {
     let equals = |name: &str| {
         StoredConditionTerm::algebraic_equal(
@@ -3130,6 +3167,8 @@ fn evaluate_program_slice_component_paths(
     )
 }
 
+/// `value is variant` as a `bool`, on each path [`enum_variant_paths`]
+/// splits `value` into.
 fn evaluate_program_enum_is_paths(
     state: &ExecutionState,
     value: &ProgramExpression,
@@ -3186,10 +3225,20 @@ fn evaluate_program_enum_is_paths(
         };
         if budget.refuses_execution_identities()
             && known_enum_constructor(&term, &facts, assumptions).is_none()
-            && let Some(test) = enum_is_without_witnesses(&term, variant)
+            && let Some(test) = match enum_is_without_witnesses(&term, variant) {
+                Some(test) => Some(ProgramValue::of_stored_bool(test)),
+                None => crate::kernel::spec::variant_test_match(
+                    state,
+                    &term,
+                    variant,
+                    assumptions,
+                    budget,
+                )?
+                .map(ExecutionValue::into_native),
+            }
         {
             paths.push(ExpressionPath {
-                outcome: ExpressionOutcome::Value(ProgramValue::of_stored_bool(test)),
+                outcome: ExpressionOutcome::Value(test),
                 facts,
                 obligations,
             });

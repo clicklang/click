@@ -12849,7 +12849,7 @@ impl ExecutionState {
                 },
             });
         }
-        let parts: [(&str, bool); 24] = [
+        let parts = [
             ("memory", self.state_at().memory != other.state_at().memory),
             ("the local variables", self.locals != other.locals),
             (
@@ -12871,6 +12871,10 @@ impl ExecutionState {
             (
                 "the borrow ledger",
                 self.borrow_ledger != other.borrow_ledger,
+            ),
+            (
+                "the shared invariant opening",
+                self.shared_opening != other.shared_opening,
             ),
             (
                 "the borrow participant",
@@ -12989,6 +12993,7 @@ impl ExecutionState {
             && self.body_field_view == other.body_field_view
             && same_or_empty_resources(&self.resources, &other.resources)
             && self.borrow_ledger == other.borrow_ledger
+            && self.shared_opening == other.shared_opening
             && self.borrow_participant == other.borrow_participant
             && self.thread_ledger == other.thread_ledger
             && self.mutex_ledger == other.mutex_ledger
@@ -13137,6 +13142,9 @@ impl ExecutionState {
                 .map(|instance| (instance, field_index));
         }
         let mut identity = self.resource_path_identity(identity, &[])?;
+        if self.is_shared_input(identity) && self.resources.owned_instance(identity).is_some() {
+            return None;
+        }
         let field = field_name?;
         for (index, slot) in children.iter().enumerate() {
             crate::instrumentation::record_deterministic_work(1);
@@ -13207,7 +13215,13 @@ impl ExecutionState {
                     None => return self.body_field_view.as_deref(),
                 }
             }
-            InstanceRef::Instance(identity) => self.bound_instance(identity)?,
+            InstanceRef::Instance(identity) => {
+                let actual = self.bound_instance(identity)?;
+                if self.is_shared_input(actual) {
+                    return None;
+                }
+                actual
+            }
         };
         self.resources
             .owned_instance(actual)
@@ -14774,6 +14788,7 @@ impl ExecutionState {
                 (Some(left), Some(right)) => left.shares_storage_with(right),
                 _ => false,
             }
+            && self.shared_opening == other.shared_opening
             && self.borrow_participant == other.borrow_participant
             && self.borrow_bindings() == other.borrow_bindings()
             && self
@@ -15254,8 +15269,9 @@ impl ExecutionState {
         let may_free = kept.has_owned_allocation_tokens();
         if (may_free || !self.memory().heap_has_no_stale_pointers())
             && let Some(id) = self.program_point().id()
+            && let Some(before) = before.last_reached_point()
         {
-            let kept = Arc::new((before.program_point(), kept.clone(), written));
+            let kept = Arc::new((before, kept.clone(), written));
             self.kept_since.insert(id, kept);
         }
     }
@@ -15331,6 +15347,17 @@ impl ExecutionState {
     /// The point this state stands at on its path.
     pub fn program_point(&self) -> super::ProgramPoint {
         super::ProgramPoint::of_state(&self.state_at().memory, &self.state_at().point)
+    }
+
+    /// The point this state stands at, or, inside an atomic region, the one
+    /// the region started from: a store that ends a region is a step from there.
+    /// `None` only for a state with staged steps and no path.
+    fn last_reached_point(&self) -> Option<super::ProgramPoint> {
+        if !self.has_staged_steps() {
+            return Some(self.program_point());
+        }
+        let path = &self.state_at().point;
+        Some(super::ProgramPoint::of_fact(path.memory()?.memory(), path))
     }
 
     /// A fresh state standing at `point`: its memory and its place on the

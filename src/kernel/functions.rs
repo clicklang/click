@@ -4048,6 +4048,24 @@ fn execute_verified_function_applications_with_suspension(
         )]);
     }
     let application = applications[0];
+    let shared_event = if let Some(opening) = caller_state.shared_opening {
+        let Some((0, selected)) = resource_application else {
+            return Ok(vec![resource_call_failure(
+                "a shared opening requires the selected atomic call",
+            )]);
+        };
+        if applications.len() != 1 || application.statement_free || selected_contract.is_some() {
+            return Ok(vec![resource_call_failure(
+                "a shared opening requires one direct atomic call",
+            )]);
+        }
+        match opening.perform(application.interface, &selected.bindings) {
+            Ok(spent) => Some(spent),
+            Err(reason) => return Ok(vec![resource_call_failure(reason)]),
+        }
+    } else {
+        None
+    };
     // A throwing interface is applied alone, whether it is a direct callee's
     // own or a named contract a call through a pointer is made under.
     if applications
@@ -5086,7 +5104,12 @@ fn execute_verified_function_applications_with_suspension(
                     fresh_resource_instance_fields(before.schema(), site, &mut variables, budget)?;
                 let introduction = site.introduction();
                 post_state.record_mint(Some(site.mint_id), origins);
+                // A share returns the loan. A cell used in its opening is
+                // immediately re-encapsulated. Neither hands the caller a
+                // resource it could later name with call(...).resource(...).
                 if !application.statement_free
+                    && caller_state.shared_opening.is_none()
+                    && resource.instance_access() != super::InstanceAccess::Shared
                     && let Some(binder) = resource.instance_binder()
                 {
                     post_state.record_handed_back(site.mint_id, binder, before.identity);
@@ -6205,6 +6228,7 @@ fn execute_verified_function_applications_with_suspension(
             .retake_unwritten_holdings(caller_state.resources(), post_state.resources());
         return_state.borrow_ledger = return_ledger;
         return_state.borrow_participant = return_participant;
+        return_state.shared_opening = shared_event;
         return_state = return_state.with_borrow_bindings(return_view_bindings);
         let claimed = claiming_produced(return_state.resources());
         return_state = return_state.with_resource_context(claimed);
@@ -7725,10 +7749,7 @@ fn prepare_verified_function_call<'a>(
             .allow_symbolic_contract_loads();
         let mut requirement_source: Option<std::sync::Arc<CallRequirementSource>> = None;
         let source_load_state = std::cell::Cell::new(None);
-        let mut source_for_requirement = || {
-            if let Some(source) = &requirement_source {
-                return source.clone();
-            }
+        let mut make_requirement_source = || {
             let site = call_requirement_site
                 .get_or_insert_with(|| {
                     let mut site = CallRequirementSite::for_requirement(
@@ -7759,7 +7780,7 @@ fn prepare_verified_function_call<'a>(
                     std::sync::Arc::new(site)
                 })
                 .clone();
-            let source = std::sync::Arc::new(CallRequirementSource::new(
+            std::sync::Arc::new(CallRequirementSource::new(
                 site,
                 requirement_ordinal,
                 contract_interface
@@ -7775,9 +7796,16 @@ fn prepare_verified_function_call<'a>(
                             && spec_proposition_is_state_independent(requirement)
                     }),
                 source_load_state.get(),
-            ));
-            requirement_source = Some(source.clone());
-            source
+            ))
+        };
+        let mut source_for_requirement = |clause_guards: Option<usize>| {
+            let source = requirement_source.get_or_insert_with(&mut make_requirement_source);
+            // Path checks can already share this record. Give the clause
+            // its own origin without changing the checks or their site.
+            if clause_guards.is_some() && source.source_requirement_ordinal.is_some() {
+                std::sync::Arc::make_mut(source).source_clause_guards = clause_guards;
+            }
+            source.clone()
         };
         let requirement_paths = lower_spec_proposition_at_state_with_loop_entry(
             &precondition_state,
@@ -7805,11 +7833,12 @@ fn prepare_verified_function_call<'a>(
         if requirement_paths.is_empty() {
             obligations.push(
                 ProofObligation::verification_condition(false_equals_true_proposition())
-                    .with_call_requirement_site(source_for_requirement())
+                    .with_call_requirement_site(source_for_requirement(None))
                     .with_context(format!("{} precondition", application.name)),
             );
             continue;
         }
+        let single_path = requirement_paths.len() == 1;
         for requirement_path in requirement_paths {
             let path_assumptions = assumptions_with_path_context(
                 requirement_assumptions,
@@ -7856,11 +7885,11 @@ fn prepare_verified_function_call<'a>(
                         &guarded,
                     );
                 } else {
-                    let call_requirement_site = source_for_requirement();
+                    let call_requirement_site = source_for_requirement(None);
                     obligations.push(
                         ProofObligation::verification_condition(guarded.clone())
                             .with_introductions(guard_introductions)
-                            .with_call_requirement_site(call_requirement_site.clone())
+                            .with_call_requirement_site(call_requirement_site)
                             .with_context(format!("{} precondition", application.name)),
                     );
                 }
@@ -7937,6 +7966,11 @@ fn prepare_verified_function_call<'a>(
                 &requirement_path.facts,
                 &requirement_path.obligations,
             );
+            // Only the outer guards for separately emitted prerequisites
+            // can be peeled to state this whole clause at the caller. A
+            // path fact would make it one conditional piece of the clause.
+            let clause_guards = (single_path && guards.len() == requirement_path.obligations.len())
+                .then_some(guards.len());
             let mut introductions = guards;
             introductions.extend(requirement_introductions);
             if !requirement_is_proven {
@@ -7954,11 +7988,11 @@ fn prepare_verified_function_call<'a>(
                         &guarded_requirement,
                     );
                 } else {
-                    let call_requirement_site = source_for_requirement();
+                    let call_requirement_site = source_for_requirement(clause_guards);
                     obligations.push(
                         ProofObligation::verification_condition(guarded_requirement.clone())
                             .with_introductions(introductions)
-                            .with_call_requirement_site(call_requirement_site.clone())
+                            .with_call_requirement_site(call_requirement_site)
                             .with_context(format!("{} precondition", application.name)),
                     );
                 }
@@ -9012,6 +9046,11 @@ impl ResourceCallApplication {
                     caller_state.resolve_named_authority(actual).is_some()
                 }
                 ResourceBinder::Instance(actual) => {
+                    if caller_state.is_shared_input(actual)
+                        && parameter.instance_access() != super::InstanceAccess::Shared
+                    {
+                        return Err("a shared input cannot supply an exclusive resource");
+                    }
                     caller_state.owned_resource_instance(actual).is_some()
                 }
             };
@@ -13489,7 +13528,9 @@ fn apply_verified_heap_allocation_delta(
             continue;
         }
         if let Some(coverage) = fact.allocation_bounds_fact(&allocation_assumptions) {
-            effects.push(ExecutionPureFact::new(coverage));
+            // The call supplies these bounds. They are not a condition of the
+            // path on which its arguments are safe to evaluate.
+            effects.push(ExecutionPureFact::certified(coverage));
         }
         let Some((pointer, bytes)) = fact.allocation_size() else {
             continue;
@@ -19044,7 +19085,14 @@ pub(super) fn exchange_member_instance(
     )
 }
 
-enum InstanceBodyOperation {
+mod shared_invariants;
+pub(in crate::kernel) use shared_invariants::{
+    SharedOpening, close_shared_instance, open_shared_instance,
+};
+
+enum InstanceBodyOperation<'a> {
+    OpenShared(&'a ResourceInstance),
+    CloseShared,
     Create,
     Destroy,
     Fold,
@@ -19098,12 +19146,14 @@ fn rewrite_resource_instance_selecting_children_unspelled(
     definition: &CompositeResourceDefinition,
     definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
-    operation: InstanceBodyOperation,
+    operation: InstanceBodyOperation<'_>,
     selected_children: Option<&[(String, InstanceId)]>,
 ) -> Result<ResourceInstanceRewriteResult, ResourceRewriteRefusal> {
     let unfold = !matches!(
         operation,
-        InstanceBodyOperation::Fold | InstanceBodyOperation::Create
+        InstanceBodyOperation::Fold
+            | InstanceBodyOperation::Create
+            | InstanceBodyOperation::CloseShared
     );
     let tactic = match operation {
         InstanceBodyOperation::Create => "create",
@@ -19111,8 +19161,18 @@ fn rewrite_resource_instance_selecting_children_unspelled(
         InstanceBodyOperation::Unfold | InstanceBodyOperation::UnfoldNamingCells => "unfold",
         InstanceBodyOperation::Fold => "fold",
         InstanceBodyOperation::Observe => "observe",
+        InstanceBodyOperation::OpenShared(_) => "open shared invariant",
+        InstanceBodyOperation::CloseShared => "close shared invariant",
     };
     let observe = matches!(operation, InstanceBodyOperation::Observe);
+    if state.is_shared_input(instance.identity())
+        && !matches!(
+            operation,
+            InstanceBodyOperation::OpenShared(_) | InstanceBodyOperation::CloseShared
+        )
+    {
+        return Err("a shared input can only be opened by `with` for one atomic operation".into());
+    }
     if definition.name() != instance.name()
         || definition.instance_schema.as_ref() != Some(instance.schema())
         || definition.recursive
@@ -19142,6 +19202,12 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             "{tactic} result identity is already in use"
         )));
     }
+    // Consume the actual folded occurrence, but evaluate the invariant at
+    // the arbitrary model for this opening. No fact relates two openings.
+    let instance = match operation {
+        InstanceBodyOperation::OpenShared(fresh) => fresh,
+        _ => instance,
+    };
     // Capture the caller's closed graph before opening adds temporary facts.
     // Only an empty memory input is attached here; ambient frames keep their
     // existing publication. A later fold then advances the selected delta.
@@ -19755,6 +19821,9 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             return Err("owned child does not match the resource argument".into());
         }
         if !unfold {
+            if state.is_shared_input(identity) {
+                return Err("a shared input cannot supply an owned child".into());
+            }
             let actual = state.resources.owned_instance(identity).ok_or_else(|| {
                 ResourceRewriteRefusal::OwnedMessage(format!(
                     "{tactic} requires an owned, folded child"
@@ -19804,6 +19873,9 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             }
             child_instance = actual.clone();
         }
+        if let InstanceBodyOperation::OpenShared(fresh) = operation {
+            child_instance = child_instance.introduced(fresh.introduction.clone());
+        }
         resource_bindings.insert_instance(child.binding, identity);
         introduced_children.push(child_instance.clone());
         body = body
@@ -19841,7 +19913,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
     } else if unfold {
         next.resources = next
             .resources
-            .unfold_instance_body(instance, body.facts().iter().cloned(), assumptions)
+            .unfold_instance_body(&folded_instance, body.facts().iter().cloned(), assumptions)
             .map_err(|error| {
                 ResourceRewriteRefusal::OwnedMessage(format!(
                     "instance body overlaps existing ownership: {}",
@@ -23467,6 +23539,18 @@ fn lowered_body_facts<'a>(
     facts: Vec<&'a SpecProposition>,
     evaluation_assumptions: &'a PureFactContext,
 ) -> impl Iterator<Item = Proposition> + 'a {
+    lowered_body_facts_with_reads(evaluation, contains, facts, evaluation_assumptions)
+        .filter_map(|(reads, fact)| reads.is_empty().then_some(fact))
+}
+
+/// [`lowered_body_facts`], each with the certified equations that name its
+/// reads after an earlier point of the path, such as before a `free`.
+fn lowered_body_facts_with_reads<'a>(
+    evaluation: &'a ExecutionState,
+    contains: &'a [ResourceSpec],
+    facts: Vec<&'a SpecProposition>,
+    evaluation_assumptions: &'a PureFactContext,
+) -> impl Iterator<Item = (Vec<Proposition>, Proposition)> + 'a {
     let mut budget = ExecutionBudget::beside_live_state();
     let prepared = std::cell::OnceCell::new();
     facts.into_iter().filter_map(move |fact| {
@@ -23487,7 +23571,15 @@ fn lowered_body_facts<'a>(
             let [path] = paths.as_slice() else {
                 return None;
             };
-            (path.facts.is_empty() && path.obligations.is_empty()).then(|| path.proposition.clone())
+            (path.obligations.is_empty()
+                && path
+                    .facts
+                    .iter()
+                    .all(|fact| fact.certified && fact.logical_read_equation))
+            .then(|| {
+                let reads = path.facts.iter().map(|fact| fact.proposition().clone());
+                (reads.collect::<Vec<_>>(), path.proposition.clone())
+            })
         };
         // Direct scalar comparisons need no owned cells. In particular,
         // checking a null guard must not evaluate every memory clause.
@@ -23505,9 +23597,11 @@ fn lowered_body_facts<'a>(
             }
             _ => false,
         };
-        if direct && let Some(proposition) = lower(evaluation, evaluation_assumptions, &mut budget)
+        if direct
+            && let Some(lowered) = lower(evaluation, evaluation_assumptions, &mut budget)
+            && lowered.0.is_empty()
         {
-            return Some(proposition);
+            return Some(lowered);
         }
         let (body_state, body_assumptions) = prepared
             .get_or_init(|| {
@@ -23668,22 +23762,7 @@ fn decided_instance_arm_facts(
     else {
         return Vec::new();
     };
-    let Some(body) = definition.matched.as_ref() else {
-        return Vec::new();
-    };
-    let Some(crate::kernel::ResourceFieldValue::Algebraic(model)) =
-        instance.fields().get(body.field_index)
-    else {
-        return Vec::new();
-    };
-    let Some(selection) = select_resource_model_arm(model, assumptions) else {
-        return Vec::new();
-    };
-    let Some(arm) = body
-        .arms
-        .iter()
-        .find(|arm| arm.variant == selection.variant())
-    else {
+    let Some(arm) = decided_instance_arm(instance, definition, assumptions) else {
         return Vec::new();
     };
     let Ok(evaluation) = instance_body_evaluation(state, instance, definition) else {
@@ -23694,6 +23773,98 @@ fn decided_instance_arm_facts(
         .allow_symbolic_contract_loads()
         .prefer_symbolic_external_loads();
     arm_binding_free_facts(&evaluation, arm, &evaluation_assumptions).collect()
+}
+
+/// The arm of a matched body that `assumptions` decide for `instance`.
+fn decided_instance_arm<'a>(
+    instance: &ResourceInstance,
+    definition: &'a CompositeResourceDefinition,
+    assumptions: &PureFactContext,
+) -> Option<&'a ResourceMatchArm> {
+    let body = definition.matched.as_ref()?;
+    let Some(crate::kernel::ResourceFieldValue::Algebraic(model)) =
+        instance.fields().get(body.field_index)
+    else {
+        return None;
+    };
+    let selection = select_resource_model_arm(model, assumptions)?;
+    body.arms
+        .iter()
+        .find(|arm| arm.variant == selection.variant())
+}
+
+/// What the folded `instance` states about its own cells, for a check that asks
+/// about one of them. A frontier publishes none of this for a body without a
+/// `match`, and it stays out of the proof's facts here too.
+///
+/// Cost is the clauses of this one body, or of its decided arm.
+pub(in crate::kernel) fn folded_instance_facts(
+    instance: &ResourceInstance,
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Vec<Proposition> {
+    let definitions = state.resource_definitions.as_deref().unwrap_or_default();
+    let Some(definition) = resource_definition(definitions, instance.name()) else {
+        return Vec::new();
+    };
+    let (contains, facts) = if definition.matched.is_some() {
+        let Some(arm) = decided_instance_arm(instance, definition, assumptions) else {
+            return Vec::new();
+        };
+        let bound = arm.bindings.iter().cloned().collect::<BTreeSet<_>>();
+        let facts = arm
+            .facts
+            .iter()
+            .filter(|fact| !cell_comparison_mentions_any_name(fact, &bound))
+            .collect::<Vec<_>>();
+        (&arm.contains, facts)
+    } else {
+        if !definition.witnesses.is_empty()
+            || definition.condition.is_some()
+                && instance_body_guard_case(state, instance, definition, assumptions) != Some(true)
+        {
+            return Vec::new();
+        }
+        (&definition.contains, definition.facts.iter().collect())
+    };
+    let Ok(evaluation) = instance_body_evaluation(state, instance, definition) else {
+        return Vec::new();
+    };
+    let assumptions = assumptions
+        .clone()
+        .allow_symbolic_contract_loads()
+        .prefer_symbolic_external_loads();
+    lowered_body_facts_with_reads(&evaluation, contains, facts, &assumptions)
+        .flat_map(|(reads, fact)| reads.into_iter().chain([fact]))
+        .collect()
+}
+
+/// [`spec_proposition_mentions_any_name`], following a read or an address to
+/// its base instead of answering `true` for it.
+fn cell_comparison_mentions_any_name(fact: &SpecProposition, names: &BTreeSet<String>) -> bool {
+    fn mentions(expression: &SpecExpression, names: &BTreeSet<String>) -> bool {
+        match expression {
+            SpecExpression::Value(_) => false,
+            SpecExpression::ProgramExpression(expression) => names
+                .iter()
+                .any(|name| program_expression_mentions_variable(expression, &name.into())),
+            SpecExpression::ResourceField { projection, .. } => {
+                projection.field_index == ResourceFieldProjection::WITNESS
+                    || !projection.children.is_empty()
+            }
+            SpecExpression::MemoryLoad { pointer, .. }
+            | SpecExpression::Subobject { pointer, .. }
+            | SpecExpression::PointerCoercion(pointer, _) => mentions(pointer, names),
+            SpecExpression::PointerOffset {
+                pointer, elements, ..
+            } => mentions(pointer, names) || mentions(elements, names),
+            _ => true,
+        }
+    }
+    let SpecProposition::Comparison { left, right, .. } = fact else {
+        return true;
+    };
+    mentions(left, names) || mentions(right, names)
 }
 
 /// Whether a resource body fact is a comparison of C expressions in which one
@@ -24534,6 +24705,18 @@ fn evaluate_function_resource_spec_with_entry_and_selected_loads(
                     "named resource instance is not owned".into(),
                 )));
             };
+            if state.is_shared_input(instance.identity()) {
+                if resource.instance_access() != super::InstanceAccess::Shared {
+                    return Ok(Err(RuntimeError::FunctionContract(
+                        "a shared input cannot supply an exclusive resource".into(),
+                    )));
+                }
+                if let Err(error) = state.check_shared_input(instance) {
+                    return Ok(Err(RuntimeError::FunctionContract(format!(
+                        "the shared input has no live matching loan: {error}"
+                    ))));
+                }
+            }
             let ResourceFact::Own(Resource::Composite { name, arguments }, quantity) = required
             else {
                 return Ok(Err(RuntimeError::FunctionContract(
