@@ -3429,6 +3429,10 @@ Unfolding never uses it, since two pointers can have one address
 (`mdtests/a_witness_is_not_the_pointer_its_word_was_made_from_rejected.md`): state
 `cell == p` in the body when the resource's reader needs the pointer itself.
 
+Where the body states `b->p == q` and another pointer was stored in `b->p` while
+the resource was open, folding takes the pointer stored there
+(`mdtests/two_owners_fold_again_after_their_blocks_are_swapped.md`).
+
 Folding a resource and unfolding it again finds the same witness
 (`mdtests/a_witness_stays_the_same_until_the_resource_is_replaced.md`). The
 witness is a new pointer after anything that could have replaced that resource: a
@@ -3453,10 +3457,25 @@ given to a call, which could not record the block as freed
 (`mdtests/a_call_given_a_named_resource_that_hides_a_block_rejected.md`). Give it
 the parts, or a resource without a name.
 
-A free of the block also ends the pointers saved before the witness was new. After
-`x = b->p; look(b); end(b);`, where `end` frees the block, `x` may not be used,
-whether or not the contract of `look` says that the block stayed the same
+A witness that is new may still be the block an earlier pointer is into, and
+nothing says which. All that a call or a loop is given may be in each resource it
+gives back. So when the block ends, by a `free`, a call or a loop's passes, every
+pointer saved from any of them may no longer be used. A call
+given `bx(b)` may free its block and leave another there, so `x = b->p; look(b);`
+leaves `x` unusable unless the contract of `look` says that the block stayed, as
+`ensures b->p == old(b->p)` does. After `x = b->p; look(b); end(b);`, where `end`
+frees the block, `x` is refused in either case
 (`mdtests/a_saved_pointer_is_freed_with_its_box_after_the_box_was_lent_rejected.md`).
+So is it after `look(b, c); end(c);`, after `drop(b->p)`, and after an `end` of a
+resource that `bx(b)` was in. A pointer stays usable when
+
+- the function still holds memory there;
+- a contract that both resources went through, or an invariant, says which of
+  them has the block, as `ensures b->p == old(b->p)` does, and that one is still
+  held;
+- the block that ends is in a resource that was folded and never lent, or came
+  from a call given no hidden block.
+
 After a loop whose body may free it, `x` may not be used unless an invariant ties
 it to the resource
 (`mdtests/a_saved_pointer_may_be_freed_in_a_loop_rejected.md`).
