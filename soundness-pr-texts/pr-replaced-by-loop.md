@@ -46,9 +46,11 @@ Tests
 - 41 new mdtests. Three existing mdtests are still refused, with an earlier message: the saved pointer is refused before the comparison is looked at.
 - 10,813 files that include all mdtests and examples, against master: 18 newly refused, all new tests of this change; none newly accepted. `design/`: 194 files, no regression.
 - Generated programs, against master (wrong ones accepted before / after / correct ones lost): calls that replace a block (360 wrong, 360 correct) 240 / 0 / 0; loops that replace a block (36 wrong, 36 correct) 36 / 0 / 0; one block under two equal names (536 wrong, 536 correct) 360 / 144 / 0. Of the 144, 32 are a `match` resource given back beside `ensures result != x`, to be fixed separately. The other 112 are a documented gap: the contract does not say whether the returned block is the old one.
-- Of 15,224 generated programs that master verifies, 6 correct ones are lost, all loops that also free another block. 177 correct control-flow programs that use no old pointer: none lost.
+- Of 15,224 generated programs that master verifies, 6 correct ones are lost, all loops that also free another block. 177 correct control-flow programs that use no old pointer: none lost. In a second set of 2,168 correct programs, 22 are lost: 20 verify again with one more line of contract, 2 have no way round yet.
 
-Not run: the rest of the nightly suite, including the cJSON, json-c and Bitcoin Core integrations.
+json-c, cJSON and linux-rbtree: nothing newly refused; `cjson-parse-string-tokens.click` fails on master too.
+
+Not run: the rest of the nightly suite, including Bitcoin Core.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
