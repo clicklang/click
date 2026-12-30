@@ -5031,3 +5031,4 @@ generated in resource bodies. Speed not measured.
 - 03:20 (real, 12-30): 489 PR opened (eed1e67449). 27's stack read, merged b7e42ac898, Clippy running, then PR. 443: 26's three programs refused on master. 26: package 1 rebased on a77d1b34b3, round running. 541 trial: 20 of 21 lost list-freeing loops verify with `n == 0 or n == p` → USER list. Row 547 (27): `rewrite(0, f as int32)` beside a uint32 `if` raised as int32, lowered as uint32; only replay.
 - 03:21 (real, 12-30): 446 index part PR opened (0415c2c6d0, Clippy ok).
 - 03:24 (real, 12-30): 27's stack PR opened (b7e42ac898).
+- 03:24 (real, 12-30): 446 = #8249, stack = #8250, 489 = #8248. 531 (10c18aef75, gate ok): DO NOT OPEN; #8245 covers half; 3 keeps only the memcpy/integer part on master after #8245 + #8249.
