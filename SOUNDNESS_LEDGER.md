@@ -4972,3 +4972,4 @@ generated in resource bodies. Speed not measured.
 - 00:26 (real, 12-30): 26 holds its push: `z == 0 or z == h.q` was unsoundly accepted in its unpushed port (fixed, untested). Correction: 535 loses 5 loops = 3 programs, not 8; the unchanged-z loops are lost to b7419973a4 already (way round `a->p == z`).
 - 00:24 (real, 12-30): 3: 531 first version lost 97 of 349, dropped; narrowed one refuses 114 of 293 more wrong ones (rest = 413).
 - 00:34 (real, 12-30): **430+437 FINAL 5d236e822d** (12; +1428/-117 in src incl. unit tests, 3 mdtests' messages changed; text pr-replaced-by-loop); integrations running. Asked USER: 440, 528, 430+437, 443 narrow, 502 docs.
+- 00:35 (real, 12-30): 7: 460+467 d121823378 all checks done (raise-lower = master's 29) → waits only for the push. 7 next: 498 on 5d236e822d, 490/430 conflict, 440 design sweep, 471.
