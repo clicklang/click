@@ -66,6 +66,7 @@ fn unwritten_output(
 /// initialization again. Ordinary writers preserve prior initialization.
 pub(super) fn borrowed_outputs(
     state: &ExecutionState,
+    caller: &ExecutionState,
     interface: &FunctionContractInterface,
     values: &VerifiedCallArguments,
     borrowed: &[CheckedResourceFact],
@@ -74,7 +75,7 @@ pub(super) fn borrowed_outputs(
 ) -> Result<Option<CallInitialization>, RuntimeError> {
     if let Some(effect) = interface.representation_copy {
         return representation_copy_initialization(
-            state,
+            [state, caller],
             values
                 .native_values()
                 .expect("copy needs two pointer arguments"),
@@ -141,11 +142,12 @@ pub(super) fn borrowed_outputs(
 
 /// A source with every copied byte written initializes a local destination,
 /// whose declaration fixes the type its bytes are read at.
-/// Another source that counts as initialized lets an ordinary call transition
+/// Another source that counts as initialized, or that a clause the `caller`
+/// holds claims written, lets an ordinary call transition
 /// keep old destination initialization. Otherwise the transition replaces it
 /// using the exact copied span. Unknown placement cannot establish that rule.
 fn representation_copy_initialization(
-    state: &ExecutionState,
+    [state, caller]: [&ExecutionState; 2],
     values: &[ProgramValue],
     effect: RepresentationCopyEffect,
     inputs: &[CheckedResourceFact],
@@ -233,7 +235,8 @@ fn representation_copy_initialization(
         &state.memory_point(),
         source_view,
         assumptions,
-    ) {
+    ) || held_range_is_written(caller, source_view, assumptions)
+    {
         return Ok(refilled);
     }
     // No initialization can be lost when the entire destination is

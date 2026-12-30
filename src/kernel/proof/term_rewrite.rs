@@ -4605,12 +4605,13 @@ impl<'a> TermRewrite<'a> {
                             if self.checked_work_exhausted() {
                                 return exhausted_proposition();
                             }
-                            // Lowering a null test on the null pointer produces
-                            // a truth literal. Use that form when substitution
-                            // turns a symbolic null test into this literal case.
+                            // Lowering a null test on the null pointer, or on
+                            // storage whose address is never null, produces a
+                            // truth literal. Use that form when substitution
+                            // turns a symbolic null test into a literal case.
                             if !renaming()
-                                && !arguments.iter().all(SharedAddress::is_null)
-                                && addresses.iter().all(SharedAddress::is_null)
+                                && *arguments != addresses
+                                && addresses.iter().any(SharedAddress::is_null)
                             {
                                 KernelTerm::address_equal(addresses)
                             } else if let [left, right] = addresses

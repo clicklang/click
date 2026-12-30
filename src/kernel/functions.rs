@@ -4480,6 +4480,7 @@ fn execute_verified_function_applications_with_suspension(
         let first_retirement_ordinal = first_mutex_ordinal + mutex_requirement_count;
         let initialization = match call_initialization::borrowed_outputs(
             &entry_state,
+            caller_state,
             application.interface,
             &argument_values,
             &transfer.borrowed_inputs,

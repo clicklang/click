@@ -272,6 +272,12 @@ and [`variable_arguments_are_promoted.md`](variable_arguments_are_promoted.md).
 [`variadic_malformed_pairs.md`](variadic_malformed_pairs.md) checks
 `stdarg::payload_matches` and `stdarg::well_typed`.
 
+`strncasecmp` and its `bounded_at` views are verified in
+[`strncasecmp_of_equal_text_is_zero.md`](strncasecmp_of_equal_text_is_zero.md).
+`newlocale`, `duplocale`, `freelocale`, `locale_object`, `locale_or_null` and
+`base_after` are verified in
+[`a_locale_object_is_duplicated_and_freed.md`](a_locale_object_is_duplicated_and_freed.md).
+
 The borrowed C-string resource `cstr_at` is verified in
 [`cstr_at_view_passes_through_a_call.md`](cstr_at_view_passes_through_a_call.md),
 [`cstr_at_opens_and_lends_a_prefix_to_a_copy.md`](cstr_at_opens_and_lends_a_prefix_to_a_copy.md),
