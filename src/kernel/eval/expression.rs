@@ -1258,6 +1258,7 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
         return Some(UndefinedBehavior::ReallocatedPointerUse);
     }
     freed_allocation_at(state, &address, assumptions)
+        .or_else(|| freed_allocation_holding_open_place(state, &address, assumptions))
         .or_else(|| {
             crate::instrumentation::measure_operation(
                 "kernel",
@@ -1293,6 +1294,25 @@ fn known_ended_local_at(
     let edge = FreedPlace { start, end: true };
     !super::points_into_live_object(state, address, edge, assumptions)
         && !known_null(address.clone(), assumptions)
+}
+
+/// The freed allocation that a fact puts `address` in without naming the place,
+/// as `exists k { result == p + k }` does. A live object can have the address
+/// of its start or end, so one shown to hold `address` excludes it.
+fn freed_allocation_holding_open_place(
+    state: &ExecutionState,
+    address: &Address,
+    assumptions: &PureFactContext,
+) -> Option<Address> {
+    let object = assumptions.equality_graph.open_place(address)?;
+    let anywhere = FreedPlace {
+        start: true,
+        end: true,
+    };
+    known_freed_allocation_at(state, &object, assumptions).filter(|_| {
+        !super::points_into_live_object(state, address, anywhere, assumptions)
+            && !known_null(address.clone(), assumptions)
+    })
 }
 
 /// [`freed_allocation_at`] for a pointer read from a cell of a folded resource,

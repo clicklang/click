@@ -666,7 +666,9 @@ callers may use the pointer, and that use is not refused.
 Both refusals need a fact that places the pointer in one object. An equality
 does, and so does `exists (k: int32) { ... and result == a + k }`, the usual
 contract of a search, although it does not name the place
-(`mdtests/a_pointer_a_search_returned_to_an_ended_local_is_not_usable.md`). An
+(`mdtests/a_pointer_a_search_returned_to_an_ended_local_is_not_usable.md`). It also
+places a pointer in a block that is freed later
+(`mdtests/a_pointer_a_search_returned_to_a_freed_block_is_not_usable.md`). An
 implication counts once its premise is known in the form it is written: `n >= 1`
 does not match a premise `n > 0`. A fact that leaves the object open refuses
 nothing, so the use or `return` is accepted: `result == a or result == b`, an
