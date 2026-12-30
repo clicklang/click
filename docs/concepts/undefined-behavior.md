@@ -249,10 +249,16 @@ converted. Write `ensures result == x` where it holds
 holds after a loop whose passes make such a call
 (`mdtests/a_pointer_is_not_usable_after_a_loop_that_may_replace_its_block.md`).
 
-A resource that owns a block through a pointer its body binds, as `pool(7)` does
-with `let q: int32* where 0 == 0; owns allocation(q, 4);`, does not have this gap.
-When a call takes the block at `x` and gives back such a resource, `x` is refused
-after the call (`mdtests/a_block_a_call_may_have_hidden_is_not_used_after_it.md`)
+A local that a loop body assigns is not tied to what it took there. After
+`while (i < n) { x = p; i = i + 1; }` and `free(p)`, `x` is not refused, which is a
+known unsound gap. It is the same when `x` took the pointer from a box, and a
+call or a later loop then frees or lends the block, and also under an invariant
+that only says `x == w or x == p`.
+
+The call may also give back a resource that owns a block through a pointer its
+body binds, as `pool(7)` does with
+`let q: int32* where 0 == 0; owns allocation(q, 4);`. Then `x` is refused after the
+call (`mdtests/a_block_a_call_may_have_hidden_is_not_used_after_it.md`)
 unless the contract says that the resource holds it, as `ensures b->p == x` does
 (`mdtests/a_block_a_call_hid_is_usable_after_it.md`).
 
