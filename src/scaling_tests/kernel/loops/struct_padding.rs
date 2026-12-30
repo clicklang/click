@@ -82,7 +82,10 @@ fn opening_the_padding_a_loop_assigns_is_linear_in_the_assignments() {
             memory = memory.with_block(object.base.clone(), 8);
             if index < assigned {
                 let name = format!("p{index}");
-                state = state.with_local(name.as_str(), ProgramValue::Pointer(Pointer::new(object, ProgramType::Int32.ptr())));
+                state = state.with_local(
+                    name.as_str(),
+                    ProgramValue::Pointer(Pointer::new(object, ProgramType::Int32.ptr())),
+                );
                 let copy = ProgramStatement::CopyAggregate {
                     target: crate::kernel::program_expression::variable(name),
                     source: crate::kernel::program_expression::variable("from"),
