@@ -1,0 +1,24 @@
+{
+  "units": {
+    "handover": {
+      "language": "rust",
+      "sources": {
+        "handover.rs": {}
+      },
+      "crate": {
+        "name": "handover",
+        "edition": "2021",
+        "features": [],
+        "roots": [
+          "handover::store",
+          "handover::keep",
+          "handover::park",
+          "handover::hand_over"
+        ],
+        "files": [
+          "handover.rs"
+        ]
+      }
+    }
+  }
+}
