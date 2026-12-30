@@ -5195,3 +5195,4 @@ generated in resource bodies. Speed not measured.
 - 17:22 (real, 12-30): **ASKED USER, one list of six: (1) 330 = feaa4b2a81 (range rule); (2) loop refusal text (23); (3) 444 = 76a46cb7d8 (23 pushes); (4) 537 (29); (5) 579 = d16db6a044 (3); (6) `fold` message naming the witness (20: "`fold(d(b))` cannot tell which pointer `w` is; it finds a `let` pointer only from a stored integer word (`word == address(w)`) or from a resource held for it").** 585 (#8299) in the queue.
 - 17:45 (real, 12-30): **USER: yes to all six** (330 range rule; loop refusal text; 444; 537; 579; `fold` message), each merged once its checks pass on newest master. Told 1, 23, 29, 3, 20. 585 merged (#8299).
 - 18:00 (real, 12-30): 582 PR opened (0ca0d08934 + master 953374e019); 23: 597 → 59 of 656 wrong, 0 of 1,651 lost. 23's order: 96964decb4, 3589cdf66c, 444, loop text.
+- 18:14 (real, 12-30): 580 PR opened (3f0a570af6 + master 953374e019); 17 goes on with 533.
