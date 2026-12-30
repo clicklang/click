@@ -2683,9 +2683,10 @@ consumes `Option<Box<borrowed_boxes::Cell>>(*o)` and leaves `None`.
 A box can hold a record with a `Drop` implementation, as in `latched`
 above. Import refuses a struct that has both its own `Drop` implementation
 and compiler-generated drop glue for its fields
-("destructor of a struct holding a box"). A struct with its own `Drop`
-that holds a vector is refused too ("destructor of a struct holding a
-vector").
+("destructor of a struct holding a box"). The same restriction applies
+to a struct with its own `Drop` and a field holding a `Vec` or `VecDeque`,
+including through nested `Option` and `Result` payloads. The refusal names
+the indexed owner in the field.
 
 ## Option values
 
@@ -2827,6 +2828,32 @@ over `unwrap`, `expect` and `unwrap_or`; each false claim mutated into the
 sidecar is refused (`tests/rust_import.rs::charon_result_values_read_as_click_results`).
 Other `Result` methods, `map_err`, and `?` across error types remain later
 work.
+
+## VecDeque values
+
+Use `VecDeque<T>`, `std::collections::VecDeque<T>` or the corresponding
+shared or mutable reference in a Rust signature. A signature with that
+owner loads [`click::rust::deque`](library/index.md#clickrustdeque).
+Use `import click::rust::deque;` to name the module explicitly.
+The contract expressions `q.len()` and `q[i]` observe `deque::count`
+and `deque::item` at a logical index from the front. Index zero
+is the front even when the physical buffer wraps.
+
+The [contracts](library/index.md#vecdequet-methods) cover `new`, `len`,
+`push_front`, `push_back`, `pop_front`, `pop_back`, both forms of indexing
+and cleanup. An insertion transfers the element's owner into the deque.
+Both pops return `Option<T>`. Popping an empty deque transfers no element.
+A shared subscript lends a view. A mutable subscript suspends the owner
+until the returned reference expires, restores the final slot and
+preserves the length and the other slots. A reference returned by a helper
+can use a saved index computed from the entry length.
+
+See the [checked examples](https://github.com/clicklang/click/blob/master/design/charon-trial/indexed-owners/items.click)
+for a move through an unconstrained type parameter, returning references
+into a `VecDeque<Option<Box<T>>>`, and recursive destruction of a deque
+of optional vectors and a vector of optional deques. `VecDeque` and
+`Vec` have distinct owners. A deque has no contiguous slice contract
+or iterator contract in this interface.
 
 ## Vec values
 
@@ -3494,6 +3521,8 @@ generates its body from the same cleanup steps as for a local. It calls
 `Drop::drop` with a mutable borrow, then drops the fields of the resulting
 value. In this example both methods require that the value is not
 `Pending`.
+Write both contracts once, for `Cleanup<T>`. One for an instance such as
+`Cleanup<u32>` is refused, since an instance has no body of its own.
 
 In `optional`, scope exit drops an `Option<Cleanup<T>>`. The `Some` arm
 passes the payload and its resource to `drop_glue`. The `None` arm has
@@ -3509,8 +3538,42 @@ In `recover`, a pop transfers the value and its resource to the returned
 option. Even `Pending` can move out this way. The vector is empty at
 scope exit.
 
-A vector element with custom cleanup must itself be a crate enum
-implementing `Drop`. Its consuming method can have zero or more
+For `Vec<Option<Cleanup<U>>>`,
+[`optional_batch`](https://github.com/clicklang/click/blob/master/design/charon-trial/composable-drop/slot.click#L141-L148)
+uses the same bound on `j` and matches `vec::get(a, j)`. The arms are
+`Option::None => true` and
+`Option::Some(x) => (x != composable_drop::Cleanup<U>::Pending)`.
+Write them in declaration order. Parenthesize a comparison or conjunction
+used as a Boolean arm value.
+
+For an enum without its own `Drop`, Click matches the active variant
+and combines the requirements of its fields. This applies recursively
+to `Option`, `Result` and crate enums. At an enum with its own `Drop`,
+the consuming method takes over.
+It checks the method call and destruction of the resulting fields.
+For example, `parcels` proves both conditions for a `Pair` but only
+one for an `Item`.
+
+Each nested vector contributes its own live indices. For
+`Vec<Option<Vec<Cleanup<V>>>>`,
+[`nested_batch`](https://github.com/clicklang/click/blob/master/design/charon-trial/composable-drop/slot.click#L251-L260)
+matches `vec::get(a, j)` for each `j < vec::len(a)`. In the
+`Option::Some(row)` arm, prove
+`k < vec::len(row) implies vec::get(row, k) != composable_drop::Cleanup<V>::Pending`.
+The length belongs to that row. Neither `None` nor an empty row needs
+evidence about a `Cleanup` value.
+
+Quantify `k` just outside the match because each arm needs a Boolean
+value. Keep the bound on `k` inside `Some`, where the row is in scope.
+For two adjacent vectors, put the inner quantifier under the outer
+bound, as in `groups`.
+
+In `packed_row`, a push initializes a local row. Fold the option around
+the current row before moving it into the outer vector. In `recover_row`,
+`remove(0)` transfers the entire first slot to the result. Its row may
+contain `Pending`. The proof shows that the only remaining slot is `None`.
+
+Each consuming method reached by vector cleanup can have zero or more
 `requires` clauses. Each must be `true`, `false` or a comparison of
 `self` by `==` or `!=` with a fully qualified fieldless variant of its
 type. If the type resource is empty, add `ensures true;` to give the

@@ -1192,8 +1192,20 @@ once for every `T`, and at each argument list a use names, the written
 instance methods' included, each laid out at its types. An integer argument may
 be written `int` or `int32`: both name one instance
 ([`mdtests/cpp_a_generic_resource_is_used_at_a_click_integer_type.md`](https://github.com/clicklang/click/blob/master/mdtests/cpp_a_generic_resource_is_used_at_a_click_integer_type.md)).
-A generic spec
-function, `function length<T>(xs: List<T>) -> Integer`, may compute with
+
+The same rule applies inside a Click model. In the
+[nested cell](https://github.com/clicklang/click/blob/master/mdtests/generic_resource_composition_cpp.md),
+opening `slot<T>(this)` supplies `ticket<Option<T>>()`. The caller of
+`Cell<int>::read` receives `ticket<Option<int32>>()`. Asking for
+[the unsigned ticket](https://github.com/clicklang/click/blob/master/mdtests/generic_resource_composition_cpp_wrong_payload.md)
+fails. Two C++ integer types with different ranks, such as `long` and
+`long long`, also keep distinct instances even when their widths agree.
+Only a type parameter of the enclosing template or resource can stand
+for an abstract type in such an argument. A template extent is a value,
+and an [unknown payload](https://github.com/clicklang/click/blob/master/mdtests/generic_resource_composition_cpp_unbound.md)
+is an error even in an abstract resource with no fields.
+
+A generic spec function, `function length<T>(xs: List<T>) -> Integer`, may compute with
 Integer, and a contract or proof unfolds it at a list of abstract values
 ([`mdtests/cpp_generic_resource_checked_once.md`](https://github.com/clicklang/click/blob/master/mdtests/cpp_generic_resource_checked_once.md)).
 A method that reads a value of `T` out of a node the resource owns, as the
@@ -1562,6 +1574,8 @@ reference or through `this`, is checked against the contract of the method
 the receiver's static type names, whichever override the dynamic type
 selects. Declare a pure virtual method's contract in an imported
 `.interface.click` file, for example `int Shape::area(int scale) const { ... }`.
+A sidecar can state it only as `extern`, since the method has no body to verify
+(`mdtests/cpp_a_pure_virtual_method_has_no_body_to_verify.md`).
 Each override inherits the interface of the method it overrides, as a Rust
 trait implementation does
 ([Rust reference](../rust.md#trait-method-interfaces)): the interface's

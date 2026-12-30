@@ -330,7 +330,7 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_connected_fac
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_connected_fact_closure	try_definition_condition_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_connected_fact_closure	try_single_rewrite_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_connected_goal_equality_chain_closure	try_connected_equality_chain_closure	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_constructor_evaluation_closure	driver	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_constructor_evaluation_closure	driver	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_constructor_evaluation_closure	resolve_solve_premises	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_constructor_evaluation_closure	try_direct_logical_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_constructor_guard_refutation	driver	3
@@ -361,9 +361,11 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_disequality_b
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_disjunctive_syllogism_closure	available_surface_fact	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_disjunctive_syllogism_closure	disjunction_candidates	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_disjunctive_syllogism_closure	try_selected_disjunction_cases	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_element_address_disequality	driver	3
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_element_address_disequality	try_solve_closure	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_element_address_disequality	try_direct_logical_closure	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_element_address_disequality	try_element_law	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_element_separation	try_element_law	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_element_law	driver	3
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_element_law	try_solve_closure	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_element_law	try_direct_logical_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_entry_existential_closure	driver	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_entry_existential_closure	try_selected_entry_existential_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_equality_from_opposite_bounds	available_surface_fact	1
@@ -380,6 +382,7 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_goal_conditio
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_goal_operand_constant_equality	driver	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_goal_operand_constant_equality	try_direct_logical_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ground_recursion_closure	driver	8
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ground_recursion_closure	try_rewrite_revealed_equation	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ground_recursion_closure	resolve_solve_premises	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ground_recursion_closure	try_direct_logical_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ground_recursion_closure	try_solve_closure	1
@@ -488,7 +491,8 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_after_direct_with_surfaces_and_function_unfold	try_resource_contains_chain_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_after_direct_with_surfaces_and_function_unfold	try_resource_separation_restriction_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_state_transport_closure	try_state_transport_closure_candidates	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_state_transport_closure_candidates	try_fixed_state_fact_transport	2
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_state_transport_closure_candidates	fact_transport_candidate_search	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_state_transport_closure_candidates	try_fixed_state_fact_transport	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_cell_frame_transport_closure	try_execution_proposition_read_preservation	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_state_transport_closure_candidates	try_projected_state_transport	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure	try_solve_closure_from	1
@@ -549,6 +553,7 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_strategies	try_direct_structural_closure_under_binders	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_strategies	try_disequality_by_refuted_equality	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_strategies	try_element_address_disequality	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_strategies	try_element_separation	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_strategies	try_entry_existential_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_strategies	try_bounded_arithmetic_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_strategies	try_flat_solve_conjunction	1
@@ -995,8 +1000,7 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_typed_atomic_solve_from_selected_premises	try_local_checked_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_goal_conditional_closure	try_prove_outcome_conditional_guard	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_strategies	try_conditional_disequality_cases	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_conditional_disequality_cases	driver	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_conditional_disequality_cases	rewrite_conditional_arms_using	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_conditional_disequality_cases	driver	4
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_prove_outcome_conditional_guard	driver	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_prove_outcome_conditional_guard	try_solve_closure	1
 src/surface/proof/driver/scripts.rs	driver	ProofDriver::run_joining_proposition_cases	driver	2

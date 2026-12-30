@@ -512,6 +512,7 @@ fn loop_havoc_is_its_own_edge_kind_and_keeps_its_marker_block() {
             variable,
             mutable_ranges,
             kept_by_function,
+            ..
         } => {
             assert!(kept_by_function.is_none());
             assert_eq!(recorded_base.as_ref(), &base);

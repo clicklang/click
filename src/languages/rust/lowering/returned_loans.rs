@@ -102,7 +102,7 @@ impl<'a> FunctionIndex<'a> {
             // Resolve split pairs and optional references below. Other
             // aggregates cannot forward a loan.
             if f.core_method.is_none()
-                && (matches!(&f.return_type, Type::Borrowed {constructor, ..} if !matches!(constructor.as_str(), "Iter" | "IterMut" | "SliceRef" | "SliceMut"))
+                && (matches!(&f.return_type, Type::Borrowed {constructor, ..} if standard_library::handle(constructor).is_none())
                     || matches!(&f.return_type, Type::Enum {name} if index.carriers.contains(name.as_str()) && f.return_type.optional_loan_element().is_none()))
             {
                 return Err(located(
@@ -413,7 +413,9 @@ impl<'a> FunctionIndex<'a> {
         }
         if let Some(call) = call
             && let Some(index) = call.projection
-            && (single || library.core_method.as_deref() == Some("Vec::split_at"))
+            && (single
+                || matches!(loan.backing, super::super::LoanBacking::Shared)
+                    && standard_library::nested_split(library).is_some())
         {
             let mut retire = generic.clone();
             names::push_path_segment(&mut retire, "end_half");
@@ -433,14 +435,14 @@ impl<'a> FunctionIndex<'a> {
                 {
                     *actual = *mutable;
                 }
-                charon::core_declaration(
+                charon::generic_declaration(
                     &retire,
                     Type::Unit,
                     [
-                        ("v", receiver),
-                        ("mid", Type::Usize),
+                        receiver,
+                        Type::Usize,
                         // A returned pair still ends one half here.
-                        ("slot", result.split_half().unwrap_or(result).clone()),
+                        result.split_half().unwrap_or(result).clone(),
                     ],
                     format!("{method}::end_half"),
                     f.span.clone(),
@@ -453,12 +455,8 @@ impl<'a> FunctionIndex<'a> {
         {
             let half = result.split_half().unwrap_or(result);
             let (_, mutable) = half.slice_handle().ok_or(NO_ORIGIN)?;
-            let (owner, method) = if mutable {
-                ("SliceMut", "split_at_mut")
-            } else {
-                ("SliceRef", "split_at")
-            };
-            let mut end = names::qualified_name([owner, method, "end_half"]);
+            let method = standard_library::nested_split(library).ok_or(NO_ORIGIN)?;
+            let mut end = names::qualified_name(method.split("::").chain(["end_half"]));
             names::push_type_argument(&mut end, &ty);
             if self.functions.contains_key(end.as_str()) {
                 return Err("colliding Rust loan companion".into());
@@ -466,14 +464,14 @@ impl<'a> FunctionIndex<'a> {
             self.companions.entry(end.clone()).or_insert_with(|| {
                 let mut params = Vec::new();
                 if mutable {
-                    params.push(("v", f.parameters[loan.receiver].value_type.clone()));
+                    params.push(f.parameters[loan.receiver].value_type.clone());
                 }
-                params.push(("slot", half.clone()));
-                charon::core_declaration(
+                params.push(half.clone());
+                charon::generic_declaration(
                     &end,
                     Type::Unit,
                     params,
-                    format!("{owner}::{method}::end_half"),
+                    format!("{method}::end_half"),
                     f.span.clone(),
                 )
             });
@@ -828,10 +826,7 @@ fn trace_result<'a>(
                     return Err(NO_ORIGIN.into());
                 };
                 let method = functions.get(target.as_str()).ok_or(NO_ORIGIN)?;
-                if matches!(
-                    method.core_method.as_deref(),
-                    Some("SliceRef::split_at" | "SliceMut::split_at_mut")
-                ) {
+                if standard_library::is_nested_split(method) {
                     let half = method.return_type.split_half().ok_or(NO_ORIGIN)?;
                     let selected = if projected.is_some() {
                         half
@@ -923,7 +918,8 @@ mod tests {
         let parameters = vec![
             place(
                 "v",
-                reference(Type::Vec {
+                reference(Type::Collection {
+                    constructor: "Vec".into(),
                     element: Box::new(Type::U32),
                 }),
             ),

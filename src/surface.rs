@@ -497,18 +497,14 @@ fn library_module_path(identity: &str) -> String {
 
 /// The primitive types the Click library declares with `type`, like
 /// `uint32` is to the kernel: each has no definition, only the library's
-/// bodyless functions over it and the axioms relating them. Only a library
-/// module declares one, and only one listed here.
-pub(crate) const LIBRARY_PRIMITIVE_TYPES: &[&str] = &[
-    "Vec",
-    "SliceRef",
-    "SliceMut",
-    "Iter",
-    "IterMut",
-    "type",
-    "any",
-    "Representation",
-];
+/// bodyless functions over it and the axioms relating them. The Rust
+/// interface catalog supplies its own owners and borrowed handles.
+fn is_library_primitive(name: &str) -> bool {
+    use crate::languages::rust::standard_library::{handle_owner, indexed_owner};
+    matches!(name, "type" | "any" | "Representation")
+        || indexed_owner(name).is_some()
+        || handle_owner(name).is_some()
+}
 
 /// The name a loop's invariants and proof read its pass count by: the number
 /// of passes the loop has completed.
@@ -882,6 +878,10 @@ const CLICK_LIBRARY_MODULES: &[(&str, &str)] = &[
     (
         "library/rust/result.click",
         include_str!("../library/rust/result.click"),
+    ),
+    (
+        "library/rust/deque.click",
+        include_str!("../library/rust/deque.click"),
     ),
     (
         "library/rust/vec.click",
@@ -2770,6 +2770,12 @@ pub enum ResourceSubject {
         region: CodeRegionRef,
         name: String,
     },
+    /// `R.resource(name)`: the instance the call at `R` hands back under the
+    /// name its callee's contract gives it.
+    RegionResource {
+        region: CodeRegionRef,
+        name: String,
+    },
     Parameter {
         name: String,
         index: usize,
@@ -3355,7 +3361,9 @@ fn collect_current_resource_subject_variables(
             collect_current_resource_subject_variables(left, names);
             collect_current_resource_subject_variables(right, names);
         }
-        ResourceSubject::Footprint(_) | ResourceSubject::ParameterObject { .. } => {}
+        ResourceSubject::Footprint(_)
+        | ResourceSubject::ParameterObject { .. }
+        | ResourceSubject::RegionResource { .. } => {}
         ResourceSubject::Parameter { name, .. } | ResourceSubject::Instance { name, .. } => {
             names.insert(name.clone());
         }
@@ -3706,6 +3714,15 @@ pub enum SyntaxTerm {
     /// argument, read at the memory just after the copy. It is an object;
     /// a field or element of it is read through it, `R.parameter(v).f[0]`.
     RegionParameter {
+        region: CodeRegionRef,
+        name: String,
+    },
+    /// The resource instance a call's region hands back under the callee
+    /// contract's own name for it, written `<region>.resource(name)`: one
+    /// the contract `produces` or gives back. It appears here as the base of
+    /// a model field, `R.resource(c).count`; the bare instance is
+    /// [`ResourceSubject::RegionResource`].
+    RegionResource {
         region: CodeRegionRef,
         name: String,
     },
@@ -4296,6 +4313,20 @@ struct RecordedStates {
     /// The acquisition region whose binding produced each instance: the
     /// inverse of `reference_views`.
     view_bindings: imbl::HashMap<crate::kernel::InstanceId, usize>,
+    /// The mint and instance each recorded call handed back under a name its
+    /// callee's contract declares, by the call's region and that name: what
+    /// `R.resource(name)` names.
+    call_resources: imbl::HashMap<
+        (usize, std::sync::Arc<str>),
+        (
+            crate::kernel::model_fields::MintId,
+            crate::kernel::InstanceId,
+        ),
+    >,
+    /// The call region and contract name that name each mint: the inverse of
+    /// `call_resources`.
+    call_resource_names:
+        imbl::HashMap<crate::kernel::model_fields::MintId, (usize, std::sync::Arc<str>)>,
     /// The newest recorded point whose memory reads each set of program
     /// bytes, keyed by the memory's read identity. A load registered in a
     /// memory other than the one being spelled is looked up here and
@@ -4618,6 +4649,8 @@ impl Default for RecordedStates {
             proof_resource_points: imbl::HashMap::new(),
             reference_views: imbl::HashMap::new(),
             view_bindings: imbl::HashMap::new(),
+            call_resources: imbl::HashMap::new(),
+            call_resource_names: imbl::HashMap::new(),
             memory_points: imbl::OrdMap::new(),
             writing_regions: imbl::HashMap::new(),
             value_points: crate::persistent::PersistentMap::default(),
@@ -5846,6 +5879,57 @@ impl RecordedStates {
         Some((selector, name.to_string()))
     }
 
+    /// The instance the call `region` names handed back under the callee
+    /// contract's name `name`, as the call's exit holds it: what
+    /// `<region>.resource(name)` names. Each step is one keyed lookup.
+    pub(crate) fn region_resource(
+        &self,
+        region: &CodeRegionRef,
+        name: &str,
+    ) -> Result<&crate::kernel::ResourceInstance, String> {
+        let refused = || {
+            format!(
+                "the call at `{}` hands back no resource its contract names `{name}`",
+                diagnostics::describe_code_region_ref(region)
+            )
+        };
+        let index = match region {
+            CodeRegionRef::Path(steps) => self
+                .source_layout
+                .as_ref()
+                .ok_or("`.resource(name)` names a call of a function body being executed")?
+                .source_path_region(steps, ProgramPointKind::Exit)?,
+            CodeRegionRef::Region(index) => *index,
+            _ => return Err("`.resource(name)` names a call's region".into()),
+        };
+        crate::instrumentation::record_deterministic_work(1);
+        let (_, identity) = self
+            .call_resources
+            .get(&(index, std::sync::Arc::from(name)))
+            .ok_or_else(refused)?;
+        let exit = ProgramPointSelector::from(ProgramPointRef {
+            region: CodeRegionRef::Region(index),
+            kind: ProgramPointKind::Exit,
+        });
+        self.get(&exit)
+            .and_then(|state| state.resource_instance_at_path(*identity, &[]))
+            .ok_or_else(refused)
+    }
+
+    /// The call and contract name that `<call>.resource(name)` spells the
+    /// instance `mint` handed back with: the inverse of
+    /// [`Self::region_resource`], by keyed lookups. `None` when the call
+    /// has since run again and names a later mint.
+    pub(crate) fn handed_back_resource(
+        &self,
+        mint: crate::kernel::model_fields::MintId,
+    ) -> Option<(CodeRegionRef, String)> {
+        crate::instrumentation::record_deterministic_work(1);
+        let key = self.call_resource_names.get(&mint)?;
+        let selector = self.source_layout.as_ref()?.call_region_source(key.0)?;
+        Some((selector, key.1.to_string()))
+    }
+
     /// The call region selector, parameter, and layout of a prepared
     /// argument object: it is spelled `<region>.parameter(name)`.
     pub(crate) fn prepared_parameter(
@@ -6711,8 +6795,49 @@ impl RecordedStates {
                         selector: selector.clone(),
                     },
                 );
+                self.name_handed_back(region_index, mint, log, loop_point);
             }
         }
+    }
+
+    /// Records the instance `mint` handed back under its call's region and
+    /// the name the callee's contract gives it, where `region` is now the
+    /// narrowest that made the mint. A wider region that named the mint
+    /// first stops naming it. Constant work: a few keyed lookups.
+    fn name_handed_back(
+        &mut self,
+        region: usize,
+        mint: crate::kernel::model_fields::MintId,
+        log: &crate::kernel::MintLog,
+        loop_point: bool,
+    ) {
+        crate::instrumentation::record_deterministic_work(1);
+        let Some((binder, identity)) = log.handed_back(mint) else {
+            return;
+        };
+        // An owner the front end names, such as C++'s `object_resource(x)`,
+        // is no name a contract writes, so `.resource(name)` can't hold it.
+        if !crate::surface::proof::surface_synthesis::is_plain_name(binder) {
+            return;
+        }
+        if let Some(wider) = self.call_resource_names.remove(&mint)
+            && self
+                .call_resources
+                .get(&wider)
+                .is_some_and(|(named, _)| *named == mint)
+        {
+            self.call_resources.remove(&wider);
+        }
+        if loop_point {
+            return;
+        }
+        let key = (region, binder.clone());
+        if let Some((previous, _)) = self.call_resources.insert(key.clone(), (mint, *identity))
+            && previous != mint
+        {
+            self.call_resource_names.remove(&previous);
+        }
+        self.call_resource_names.insert(mint, key);
     }
 
     /// Records the instance the reference binding acquired at `region`
@@ -10224,6 +10349,19 @@ pub enum ProgramPointSelector {
     ProgramPoint(ProgramPointRef),
 }
 
+impl ProgramPointSelector {
+    /// Whether this is the verified function's own entry.
+    pub(crate) fn is_function_entry(&self) -> bool {
+        matches!(
+            self,
+            Self::ProgramPoint(ProgramPointRef {
+                region: CodeRegionRef::Function,
+                kind: ProgramPointKind::Entry,
+            })
+        )
+    }
+}
+
 #[cfg(test)]
 impl ProgramPointSelector {
     pub(crate) fn test_entry(label: String) -> Self {
@@ -13392,10 +13530,9 @@ impl FunctionBlock {
     }
 
     /// The one proof of every claim without its own `by`: the written
-    /// grouped proof, or the implicit tail when two or more claims omit theirs. Each
-    /// claim with its own `by` keeps that proof. A single claim without one
-    /// keeps its per-claim default, which is the same proof over the same
-    /// single execution.
+    /// grouped proof, or the implicit tail when several claims omit theirs
+    /// or a claim has no written clause to attach a proof to. A single
+    /// written claim without a proof keeps its per-claim default.
     pub fn covering_proof(&self) -> Option<&SourceProof> {
         static IMPLICIT_SOLVE: SourceProof = SourceProof::Tactic(SmartTactic::ImplicitTail);
         if let Some(proof) = &self.grouped_proof {
@@ -13413,12 +13550,26 @@ impl FunctionBlock {
 
     fn claims_need_covering_proof(&self) -> bool {
         let mut has_omitted_proof = false;
-        for clause in self.ensures.iter().chain(&self.exceptional_ensures) {
+        for (index, clause) in self
+            .ensures
+            .iter()
+            .chain(&self.exceptional_ensures)
+            .enumerate()
+        {
             if clause.refinement.is_some() {
                 return true;
             }
             if matches!(clause.proof, SourceProof::Default) {
                 if has_omitted_proof {
+                    return true;
+                }
+                // Even a lone inferred resource needs the contract's proof
+                // site. Its signature location is not a written postcondition.
+                if index < self.ensures.len()
+                    && let Some(Some(position)) =
+                        self.body.clauses.get(self.ensure_source_clause(index))
+                    && self.body.in_signature(position)
+                {
                     return true;
                 }
                 has_omitted_proof = true;

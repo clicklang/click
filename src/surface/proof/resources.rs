@@ -622,7 +622,9 @@ fn name_folded_composite_resource_cells(
         let Some(composite_body) = definition.composite_body() else {
             continue;
         };
-        if composite_body.has_conditional_body() {
+        if composite_body.has_conditional_body()
+            || (resource.is_own() && !resource.has_proven_positive_quantity(assumptions))
+        {
             continue;
         }
         let compiled = crate::surface::verification::compiled_composite_resource_definitions(
@@ -630,7 +632,7 @@ fn name_folded_composite_resource_cells(
             spec_definitions,
         )
         .map_err(|error| error.raw_summary().to_string())?;
-        let (memory, _) = instantiate_composite_resource_body_from_definition(
+        (naming_state, _) = instantiate_composite_resource_body_from_definition(
             name,
             resource.resource(),
             composite_body,
@@ -639,7 +641,6 @@ fn name_folded_composite_resource_cells(
             &naming_state,
             assumptions,
         )?;
-        naming_state = naming_state.with_materialized_memory_at_current_point(memory);
     }
     Ok(naming_state)
 }
@@ -867,6 +868,10 @@ pub(super) fn project_initial_composite_resource_cores(
         if is_owned && !include_owned {
             continue;
         }
+        // A resource held no times has no cells to read.
+        if is_owned && !head.has_proven_positive_quantity(&assumptions) {
+            continue;
+        }
         let compiled = crate::surface::verification::compiled_composite_resource_definitions(
             resource_environment,
             spec_definitions,
@@ -886,7 +891,7 @@ pub(super) fn project_initial_composite_resource_cores(
         else {
             continue;
         };
-        let (memory, contained_resources) = instantiate_composite_resource_body_from_definition(
+        let (named, contained_resources) = instantiate_composite_resource_body_from_definition(
             &name,
             head.resource(),
             composite_body,
@@ -932,7 +937,7 @@ pub(super) fn project_initial_composite_resource_cores(
                         occurrence,
                         &head,
                         fresh,
-                        &memory,
+                        named.memory(),
                     )
             }
             None => state
@@ -949,9 +954,7 @@ pub(super) fn project_initial_composite_resource_cores(
                     ))
                 })?,
         };
-        state = state
-            .with_materialized_memory_at_current_point(memory)
-            .with_resource_context(resources);
+        state = named.with_resource_context(resources);
     }
     Ok(state)
 }
@@ -1008,7 +1011,16 @@ fn project_instance_body_cells(
     } else {
         Vec::new()
     };
+    // Cells are named from the state before its
+    // initialization is recorded.
     let naming_point = state.program_point();
+    let state = crate::kernel::open_instance_body_initialization(
+        instance,
+        compiled,
+        &children,
+        state,
+        assumptions,
+    );
     let mut memory = state.memory().clone();
     let mut contained_resources = ResourceContext::new();
     for (variant, index, child) in children {
@@ -1342,9 +1354,25 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
                 .get(name)
                 .is_some_and(|definition| definition.is_authorized())
     );
+    // A member held at least once shows its own body. Only the total needs
+    // the authority.
+    let shows_member_body = counts_population
+        && abstract_resource.is_own()
+        && abstract_resource
+            .core_with_assumptions(&assumptions)
+            .is_some()
+        && counted_resource_has_body(&counted_resource, resource_environment);
     if abstract_resource.is_own() {
         let count_authority = abstract_resource.clone();
-        if counts_population {
+        if counts_population
+            && (!shows_member_body
+                || crate::kernel::checked_owned_resource_count_lower_bound(
+                    &state,
+                    &count_authority,
+                    &assumptions,
+                )
+                .is_some())
+        {
             let count_witness = SyntaxProposition::Comparison {
                 left: observed_quantity.clone(),
                 operator: ComparisonOperator::LessEqual,
@@ -1442,9 +1470,9 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
         }
     }
     let prepared = prepare(&abstract_resource)?;
-    if counts_population {
-        // A population observation names checked count/quantity facts only.
-        // Member bodies remain folded, with their custody and memory unchanged.
+    if counts_population && !shows_member_body {
+        // No member is known to be held, or it holds nothing: the observation
+        // names checked count and quantity facts only.
         return Ok(prepared);
     }
     let underlying_resource = match resource {
@@ -1594,7 +1622,19 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
         .unwrap_or_default();
     let mut dynamic_dependency = None;
     let temporary_view_index =
-        DynamicViewDependencyIndex::new(&temporary_views, &[], available_pure_facts.assumptions());
+        DynamicViewDependencyIndex::new(&temporary_views, &[], available_pure_facts.assumptions())
+            // The observed owner stays held, so its own published views carry
+            // its body facts as they do for an unfold.
+            .with_opened_owner(
+                match state
+                    .resources()
+                    .owned_occurrences_for_fact(&abstract_resource)
+                    .as_slice()
+                {
+                    [occurrence] => Some(*occurrence),
+                    _ => None,
+                },
+            );
     if let Some(instantiated) = &instantiated {
         for (_, lowered) in &instantiated.declared {
             if let Some(binding) = dynamic_body_fact_dependency(
@@ -1629,6 +1669,20 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
         }
     }
     Ok(prepared)
+}
+
+/// Whether the declared family's body holds any resource.
+fn counted_resource_has_body(
+    resource: &ResourceClause,
+    resource_environment: &ResourceEnvironment,
+) -> bool {
+    let ResourceClause::Declared { name, .. } = resource else {
+        return false;
+    };
+    resource_environment
+        .get(name)
+        .and_then(ResourceDefinition::composite_body)
+        .is_some_and(|body| !body.contains().is_empty())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2181,31 +2235,22 @@ fn apply_composite_observation_law_with_facts<F: ResourcePureFacts>(
                     .clone(),
             )
         }
-        CompositeObservation::Implicit => {
-            let (memory, contained_resources) =
-                instantiate_composite_resource_body_from_definition(
-                    definition.name(),
-                    &Resource::Composite {
-                        name: definition.name().to_owned(),
-                        arguments: resource_arguments.clone(),
-                    },
-                    composite_body,
-                    clauses,
-                    compiled,
-                    state,
-                    &available_pure_facts
-                        .assumptions()
-                        .clone()
-                        .assume_entry_clause_spans()
-                        .assume_held_resource_domains(),
-                )?;
-            (
-                state
-                    .clone()
-                    .with_materialized_memory_at_current_point(memory),
-                contained_resources,
-            )
-        }
+        CompositeObservation::Implicit => instantiate_composite_resource_body_from_definition(
+            definition.name(),
+            &Resource::Composite {
+                name: definition.name().to_owned(),
+                arguments: resource_arguments.clone(),
+            },
+            composite_body,
+            clauses,
+            compiled,
+            state,
+            &available_pure_facts
+                .assumptions()
+                .clone()
+                .assume_entry_clause_spans()
+                .assume_held_resource_domains(),
+        )?,
     };
     let memory = fact_state.memory().clone();
     let owned_body_resources = contained_resources
@@ -2472,8 +2517,8 @@ fn describe_resource_context_validity_error(
 
 /// The children of a held composite's body, from its compiled definition
 /// evaluated at the held arguments in `state`, with the cells each memory
-/// child exposes named in the returned memory. Every cell is named from the
-/// state before the expansion began. The resources are provisional until the
+/// child exposes named, and the initialization the body claims, in the returned
+/// state. Every cell is named from the state before the expansion began. The resources are provisional until the
 /// caller composes them with assumptions and checks validity.
 fn instantiate_composite_resource_body_from_definition(
     name: &str,
@@ -2483,17 +2528,26 @@ fn instantiate_composite_resource_body_from_definition(
     compiled: &[CompositeResourceDefinition],
     state: &ExecutionState,
     assumptions: &PureFactContext,
-) -> Result<(SymbolicMemory, ResourceContext), String> {
+) -> Result<(ExecutionState, ResourceContext), String> {
     // The composite is held, so its fold showed the body's clauses and read
     // the cells their arguments name.
-    let established = assumptions
+    let held = assumptions
         .clone()
         .assume_entry_clause_spans()
         .assume_held_resource_domains();
     let children =
-        crate::kernel::lower_composite_resource_contained(composite, compiled, state, &established)
+        crate::kernel::lower_composite_resource_contained(composite, compiled, state, &held)
             .map_err(|message| format!("could not lower resource `{name}` body: {message}"))?;
+    // Cells are named from the state before its
+    // initialization is recorded.
     let naming_point = state.program_point();
+    let state = crate::kernel::open_composite_body_initialization(
+        composite,
+        compiled,
+        &children,
+        state.clone(),
+        assumptions,
+    )?;
     let mut memory = state.memory().clone();
     let mut resources = ResourceContext::new();
     for (source, child) in clauses.iter().zip(children) {
@@ -2508,7 +2562,10 @@ fn instantiate_composite_resource_body_from_definition(
         .map_err(|error| error.message)?;
         resources = resources.unchecked_with_fact(child);
     }
-    Ok((memory, resources))
+    Ok((
+        state.with_materialized_memory_at_current_point(memory),
+        resources,
+    ))
 }
 
 /// Instantiates the resource-state side of a composite definition. The result
@@ -3152,6 +3209,22 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
             ))
         })?
     };
+    // Pieces held without their folded resource carry no claim of its body.
+    // Set before the cells are named: a named cell counts as written.
+    if !already_unfolded && !children.is_empty() {
+        state = crate::kernel::open_composite_body_initialization(
+            abstract_resource.resource(),
+            crate::surface::verification::compiled_composite_resource_definitions(
+                resource_environment,
+                spec_definitions,
+            )?,
+            &children,
+            state,
+            &body_assumptions,
+        )
+        .map_err(ClickError::new)?;
+    }
+
     for (contained_source, mut lowered) in contained_clauses.iter().zip(children) {
         if lowered.is_own() {
             witness_children.push(lowered.clone());
@@ -3562,7 +3635,11 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         {
             resources.forget_structural_witness(occurrence);
         }
-        state = state.with_resource_context(resources);
+        state = state.with_resource_context(resources.without_views_an_open_body_supplies(
+            &abstract_resource,
+            &unfolded_facts,
+            available_pure_facts.assumptions(),
+        ));
     }
 
     let unfolded_resources =
@@ -4317,13 +4394,37 @@ fn fold_composite_resources_on_outcome_with_facts(
                     pure_facts.assumptions(),
                 )?;
             }
-            crate::kernel::lower_composite_resource_contained(
+            let children = crate::kernel::lower_composite_resource_contained(
                 target.resource(),
                 compiled,
                 &post_state,
                 pure_facts.assumptions(),
             )
-            .map_err(refuse)?
+            .map_err(refuse)?;
+            // A resource that is already held folded was checked by that fold,
+            // and this one creates nothing.
+            if !folded_representation_already_present
+                && let Some(range) = crate::kernel::composite_body_unwritten_range(
+                    target.resource(),
+                    compiled,
+                    &children,
+                    &post_state,
+                    pure_facts.assumptions(),
+                )
+                .map_err(refuse)?
+            {
+                let (action, refusal) = closing_action();
+                return Err(ClickError::new(format!(
+                    "`{claim_label}` path {path_index}: {action} holds `{}` as initialized memory, but this function has not initialized every byte of it; a body that may hold unwritten bytes holds them as `uninitialized(...)`",
+                    render_resource_fact_diagnostic(
+                        &ResourceFact::own_memory(range.clone()),
+                        parameter_binding
+                    )
+                    .trim_start_matches("owns "),
+                ))
+                .with_proof_refusal(refusal));
+            }
+            children
         };
         let mut written_contained = Vec::new();
         for (source, mut lowered) in contained_clauses.iter().zip(children) {
@@ -5363,6 +5464,10 @@ fn materialize_composite_resource_cells_beside(
     }) else {
         return Ok(memory);
     };
+    // Bytes the body never claimed were written hold no value to name.
+    if segment.is_uninitialized() {
+        return Ok(crate::kernel::with_unwritten_range(memory, range));
+    }
     let layout = crate::surface::lowering::resource_cell_layout(segment, name_at_entry)?;
     Ok(layout.name_range_beside(beside, memory, naming_point, range, assumptions))
 }
@@ -6375,15 +6480,16 @@ mod guarded_unmatched_materialization_tests {
             None,
         )
         .unwrap();
+        let after = rewrite.state;
+        // Stated of the memory that names the cell, at the same point.
         let published = Proposition::MemoryReadDefined {
             point: Default::default(),
             at: Some(point),
-            memory: before.memory().clone(),
+            memory: after.memory().clone(),
             pointer: pointer.clone(),
             value_type: ProgramType::Int32,
         };
         assert!(rewrite.semantic_facts.contains(&published));
-        let after = rewrite.state;
         assert!(matches!(
             after.memory().load(&pointer),
             ExpressionOutcome::Value(_)
@@ -6440,7 +6546,7 @@ mod guarded_unmatched_materialization_tests {
         );
         let state = start.with_memory(memory);
         let point = state.observation_point_id().unwrap();
-        let (memory, _) = instantiate_composite_resource_body_from_definition(
+        let (named, _) = instantiate_composite_resource_body_from_definition(
             definition.name(),
             &composite,
             definition.composite_body().unwrap(),
@@ -6451,10 +6557,9 @@ mod guarded_unmatched_materialization_tests {
         )
         .unwrap();
         assert!(matches!(
-            memory.load(&pointer),
+            named.memory().load(&pointer),
             ExpressionOutcome::Value(ProgramValue::Int32(_))
         ));
-        let named = state.with_materialized_memory_at_current_point(memory);
         assert_eq!(named.observation_point_id(), Some(point));
         assert_eq!(
             named

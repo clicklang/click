@@ -9508,7 +9508,7 @@ fn returning_malloc_result_expands_to_checkable_statement_steps() {
             resource maybe_allocated_int32s(data: int32*, count: int32) {
                 if data != 0 {
                     owns allocation(data, count * 4);
-                    owns data[0..count];
+                    owns uninitialized(data[0..count]);
                 }
             }
 
@@ -29231,6 +29231,26 @@ fn returned_branch_closers_replay_from_retained_decisions() {
     }
 }
 
+/// `(B + 8) + k` in a local array adds twice. Expansion states the store's
+/// separation from the view with both additions, which the replay needs.
+#[test]
+fn a_store_after_two_additions_to_a_local_array_expands_without_search() {
+    let (source, c_sources) = mdtest_sources(
+        "mdtests/a_write_through_a_pointer_into_a_local_array_is_apart_from_a_view.md",
+    );
+    let sources = crate::source::source_refs(&c_sources);
+    let expanded = expand_function_proof_source(&source, &sources, "store").unwrap();
+    assert!(
+        expanded.contains("requires separate(memory((((B + 8 + k)"),
+        "{expanded}"
+    );
+    without_implicit_solve_for_claim(
+        &crate::surface::claim_labels::claim(&expanded, &sources, "ensures result == 0 by {"),
+        || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+    )
+    .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+}
+
 /// A parameter's `Integer` type is not a written annotation. Expansion
 /// prints an argument as the proof wrote it, so a second expansion gives the
 /// same text.
@@ -31692,6 +31712,31 @@ fn literal_call_length_expands_into_a_replayable_call_map() {
     let wrong = source.replace("step(); step();", "step(locate, { n: 550u64 }); step();");
     let error = verify_c_sources(&wrong, &inputs).expect_err("the earlier X violates the prefix");
     assert!(error.report().contains("missing pure fact"), "{error}");
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: expand and replay a call whose paths have different lengths"]
+fn a_conditional_literal_expands_into_one_call_map_per_arm() {
+    let c = r#"uint64 measured(int32 c) { return locate(c ? "abX" : "X"); }"#;
+    let inputs = [("literal.c", c)];
+    let source = LITERAL_CALL_PROOF.replace(
+        "uint64 measured() { ensures result == 2u64; } by { step(); step(); close(); }",
+        "uint64 measured(int32 c) { ensures c != 0 implies result == 2u64; ensures c == 0 implies result == 0u64; }",
+    );
+    let expanded = expand_function_proof_source(&source, &inputs, "measured")
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    for length in ["step(locate, { n: 2u64 })", "step(locate, { n: 0u64 })"] {
+        assert_eq!(expanded.matches(length).count(), 1, "{expanded}");
+    }
+    verify_c_sources(&expanded, &inputs)
+        .unwrap_or_else(|error| panic!("{}\n{expanded}", error.report()));
+    // Neither arm may take the other's length.
+    let swapped = expanded
+        .replace("{ n: 2u64 }", "{ n: 9u64 }")
+        .replace("{ n: 0u64 }", "{ n: 2u64 }")
+        .replace("{ n: 9u64 }", "{ n: 0u64 }");
+    verify_c_sources(&swapped, &inputs).expect_err("each length belongs to its own literal");
 }
 
 #[test]

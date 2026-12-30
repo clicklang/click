@@ -631,8 +631,13 @@ fn scalar_type(t: &Type) -> Result<InterfaceType, String> {
             constructor,
             element,
         )?)),
-        Type::Vec { element } => Ok(InterfaceType::Parameter(ImportedTypes::primitive(
-            t, "Vec", element,
+        Type::Collection {
+            constructor,
+            element,
+        } => Ok(InterfaceType::Parameter(ImportedTypes::primitive(
+            t,
+            constructor,
+            element,
         )?)),
         Type::Box { pointee } | Type::Reference { pointee, .. } => {
             let target = match pointee.as_ref() {
@@ -851,7 +856,10 @@ pub(super) fn lower_with_types(
         for field in &record.fields {
             if matches!(
                 field.value_type,
-                Type::Enum { .. } | Type::Box { .. } | Type::Parameter { .. } | Type::Vec { .. }
+                Type::Enum { .. }
+                    | Type::Box { .. }
+                    | Type::Parameter { .. }
+                    | Type::Collection { .. }
             ) && let Some(name) = field.value_type.resource_type_name()
             {
                 layout = layout.with_rust_field_type(&field.name, name);
@@ -981,7 +989,7 @@ fn lower_function(
                 | Type::Record { .. }
                 | Type::Enum { .. }
                 | Type::Parameter { .. }
-                | Type::Vec { .. }
+                | Type::Collection { .. }
                 | Type::Borrowed { .. }
                 | Type::Box { .. }
                 | Type::Tuple { .. }
