@@ -1351,7 +1351,14 @@ pub(in crate::kernel) fn blocks_others_may_free(
             let known = with_fold_facts(assumptions.clone(), [released], definitions, before);
             let known = with_fold_facts(known, [again], definitions, after);
             let unshown = blocks_not_shown_held(blocks, [again], definitions, after, None, &known);
-            at_equal_fields(unshown, [released], &known)
+            with_earlier_names(
+                at_equal_fields(unshown, [released], &known),
+                || {
+                    let given = std::iter::once(released);
+                    held_with_given(before.resources(), given, definitions, before, assumptions)
+                },
+                &known,
+            )
         },
     )
 }
@@ -1533,14 +1540,22 @@ pub(in crate::kernel) fn with_earlier_names(
     {
         return blocks;
     }
-    let held = held();
-    let mut named = Vec::with_capacity(blocks.len());
-    for (start, size) in blocks {
-        let earlier = crate::kernel::eval::names_before_kept_calls(&start, &held, assumptions);
-        named.extend(earlier.into_iter().map(|name| (name, size.clone())));
-        named.push((start, size));
-    }
-    named
+    crate::instrumentation::measure_operation(
+        "kernel",
+        "given up blocks",
+        "earlier names of given up blocks",
+        || {
+            let held = held();
+            let mut named = Vec::with_capacity(blocks.len());
+            for (start, size) in blocks {
+                let earlier =
+                    crate::kernel::eval::names_before_kept_calls(&start, &held, assumptions);
+                named.extend(earlier.into_iter().map(|name| (name, size.clone())));
+                named.push((start, size));
+            }
+            named
+        },
+    )
 }
 
 /// The memory of `kept` and of `given`, opened: what a function held at `state`,

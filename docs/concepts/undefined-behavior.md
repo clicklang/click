@@ -388,6 +388,14 @@ the values read from it before those calls count as freed too, also past stores
 to other memory the function owns
 (`mdtests/a_pointer_read_before_calls_that_kept_its_box_folded_is_freed_through_the_box.md`,
 `mdtests/a_pointer_read_before_calls_that_kept_its_box_folded_outlives_another_box.md`).
+The same holds when a call, a loop or another thread only may have freed the block:
+one that a borrowed resource owned before the call, or that a resource owns under an
+`if`
+(`mdtests/a_pointer_read_before_a_store_is_not_usable_after_a_call_may_replace_its_block.md`,
+`mdtests/a_pointer_read_before_a_store_stays_usable_after_a_call_that_keeps_its_block.md`,
+`mdtests/a_pointer_read_before_a_call_is_not_usable_after_its_box_is_given_away.md`,
+`mdtests/a_pointer_read_before_a_call_stays_usable_after_another_box_is_given_away.md`,
+`mdtests/a_pointer_read_before_a_call_under_a_lock_is_not_usable_after_the_unlock.md`).
 This only refuses uses: that `b->p` kept its value across the call is not
 known to a proof. After an `if`, a value `b->p` had on one path counts as freed
 on both. Where one arm replaced `b->p` and the old pointer is used only under

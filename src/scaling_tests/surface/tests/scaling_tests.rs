@@ -15333,6 +15333,66 @@ fn a_call_that_gives_up_lists_costs_what_it_is_given() {
     );
 }
 
+/// The work of finding the names that the blocks in `given` boxes had before a
+/// store, at a call that takes the boxes, while the function holds `kept` others.
+fn work_of_naming_given_up_blocks(given: usize, kept: usize) -> usize {
+    use crate::instrumentation::{VerificationEvent, collect};
+
+    let each =
+        |count: usize, text: &dyn Fn(usize) -> String| -> String { (0..count).map(text).collect() };
+    let c = format!(
+        "struct box {{ int *p; }};\nvoid take(int *e{0});\nvoid f(int *e{0}{1}) {{\n    e[0] = 1;\n    take(e{2});\n}}\n",
+        each(given, &|index| format!(", struct box *b{index}")),
+        each(kept, &|index| format!(", struct box *k{index}")),
+        each(given, &|index| format!(", b{index}")),
+    );
+    let boxes = each(given, &|index| format!(", struct box* b{index}"));
+    let consumes = each(given, &|index| format!("    consumes held(b{index});\n"));
+    let source = format!(
+        r#"verifying "t.c";
+resource block(p: int32*) {{ if p != 0 {{ owns p[0..1]; owns allocation(p, 4); }} }}
+resource held(b: struct box*) {{ owns b->p; owns block(b->p); }}
+extern void take(int32* e{boxes}) {{
+    owns e[0..1];
+{consumes}}}
+void f(int32* e{boxes}{}) {{
+    owns e[0..1];
+{consumes}{}}}
+"#,
+        each(kept, &|index| format!(", struct box* k{index}")),
+        each(kept, &|index| format!("    owns held(k{index});\n")),
+    );
+    let (verified, events) = collect(|| verify_c_sources(&source, &[("t.c", &c)]));
+    verified.unwrap_or_else(|error| panic!("{given} given, {kept} kept: {}", error.message()));
+    let work = events
+        .iter()
+        .filter_map(|event| match event {
+            VerificationEvent::OperationFinished { name, work, .. }
+                if name == "earlier names of given up blocks" =>
+            {
+                Some(*work)
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(work.len(), 1, "one reading for the call: {work:?}");
+    work[0]
+}
+
+#[test]
+fn the_earlier_names_of_given_up_blocks_cost_what_the_call_is_given() {
+    let given = [2, 8, 32].map(|size| work_of_naming_given_up_blocks(size, 0));
+    assert!(
+        given[0] > 0 && given.windows(2).all(|pair| pair[1] <= 5 * pair[0]),
+        "the names grow faster than the boxes the call takes: {given:?}"
+    );
+    let kept = [2, 8, 32].map(|size| work_of_naming_given_up_blocks(1, size));
+    assert!(
+        kept[2] <= kept[0] + kept[0] / 4,
+        "the names are looked for in what the call is not given: {kept:?}"
+    );
+}
+
 /// The work of the `loop` tactic over a loop that frees a block of its own on
 /// every pass and carries `carried` lists, while the function holds `kept`
 /// others. The nodes are allocations if `allocated`.
