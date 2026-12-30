@@ -387,7 +387,10 @@ a view that may be empty
 (`mdtests/a_possibly_empty_view_does_not_make_its_pointer_live.md`), and that of
 a range that may leave its object, whose end can be where the next one starts
 (`mdtests/a_range_past_its_object_is_not_separate.md`): for `int a[1]`, state
-`n <= 1` before separating `a[0..n]`. State it while both are alive
+`n <= 1` before separating `a[0..n]`, and for `a[i..i + n]` state the sum as a
+C value, `to_integer(i + n) <= 4` and `to_integer(i) <= to_integer(i + n)`
+(`mdtests/a_range_given_by_its_length_is_separate_from_another_object.md`).
+State it while both are alive
 (`mdtests/a_separation_of_living_objects_outlives_them.md`), and for an element
 of a viewed range at a symbolic index, state the whole range first
 (`mdtests/an_indexed_element_is_separated_through_the_whole_range.md`). A local
