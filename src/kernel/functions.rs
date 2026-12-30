@@ -6098,6 +6098,7 @@ fn execute_verified_function_applications_with_suspension(
             post_state.note_possibly_freed(with_other_names(
                 unowned,
                 held_when_called,
+                Some(&transfer.caller_resources_after_requirements),
                 &effective_assumptions,
             ));
         }
@@ -6169,6 +6170,7 @@ fn execute_verified_function_applications_with_suspension(
                 post_state.note_possibly_freed(with_other_names(
                     at_equal_fields(unshown, lent, &known),
                     held_when_called,
+                    Some(&transfer.caller_resources_after_requirements),
                     &known,
                 ));
             },

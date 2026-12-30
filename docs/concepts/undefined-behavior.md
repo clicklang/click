@@ -433,6 +433,11 @@ invariant such as `i == 1 implies k.q == x`. Before the free, show with
 `have i == 1` that it applies and unfold the resource that owns the pointer now: a
 pointer into memory the function still owns stays usable
 (`mdtests/a_pointer_a_loop_moved_to_another_box_is_usable_after_the_first_is_freed.md`).
+Both hold as well for a call or an unlock that only may have freed the block, where
+the memory is what the function kept beside what it gave
+(`mdtests/a_pointer_read_before_a_loop_is_not_usable_after_a_call_may_replace_its_block.md`,
+`mdtests/a_pointer_read_before_a_loop_stays_usable_after_a_call_that_keeps_its_block.md`,
+`mdtests/a_pointer_a_loop_moved_to_another_box_is_usable_after_a_call_may_replace_the_first.md`).
 
 This does not yet cover:
 
