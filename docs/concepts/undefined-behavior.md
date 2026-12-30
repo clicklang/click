@@ -410,14 +410,23 @@ the proof on the condition before the first of the two `if`s, with `if c != 0 {
 (`mdtests/a_pointer_read_before_an_arm_replaced_it_in_a_folded_box_is_used_there.md`,
 `mdtests/a_pointer_read_before_an_arm_replaced_it_in_a_folded_box_is_freed_on_the_other_path.md`).
 
+A loop may not run at all, so the value `b->p` had before a loop counts as freed
+with it too, whatever the loop declares or changes
+(`mdtests/a_pointer_read_before_a_loop_is_not_usable_after_its_block_is_freed.md`,
+`mdtests/a_pointer_read_before_a_loop_is_usable_until_its_block_is_freed.md`).
+Where the loop certainly ran and moved the old pointer elsewhere, say so in an
+invariant such as `i == 1 implies k.q == x`. Before the free, show with
+`have i == 1` that it applies and unfold the resource that owns the pointer now: a
+pointer into memory the function still owns stays usable
+(`mdtests/a_pointer_a_loop_moved_to_another_box_is_usable_after_the_first_is_freed.md`).
+
 This does not yet cover:
 
+- a pointer that a loop moved from the box it was read from to another, when that
+  other box is freed;
 - a value read from a cell before more than 16 calls, stores, loops and branch
   joins, counted over all arms, during which a folded resource held the cell.
   Older values than that stay usable after the free;
-- a cell in a folded resource across a loop that makes a call and does not
-  declare its resources, or that declares the resource holding the cell. When
-  the loop declares its resources without that one, the use is refused;
 - a cell held before a store through another folded resource, when that one is
   folded again at the free;
 - a value read in only one arm of an `if` and used after it;
