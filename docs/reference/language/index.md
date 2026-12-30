@@ -2418,29 +2418,26 @@ These are resource facts, not classical predicates, and are carried in the
 verifier's resource context rather than copied as pure facts.
 
 An external contract may borrow under a condition, for an argument that may be
-null:
+null. The clause is `views` or `owns`:
 
+<!-- verified-example: mdtests/a_nullable_output_is_borrowed_when_given.md -->
 ```click
-extern int32 parse(const uint8* text, int32* end) {
-    let n: uint64;
-    if text != 0 {
-        views string::cstr_at(text, n);
-    }
+extern int32 parse(int32 *end, int32 *flag) {
+    owns *flag;
     if end != 0 {
         owns *end;
     }
+    ensures 0 <= result;
 }
 ```
 
 The condition is read when the call starts. Where it is false the call takes
-nothing, and a contract `let` that only such a clause selects needs no value.
-Where the caller's facts leave it undecided, the call is checked for both
-values. The caller gets an owned borrow back even if the call changes what the
-condition reads. A function with a body cannot write these clauses: it takes a
-resource whose body is `if ... { ... }`
+nothing, and a contract `let` that only such a clause selects needs no value
+(`mdtests/setlocale_takes_a_name_or_null.md`). Where the caller's facts leave it
+undecided, the call is checked for both values. The caller gets an owned borrow
+back even if the call changes what the condition reads. A function with a body
+cannot write these clauses: it takes a resource whose body is `if ... { ... }`
 (`mdtests/a_nullable_argument_is_a_conditional_resource.md`).
-
-<!-- verified-example: mdtests/a_nullable_output_is_borrowed_when_given.md -->
 
 Memory a call `produces` holds what the callee left there. The caller keeps no
 earlier value of it, so a contract states each value a caller needs
