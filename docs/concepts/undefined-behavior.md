@@ -233,7 +233,9 @@ could own at its own parameter is not counted as freed, as when a push says
 `mdtests/a_node_is_not_usable_after_a_call_returns_a_list_that_owns_no_block.md`).
 If the contract does not say whether `result` is `x`, pointers into the block at
 `x` are not refused, which is a known unsound gap. Write `ensures result == x`
-or `ensures result != x` where one of them holds.
+or `ensures result != x` where one of them holds. The gap also remains when the
+contract says it by an order, as `(result as uint64) < (x as uint64)` does, or
+of displaced pointers, as `result + 1 != x + 1` does.
 
 A cell the function owns or views across a free keeps its value, so a pointer
 read from it afterwards is tied to the block as it was before: under

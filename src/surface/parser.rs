@@ -2502,9 +2502,19 @@ impl Parser {
         // A generic function's instances are written out at their types.
         let mut function_instances = BTreeMap::<String, rust_generic_functions::Instances>::new();
         use rust_generic_functions::ImplKey;
-        let mut impl_instances = BTreeMap::<ImplKey, BTreeSet<Vec<String>>>::new();
+        let mut impl_instances = BTreeMap::<ImplKey, rust_generic_functions::ImplInstances>::new();
         for (instance, generic, _, _, parameters, _) in &parser.rust_generic_instances {
-            if let Some(arguments) =
+            if let Some(method) = crate::languages::rust::names::method_instance(instance, generic)
+            {
+                impl_instances
+                    .entry(ImplKey::Inherent(method.record))
+                    .or_default()
+                    .entry(method.record_arguments)
+                    .or_default()
+                    .entry(method.method)
+                    .or_default()
+                    .insert(method.arguments);
+            } else if let Some(arguments) =
                 crate::languages::rust::names::instance_type_arguments(instance, generic)
             {
                 function_instances
@@ -2517,14 +2527,16 @@ impl Parser {
                 impl_instances
                     .entry(ImplKey::Inherent(record))
                     .or_default()
-                    .insert(arguments);
+                    .entry(arguments)
+                    .or_default();
             } else if let Some((implementation, arguments)) =
                 parser.rust_trait_instance(instance, generic)
             {
                 impl_instances
                     .entry(ImplKey::Trait(implementation))
                     .or_default()
-                    .insert(arguments);
+                    .entry(arguments)
+                    .or_default();
             }
         }
         for target in layouts.rust_destructor_instances {
@@ -2533,7 +2545,8 @@ impl Parser {
                 impl_instances
                     .entry(ImplKey::Destructor(method))
                     .or_default()
-                    .insert(arguments);
+                    .entry(arguments)
+                    .or_default();
             }
         }
         // An instance is only ever written out: one the sidecar writes is

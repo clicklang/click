@@ -22,5 +22,5 @@ int32 f(uint64 k) { requires k == 2305843009213693952; ensures result == 1; }
 ```
 
 ```expect
-fail: requires proof excluding signed overflow
+fail: produced undefined behavior: signed overflow
 ```

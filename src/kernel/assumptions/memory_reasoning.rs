@@ -3790,14 +3790,33 @@ impl PureFactContext {
         right: &Address,
         right_bytes: u32,
     ) -> Option<crate::kernel::reasoning::AccessByteOverlap> {
-        if !self.equality_graph.has_wide_pointer_sources() {
-            return None;
+        if self.equality_graph.has_wide_pointer_sources() {
+            let (left, right) = self.equality_graph.numeric_address_spellings(left, right);
+            if left.base == right.base
+                && let Some(overlap) = crate::kernel::reasoning::exact_access_byte_overlap(
+                    &left,
+                    left_bytes,
+                    &right,
+                    right_bytes,
+                )
+            {
+                return Some(overlap);
+            }
         }
-        let (left, right) = self.equality_graph.numeric_address_spellings(left, right);
-        if left.base != right.base {
-            return None;
-        }
-        crate::kernel::reasoning::exact_access_byte_overlap(&left, left_bytes, &right, right_bytes)
+        // `e[1]` and `d[1]` are eight bytes apart when `e == d + 2`.
+        let distance = self.equality_graph.constant_gap(left, right)?;
+        Some(
+            if crate::kernel::byte_intervals_disjoint(
+                distance,
+                i64::from(left_bytes),
+                0,
+                i64::from(right_bytes),
+            ) {
+                crate::kernel::reasoning::AccessByteOverlap::Separate
+            } else {
+                crate::kernel::reasoning::AccessByteOverlap::Overlaps
+            },
+        )
     }
 
     /// Whether a recorded separation between these ranges contradicts pointer

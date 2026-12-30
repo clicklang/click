@@ -4464,11 +4464,26 @@ fn pointer_offset_by_elements_paths(
         && displaces
         && !state.memory().has_block(&checked.base)
         && assumptions.pointer_domain(&value) == crate::kernel::assumptions::PointerDomain::Root;
+    // Any other pointer asks first for the range an access there would use: one
+    // lookup, also when the range is written over an equal pointer. Under the
+    // pointer's own name a call may have given back only a part of the object.
+    // A 64-bit index is not narrowed to meet a range of 32-bit indices written
+    // over that name.
     let membership = if executed_bytes {
         match allocation_position_membership(state, assumptions, &facts, &value, &checked) {
             HeldRangeMembership::Unknown => HeldRangeMembership::Outside,
             known => known,
         }
+    } else if displaces
+        && state.resources().permits_designated_pointer_position_in(
+            &checked,
+            &pointer,
+            value.access_provenance(),
+            assumptions,
+            |range| !wide || range.has_wide_bounds() || *range.base() != pointer,
+        )
+    {
+        HeldRangeMembership::Inside
     } else {
         held_range_membership(state, assumptions, &facts, &pointer, &checked, byte_width)
     };
@@ -5084,6 +5099,17 @@ fn address_base_bounds(
     }
 
     if pointer_offset_contains_int64_scaled(&pointer.offset) {
+        // One wide index at a constant place in a block of constant size is
+        // bounded itself, as in a member; the byte sum below would owe that
+        // its product does not overflow.
+        if let Some(width) = allocation_size
+            .int32_byte_operand()
+            .filter(|size| size.word32_constant().is_some())
+        {
+            let width = KernelTerm::retained_machine_operand(MachineIntegerType::Int32, width);
+            let start = Address::new(pointer.base.clone(), AddressOffset::constant(0));
+            return subobject_position_guards(pointer, 0, &SubobjectBounds::new(start, &width));
+        }
         let mut guards = Vec::new();
         let Some(offset) = exact_pointer_offset_i64_with_guards(&pointer.offset, &mut guards)
         else {
@@ -8513,7 +8539,12 @@ fn subobject_bounds_guards(
         .or_else(|| {
             assumptions_with_path_context(assumptions, facts, obligations)
                 .exact_byte_offset_from_base(pointer, bounds.start())
-        })?;
+        });
+    // A 64-bit index has no 32-bit byte offset. Its position is bounded in
+    // the index's own type, so no product or residue is formed.
+    let Some(offset) = offset else {
+        return subobject_position_guards(pointer, bytes, bounds);
+    };
     let start = PointerFormationGuard {
         condition: crate::kernel::assumptions::index_comparison(
             CompareRelation::LessEqual,
