@@ -355,6 +355,31 @@ tactics](../concepts/smart-and-simple-tactics.md) defines the tactic classes
 including `close()`, `step_until`, the implicit tail and closer, and searches
 that fill elided arguments.
 
+### Search and expansion
+
+**Search consumes kernel propositions. Expansion produces Surface syntax.**
+Lower an authored proposition at its proof site. Pass the resulting term and
+its introduction record through goal selection, case splits, rewrites and
+nested proofs. Test the kernel shape and query the relevant index before
+requesting a spelling. A miss on an unrelated shape should do no raising or
+lowering. A generated proof can retain syntax for its certificate while it
+runs. Its kernel goal is what the producer constructed.
+
+For example, a tactic call supplies checked argument values. Call preparation
+emits the conditions for evaluating a precondition, then its body under those
+guards. A single-path body and its prerequisite checks can all have the same
+source ordinal. Only the body carries `CallRequirementSource::source_clause_guards`.
+The driver proves each prerequisite in order and opens that clause with the
+recorded guard prefix removed from both the term and the introduction chain.
+Expansion spells the instantiated clause at that frontier. Keep the original
+guarded requirement on the prepared step. A path fragment, or a caller
+expression whose substitution would introduce additional obligations, needs
+its own proof.
+
+Measure lowering at the operation that does the work. Skipping a spelling in
+one strategy can leave the next strategy paying for the same goal. Verify
+the printed proof with implicit search disabled.
+
 ### Finding a library theorem by statement
 
 Design [`deduce`](../reference/tactics/index.md#simplification-with-selected-premises)

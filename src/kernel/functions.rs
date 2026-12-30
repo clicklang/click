@@ -7725,10 +7725,7 @@ fn prepare_verified_function_call<'a>(
             .allow_symbolic_contract_loads();
         let mut requirement_source: Option<std::sync::Arc<CallRequirementSource>> = None;
         let source_load_state = std::cell::Cell::new(None);
-        let mut source_for_requirement = || {
-            if let Some(source) = &requirement_source {
-                return source.clone();
-            }
+        let mut make_requirement_source = || {
             let site = call_requirement_site
                 .get_or_insert_with(|| {
                     let mut site = CallRequirementSite::for_requirement(
@@ -7759,7 +7756,7 @@ fn prepare_verified_function_call<'a>(
                     std::sync::Arc::new(site)
                 })
                 .clone();
-            let source = std::sync::Arc::new(CallRequirementSource::new(
+            std::sync::Arc::new(CallRequirementSource::new(
                 site,
                 requirement_ordinal,
                 contract_interface
@@ -7775,9 +7772,16 @@ fn prepare_verified_function_call<'a>(
                             && spec_proposition_is_state_independent(requirement)
                     }),
                 source_load_state.get(),
-            ));
-            requirement_source = Some(source.clone());
-            source
+            ))
+        };
+        let mut source_for_requirement = |clause_guards: Option<usize>| {
+            let source = requirement_source.get_or_insert_with(&mut make_requirement_source);
+            // Path checks can already share this record. Give the clause
+            // its own origin without changing the checks or their site.
+            if clause_guards.is_some() && source.source_requirement_ordinal.is_some() {
+                std::sync::Arc::make_mut(source).source_clause_guards = clause_guards;
+            }
+            source.clone()
         };
         let requirement_paths = lower_spec_proposition_at_state_with_loop_entry(
             &precondition_state,
@@ -7805,11 +7809,12 @@ fn prepare_verified_function_call<'a>(
         if requirement_paths.is_empty() {
             obligations.push(
                 ProofObligation::verification_condition(false_equals_true_proposition())
-                    .with_call_requirement_site(source_for_requirement())
+                    .with_call_requirement_site(source_for_requirement(None))
                     .with_context(format!("{} precondition", application.name)),
             );
             continue;
         }
+        let single_path = requirement_paths.len() == 1;
         for requirement_path in requirement_paths {
             let path_assumptions = assumptions_with_path_context(
                 requirement_assumptions,
@@ -7856,11 +7861,11 @@ fn prepare_verified_function_call<'a>(
                         &guarded,
                     );
                 } else {
-                    let call_requirement_site = source_for_requirement();
+                    let call_requirement_site = source_for_requirement(None);
                     obligations.push(
                         ProofObligation::verification_condition(guarded.clone())
                             .with_introductions(guard_introductions)
-                            .with_call_requirement_site(call_requirement_site.clone())
+                            .with_call_requirement_site(call_requirement_site)
                             .with_context(format!("{} precondition", application.name)),
                     );
                 }
@@ -7937,6 +7942,11 @@ fn prepare_verified_function_call<'a>(
                 &requirement_path.facts,
                 &requirement_path.obligations,
             );
+            // Only the outer guards for separately emitted prerequisites
+            // can be peeled to state this whole clause at the caller. A
+            // path fact would make it one conditional piece of the clause.
+            let clause_guards = (single_path && guards.len() == requirement_path.obligations.len())
+                .then_some(guards.len());
             let mut introductions = guards;
             introductions.extend(requirement_introductions);
             if !requirement_is_proven {
@@ -7954,11 +7964,11 @@ fn prepare_verified_function_call<'a>(
                         &guarded_requirement,
                     );
                 } else {
-                    let call_requirement_site = source_for_requirement();
+                    let call_requirement_site = source_for_requirement(clause_guards);
                     obligations.push(
                         ProofObligation::verification_condition(guarded_requirement.clone())
                             .with_introductions(introductions)
-                            .with_call_requirement_site(call_requirement_site.clone())
+                            .with_call_requirement_site(call_requirement_site)
                             .with_context(format!("{} precondition", application.name)),
                     );
                 }
