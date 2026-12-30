@@ -115,6 +115,10 @@ pub(super) fn expand_composite_resource_tree(
         // apart from the children the clauses count by a literal.
         let identity = composite
             .owned_held_instance()
+            .filter(|_| {
+                matches!(child.resource(), Resource::Composite { .. })
+                    && child.owned_quantity() != Some(1)
+            })
             .map(|outer| outer.inside(definition.contains().len() + index));
         if let Some((held, unit)) = expanded.with_known_unit(&child, identity, assumptions) {
             (expanded, child) = (held, unit);

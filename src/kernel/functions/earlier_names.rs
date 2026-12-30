@@ -14,6 +14,7 @@
 //! out.
 
 use super::*;
+use crate::kernel::eval::names_before_kept_calls;
 use crate::kernel::program_point::{InstanceOrigin, PathLink};
 use std::collections::HashMap;
 use std::collections::btree_map::Entry;
@@ -298,11 +299,21 @@ impl ExecutionState {
                     names.insert(address.clone());
                     let equal =
                         assumptions.stated_pointers_in_new_class(&address, &mut BTreeSet::new());
-                    let hidden: BTreeSet<_> = std::iter::once(&address)
+                    let same: BTreeSet<_> = std::iter::once(&address)
                         .chain(assumptions.aliased_pointers_on_line_of(&address))
                         .chain(&equal)
-                        .filter_map(hidden_pointer_block)
                         .collect();
+                    // What was read there before a call, a loop or a store that
+                    // kept the cell is of the same block.
+                    for (read, held) in same
+                        .iter()
+                        .flat_map(|read| held.iter().map(move |held| (read, held)))
+                    {
+                        let before = names_before_kept_calls(read, held, assumptions);
+                        found.extend(before.into_iter().map(Earlier::Block));
+                    }
+                    let hidden: BTreeSet<_> =
+                        same.into_iter().filter_map(hidden_pointer_block).collect();
                     for variable in hidden {
                         let Some(witness) = witness_of(variable) else {
                             found.push(Earlier::Anything);

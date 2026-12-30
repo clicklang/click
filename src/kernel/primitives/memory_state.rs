@@ -15700,6 +15700,15 @@ impl ExecutionState {
         self.state_at_mut().point.choose_witness(name, pointer);
     }
 
+    /// See [`super::program_point::PathLink::record_kept_block`].
+    pub(in crate::kernel) fn record_kept_block(
+        &mut self,
+        now: crate::kernel::Variable,
+        before: Address,
+    ) {
+        self.state_at_mut().point.record_kept_block(now, before);
+    }
+
     pub(in crate::kernel) fn select_instance(&mut self, key: u64, instance: super::HeldInstance) {
         self.state_at_mut().point.select_instance(key, instance);
     }
@@ -15715,9 +15724,27 @@ impl ExecutionState {
     /// Opening `outer` on this stretch of the path exposes it again.
     ///
     /// An inner instance that hides nothing, directly or in turn, has nothing
-    /// to remember.
-    pub fn nest_instance(&mut self, outer: &ResourceFact, index: usize, inner: &ResourceFact) {
+    /// to remember, and the clause is recorded to hide nothing.
+    pub fn nest_instance(
+        &mut self,
+        outer: &ResourceFact,
+        index: usize,
+        inner: &ResourceFact,
+        definitions: &[super::CompositeResourceDefinition],
+    ) {
         let hides = inner.instance_mark().hides_pointer;
+        if let (Some(outer), Resource::Composite { .. }) =
+            (outer.owned_held_instance(), inner.resource())
+            && !hides
+            && !super::super::functions::resource_hides_pointer(inner.resource(), definitions)
+            && (inner.owned_held_instance())
+                .is_none_or(|inner| !self.path_link().nests_instances(inner))
+        {
+            self.state_at_mut().point.record_origin(
+                outer.inside(index),
+                super::program_point::InstanceOrigin::New,
+            );
+        }
         if let (Some(outer), Some(inner)) =
             (outer.owned_held_instance(), inner.owned_held_instance())
             && (hides || self.path_link().nests_instances(inner))

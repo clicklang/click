@@ -4725,8 +4725,15 @@ fn fold_composite_resources_on_outcome_with_facts(
                 Some(spec_definitions),
             )?
             .as_instance_of(&folded_instance);
-            for (clause, child) in &folded_children {
-                post_state.nest_instance(&folded_instance, *clause, child);
+            if !folded_children.is_empty() {
+                let compiled =
+                    crate::surface::verification::compiled_composite_resource_definitions(
+                        resource_environment,
+                        spec_definitions,
+                    )?;
+                for (clause, child) in &folded_children {
+                    post_state.nest_instance(&folded_instance, *clause, child, compiled);
+                }
             }
             // Move only the selected principal views. A whole group can reuse
             // its hold. If siblings remain, give the head a separate hold so

@@ -13948,12 +13948,18 @@ pub(in crate::kernel) fn hidden_pointer_block(address: &Address) -> Option<Varia
     is_hidden_pointer(*variable).then_some(*variable)
 }
 
-/// Whether `resources` own the allocation of a block a resource hides.
-fn hides_a_block(resources: &ResourceContext) -> bool {
-    resources.owned_allocation_tokens().any(|fact| {
-        fact.allocation_size()
-            .is_some_and(|(pointer, _)| hidden_pointer_block(pointer.address()).is_some())
-    })
+/// Whether `opened`, which `folded` opens to, owns the allocation of a block a
+/// resource hides. A fold can have closed the resource around a pointer that
+/// has another name, so the names in `opened` do not say it.
+fn hides_a_block(
+    opened: &ResourceContext,
+    folded: &ResourceContext,
+    definitions: &[CompositeResourceDefinition],
+) -> bool {
+    opened.has_owned_allocation_tokens()
+        && folded
+            .owned_composite_families()
+            .any(|name| crate::kernel::declared_resource_hides_pointer(name, definitions))
 }
 
 /// What a call was handed, opened at its entry, and what the opened bodies say.
@@ -14047,9 +14053,8 @@ pub(in crate::kernel) fn hidden_blocks_left_behind(
         .filter_map(ResourceFact::allocation_size)
     {
         let block = pointer.address();
-        if hidden_pointer_block(block).is_none() {
-            continue;
-        }
+        // Each is a block of a resource that hides one, also when a fold closed
+        // the body around a pointer with another name.
         let kept = !known.is_empty()
             && known.iter().all(|known| {
                 after
@@ -14142,7 +14147,7 @@ fn writes_under_the_caller_s_names<'a>(
         entry_state,
         assumptions,
     )?;
-    if !hides_a_block(&opened) {
+    if !hides_a_block(&opened, &transfer.callee_resources, definitions) {
         return Some(Cow::Borrowed(writes));
     }
     let known = facts
@@ -14339,7 +14344,10 @@ fn apply_verified_heap_allocation_delta(
     // A consumed resource says where a block it hides is, and nothing else
     // does. Its facts are read in the opening that names the block.
     let mut hidden_block_facts = Vec::new();
-    if hides_a_block(&input) {
+    let hides_a_block = |opened: &ResourceContext, folded: &ResourceContext| {
+        hides_a_block(opened, folded, interface.composite_resource_definitions())
+    };
+    if hides_a_block(&input, &opened_input) {
         let (opened, facts) = open_handed_over_resources(
             &opened_input,
             interface.composite_resource_definitions(),
@@ -14362,7 +14370,7 @@ fn apply_verified_heap_allocation_delta(
     // What the call gives back says the same of the block it hides, so a block
     // that returns to a pointer the caller names is known to have come back.
     let mut returned_block_facts = Vec::new();
-    if !hidden_block_facts.is_empty() && hides_a_block(&output) {
+    if !hidden_block_facts.is_empty() && hides_a_block(&output, &opened_output) {
         let handed_back = opened_output.clone().with_known_units(assumptions);
         let projection_state = output_state
             .clone()
@@ -20154,6 +20162,17 @@ fn bind_composite_witness_values(
             // Kept even when it is the instance's own unknown pointer: arms
             // that folded must not meet as if neither had.
             state.choose_witness(name, pointer.clone());
+            // The block is in the resource now, whatever it was called before.
+            for before in std::iter::once(&pointer)
+                .chain(assumptions.aliased_pointers_on_line_of(&pointer))
+                .filter(|before| {
+                    hidden_pointer_block(before) != Some(earlier_names::hidden_pointer(name))
+                })
+                .filter(|before| hidden_pointer_block(before).is_some())
+            {
+                crate::instrumentation::record_deterministic_work(1);
+                state.record_kept_block(earlier_names::hidden_pointer(name), before.clone());
+            }
             state.propose_witness(key, index, pointer.clone());
         }
         if let Some(anonymous) = anonymous.as_deref_mut()
