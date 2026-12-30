@@ -31,7 +31,9 @@
 //! Derive the same authority for a generic function and its instantiated
 //! signature. Library instances retain their explicit interfaces. Trait
 //! methods and their implementations use the trait-object rule. Explicit
-//! `extern` and `contract` declarations keep their written clauses.
+//! `extern` and `contract` declarations keep their written clauses. An
+//! `extern` contract is trusted, so one that takes an owning value and has
+//! no clause naming it is refused: the caller would keep what it moved.
 
 use super::contract_bindings::{Binding, Syntax, bind};
 use super::contract_types::ContractType;
@@ -60,6 +62,75 @@ struct ReferenceParameter {
     position: SourcePosition,
 }
 
+impl ReferenceParameter {
+    /// The clauses an `extern` contract still owes for an owning value the
+    /// call takes, or none. A struct's clauses may name its fields, and then
+    /// each owning field has one.
+    fn unstated_move(&self, stated: &StatedAuthority<'_>) -> Vec<Spanned> {
+        if self.name == "result" || matches!(self.grant, Grant::Reference { .. }) {
+            return Vec::new();
+        }
+        let Grant::Fields {
+            owner,
+            folded,
+            fields,
+        } = &self.grant
+        else {
+            return if stated.contains(&self.name) {
+                Vec::new()
+            } else {
+                clause_for(self)
+            };
+        };
+        let mut named = BTreeSet::new();
+        for (clause, at) in stated.uses(&self.name) {
+            if let Some([(Token::Dot, _), (Token::Ident(field), _)]) = clause.get(at + 1..at + 3) {
+                named.insert(field.as_str());
+            } else if *folded || !applies(clause, *at, owner) {
+                return Vec::new();
+            }
+        }
+        if *folded && named.is_empty() {
+            return clause_for(self);
+        }
+        let missing = fields
+            .iter()
+            .filter(|(field, _)| !named.contains(field.as_str()));
+        at(&self.position, field_clauses(&self.name, missing))
+    }
+}
+
+/// Whether the name at `at` is the whole argument of `owner(...)`.
+fn applies(clause: &[Spanned], at: usize, owner: &[Token]) -> bool {
+    at > owner.len()
+        && clause[at - 1].0 == Token::LParen
+        && matches!(clause.get(at + 1), Some((Token::RParen, _)))
+        && clause[at - 1 - owner.len()..at - 1]
+            .iter()
+            .map(|(token, _)| token)
+            .eq(owner)
+}
+
+fn field_clauses<'a>(
+    name: &str,
+    fields: impl Iterator<Item = &'a (String, Vec<Token>)>,
+) -> Vec<Token> {
+    let mut tokens = Vec::new();
+    for (field, ty) in fields {
+        tokens.push(ident("consumes"));
+        tokens.extend(ty.iter().cloned());
+        tokens.extend([
+            Token::LParen,
+            ident(name),
+            Token::Dot,
+            ident(field),
+            Token::RParen,
+            Token::Semicolon,
+        ]);
+    }
+    tokens
+}
+
 /// What a parameter's (or the result's) type grants.
 enum Grant {
     /// A reference: `owns` (`&mut`) or `views` (`&`) of its referent.
@@ -77,6 +148,14 @@ enum Grant {
     /// The type resource writer reads it as nothing where the value owns
     /// nothing, a `Copy` `T` or a struct of scalars.
     Owned { owner: Vec<Token> },
+    /// A crate struct an `extern` call takes, with the fields that own
+    /// something and their types. `m::S(w)` states them all when `folded`;
+    /// a struct with a destructor contract states each at its field.
+    Fields {
+        owner: Vec<Token>,
+        folded: bool,
+        fields: Vec<(String, Vec<Token>)>,
+    },
 }
 
 /// A type resource the library declares, `type Box<T> { owns
@@ -512,6 +591,8 @@ pub(super) fn derive_reference_authority(
     let mut index = 0;
     // Keep the receiver type until the end of its implementation.
     let mut receiver: Option<(&[Spanned], usize, bool)> = None;
+    // Where each `extern fn` the sidecar writes is declared.
+    let mut trusted = BTreeSet::new();
     while index < source.len() {
         if receiver
             .as_ref()
@@ -557,9 +638,18 @@ pub(super) fn derive_reference_authority(
         // Their substituted signatures grant the same authority to callers.
         let instance = written.contains(&index);
         let specialized = instance || receiver.is_some_and(|(_, _, generated)| generated);
+        // An `extern` contract is trusted, also at each instance's types. An
+        // instance follows its declaration and keeps the position of its
+        // `fn`, which tells a trusted one from a verified one.
+        let mut external = index > 0 && is_ident(source.get(index - 1), "extern");
+        if external && specialized {
+            external = trusted.contains(&source[index].1);
+        } else if external && is_ident(source.get(index), "fn") {
+            trusted.insert(&source[index].1);
+        }
         let start = output.len();
         if is_ident(source.get(index), "fn")
-            && (!declared_elsewhere || specialized)
+            && (!declared_elsewhere || specialized || external)
             && let Some(next) = rewrite_function(
                 source,
                 index,
@@ -567,6 +657,7 @@ pub(super) fn derive_reference_authority(
                 Types {
                     ownership,
                     instance: specialized,
+                    external,
                     structs: struct_layouts,
                     enums: enum_types,
                     receiver: receiver.map(|(path, _, _)| path),
@@ -588,7 +679,8 @@ pub(super) fn derive_reference_authority(
 
 /// Writes the `fn` item at `index` with the clauses its reference
 /// parameters' types grant, returning the index after its clause block; or
-/// `None`, with nothing written, for an item the rule does not cover.
+/// `None`, with nothing written, for an item the rule does not cover. An
+/// `extern` contract is only checked, and stays as written.
 fn rewrite_function(
     source: &[Spanned],
     index: usize,
@@ -659,6 +751,39 @@ fn rewrite_function(
     }
     let clauses = split_clauses(&source[body_open + 1..body_close]);
     let stated = StatedAuthority::read(&clauses);
+    if types.external {
+        for parameter in &parameters {
+            let clauses = parameter.unstated_move(&stated);
+            if !clauses.is_empty() && types.instance {
+                return Err(error_at(
+                    &parameter.position,
+                    format!(
+                        "this generic `extern fn` takes `{name}` by value, and a call \
+                         passes a struct whose destructor has its own contract; no clause \
+                         for `{name}` here can state that the call takes `{clauses}`, so \
+                         Click refuses the call",
+                        name = parameter.name,
+                        clauses = source_text(&clauses),
+                    ),
+                ));
+            }
+            if !clauses.is_empty() {
+                return Err(error_at(
+                    &parameter.position,
+                    format!(
+                        "this `extern fn` takes `{name}` by value, but its contract does not \
+                         say what happens to all that `{name}` owns; write a resource clause \
+                         for it, such as `{clauses}`",
+                        name = parameter.name,
+                        clauses = source_text(&clauses),
+                    ),
+                ));
+            }
+        }
+        if !types.instance {
+            return Ok(None);
+        }
+    }
     let mut derived = Vec::new();
     for parameter in &parameters {
         if let Grant::Reference { mutable: false, .. } = parameter.grant
@@ -688,6 +813,8 @@ fn rewrite_function(
 struct Types<'a> {
     ownership: &'a Ownership<'a>,
     instance: bool,
+    /// An `extern` contract as the sidecar writes it.
+    external: bool,
     structs: &'a BTreeMap<String, RecordLayout>,
     enums: &'a BTreeMap<String, crate::kernel::TypeParameterName>,
     /// The type of a receiver in an inherent, Drop or Destruct implementation.
@@ -774,7 +901,12 @@ fn reference_parameter(tokens: &[Spanned], types: Types<'_>) -> Option<Reference
     if name == "self" {
         return None;
     }
-    if let Some(grant) = owned_value(rest, types) {
+    let grant = types
+        .external
+        .then(|| owning_struct(rest, types))
+        .flatten()
+        .or_else(|| owned_value(rest, types));
+    if let Some(grant) = grant {
         return Some(ReferenceParameter {
             name: name.clone(),
             grant,
@@ -900,6 +1032,22 @@ fn owned_value(tokens: &[Spanned], types: Types<'_>) -> Option<Grant> {
     })
 }
 
+/// A crate struct with fields that own something, at `tokens`.
+fn owning_struct(tokens: &[Spanned], types: Types<'_>) -> Option<Grant> {
+    let name = super::rust_type_resources::signature_type(tokens)?;
+    let fields = types
+        .ownership
+        .owning_fields(&name)?
+        .into_iter()
+        .map(|(field, ty)| Some((field, ContractType::rust(&ty).tokens().ok()?)))
+        .collect::<Option<Vec<_>>>()?;
+    (!fields.is_empty()).then(|| Grant::Fields {
+        owner: tokens.iter().map(|(token, _)| token.clone()).collect(),
+        folded: types.ownership.transfer(&name).is_some(),
+        fields,
+    })
+}
+
 /// A struct whose every field is one scalar value or an embedded struct of
 /// them: `*x` names all of it.
 fn scalar_record(layout: &RecordLayout, structs: &BTreeMap<String, RecordLayout>) -> bool {
@@ -924,7 +1072,8 @@ fn scalar_record(layout: &RecordLayout, structs: &BTreeMap<String, RecordLayout>
 /// exclusive access through that value. Returned loans use the same rule.
 #[derive(Default)]
 pub(super) struct StatedAuthority<'a> {
-    mentions: BTreeSet<&'a str>,
+    /// Where each name is used: the clause and the name's index in it.
+    mentions: BTreeMap<&'a str, Vec<(&'a [Spanned], usize)>>,
     exclusive: BTreeMap<&'a str, &'a SourcePosition>,
 }
 
@@ -966,7 +1115,7 @@ impl<'a> StatedAuthority<'a> {
                     )
                     && !types[at]
                 {
-                    out.mentions.insert(word);
+                    out.mentions.entry(word).or_default().push((clause, at));
                 }
             }
         }
@@ -975,7 +1124,13 @@ impl<'a> StatedAuthority<'a> {
 
     pub(super) fn contains(&self, name: &str) -> bool {
         crate::instrumentation::record_deterministic_work(1);
-        self.mentions.contains(name)
+        self.mentions.contains_key(name)
+    }
+
+    fn uses(&self, name: &str) -> &[(&'a [Spanned], usize)] {
+        let uses = self.mentions.get(name).map_or(&[][..], Vec::as_slice);
+        crate::instrumentation::record_deterministic_work(1 + uses.len());
+        uses
     }
 
     fn owns_through(&self, name: &str) -> Option<&SourcePosition> {
@@ -1007,7 +1162,7 @@ fn clause_for(parameter: &ReferenceParameter) -> Vec<Spanned> {
             }
             return at(&parameter.position, tokens);
         }
-        Grant::Owned { owner } => {
+        Grant::Owned { owner } | Grant::Fields { owner, .. } => {
             tokens.push(ident(if parameter.name == "result" {
                 "produces"
             } else {
@@ -1061,6 +1216,26 @@ fn clause_for(parameter: &ReferenceParameter) -> Vec<Spanned> {
     }
     tokens.push(Token::Semicolon);
     at(&parameter.position, tokens)
+}
+
+/// Clauses as a sidecar writes them, for a diagnostic.
+fn source_text(clauses: &[Spanned]) -> String {
+    let mut text = String::new();
+    let mut previous: Option<&Token> = None;
+    for (token, _) in clauses {
+        let word = matches!(token, Token::Ident(_));
+        if matches!(previous, Some(Token::Comma | Token::Semicolon))
+            || matches!(previous, Some(Token::Ident(_))) && (word || *token == Token::Star)
+        {
+            text.push(' ');
+        }
+        match token {
+            Token::Ident(word) => text.push_str(word),
+            other => text.push_str(other.spelling()),
+        }
+        previous = Some(token);
+    }
+    text
 }
 
 #[cfg(test)]
@@ -1242,6 +1417,39 @@ mod tests {
         );
         let written = "fn f ( b : Box < m :: Cell > ) { consumes * b ; }";
         assert_eq!(derived(written).unwrap(), written);
+    }
+
+    #[test]
+    fn an_extern_contract_states_what_happens_to_each_owned_argument() {
+        for (head, clause) in [
+            ("fn f(b: Box<u64>)", "consumes Box<u64>(b);"),
+            (
+                "fn f(n: u32, v: Vec<Box<u64>>)",
+                "consumes Vec<Box<u64>>(v);",
+            ),
+            ("fn f<T>(x: T) -> T", "consumes T(x);"),
+            ("fn f<T>(mut x: Vec<T>)", "consumes Vec<T>(x);"),
+            (
+                "fn f(b: Box<m::Cell>)",
+                "consumes allocation(b, sizeof(m::Cell)); consumes *b; consumes m::Cell(*b);",
+            ),
+        ] {
+            let silent = format!("extern {head} {{ requires n == n; }}");
+            let error = derived(&silent).unwrap_err().to_string();
+            assert!(error.contains(&format!("such as `{clause}`")), "{error}");
+            // The clause the message shows settles the parameter.
+            derived(&format!("extern {head} {{ {clause} }}")).unwrap();
+        }
+        let second = "extern fn f(a: Box<u64>, b: Box<u64>) { consumes Box<u64>(a); }";
+        let error = derived(second).unwrap_err().to_string();
+        assert!(error.contains("takes `b` by value"), "{error}");
+        // A `Copy` argument, a reference and a result move nothing in.
+        for source in [
+            "extern fn f ( n : u32 , c : m :: Cell ) { }",
+            "extern fn f ( x : & Box < u64 > ) -> Box < u64 > { }",
+        ] {
+            assert_eq!(derived(source).unwrap(), source);
+        }
     }
 
     #[test]
