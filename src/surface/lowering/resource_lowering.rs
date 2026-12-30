@@ -518,8 +518,13 @@ pub(in crate::surface) fn initial_call_state(
         constructed,
         parameter_binding,
     )?;
-    let (memory, unplaced_padding) =
-        mark_uninitialized_resource_memory(memory, &state, requires, parameter_binding)?;
+    let (memory, unplaced_padding) = mark_uninitialized_resource_memory(
+        memory,
+        &state,
+        requires,
+        parameter_binding,
+        spec_definitions,
+    )?;
     let state = state.with_function_entry_memory(memory);
     // Resource endpoints are named under the entry's declared pure premises.
     // Calls still discharge these requirements before transferring ownership.
@@ -939,15 +944,30 @@ type UnplacedPadding = BTreeMap<usize, Vec<Option<crate::kernel::ObjectPadding>>
 /// entry's facts allow it to read, so its place is not known yet. Its padding
 /// is returned by the requirement's index, one entry for each segment, to be
 /// marked where the clause itself is lowered.
+///
+/// The start of an uninitialized clause, such as `p + (j + 1)`, may denote an
+/// address only under the function's `requires`. They are lowered once, and only
+/// for such a clause; they discharge its conditions and do not change the start.
 fn mark_uninitialized_resource_memory(
     mut memory: SymbolicMemory,
     state: &ExecutionState,
     requires: &[Requirement],
     parameter_binding: ParameterBinding<'_>,
+    spec_definitions: SpecDefinitions<'_>,
 ) -> Result<(SymbolicMemory, UnplacedPadding), ClickError> {
     let mut entry_frame = ExecutionState::new();
     entry_frame.keep_memory_of(state);
     let mut unplaced = UnplacedPadding::new();
+    let premises = std::cell::LazyCell::new(|| {
+        crate::surface::verification::assumptions_from_propositions(
+            &crate::surface::proof::available_initial_requirement_propositions(
+                requires,
+                parameter_binding,
+                state,
+                spec_definitions,
+            ),
+        )
+    });
     for (index, requirement) in requires.iter().enumerate() {
         let Requirement::Resource(resource) = requirement else {
             continue;
@@ -990,52 +1010,64 @@ fn mark_uninitialized_resource_memory(
                 .clone()
                 .with_function_entry_memory(memory.clone());
             let element_width = segment_cell_width(segment)?;
-            let (start, span) =
-                match evaluate_requirement_segment(parameter_binding, &state, segment) {
-                    Ok(evaluated) => {
-                        let (start, end) = evaluated.range.retained_bounds();
-                        let span = match (
-                            start.operand_view().written_input_view().written_word32(),
-                            end.operand_view().written_input_view().written_word32(),
-                        ) {
-                            (Some(start), Some(end)) => {
-                                // Bounds are signed: `p[-2..0]` holds two cells.
-                                let (start, end) = (start as i32, end as i32);
-                                if end <= start {
-                                    continue;
-                                }
-                                end.abs_diff(start)
-                                    .checked_mul(element_width)
-                                    .ok_or_else(|| {
-                                        ClickError::new(
-                                            "`uninitialized` segment overflows byte count",
-                                        )
-                                    })?
+            let start_under = |premises: &PureFactContext| {
+                evaluate_requirement_segment_start(
+                    parameter_binding,
+                    &state,
+                    segment,
+                    element_width,
+                    premises,
+                )
+            };
+            let evaluated = evaluate_requirement_segment(parameter_binding, &state, segment)
+                .or_else(|message| match start_under(&PureFactContext::new()) {
+                    Ok(_) => Err(message),
+                    Err(_) => evaluate_requirement_segment_under(
+                        parameter_binding,
+                        &state,
+                        segment,
+                        &premises,
+                    ),
+                });
+            let (start, span) = match evaluated {
+                Ok(evaluated) => {
+                    let (start, end) = evaluated.range.retained_bounds();
+                    let span = match (
+                        start.operand_view().written_input_view().written_word32(),
+                        end.operand_view().written_input_view().written_word32(),
+                    ) {
+                        (Some(start), Some(end)) => {
+                            // Bounds are signed: `p[-2..0]` holds two cells.
+                            let (start, end) = (start as i32, end as i32);
+                            if end <= start {
+                                continue;
                             }
-                            _ => SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN,
-                        };
-                        let start = evaluated.written_start_pointer();
-                        (start, span)
-                    }
-                    // Wide bounds, such as `buffer[0..size]` with a `uint64`
-                    // size: mark from the start, or from the base, which covers
-                    // the segment.
-                    Err(_) => {
-                        let start = evaluate_requirement_segment_start(
-                            parameter_binding,
-                            &state,
-                            segment,
-                            element_width,
-                        )
+                            end.abs_diff(start)
+                                .checked_mul(element_width)
+                                .ok_or_else(|| {
+                                    ClickError::new("`uninitialized` segment overflows byte count")
+                                })?
+                        }
+                        _ => SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN,
+                    };
+                    let start = evaluated.written_start_pointer();
+                    (start, span)
+                }
+                // Wide bounds, such as `buffer[0..size]` with a `uint64`
+                // size: mark from the start, or from the base, which covers
+                // the segment.
+                Err(_) => {
+                    let start = start_under(&PureFactContext::new())
+                        .or_else(|_| start_under(&premises))
                         .map_err(|message| {
                             ClickError::new(format!(
                                 "could not lower `{}`: {message}",
                                 crate::surface::diagnostics::describe_contract_segment(segment)
                             ))
                         })?;
-                        (start, SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN)
-                    }
-                };
+                    (start, SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN)
+                }
+            };
             memory = memory.with_uninitialized_object(start, span);
         }
     }

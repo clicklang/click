@@ -8,8 +8,10 @@
 # `json-c-array-list`, `json-c-array-index`, `json-c-array-delete-tail`,
 # `json-c-array-delete-invalid`, `json-c-string-length`, `json-c-string-data`,
 # `json-c-string-getter`, `json-c-printbuf`, `json-c-printbuf-new`,
-# `json-c-printbuf-append`, `json-c-encode-null`, `json-c-encode-boolean`, or
-# `json-c-encode-string-plain`.
+# `json-c-printbuf-append`, `json-c-encode-null`,
+# `json-c-encode-boolean`, `json-c-encode-string-plain`,
+# `json-c-encode-string-escapes`, `json-c-object-types`,
+# `json-c-tokener-utf8`, or `json-c-tokener-accessors`.
 # With none, all of them run.
 # The upstream repositories are fetched at their pinned commits into
 # `$CLICK_INTEGRATION_CACHE` (default `~/.cache/click/integrations`), which
@@ -41,6 +43,10 @@ proofs=(
     "json-c-encode-null|json-c|https://github.com/json-c/json-c.git|05180c1fa385eb39274cf0a17223da1b82832773|json-c/verify.sh encode-null"
     "json-c-encode-boolean|json-c|https://github.com/json-c/json-c.git|05180c1fa385eb39274cf0a17223da1b82832773|json-c/verify.sh encode-boolean"
     "json-c-encode-string-plain|json-c|https://github.com/json-c/json-c.git|05180c1fa385eb39274cf0a17223da1b82832773|json-c/verify.sh encode-string-plain"
+    "json-c-encode-string-escapes|json-c|https://github.com/json-c/json-c.git|05180c1fa385eb39274cf0a17223da1b82832773|json-c/verify.sh encode-string-escapes"
+    "json-c-object-types|json-c|https://github.com/json-c/json-c.git|05180c1fa385eb39274cf0a17223da1b82832773|json-c/verify.sh object-types"
+    "json-c-tokener-utf8|json-c|https://github.com/json-c/json-c.git|05180c1fa385eb39274cf0a17223da1b82832773|json-c/verify.sh tokener-utf8"
+    "json-c-tokener-accessors|json-c|https://github.com/json-c/json-c.git|05180c1fa385eb39274cf0a17223da1b82832773|json-c/verify.sh tokener-accessors"
 )
 
 selected=("$@")
