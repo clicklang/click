@@ -1095,6 +1095,10 @@ pub(in crate::kernel) enum InstanceOrigin {
     Given(Arc<GivenInstances>, imbl::OrdSet<super::Address>),
     /// Anything.
     Unknown,
+    /// Blocks that all count as freed under every name the path had for them.
+    /// The path never takes that back, and a join keeps what one arm says, so
+    /// nothing more is to be found here.
+    Ended,
 }
 
 impl InstanceOrigin {
@@ -1726,6 +1730,14 @@ impl PathLink {
         origin: InstanceOrigin,
     ) {
         self.witness_names_mut().origins.insert(instance, origin);
+    }
+
+    /// Record that every name of what `instances` hid counts as freed here.
+    pub(in crate::kernel) fn record_ended(&mut self, instances: Vec<super::HeldInstance>) {
+        for instance in instances {
+            crate::instrumentation::record_deterministic_work(1);
+            self.record_origin(instance, InstanceOrigin::Ended);
+        }
     }
 
     /// Lists `instance` among those of this path. Unless its origin was

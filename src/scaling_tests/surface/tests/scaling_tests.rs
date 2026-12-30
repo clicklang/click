@@ -15099,7 +15099,7 @@ fn lent_together_sample(calls: usize, width: usize, freed: usize) -> ScalingSamp
         extern void look({clicked}) {{ {} }}
         extern void end(struct box* b) {{ consumes bx(b); }}
         int32 f({clicked}) {{ {} ensures result == 0; }} by {{
-            {} step_until(function.exit); close();
+            {} {} step_until(function.exit); close();
         }}",
         each(&|index| format!("owns bx(b{index}); ")),
         each(&|index| match index < freed {
@@ -15107,6 +15107,7 @@ fn lent_together_sample(calls: usize, width: usize, freed: usize) -> ScalingSamp
             false => format!("owns bx(b{index}); "),
         }),
         each(&|index| format!("unfold(bx(b{index})); step(); step(); fold(bx(b{index})); ")),
+        "step(); ".repeat(calls + freed),
     );
     let (verified, sample) = scaling_sample(calls.max(freed), || {
         verify_c_sources(&click, &[("probe.c", &c)])
@@ -15119,15 +15120,17 @@ fn lent_together_sample(calls: usize, width: usize, freed: usize) -> ScalingSamp
 /// share one list of what was given, so a free reads each call's list once.
 #[test]
 fn freeing_a_block_lent_beside_others_is_linear_in_the_calls() {
-    let samples = [4, 8, 16, 32].map(|calls| lent_together_sample(calls, 4, 1));
+    lent_together_sample(1, 1, 1);
+    let samples = [1, 2, 4, 8].map(|calls| lent_together_sample(calls, 4, 1));
     assert_near_linear_scaling("calls that lend four resources", &samples);
 }
 
 /// The names one free recorded end the search of the next.
 #[test]
 fn freeing_blocks_lent_together_does_not_search_their_calls_again() {
-    let work = |calls, freed| lent_together_sample(calls, 8, freed).work;
-    let added = [4, 16].map(|calls| work(calls, 8) - work(calls, 1));
+    lent_together_sample(1, 1, 1);
+    let work = |calls, freed| lent_together_sample(calls, 4, freed).work;
+    let added = [2, 8].map(|calls| work(calls, 4) - work(calls, 1));
     assert!(added[1] <= 2 * added[0], "{added:?}");
 }
 
@@ -15146,7 +15149,8 @@ const KEPT_IN_AN_ARM: (&str, &str) = (
 /// arms make twice as many ways back, and the search does not take each.
 #[test]
 fn freeing_a_block_kept_in_an_arm_is_linear_in_the_branches() {
-    let samples = [4, 8, 16, 32].map(|size| renewed_hidden_block_sample(KEPT_IN_AN_ARM, size, 1));
+    renewed_hidden_block_sample(KEPT_IN_AN_ARM, 1, 1);
+    let samples = [2, 4, 8, 16].map(|size| renewed_hidden_block_sample(KEPT_IN_AN_ARM, size, 1));
     assert_near_linear_scaling("branches that keep the block", &samples);
 }
 

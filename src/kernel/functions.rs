@@ -5540,7 +5540,7 @@ fn execute_verified_function_applications_with_suspension(
             retired_allocations,
             retired_apart_from_views,
             continued_tokens,
-            exchange,
+            mut exchange,
         } = match allocation_delta {
             Ok(result) => result,
             Err(VerifiedAllocationDeltaError::Runtime(error)) => {
@@ -5572,6 +5572,8 @@ fn execute_verified_function_applications_with_suspension(
                 .path_link_mut()
                 .record_kept_block(*returned, block.clone());
         }
+        let ended = std::mem::take(&mut exchange.ended);
+        post_state.path_link_mut().record_ended(ended);
         // A lock gives back what any owner left there.
         if transfer.guard_call.is_none() {
             let origin = exchange.origin(&transfer.callee_resources, interface);
@@ -13178,6 +13180,8 @@ pub(in crate::kernel) struct HiddenBlocksAtLoop {
     pub(in crate::kernel) names: Vec<Address>,
     /// The hidden pointers of the head that are of a kept block, with its name.
     pub(in crate::kernel) continued: Vec<(Variable, Address)>,
+    /// The instances whose blocks are all among `left_behind`.
+    pub(in crate::kernel) ended: Vec<HeldInstance>,
 }
 
 /// The blocks the resources `before` hid, each as they spell it and as the
@@ -13224,6 +13228,7 @@ pub(in crate::kernel) fn hidden_blocks_left_behind(
     let mut kept_names = imbl::OrdSet::new();
     let mut continued = Vec::new();
     let mut names = Vec::new();
+    let mut given_up = Vec::new();
     let mut size = None;
     for (pointer, bytes) in before
         .owned_allocation_tokens()
@@ -13260,25 +13265,43 @@ pub(in crate::kernel) fn hidden_blocks_left_behind(
                 kept_names.insert(name.clone());
                 kept_names.extend(entry.names_of_same_witness(name));
             } else {
-                let earlier = entry.earlier_names_of(name, assumptions, &[outside]);
-                left.extend(earlier.into_iter().map(|name| (name, bytes.clone())));
-                left.push((name.clone(), bytes.clone()));
+                given_up.push((name.clone(), bytes.clone()));
             }
         }
         names.extend(called);
         size.get_or_insert(bytes);
     }
+    left.extend(
+        (given_up
+            .iter()
+            .filter(|(name, _)| !kept_names.contains(name)))
+        .cloned(),
+    );
+    let mut ended = Vec::new();
+    let mut end = |earlier: earlier_names::EarlierNames, size: &AllocationSize| {
+        let earlier = earlier.only(|name| !kept_names.contains(name));
+        left.extend(earlier.names.into_iter().map(|name| (name, size.clone())));
+        ended.extend(earlier.ended);
+    };
+    for (size, blocks) in earlier_names::blocks_by_size(given_up) {
+        end(
+            entry.earlier_names_of(blocks, assumptions, &[outside]),
+            &size,
+        );
+    }
     if !shows_all {
         let size = size.unwrap_or_else(|| AllocationSize::int32(1));
-        let all = entry.names_hidden_in(&instances, assumptions, &[outside]);
-        left.extend(all.into_iter().map(|name| (name, size.clone())));
+        end(
+            entry.names_hidden_in(&instances, assumptions, &[outside]),
+            &size,
+        );
     }
-    left.retain(|(name, _)| !kept_names.contains(name));
     HiddenBlocksAtLoop {
         left_behind: left,
         kept: kept_names,
         names,
         continued,
+        ended,
     }
 }
 
@@ -13527,11 +13550,15 @@ fn apply_verified_heap_allocation_delta(
         possibly_freed.extend(
             ties.possible_names_of(&block.base, &[])
                 .into_iter()
-                .chain(mutex_state.earlier_names_of(
-                    &block.base,
-                    &block.known,
-                    &[preserved_caller_resources, output_resources],
-                ))
+                .chain(
+                    mutex_state
+                        .earlier_names_of(
+                            [block.base.clone()],
+                            &block.known,
+                            &[preserved_caller_resources, output_resources],
+                        )
+                        .names,
+                )
                 .map(|name| (name, block.bytes.clone())),
         );
         let range = block.bytes.byte_range(block.base.clone());
@@ -14056,19 +14083,17 @@ fn apply_verified_heap_allocation_delta(
             })?;
     }
     let held = [preserved_caller_resources, output_resources];
-    for (block, bytes) in ended {
-        possibly_freed.extend(
-            mutex_state
-                .earlier_names_of(&block, &allocation_assumptions, &held)
-                .into_iter()
-                .filter(|name| {
-                    !exchange.came_back.contains(name)
-                        && held
-                            .iter()
-                            .all(|held| !held.holds_byte_at(name, &allocation_assumptions))
-                })
-                .map(|name| (name, bytes.clone())),
-        );
+    for (bytes, blocks) in earlier_names::blocks_by_size(ended) {
+        let earlier = mutex_state
+            .earlier_names_of(blocks, &allocation_assumptions, &held)
+            .only(|name| {
+                !exchange.came_back.contains(name)
+                    && held
+                        .iter()
+                        .all(|held| !held.holds_byte_at(name, &allocation_assumptions))
+            });
+        possibly_freed.extend(earlier.names.into_iter().map(|name| (name, bytes.clone())));
+        exchange.ended.extend(earlier.ended);
     }
     for block in possibly_freed {
         crate::instrumentation::record_deterministic_work(1);
@@ -14127,6 +14152,8 @@ struct HiddenBlockExchange {
     kept: Vec<(Variable, Address)>,
     /// Every name of a block that is shown to have come back.
     came_back: imbl::OrdSet<Address>,
+    /// The instances whose blocks have all ended.
+    ended: Vec<HeldInstance>,
 }
 
 impl HiddenBlockExchange {

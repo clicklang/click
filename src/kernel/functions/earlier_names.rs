@@ -125,6 +125,44 @@ impl ShownApart {
     }
 }
 
+/// What ends with a block.
+#[derive(Default)]
+pub(in crate::kernel) struct EarlierNames {
+    pub(in crate::kernel) names: Vec<Address>,
+    /// The instances the search went through, when it left no name out: once
+    /// `names` count as freed, these have none that does not. Empty otherwise.
+    pub(in crate::kernel) ended: Vec<HeldInstance>,
+}
+
+/// The blocks of each size, for one search each, in the order given.
+pub(in crate::kernel) fn blocks_by_size(
+    blocks: Vec<(Address, AllocationSize)>,
+) -> Vec<(AllocationSize, Vec<Address>)> {
+    let mut at = HashMap::new();
+    let mut by_size = Vec::<(AllocationSize, Vec<Address>)>::new();
+    for (block, bytes) in blocks {
+        crate::instrumentation::record_deterministic_work(1);
+        let index = *at.entry(bytes.clone()).or_insert_with(|| {
+            by_size.push((bytes, Vec::new()));
+            by_size.len() - 1
+        });
+        by_size[index].1.push(block);
+    }
+    by_size
+}
+
+impl EarlierNames {
+    /// Only the names that `ends` holds of.
+    pub(in crate::kernel) fn only(mut self, ends: impl Fn(&Address) -> bool) -> Self {
+        let found = self.names.len();
+        self.names.retain(ends);
+        if self.names.len() < found {
+            self.ended.clear();
+        }
+        self
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Earlier {
     Block(Address),
@@ -153,7 +191,7 @@ fn witness_of(variable: Variable) -> Option<NamedWitness> {
 }
 
 impl ExecutionState {
-    /// The names that end with the block at `block`. Every way a block can end
+    /// The names that end with the blocks at `blocks`, theirs included. Every way a block can end
     /// asks this: a `free`, a call that takes or may take it, and a loop whose
     /// passes may end it.
     ///
@@ -163,15 +201,17 @@ impl ExecutionState {
     /// be is one that `held` still has. A name that already counts as freed
     /// ends the search, as its own earlier names were recorded with it.
     ///
-    /// The work is one visit for each instance the block's may have been since
-    /// then, and all of the path's when one is unknown.
+    /// The work is one visit for each instance the blocks' may have been since
+    /// then, and all of the path's when one is unknown. The caller records what
+    /// ended ([`PathLink::record_ended`]), so that no later search repeats it.
     pub(in crate::kernel) fn earlier_names_of(
         &self,
-        block: &Address,
+        blocks: impl IntoIterator<Item = Address>,
         assumptions: &PureFactContext,
         held: &[&ResourceContext],
-    ) -> Vec<Address> {
-        self.earlier_names(vec![Earlier::Block(block.clone())], assumptions, held)
+    ) -> EarlierNames {
+        let blocks = blocks.into_iter().map(Earlier::Block).collect();
+        self.earlier_names(blocks, assumptions, held)
     }
 
     /// Every name of what `instances` hide.
@@ -180,7 +220,7 @@ impl ExecutionState {
         instances: &[HeldInstance],
         assumptions: &PureFactContext,
         held: &[&ResourceContext],
-    ) -> Vec<Address> {
+    ) -> EarlierNames {
         let all = instances.iter().copied().map(Earlier::In).collect();
         self.earlier_names(all, assumptions, held)
     }
@@ -216,7 +256,7 @@ impl ExecutionState {
         asked: Vec<Earlier>,
         assumptions: &PureFactContext,
         held: &[&ResourceContext],
-    ) -> Vec<Address> {
+    ) -> EarlierNames {
         let link = self.path_link();
         let first: BTreeSet<_> = asked.iter().cloned().collect();
         let mut pending: Vec<_> = asked
@@ -224,6 +264,7 @@ impl ExecutionState {
             .map(|earlier| (earlier, imbl::OrdSet::new()))
             .collect();
         let mut names = BTreeSet::new();
+        let mut left_one_out = false;
         let mut reached = BTreeMap::<_, ShownApart>::new();
         while let Some((earlier, not)) = pending.pop() {
             crate::instrumentation::record_deterministic_work(1);
@@ -243,15 +284,18 @@ impl ExecutionState {
             match earlier {
                 Earlier::Block(address) => {
                     if !asked {
+                        if self.memory().is_recorded_freed(&address) {
+                            continue;
+                        }
                         if not.contains(&address)
-                            || self.memory().is_recorded_freed(&address)
                             || hidden_pointer_block(&address)
                                 .is_some_and(|variable| self.is_kept_in(variable, held))
                         {
+                            left_one_out = true;
                             continue;
                         }
-                        names.insert(address.clone());
                     }
+                    names.insert(address.clone());
                     let equal =
                         assumptions.stated_pointers_in_new_class(&address, &mut BTreeSet::new());
                     let hidden: BTreeSet<_> = std::iter::once(&address)
@@ -277,7 +321,12 @@ impl ExecutionState {
                     }
                 }
                 Earlier::In(instance) => {
+                    let origin = link.origin_of(instance);
+                    if origin == InstanceOrigin::Ended {
+                        continue;
+                    }
                     if !asked && is_still_held(link, instance, held) {
+                        left_one_out = true;
                         continue;
                     }
                     let hidden = pointers_hidden_in(link, instance, None);
@@ -285,8 +334,8 @@ impl ExecutionState {
                     let inner = instance.inner().into_iter();
                     let inner = inner.chain(link.nested_instances(instance));
                     found.extend(inner.map(Earlier::In));
-                    match link.origin_of(instance) {
-                        InstanceOrigin::New | InstanceOrigin::Folded => {}
+                    match origin {
+                        InstanceOrigin::New | InstanceOrigin::Folded | InstanceOrigin::Ended => {}
                         InstanceOrigin::Given(given, others) => {
                             // This one hides none of `others`, unless its own
                             // witness, found above, was shown to be one.
@@ -307,7 +356,15 @@ impl ExecutionState {
             }
             pending.extend(found.into_iter().map(|earlier| (earlier, not.clone())));
         }
-        names.into_iter().collect()
+        let ended = reached.into_keys().filter_map(|earlier| match earlier {
+            // One at a clause of another ends with the other.
+            Earlier::In(instance) if !left_one_out && instance.place().is_none() => Some(instance),
+            _ => None,
+        });
+        EarlierNames {
+            names: names.into_iter().collect(),
+            ended: ended.collect(),
+        }
     }
 
     /// Records the earlier names of a block freed here as possibly freed,
@@ -319,11 +376,10 @@ impl ExecutionState {
         assumptions: &PureFactContext,
     ) {
         let earlier = self
-            .earlier_names_of(block, assumptions, &[self.resources()])
-            .into_iter()
-            .filter(|name| !self.resources().holds_byte_at(name, assumptions))
-            .map(|name| (name, bytes.clone()))
-            .collect();
-        self.note_possibly_freed(earlier);
+            .earlier_names_of([block.clone()], assumptions, &[self.resources()])
+            .only(|name| !self.resources().holds_byte_at(name, assumptions));
+        let names = earlier.names.into_iter();
+        self.note_possibly_freed(names.map(|name| (name, bytes.clone())).collect());
+        self.path_link_mut().record_ended(earlier.ended);
     }
 }

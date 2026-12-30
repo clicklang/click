@@ -6424,6 +6424,7 @@ pub(super) fn prepare_loop_top_state(
             let head = top_state.clone();
             top_state.note_possibly_freed(blocks.left_behind);
             top_state.continue_held_since(&head);
+            top_state.path_link_mut().record_ended(blocks.ended);
         }
         let link = top_state.path_link_mut();
         for (now, before) in blocks.continued {
