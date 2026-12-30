@@ -5115,3 +5115,4 @@ generated in resource bodies. Speed not measured.
 - 07:00 (real, 12-30): **row 565** (7): a block a call only MAY have freed gets no earlier names (539 covers certain frees): pointer read before an intervening call stays usable; UB; 12 of 12 correct partners verify → 7 after 498, with 17's 561 if one change closes both.
 - 07:02 (real, 12-30): 550: full round clean on 349e82d2c5; conflict with 539 resolved = 87e9b6eca3 (27, local): targeted tests, push, then I open it, CI runs the gate, 23 attacks. Then rest of 515, C, 501 E one by one.
 - 07:05 (real, 12-30): 23 clears 446 rejoining 743dda6a25: 0 of 2,774 wrong; 1 of 367 correct lost (search budget; way round), 249 gained → waits for 19's round.
+- 07:07 (real, 12-30): merged #8263 554+557 (33rd tonight). #8264 queued.
