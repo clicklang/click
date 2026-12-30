@@ -15660,6 +15660,13 @@ fn a_loop_that_replaces_a_block_on_its_way_out_costs_its_ways_out() {
 /// holders it borrows, each owning the block its cell points to, while the
 /// caller holds `kept` others.
 fn work_of_lending_holders(lent: usize, kept: usize) -> usize {
+    work_of_giving_holders("owns", lent, kept, "verified call replaced blocks")
+}
+
+/// The work of `operation` in one call that takes `lent` holders by `clause`,
+/// while the caller holds `kept` others. A holder that the call does not give
+/// back names its block in a field.
+fn work_of_giving_holders(clause: &str, lent: usize, kept: usize, operation: &str) -> usize {
     use crate::instrumentation::{VerificationEvent, collect};
 
     let all = lent + kept;
@@ -15669,13 +15676,19 @@ fn work_of_lending_holders(lent: usize, kept: usize) -> usize {
         pointers(all, ", ", |i| format!("struct box *b{i}")),
         pointers(lent, ", ", |i| format!("b{i}")),
     );
-    let owns = |count| pointers(count, "\n", |i| format!("    owns x{i}: holder(b{i});"));
+    let clauses = |count| {
+        pointers(count, "\n", |i| {
+            let clause = if i < lent { clause } else { "owns" };
+            format!("    {clause} x{i}: holder(b{i});")
+        })
+    };
     let parameters = |count| pointers(count, ", ", |i| format!("struct box* b{i}"));
     let source = format!(
         r#"verifying "probe.c";
 resource blk(q: int32*) {{ field v: int32; owns q[0..1]; owns allocation(q, 4); fact q != 0; }}
 resource holder(b: struct box*) {{
     field w: int32;
+    {}
     owns b->cell;
     owns in: blk(b->cell);
     fact in.v == w;
@@ -15691,10 +15704,15 @@ void f({}) {{
     close();
 }}
 "#,
+        if clause == "owns" {
+            ""
+        } else {
+            "field c: int32*; fact b->cell == c;"
+        },
         parameters(lent),
-        owns(lent),
+        clauses(lent),
         parameters(all),
-        owns(all),
+        clauses(all),
         pointers(lent, ", ", |i| format!("x{i}: x{i}")),
     );
     let (verified, events) = collect(|| verify_c_sources(&source, &[("probe.c", &c)]));
@@ -15702,9 +15720,7 @@ void f({}) {{
     events
         .iter()
         .filter_map(|event| match event {
-            VerificationEvent::OperationFinished { name, work, .. }
-                if name == "verified call replaced blocks" =>
-            {
+            VerificationEvent::OperationFinished { name, work, .. } if name == operation => {
                 Some(*work)
             }
             _ => None,
@@ -15725,6 +15741,27 @@ fn a_call_that_borrows_holders_costs_what_it_borrows() {
         "the check grows faster than what the call borrows: {lent:?}"
     );
     let kept = [2, 4, 8, 16].map(|size| work_of_lending_holders(1, size));
+    assert!(
+        kept[0] > 0 && kept[3] <= kept[0] + 64,
+        "the check grows with what the caller keeps: {kept:?}"
+    );
+}
+
+/// Finding the names that the fields of the resources a call takes give to the
+/// blocks it frees costs in line with them, and nothing for those the caller keeps.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: a debug verify per size"]
+fn a_call_that_takes_holders_costs_what_it_takes() {
+    let work =
+        |taken, kept| work_of_giving_holders("consumes", taken, kept, "verified call named blocks");
+    let taken = [4, 8, 16].map(|size| work(size, 0));
+    let [first, second, third] = taken;
+    assert!(
+        first > 0 && third - second <= 3 * (second - first) + 64,
+        "the check grows faster than what the call takes: {taken:?}"
+    );
+    let kept = [2, 4, 8, 16].map(|size| work(1, size));
     assert!(
         kept[0] > 0 && kept[3] <= kept[0] + 64,
         "the check grows with what the caller keeps: {kept:?}"

@@ -1321,6 +1321,23 @@ impl<'a> OwnersAtAddress<'a> {
     }
 }
 
+/// The pointers among the fields of `fold`.
+pub(in crate::kernel) fn pointer_fields(fold: &ResourceFact) -> impl Iterator<Item = &Pointer> {
+    let fields = match fold.resource() {
+        Resource::Instance(instance) => Some(instance.fields().iter()),
+        _ => None,
+    };
+    fields
+        .into_iter()
+        .flatten()
+        .filter_map(|field| match field {
+            crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(pointer)) => {
+                Some(pointer)
+            }
+            _ => None,
+        })
+}
+
 /// `lost` with each block also at the pointer fields of `folds` that
 /// `assumptions` prove equal to its pointer. A path may know a pointer only by
 /// such a field, as after `ensures result == h.q`, while the body's `fact
@@ -1340,18 +1357,8 @@ pub(in crate::kernel) fn at_equal_fields<'a>(
     };
     let mut fields = Vec::new();
     for fact in folds {
-        if let Resource::Instance(instance) = fact.resource() {
-            for (value, _) in instance
-                .fields()
-                .iter()
-                .zip(instance.schema().fields().iter())
-            {
-                if let crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(pointer)) =
-                    value
-                {
-                    fields.push((register(pointer.address()), pointer.address().clone()));
-                }
-            }
+        for pointer in pointer_fields(fact) {
+            fields.push((register(pointer.address()), pointer.address().clone()));
         }
     }
     let blocks: Vec<_> = lost

@@ -228,6 +228,10 @@ could own at its own parameter is not counted as freed, as when a push says
 `ensures result == n` and gives back `list_at(result)`
 (`mdtests/a_node_stays_usable_while_a_returned_list_may_hold_it.md`,
 `mdtests/a_node_is_not_usable_after_a_call_returns_a_list_that_owns_no_block.md`).
+A call that takes a resource and frees its block frees every pointer known to be
+equal to a field that the body ties to that block, as `fact o->item == item` does. A
+pointer tied to a field of another resource stays usable
+(`mdtests/a_pointer_tied_to_the_field_of_another_owner_is_used_after_a_call_frees_a_block.md`).
 If the contract does not say whether `result` is `x`, pointers into the block at
 `x` are not refused, which is a known unsound gap. Write `ensures result == x`
 or `ensures result != x` where one of them holds.

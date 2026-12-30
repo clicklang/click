@@ -5925,8 +5925,10 @@ fn execute_verified_function_applications_with_suspension(
             &entry_state,
             &effective_assumptions,
         );
-        if !given_up.is_empty() {
-            let unowned = blocks_left_unowned(
+        let unowned = if given_up.is_empty() {
+            Vec::new()
+        } else {
+            blocks_left_unowned(
                 given_up,
                 allocations_given_up(
                     consumed(),
@@ -5939,9 +5941,31 @@ fn execute_verified_function_applications_with_suspension(
                 definitions,
                 &post_state,
                 &assumptions_with_path_context(&effective_assumptions, &facts, &obligations),
-            );
-            post_state.note_possibly_freed(unowned);
-        }
+            )
+        };
+        // The path may know a freed block only by the field its fold gives it.
+        crate::instrumentation::measure_operation(
+            name,
+            "verified function rule application",
+            "verified call named blocks",
+            || {
+                let named = || consumed().filter(|fact| pointer_fields(fact).next().is_some());
+                let mut gone = unowned;
+                if named().next().is_none() {
+                    post_state.note_possibly_freed(gone);
+                    return;
+                }
+                let freed = post_state.memory();
+                gone.extend(freed.blocks_freed_since(caller_state.memory()));
+                if gone.is_empty() {
+                    return;
+                }
+                let known =
+                    assumptions_with_path_context(&effective_assumptions, &facts, &obligations);
+                let known = with_fold_facts(known, named(), definitions, &entry_state);
+                post_state.note_possibly_freed(at_equal_fields(gone, named(), &known));
+            },
+        );
         // A fold the call was lent may own another block when it comes back.
         crate::instrumentation::measure_operation(
             name,
@@ -12869,8 +12893,8 @@ mod given_up_folds;
 pub(in crate::kernel) use given_up_folds::{
     AllocationsByAddress, KeptByLoop, allocations_given_up, at_equal_fields, blocks_by_case,
     blocks_held, blocks_left_unowned, blocks_not_shown_held, blocks_of_folds, describe_after_marks,
-    folds_given_back, owns_only_definite_blocks, pointers_shown_held, starts_not_held,
-    with_fold_facts,
+    folds_given_back, owns_only_definite_blocks, pointer_fields, pointers_shown_held,
+    starts_not_held, with_fold_facts,
 };
 mod heap_retirement;
 pub(in crate::kernel) use heap_retirement::{
