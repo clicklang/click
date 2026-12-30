@@ -5112,3 +5112,4 @@ generated in resource bodies. Speed not measured.
 - 06:59 (real, 12-30): **521 = 365af7d618 (12)**: 0 correct lost, 13 wrong lock programs refused; read; PR opened. 518: ~25 lines built, wide count running; 1 checked-in test hit (its extern contract is impossible for any body). 26's 138238e62d: 42 losses back, but 35 NEW correct ones refused → 26.
 - 06:59 (real, 12-30): merged #8259 544+printers (31st tonight). #8263 554 queued, #8262 542 queued. 521 = PR #8265. 558: an explicit cast dropping volatile stays a stated limit (decided by me).
 - 07:00 (real, 12-30): merged #8262 542 (32nd tonight). 543 next (20).
+- 07:00 (real, 12-30): **row 565** (7): a block a call only MAY have freed gets no earlier names (539 covers certain frees): pointer read before an intervening call stays usable; UB; 12 of 12 correct partners verify → 7 after 498, with 17's 561 if one change closes both.
