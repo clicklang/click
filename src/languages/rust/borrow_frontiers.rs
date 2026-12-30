@@ -1116,7 +1116,7 @@ mod tests {
             records: vec![],
             enums: vec![],
             enum_templates: Default::default(),
-            generic_drops: Default::default(),
+            contract_methods: Default::default(),
             value_layouts: vec![],
             functions: vec![f],
         }

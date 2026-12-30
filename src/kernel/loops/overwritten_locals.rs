@@ -290,6 +290,7 @@ fn frees_last(
         | ProgramStatement::ThrowOpaque(_) => *open = None,
         ProgramStatement::TypedStore { value_type, .. } if !value_type.is_pointer() => {}
         ProgramStatement::Skip
+        | ProgramStatement::DeclareStatic { .. }
         | ProgramStatement::Declare { .. }
         | ProgramStatement::Assert { .. }
         | ProgramStatement::LoopTest { .. }
@@ -520,6 +521,7 @@ fn reads_before_assignment(
             Reached::Only(_) => {}
         },
         ProgramStatement::Skip
+        | ProgramStatement::DeclareStatic { .. }
         | ProgramStatement::Declare { .. }
         | ProgramStatement::Assert { .. }
         | ProgramStatement::LoopTest { .. }

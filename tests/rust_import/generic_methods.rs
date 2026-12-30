@@ -77,7 +77,7 @@ impl<T: Copy> borrow::Cell<T> {
 }
 impl borrow::Plain {
     fn keep<U>(&self, x: U) -> U { views *self; ensures result == x; }
-    fn finish<U>(&self, x: U) -> u32 { views *self; ensures result == 5u32; }
+    fn finish<U>(&self, x: U) -> u32 { views *self; requires Destruct::ready<U>(x); ensures result == 5u32; }
 }
 fn borrow::field(c: &borrow::Cell<u32>) -> u32 { views *c; ensures result == c.held; }
 fn borrow::argument(c: &borrow::Cell<u32>) -> u8 { views *c; ensures result == 7u8; }
