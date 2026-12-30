@@ -2438,6 +2438,9 @@ pub(crate) struct StableViewTransferPlan {
 
 /// A caller's owned memory a call borrowed several pieces of.
 ///
+/// A piece the call exchanges, as `consumes` and `produces uninitialized` of
+/// one range do, comes back like a borrowed one.
+///
 /// Lending one piece splits its owner into what lies before and after it.
 /// Which of the two holds a second piece is a fact about the order of the two
 /// positions, and separation does not state one. So the owner is not split:
@@ -2452,6 +2455,8 @@ pub(crate) struct SetAsideOwner {
     /// The call also views the owner, which backs that borrow. Recovering the
     /// borrow is then what brings it back.
     backs_a_view: bool,
+    /// The call took a piece and may hand it back unwritten.
+    exchanged: bool,
 }
 
 impl SetAsideOwner {
@@ -2475,11 +2480,18 @@ impl SetAsideOwner {
         resources
             .without_returned_memory_pieces(&self.pieces)
             .map(|resources| {
-                if self.backs_a_view {
-                    Ok(resources)
+                let resources = if self.backs_a_view {
+                    resources
                 } else {
-                    resources.restore_checked_escrow(&self.owner, assumptions)
-                }
+                    resources.restore_checked_escrow(&self.owner, assumptions)?
+                };
+                // Which bytes of the owner the piece is depends on an order
+                // nothing states, so no part of the owner is known written.
+                Ok(if self.exchanged {
+                    resources.without_written_claim_of(self.owner.occurrence())
+                } else {
+                    resources
+                })
             })
             .transpose()
     }
@@ -2494,6 +2506,7 @@ struct LentPieces {
     unrestorable: bool,
     set_aside: bool,
     backs_a_view: bool,
+    exchanged: bool,
 }
 
 impl LentPieces {
@@ -3615,6 +3628,7 @@ pub(crate) fn plan_stable_view_transfer_with_bindings_and_composites_for_worker(
         composite_backings,
         split_reborrowed_views,
         None,
+        &BTreeSet::new(),
     )
 }
 
@@ -3629,7 +3643,15 @@ pub(crate) fn plan_stable_view_transfer_with_guard_inputs(
     composite_backings: &BTreeMap<ResourceOccurrenceId, CompositeBorrowBacking>,
     split_reborrowed_views: bool,
     guard_inputs: Option<&BTreeMap<usize, Arc<MemoryRange>>>,
+    exchanged_inputs: &BTreeSet<usize>,
 ) -> Result<StableViewTransferPlan, StableViewPlanError> {
+    // Whether the caller has this requirement's memory back after the call.
+    let comes_back = |requirement: &CheckedResourceFact| {
+        requirement.role == ResourceTransferRole::Borrow
+            || requirement
+                .section_index
+                .is_some_and(|index| exchanged_inputs.contains(&index))
+    };
     if guard_inputs.is_some() && split_reborrowed_views {
         return Err(StableViewPlanError::InvalidRequirement);
     }
@@ -3935,7 +3957,7 @@ pub(crate) fn plan_stable_view_transfer_with_guard_inputs(
         // the caller held before the call, beside what that owner has lent.
         let set_aside = if direct.is_none()
             && !split_reborrowed_views
-            && requirement.role == ResourceTransferRole::Borrow
+            && comes_back(requirement)
             && requirement.fact.memory_own_range().is_some()
             && let Some((owner, owned)) =
                 caller_resources.directly_supporting_owned_entry(&requirement.fact, assumptions)
@@ -4076,7 +4098,8 @@ pub(crate) fn plan_stable_view_transfer_with_guard_inputs(
         let origin = split_origins.origin_of(occurrence);
         if requirement.fact.memory_own_range().is_some() {
             let lent = lent_pieces.entry(origin).or_default();
-            lent.unrestorable |= requirement.role != ResourceTransferRole::Borrow;
+            lent.unrestorable |= !comes_back(requirement);
+            lent.exchanged |= requirement.role != ResourceTransferRole::Borrow;
             lent.pieces.push(requirement.fact.clone());
         }
         if is_set_aside {
@@ -4910,6 +4933,7 @@ pub(crate) fn plan_stable_view_transfer_with_guard_inputs(
                     ),
                     pieces: lent.pieces,
                     backs_a_view: lent.backs_a_view,
+                    exchanged: lent.exchanged,
                 })
             })
             .collect(),

@@ -25,6 +25,8 @@ void buffer(unsigned char *p, unsigned long n) {
 ```
 
 ```click
+import click::bytes;
+
 verifying "empty.c";
 
 int32 empty(uint8* p, const uint8* q) {
@@ -38,12 +40,42 @@ void some(uint8* p, const uint8* q, uint64 n) {
     owns p[0..n];
     views q[0..n];
     ensures 0 == 0;
+} by {
+    step_until(call(memcpy, 0).entry);
+    have forall (k: uint64) { 0u64 <= k and k < n implies defined(q[k]) } by {
+        intro() {
+            intro() {
+                have 0u64 <= k and k < n by { close(); }
+                instantiate(at(function.entry, forall (k: uint64) { 0u64 <= k and k < n implies defined(q[k]) }), k);
+                apply(click::separation::contains_element(q, 0u64, n, k));
+                have separate(statement(0).footprint, memory(q[k])) by {
+                    apply(click::separation::separate_restrict(memory(p[0u64..n]), memory(q[0u64..n]), statement(0).footprint, memory(q[k])));
+                }
+                close();
+            }
+        }
+    }
+    step();
+    apply(bytes::copied_bytes(p, at(call(memcpy, 0).entry, q), n));
+    step_until(function.exit);
+    close();
 }
 
 void guarded(uint8* p, const uint8* q, uint64 n) {
     owns p[0..n];
     views q[0..n];
     ensures 0 == 0;
+} by {
+    if n != 0u64 {
+        step();
+        step();
+        apply(bytes::copied_bytes(p, old(q), n));
+        step_until(function.exit);
+        close();
+    } else {
+        step_until(function.exit);
+        close();
+    }
 }
 
 void buffer(uint8* p, uint64 n) {

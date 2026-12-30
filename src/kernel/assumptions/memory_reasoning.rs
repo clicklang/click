@@ -362,6 +362,26 @@ impl PureFactContext {
         if self.memory_read_defined_facts.is_empty() {
             return false;
         }
+        // A `_Bool` is one byte, written exactly when that byte is. Whether
+        // the byte is 0 or 1 is owed separately.
+        let same_byte = match value_type {
+            ProgramType::Bool => Some(ProgramType::UInt8),
+            ProgramType::UInt8 => Some(ProgramType::Bool),
+            _ => None,
+        };
+        self.has_read_defined_evidence_of_type(memory, point, pointer, value_type)
+            || same_byte.is_some_and(|same_byte| {
+                self.has_read_defined_evidence_of_type(memory, point, pointer, same_byte)
+            })
+    }
+
+    fn has_read_defined_evidence_of_type(
+        &self,
+        memory: &SymbolicMemory,
+        point: &crate::kernel::program_point::PathLink,
+        pointer: &Address,
+        value_type: ProgramType,
+    ) -> bool {
         let evidence_at = |candidate: &Address| {
             let key = (
                 crate::kernel::api::canonicalize_pointer_loads(candidate),
@@ -479,6 +499,35 @@ impl PureFactContext {
                 .keys()
                 .next()
                 .is_some_and(|(source, kind)| *kind == value_type && evidence_at(source))
+    }
+
+    /// Whether a fact says that the pointer stored at `pointer` may be read,
+    /// whatever its type: one lookup under each name such a fact is kept by.
+    pub(in crate::kernel) fn has_pointer_read_defined_evidence(
+        &self,
+        memory: &SymbolicMemory,
+        point: &crate::kernel::program_point::PathLink,
+        pointer: &Address,
+    ) -> bool {
+        if self.defined_pointer_types.is_empty() {
+            return false;
+        }
+        let kept_as = |name: &Address| {
+            crate::instrumentation::record_deterministic_work(1);
+            self.defined_pointer_types
+                .get(&crate::kernel::api::canonicalize_pointer_loads(name))
+                .copied()
+        };
+        kept_as(pointer)
+            .or_else(|| kept_as(&self.equality_graph.storage_address(pointer)))
+            .or_else(|| {
+                let coordinate = self.equality_graph.canonical_pointer(pointer)?;
+                let offset = coordinate.offset.to_offset_term()?;
+                kept_as(&Address::new(coordinate.representative, offset))
+            })
+            .is_some_and(|value_type| {
+                self.has_memory_read_defined_evidence(memory, point, pointer, value_type)
+            })
     }
 
     /// Whether a live cell cached at `pointer` holds a value of `value_type`.

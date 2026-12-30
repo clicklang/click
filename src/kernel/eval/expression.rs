@@ -1224,6 +1224,13 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
     if state.memory().is_ended_local_block(address.atom()) {
         return Some(UndefinedBehavior::EndedLocalPointerUse);
     }
+    if state.memory().has_ended_local()
+        && address
+            .export()
+            .is_ok_and(|address| known_ended_local_at(state, &address, assumptions))
+    {
+        return Some(UndefinedBehavior::EndedLocalPointerUse);
+    }
     if !state.maybe_freed.is_empty()
         && state.maybe_freed.contains_key(address.atom())
         && !address
@@ -1260,6 +1267,27 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
             )
         })
         .map(|_| UndefinedBehavior::FreedPointerUse)
+}
+
+/// Whether `address` is known to equal a pointer into one local whose lifetime
+/// has ended, as a call's result that its contract equates with the argument.
+/// An object after or before that local can have the address of its end or
+/// start, so a pointer shown to be into a live object, or null, does not count.
+fn known_ended_local_at(
+    state: &ExecutionState,
+    address: &Address,
+    assumptions: &PureFactContext,
+) -> bool {
+    let place = assumptions.equality_graph.storage_address(address);
+    if place.base == address.base || !state.memory().is_ended_local_block(&place.base) {
+        return false;
+    }
+    let edge = FreedPlace {
+        start: place.offset.as_const() == Some(0),
+        end: true,
+    };
+    !super::points_into_live_object(state, address, edge, assumptions)
+        && !known_null(address.clone(), assumptions)
 }
 
 /// [`freed_allocation_at`] for a pointer read from a cell of a folded resource,

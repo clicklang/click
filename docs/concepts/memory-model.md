@@ -330,7 +330,10 @@ is unavailable uses explicitly identified byte units.
 Pointer arithmetic stays inside the pointed-to object (C11 6.5.6p8): the
 result must designate an element of the object or the position one past its
 end. For a block whose size the kernel records, a local array or a heap
-allocation, the displacement is checked against that size. For a block
+allocation, the displacement is checked against that size, also when the
+pointer is known to be in that block only by an equality, as a call's result is
+(`mdtests/a_pointer_a_call_returned_does_not_step_out_of_its_object.md`); a
+`defined(p + k)` claim does not read that equality. For a block
 whose size it does not record, which is every pointer parameter and every
 symbolic or loaded pointer, the ranges the state holds in that block are the
 only bounds it knows: forming `p + k` owes that the result lies within an `owns`
@@ -473,13 +476,14 @@ unwritten too. That is recorded per clause, as the objects' start, stride and
 gaps: an access is placed by its offset modulo the stride, and one that keeps
 to the fields owes nothing, whatever its index.
 
-A contract with a raw view and a raw writable borrow can move unwritten
-bytes over initialized ones. With a [representation equality](../internals/byte-representation.md#the-representation-copy-effect)
-such as the one in `memcpy`, each destination byte inherits the initialization
-of the corresponding source byte. Tracking this change needs exact offsets
-and size in automatic or heap storage. A wrapper can also copy into an
-unwritten raw output of its own contract. A weaker summary can leave the
-caller unable to prove initialization of any byte in the affected output.
+A contract with a raw view and a raw writable range can move unwritten
+bytes over initialized ones. With a [representation equality](../internals/byte-representation.md#snapshots-and-copies)
+such as the one in `memcpy`, each destination byte is written where its source byte
+was. The equality is a fact: the proof applies
+[`bytes::copied_bytes`](../reference/library/index.md#bytescopied_bytes) or a law for
+the copied type to read it, at any offset and size and for any function whose
+contract states it. A weaker summary can leave the caller unable to prove
+initialization of any byte in the affected output.
 
 A store the facts cannot place (`a[u] = 7` where `u` may name several
 elements), ordinary call or loop havoc, or a join can forget cached values
