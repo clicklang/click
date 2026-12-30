@@ -1596,12 +1596,6 @@ pub fn borrowed_range_keeps_initialization(
         .filter(|(object, dropped)| {
             !every_value_is_written(memory, &point, object, dropped.size, assumptions)
         })
-        .filter(|(_, dropped)| {
-            !dropped
-                .range
-                .as_ref()
-                .is_some_and(|dropped| range_is_stated_defined(state, dropped, None, assumptions))
-        })
         // A call that took `p[0..k]` took nothing of `p[k..n]`.
         .filter(|(_, dropped)| {
             !dropped.range.as_ref().is_some_and(|dropped| {
@@ -1622,6 +1616,13 @@ pub fn borrowed_range_keeps_initialization(
                 Some((held, &point)),
                 assumptions,
             )
+        })
+        // Asked last: the first such question of a context indexes its facts.
+        .filter(|(_, dropped)| {
+            !dropped
+                .range
+                .as_ref()
+                .is_some_and(|dropped| range_is_stated_defined(state, dropped, None, assumptions))
         });
     // The padding of a struct written field by field is asked of no one.
     lost.next().is_none() || range_is_written(memory, &point, range, value_runs, assumptions, asked)
