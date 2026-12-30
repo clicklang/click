@@ -212,9 +212,10 @@ impl ExecutionState {
         blocks: impl IntoIterator<Item = Address>,
         assumptions: &PureFactContext,
         held: &[&ResourceContext],
+        held_before: &ResourceContext,
     ) -> EarlierNames {
         let blocks = blocks.into_iter().map(Earlier::Block).collect();
-        self.earlier_names(blocks, assumptions, held)
+        self.earlier_names(blocks, assumptions, held, held_before)
     }
 
     /// Every name of what `instances` hide.
@@ -223,9 +224,10 @@ impl ExecutionState {
         instances: &[HeldInstance],
         assumptions: &PureFactContext,
         held: &[&ResourceContext],
+        held_before: &ResourceContext,
     ) -> EarlierNames {
         let all = instances.iter().copied().map(Earlier::In).collect();
-        self.earlier_names(all, assumptions, held)
+        self.earlier_names(all, assumptions, held, held_before)
     }
 
     /// The names of the pointer that `block` names, in the instance it is of.
@@ -259,6 +261,7 @@ impl ExecutionState {
         asked: Vec<Earlier>,
         assumptions: &PureFactContext,
         held: &[&ResourceContext],
+        held_before: &ResourceContext,
     ) -> EarlierNames {
         let link = self.path_link();
         let first: BTreeSet<_> = asked.iter().cloned().collect();
@@ -329,10 +332,7 @@ impl ExecutionState {
                     }
                 }
                 Earlier::Read(read) => {
-                    let steps = held
-                        .iter()
-                        .flat_map(|held| reads_before_kept_step(&read, held, assumptions));
-                    for before in steps {
+                    for before in reads_before_kept_step(&read, held_before, assumptions) {
                         // The free that recorded this one looked further back.
                         if before.read != before.value
                             && !self.memory().is_recorded_freed(&before.value)
@@ -387,21 +387,5 @@ impl ExecutionState {
             names: names.into_iter().collect(),
             ended: ended.collect(),
         }
-    }
-
-    /// Records the earlier names of a block freed here as possibly freed,
-    /// except one of memory still held.
-    pub(in crate::kernel) fn free_earlier_names_of(
-        &mut self,
-        block: &Address,
-        bytes: &AllocationSize,
-        assumptions: &PureFactContext,
-    ) {
-        let earlier = self
-            .earlier_names_of([block.clone()], assumptions, &[self.resources()])
-            .only(|name| !self.resources().holds_byte_at(name, assumptions));
-        let names = earlier.names.into_iter();
-        self.note_possibly_freed(names.map(|name| (name, Some(bytes.clone()))).collect());
-        self.path_link_mut().record_ended(earlier.ended);
     }
 }

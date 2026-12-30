@@ -13291,6 +13291,8 @@ fn allocations_known_apart(
 #[cfg(test)]
 mod allocation_continuity_tests;
 
+mod block_names_in_bodies;
+use block_names_in_bodies::BlockNamesInBodies;
 mod earlier_names;
 mod given_up_folds;
 pub(in crate::kernel) use given_up_folds::{
@@ -14178,6 +14180,9 @@ pub(in crate::kernel) fn hidden_blocks_left_behind(
         .map(|known| with(&with(known, &facts), &later_facts))
         .collect();
     let ties = HiddenPointerTies::of(&facts, &with(assumptions, &facts), assumptions);
+    let at_entry = outside
+        .clone()
+        .unchecked_with_facts(before.memory_input_facts().keys().cloned());
     let mut left = Vec::new();
     let mut kept_names = imbl::OrdSet::new();
     let mut continued = Vec::new();
@@ -14236,13 +14241,13 @@ pub(in crate::kernel) fn hidden_blocks_left_behind(
     };
     for (size, blocks) in earlier_names::blocks_by_size(given_up) {
         end(
-            entry.earlier_names_of(blocks, assumptions, &[outside]),
+            entry.earlier_names_of(blocks, assumptions, &[outside], &at_entry),
             Some(&size),
         );
     }
     if !shows_all {
         end(
-            entry.names_hidden_in(&instances, assumptions, &[outside]),
+            entry.names_hidden_in(&instances, assumptions, &[outside], &at_entry),
             None,
         );
     }
@@ -14439,24 +14444,32 @@ fn apply_verified_heap_allocation_delta(
         };
     // A block an instance's body owns is consumed or returned with the
     // instance, just as one a field-free composite owns.
-    let open_allocations =
-        |resources: &ResourceContext, state: &ExecutionState, memory_of: &ExecutionState| {
-            with_instances_opened(
-                resources,
-                interface.composite_resource_definitions(),
-                CompositeResourceDefinition::may_own_allocation,
-                || state.clone().with_memory_of(memory_of),
-                assumptions,
-                None,
-            )
-        };
+    let open_allocations = |resources: &ResourceContext,
+                            state: &ExecutionState,
+                            memory_of: &ExecutionState,
+                            facts: Option<&mut Vec<Proposition>>| {
+        with_instances_opened(
+            resources,
+            interface.composite_resource_definitions(),
+            CompositeResourceDefinition::may_own_allocation,
+            || state.clone().with_memory_of(memory_of),
+            assumptions,
+            facts,
+        )
+    };
     let expand_allocations =
         |resources: &ResourceContext, state: &ExecutionState, memory_of: &ExecutionState| {
-            let (opened, _) = open_allocations(resources, state, memory_of);
+            let (opened, _) = open_allocations(resources, state, memory_of, None);
             expand_composites(&opened, state, memory_of)
         };
     // A consumed body that does not evaluate may own a block the call freed.
-    let (opened_input, unread) = open_allocations(input_resources, mutex_state, entry_state);
+    let mut stated_by_input = Vec::new();
+    let (opened_input, unread) = open_allocations(
+        input_resources,
+        mutex_state,
+        entry_state,
+        Some(&mut stated_by_input),
+    );
     if let Some(name) = unread {
         return Err(VerifiedAllocationDeltaError::Runtime(
             RuntimeError::FunctionContract(format!(
@@ -14498,7 +14511,7 @@ fn apply_verified_heap_allocation_delta(
             "could not inspect output allocation effects at call".to_string(),
         ))
     };
-    let (opened_output, _) = open_allocations(output_resources, output_state, output_state);
+    let (opened_output, _) = open_allocations(output_resources, output_state, output_state, None);
     let mut output = expand_composites(&opened_output, output_state, output_state)
         .ok_or_else(uninspected_output)?;
     // What the call gives back says the same of the block it hides, so a block
@@ -14587,6 +14600,24 @@ fn apply_verified_heap_allocation_delta(
                 .to_string(),
         ))
     };
+    // What the caller held before the call: what it keeps, and what the call
+    // was given, opened. A cell that names a freed block is mostly in the
+    // latter, and a store before the call left it alone only beside both.
+    let held_at_entry = std::cell::OnceCell::new();
+    let held_at_entry = || -> &ResourceContext {
+        held_at_entry.get_or_init(|| {
+            crate::instrumentation::measure_operation(
+                "kernel",
+                "verified call",
+                "memory held before a freeing call",
+                || {
+                    preserved_caller_resources
+                        .clone()
+                        .unchecked_with_facts(input.memory_input_facts().keys().cloned())
+                },
+            )
+        })
+    };
     for block in &unopened {
         // What the block's body says, added to a context once and not for
         // each block that came back under it.
@@ -14638,6 +14669,7 @@ fn apply_verified_heap_allocation_delta(
                             [block.base.clone()],
                             &block.known,
                             &[preserved_caller_resources, output_resources],
+                            held_at_entry(),
                         )
                         .only(|name| *name != block.base)
                         .names,
@@ -14789,6 +14821,18 @@ fn apply_verified_heap_allocation_delta(
                     assumptions.assume_proposition(fact)
                 });
             (lent_under(&given, &stated), stated)
+        })
+    };
+    // Read once per call, only when the call frees a block.
+    let named_by_bodies = std::cell::OnceCell::new();
+    let named_by_bodies = || -> &BlockNamesInBodies {
+        named_by_bodies.get_or_init(|| {
+            crate::instrumentation::measure_operation(
+                "kernel",
+                "verified call",
+                "names of freed blocks",
+                || BlockNamesInBodies::stated_by(&stated_by_input, &allocation_assumptions),
+            )
         })
     };
     // A call may retire a consumed allocation, so inspect the frame for
@@ -15237,10 +15281,16 @@ fn apply_verified_heap_allocation_delta(
         // The caller's retained frame was just checked separate from the
         // allocation's whole extent, so the free keeps what it covers.
         memory = memory
-            .free_heap_block_with_owned_frame(&base, &allocation_assumptions, &preserved)
+            .free_heap_block_and_owned_pointer_frames(
+                &base,
+                &allocation_assumptions,
+                &preserved,
+                named_by_bodies().of(&base),
+            )
             .map_err(|error| {
                 VerifiedAllocationDeltaError::Runtime(RuntimeError::InvalidFree(error))
-            })?;
+            })?
+            .0;
     }
 
     // Only what the call returns can be a new allocation. An allocation one
@@ -15304,7 +15354,7 @@ fn apply_verified_heap_allocation_delta(
     for (blocks, own_names) in [(ended, BTreeSet::new()), (given_away, own_names)] {
         for (bytes, blocks) in earlier_names::blocks_by_size(blocks) {
             let earlier = mutex_state
-                .earlier_names_of(blocks, &allocation_assumptions, &held)
+                .earlier_names_of(blocks, &allocation_assumptions, &held, held_at_entry())
                 .only(|name| {
                     !own_names.contains(name)
                         && !exchange.came_back.contains(name)
