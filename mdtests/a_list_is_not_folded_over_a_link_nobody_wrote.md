@@ -33,5 +33,5 @@ void f(struct node* n, uint8* p) {
 ```
 
 ```expect
-fail: read of uninitialized storage
+fail: has not initialized every byte of it
 ```

@@ -45,7 +45,7 @@ pub(in crate::kernel) fn root_use(
     let inputs = state
         .mutex_input_reservations
         .get_or_insert_with(MutexInputReservations::empty);
-    inputs.identity = MutexLedger::fresh_identity();
+    inputs.identity = fresh_protocol_identity();
     let guard = if let Some(clause) = consumed {
         let missing = || MutexTransitionError::MissingGuard(mutex.clone());
         let guard = if clause.family() == ResourceFamily::MutexGuard {
@@ -55,7 +55,7 @@ pub(in crate::kernel) fn root_use(
             // projected at entry, but it has no separately owned atom.
             // Root the receipt now, so opening the package exposes exactly
             // this acquisition, including after an intervening call.
-            if inputs.guard_ledger.get(mutex).is_none()
+            if inputs.guard_storage.bytes(mutex).is_none()
                 || inputs.guards.contains_key(mutex)
                 || clause
                     .instance_identity()
@@ -66,7 +66,7 @@ pub(in crate::kernel) fn root_use(
             fresh_assumed_guard(mutex)?
         };
         inputs.guards = inputs.guards.without_key(mutex);
-        inputs.guard_ledger = inputs.guard_ledger.without(mutex);
+        inputs.guard_storage = inputs.guard_storage.without(mutex);
         Some(guard)
     } else {
         None
@@ -858,6 +858,10 @@ pub(in crate::kernel) mod tests {
         let assumptions = PureFactContext::new();
         let function = function("helper_consume_input", ResourceTransferRole::Consume);
         let entry = input(&function, true);
+        // The receipt now protects this acquisition, including its last byte.
+        let tail = mutex().offset_by_bytes(crate::kernel::thread_runtime::MUTEX_STORAGE_BYTES - 1);
+        assert!(abstract_guard_acquisition_refusal(&entry, &tail, &assumptions).is_none());
+        assert!(acquisition_availability_refusal(&entry, &tail, &assumptions).is_some());
         assert!(crate::kernel::eval::return_authority_refusal(&entry).is_some());
         assert!(!certifies(&entry, &function, &entry));
         let guard = super::super::guard_resource(&entry, &mutex(), false).unwrap();
@@ -881,6 +885,12 @@ pub(in crate::kernel) mod tests {
         .unwrap();
         assert!(crate::kernel::eval::return_authority_refusal(&released).is_none());
         assert!(certifies(&entry, &function, &released));
+        // Releasing the guard leaves the input's lifetime dependency intact.
+        assert!(acquisition_availability_refusal(&released, &tail, &assumptions).is_none());
+        assert!(matches!(
+            storage_retirement_refusal(&released, &storage_range(&tail, 1), &assumptions),
+            Some(RuntimeError::MutexStorageInUse { .. })
+        ));
     }
 
     #[test]

@@ -550,7 +550,13 @@ width and format to `have j != 0` (written the same way, proved by a nested
 `close()`) and closes it with
 `apply(click::separation::distinct_elements(q, j, 0))`, the explicit law
 expansion writes, after proving that law's span premises where the index format
-does not already.
+does not already. `try_element_separation` proves
+`separate(memory(q[j]), memory(q[0]))` the same way, with
+`separation::separate_elements`. A call refused because two of its borrowed
+arguments are not known to be separate carries that goal, so the implicit tail
+proves it with `close()`, retains it as a `have` and runs the call again, as it
+does for the call's written requirements. Regression:
+`closing_an_element_separation_does_not_search_unrelated_facts`.
 The last strategy, `try_conditional_premises`, takes at most 16 connected
 facts that read an `if` through a conversion (a converted arm, or a converted
 `if`) and whose guard is decided, states each with the selected

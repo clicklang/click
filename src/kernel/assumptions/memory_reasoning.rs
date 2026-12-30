@@ -359,7 +359,11 @@ impl PureFactContext {
                 value_type,
             );
             crate::instrumentation::record_deterministic_work(1);
-            let Some(facts) = self.memory_read_defined_facts.get(&key) else {
+            let Some(DefinedReadFacts {
+                by_view: facts,
+                versions,
+            }) = self.memory_read_defined_facts.get(&key)
+            else {
                 return false;
             };
             let exact = Proposition::MemoryReadDefined {
@@ -406,6 +410,16 @@ impl PureFactContext {
                 {
                     return true;
                 }
+            }
+            // A cell whose recorded version is the same at both points was not
+            // written between them, so it still holds what it held.
+            if let Some(version) =
+                crate::kernel::memory_history::cell_version_at(memory, point, candidate, value_type)
+                && let Some(source) = versions.get(&version)
+                && !source.blocks_proven_distinct(pointer)
+                && self.pointers_known_equal(source, pointer)
+            {
+                return true;
             }
             // A state bucket is not a premise list. A selected source must
             // retain its type, address, lifetime, and value-preserving edge.
@@ -3948,25 +3962,7 @@ impl PureFactContext {
         right_bytes: u32,
     ) -> bool {
         let covers = |fact: &MemoryRange, base: &Address, bytes: u32| {
-            let Some(delta) = fact
-                .base()
-                .exact_element_delta_from_base(base, 1, Some(self))
-            else {
-                return false;
-            };
-            if !delta.is_constant() {
-                return false;
-            }
-            let bounds = (|| {
-                let start = i64::from(fact.constant_start()? as i32)
-                    .checked_mul(i64::from(fact.element_width()))?
-                    .checked_add(delta.constant)?;
-                let end = i64::from(fact.constant_end()? as i32)
-                    .checked_mul(i64::from(fact.element_width()))?
-                    .checked_add(delta.constant)?;
-                Some(start <= 0 && i64::from(bytes) <= end && start < end)
-            })();
-            bounds == Some(true)
+            self.stated_range_covers_bytes(fact, base, bytes)
         };
         self.memory_separation_candidates(&left.base, &right.base)
             .any(|(proposition, fact_left, fact_right)| {
@@ -3979,6 +3975,56 @@ impl PureFactContext {
                 }
                 entails
             })
+    }
+
+    /// As [`Self::proves_stated_byte_separation`], for a range whose length is
+    /// not constant: one side of the statement contains the range, the other
+    /// covers the byte span.
+    pub(in crate::kernel) fn proves_stated_range_separation(
+        &self,
+        range: &MemoryRange,
+        bytes_at: &Address,
+        bytes: u32,
+    ) -> bool {
+        let wanted = Resource::Memory(range.clone());
+        self.memory_separation_candidates(&range.base().base, &bytes_at.base)
+            .any(|(proposition, left, right)| {
+                let entails = [(left, right), (right, left)]
+                    .into_iter()
+                    .any(|(holder, other)| {
+                        self.stated_range_covers_bytes(other, bytes_at, bytes)
+                            && self.proves_resource_contains(
+                                &Resource::Memory(holder.clone()),
+                                &wanted,
+                            )
+                    });
+                if entails {
+                    record_implicit_consulted_premises(self, proposition);
+                }
+                entails
+            })
+    }
+
+    fn stated_range_covers_bytes(&self, fact: &MemoryRange, base: &Address, bytes: u32) -> bool {
+        let Some(delta) = fact
+            .base()
+            .exact_element_delta_from_base(base, 1, Some(self))
+        else {
+            return false;
+        };
+        if !delta.is_constant() {
+            return false;
+        }
+        let bounds = (|| {
+            let start = i64::from(fact.constant_start()? as i32)
+                .checked_mul(i64::from(fact.element_width()))?
+                .checked_add(delta.constant)?;
+            let end = i64::from(fact.constant_end()? as i32)
+                .checked_mul(i64::from(fact.element_width()))?
+                .checked_add(delta.constant)?;
+            Some(start <= 0 && i64::from(bytes) <= end && start < end)
+        })();
+        bounds == Some(true)
     }
 
     pub(crate) fn proves_resource_separate(&self, left: &Resource, right: &Resource) -> bool {

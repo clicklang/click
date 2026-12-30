@@ -406,6 +406,29 @@ have at(call(reset, 0).argument(0).binding.exit, call(reset, 0).parameter(shape)
     == at(call(reset, 0).argument(0).binding.entry, square.side) by close();
 ```
 
+A call's region also names each resource instance the call hands back, by the
+name its callee's contract uses. `R.resource(name)` is the instance that
+contract `produces` or gives back (`owns`) as `name`. It is a resource, so it
+can stand where a bound name can, as in `contains(R.resource(name), ...)` and
+`separate(R.resource(name), ...)`, and `R.resource(name).f` reads its model
+field `f`. A field is read in the state in scope, as a binder's field is:
+`at(R.exit, R.resource(name).f)` is its value where the call returned. A name
+the contract does not use is refused, and so is a resource the contract hands
+back without a name
+(`mdtests/a_call_names_no_resource_its_contract_leaves_unnamed.md`); before
+the call runs there is no instance to name
+(`mdtests/a_call_names_no_resource_before_it_runs.md`). Click writes a value
+this way when the proof has no name of its own for the instance; bind one with
+`let { c: counter } = step(bind);`.
+
+<!-- verified-example: mdtests/a_call_names_the_resource_it_hands_back.md -->
+```click
+    have statement(1).call(get, 0).resource(o).count == old(p[0]) by close();
+    step();
+    have call(bump, 0).resource(c).count == 5 by close();
+    have at(call(get, 0).exit, call(get, 0).resource(o).count) == old(p[0]) by close();
+```
+
 A completed volatile read exposes its observed value as
 `R.read_event(i).result`, where `i` counts volatile reads in execution order
 within the atomic region `R`; volatile writes do not count. For example,
@@ -494,6 +517,15 @@ has since consumed, which the proof no longer holds. Each case is one lookup:
 4. Otherwise the instance did not exist yet at `point`, which is refused with
    "`name` did not exist yet at `point`; it was introduced at `<point>`",
    naming where it starts to exist.
+
+A C name inside `at(point, ...)` means the object it names in the source at
+that point, whose declared type gives its members and elements. Where a local
+hides a global of another type, `at(function.exit, s.b)` and a point before the
+local's declaration read the global, and a point in the local's scope reads the
+local (`mdtests/a_name_at_a_point_means_the_object_in_scope_there.md`). A point
+inside the statement that declares the local, such as one of its calls, does
+not tell which, and the name is refused there; `statement(i).entry` and
+`statement(i).exit` do.
 
 A read never grants ownership: `at(point, name)` used as a resource names the
 instance's value, not a resource the proof holds

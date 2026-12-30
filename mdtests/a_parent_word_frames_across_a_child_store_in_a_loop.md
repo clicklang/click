@@ -62,6 +62,7 @@ void rotate_child_link(struct rb_node* gparent, struct rb_node* tmp) {
             have gparent->rb_left == at(before_store, gparent->rb_left) by {
                 have separate(loop(0).statement(0).footprint, memory(gparent->rb_left)) by {
                     deduce(
+                        at(before_store, gparent->rb_left == parent),
                         at(before_store, separate(memory(gparent->rb_left), memory(gparent->rb_left->rb_right)))
                     );
                 }
@@ -73,7 +74,10 @@ void rotate_child_link(struct rb_node* gparent, struct rb_node* tmp) {
                 close();
             }
             have separate(loop(0).statement(0).footprint, memory(gparent->rb_left)) by {
-                deduce(at(before_store, separate(memory(gparent->rb_left), memory(gparent->rb_left->rb_right))));
+                deduce(
+                    at(before_store, gparent->rb_left == parent),
+                    at(before_store, separate(memory(gparent->rb_left), memory(gparent->rb_left->rb_right)))
+                );
             }
             have defined(gparent->rb_left) by {
                 close();

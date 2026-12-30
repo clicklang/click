@@ -466,7 +466,7 @@ impl AssumedMutexProtocol {
 pub(in crate::kernel) struct OpaqueMutexAcquisitions {
     pub(super) identity: u64,
     pub(super) receipts: PersistentMap<Address, Arc<AssumedMutexGuard>>,
-    pub(super) storage: MutexLedger,
+    storage: Arc<MutexStorageIndex>,
     pub(super) holders: PersistentMap<BorrowParticipantId, usize>,
 }
 
@@ -474,45 +474,23 @@ impl OpaqueMutexAcquisitions {
     pub(super) fn insert(state: &mut ExecutionState, guard: AssumedMutexGuard) {
         let mutex = guard.protocol.mutex().clone();
         let holder = guard.protocol.holder;
-        let Resource::MutexUse(usage) = guard.protocol.use_fact.resource() else {
-            unreachable!()
+        let held = match &mut state.opaque_mutex_acquisitions {
+            Some(held) => {
+                held.identity = fresh_protocol_identity();
+                held
+            }
+            slot => slot.insert(Self {
+                identity: fresh_protocol_identity(),
+                receipts: PersistentMap::default(),
+                storage: Arc::default(),
+                holders: PersistentMap::default(),
+            }),
         };
-        let initialization = usage.initialization.expect("rooted use initialization");
-        let mut holders = state
-            .opaque_mutex_acquisitions
-            .as_ref()
-            .map(|held| held.holders.clone())
-            .unwrap_or_default();
-        let count = holders.get(&holder).copied().unwrap_or(0);
-        holders.insert(holder, count + 1);
-        let receipts = state
-            .opaque_mutex_acquisitions
-            .as_ref()
-            .map(|held| held.receipts.clone())
-            .unwrap_or_default()
-            .with_inserted(mutex.clone(), Arc::new(guard));
-        let storage = state
-            .opaque_mutex_acquisitions
-            .as_ref()
-            .map(|held| held.storage.clone())
-            .unwrap_or_else(MutexLedger::new)
-            .with_inserted(
-                mutex.clone(),
-                MutexEntry::Unlocked {
-                    initialization: MutexInitialization(
-                        MutexInitializationId(initialization),
-                        crate::kernel::thread_runtime::MUTEX_STORAGE_BYTES,
-                    ),
-                    invariant: None,
-                    interface: None,
-                },
-            );
-        state.opaque_mutex_acquisitions = Some(OpaqueMutexAcquisitions {
-            identity: MutexLedger::fresh_identity(),
-            receipts,
-            storage,
-            holders,
-        });
+        let count = held.holders.get(&holder).copied().unwrap_or(0);
+        held.holders.insert(holder, count + 1);
+        Arc::make_mut(&mut held.storage)
+            .insert(&mutex, crate::kernel::thread_runtime::MUTEX_STORAGE_BYTES);
+        held.receipts.insert(mutex, Arc::new(guard));
     }
 
     pub(super) fn without(
@@ -533,7 +511,7 @@ impl OpaqueMutexAcquisitions {
             self.holders.with_inserted(holder, count - 1)
         };
         Ok((!receipts.is_empty()).then(|| OpaqueMutexAcquisitions {
-            identity: MutexLedger::fresh_identity(),
+            identity: fresh_protocol_identity(),
             receipts,
             storage: self.storage.without(mutex),
             holders,
@@ -555,13 +533,9 @@ impl OpaqueMutexAcquisitions {
         assumptions: &PureFactContext,
     ) -> bool {
         let bytes = crate::kernel::thread_runtime::MUTEX_STORAGE_BYTES;
-        ledger_storage_write_refusal(
-            &self.storage,
-            &storage_range(mutex, bytes),
-            assumptions,
-            false,
-        )
-        .is_some()
+        self.storage
+            .conflict(&storage_range(mutex, bytes), assumptions, None)
+            .is_some()
     }
 }
 
@@ -807,11 +781,18 @@ fn forget_released_protected_memory(
     let variable = budget
         .allocate_kernel_variable()
         .map_err(|_| "protected memory release exceeded its budget")?;
-    let memory = state.memory().clone().with_call_memory_havoc(
-        variable,
+    let memory = crate::kernel::functions::without_given_written_records(
+        state.memory().clone().with_call_memory_havoc(
+            variable,
+            &ranges,
+            assumptions,
+            kept.as_ref(),
+        ),
+        released,
         &ranges,
-        assumptions,
         kept.as_ref(),
+        definitions,
+        assumptions,
     );
     Ok((memory, ranges))
 }

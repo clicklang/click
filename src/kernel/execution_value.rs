@@ -187,6 +187,24 @@ impl LoadKind {
 }
 
 impl ExecutionValue {
+    /// Whether this integer is a constant or a parameter's value, neither of
+    /// which can be part of a pointer to a block made since entry.
+    pub(in crate::kernel) fn is_a_constant_or_parameter(&self) -> bool {
+        self.clone()
+            .into_native()
+            .written_integer_operand()
+            .is_some_and(|(_, operand)| {
+                operand.written_literal().is_some()
+                    || operand
+                        .written_producer()
+                        .variable()
+                        .is_some_and(|variable| {
+                            variable.is_ordinary()
+                                && variable.0 < crate::kernel::ExecutionBudget::KERNEL_VARIABLE_BASE
+                        })
+            })
+    }
+
     pub fn shared(&self) -> Option<&KernelTerm> {
         match self {
             Self::Shared(root) => Some(root),
@@ -465,6 +483,25 @@ impl ExecutionValue {
         }
     }
 
+    /// An integer argument at the integer type `expected`, where that holds
+    /// every value of its own type: converted as the cast `e as expected`
+    /// converts it, so both spell one argument. Any other value is unchanged,
+    /// for the caller to check against `expected`.
+    pub fn widened_resource_argument(self, expected: ProgramType) -> Self {
+        let actual = self.program_type();
+        match (
+            MachineIntegerType::from_program_type(actual),
+            MachineIntegerType::from_program_type(expected),
+        ) {
+            (Some(source), Some(destination))
+                if actual != expected && destination.contains(source) =>
+            {
+                self.widened_to(destination)
+            }
+            _ => self,
+        }
+    }
+
     pub fn resource_argument_at_type(self, expected: ProgramType) -> Self {
         let actual = self.program_type();
         if actual != expected
@@ -475,6 +512,22 @@ impl ExecutionValue {
         } else {
             self
         }
+    }
+
+    fn widened_to(self, destination: MachineIntegerType) -> Self {
+        let conversion = crate::kernel::IntegerCastMode::CConversion;
+        if let Some(widened) =
+            crate::kernel::spec::execution_machine_cast(&self, destination, conversion)
+        {
+            return Self::Shared(crate::kernel::eval::retain_read_for_signed_widening(
+                widened,
+            ));
+        }
+        let native = self.into_native();
+        Self::Native(
+            crate::kernel::machine_integer::conversion::convert_value(native.clone(), destination)
+                .unwrap_or(native),
+        )
     }
 
     pub(in crate::kernel) fn with_pointer_binding(self, program_type: ProgramType) -> Self {
