@@ -2965,8 +2965,8 @@ impl Proof<'_> {
             {
                 return Some(text);
             }
-            let surface = self.structural_goal_spelling(proposition)?;
-            written_goal::valid_source_text(&surface)
+            let surface = self.structural_proposition_candidate(proposition)?;
+            exact_source(&surface)
         });
         drop(scope.finish());
         text
@@ -3782,7 +3782,7 @@ impl<'a> Proof<'a> {
         goal: &Proposition,
     ) -> Option<SyntaxProposition> {
         if crate::instrumentation::smart_tactic_active() {
-            return self.structural_goal_spelling(goal);
+            return self.structural_proposition_candidate(goal);
         }
         let recorded = self.context_surface_propositions()?;
         crate::surface::proof::ProofSearch::available_surface_fact(self, recorded, goal).or_else(
@@ -3797,9 +3797,8 @@ impl<'a> Proof<'a> {
     }
 
     /// The focused goal's spelling, raised on demand from its kernel goal
-    /// (`docs/internals/raise-lower-principle.md`): a recorded fact that
-    /// states it, else its structural raising, checked to lower back to it.
-    /// For emitting a written step only; search decides from [`Self::goal`].
+    /// (`docs/internals/raise-lower-principle.md`). This supplies the
+    /// presentation of a written step. Search decides from [`Self::goal`].
     /// Routes ask for one goal's spelling repeatedly, so the last answer is
     /// kept for its immutable proof state, focused goal and search mode.
     #[inline(never)]
@@ -3819,10 +3818,11 @@ impl<'a> Proof<'a> {
             return spelling;
         }
         let goal = self.goal()?;
-        let spelling = self
-            .spelled_goal(goal)
-            .or_else(|| self.structural_goal_spelling(goal))
-            .map(|spelling| self.as_written_range(goal, spelling));
+        let spelling = match self.spelled_goal(goal) {
+            None if !smart => self.structural_proposition_candidate(goal),
+            spelling => spelling,
+        }
+        .map(|spelling| self.as_written_range(goal, spelling));
         GOAL_SPELLING.with(|memo| {
             *memo.borrow_mut() = Some((
                 self.state.state_reference(),
@@ -3834,8 +3834,9 @@ impl<'a> Proof<'a> {
         spelling
     }
 
-    /// Structural presentation from indexed names. Planning may use this for
-    /// private query shapes; actual goals still pass the exact lowering check.
+    /// Raise from indexed names in this scope. The kernel proposition stays
+    /// authoritative. Producing its presentation neither interprets it again
+    /// nor checks evaluation conditions on behalf of a written step.
     pub(in crate::surface::proof) fn structural_proposition_candidate(
         &self,
         goal: &crate::kernel::KernelProposition,
@@ -4067,23 +4068,6 @@ impl<'a> Proof<'a> {
         lowered.map(|lowered| (lowered, owed))
     }
 
-    pub(in crate::surface::proof) fn structural_goal_spelling(
-        &self,
-        goal: &Proposition,
-    ) -> Option<SyntaxProposition> {
-        let candidate = self.structural_proposition_candidate(goal)?;
-        self.checked_goal_spelling(goal, candidate)
-    }
-
-    fn checked_goal_spelling(
-        &self,
-        goal: &Proposition,
-        candidate: SyntaxProposition,
-    ) -> Option<SyntaxProposition> {
-        let lowered = self.lower_proposition_spelling(&candidate).ok()?;
-        crate::kernel::fact_stability::same_up_to_binders(&lowered, goal).then_some(candidate)
-    }
-
     /// The focused goal's spelling as the range its lowering recorded it was
     /// written as, `(lo..hi).all(|k| ...)`, rather than the universal and
     /// membership guard both forms lower to. Any other goal keeps `spelling`.
@@ -4114,12 +4098,7 @@ impl<'a> Proof<'a> {
             }
             _ => None,
         };
-        match written_range_spelling(&spelling, unsigned_start) {
-            // The range lowers to the kernel form its universal spelling
-            // did; the check keeps that spelling if it does not.
-            Some(range) => self.checked_goal_spelling(goal, range).unwrap_or(spelling),
-            None => spelling,
-        }
+        written_range_spelling(&spelling, unsigned_start).unwrap_or(spelling)
     }
 
     pub(in crate::surface::proof) fn conjunct_goal_spelling(
@@ -4128,10 +4107,7 @@ impl<'a> Proof<'a> {
     ) -> Option<SyntaxProposition> {
         let mut candidate = self.structural_proposition_candidate(goal)?;
         super::surface_synthesis::spell_conjunct_observations(goal, &mut candidate);
-        self.lower_conjunct_label(&candidate)
-            .ok()
-            .filter(|lowered| crate::kernel::proof::propositions_are_alpha_equal(lowered, goal))
-            .map(|_| candidate)
+        Some(candidate)
     }
 
     fn refinement_outcome(&self) -> Option<Arc<OutcomeProofData>> {

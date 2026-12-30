@@ -1084,7 +1084,12 @@ by Surface substitution (witnesses and instantiation in
 `proof_object/fixed_state_steps.rs`, `rewrite`). Smart search no longer reads the
 copy: it decides from the kernel goal and spells what it emits from the goal
 it raises on demand (`Proof::goal_spelling`) or from one raised operand
-(`Proof::machine_operand_spelling`). The driver matches a goal to a written
+(`Proof::machine_operand_spelling`). Raising a goal, a conjunct label or a
+citation in its own scope constructs the presentation directly. It does not
+lower the result to rediscover the proposition. Written inputs, including
+a replay of the expansion, still go through ordinary lowering. A change of
+scope, such as loop export, can require a separate check of meaning.
+The driver matches a goal to a written
 proof arm or loop-invariant member by lowering the written form and comparing
 kernel goals, and recognizes a search target as the goal by its raised
 spelling. A range quantifier, `(lo..hi).all(|k| ...)`, lowers to the same

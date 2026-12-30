@@ -512,6 +512,8 @@ impl<'a> Proof<'a> {
         if let Some(fact) = self.lower_named_formula(surface, description, mode)? {
             return Ok(fact);
         }
+        #[cfg(test)]
+        PROPOSITION_LOWERINGS.with(|count| count.set(count.get() + 1));
         let is_conjunct_label = mode == PropositionLoweringMode::ConjunctLabel;
         match self.context.as_ref() {
             ProofContext::Pure(context) => {
@@ -741,6 +743,8 @@ impl<'a> Proof<'a> {
         {
             return Ok((fact, None));
         }
+        #[cfg(test)]
+        PROPOSITION_LOWERINGS.with(|count| count.set(count.get() + 1));
         match self.context.as_ref() {
             ProofContext::Pure(context) => {
                 let (surface, local_values) =
@@ -1001,7 +1005,7 @@ impl<'a> Proof<'a> {
                 }
                 let reference = SyntaxProposition::Value(name.reference());
                 if let Some(fact) = self.named_fact(&reference) {
-                    let written = self.structural_goal_spelling(fact).ok_or_else(|| {
+                    let written = self.structural_proposition_candidate(fact).ok_or_else(|| {
                         self.step_error(format!(
                             "cannot express the captured fact `{name}` under this quantifier"
                         ))
@@ -1271,7 +1275,17 @@ impl<'a> Proof<'a> {
 
 #[cfg(test)]
 thread_local! {
+    static PROPOSITION_LOWERINGS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static FRONTIER_LOWERINGS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Count actual proposition translations in all proof contexts, including
+/// goals with introductions. A resolved name needs no translation.
+#[cfg(test)]
+pub(super) fn count_lowerings<T>(operation: impl FnOnce() -> T) -> (T, usize) {
+    let before = PROPOSITION_LOWERINGS.get();
+    let result = operation();
+    (result, PROPOSITION_LOWERINGS.get() - before)
 }
 
 #[cfg(test)]
