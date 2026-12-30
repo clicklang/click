@@ -3417,7 +3417,7 @@ fn evaluate_retained_memory_load_case(
 }
 
 /// The value of `value_type` whose bytes are all zero.
-fn zero_value(value_type: ProgramType) -> Option<ProgramValue> {
+pub(in crate::kernel) fn zero_value(value_type: ProgramType) -> Option<ProgramValue> {
     Some(match value_type {
         ProgramType::Int8 => int8(0),
         ProgramType::Int16 => int16(0),

@@ -9193,7 +9193,7 @@ fn call_value_arguments(
             matches!(argument, ProgramExpression::Variable(name)
                 if parameters.iter().any(|parameter| parameter.binding_name() == name))
         };
-        let clause = interface.resource_requires().iter().find_map(|spec| {
+        let selecting = interface.resource_requires().iter().filter_map(|spec| {
             match spec.term() {
             ResourceTerm::Composite {
                 name,
@@ -9211,14 +9211,6 @@ fn call_value_arguments(
             _ => None,
         }
         });
-        let Some((spec, name, arguments, argument_state_sources, parameter_types, position)) =
-            clause
-        else {
-            return Ok(Err(RuntimeError::FunctionContract(format!(
-                "call to `{function}` needs a value for `{}`, which no resource clause selects",
-                parameter.name()
-            ))));
-        };
         let probe_state = probe_state.get_or_insert_with(|| {
             let mut state = entry_state.clone();
             let placeholders = parameters
@@ -9228,6 +9220,42 @@ fn call_value_arguments(
             super::api::bind_contract_value_parameters(&mut state, parameters, &placeholders);
             state
         });
+        // A clause whose condition is false at this call selects nothing.
+        let mut clause = None;
+        let mut selects_nothing = false;
+        for candidate in selecting {
+            let inactive = candidate.0.guard().is_some()
+                && matches!(
+                    resource_spec_guard_is_active(
+                        probe_state,
+                        probe_state,
+                        candidate.0,
+                        assumptions,
+                        budget,
+                    )?,
+                    Ok(false)
+                );
+            if !inactive {
+                clause = Some(candidate);
+                break;
+            }
+            selects_nothing = true;
+        }
+        let Some((spec, name, arguments, argument_state_sources, parameter_types, position)) =
+            clause
+        else {
+            // The contract holds for every value, so any one will do.
+            if selects_nothing
+                && let Some(value) = super::eval::zero_value(parameter.program_type())
+            {
+                values.push(value.into());
+                continue;
+            }
+            return Ok(Err(RuntimeError::FunctionContract(format!(
+                "call to `{function}` needs a value for `{}`, which no resource clause selects",
+                parameter.name()
+            ))));
+        };
         let probe = match evaluate_function_declared_resource_spec(
             probe_state,
             probe_state,
@@ -17359,7 +17387,20 @@ fn evaluate_contract_return_resource_context(
     let mut deferred: Vec<(usize, &ResourceSpec, RuntimeError)> = Vec::new();
     let mut returned: Vec<ResourceFact> = Vec::new();
     for (clause_index, resource) in interface.resource_ensures().iter().take(count).enumerate() {
-        if let Some(guard) = resource.guard() {
+        let returns_entry_borrow = resource.role() == ResourceTransferRole::Borrow
+            && resource.state_source() == ResourceStateSource::Entry
+            && !resource.is_view();
+        let entry_borrow = returns_entry_borrow
+            .then(|| borrowed_resource_key(resource))
+            .and_then(|key| entry_borrows.get_mut(&key))
+            .and_then(VecDeque::pop_front);
+        if returns_entry_borrow && resource.guard().is_some() {
+            // The condition selected this borrow when the call took it, and
+            // the call may since have changed what the condition reads.
+            if entry_borrow.is_none() {
+                continue;
+            }
+        } else if let Some(guard) = resource.guard() {
             match evaluate_guarded_contract_condition_with_loop_entry(
                 guard,
                 post_state,
@@ -17377,12 +17418,6 @@ fn evaluate_contract_return_resource_context(
                 }
             }
         }
-        let entry_borrow = (resource.role() == ResourceTransferRole::Borrow
-            && resource.state_source() == ResourceStateSource::Entry
-            && !resource.is_view())
-        .then(|| borrowed_resource_key(resource))
-        .and_then(|key| entry_borrows.get_mut(&key))
-        .and_then(VecDeque::pop_front);
         // An instance's fields are post-state observations, so it must be
         // evaluated rather than copied from the entry fact. Its exclusive
         // identity nevertheless retains the checked entry borrow's custody.

@@ -198,6 +198,7 @@ pub(in crate::kernel) use memory_loads::retained_cell_holds_its_own_read;
 pub use memory_loads::with_load_variable_registry_capacity;
 pub(in crate::kernel) use memory_loads::with_read_over_write_operand;
 pub use memory_loads::written_read_operand;
+pub(in crate::kernel) use memory_loads::zero_value;
 pub(crate) use memory_loads::{
     LoadRegistryState, begin_load_origin_epoch, capture_load_variable_registry,
     clear_load_canonicalization_caches, clear_load_variable_registry,
