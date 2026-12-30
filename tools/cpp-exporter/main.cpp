@@ -41,6 +41,7 @@
 #include "clang/Lex/Lexer.h"
 #include "clang/Lex/PPCallbacks.h"
 #include "clang/Lex/Preprocessor.h"
+#include "clang/Sema/Scope.h"
 #include "clang/Sema/Sema.h"
 #include "clang/Tooling/ArgumentsAdjusters.h"
 #include "clang/Tooling/CompilationDatabase.h"
@@ -8447,7 +8448,8 @@ class ExportConsumer : public clang::ASTConsumer {
 public:
   ExportConsumer(clang::CompilerInstance &compiler, const Options &options,
                  ExportState &state)
-      : exporter_(compiler, options.logical_source, options.logical_source_path,
+      : compiler_(compiler),
+        exporter_(compiler, options.logical_source, options.logical_source_path,
                   options.functions, options.interfaces, options.dependency_root,
                   options.compilation_directory, options.compilation_file,
                   options.compilation_command, options.exception_behavior,
@@ -8456,12 +8458,20 @@ public:
                   options.generic_templates, state) {}
 
   void HandleTranslationUnit(clang::ASTContext &context) override {
+    // The export instantiates template members, and Clang declares a builtin
+    // one needs (a copied array's `memcpy`) in the translation unit's scope,
+    // which the parser has already dropped.
+    clang::Sema &sema = compiler_.getSema();
+    clang::Scope scope(nullptr, clang::Scope::DeclScope, compiler_.getDiagnostics());
+    scope.setEntity(context.getTranslationUnitDecl());
+    const llvm::SaveAndRestore<clang::Scope *> unit_scope(sema.TUScope, &scope);
     exporter_.TraverseDecl(context.getTranslationUnitDecl());
     exporter_.check_weak_pragmas();
     exporter_.finish();
   }
 
 private:
+  clang::CompilerInstance &compiler_;
   SemanticExporter exporter_;
 };
 

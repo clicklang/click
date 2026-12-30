@@ -181,6 +181,21 @@ impl PaddedObjects {
         }
         self.placed(pointer, assumptions)
             .is_none_or(|(low, high)| self.padding.meets(low, high, width))
+            && !assumptions.is_some_and(|assumptions| self.lie_apart(pointer, width, assumptions))
+    }
+
+    /// Whether every place the bounds of its indices give `pointer` is before
+    /// these objects or past the last of them. [`Self::placed`] is up to whole
+    /// objects, so it cannot tell.
+    fn lie_apart(&self, pointer: &Address, width: u32, assumptions: &PureFactContext) -> bool {
+        self.count.is_some()
+            && pointer
+                .offset_from_base(&self.start)
+                .and_then(|offset| assumptions.indexed_byte_displacement(&offset))
+                .is_some_and(|(low, high)| {
+                    high.saturating_add(i64::from(width)) <= 0
+                        || (low >= 0 && self.misses_the_objects(low, width))
+                })
     }
 
     /// Whether every gap byte of `offset..offset + width` was written. The

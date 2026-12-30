@@ -2040,6 +2040,26 @@ impl RecordLayout {
         self.size
     }
 
+    /// Where the resource slot of `field`, one of this layout's fields, ends:
+    /// at the next field, or at the end of the object. A fixed-prefix field of
+    /// a symbolic layout ends its slot at the next field at a number, else at
+    /// its own bytes, since the fields after it are at terms. A field at a term
+    /// has no numbered slot.
+    pub fn field_slot_end(&self, field: &RecordField) -> Option<u32> {
+        let offset = field.offset().bytes()?;
+        let next = self
+            .fields
+            .values()
+            .filter_map(|other| other.offset().bytes())
+            .filter(|other| *other > offset)
+            .min();
+        Some(next.unwrap_or_else(|| {
+            self.size
+                .bytes()
+                .unwrap_or_else(|| offset + field.extent().bytes().unwrap_or(0))
+        }))
+    }
+
     /// The symbolic layout this is, for an instance of a generic struct at
     /// an abstract type.
     pub fn symbolic_layout(&self) -> Option<crate::kernel::SymbolicLayoutName> {
@@ -2148,14 +2168,13 @@ impl RecordLayout {
     }
 
     /// Scalar leaves with their declared types, including embedded fields.
-    pub fn typed_leaf_fields(&self) -> impl Iterator<Item = (&str, u32, InterfaceType)> {
-        self.aggregate_fields.iter().map(|field| {
-            (
-                field.name.as_str(),
-                field.offset_bytes(),
-                field.interface_type,
-            )
-        })
+    /// A leaf of a symbolic layout can be at an `offsetof` term.
+    pub fn typed_leaf_fields(
+        &self,
+    ) -> impl Iterator<Item = (&str, crate::kernel::LayoutOffset, InterfaceType)> {
+        self.aggregate_fields
+            .iter()
+            .map(|field| (field.name.as_str(), field.offset, field.interface_type))
     }
 
     /// Each scalar leaf of the struct with its byte offset, embedded struct

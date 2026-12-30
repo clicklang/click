@@ -170,6 +170,12 @@ Ordinary sidecar functions use the language parser as before.
   and projection. A match visits the active variant. A consuming method
   ends that path and supplies a call edge even when its guard is true.
   Specialization refuses an extra clause it could lose during composition.
+- `no_drop` states that an operation never invokes a destructor of a
+  type argument. For example, `mem::swap` exchanges two values through
+  mutable references. Its contract supplies the permissions and write
+  effects. This declaration lets a generic caller pass values whose
+  destruction would need an additional precondition. An operation
+  without a known effect cannot make that promise.
 - `loan` selects a backing and whether the expiry contract needs the result.
   The companion receives the saved inputs and, for a mutable owner, the
   receiver's entry value. An inherited loan also carries the parent's

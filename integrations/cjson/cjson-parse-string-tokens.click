@@ -1658,13 +1658,13 @@ have at(statement(7).statement(0).statement(0).region(6).entry, defined(program:
                             have program::input_pointer + (program::sequence_length as uint64) == input_buffer->content + r by { close(); }
                             have program::input_pointer + (program::sequence_length as int32) == input_buffer->content + r by { if program::sequence_length == 6u8 {
                                 have program::sequence_length == 6u8 by { close(); }
-                                have program::input_pointer + 6 == input_buffer->content + r by { close(); }
+                                have program::input_pointer + 6 == input_buffer->content + r by { have program::input_pointer + 6 == program::input_pointer + (program::sequence_length as uint64) by { rewrite(program::sequence_length, 6u8); close(); } rewrite(program::input_pointer + 6, program::input_pointer + (program::sequence_length as uint64)); close(); }
                                 have program::input_pointer + (program::sequence_length as int32) == program::input_pointer + 6 by { rewrite(program::sequence_length, 6u8); close(); }
                                 rewrite(program::input_pointer + (program::sequence_length as int32), program::input_pointer + 6);
                                 close();
                             } else {
                                 have program::sequence_length == 12u8 by { close(); }
-                                have program::input_pointer + 12 == input_buffer->content + r by { close(); }
+                                have program::input_pointer + 12 == input_buffer->content + r by { have program::input_pointer + 12 == program::input_pointer + (program::sequence_length as uint64) by { rewrite(program::sequence_length, 12u8); close(); } rewrite(program::input_pointer + 12, program::input_pointer + (program::sequence_length as uint64)); close(); }
                                 have program::input_pointer + (program::sequence_length as int32) == program::input_pointer + 12 by { rewrite(program::sequence_length, 12u8); close(); }
                                 rewrite(program::input_pointer + (program::sequence_length as int32), program::input_pointer + 12);
                                 close();
