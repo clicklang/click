@@ -364,6 +364,62 @@ fn cargo_path_dependency_recaptures_in_a_different_directory() {
     }
 }
 
+/// The caller's file and two interfaces each write out what a `Box<u64>`
+/// owns. It is one resource, which the callee takes from the caller.
+#[test]
+#[ignore = "nightly: capture with pinned Charon"]
+fn an_owned_type_crosses_interface_files() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("copy");
+    examples::committed_project(&root, PATH_PROJECT);
+    let app = |clause: &str| {
+        format!(
+            "import \"math.interface.click\";\nimport \"second.interface.click\";\n\
+             verifying \"app/src/lib.rs\";\n\
+             fn app::answer(a: Box<u64>, b: Box<Box<u64>>) -> u64 {{ {clause} ensures result == old(*a); }}\n"
+        )
+    };
+    for (file, contents) in [
+        (
+            "math/src/lib.rs",
+            "pub fn unbox(b: Box<u64>) -> u64 { *b }\npub fn free(b: Box<Box<u64>>) {}\n",
+        ),
+        (
+            "app/src/lib.rs",
+            "pub fn answer(a: Box<u64>, b: Box<Box<u64>>) -> u64 { math::free(b); math::unbox(a) }\n",
+        ),
+        (
+            "math.interface.click",
+            "fn math::unbox(b: Box<u64>) -> u64 { ensures result == old(*b); }\n",
+        ),
+        (
+            "second.interface.click",
+            "fn math::free(b: Box<Box<u64>>) { ensures true; }\n",
+        ),
+        ("app.click", app("").as_str()),
+    ] {
+        fs::write(root.join(file), contents).unwrap();
+    }
+    let click = |command: &str| {
+        Command::new(env!("CARGO_BIN_EXE_click"))
+            .current_dir(&root)
+            .args([command, "app.click"])
+            .output()
+            .unwrap()
+    };
+    success(click("capture"));
+    success(click("verify"));
+    for clause in ["owns Box<u64>(a);", "owns Box<Box<u64>>(b);"] {
+        fs::write(root.join("app.click"), app(clause)).unwrap();
+        let out = click("verify");
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && error.contains("(in app::answer)` unproved"),
+            "{clause}: {error}"
+        );
+    }
+}
+
 #[test]
 #[ignore = "nightly: capture with pinned Charon and replay the borrowed string scan offline"]
 fn borrowed_header_splits_at_the_first_ascii_colon() {
