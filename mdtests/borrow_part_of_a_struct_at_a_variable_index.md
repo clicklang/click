@@ -106,7 +106,24 @@ void shift_down(struct p* a, int32 i) {
   owns a[0..2];
   ensures true;
 } by {
+  apply(bytes::decode_signed(&(a + i)->x[1]));
+  have defined((a + i)->x[1]) by { close(); }
+  apply(bytes::decode_signed(&(a + i)->x[2]));
+  have defined((a + i)->x[2]) by { close(); }
+  apply(bytes::decode_signed(&(a + i)->x[3]));
+  have defined((a + i)->x[3]) by { close(); }
   step(memmove, { before: 0u64, after: 4u64 });
+  apply(bytes::representation_part(((&(a + i)->x[0]) as Pointer) as (uint8*), old(((&(a + i)->x[1]) as Pointer) as (uint8*)), 12u64, 0u64, 4u64));
+  apply(bytes::decode_signed(&(a + i)->x[0]));
+  have defined((a + i)->x[0]) by { close(); }
+  apply(bytes::representation_part(((&(a + i)->x[0]) as Pointer) as (uint8*), old(((&(a + i)->x[1]) as Pointer) as (uint8*)), 12u64, 4u64, 4u64));
+  apply(bytes::decode_signed(&(a + i)->x[1]));
+  have defined((a + i)->x[1]) by { close(); }
+  apply(bytes::representation_part(((&(a + i)->x[0]) as Pointer) as (uint8*), old(((&(a + i)->x[1]) as Pointer) as (uint8*)), 12u64, 8u64, 4u64));
+  apply(bytes::decode_signed(&(a + i)->x[2]));
+  have defined((a + i)->x[2]) by { close(); }
+  step();
+  close();
 }
 
 void shift_up(struct p* a, int32 i) {
@@ -115,7 +132,24 @@ void shift_up(struct p* a, int32 i) {
   owns a[0..2];
   ensures true;
 } by {
+  apply(bytes::decode_signed(&(a + i)->x[0]));
+  have defined((a + i)->x[0]) by { close(); }
+  apply(bytes::decode_signed(&(a + i)->x[1]));
+  have defined((a + i)->x[1]) by { close(); }
+  apply(bytes::decode_signed(&(a + i)->x[2]));
+  have defined((a + i)->x[2]) by { close(); }
   step(memmove, { before: 4u64, after: 0u64 });
+  apply(bytes::representation_part(((&(a + i)->x[1]) as Pointer) as (uint8*), old(((&(a + i)->x[0]) as Pointer) as (uint8*)), 12u64, 0u64, 4u64));
+  apply(bytes::decode_signed(&(a + i)->x[1]));
+  have defined((a + i)->x[1]) by { close(); }
+  apply(bytes::representation_part(((&(a + i)->x[1]) as Pointer) as (uint8*), old(((&(a + i)->x[0]) as Pointer) as (uint8*)), 12u64, 4u64, 4u64));
+  apply(bytes::decode_signed(&(a + i)->x[2]));
+  have defined((a + i)->x[2]) by { close(); }
+  apply(bytes::representation_part(((&(a + i)->x[1]) as Pointer) as (uint8*), old(((&(a + i)->x[0]) as Pointer) as (uint8*)), 12u64, 8u64, 4u64));
+  apply(bytes::decode_signed(&(a + i)->x[3]));
+  have defined((a + i)->x[3]) by { close(); }
+  step();
+  close();
 }
 
 void call_each_wide(struct p* a, uint64 i) {
@@ -137,7 +171,24 @@ void shift_down_wide(struct p* a, uint64 i) {
   ensures true;
 } by {
   have to_integer(i as int64) == to_integer(i) by { close(); }
+  apply(bytes::decode_signed(&(a + i)->x[1]));
+  have defined((a + i)->x[1]) by { close(); }
+  apply(bytes::decode_signed(&(a + i)->x[2]));
+  have defined((a + i)->x[2]) by { close(); }
+  apply(bytes::decode_signed(&(a + i)->x[3]));
+  have defined((a + i)->x[3]) by { close(); }
   step(memmove, { before: 0u64, after: 4u64 });
+  apply(bytes::representation_part(((&(a + i)->x[0]) as Pointer) as (uint8*), old(((&(a + i)->x[1]) as Pointer) as (uint8*)), 12u64, 0u64, 4u64));
+  apply(bytes::decode_signed(&(a + i)->x[0]));
+  have defined((a + i)->x[0]) by { close(); }
+  apply(bytes::representation_part(((&(a + i)->x[0]) as Pointer) as (uint8*), old(((&(a + i)->x[1]) as Pointer) as (uint8*)), 12u64, 4u64, 4u64));
+  apply(bytes::decode_signed(&(a + i)->x[1]));
+  have defined((a + i)->x[1]) by { close(); }
+  apply(bytes::representation_part(((&(a + i)->x[0]) as Pointer) as (uint8*), old(((&(a + i)->x[1]) as Pointer) as (uint8*)), 12u64, 8u64, 4u64));
+  apply(bytes::decode_signed(&(a + i)->x[2]));
+  have defined((a + i)->x[2]) by { close(); }
+  step();
+  close();
 }
 
 void shift_up_wide(struct p* a, uint64 i) {
@@ -146,7 +197,24 @@ void shift_up_wide(struct p* a, uint64 i) {
   ensures true;
 } by {
   have to_integer(i as int64) == to_integer(i) by { close(); }
+  apply(bytes::decode_signed(&(a + i)->x[0]));
+  have defined((a + i)->x[0]) by { close(); }
+  apply(bytes::decode_signed(&(a + i)->x[1]));
+  have defined((a + i)->x[1]) by { close(); }
+  apply(bytes::decode_signed(&(a + i)->x[2]));
+  have defined((a + i)->x[2]) by { close(); }
   step(memmove, { before: 4u64, after: 0u64 });
+  apply(bytes::representation_part(((&(a + i)->x[1]) as Pointer) as (uint8*), old(((&(a + i)->x[0]) as Pointer) as (uint8*)), 12u64, 0u64, 4u64));
+  apply(bytes::decode_signed(&(a + i)->x[1]));
+  have defined((a + i)->x[1]) by { close(); }
+  apply(bytes::representation_part(((&(a + i)->x[1]) as Pointer) as (uint8*), old(((&(a + i)->x[0]) as Pointer) as (uint8*)), 12u64, 4u64, 4u64));
+  apply(bytes::decode_signed(&(a + i)->x[2]));
+  have defined((a + i)->x[2]) by { close(); }
+  apply(bytes::representation_part(((&(a + i)->x[1]) as Pointer) as (uint8*), old(((&(a + i)->x[0]) as Pointer) as (uint8*)), 12u64, 8u64, 4u64));
+  apply(bytes::decode_signed(&(a + i)->x[3]));
+  have defined((a + i)->x[3]) by { close(); }
+  step();
+  close();
 }
 ```
 

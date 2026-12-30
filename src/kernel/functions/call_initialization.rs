@@ -340,7 +340,7 @@ fn held_bytes_are_written(
             Asked::Lent(Some(lender)),
         ) && padding_is_written())
         || held_range_is_written(state, range, assumptions)
-        || range_is_stated_defined(state, range, assumptions)
+        || range_is_stated_defined(state, range, None, assumptions)
         || (range_is_written_as_owned(state, range, value_runs, assumptions)
             && padding_is_written())
 }
@@ -1024,7 +1024,7 @@ pub fn held_range_is_written(
         return false;
     }
     let is_stored = |piece: &MemoryRange| {
-        range_is_stated_defined(state, piece, assumptions)
+        range_is_stated_defined(state, piece, None, assumptions)
             || longest_constant_range(piece, assumptions).is_some_and(|longest| {
                 longest.constant_byte_count().is_some_and(|bytes| {
                     bytes != 0
@@ -1141,20 +1141,23 @@ pub fn held_range_is_written(
 }
 
 /// Whether a fact states every element of `range` defined at this state: one
-/// exact lookup for each scalar type the elements may have. A range of known
+/// exact lookup for each scalar type the elements may have, and for `cell`, the
+/// type a clause gives them, which may be a pointer's. A range of known
 /// size may be stated byte by byte instead, at the `uint64` index a proof
 /// writes after `memset`: one more lookup.
 pub fn range_is_stated_defined(
     state: &ExecutionState,
     range: &MemoryRange,
+    cell: Option<ProgramType>,
     assumptions: &PureFactContext,
 ) -> bool {
     use crate::kernel::api::contract_certification::input_initialization::initialized_scalar_range_fact;
-    element_types_of_width(range.element_width())
+    let width = range.element_width();
+    element_types_of_width(width)
         .iter()
-        .any(|cell| {
-            assumptions.settles_exactly(&initialized_scalar_range_fact(state, range, *cell))
-        })
+        .copied()
+        .chain(cell.filter(|cell| cell.is_thin_pointer() && cell.byte_width() == width))
+        .any(|cell| assumptions.settles_exactly(&initialized_scalar_range_fact(state, range, cell)))
         || range.constant_byte_count().is_some_and(|bytes| {
             let literal = |value: u32| {
                 KernelTerm::machine_word(MachineIntegerType::UInt64, u128::from(value))

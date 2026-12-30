@@ -68,6 +68,8 @@ int copy_pair() {
     apply(bytes::decode_signed(&dst->b));
     have defined(dst->a) by { close(); }
     have defined(dst->b) by { close(); }
+    have dst->a == 3 by { close(); }
+    have dst->b == 4 by { close(); }
     step_until(function.exit);
     close();
 }

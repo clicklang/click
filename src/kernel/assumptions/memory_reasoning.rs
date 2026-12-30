@@ -353,6 +353,26 @@ impl PureFactContext {
         if self.memory_read_defined_facts.is_empty() {
             return false;
         }
+        // A `_Bool` is one byte, written exactly when that byte is. Whether
+        // the byte is 0 or 1 is owed separately.
+        let same_byte = match value_type {
+            ProgramType::Bool => Some(ProgramType::UInt8),
+            ProgramType::UInt8 => Some(ProgramType::Bool),
+            _ => None,
+        };
+        self.has_read_defined_evidence_of_type(memory, point, pointer, value_type)
+            || same_byte.is_some_and(|same_byte| {
+                self.has_read_defined_evidence_of_type(memory, point, pointer, same_byte)
+            })
+    }
+
+    fn has_read_defined_evidence_of_type(
+        &self,
+        memory: &SymbolicMemory,
+        point: &crate::kernel::program_point::PathLink,
+        pointer: &Address,
+        value_type: ProgramType,
+    ) -> bool {
         let evidence_at = |candidate: &Address| {
             let key = (
                 crate::kernel::api::canonicalize_pointer_loads(candidate),

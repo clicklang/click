@@ -156,7 +156,7 @@ void delete_first_pointer(int32** a, uint64 n) {
                 have to_integer(k * 8u64) == 8 * to_integer(k) by { close(); }
                 have to_integer(n * 8u64) == 8 * to_integer(n) by { close(); }
                 have 0u64 <= (1u64 + k) and to_integer((1u64 + k)) < to_integer(n + 1u64) by { close(); }
-                instantiate(at(function.entry, forall (k: uint64) { 0u64 <= k and k < to_integer(n + 1u64) implies defined(a[k]) }), (1u64 + k));
+                instantiate(at(function.entry, forall (k: uint64) { 0u64 <= k and k < (n + 1u64 : uint64) implies defined(a[k]) }), (1u64 + k));
                 apply(integer::pointer_add_add(a, 1u64, k));
                 apply(integer::pointer_add_bytes(a, k));
                 apply(integer::pointer_add_bytes(a + 1, k));
@@ -169,7 +169,7 @@ void delete_first_pointer(int32** a, uint64 n) {
             }
         }
     }
-    have forall (k: uint64) { 0u64 <= k and k < to_integer(n + 1u64) implies defined(a[k]) } by {
+    have forall (k: uint64) { 0u64 <= k and k < (n + 1u64 : uint64) implies defined(a[k]) } by {
         intro() {
             intro() {
                 have 0u64 <= k and to_integer(k) < to_integer(n + 1u64) by { close(); }
@@ -180,13 +180,12 @@ void delete_first_pointer(int32** a, uint64 n) {
                     have to_integer(n + 1u64) == to_integer(n) + 1 by { close(); }
                     have to_integer(k) == to_integer(n) by { close(); }
                     have k == n by { close(); }
-                    instantiate(at(function.entry, forall (k: uint64) { 0u64 <= k and k < to_integer(n + 1u64) implies defined(a[k]) }), n);
+                    instantiate(at(function.entry, forall (k: uint64) { 0u64 <= k and k < (n + 1u64 : uint64) implies defined(a[k]) }), n);
                     apply(click::separation::separate_adjacent_ranges((a as Pointer) as (uint8*), 0u64, n * 8u64, n * 8u64 + 8u64));
                     have separate(statement(0).footprint, memory(((a as Pointer) as (uint8*))[n * 8u64..n * 8u64 + 8u64])) by { close(); }
-                    have representation((a as Pointer) as (uint8*), n * 8u64, n * 8u64 + 8u64) == old(representation((a as Pointer) as (uint8*), n * 8u64, n * 8u64 + 8u64)) by { close(); }
-                    apply(bytes::representation_shift((a as Pointer) as (uint8*), n * 8u64, 8u64));
-                    apply(bytes::representation_shift(old((a as Pointer) as (uint8*)), n * 8u64, 8u64));
                     apply(integer::pointer_add_bytes(a, n));
+                    have separate(statement(0).footprint, memory((((a + n) as Pointer) as (uint8*))[0u64..8u64])) by { close(); }
+                    have representation(((a + n) as Pointer) as (uint8*), 0u64, 8u64) == old(representation(((a + n) as Pointer) as (uint8*), 0u64, 8u64)) by { close(); }
                     apply(bytes::decode_pointer(old(a + n)));
                     have at(function.entry, defined((a + n)[0])) by { close(); }
                     apply(bytes::decode_pointer(a + n));
@@ -215,7 +214,7 @@ void insert_first_int(int32* a, uint64 n) {
                 have to_integer(k * 4u64) == 4 * to_integer(k) by { close(); }
                 have to_integer(n * 4u64) == 4 * to_integer(n) by { close(); }
                 have 0u64 <= k and to_integer(k) < to_integer(n + 1u64) by { close(); }
-                instantiate(at(function.entry, forall (k: uint64) { 0u64 <= k and k < to_integer(n + 1u64) implies defined(a[k]) }), k);
+                instantiate(at(function.entry, forall (k: uint64) { 0u64 <= k and k < (n + 1u64 : uint64) implies defined(a[k]) }), k);
                 apply(integer::pointer_add_add(a, 1u64, k));
                 apply(integer::pointer_add_bytes(a, k));
                 apply(integer::pointer_add_bytes(a + 1, k));
@@ -228,7 +227,7 @@ void insert_first_int(int32* a, uint64 n) {
             }
         }
     }
-    have forall (k: uint64) { 0u64 <= k and k < to_integer(n + 1u64) implies defined(a[k]) } by {
+    have forall (k: uint64) { 0u64 <= k and k < (n + 1u64 : uint64) implies defined(a[k]) } by {
         intro() {
             intro() {
                 have 0u64 <= k and to_integer(k) < to_integer(n + 1u64) by { close(); }
@@ -241,14 +240,13 @@ void insert_first_int(int32* a, uint64 n) {
                     close();
                 } else {
                     have k == 0u64 by { close(); }
-                    instantiate(at(function.entry, forall (k: uint64) { 0u64 <= k and k < to_integer(n + 1u64) implies defined(a[k]) }), 0u64);
+                    instantiate(at(function.entry, forall (k: uint64) { 0u64 <= k and k < (n + 1u64 : uint64) implies defined(a[k]) }), 0u64);
                     apply(click::separation::separate_adjacent_ranges((a as Pointer) as (uint8*), 0u64, 4u64, 4u64 + n * 4u64));
                     apply(click::separation::contains_rebase((a as Pointer) as (uint8*), 4u64, 4u64 + n * 4u64));
                     have separate(statement(0).footprint, memory(((a as Pointer) as (uint8*))[0u64..4u64])) by { close(); }
-                    have representation((a as Pointer) as (uint8*), 0u64, 4u64) == old(representation((a as Pointer) as (uint8*), 0u64, 4u64)) by { close(); }
-                    apply(bytes::representation_shift((a as Pointer) as (uint8*), 0u64, 4u64));
-                    apply(bytes::representation_shift(old((a as Pointer) as (uint8*)), 0u64, 4u64));
                     apply(integer::pointer_add_bytes(a, 0u64));
+                    have separate(statement(0).footprint, memory((((a + 0u64) as Pointer) as (uint8*))[0u64..4u64])) by { close(); }
+                    have representation(((a + 0u64) as Pointer) as (uint8*), 0u64, 4u64) == old(representation(((a + 0u64) as Pointer) as (uint8*), 0u64, 4u64)) by { close(); }
                     apply(bytes::decode_signed(old(a + 0u64)));
                     have at(function.entry, defined((a + 0u64)[0])) by { close(); }
                     apply(bytes::decode_signed(a + 0u64));
@@ -281,11 +279,19 @@ void delete_first_pair(struct pair* a) {
     apply(bytes::representation_part(a as (uint8*), old((a + 1) as (uint8*)), 16u64, 4u64, 4u64));
     apply(bytes::decode_signed(&(a + 0)->value));
     have defined((a + 0)->value) by { close(); }
+    have at(function.entry, defined((a + 2)->tag)) by { close(); }
+    apply(bytes::decode_signed(old(&(a + 2)->tag)));
     apply(bytes::representation_part(a as (uint8*), old((a + 1) as (uint8*)), 16u64, 8u64, 1u64));
     apply(bytes::decode_signed(&(a + 1)->tag));
+    have bytes::written<int8>(representation(old(((&(a + 2)->tag) as Pointer) as (uint8*)), 0u64, 1u64)) by { close(); }
+    have bytes::written<int8>(representation(((&(a + 1)->tag) as Pointer) as (uint8*), 0u64, 1u64)) by { close(); }
     have defined((a + 1)->tag) by { close(); }
+    have at(function.entry, defined((a + 2)->value)) by { close(); }
+    apply(bytes::decode_signed(old(&(a + 2)->value)));
+    have bytes::written<int32>(representation(old(((&(a + 2)->value) as Pointer) as (uint8*)), 0u64, 4u64)) by { close(); }
     apply(bytes::representation_part(a as (uint8*), old((a + 1) as (uint8*)), 16u64, 12u64, 4u64));
     apply(bytes::decode_signed(&(a + 1)->value));
+    have bytes::written<int32>(representation(((&(a + 1)->value) as Pointer) as (uint8*), 0u64, 4u64)) by { close(); }
     have defined((a + 1)->value) by { close(); }
     step();
     close();

@@ -1,4 +1,10 @@
-# Ordinary fields can share a record with allocation-word bit-fields
+# A bit-field that shares a byte with padding is not readable after memcpy
+
+The last bit of `length` lies in a byte whose other bits are padding. A
+snapshot says which bytes were written, so no law of `click::bytes` says the
+copy holds that bit. `c_bit_field_mixed_layout_assignment.md` reads the same
+layout after an assignment.
+
 
 ```c filename=fields.c
 #include <string.h>
@@ -28,30 +34,10 @@ int answer(void) {
 ```
 
 ```click
-import click::bytes;
 verifying "fields.c";
-int32 answer() {
-    ensures result == 1;
-} by {
-    step_until(call(memcpy, 0).entry);
-    step();
-    apply(bytes::copied_byte(&output as (uint8*), at(call(memcpy, 0).entry, &copy as (uint8*)), 8u64, 0u64));
-    apply(bytes::copied_byte(&output as (uint8*), at(call(memcpy, 0).entry, &copy as (uint8*)), 8u64, 1u64));
-    apply(bytes::copied_byte(&output as (uint8*), at(call(memcpy, 0).entry, &copy as (uint8*)), 8u64, 2u64));
-    apply(bytes::copied_byte(&output as (uint8*), at(call(memcpy, 0).entry, &copy as (uint8*)), 8u64, 3u64));
-    apply(bytes::copied_byte(&output as (uint8*), at(call(memcpy, 0).entry, &copy as (uint8*)), 8u64, 4u64));
-    apply(bytes::copied_byte(&output as (uint8*), at(call(memcpy, 0).entry, &copy as (uint8*)), 8u64, 6u64));
-    apply(bytes::representation_byte(&output as (uint8*), at(call(memcpy, 0).entry, &copy as (uint8*)), 0u64, 8u64, 0u64));
-    apply(bytes::representation_byte(&output as (uint8*), at(call(memcpy, 0).entry, &copy as (uint8*)), 0u64, 8u64, 1u64));
-    apply(bytes::representation_byte(&output as (uint8*), at(call(memcpy, 0).entry, &copy as (uint8*)), 0u64, 8u64, 2u64));
-    apply(bytes::representation_byte(&output as (uint8*), at(call(memcpy, 0).entry, &copy as (uint8*)), 0u64, 8u64, 3u64));
-    apply(bytes::representation_byte(&output as (uint8*), at(call(memcpy, 0).entry, &copy as (uint8*)), 0u64, 8u64, 4u64));
-    apply(bytes::representation_byte(&output as (uint8*), at(call(memcpy, 0).entry, &copy as (uint8*)), 0u64, 8u64, 6u64));
-    step_until(function.exit);
-    close();
-}
+int32 answer() { ensures result == 1; }
 ```
 
 ```expect
-pass
+fail: read of uninitialized storage
 ```
