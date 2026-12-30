@@ -66,6 +66,7 @@ fn unwritten_output(
 /// initialization again. Ordinary writers preserve prior initialization.
 pub(super) fn borrowed_outputs(
     state: &ExecutionState,
+    caller: &ExecutionState,
     interface: &FunctionContractInterface,
     values: &VerifiedCallArguments,
     borrowed: &[CheckedResourceFact],
@@ -74,7 +75,7 @@ pub(super) fn borrowed_outputs(
 ) -> Result<Option<CallInitialization>, RuntimeError> {
     if let Some(effect) = interface.representation_copy {
         return representation_copy_initialization(
-            state,
+            [state, caller],
             values
                 .native_values()
                 .expect("copy needs two pointer arguments"),
@@ -141,11 +142,12 @@ pub(super) fn borrowed_outputs(
 
 /// A source with every copied byte written initializes a local destination,
 /// whose declaration fixes the type its bytes are read at.
-/// Another source that counts as initialized lets an ordinary call transition
+/// Another source that counts as initialized, or that a clause the `caller`
+/// holds claims written, lets an ordinary call transition
 /// keep old destination initialization. Otherwise the transition replaces it
 /// using the exact copied span. Unknown placement cannot establish that rule.
 fn representation_copy_initialization(
-    state: &ExecutionState,
+    [state, caller]: [&ExecutionState; 2],
     values: &[ProgramValue],
     effect: RepresentationCopyEffect,
     inputs: &[CheckedResourceFact],
@@ -233,7 +235,8 @@ fn representation_copy_initialization(
         &state.memory_point(),
         source_view,
         assumptions,
-    ) {
+    ) || held_range_is_written(caller, source_view, assumptions)
+    {
         return Ok(refilled);
     }
     // No initialization can be lost when the entire destination is
@@ -1432,6 +1435,121 @@ fn padding_under_clause_is_written(
         None,
         assumptions,
     )
+}
+
+/// `resources` without the claims that the bytes a call left unwritten in a
+/// local or heap block are written, and whether no clause can still make one.
+/// A claim lasts while its clause holds the bytes, so a copy of unwritten ones
+/// has to end it.
+pub(super) fn without_claims_a_call_ended(
+    mut resources: ResourceContext,
+    initialization: Option<&CallInitialization>,
+    assumptions: &PureFactContext,
+) -> (ResourceContext, bool) {
+    let mut ended = true;
+    let mut end = |start: &Address, gaps: &dyn Fn(i64) -> Vec<(i64, i64)>| {
+        ended &= end_claims_over(&mut resources, start, gaps, assumptions);
+    };
+    let mut change = initialization;
+    while let Some(initialization) = change.take() {
+        match initialization {
+            CallInitialization::Forget(spans) => {
+                for (start, bytes) in spans {
+                    end(start, &|at| vec![(at, at + i64::from(*bytes))]);
+                }
+            }
+            CallInitialization::WrittenBut {
+                destination,
+                unwritten,
+                ..
+            } if !unwritten.is_empty() => end(destination, &|at| {
+                let spans = unwritten.iter().map(|&(offset, length)| {
+                    let gap = at + i64::from(offset);
+                    (gap, gap + i64::from(length))
+                });
+                spans.collect()
+            }),
+            CallInitialization::Padding { objects, rest } => {
+                for (start, count, padding) in objects {
+                    end(start, &|at| padding.gaps_from(at, *count));
+                }
+                change = rest.as_deref();
+            }
+            _ => {}
+        }
+    }
+    (resources, ended)
+}
+
+/// Ends the claims that the bytes in `gaps`, asked at the offset of `start`,
+/// are written, where `start` is in a local or heap block. False where a clause
+/// may still claim one.
+fn end_claims_over(
+    resources: &mut ResourceContext,
+    start: &Address,
+    gaps: impl Fn(i64) -> Vec<(i64, i64)>,
+    assumptions: &PureFactContext,
+) -> bool {
+    if !start.base.is_local_block() && !matches!(start.base, AddressBase::Heap(_)) {
+        return true;
+    }
+    // An index may put them anywhere in the block.
+    let gaps = start
+        .offset
+        .as_const()
+        .map_or_else(|| vec![(i64::MIN, i64::MAX)], gaps);
+    resources.end_claims_in_block(start, &gaps, assumptions)
+}
+
+/// `state` with no clause claiming the padding of `objects` written, which may
+/// be unwritten.
+pub(in crate::kernel) fn without_claims_on_padding(
+    state: ExecutionState,
+    objects: &[(Address, Option<u32>, ObjectPadding)],
+    assumptions: &PureFactContext,
+) -> ExecutionState {
+    if objects.is_empty() {
+        return state;
+    }
+    let mut resources = state.resources().clone();
+    let mut ended = true;
+    for (start, count, padding) in objects {
+        let gaps = |at| padding.gaps_from(at, *count);
+        ended &= end_claims_over(&mut resources, start, gaps, assumptions);
+    }
+    let state = state.with_resource_context(resources);
+    match ended {
+        true => state,
+        false => state.with_same_bytes(SymbolicMemory::distrusting_written_claims),
+    }
+}
+
+/// `state`, where a struct assignment left the padding of the object at
+/// `start` unwritten, with no clause claiming it written.
+pub(in crate::kernel) fn without_claims_an_assignment_ended(
+    state: ExecutionState,
+    start: &Address,
+    layout: &AggregateLayout,
+    assumptions: &PureFactContext,
+) -> ExecutionState {
+    let gaps = super::padding_gaps(layout);
+    if gaps.is_empty() {
+        return state;
+    }
+    let mut resources = state.resources().clone();
+    let gaps_from = |at| {
+        let spans = gaps.iter().map(|&(gap, length)| {
+            let gap = at + i64::from(gap);
+            (gap, gap + i64::from(length))
+        });
+        spans.collect()
+    };
+    let ended = end_claims_over(&mut resources, start, gaps_from, assumptions);
+    let state = state.with_resource_context(resources);
+    match ended {
+        true => state,
+        false => state.with_same_bytes(SymbolicMemory::distrusting_written_claims),
+    }
 }
 
 /// Whether what the state holds shows every byte of `range` written: the

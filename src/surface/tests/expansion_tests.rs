@@ -28620,6 +28620,74 @@ void make(int32 x) { requires x > 0; produces positive(x); } by {
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: expands a named fold and rechecks its three entries"]
+fn named_fold_spells_the_predicate_its_definition_and_a_shadowed_binder() {
+    let sources = [("make.c", "void make(int32 x) {}")];
+    let source = r#"
+verifying "make.c";
+predicate positive(y: int32) { y > 0 }
+resource token(n: int32) {
+    field value: int32;
+    fact positive(value);
+    fact forall (x: int32) { x == value implies value == x };
+}
+void make(int32 x) {
+    requires positive(x);
+    requires x > 0;
+    produces p: token(x);
+} by {
+    let p = fold(token(x), { value: x });
+    step_until(function.exit);
+    close();
+}
+"#;
+    let expanded = expand_function_proof_source(source, &sources, "make")
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    let entries = expanded
+        .lines()
+        .filter(|line| line.trim_start().starts_with("requires ") && line.contains(" by "))
+        .collect::<Vec<_>>();
+    assert_eq!(entries.len(), 3, "{expanded}");
+    assert!(entries[0].contains("positive("), "{expanded}");
+    assert!(entries[1].contains("> 0 by"), "{expanded}");
+    assert!(entries[2].contains("forall ("), "{expanded}");
+    crate::surface::proof::without_implicit_solve(|| verify_c_sources(&expanded, &sources))
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: verifies a composite fold under three divisor assumptions"]
+fn composite_fold_checks_the_domain_even_for_a_reflexive_body_fact() {
+    let sources = [("make.c", "void make(int32 x) {}")];
+    let source = r#"
+verifying "make.c";
+resource quotient(n: int32) {
+    fact truncating_quotient(7, to_integer(n)) == truncating_quotient(7, to_integer(n));
+}
+void make(int32 x) {
+    requires x != 0;
+    produces quotient(x);
+} by {
+    fold(quotient(x));
+    step_until(function.exit);
+    close();
+}
+"#;
+    let expanded = expand_function_proof_source(source, &sources, "make")
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    crate::surface::proof::without_implicit_solve(|| verify_c_sources(&expanded, &sources))
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    for premise in ["", "requires x == 0;"] {
+        let invalid = source.replace("requires x != 0;", premise);
+        let error = verify_c_sources(&invalid, &sources).unwrap_err().report();
+        assert!(error.contains("truncating_quotient"), "{error}");
+        assert!(!error.contains("internal error"), "{error}");
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.5s in the parallel gate"]
 fn a_named_fold_generates_its_known_body_fact_obligation() {
     let sources = [("named.c", "void make(int32 x) {}")];

@@ -179,7 +179,8 @@ impl Parser {
             binding
         } else if self.rust_impl_type.is_some() || self.rust_trait_interface.is_some() {
             // A method's own name; an item inside it, `compute::LIMIT`,
-            // follows as the importer writes path segments.
+            // follows as the importer writes path segments. A generic
+            // method's written instance adds its type arguments below.
             crate::languages::rust::names::method_path_name(
                 &path.iter().map(String::as_str).collect::<Vec<_>>(),
             )
@@ -245,6 +246,7 @@ impl Parser {
                         self.rust_impl_module.as_deref(),
                         &impl_type,
                         &name,
+                        &instance_arguments,
                     )?,
                 }
             }
@@ -579,9 +581,40 @@ impl Parser {
         Ok(())
     }
 
-    /// Whether `clause` is the object a trait method's receiver holds, which
-    /// the token rewrite gives a trait whose object carries state.
-    fn is_object_handle(&self, clause: &ResourceClause) -> bool {
+    /// A trait knows the type of each by-value argument and the result.
+    /// Those can transfer their own resources. A receiver can supply
+    /// only the abstract object handle, never its implementation's fields.
+    fn trait_resource(&self, signature: &FunctionSignature, clause: &ResourceClause) -> bool {
+        if let ResourceClause::Declared {
+            access: ResourceAccessMode::Own,
+            name,
+            arguments,
+            resource_arguments,
+            resource_type_arguments,
+            ..
+        } = clause
+            && resource_arguments.is_empty()
+            && resource_type_arguments.is_empty()
+            && let [argument] = arguments.as_slice()
+        {
+            use crate::kernel::BindingName;
+            let value = match argument {
+                SyntaxTerm::Binding(value)
+                | SyntaxTerm::ProgramBinding(value)
+                | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(BindingName::Named(
+                    value,
+                ))) => value.as_str(),
+                SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                    BindingName::ContractResult,
+                )) => "result",
+                _ => return false,
+            };
+            return value != "self"
+                && signature
+                    .rust_declared_values()
+                    .get(value)
+                    .is_some_and(|ty| ty.instance_name() == *name);
+        }
         let Some(trait_name) = &self.rust_trait_interface else {
             return false;
         };
@@ -651,14 +684,14 @@ impl Parser {
                 Ok(block)
                     if block.requires().iter().any(|requirement| {
                         matches!(requirement, Requirement::Resource(clause)
-                            if !self.is_object_handle(clause))
+                            if !self.trait_resource(block.signature(), clause))
                     }) || block.ensures().iter().any(|clause| {
                         matches!(clause.ensure(), Ensure::Resource(resource)
-                                if !self.is_object_handle(resource))
+                                if !self.trait_resource(block.signature(), resource))
                     }) =>
                 {
                     result = Err(self.error(
-                        "a trait method's interface holds no resources: it reads nothing through `self`, whose type it does not know",
+                        "a trait method's interface holds no resources beyond its object state and the type resources of its by-value arguments and result",
                     ));
                     break;
                 }
@@ -824,29 +857,35 @@ impl Parser {
         module: Option<&str>,
         impl_type: &str,
         method: &str,
+        arguments: &[String],
     ) -> Result<String, ClickError> {
-        let Some(module) = module else {
-            return Ok(crate::languages::rust::names::inherent_method_name(
-                None, impl_type, method,
-            ));
-        };
-        Ok(self
-            .rust_imported_inherent_method(impl_type, method)?
-            .unwrap_or_else(|| {
-                crate::languages::rust::names::inherent_method_name(Some(module), impl_type, method)
-            }))
+        if module.is_some()
+            && let Some(name) = self.rust_imported_inherent_method(impl_type, method, arguments)?
+        {
+            return Ok(name);
+        }
+        Ok(
+            crate::languages::rust::names::inherent_method_instance_name(
+                module, impl_type, method, arguments,
+            ),
+        )
     }
 
     /// The imported function that is inherent method `method` of the type
-    /// named `impl_type`, whatever module its `impl` block is in; none when
+    /// named `impl_type`, at the method's own type `arguments`, whatever module its `impl` block is in; none when
     /// the import has no such method.
     fn rust_imported_inherent_method(
         &self,
         impl_type: &str,
         method: &str,
+        arguments: &[String],
     ) -> Result<Option<String>, ClickError> {
-        let suffix =
-            crate::languages::rust::names::inherent_method_name(Some(""), impl_type, method);
+        let suffix = crate::languages::rust::names::inherent_method_instance_name(
+            Some(""),
+            impl_type,
+            method,
+            arguments,
+        );
         let methods = self.rust_inherent_methods.get_or_init(|| {
             let mut methods = BTreeMap::new();
             for name in self.locals_by_function.keys() {
@@ -879,13 +918,13 @@ impl Parser {
         if let [receiver, method] = path
             && self.rust_enum_types.contains_key(receiver)
         {
-            return self.rust_inherent_method(None, receiver, method);
+            return self.rust_inherent_method(None, receiver, method, &[]);
         }
         if let [parent @ .., _, method] = path
             && !parent.is_empty()
         {
             let impl_type = trait_instance_name(&path[..path.len() - 1], &[]);
-            if let Some(name) = self.rust_imported_inherent_method(&impl_type, method)? {
+            if let Some(name) = self.rust_imported_inherent_method(&impl_type, method, &[])? {
                 return Ok(name);
             }
         }
@@ -1030,7 +1069,7 @@ impl Parser {
                         path[..path.len() - 1].iter().map(String::as_str),
                     )
                 });
-                return self.rust_inherent_method(module.as_deref(), &impl_type, &method);
+                return self.rust_inherent_method(module.as_deref(), &impl_type, &method, &[]);
             }
             if self.peek() != Some(&Token::ColonColon) {
                 return self.rust_path_function(&path);
@@ -1125,7 +1164,7 @@ impl Parser {
                     path[..path.len() - 1].iter().map(String::as_str),
                 )
             });
-            let callee = self.rust_inherent_method(module.as_deref(), &impl_type, &method)?;
+            let callee = self.rust_inherent_method(module.as_deref(), &impl_type, &method, &[])?;
             let written = format!("{}::<{}>::{method}", path.join("::"), arguments.join(", "));
             return Ok((callee, Some(written)));
         }

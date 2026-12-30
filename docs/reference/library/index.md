@@ -51,9 +51,11 @@ how far it is trusted:
 | [Formatted output contracts](#formatted-output-contracts) | C calls to `fprintf`, `printf` or `snprintf` | C library interface |
 | [`click::c::assert`](#clickcassert) | C declaration or call of `__builtin_abort` | C library interface |
 | [`click::c::errno`](#clickcerrno) | C declaration or call of `__errno_location` | C library interface |
+| [`click::c::locale`](#clickclocale) | `import click::c::locale;`, or when the C declares or calls a modeled locale function | C library interface |
 | [`click::c::math`](#clickcmath) | C declaration or call of a modeled math function | C library interface |
 | [`click::c::stdatomic`](#clickcstdatomic) | direct C with the projected `<stdatomic.h>` | C library interface |
 | [`click::c::string`](#clickcstring) | `import click::c::string;`, or when the C declares or calls a modeled string function | C library interface and specification |
+| [`click::c::strings`](#clickcstrings) | `import click::c::strings;`, or when the C declares or calls `strncasecmp` | C library interface |
 | [`click::cpp::vector_state`](#c-standard-library-interfaces) | `import click::cpp::vector_state;` | specification |
 | [C++ standard library interfaces](#c-standard-library-interfaces), `library/cpp/` (not a module) | when a C++ import calls one of its functions | C++ library interface |
 | [`click::rust::i8` ... `click::rust::usize`](#clickrusti8-through-clickrustusize) | `import click::rust::u32;`; named by path in Rust core-method contracts | specification |
@@ -9013,6 +9015,118 @@ The contract gives no access permission or identity guarantee across calls.
 Verification of reads, writes, and library calls that set `errno` needs a
 model of the calling thread's cell and its effects.
 
+## `click::c::strings`
+
+`library/c/strings.interface.click` covers the modeled `<strings.h>`.
+
+### `strings::bounded_at`
+
+```click
+resource bounded_at(p: const uint8*, max: uint64, len: uint64) {
+    owns p[0u64..len];
+    fact len <= max;
+    fact len == max or 0u64 < len;
+    fact forall (k: uint64) {
+        k < len and to_integer(k) + 1 == to_integer(len) and len < max implies p[k] == '\0'
+    };
+}
+```
+
+The bytes a comparison of at most `max` bytes may read: `max` of them, or those
+through a terminator before that.
+
+### `strncasecmp`
+
+```click
+int32 strncasecmp(const uint8* left, const uint8* right, uint64 n) {
+    let a: uint64;
+    let b: uint64;
+    requires left != 0;
+    requires right != 0;
+    views bounded_at(left, n, a);
+    views bounded_at(right, n, b);
+    ensures bytes::same_content(left, a, right, b) implies result == 0;
+}
+```
+
+Neither pointer may be null, even when `n` is zero. Equal text compares equal in
+every locale. Which other letters do depends on the locale, so a zero result
+does not say that the two texts match ignoring ASCII case.
+
+**Verified use:** `mdtests/strncasecmp_of_equal_text_is_zero.md`.
+`mdtests/strncasecmp_requires_readable_bytes.md` checks the required views.
+
+## `click::c::locale`
+
+`library/c/locale.interface.click` covers the locale objects of the modeled
+`<locale.h>`. The header leaves out `uselocale`: no contract can state a locale
+that belongs to the calling thread.
+
+### `locale::locale_object`, `locale::locale_or_null` and `locale::base_after`
+
+```click
+abstract resource locale_object(l: struct __locale_struct *);
+
+// A locale object, or nothing for the null locale.
+resource locale_or_null(l: struct __locale_struct *) {
+    if l != 0 {
+        owns locale_object(l);
+    }
+}
+
+// What `newlocale` leaves of `base`: all of it, if it returned null.
+resource base_after(base: struct __locale_struct *, made: struct __locale_struct *) {
+    if made == 0 {
+        owns locale_or_null(base);
+    }
+}
+```
+
+`locale_object` is a locale the program must free or pass on.
+
+### `newlocale`, `duplocale` and `freelocale`
+
+```click
+struct __locale_struct *newlocale(int32 category_mask, const uint8* name, struct __locale_struct *base) {
+    let n: uint64;
+    views string::cstr_at(name, n);
+    consumes locale_or_null(base);
+    produces locale_or_null(result);
+    produces base_after(base, result);
+}
+
+struct __locale_struct *duplocale(struct __locale_struct *l) {
+    views locale_object(l);
+    produces locale_or_null(result);
+}
+
+void freelocale(struct __locale_struct *l) {
+    consumes locale_object(l);
+}
+```
+
+After a `newlocale` call, test the result and unfold both returned resources in
+each arm. `duplocale` does not accept `LC_GLOBAL_LOCALE`.
+
+**Verified use:** `mdtests/a_locale_object_is_duplicated_and_freed.md`.
+`mdtests/a_locale_object_is_not_freed_twice.md` refuses a second free.
+
+### `setlocale`
+
+```click
+int8* setlocale(int32 category, const uint8* name) {
+    let n: uint64;
+    if name != 0 {
+        views string::cstr_at(name, n);
+    }
+}
+```
+
+A null name asks for the current one and needs no string. The contract gives no
+access to the string the result points to, which a later call may change.
+
+**Verified use:** `mdtests/setlocale_takes_a_name_or_null.md`.
+
 ## `click::c::stdatomic`
 
 The [x86-64 Linux C projection](../language/c.md#atomic-exchange) supplies
@@ -11348,6 +11462,25 @@ function item<T>(v: VecDeque<T>, i: uint64) -> T;
 
 **Verified use:** [Deque slots](https://github.com/clicklang/click/blob/master/design/charon-trial/indexed-owners/items.click).
 
+## `click::rust::destruct`
+
+The Rust sidecar loads `library/rust/destruct.click` when a contract
+uses the abstract consuming operation.
+
+```click
+function ready<T>(value: T) -> Bool;
+```
+
+Write `Destruct::ready<T>(value)` with an explicit type argument in
+Rust proofs. This pure operation has no axioms. The [generic contract](../rust.md#generic-destructor-effects)
+uses it to specify the conditions under which a value may be destroyed.
+At a known type Click uses the selected consuming contract's
+preconditions. The corresponding ownership transfer is a separate
+clause.
+
+[Verified examples](https://github.com/clicklang/click/blob/master/design/charon-trial/destructor-effects/values.click)
+cover both explicit and implicit drops.
+
 ## `click::rust::vec`
 
 Source: `library/rust/vec.click`, `import click::rust::vec;`.
@@ -12286,7 +12419,8 @@ type VecDeque<T> {
 }
 
 fn VecDeque::drop<T>(v: VecDeque<T>) {
-    drops VecDeque<T>(v);
+    consumes VecDeque<T>(v);
+    requires forall (i: usize) { i < click::rust::deque::count(v) implies Destruct::ready<T>(click::rust::deque::item(v, i)) };
 }
 
 fn VecDeque::new<T>() -> VecDeque<T> {
@@ -12397,7 +12531,8 @@ type Vec<T> {
     abstract;
 }
 fn Vec::drop<T>(v: Vec<T>) {
-    drops Vec<T>(v);
+    consumes Vec<T>(v);
+    requires forall (i: usize) { i < click::rust::vec::len(v) implies Destruct::ready<T>(click::rust::vec::get(v, i)) };
 }
 
 fn Vec::new<T>() -> Vec<T> {
@@ -12497,7 +12632,7 @@ caller. Popping an empty vector returns `None`. Removing an element at
 its resource, leaves the earlier elements in place and shifts every later
 element left by one.
 
-The library clause `drops Vec<T>(v)` consumes the owner and requires
+The `Vec::drop<T>` contract consumes the owner and requires
 each initialized element `x` to be ready for destruction. The
 [indexed owner declaration](../../concepts/library-interfaces.md)
 specifies which positions are live and how to read them.
@@ -12597,6 +12732,7 @@ these for `Box::new` and for each box's drop, at the boxed struct
 ```click
 fn mem::drop<T>(x: T) {
     consumes T(x);
+    requires Destruct::ready<T>(x);
     ensures true;
 }
 ```
@@ -12611,9 +12747,10 @@ of a value of a type parameter (`mem::drop<T>`) or of such a generic struct
 which is dropped before `Box::drop` frees the box (`mem::drop<T>(*b)`, then
 `Box::drop<T>(b)`). A box in a box is dropped by Rust's box drop again, not
 by this call. At an instance it is the type's drop glue, which consumes the
-same resource. When the glue invokes user code, the generic function's
-instance also requires the [destructor conditions](../rust.md#generic-destructor-effects)
-for the inputs it can drop.
+same resource. The [destructor conditions](../rust.md#generic-destructor-effects)
+are explicit in the generic function's contract wherever a caller must
+provide them. An abstract call checks the stated requirement at its
+actual argument.
 
 **Kind:** Rust core model. Each declaration is an explicit verification assumption, reported as `Rust core`.
 
@@ -12635,8 +12772,8 @@ supplies two initialized writable places of the same supported type.
 The call exchanges their values without a copy bound or a destructor call.
 The contract needs only the slots. Resources for the values stay with
 the caller, who can use the equalities to recover them at the new places.
-The interface declares `no_drop mem::swap` so a generic caller can
-exchange values that do not yet meet their destructor's preconditions.
+The contract imposes no readiness precondition. A generic caller can
+exchange values that are still pending cleanup.
 
 **Kind:** Rust core model. Each declaration is an explicit verification assumption, reported as `Rust core`.
 
@@ -12757,6 +12894,7 @@ fn Option::unwrap_or<T>(o: Option<T>, d: T) -> T {
     consumes Option<T>(o);
     consumes T(d);
     produces T(result);
+    requires o != Option<T>::None implies Destruct::ready<T>(d);
     ensures result == click::rust::option::unwrap_or(o, d);
     ensures forall (v: T) { o == Option<T>::Some(v) implies result == old(v) };
     ensures o == Option<T>::None implies result == d;
@@ -12779,6 +12917,8 @@ fn Result::unwrap_or<T, E>(r: Result<T, E>, d: T) -> T {
     consumes Result<T, E>(r);
     consumes T(d);
     produces T(result);
+    requires (match r { Result::Ok(v) => true, Result::Err(e) => false }) implies Destruct::ready<T>(d);
+    requires forall (error: E) { r == Result<T, E>::Err(error) implies Destruct::ready<E>(error) };
     ensures result == click::rust::result::unwrap_or(r, d);
     ensures forall (v: T) { r == Result<T, E>::Ok(v) implies result == old(v) };
     ensures (match r { Result::Ok(v) => false, Result::Err(e) => true }) implies result == d;
@@ -12791,12 +12931,14 @@ and is not passed. `unwrap_or` is the library's `option::unwrap_or` or
 `result::unwrap_or`. The receiver transfers its active payload's resource.
 An option's `unwrap` and `expect` transfer the contents of an owner
 intact, including the allocation inside a nested `Some(Some(b))`.
-`unwrap_or` also consumes the default. Only the selected result returns
-its type resource. The equality with `old(v)` preserves the payload's
+`unwrap_or` also consumes the default. For `Some` or `Ok`, prove
+`Destruct::ready<T>(d)` because the call destroys the default. For
+`None` or `Err`, the default becomes the result. On `Err(error)` the
+call destroys `error`, so prove `Destruct::ready<E>(error)`. Only the
+selected result returns its type resource. The equality with `old(v)` preserves the payload's
 value across the call, including the cell of a box. When the default
 is selected, `result == d` gives the corresponding guarantee for it.
-Scalar arguments transfer no resources. The error type of these `Result`
-methods must be a scalar.
+Scalar arguments transfer no resources.
 
 **Kind:** Rust core model. Each declaration is an explicit verification assumption, reported as `Rust core`.
 

@@ -1729,7 +1729,7 @@ fn blocks_given_up_at_exit(
     exit: &ExecutionState,
     (facts, obligations): (&ExecutionFacts, &[ProofObligation]),
     assumptions: &PureFactContext,
-) -> Vec<(Address, AllocationSize)> {
+) -> Vec<(Address, Option<AllocationSize>)> {
     if !head.passes_free
         && exit
             .memory()
@@ -1766,7 +1766,7 @@ fn blocks_not_held_since_entry(
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
     assumptions: &PureFactContext,
-) -> Vec<(Address, AllocationSize)> {
+) -> Vec<(Address, Option<AllocationSize>)> {
     let blocks = super::functions::blocks_by_case(
         given.iter().copied(),
         definitions,
@@ -6642,6 +6642,8 @@ pub(super) fn prepare_loop_top_state(
                 budget,
             )?;
         }
+        top_state =
+            super::functions::without_claims_on_padding(top_state, &pass.assigned, assumptions);
         top_state = super::functions::with_bytes_written_as_in(
             top_state.opening_object_padding(pass.assigned),
             &known,
@@ -9593,6 +9595,9 @@ fn loop_borrow_separation(
     range: &MemoryRange,
     context: &'static str,
 ) -> Option<ProofObligation> {
+    if ledger.writes_own_object_beside_incoming_memory(range) {
+        return None;
+    }
     ledger.memory_access_requirement(range).map(|requirement| {
         ProofObligation::verification_condition(requirement)
             .with_statement_entry_required(true)
@@ -9723,7 +9728,8 @@ impl BodyEffects {
             | ProgramStatement::TypedStore { .. }
             | ProgramStatement::Update { .. }
             | ProgramStatement::LoopTest { .. }
-            | ProgramStatement::EndAutomaticLifetimes { .. } => {}
+            | ProgramStatement::EndAutomaticLifetimes { .. }
+            | ProgramStatement::DeclareStatic { .. } => {}
         }
     }
 }
@@ -10199,6 +10205,7 @@ pub(super) fn statement_may_write_memory(
         | ProgramStatement::CreateClosure { .. }
         | ProgramStatement::BuiltinConstantP { .. }
         | ProgramStatement::Skip
+        | ProgramStatement::DeclareStatic { .. }
         | ProgramStatement::Break
         | ProgramStatement::Continue
         | ProgramStatement::Goto { .. }
@@ -10287,7 +10294,12 @@ pub(super) fn collect_loop_modified_locals(
 ) {
     match statement {
         ProgramStatement::EndAutomaticLifetimes { names: retired, .. } => {
-            names.extend(retired.iter().cloned())
+            // The scope of a static ends without changing the object.
+            names.extend(
+                (retired.iter())
+                    .filter(|name| !matches!(name, BindingName::Static(_)))
+                    .cloned(),
+            )
         }
         ProgramStatement::Update {
             target: ProgramExpression::Variable(name),
@@ -10590,6 +10602,7 @@ pub(super) fn visit_direct_expressions<'a>(
         | ProgramStatement::ThrowOpaque(_)
         | ProgramStatement::BuiltinConstantP { .. }
         | ProgramStatement::Skip
+        | ProgramStatement::DeclareStatic { .. }
         | ProgramStatement::Break
         | ProgramStatement::Continue
         | ProgramStatement::Goto { .. }

@@ -29,6 +29,25 @@ impl ObjectPadding {
         self.stride
     }
 
+    /// The gaps of `count` objects from `start` on, as spans. Those of more
+    /// objects than are worth telling apart, or of an unknown number, are one.
+    pub(in crate::kernel) fn gaps_from(&self, start: i64, count: Option<u32>) -> Vec<(i64, i64)> {
+        const OBJECT_LIMIT: u32 = 4;
+        let (stride, first) = (i64::from(self.stride), start + i64::from(self.gaps[0].0));
+        match count {
+            Some(count) if count <= OBJECT_LIMIT => (0..i64::from(count))
+                .flat_map(|object| {
+                    self.gaps.iter().map(move |&(gap, length)| {
+                        let gap = start + object * stride + i64::from(gap);
+                        (gap, gap + i64::from(length))
+                    })
+                })
+                .collect(),
+            Some(count) => vec![(first, start + i64::from(count) * stride)],
+            None => vec![(first, i64::MAX)],
+        }
+    }
+
     /// The gaps `runs`, the bytes that hold values, leave in `stride` bytes.
     /// `None` when they leave none.
     pub fn outside_runs(stride: u32, runs: impl IntoIterator<Item = (u32, u32)>) -> Option<Self> {
@@ -186,6 +205,21 @@ impl PaddedObjects {
         }
         self.placed(pointer, assumptions)
             .is_none_or(|(low, high)| self.padding.meets(low, high, width))
+            && !assumptions.is_some_and(|assumptions| self.lie_apart(pointer, width, assumptions))
+    }
+
+    /// Whether every place the bounds of its indices give `pointer` is before
+    /// these objects or past the last of them. [`Self::placed`] is up to whole
+    /// objects, so it cannot tell.
+    fn lie_apart(&self, pointer: &Address, width: u32, assumptions: &PureFactContext) -> bool {
+        self.count.is_some()
+            && pointer
+                .offset_from_base(&self.start)
+                .and_then(|offset| assumptions.indexed_byte_displacement(&offset))
+                .is_some_and(|(low, high)| {
+                    high.saturating_add(i64::from(width)) <= 0
+                        || (low >= 0 && self.misses_the_objects(low, width))
+                })
     }
 
     /// Whether every gap byte of `offset..offset + width` was written. The

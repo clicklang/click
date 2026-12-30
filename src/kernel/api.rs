@@ -2792,6 +2792,7 @@ pub fn program_call_value(
             result_type: None,
             result_aggregate_layout: None,
             result_pointee_constant: false,
+            allocated_object: None,
             dispatch: CallDispatch::Direct,
             callee: None,
         },
@@ -3074,6 +3075,11 @@ pub fn program_copy_aggregate(
         source,
         layout,
     }
+}
+
+/// The declaration of static objects, which gives their names a meaning.
+pub fn program_declare_static(names: Vec<BindingName>) -> ProgramStatement {
+    ProgramStatement::DeclareStatic { names }
 }
 
 /// Retire automatic storage at a source-language lifetime boundary. Frontends
@@ -3491,6 +3497,7 @@ pub fn try_for_each_statement_child<'a, E>(
         | ProgramStatement::CreateClosure { .. }
         | ProgramStatement::BuiltinConstantP { .. }
         | ProgramStatement::Skip
+        | ProgramStatement::DeclareStatic { .. }
         | ProgramStatement::EndAutomaticLifetimes { .. }
         | ProgramStatement::Break
         | ProgramStatement::Continue
@@ -5047,9 +5054,16 @@ fn install_borrowed_contract_inputs(
         // context separates the two ranges, and the entry partition is
         // exactly a separation of an owned clause from a viewed one. This is
         // the decision that licenses that fact, so it cannot consume it.
-        if let Some((_, owner)) = state
-            .resources()
-            .directly_supporting_owned_entry_ignoring_separation(&viewed, assumptions)
+        //
+        // A view of no element is no right, and an owner that ends where it
+        // starts covers it: `owns a[0..k]; views a[k..n]` with `n <= k`.
+        let of_no_element = viewed
+            .memory_view_range()
+            .is_some_and(|range| range.is_empty_under(assumptions));
+        if !of_no_element
+            && let Some((_, owner)) = state
+                .resources()
+                .directly_supporting_owned_entry_ignoring_separation(&viewed, assumptions)
         {
             let owner = owner.clone();
             return Err(BorrowRefusal::ActiveDependency

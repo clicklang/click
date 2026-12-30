@@ -3074,6 +3074,9 @@ pub struct TermRewrite<'a> {
     integer_work_exhausted: bool,
     refusal_observed: std::cell::Cell<bool>,
     pub(crate) changed: bool,
+    /// Whether a pointer limited to a member was given a limit in another
+    /// block. Set once, beside the substitution that moves it.
+    pub(crate) moved_member_limit: bool,
     #[cfg(test)]
     pub(crate) visits: usize,
     #[cfg(test)]
@@ -3462,6 +3465,7 @@ impl<'a> TermRewrite<'a> {
             exact_source_carriers: None,
             exact_binder_mention: None,
             changed: false,
+            moved_member_limit: false,
             fold_integer_bridge: KernelTermExport::default(),
             application_rewrites: HashMap::new(),
             pointer_origin_cache: HashMap::new(),
@@ -4605,12 +4609,13 @@ impl<'a> TermRewrite<'a> {
                             if self.checked_work_exhausted() {
                                 return exhausted_proposition();
                             }
-                            // Lowering a null test on the null pointer produces
-                            // a truth literal. Use that form when substitution
-                            // turns a symbolic null test into this literal case.
+                            // Lowering a null test on the null pointer, or on
+                            // storage whose address is never null, produces a
+                            // truth literal. Use that form when substitution
+                            // turns a symbolic null test into a literal case.
                             if !renaming()
-                                && !arguments.iter().all(SharedAddress::is_null)
-                                && addresses.iter().all(SharedAddress::is_null)
+                                && *arguments != addresses
+                                && addresses.iter().any(SharedAddress::is_null)
                             {
                                 KernelTerm::address_equal(addresses)
                             } else if let [left, right] = addresses
@@ -5971,6 +5976,10 @@ impl<'a> TermRewrite<'a> {
                     }
                 }
                 self.resolve_registered_loads = previous_load_resolution;
+                self.moved_member_limit |= v
+                    .bounds()
+                    .zip(mapped.bounds())
+                    .is_some_and(|(before, after)| before.start().base != after.start().base);
                 ProgramValue::Pointer(match adopted {
                     // Zero fixes an opaque pure result to the unique null
                     // value when the result carried only its own origin.

@@ -1425,7 +1425,7 @@ fn walk_execution_state<S: VariableSubstitution + ?Sized>(
                     .collect(),
             )
         }),
-        locals: LocalEnvironment::from_parts(bindings, slots),
+        locals: LocalEnvironment::from_parts(bindings, slots, state.locals.visible_names.clone()),
         aggregate_destination: state.aggregate_destination.as_ref().map(|destination| {
             std::sync::Arc::new(AggregateDestination {
                 pointer: s.pointer(&destination.pointer),
@@ -1503,6 +1503,7 @@ fn walk_execution_statement<S: VariableSubstitution + ?Sized>(
         ProgramStatement::ThrowOpaque(_)
         | ProgramStatement::BuiltinConstantP { .. }
         | ProgramStatement::Skip
+        | ProgramStatement::DeclareStatic { .. }
         | ProgramStatement::EndAutomaticLifetimes { .. }
         | ProgramStatement::Break
         | ProgramStatement::Continue
@@ -1596,6 +1597,7 @@ fn walk_execution_statement<S: VariableSubstitution + ?Sized>(
             result_type,
             result_aggregate_layout,
             result_pointee_constant,
+            allocated_object,
             dispatch,
             callee,
             ..
@@ -1610,6 +1612,7 @@ fn walk_execution_statement<S: VariableSubstitution + ?Sized>(
             result_type: *result_type,
             result_aggregate_layout: result_aggregate_layout.clone(),
             result_pointee_constant: *result_pointee_constant,
+            allocated_object: allocated_object.clone(),
             dispatch: *dispatch,
             callee: callee.as_ref().map(|callee| Callee {
                 pointer: s.program_expression(&callee.pointer),
@@ -7623,7 +7626,9 @@ fn substitute_bitvector_variable_in_memory_contents(
                 .map(|(base, bytes)| {
                     (
                         substitution.pointer(base),
-                        substitution.allocation_size(bytes),
+                        bytes
+                            .as_ref()
+                            .map(|bytes| substitution.allocation_size(bytes)),
                     )
                 })
                 .collect(),
@@ -7632,6 +7637,20 @@ fn substitute_bitvector_variable_in_memory_contents(
                 .pending_object_classes
                 .iter()
                 .map(|(base, class)| (substitution.pointer(base), class.clone()))
+                .collect(),
+            pending_allocation_cells: memory
+                .heap
+                .pending_allocation_cells
+                .iter()
+                .map(|(base, cells)| {
+                    (
+                        substitution.pointer(base),
+                        cells
+                            .iter()
+                            .map(|cell| substitution.pointer(cell))
+                            .collect(),
+                    )
+                })
                 .collect(),
             pending_allocations: memory
                 .heap
@@ -7720,7 +7739,9 @@ fn substitute_bitvector_variable_in_memory_contents(
                 .map(|(old, bytes)| {
                     (
                         substitution.pointer(old),
-                        substitution.allocation_size(bytes),
+                        bytes
+                            .as_ref()
+                            .map(|bytes| substitution.allocation_size(bytes)),
                     )
                 })
                 .collect(),
@@ -8100,6 +8121,20 @@ pub(crate) fn substitute_pointer_variable_in_memory(
                     (
                         substitute_pointer_variable_in_pointer(base, from, to),
                         class.clone(),
+                    )
+                })
+                .collect(),
+            pending_allocation_cells: memory
+                .heap
+                .pending_allocation_cells
+                .iter()
+                .map(|(base, cells)| {
+                    (
+                        substitute_pointer_variable_in_pointer(base, from, to),
+                        cells
+                            .iter()
+                            .map(|cell| substitute_pointer_variable_in_pointer(cell, from, to))
+                            .collect(),
                     )
                 })
                 .collect(),

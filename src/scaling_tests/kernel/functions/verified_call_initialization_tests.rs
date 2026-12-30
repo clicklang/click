@@ -1754,6 +1754,50 @@ fn a_loop_exit_drops_claims_beside_any_number_of_others() {
     }
 }
 
+/// Ending the claims on bytes a call left unwritten visits the clauses over
+/// their block, and none where there are too many of them.
+#[test]
+fn ending_claims_in_a_block_visits_only_a_few_clauses_over_it() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let assumptions = PureFactContext::new();
+    let range = |block: usize, start: usize, end: usize| {
+        let base = SymbolicMemory::local_lifetime_pointer(block as u64, "block");
+        crate::kernel::test_terms::int32_literal_range(base, start as u32, end as u32)
+    };
+    for same_block in [true, false] {
+        let mut samples = Vec::new();
+        for count in [4_usize, 16, 64, 256] {
+            let others = (1..=count).map(|index| {
+                let block = if same_block { 0 } else { index };
+                range(block, 10 * index, 10 * index + 3)
+            });
+            let facts = others
+                .chain([range(0, 0, 9)])
+                .map(|range| ResourceFact::own_memory(range.claimed_written(true)));
+            let mut held = ResourceContext::new().unchecked_with_facts(facts);
+            let start = range(0, 0, 9).start_pointer();
+            let (ended, work) = crate::instrumentation::measure_deterministic_work(|| {
+                held.end_claims_in_block(&start, &[(12, 16)], &assumptions)
+            });
+            assert_eq!(ended, !same_block || count < 8, "{same_block}, {count}");
+            let claimed = |range: MemoryRange| {
+                let asked = ResourceFact::view_memory(range);
+                held.supplier_and_claim(&asked, &assumptions).unwrap().1
+            };
+            if ended {
+                assert!(claimed(range(0, 0, 3)));
+                assert!(!claimed(range(0, 3, 4)));
+                assert!(claimed(range(0, 4, 9)));
+            }
+            samples.push(work);
+        }
+        assert!(
+            samples.iter().all(|&work| work <= samples[0] * 2 + 64),
+            "same block {same_block}: {samples:?}"
+        );
+    }
+}
+
 /// The names equalities give bytes by an index are found from the pointer the
 /// index counts from: equalities by an index from other pointers, and written
 /// records under those, are not visited.

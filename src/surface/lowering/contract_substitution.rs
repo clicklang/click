@@ -3264,9 +3264,17 @@ impl<'a> ContractSubstitutions<'a> {
         values: &'a BTreeMap<String, SyntaxTerm>,
         instance_renames: &'a BTreeMap<String, InstanceRename>,
     ) -> Self {
+        // A body field read is not a free variable of the clause. Index
+        // the written arguments and initializers once for the whole fold
+        // so a binder cannot capture a name in a field replacement.
         Self {
             body_field_values: Some(values),
-            ..Self::with_instance_renames(values, instance_renames)
+            instance_renames: Cow::Borrowed(instance_renames),
+            ..Self::indexed(
+                values
+                    .iter()
+                    .map(|(name, value)| (name.into(), value.clone())),
+            )
         }
     }
 

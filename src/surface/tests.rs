@@ -2729,6 +2729,7 @@ mod expansion_tests;
 mod fold_body_tests;
 mod imported_contract_tests;
 mod loop_tests;
+mod member_padding_tests;
 mod project_tests;
 mod rust_literals;
 mod rust_slice_functions;
@@ -2743,6 +2744,8 @@ mod struct_member_values;
 mod surface_syntax;
 mod tactic_call_syntax;
 mod tactic_tests;
+mod wide_index_past_a_start_tests;
+mod wide_member_index_tests;
 mod width_uniformity;
 
 #[test]

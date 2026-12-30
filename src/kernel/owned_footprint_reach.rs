@@ -61,8 +61,20 @@ impl<'a> OwnedCells<'a, '_> {
         let (Some(start), Some(end)) = (constant(&segment.start), constant(&segment.end)) else {
             return;
         };
-        let (root, offset) = root_and_offset(&segment.base);
         let width = u64::from(segment.element_width);
+        // `owns a[1];` owns what `owns a[1..2];` does.
+        let (array, first) = match &segment.base {
+            super::ProgramExpression::AddressOf(place) => match place.as_ref() {
+                super::ProgramExpression::Index(array, index) => match constant(index) {
+                    Some(index) => (array.as_ref(), index * width),
+                    None => (&segment.base, 0),
+                },
+                _ => (&segment.base, 0),
+            },
+            base => (base, 0),
+        };
+        let (root, offset) = root_and_offset(array);
+        let offset = offset + first;
         if start < end {
             self.cells
                 .entry(root)
@@ -342,7 +354,7 @@ fn state_free_condition(condition: &super::SpecProposition) -> bool {
     }
 }
 
-/// No part of the footprint may move with the sampled value. Each
+/// No part of the memory footprint may move with the sampled value. Each
 /// opening supplies only that value and the resource's fixed arguments.
 /// The same restriction applies to every share of this definition.
 pub(super) fn supports_shared_input(
@@ -363,8 +375,15 @@ pub(super) fn supports_shared_input(
     let [child] = definition.children.as_slice() else {
         return false;
     };
-    if !definition.contains.is_empty()
-        || !definition.resource_parameters.is_empty()
+    // Only ordinary token quantities may move across this boundary.
+    // The existing footprint checks below require unguarded ownership
+    // and no memory loads in the arguments or coefficients. Opening and
+    // closing use the same quantity algebra as unfold and fold.
+    if !definition.contains.iter().all(|spec| {
+        matches!(spec.term(), super::ResourceTerm::Token { name, .. }
+            if name != super::ResourceFact::ALLOCATION_RESOURCE_NAME
+                && !super::primitives::is_reference_loan_family(name))
+    }) || !definition.resource_parameters.is_empty()
         || !definition.witnesses.is_empty()
         || definition.matched.is_some()
         || definition.payloads.is_some()

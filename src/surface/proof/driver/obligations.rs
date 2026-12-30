@@ -376,17 +376,16 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         open.len()
                     )));
                 };
-                let Some(surface) = driver_proof
-                    .requirement_surface(requirement, &step)?
-                    .map(|spelling| spelling.surface)
-                else {
+                let Some(selected) = driver_proof.requirement_surface(requirement, &step)? else {
                     return Err(driver_proof.step_error(format!(
                         "{this}'s open obligation {} cannot be proved by `by`",
                         spelling(requirement)?
                     )));
                 };
                 let checkpoint = current.checkpoint();
-                let scope = current.driver().open_have_as_written(surface.clone())?;
+                let (surface, opened) = selected.open_if_lowered(requirement, HaveForm::Written);
+                let scope = opened
+                    .unwrap_or_else(|| current.driver().open_have_as_written(surface.clone()))?;
                 current = prove(&current, scope, &surface, None)?;
                 StepProofCertificate::By(Box::new(retained_have_body(
                     &current.certificate_since(&checkpoint)?,
@@ -804,7 +803,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 }));
             };
             let checkpoint = current.checkpoint();
-            let (surface, selected) = spelling.open_if_lowered(requirement);
+            let (surface, selected) = spelling.open_if_lowered(requirement, HaveForm::Observed);
             let opened = selected.unwrap_or_else(|| current.driver().open_have(surface.clone()));
             let have = match opened {
                 Ok(have) => have,
