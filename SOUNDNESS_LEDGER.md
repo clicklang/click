@@ -5075,3 +5075,4 @@ generated in resource bodies. Speed not measured.
 - 04:55 (real, 12-30): 330 (1): cheaper rule built, gate passed on e553389c5f; merged newest master; told to count losses first and push. Check-in re-armed 06:09.
 - 05:01 (real, 12-30): #8253 CI green, waits for 3. 21 on e59fde6ad2 (dropped version): 0 lost of 500, 60 of 250 wrong still accepted; two more open shapes sent to 17 (unrelated free between; pointer moved between boxes). Redirected to 3a92ede825.
 - 05:02 (real, 12-30): 519 = 71c1df4b0c ready (541 gained, 0 lost, 0 false), read, merged 2d9f314bfe in p-519, Clippy, then PR.
+- 05:05 (real, 12-30): 519 PR opened, auto-merge on.
