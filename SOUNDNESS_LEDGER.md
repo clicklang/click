@@ -5032,3 +5032,4 @@ generated in resource bodies. Speed not measured.
 - 03:21 (real, 12-30): 446 index part PR opened (0415c2c6d0, Clippy ok).
 - 03:24 (real, 12-30): 27's stack PR opened (b7e42ac898).
 - 03:24 (real, 12-30): 446 = #8249, stack = #8250, 489 = #8248. 531 (10c18aef75, gate ok): DO NOT OPEN; #8245 covers half; 3 keeps only the memcpy/integer part on master after #8245 + #8249.
+- 03:27 (real, 12-30): **23 on 26's b8b1344219: 523 loses 176 of 994 correct (`if (c) z = p; free(p); if (!c) use z`; proof split before the if brings all back); loop exits lose 170 of 1,246 more (6 without a way round).** 0 false new; 563 + 55 wrong newly refused. BOTH PACKAGES HELD: 26 tries to keep arm conditions / equality with a live pointer. 444 = 76a46cb7d8 local, all 3,188 scaling ok, waits for the USER (rule 1 loss). 23 reduces the shapes with no way round after #8240.
