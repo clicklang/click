@@ -10013,6 +10013,50 @@ fold(node0(p));
     }
 }
 
+/// Deciding whether a conditional borrow applies, and finding it again when the
+/// call returns, costs the same beside any number of unrelated owners and of
+/// facts about the borrowed pointer.
+#[test]
+fn a_conditional_borrow_costs_a_constant_over_an_unconditional_one() {
+    let call_work = |clause: &str, size: usize| {
+        let parameters = (0..size)
+            .map(|i| format!(", int32* q{i}"))
+            .collect::<String>();
+        let context = (0..size)
+            .map(|i| format!("    owns q{i}[0..1];\n    requires p != q{i};\n"))
+            .collect::<String>();
+        let c = format!("void put(int32* p); void caller(int32* p{parameters}) {{ put(p); }}");
+        let click = format!(
+            "verifying \"put.c\";\n\
+             extern void put(int32* p) {{ {clause} }}\n\
+             void caller(int32* p{parameters}) {{\n\
+             requires p != 0;\n    owns p[0..1];\n{context}\
+             ensures true;\n}} by {{ step(); step(); close(); }}\n"
+        );
+        let (result, samples) = crate::instrumentation::collect_tactic_work(|| {
+            verify_c_sources(&click, &[("put.c", &c)])
+        });
+        result.unwrap_or_else(|error| panic!("{size}: {}", error.message()));
+        samples
+            .iter()
+            .filter(|sample| sample.tactic.tactic_name == "step")
+            .map(|sample| sample.work)
+            .sum::<usize>()
+    };
+    let added = [4usize, 16, 64].map(|size| {
+        let conditional = call_work("if p != 0 { owns p[0..1]; }", size);
+        let unconditional = call_work("owns p[0..1];", size);
+        assert!(unconditional > 0);
+        conditional as isize - unconditional as isize
+    });
+    // 64 units at 4 to 128 owners, but for 65 at 32, on 2026-12-30: the shape
+    // of an index can move a lookup by a unit.
+    assert!(
+        added.iter().all(|work| work.abs_diff(added[0]) <= 2),
+        "the condition's cost grew with the caller's context: {added:?}"
+    );
+}
+
 /// Guarded preparation visits one body; the complete rewrite also pays the
 /// existing linear validation cost for surrounding owners.
 ///

@@ -968,7 +968,8 @@ pub fn lower_composite_resource_condition(
 }
 
 /// The body facts a `fold` of `composite` must establish, lowered at `state`
-/// from the compiled definition, each with its source fact's index. The
+/// from the compiled definition. Keep each source index, introduction chain
+/// and evaluation obligation with the proposition they came from. The
 /// facts are requirements: they are not assumed, and a fact whose lowering
 /// is refused names the refusal. A source fact that names a predicate
 /// compiles to the named fact followed by its unfolded definition; the
@@ -978,7 +979,7 @@ pub fn lower_composite_resource_required_facts(
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
     assumptions: &PureFactContext,
-) -> Result<Vec<(usize, Proposition)>, String> {
+) -> Result<Vec<ResourceBodyClauseRecord>, String> {
     let (definition, mut state) =
         bind_composite_resource_parameters(composite.resource(), definitions, state)?;
     let (name, arguments) = match composite.resource() {
@@ -1010,7 +1011,7 @@ pub fn lower_composite_resource_required_facts(
         .map(|(index, source, fact)| {
             let source =
                 source.ok_or_else(|| format!("resource `{name}` fact {index} has no source"))?;
-            let (proposition, ..) =
+            let (proposition, _, evaluation, introductions) =
                 crate::kernel::program_lower_spec_proposition_with_checked_obligations(
                     &state,
                     fact,
@@ -1019,7 +1020,13 @@ pub fn lower_composite_resource_required_facts(
                     assumptions,
                 )
                 .map_err(|refusal| refusal.message)?;
-            Ok((source, proposition))
+            Ok(ResourceBodyClauseRecord {
+                arm: None,
+                ordinal: source,
+                proposition,
+                introductions,
+                evaluation,
+            })
         })
         .collect()
 }
