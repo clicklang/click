@@ -612,12 +612,34 @@ fn merge_imports(
         source_spans: own.source_spans.clone(),
         addressed_names: BTreeSet::new(),
     };
+    // Two imports that both name `Box<u64>` each wrote its definition out.
+    // Written alike, it is one resource.
+    let mut type_resources = BTreeMap::<&str, &ResourceDefinition>::new();
+    let mut shared = BTreeSet::new();
+    for (identity, module) in imported {
+        for definition in module.declarations.resource_definitions() {
+            if module.models.type_resources.contains(definition.name())
+                && *type_resources
+                    .entry(definition.name())
+                    .or_insert(definition)
+                    == definition
+            {
+                shared.insert((*identity, definition.name()));
+            }
+        }
+    }
     for (identity, local) in imported
         .iter()
         .map(|(id, module)| (*id, &module.declarations))
         .chain(std::iter::once((entry, own)))
     {
         for (declaration, owner) in &local.declaration_owners {
+            if let DeclarationIdentity::Resource(name) = declaration
+                && shared.contains(&(identity, name.as_str()))
+                && merged.declaration_owners.contains_key(declaration)
+            {
+                continue;
+            }
             if let Some(previous) = merged
                 .declaration_owners
                 .insert(declaration.clone(), owner.clone())
@@ -862,9 +884,17 @@ fn append_declarations(
     merged
         .click_function_definitions
         .extend(local.click_function_definitions.iter().cloned());
-    merged
-        .resource_definitions
-        .extend(local.resource_definitions.iter().cloned());
+    let owners = &merged.declaration_owners;
+    merged.resource_definitions.extend(
+        local
+            .resource_definitions
+            .iter()
+            .filter(|definition| {
+                let name = DeclarationIdentity::Resource(definition.name().to_string());
+                owners.get(&name) == local.declaration_owners.get(&name)
+            })
+            .cloned(),
+    );
     merged
         .theorem_definitions
         .extend(local.theorem_definitions.iter().cloned());

@@ -797,7 +797,7 @@ src/surface/proof/smart_closures/machine_bridges.rs	search	ProofSearch::rewrite_
 src/surface/proof/smart_closures/machine_bridges.rs	search	ProofSearch::try_conditional_bridge_using	rewrite_conditional_arms_using	1
 src/surface/proof/smart_closures/machine_bridges.rs	search	ProofSearch::try_conditional_bridge_using	try_conditional_bound_using	1
 src/surface/proof/smart_closures/machine_bridges.rs	search	ProofSearch::try_conditional_bound_using	known_bridge_using	1
-src/surface/proof/smart_closures/machine_bridges.rs	search	ProofSearch::try_conditional_bound_using	driver	3
+src/surface/proof/smart_closures/machine_bridges.rs	search	ProofSearch::try_conditional_bound_using	driver	4
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_goal_conditional_closure	rewrite_conditional_arms_using	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_local_checked_closure	try_pointer_translation_using	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_deduce_before_arithmetic	try_pointer_translation_using	1
@@ -1045,7 +1045,6 @@ src/surface/proof/driver/scopes.rs	driver	ProofDriver::plan_function_definition	
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::refute_definition_ends	plan_function_definition	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_strategies	try_footprint_observation	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_deduce_before_arithmetic	try_footprint_observation	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_footprint_observation	driver	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::close_from_separated_range	driver	7
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::close_from_separated_range	indexed_containment_step	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::close_from_separated_range	try_direct_logical_closure	1

@@ -1,5 +1,5 @@
 /* Click's declaration-only x86-64 Linux user-space projection of the
- * <stdatomic.h> subset selected for one-shot release/acquire publication.
+ * <stdatomic.h> subset for exchange and one-shot release/acquire publication.
  * These declarations carry no executable or external-contract semantics.
  * `atomic_int` has the x86-64 size and alignment of `int`; its bytes are
  * opaque, so a plain read or write of the object, which C11 would perform
@@ -22,6 +22,7 @@ enum memory_order {
 };
 typedef enum memory_order memory_order;
 
+int atomic_exchange(atomic_int *object, int desired);
 void atomic_init(atomic_int *object, int value);
 void atomic_store_explicit(atomic_int *object, int desired, int order);
 int atomic_load_explicit(atomic_int *object, int order);
