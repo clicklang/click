@@ -5223,3 +5223,4 @@ generated in resource bodies. Speed not measured.
 - 22:32 (real, 12-30): #8308 merged (584 + the 545 follow-up).
 - 22:50 (real, 12-30): #8310 and #8311 merged, #8309 in the queue. **e89199cc68 cleared by 23**: ~9,300 programs, 0 wrong ones gained, 263 refused that master accepts, ~470 correct gained, 44 lost (all with a way round: finish the proof inside each arm instead of `ensuring`). Waits for sweep, audits, text. 523 = 768cd213c5 (master with #8308 merged in), round running; superseded: bf44841ca2.
 - 23:21 (real, 12-30): #8309 merged. 9c109c8dbd cleared by 23 (~2,000 wrong programs, 0 accepted; 55 correct gained); merged with fef8c0f047 as f90b104003, Clippy running, then opened. Seen on master too: a correct pthread program whose write needs a separation often ends in "internal error: Click could not express the requirement for implicit proof search".
+- 23:21 (real, 12-30): #8312 opened (f90b104003, separation counted by its bytes).
