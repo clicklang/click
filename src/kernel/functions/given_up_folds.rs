@@ -1330,6 +1330,32 @@ impl<'a> OwnersAtAddress<'a> {
     }
 }
 
+/// The blocks that `released` could own at `before` and that other threads may
+/// have freed once it is in its mutex. `again` is the resource as the next lock
+/// may hand it out, read at `after`. The work is that of a call lent `released`.
+pub(in crate::kernel) fn blocks_others_may_free(
+    (released, before): (&ResourceFact, &ExecutionState),
+    (again, after): (&ResourceFact, &ExecutionState),
+    definitions: &[CompositeResourceDefinition],
+    assumptions: &PureFactContext,
+) -> Vec<(Address, AllocationSize)> {
+    crate::instrumentation::measure_operation(
+        "pthread_mutex_unlock",
+        "mutex transition",
+        "unlock released blocks",
+        || {
+            let blocks = blocks_by_case([released], definitions, before, assumptions);
+            if blocks.is_empty() {
+                return Vec::new();
+            }
+            let known = with_fold_facts(assumptions.clone(), [released], definitions, before);
+            let known = with_fold_facts(known, [again], definitions, after);
+            let unshown = blocks_not_shown_held(blocks, [again], definitions, after, None, &known);
+            at_equal_fields(unshown, [released], &known)
+        },
+    )
+}
+
 /// `lost` with each block also at the pointer fields of `folds` that
 /// `assumptions` prove equal to its pointer. A path may know a pointer only by
 /// such a field, as after `ensures result == h.q`, while the body's `fact

@@ -13952,6 +13952,12 @@ pub(super) struct ResourceContextIndex {
     /// a clause that claims written bytes is found beside any number of
     /// others over the same base.
     pub(super) memory_by_base_start: PersistentMap<(Address, StoredMachineTerm), ResourceEntryIds>,
+    /// How many nonempty memory facts with constant bounds end at each byte,
+    /// under their block and the stem of their base's offset. The furthest
+    /// end answers whether a held byte lies beyond an address, without
+    /// visiting the block's facts.
+    pub(super) memory_by_constant_end:
+        PersistentMap<(AddressBase, Option<AddressOffset>), PersistentMap<i64, usize>>,
     /// Ownership-only exact-base buckets. Validity checks must not filter
     /// read observations out of the general memory bucket.
     pub(super) owned_memory_by_base: PersistentMap<Address, ResourceEntryIds>,
