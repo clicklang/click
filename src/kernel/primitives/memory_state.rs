@@ -9178,6 +9178,7 @@ impl SymbolicMemory {
                 for (start, bytes) in spans {
                     self.forget_initialized_bytes(start, *bytes);
                     self.record_raw_write(start, *bytes);
+                    self.open_unwritten_heap_bytes(start, *bytes, &[(0, *bytes)]);
                 }
             }
             Some(CallInitialization::WrittenBut {
@@ -9195,6 +9196,7 @@ impl SymbolicMemory {
                         self.forget_written_padding(&name.offset_by_bytes(offset), length);
                     }
                 }
+                self.open_unwritten_heap_bytes(destination, *bytes, unwritten);
             }
             Some(CallInitialization::Padding { .. }) | None => {}
         }

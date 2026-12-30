@@ -547,6 +547,36 @@ fn intersection(left: &[(i64, i64)], right: &[(i64, i64)]) -> Arc<[(i64, i64)]> 
 }
 
 impl ExecutionState {
+    /// Gives each of `states` the padded objects of all, as
+    /// [`join_padded_objects`] does: a state only forgets padding by it.
+    pub(in crate::kernel) fn share_padded_objects(states: Vec<&mut Self>) {
+        let Some((first, others)) = states.split_first() else {
+            return;
+        };
+        let objects = |state: &Self| state.memory().heap.padded_objects.clone();
+        let of_first = objects(first);
+        let of_others = others.iter().map(|state| objects(state));
+        let of_others = of_others.collect::<Vec<_>>();
+        // The maps share what no exit changed, which a difference skips.
+        let same = |left: &PaddedObjectMap, right| left.diff(right).next().is_none();
+        if of_others.iter().all(|other| same(&of_first, other)) {
+            return;
+        }
+        let joined = join_padded_objects(&of_first, of_others.iter());
+        for state in states {
+            if same(&state.memory().heap.padded_objects, &joined) {
+                continue;
+            }
+            let mut memory = state.memory().clone();
+            let base = intern_derivation_base(&mut memory);
+            Arc::make_mut(&mut memory.heap).padded_objects = joined.clone();
+            record_memory_derivation(&mut memory, MemoryDerivation::CellObserved { base });
+            let shared = state.viewing_memory_at_point(memory);
+            let before = std::mem::replace(state, shared);
+            state.continue_held_since(&before);
+        }
+    }
+
     /// This entry with the padding of the objects each clause names unwritten,
     /// under every name `assumptions` gives them.
     pub fn with_clause_padding(
@@ -1007,6 +1037,22 @@ impl SymbolicMemory {
         }
         if matches!(start.base, AddressBase::Heap(_)) {
             self.record_raw_write(start, bytes);
+        }
+    }
+
+    /// Records that a call left `unwritten` of the `bytes` bytes at `start`
+    /// unwritten, in a heap block. The block's owner may claim them all, as it
+    /// does after `memset`, and only what is recorded here answers before it.
+    pub(super) fn open_unwritten_heap_bytes(
+        &mut self,
+        start: &Address,
+        bytes: u32,
+        unwritten: &[(u32, u32)],
+    ) {
+        if matches!(start.base, AddressBase::Heap(_))
+            && let Some(padding) = ObjectPadding::of_gaps(bytes, unwritten.to_vec())
+        {
+            self.open_padding(start, Some(1), &padding);
         }
     }
 

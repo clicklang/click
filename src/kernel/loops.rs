@@ -1857,6 +1857,8 @@ fn join_loop_exits(
         }
         *state = with_equal_pointers_freed(state.clone(), facts, context.as_ref(), assumptions);
     }
+    // Padding one exit may leave unwritten, the common successor may.
+    ExecutionState::share_padded_objects(exits.iter_mut().map(|exit| &mut exit.0).collect());
     let exit_state = exits.first()?.0.clone();
     let states = exits
         .iter()
