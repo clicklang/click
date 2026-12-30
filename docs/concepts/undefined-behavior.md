@@ -273,7 +273,8 @@ list is freed later. Later nodes are not covered. A list given back at other
 arguments, or another resource that holds a resource, need not hold the first
 node, so this accepts wrong programs, a known unsound gap: after `r = keep(p)`,
 where `keep` takes one list and gives back another, a use of `p` is accepted
-although the first node may have been freed.
+although the first node may have been freed. The same holds after a loop that
+frees nodes only through such calls.
 
 A resource that a call borrows with `owns`, or takes and gives back at the same
 arguments, may own another block when it comes back. The blocks it could own before
