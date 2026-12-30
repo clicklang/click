@@ -386,6 +386,7 @@ proved. Each family is an assumption in the same sense:
 | --- | --- | --- | --- |
 | Your `extern` contracts | `extern` | Each `extern` block a sidecar declares | Your sidecars |
 | Interface theorem exports | `loaded interface theorems` | The conclusions of each proofless pure theorem whenever its premises hold | A loaded `*.interface.click` file |
+| C library | `C library` | The projected C11 `atomic_exchange` returns the previous value and writes the desired value in one sequentially consistent operation on a live, aligned, initialized `atomic_int`. | `library/c/stdatomic.interface.click` |
 | C library | `C library` | `memcpy`, `memmove`, `memcmp`, `memset`, `strcmp` and `strlen` meet their contracts | `library/c/string.interface.click` |
 | C library | `C library` | `__errno_location` returns a nonnull pointer. `fabs`, `fabsf`, and `__builtin_isinf_sign` meet their floating-point contracts. | `library/c/errno.interface.click`, `library/c/math.interface.click` |
 | C library | `C library` | `__builtin_abort` requires an unreachable call path. | `library/c/assert.interface.click` |

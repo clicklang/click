@@ -282,6 +282,25 @@ pub fn admit_declared_entry_resources(
         };
         active.insert(name.to_owned());
         pending.push(Work::EndBody(name.to_owned()));
+        // Named children are stored separately from the body's clauses.
+        // Visit their footprints under the same written occurrence without
+        // publishing the child or giving the caller access to its fields.
+        if let Resource::Instance(parent) = fact.resource()
+            && definition.matched.is_none()
+        {
+            for child in &definition.children {
+                if let Some(instance) =
+                    unmatched_body_child(parent, child, definitions, &evaluation, &body_assumptions)
+                {
+                    pending.push(Work::Clause(
+                        ResourceFact::own(Resource::Instance(instance)),
+                        multiple,
+                        source,
+                        naming,
+                    ));
+                }
+            }
+        }
         pending.extend(
             children
                 .into_iter()

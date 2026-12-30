@@ -1882,7 +1882,7 @@ pub(super) fn describe_runtime_error(
             if crate::languages::c::thread_runtime::is_publication_operation(name) =>
         {
             format!(
-                "`{name}` is declared by Click's `<stdatomic.h>` projection, but only the modeled-pthread thread runtime models C11 atomic operations"
+                "`{name}` is declared by Click's `<stdatomic.h>` projection, but one-shot publication requires the modeled-pthread runtime"
             )
         }
         crate::kernel::RuntimeError::UnknownFunction(name) => unknown_function_message(name),
@@ -4585,6 +4585,9 @@ fn describe_model_field_version_stop(
                     "acquiring the mutex that protects `{owner}` handed it out with a fresh \
                      model. Only the mutex's protected-resource invariant relates it to the \
                      model it had when it was released."
+                ),
+                Some(crate::kernel::model_fields::ModelMint::SharedOpening) => format!(
+                    "another participant could have changed `{owner}` since the last atomic operation"
                 ),
                 Some(crate::kernel::model_fields::ModelMint::LoopHead) => format!(
                     "the loop owns `{owner}`, and a loop head is an arbitrary visit, so it gives \

@@ -573,6 +573,11 @@ impl<'a> Proof<'a> {
         let before: &ExecutionState =
             outcome.map_or(&*execution.core.state, |goal| &*goal.data.core.state);
         let pre_state = context.old_reference_state(&execution.core.frontier, before);
+        if before.is_shared_input(binding.instance()?)
+            && (saved_instance.is_none() || lifecycle || outcome.is_some())
+        {
+            return Err(self.step_error("use `with` around one atomic call for a shared input"));
+        }
         if !lifecycle
             && !unfold
             && binding.fold_fields.is_some()
@@ -1390,14 +1395,18 @@ impl<'a> Proof<'a> {
         let ResourceClause::Named { binding, .. } = resource else {
             return Err(self.step_error("`with` after function exit requires a named resource"));
         };
-        let instance = state
-            .resource_instance_at_path(binding.instance()?, &binding.children)
-            .ok_or_else(|| {
-                self.step_error(format!(
-                    "`with` requires a held instance `{}`",
-                    binding.name
-                ))
-            })?;
+        let identity = binding.instance()?;
+        let instance = if state.is_shared_input(identity) && binding.children.is_empty() {
+            state.owned_resource_instance(identity)
+        } else {
+            state.resource_instance_at_path(identity, &binding.children)
+        }
+        .ok_or_else(|| {
+            self.step_error(format!(
+                "`with` requires a held instance `{}`",
+                binding.name
+            ))
+        })?;
         let transition =
             self.apply_instance_rewrite(binding, resource, true, Some(instance), &[], false)?;
         Ok((
