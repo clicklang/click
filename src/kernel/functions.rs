@@ -14550,10 +14550,11 @@ fn apply_verified_heap_allocation_delta(
     let (opened_output, _) = open_allocations(output_resources, output_state, output_state, None);
     let mut output = expand_composites(&opened_output, output_state, output_state)
         .ok_or_else(uninspected_output)?;
-    // What the call gives back says the same of the block it hides, so a block
-    // that returns to a pointer the caller names is known to have come back.
+    // What the call gives back says of the block it hides where it is, so a
+    // block that returns to a pointer the caller names is known to have come
+    // back, whether the call was given it in a resource or by itself.
     let mut returned_block_facts = Vec::new();
-    if !hidden_block_facts.is_empty() && hides_a_block(&output, &opened_output) {
+    if input.has_owned_allocation_tokens() && hides_a_block(&output, &opened_output) {
         let handed_back = opened_output.clone().with_known_units(assumptions);
         let projection_state = output_state
             .clone()
