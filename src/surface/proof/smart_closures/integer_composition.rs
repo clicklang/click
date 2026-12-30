@@ -1322,68 +1322,112 @@ pub(super) fn observed_argument(expression: &SyntaxTerm) -> Option<SyntaxTerm> {
     }
 }
 
-/// An observation of a signed arithmetic operation needs the exact same
-/// result bounds as C evaluation. A name that holds a previous result has
-/// no such requirement. Check that the operation itself occurs in the
-/// argument before attaching its domain to this spelling.
-pub(super) fn observed_domain(
-    value: &crate::kernel::SharedMachineIntegerTerm,
-    surface: &SyntaxTerm,
-) -> Option<CitedPremise> {
+/// A name for a computed word does not evaluate the computation again.
+/// Descend only through operations actually written in the argument. A
+/// state selector on the whole expression also selects its operands.
+fn written_arithmetic_operands(
+    expression: &SyntaxTerm,
+    format: MachineIntegerType,
+    operation: crate::kernel::MachineBinaryOp,
+) -> Option<[SyntaxTerm; 2]> {
     use crate::kernel::MachineBinaryOp as Binary;
-    let expression = observed_argument(surface)?;
-    let operand = crate::kernel::MachineOperandView::Shared(value.written_producer());
-    if let Some(domain) = CitedPremise::read_domain(operand, value.ty(), &expression) {
-        return Some(domain);
-    }
-    let (format, operation, [left, right]) = operand.binary()?;
-    if !crate::kernel::machine_integer::representation::files_definedness(format) {
-        return None;
-    }
-    // The observation can spell the operation with an explicit carrier.
-    // Cite the operation itself when that cast leaves its format unchanged.
-    let expression = match expression {
-        SyntaxTerm::CUnary {
-            operand,
-            op: CUnaryOp::Cast(cast),
-        } if cast.target_type == format.program_type() => *operand,
-        other => other,
-    };
-    let mut root = &expression;
-    loop {
+    let mut selectors = Vec::new();
+    let mut root = expression;
+    let mut children = loop {
         match root {
-            SyntaxTerm::Old(inner)
-            | SyntaxTerm::At {
-                expression: inner, ..
+            SyntaxTerm::Old(inner) => {
+                selectors.push(None);
+                root = inner;
             }
-            | SyntaxTerm::MachineContext(_, inner) => root = inner,
+            SyntaxTerm::At {
+                selector,
+                expression,
+            } => {
+                selectors.push(Some(selector));
+                root = expression;
+            }
+            SyntaxTerm::MachineContext(_, inner) => root = inner,
             SyntaxTerm::CUnary {
                 operand,
                 op: CUnaryOp::Cast(cast),
             } if cast.target_type == format.program_type() => root = operand,
-            SyntaxTerm::Add(..) | SyntaxTerm::ProgramExpression(ProgramExpression::Add(..))
-                if operation == Binary::Add =>
-            {
-                break;
+            _ => {
+                break match (operation, root) {
+                    (Binary::Add, SyntaxTerm::Add(a, b))
+                    | (Binary::Subtract, SyntaxTerm::Subtract(a, b))
+                    | (Binary::Multiply, SyntaxTerm::Multiply(a, b)) => {
+                        [(**a).clone(), (**b).clone()]
+                    }
+                    (Binary::Add, SyntaxTerm::ProgramExpression(ProgramExpression::Add(a, b)))
+                    | (
+                        Binary::Subtract,
+                        SyntaxTerm::ProgramExpression(ProgramExpression::Subtract(a, b)),
+                    )
+                    | (
+                        Binary::Multiply,
+                        SyntaxTerm::ProgramExpression(ProgramExpression::Multiply(a, b)),
+                    ) => [a, b].map(|part| SyntaxTerm::ProgramExpression((**part).clone())),
+                    _ => return None,
+                };
             }
-            SyntaxTerm::Subtract(..)
-            | SyntaxTerm::ProgramExpression(ProgramExpression::Subtract(..))
-                if operation == Binary::Subtract =>
-            {
-                break;
-            }
-            SyntaxTerm::Multiply(..)
-            | SyntaxTerm::ProgramExpression(ProgramExpression::Multiply(..))
-                if operation == Binary::Multiply =>
-            {
-                break;
-            }
-            _ => return None,
         }
+    };
+    for selector in selectors.into_iter().rev() {
+        children = children.map(|part| match selector {
+            Some(selector) => SyntaxTerm::At {
+                selector: selector.clone(),
+                expression: Box::new(part),
+            },
+            None => SyntaxTerm::Old(Box::new(part)),
+        });
     }
-    Some(CitedPremise {
-        kernel: Proposition::signed_arithmetic_domain_views(format, operation, left, right),
-        spelling: SyntaxProposition::Defined { expression },
+    Some(children)
+}
+
+/// The domain of the observed operation comes first. A native identity
+/// can request that one condition. An Integer law evaluates the entire
+/// argument and also needs the conditions of any nested operations.
+pub(super) fn observed_domains<'a>(
+    value: &'a crate::kernel::SharedMachineIntegerTerm,
+    surface: &SyntaxTerm,
+) -> impl Iterator<Item = CitedPremise> + 'a {
+    let mut pending = Vec::new();
+    if let Some(expression) = observed_argument(surface) {
+        pending.push((
+            MachineOperandView::Shared(value.written_producer()),
+            value.ty(),
+            expression,
+        ));
+    }
+    std::iter::from_fn(move || {
+        while let Some((operand, ty, expression)) = pending.pop() {
+            crate::instrumentation::record_deterministic_work(1);
+            if let Some(domain) = CitedPremise::read_domain(operand, ty, &expression) {
+                return Some(domain);
+            }
+            let Some((format, operation, [left, right])) = operand.binary() else {
+                continue;
+            };
+            if !crate::kernel::machine_integer::representation::files_definedness(format) {
+                continue;
+            }
+            let expression = match expression {
+                SyntaxTerm::CUnary {
+                    operand,
+                    op: CUnaryOp::Cast(cast),
+                } if cast.target_type == format.program_type() => *operand,
+                other => other,
+            };
+            let Some([a, b]) = written_arithmetic_operands(&expression, format, operation) else {
+                continue;
+            };
+            pending.extend([(right, format, b), (left, format, a)]);
+            return Some(CitedPremise {
+                kernel: Proposition::signed_arithmetic_domain_views(format, operation, left, right),
+                spelling: SyntaxProposition::Defined { expression },
+            });
+        }
+        None
     })
 }
 
@@ -1460,7 +1504,15 @@ fn operand_domains(
         check_verification_deadline()?;
         crate::instrumentation::record_deterministic_work(1);
         let domain = match (term.node(), surface) {
-            (IntegerNode::Machine(value), _) => observed_domain(&value, surface),
+            (IntegerNode::Machine(value), _) => {
+                for domain in observed_domains(&value, surface) {
+                    check_verification_deadline()?;
+                    if seen.insert(domain.kernel.clone()) {
+                        domains.push(domain);
+                    }
+                }
+                continue;
+            }
             (_, SyntaxTerm::IntegerContext(body)) => {
                 operands.push((term.clone(), body));
                 None
@@ -2475,6 +2527,53 @@ mod tests {
         assert_eq!(
             domains[0].spelling,
             SyntaxProposition::Defined { expression }
+        );
+    }
+
+    #[test]
+    fn a_nested_signed_argument_needs_both_operations_but_a_saved_operand_does_not() {
+        use crate::kernel::{MachineBinaryOp, MachineIntegerType, test_terms};
+        let a = test_terms::int32_variable(1);
+        let b = test_terms::int32_variable(2);
+        let inner = test_terms::int32_subtract(a.clone(), b.clone());
+        let outer = test_terms::int32_subtract(inner.clone(), b.clone());
+        let format = MachineIntegerType::Int32;
+        let term: SharedIntegerTerm = IntegerTerm::from_machine(format, (&outer).into())
+            .unwrap()
+            .into();
+        let name = |s: &str| SyntaxTerm::Binding(s.into());
+        let minus_b = |x| SyntaxTerm::Subtract(Box::new(x), Box::new(name("b")));
+        let observe = |x| Operand {
+            term: term.clone(),
+            surface: SyntaxTerm::Old(Box::new(SyntaxTerm::Call {
+                name: "to_integer".into(),
+                arguments: vec![minus_b(x)].into(),
+            })),
+        };
+        let operand = minus_b(name("a"));
+        let saved = observe(name("saved"));
+        let written = observe(operand.clone());
+        let domains =
+            |args| argument_domains(&[integer_application("le_of_eq", args, vec![])]).unwrap();
+        let saved_only = domains(vec![saved.clone()]);
+        assert_eq!(saved_only.len(), 1);
+        let both = domains(vec![saved, written.clone(), written]);
+        assert_eq!(both.len(), 2);
+        assert_eq!(both[0].kernel, saved_only[0].kernel);
+        assert_eq!(
+            both[1].kernel,
+            Proposition::signed_arithmetic_domain_views(
+                format,
+                MachineBinaryOp::Subtract,
+                (&a).into(),
+                (&b).into()
+            )
+        );
+        assert_eq!(
+            both[1].spelling,
+            SyntaxProposition::Defined {
+                expression: SyntaxTerm::Old(Box::new(operand))
+            }
         );
     }
 

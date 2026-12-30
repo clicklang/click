@@ -3371,7 +3371,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             // they are actually applied.
             if !conversion
                 && let Some(domain) =
-                    integer_composition::observed_domain(&machine, &spelled_observed)
+                    integer_composition::observed_domains(&machine, &spelled_observed).next()
                 && !integer_composition::domain_has_compound_operand(&domain.spelling)
                 && crate::kernel::machine_integer::definedness::range_domain_query(&domain.kernel)
                     .is_some()
