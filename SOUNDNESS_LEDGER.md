@@ -5225,3 +5225,4 @@ generated in resource bodies. Speed not measured.
 - 23:21 (real, 12-30): #8309 merged. 9c109c8dbd cleared by 23 (~2,000 wrong programs, 0 accepted; 55 correct gained); merged with fef8c0f047 as f90b104003, Clippy running, then opened. Seen on master too: a correct pthread program whose write needs a separation often ends in "internal error: Click could not express the requirement for implicit proof search".
 - 23:21 (real, 12-30): #8312 opened (f90b104003, separation counted by its bytes).
 - 23:24 (real, 12-30): 330 (e47cfc379e): audits, sweep and 1's own programs clean; waits only for 3's and 23's reruns. Padding gate runs again. 20's fold message = d1c1b6bd8b and e89199cc68 merged with fef8c0f047, Clippy running, then opened.
+- 23:26 (real, 12-30): #8313 opened (fold message, 3262bd0700); #8215 now holds e89199cc68 + master fef8c0f047 (960048d28c), auto-merge on.
