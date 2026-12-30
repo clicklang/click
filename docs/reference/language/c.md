@@ -1039,26 +1039,31 @@ Supported C surface includes:
   statement, `S.and(j)`, `S.or(j)` or `S.ternary(j)`, whose `.result` is its
   value (`mdtests/an_operator_value_is_named_by_its_operator.md`)
 - assignment, sequencing, empty blocks, and empty `;` statements
-- scalar declaration initializers such as `int32 i = 0;`, and scalar array
+- scalar declaration initializers such as `int32 i = 0;`, scalar array
   initializers such as `int32 values[3] = {1, 2, 3};` or nested
-  `int32 matrix[2][3] = {{1, 2, 3}, {4, 5, 6}};`
+  `int32 matrix[2][3] = {{1, 2, 3}, {4, 5, 6}};`, and string-literal
+  initializers (including adjacent literal concatenation and optional braces)
+  for one-dimensional fixed-size or inferred-size character arrays (`char`,
+  `signed char`, `unsigned char`) such as `char tag[] = "ok";` and
+  `char fixed[4] = "null";`
 - same-type local declaration lists such as `int32 i = 0, j = 1;`, with each
   declarator lowered in source order; in any declaration list, a later
   declarator that writes another number of pointer `*`s than the first is
   refused (`mdtests/c_later_declarator_without_a_star_rejected.md`)
 - function-local scalar `static` declarations and fixed or inferred
-  scalar `static` arrays such as `static int32 calls = 0;` and
-  `static int32 values[3] = {1, 2};`; the object is initialized once at
-  program startup, retains its stable address across calls, and may be named by
-  the owning function's contracts
+  scalar `static` arrays such as `static int32 calls = 0;`,
+  `static int32 values[3] = {1, 2};`, and `static const char tag[] = "ok";`;
+  the object is initialized once at program startup, retains its stable address
+  across calls, and may be named by the owning function's contracts
 - basic ASCII string literals with the supported escapes; each literal is a
   NUL-terminated read-only `uint8` array whose pointer can be returned,
   indexed, and passed through the existing byte-buffer interfaces
 - scalar statement update sugar: `x++`, `x--`, `++x`, `--x`, `x += expr`, `x -= expr`,
   `x *= expr`, `x /= expr`, `x %= expr`, `x <<= expr`, `x >>= expr`,
-  `x &= expr`, `x |= expr`, and `x ^= expr`; the same read-modify-write forms
-  are supported for indexed and field lvalues such as `a[i] += expr` and
-  `p->count++`, with the lvalue address evaluated once. A parenthesized
+  `x &= expr`, `x |= expr`, and `x ^= expr`; the same assignment and
+  read-modify-write forms are supported for indexed and field lvalues—including
+  those rooted at a function call such as `box(p)->count = v`, `a[i] += expr`,
+  and `p->count++`—with the lvalue address evaluated once. A parenthesized
   target names the object it encloses, as in `(*count)++`, `++(*count)`, and
   `(pos) += n` (`mdtests/a_statement_may_update_a_parenthesized_lvalue.md`);
   `+=`, `-=`, and statement increment or decrement also work on a pointer
@@ -1251,15 +1256,16 @@ Supported C surface includes:
   storage. File-scope `static` definitions use private storage for their
   own source file, so same-named statics in different files are independent;
   `const` scalar objects and scalar tables use stable read-only storage
-- fixed-size file-scope arrays of those scalar types, including fixed
-  multidimensional scalar arrays, with bounded integer constant-expression or
-  zero-filled initializers; compatible `extern` array declarations may be
+- fixed-size and inferred-size file-scope arrays of those scalar types,
+  including fixed multidimensional scalar arrays, with bounded integer
+  constant-expression, zero-filled, or (for one-dimensional character arrays)
+  string-literal initializers; compatible `extern` array declarations may be
   shared through project-local headers, and file-scope `static` arrays use
   private storage for their own source file
 - GNU function attributes `nothrow`, `leaf`, `const`, `nonnull`, `noreturn`,
   `deprecated`, `unused`, `no_instrument_function`, and `access` on prototypes
   and definitions, before the return
-  type (after storage/inline specifiers) or
+  type (before, between, or after storage/inline specifiers) or
   after the parameter list. Supported function attributes may share a
   comma-separated list or appear in repeated `__attribute__((...))` groups.
   These annotations contribute no proof facts in the C model: bodies, calls, memory
