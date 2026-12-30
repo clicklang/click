@@ -154,16 +154,10 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         application: &TheoremApplication,
         allow_solve: bool,
     ) -> Result<Proof<'a>, ClickError> {
-        let mut prepared = self.proof.prepare_theorem_application(application)?;
+        let prepared = self.proof.prepare_theorem_application(application)?;
         let current =
             self.prove_theorem_obligations(application, &prepared.obligations, allow_solve)?;
-        let generic_instance = prepared.generic_instance.take();
-        let applied = current.finish_prepared_theorem_application(prepared, application)?;
-        Ok(current.driver().spell_applied_conclusions(
-            application,
-            generic_instance.as_deref(),
-            applied,
-        ))
+        current.finish_prepared_theorem_application(prepared, application)
     }
 
     /// Proves the obligations of an application this proof has yet to make,

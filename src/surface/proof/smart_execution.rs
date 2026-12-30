@@ -4,38 +4,24 @@ use super::proof_object::StepUntilTarget;
 use super::*;
 
 impl<'a> Proof<'a> {
-    /// The guarantees of a theorem application as the caller would write
-    /// them: each `ensures` of the applied theorem with the application's
-    /// arguments substituted for its parameters, in declaration order.
-    ///
-    /// This spells conclusions; it establishes nothing. The caller retains
-    /// one only after matching it against a fact the checked application
-    /// added, so an application this cannot spell yields no conclusions
-    /// rather than an error. Pure generic applications retain the exact
-    /// instantiated statement from checking. The spelling uses the written
-    /// arguments because a resolved match binding can lack a source name.
+    /// The returned-outcome rule tries a written proof of each guarantee
+    /// against the facts on the returning path. Use the caller's names here:
+    /// resolved match bindings need not have a source spelling.
     pub(in crate::surface::proof) fn theorem_application_surface_conclusions(
         &self,
         application: &TheoremApplication,
-        generic_instance: Option<&TheoremDefinition>,
     ) -> Vec<SyntaxProposition> {
-        let theorem = if let Some(instance) = generic_instance {
-            instance
-        } else {
-            let environment = match self.context.as_ref() {
-                ProofContext::Pure(context) => context.theorem_environment,
-                ProofContext::FixedState(context) => context.theorem_environment,
-                ProofContext::Execution(context) => context.theorem_environment,
-            };
-            let Some(theorem) = environment.get(&application.name) else {
-                return Vec::new();
-            };
-            if !theorem.type_parameters().is_empty() {
-                return Vec::new();
-            }
-            theorem
+        let environment = match self.context.as_ref() {
+            ProofContext::Pure(context) => context.theorem_environment,
+            ProofContext::FixedState(context) => context.theorem_environment,
+            ProofContext::Execution(context) => context.theorem_environment,
         };
-        if theorem.parameters().len() != application.arguments.len() {
+        let Some(theorem) = environment.get(&application.name) else {
+            return Vec::new();
+        };
+        if !theorem.type_parameters().is_empty()
+            || theorem.parameters().len() != application.arguments.len()
+        {
             return Vec::new();
         }
         let substitutions = theorem
