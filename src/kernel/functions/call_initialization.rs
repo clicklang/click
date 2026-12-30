@@ -439,8 +439,8 @@ fn copied_padding(
             unwritten,
         }));
     }
-    // A number of whole objects only the facts know. The destination must
-    // hold the same objects, or be a local, where the rest can be marked.
+    // An index in the source, or a number of whole objects only the facts
+    // know. The destination must hold the same objects, or be a local, where the rest can be marked.
     let whole = |padding: &ObjectPadding| {
         memory.padding_lines_up(source, padding)
             && if destination.base.is_local_block() {
@@ -454,9 +454,14 @@ fn copied_padding(
         memory
             .padding_at(source)
             .filter(|padding| whole(padding))
-            .map(|padding| CallInitialization::Padding {
-                objects: vec![(destination.clone(), None, padding.clone())],
-                rest: None,
+            .map(|padding| {
+                let count = bytes
+                    .filter(|_| destination.base.is_local_block())
+                    .map(|bytes| bytes.div_ceil(padding.stride()));
+                CallInitialization::Padding {
+                    objects: vec![(destination.clone(), count, padding.clone())],
+                    rest: None,
+                }
             }),
     )
 }
@@ -2122,6 +2127,26 @@ pub(in crate::kernel) fn with_opaque_objects_claimed_written(
         resources = resources.with_claimed_written(range);
     }
     head.with_resource_context(resources)
+}
+
+/// `state` with each of `ranges` written that `known` shows written.
+pub(in crate::kernel) fn with_bytes_written_as_in(
+    state: ExecutionState,
+    known: &ExecutionState,
+    ranges: &[(Address, u32)],
+    assumptions: &PureFactContext,
+) -> ExecutionState {
+    let mut memory = state.memory().clone();
+    for (start, bytes) in ranges {
+        let range = MemoryRange::of_access(start, crate::kernel::AccessExtent::Bytes(*bytes));
+        let point = known.memory_point();
+        if memory_range_is_initialized(known.memory(), &point, &range, None, None, assumptions) {
+            memory = memory
+                .with_padding_written_under_every_name(start, *bytes, assumptions)
+                .with_initialized_object(start, *bytes);
+        }
+    }
+    state.viewing_memory_at_point(memory)
 }
 
 /// Whether every byte the first state records as written still is in the

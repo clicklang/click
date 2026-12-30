@@ -12,5 +12,5 @@ theorem too_far_up(p: int32*, a: int64, b: int64) {
 ```
 
 ```expect
-fail: could not establish `defined((p + a - (p + b)))`
+fail: their distance in bytes must be from -9223372036854775808 to 9223372036854775807
 ```

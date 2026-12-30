@@ -690,6 +690,7 @@ mod tests {
             exceptional_ensures: Vec::new(),
             requirement_source_clauses: Vec::new(),
             moves_in: Default::default(),
+            instance_access: Default::default(),
             moves_out: Default::default(),
             iterated_views: Vec::new(),
             named_string_literals: Default::default(),

@@ -39,11 +39,7 @@ fn asking_whether_a_loop_loses_padding_is_linear_in_its_body() {
         };
         let ask = |body: &ProgramStatement| {
             crate::instrumentation::measure_deterministic_work(|| {
-                let may = |name: &str| {
-                    may_handle_a_padded_struct(Some(&environment), name)
-                        || may_return_unwritten_bytes(Some(&environment), name)
-                };
-                statement_may_leave_padding(body, &may)
+                BodyEffects::of(body, Some(&environment)).loses_padding
             })
         };
         let (known, work) = ask(&body(ProgramStatement::Skip));
@@ -98,18 +94,16 @@ fn opening_the_padding_a_loop_assigns_is_linear_in_the_assignments() {
         let head = state.with_memory(memory);
         let assumptions = PureFactContext::new();
         let (objects, work) = crate::instrumentation::measure_deterministic_work(|| {
-            assert!(copies_a_padded_struct(&body));
-            let mut objects = Vec::new();
-            collect_assigned_local_padding(
+            let pass = PassPadding::of(
                 &body,
-                &mut head.clone(),
+                head.clone(),
+                None,
                 &assumptions,
                 &mut ExecutionBudget::beside_live_state(),
-                &mut objects,
             )
             .unwrap();
-            let count = objects.len();
-            let _ = head.clone().opening_object_padding(objects);
+            let count = pass.assigned.len();
+            let _ = head.clone().opening_object_padding(pass.assigned);
             count
         });
         assert_eq!(objects, assigned as usize);

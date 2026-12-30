@@ -24,6 +24,11 @@ pub struct ObjectPadding {
 }
 
 impl ObjectPadding {
+    /// The bytes from one object to the next.
+    pub(in crate::kernel) fn stride(&self) -> u32 {
+        self.stride
+    }
+
     /// The gaps `runs`, the bytes that hold values, leave in `stride` bytes.
     /// `None` when they leave none.
     pub fn outside_runs(stride: u32, runs: impl IntoIterator<Item = (u32, u32)>) -> Option<Self> {
@@ -718,23 +723,43 @@ impl SymbolicMemory {
     /// The object a struct assignment to `target`, laid out with `padding`,
     /// may leave the padding of unwritten, where `target` is in a local or a
     /// heap block this memory has. An index may put it at any element, so there
-    /// it is all of them.
+    /// it is all of them, as where `indexed` says one was left out of `target`.
     pub(in crate::kernel) fn assigned_struct_in_own_block(
         &self,
         target: &Address,
+        indexed: bool,
         padding: ObjectPadding,
     ) -> Option<(Address, Option<u32>, ObjectPadding)> {
         let own = target.base.is_local_block() || matches!(target.base, AddressBase::Heap(_));
         if !own || !self.has_block(&target.base) {
             return None;
         }
-        if target.offset.as_const().is_some() {
+        if !indexed && target.offset.as_const().is_some() {
             return Some((target.clone(), Some(1), padding));
         }
         let (_, constant) = offset_atoms_and_constant(&target.offset);
         let first = constant.rem_euclid(i64::from(padding.stride));
         let first = Address::new(target.base.clone(), AddressOffset::constant(first));
         Some((first, None, padding))
+    }
+
+    /// The same for a copy of `bytes` bytes over `target` from `source`, where
+    /// `source` is in structs a clause holds and the copy is of one or more.
+    pub(in crate::kernel) fn copied_structs_in_own_block(
+        &self,
+        target: &Address,
+        indexed: bool,
+        source: &Address,
+        bytes: Option<i64>,
+    ) -> Option<(Address, Option<u32>, ObjectPadding)> {
+        let padding = self.padding_at(source)?.clone();
+        let copied = u32::try_from(bytes?).ok()?;
+        if copied < padding.stride {
+            return None;
+        }
+        let count = copied.div_ceil(padding.stride);
+        let (start, one, padding) = self.assigned_struct_in_own_block(target, indexed, padding)?;
+        Some((start, one.map(|_| count), padding))
     }
 
     /// The padded objects opened clauses named here, but for a local's.

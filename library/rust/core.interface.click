@@ -287,6 +287,8 @@ fn Box::new<T>(x: T) -> Box<T> {
 // drop: dropping a value of a type parameter or of such a struct is this
 // call, whether the value is a local or the value in a box, which a box's
 // drop drops before `Box::drop` frees the box.
+// If an instance runs user cleanup, the enclosing generic function's
+// specialized contract carries the consuming method's preconditions.
 // Where `T(x)` is nothing, a scalar or a `Copy` type, it states nothing else.
 fn mem::drop<T>(x: T) {
     consumes T(x);

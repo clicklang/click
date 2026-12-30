@@ -69,3 +69,34 @@ fn rust_import_refuses_a_type_parameter_that_may_be_unsized() {
         assert!(error.contains("may be unsized (`?Sized`)"), "{error}");
     }
 }
+
+/// Dropping an unread `Result` tests its variant to choose what to free. With
+/// a payload in both variants that test ended in an internal error; an
+/// `Option`'s was always refused as a condition the facts do not decide.
+#[test]
+fn an_undecided_result_drop_is_refused_as_an_undecided_condition() {
+    let p = Project::new("pub fn popped(q: &mut Vec<Result<Box<u32>, u32>>) { q.pop(); }");
+    let unit = serde_json::json!({"units": {"borrow": {
+        "language": "rust",
+        "sources": {"borrow.rs": {}},
+        "crate": {"name": "borrow", "edition": "2024", "features": [],
+            "roots": ["borrow::popped"], "files": ["borrow.rs"]},
+    }}});
+    fs::write(p.project_file(), unit.to_string()).unwrap();
+    p.refresh().unwrap();
+    let sidecar = "import click::rust::vec;
+verifying \"borrow.rs\";
+
+fn borrow::popped(q: &mut Vec<Result<Box<u32>, u32>>) { }
+";
+    fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+    let error = ProgramVerificationSession::new_program_prepared(sidecar, p.prepared().unwrap())
+        .map(|_| ())
+        .expect_err("the omitted proof does not split on the popped value");
+    let report = error.report();
+    assert!(
+        report.contains("is Ok` is one exact truth value; got 2 feasible condition paths")
+            && !report.contains("execution identity"),
+        "{report}"
+    );
+}

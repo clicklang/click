@@ -36,5 +36,5 @@ int32 f(struct outer* o, const struct record* s, int32 n) {
 ```
 
 ```expect
-fail: the loop body leaves memory uninitialized that was initialized at the loop head
+fail: read of uninitialized storage
 ```
