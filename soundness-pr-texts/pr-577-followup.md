@@ -18,12 +18,16 @@ Reading a cell that is still unwritten through the other pointer, losing a cell 
 
 Copies with `memcpy` need nothing here: since #8291 they are proved with the laws of `click::bytes`.
 
-Checked against master 7a78282a13:
-- 10,827 examples and tests: the only verdicts that change are the three new tests that must pass.
-- Both audits give the same failure counts as master: 0 for fact-stability, 18 for raise-lower.
+Checked for wrong programs on an earlier base, with the same change:
 - 3,000 random programs with equal pointers, known indices and loops: no wrong program accepted, none lost.
 - A separate set of 2,244 programs: 6 gained, none lost, and none of 1,342 false claims accepted.
-- Clippy and the gate pass (11,640 tests). The nightly suite was not run.
+- 29 sets of correct programs: 67 gained, none lost.
+
+Tests, on this change together with three other small ones (each PR's own CI runs it alone):
+- `scripts/check.sh`: 11,657 tests and 5 more pass; Clippy and `rustfmt` pass on this head.
+- About 5,370 mdtests, examples and design files compared with master a8944eca49: no existing file lost.
+- Raise-lower and fact-stability audits: no new entry.
+- Not run: the full nightly suite. Of 695 nightly tests picked, 693 passed; the other two, `mixed_width_owned_entry_work_is_independent_of_segment_length` and `expanded_roundtrip_marginal_and_per_source_byte_work_are_logarithmic`, fail on master too.
 
 Known remainder: 3 correct programs among those 3,000 were accepted before #8273 and are still refused, as on master.
 
