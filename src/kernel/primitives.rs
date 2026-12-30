@@ -7326,6 +7326,10 @@ pub struct CompositeResourceDefinition {
     /// resource, so it could not name the block it may free. Computed when
     /// definitions are installed.
     pub(super) nests_a_named_hidden_block: bool,
+    /// Whether the body itself hides a pointer and an instance can own a block
+    /// at a place only that pointer says. Computed when definitions are
+    /// installed.
+    pub(super) hides_its_own_block: bool,
     /// Declared `authorized resource`: only these families take part in
     /// population accounting.
     pub(super) authorized: bool,

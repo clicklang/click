@@ -989,6 +989,7 @@ fn walk_program_function<S: VariableSubstitution + ?Sized>(
             nests_a_view: definition.nests_a_view,
             hides_pointer: definition.hides_pointer,
             nests_a_named_hidden_block: definition.nests_a_named_hidden_block,
+            hides_its_own_block: definition.hides_its_own_block,
             authorized: definition.authorized,
             sealed: definition.sealed,
             reaches_population: definition.reaches_population,

@@ -15942,6 +15942,64 @@ fn freeing_a_block_lent_beside_others_is_linear_in_the_calls() {
     assert_near_linear_scaling("calls that lend four resources", &samples);
 }
 
+/// Each block given is compared with what came back, which its own body names.
+#[test]
+fn lending_hidden_blocks_together_is_linear_in_the_blocks() {
+    lent_together_sample(1, 1, 1);
+    let samples = [1, 2, 4, 8].map(|width| {
+        let sample = lent_together_sample(1, width, 1);
+        ScalingSample {
+            size: width,
+            ..sample
+        }
+    });
+    assert_near_linear_scaling("hidden blocks lent to one call", &samples);
+}
+
+/// Work to give a call two units of each of `blocks` resources that own part of
+/// a hidden block, in a function that keeps `views` views and owns nothing.
+fn partly_owned_units_sample(blocks: usize, views: usize) -> ScalingSample {
+    let each = |count: usize, one: &dyn Fn(usize) -> String| {
+        (0..count).map(one).collect::<Vec<_>>().join(" ")
+    };
+    let given = each(blocks, &|index| format!("consumes 2 of part({index});"));
+    let kept = each(views, &|index| format!("views seen({index});"));
+    let click = format!(
+        "abstract resource seen(k: int32);
+        resource part(k: int32) {{
+            let q: int32* where 0 == 0;
+            owns allocation(q, 8); owns q[0..1];
+        }}
+        verifying \"probe.c\";
+        extern void end() {{ {given} }}
+        int32 f() {{ {given} {kept} ensures result == 0; }}"
+    );
+    let (verified, sample) = scaling_sample(blocks.max(views), || {
+        verify_c_sources(
+            &click,
+            &[(
+                "probe.c",
+                "void end(void); int f(void) { end(); return 0; }",
+            )],
+        )
+    });
+    verified.unwrap_or_else(|error| panic!("{blocks} {views}: {}", error.message()));
+    sample
+}
+
+/// Whether the caller keeps an owner is one lookup, not a walk over what it
+/// keeps for every block it gives away.
+#[test]
+fn giving_partly_owned_units_does_not_read_the_kept_views_for_each_block() {
+    partly_owned_units_sample(1, 1);
+    let samples = [2, 4, 8, 16].map(|blocks| partly_owned_units_sample(blocks, 1));
+    assert_near_linear_scaling("partly owned blocks given away", &samples);
+    let work = |blocks, views| partly_owned_units_sample(blocks, views).work;
+    // What 64 more views cost must not depend on how many blocks are given.
+    let added = [1, 8].map(|blocks| work(blocks, 72) - work(blocks, 8));
+    assert!(added[1] <= added[0] + 64, "{added:?}");
+}
+
 /// The names one free recorded end the search of the next.
 #[test]
 fn freeing_blocks_lent_together_does_not_search_their_calls_again() {

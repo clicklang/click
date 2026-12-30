@@ -9294,6 +9294,7 @@ impl ResourceContext {
             .iter()
             .skip_while(|((family, _, _), _)| *family < ResourceFamily::Composite)
             .take_while(|((family, _, _), _)| *family == ResourceFamily::Composite)
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
             .filter(move |((_, name, _), _)| selects(name))
             .flat_map(|(_, entries)| entries.iter().copied());
         let instances = self
@@ -9301,6 +9302,7 @@ impl ResourceContext {
             .index
             .instance_shapes
             .iter()
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
             .filter(move |((name, _), _)| selects(name))
             .flat_map(|(_, entries)| entries.iter().copied());
         composites

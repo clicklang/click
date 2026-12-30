@@ -237,10 +237,12 @@ or `ensures result != x` where one of them holds. The gap also remains when the
 contract says it by an order, as `(result as uint64) < (x as uint64)` does, or
 of displaced pointers, as `result + 1 != x + 1` does.
 
-The same gap covers a call that takes the block at `x` and gives back a resource
-that owns a block through a pointer its body binds, as `pool(7)` does with
-`let q: int32* where 0 == 0; owns allocation(q, 4);`. The block may have been
-freed, and `x == 0` after the call is not refused.
+A resource that owns a block through a pointer its body binds, as `pool(7)` does
+with `let q: int32* where 0 == 0; owns allocation(q, 4);`, does not have this gap.
+When a call takes the block at `x` and gives back such a resource, `x` is refused
+after the call (`mdtests/a_block_a_call_may_have_hidden_is_not_used_after_it.md`)
+unless the contract says that the resource holds it, as `ensures b->p == x` does
+(`mdtests/a_block_a_call_hid_is_usable_after_it.md`).
 
 A cell the function owns or views across a free keeps its value, so a pointer
 read from it afterwards is tied to the block as it was before: under

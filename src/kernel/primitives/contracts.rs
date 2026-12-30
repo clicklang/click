@@ -2758,6 +2758,7 @@ impl CompositeResourceDefinition {
             nests_a_view: false,
             hides_pointer: false,
             nests_a_named_hidden_block: false,
+            hides_its_own_block: false,
             authorized: false,
             reaches_population: false,
             may_own_allocation: false,
@@ -3172,14 +3173,16 @@ impl CompositeResourceDefinition {
 
     /// Whether the body itself hides a pointer, and an instance can own a block
     /// that is not at a place the body says without that pointer, as
-    /// `allocation(b->p, 4)` does.
-    pub(crate) fn hides_its_own_block(&self) -> bool {
+    /// `allocation(b->p, 4)` does. Asked once, for the `hides_its_own_block`
+    /// field.
+    pub(crate) fn hides_a_block_of_its_own(&self) -> bool {
         let at_a_said_place = |spec: &ResourceSpec| match spec.term() {
             ResourceTerm::Memory(_) => true,
             ResourceTerm::Token {
                 name, arguments, ..
             } if name == ResourceFact::ALLOCATION_RESOURCE_NAME => {
                 arguments.iter().all(|argument| {
+                    crate::instrumentation::record_deterministic_work(1);
                     let SpecExpression::ProgramExpression(argument) = argument else {
                         return false;
                     };

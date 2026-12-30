@@ -13186,7 +13186,7 @@ fn named_resource_hides_a_block(
     let definition = |name: &str| interface.composite_resource_definition(name);
     let hides = |name: &str| {
         definition(name).is_some_and(|definition| {
-            definition.hides_its_own_block() || definition.nests_a_named_hidden_block
+            definition.hides_its_own_block || definition.nests_a_named_hidden_block
         })
     };
     held.owned_folded_of_families(hides)
@@ -14371,12 +14371,7 @@ fn apply_verified_heap_allocation_delta(
     // Several units, also when their number is known to be one.
     let gives_units = !one_of_each_folded_count(&opened_input, interface, assumptions).is_empty();
     // Views the caller keeps are compared with the block by the call's proof.
-    let keeps_an_owner = || {
-        preserved_caller_resources.facts().iter().any(|kept| {
-            crate::instrumentation::record_deterministic_work(1);
-            kept.is_own()
-        })
-    };
+    let keeps_an_owner = preserved_caller_resources.has_owned_facts();
     let partly_owned_units = || {
         VerifiedAllocationDeltaError::Runtime(RuntimeError::FunctionContract(
             "the call is given units of a resource that hides an allocation, and a unit does \
@@ -14385,28 +14380,39 @@ fn apply_verified_heap_allocation_delta(
         ))
     };
     for block in &unopened {
-        let returned = output
+        // What the block's body says, added to a context once and not for
+        // each block that came back under it.
+        let stated = |known: &PureFactContext| {
+            block
+                .facts
+                .iter()
+                .cloned()
+                .fold(known.clone(), |known, fact| {
+                    crate::instrumentation::record_deterministic_work(1);
+                    known.assume_proposition(fact)
+                })
+        };
+        let came_back = |base: &Address, bytes: &AllocationSize, known: &PureFactContext| {
+            crate::instrumentation::record_deterministic_work(1);
+            matches!(
+                allocation_continuity(&block.base, &block.bytes, base, bytes, known),
+                AllocationContinuity::Same
+            )
+        };
+        let mut tokens = output
             .owned_allocation_tokens()
             .filter_map(ResourceFact::allocation_size)
-            .map(|(pointer, bytes)| (pointer.address().clone(), bytes, &continuity_assumptions))
-            .chain(
-                returned_unopened
-                    .iter()
-                    .map(|back| (back.base.clone(), back.bytes.clone(), &back.known)),
-            )
-            .any(|(base, bytes, known)| {
-                crate::instrumentation::record_deterministic_work(1);
-                let known = (block.facts.iter().cloned())
-                    .fold(known.clone(), PureFactContext::assume_proposition);
-                matches!(
-                    allocation_continuity(&block.base, &block.bytes, &base, &bytes, &known),
-                    AllocationContinuity::Same
-                )
-            });
+            .peekable();
+        let returned = (tokens.peek().is_some() && {
+            let known = stated(&continuity_assumptions);
+            tokens.any(|(pointer, bytes)| came_back(pointer.address(), &bytes, &known))
+        }) || returned_unopened
+            .iter()
+            .any(|back| came_back(&back.base, &back.bytes, &stated(&back.known)));
         if returned {
             continue;
         }
-        if !block.owned && (gives_units || block.counted) && keeps_an_owner() {
+        if !block.owned && (gives_units || block.counted) && keeps_an_owner {
             return Err(partly_owned_units());
         }
         let ties = HiddenPointerTies::of(&block.facts, &block.known, assumptions);
@@ -14753,6 +14759,8 @@ fn apply_verified_heap_allocation_delta(
         let mut continuity_is_undecided = false;
         // The block may have come back under a name no later free leads from.
         let mut may_be_back_unnamed = false;
+        // It may have come back in a resource that hides one, or be freed.
+        let mut may_be_hidden = false;
         if !candidates.is_empty() {
             let mut retained = false;
             for (output_pointer, output_bytes, returned, kept, continued) in candidates {
@@ -14781,7 +14789,9 @@ fn apply_verified_heap_allocation_delta(
                     AllocationContinuity::Distinct => {}
                     AllocationContinuity::Undecided(_) => {
                         // One that a resource hides has this one's names.
-                        may_be_back_unnamed |= !kept && hidden_pointer_block(output_base).is_none();
+                        let hidden = hidden_pointer_block(output_base).is_some();
+                        may_be_back_unnamed |= !kept && !hidden;
+                        may_be_hidden |= !kept && hidden;
                         let is_another = || {
                             allocations_known_apart(
                                 pointer,
@@ -14857,7 +14867,7 @@ fn apply_verified_heap_allocation_delta(
                 bytes,
                 &allocation_assumptions,
             )
-            && keeps_an_owner()
+            && keeps_an_owner
         {
             return Err(partly_owned_units());
         }
@@ -14983,7 +14993,7 @@ fn apply_verified_heap_allocation_delta(
         }
         retired_allocations.push(retired);
         if continuity_is_undecided {
-            if may_be_back_unnamed && !names.is_empty() {
+            if may_be_hidden || may_be_back_unnamed && !names.is_empty() {
                 possibly_freed.push((base.clone(), bytes.clone()));
             }
             // An undecided return admits a free, but does not assert one.

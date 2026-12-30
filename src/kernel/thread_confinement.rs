@@ -92,9 +92,12 @@ fn propagate_named_hidden_blocks(
     definitions: &mut [CompositeResourceDefinition],
     owners: &[Vec<usize>],
 ) {
+    for definition in definitions.iter_mut() {
+        definition.hides_its_own_block = definition.hides_a_block_of_its_own();
+    }
     let hiding: std::collections::BTreeSet<String> = definitions
         .iter()
-        .filter(|definition| definition.hides_its_own_block())
+        .filter(|definition| definition.hides_its_own_block)
         .map(|definition| definition.name.clone())
         .collect();
     let mut pending = VecDeque::new();
