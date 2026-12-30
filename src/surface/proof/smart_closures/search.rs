@@ -560,6 +560,54 @@ fn observed_reordered_indicator_sum(surface: &SyntaxProposition) -> Option<Synta
     })
 }
 
+/// The base of a written element address. Raising can spell one as either
+/// `&p[i]` or `p + i`; the kernel checks the actual displacements.
+fn element_address_base(expression: &SyntaxTerm) -> Option<&ProgramExpression> {
+    match expression {
+        SyntaxTerm::ProgramExpression(ProgramExpression::AddressOf(target))
+            if let ProgramExpression::Index(base, _) = target.as_ref() =>
+        {
+            Some(base)
+        }
+        SyntaxTerm::ProgramExpression(ProgramExpression::Add(base, _)) => Some(base),
+        SyntaxTerm::Add(base, _) if let SyntaxTerm::ProgramExpression(base) = base.as_ref() => {
+            Some(base)
+        }
+        // The address of element zero raises as the base itself.
+        SyntaxTerm::ProgramExpression(base @ ProgramExpression::Variable(_)) => Some(base),
+        _ => None,
+    }
+}
+
+/// The base of the array one element of which a written descriptor names:
+/// `p` for `memory(p[i])` and for `memory((p + i)[0..1])`. The caller has
+/// read from the kernel goal that the range is one element.
+fn element_resource_base(resource: &ResourceSubject) -> Option<SyntaxTerm> {
+    match resource {
+        ResourceSubject::SavedMemory {
+            base, end: None, ..
+        } => Some(base.clone()),
+        ResourceSubject::SavedMemory { base, .. } => range_base(base),
+        ResourceSubject::Memory(segment) => match &segment.surface {
+            ContractSegmentSurface::Range { base, .. } => range_base(base),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn range_base(mut base: &SyntaxTerm) -> Option<SyntaxTerm> {
+    // A generated range casts its address to the pointer type of its elements.
+    while let SyntaxTerm::CUnary {
+        operand,
+        op: CUnaryOp::Cast(_),
+    } = base
+    {
+        base = operand;
+    }
+    element_address_base(base).map(|base| SyntaxTerm::ProgramExpression(base.clone()))
+}
+
 fn is_field_observation(term: &SyntaxTerm) -> bool {
     match term {
         SyntaxTerm::Field { .. } => true,
@@ -4059,7 +4107,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                             Some(proof) => Some(proof),
                             None => match crate::surface::proof::ProofSearch::try_element_address_disequality(search_input)? {
                                 Some(proof) => Some(proof),
-                                None => crate::surface::proof::ProofSearch::try_conditional_premises(search_input)?,
+                                None => match crate::surface::proof::ProofSearch::try_element_separation(search_input)? {
+                                    Some(proof) => Some(proof),
+                                    None => crate::surface::proof::ProofSearch::try_conditional_premises(search_input)?,
+                                },
                             },
                         },
                     },
@@ -4250,26 +4301,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_element_address_disequality");
-        /// Raising an element address can spell it as either &p[i] or
-        /// p + i. The kernel checks the actual displacements below.
-        fn element_address_base(expression: &SyntaxTerm) -> Option<&ProgramExpression> {
-            match expression {
-                SyntaxTerm::ProgramExpression(ProgramExpression::AddressOf(target))
-                    if let ProgramExpression::Index(base, _) = target.as_ref() =>
-                {
-                    Some(base)
-                }
-                SyntaxTerm::ProgramExpression(ProgramExpression::Add(base, _)) => Some(base),
-                SyntaxTerm::Add(base, _)
-                    if let SyntaxTerm::ProgramExpression(base) = base.as_ref() =>
-                {
-                    Some(base)
-                }
-                // The address of element zero raises as the base itself.
-                SyntaxTerm::ProgramExpression(base @ ProgramExpression::Variable(_)) => Some(base),
-                _ => None,
-            }
-        }
         let goal_spelling = search_input.goal_spelling();
         let (Some(goal), Some(surface_goal)) = (search_input.goal(), goal_spelling.as_ref()) else {
             return Ok(None);
@@ -4296,6 +4327,70 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         if base != other_base {
             return Ok(None);
         }
+        Self::try_element_law(
+            search_input,
+            "click::separation::distinct_elements",
+            SyntaxTerm::ProgramExpression(base.clone()),
+            (left, right, format),
+        )
+    }
+
+    /// Proves `separate(memory(p[i]), memory(p[j]))` from `i != j` as
+    /// [`Self::try_element_address_disequality`] proves its goal, with
+    /// `apply(click::separation::separate_elements(p, i, j))`. The goal may
+    /// also write an element as the range `(p + i)[0..1]`, as a call that
+    /// borrows it does.
+    pub(in crate::surface::proof) fn try_element_separation(
+        search_input: &Proof<'a>,
+    ) -> Result<Option<Proof<'a>>, ClickError> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("try_element_separation");
+        let goal_spelling = search_input.goal_spelling();
+        let (Some(mut goal), Some(SyntaxProposition::Separate { left, right })) =
+            (search_input.goal(), goal_spelling.as_ref())
+        else {
+            return Ok(None);
+        };
+        // Resource lowering appends formation conditions to the stated fact.
+        while let Proposition::And(stated, _) = goal {
+            goal = stated;
+        }
+        let Some(indices) =
+            crate::kernel::search::store_separation::element_separation_indices(goal)
+        else {
+            return Ok(None);
+        };
+        let (Some(base), Some(other_base)) =
+            (element_resource_base(left), element_resource_base(right))
+        else {
+            return Ok(None);
+        };
+        if base != other_base {
+            return Ok(None);
+        }
+        Self::try_element_law(
+            search_input,
+            "click::separation::separate_elements",
+            base,
+            indices,
+        )
+    }
+
+    /// States that two element indices differ, proved by `close()`, applies
+    /// the law about the elements of `base` they select, and closes the goal
+    /// from its conclusion.
+    fn try_element_law(
+        search_input: &Proof<'a>,
+        law: &str,
+        base: SyntaxTerm,
+        (left, right, format): (
+            crate::kernel::SharedMachineIntegerTerm,
+            crate::kernel::SharedMachineIntegerTerm,
+            crate::kernel::MachineIntegerType,
+        ),
+    ) -> Result<Option<Proof<'a>>, ClickError> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("try_element_law");
         let Some(_scope) = SolveFallbackScope::enter(SolveFallback::ElementAddress) else {
             return Ok(None);
         };
@@ -4312,11 +4407,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         else {
             return Ok(None);
         };
-        let arguments = vec![
-            SyntaxTerm::ProgramExpression(base.clone()),
-            i.clone(),
-            j.clone(),
-        ];
+        let arguments = vec![base, i.clone(), j.clone()];
         let Some(scope) =
             attempt::candidate_outcome(search_input.driver().open_have(indices_differ.clone()))?
         else {
@@ -4331,7 +4422,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         // The application proves what remains: that the elements lie within one
         // 2^64-byte span, unless the index format alone says so.
         let application = TheoremApplication {
-            name: "click::separation::distinct_elements".into(),
+            name: law.into(),
             arguments: separation_index_arguments(arguments).into(),
         };
         let Some(applied) =

@@ -141,6 +141,53 @@ A pure specification module, `click::list` or `click::nat`, is not an
 interface: it is ordinary Click with no library behind it. Adding one follows
 the [feature playbook](../internals/feature-playbook.md#adding-standard-library-definitions).
 
+## Structural effects of Rust interfaces
+
+The bundled [effects file](https://github.com/clicklang/click/blob/master/library/rust/effects.interface.click)
+associates structural effects with generic functions in the Rust library.
+Only the bundled catalog declares these effects. Each declaration uses the
+same qualified function identity as its contract. A crate item with the same
+last name cannot use it. The importer resolves compiler identities and
+checks the selected method's signature. The ordinary Click contract
+supplies permissions and postconditions. Neither a matching type shape nor
+a fact in the proof selects an effect.
+
+The catalog reads each bundled generic `fn` header through its opening
+`{` on one line. Its parameter names, argument types and result type
+are indexed together. Companion contracts can rename parameters. Their
+types must agree by position, including the saved receiver and result.
+Ordinary sidecar functions use the language parser as before.
+
+- `indexed` gives the nominal owner, specification module, length, element
+  observation and consuming method. The initialized indices are the
+  `usize` values below the length. An optional `layout` declaration applies
+  only to the specified allocator on the supported target. A collection
+  without a captured or guaranteed layout contributes only the minimum
+  alignment of one byte to an enclosing generic record.
+- The consuming method's sole clause `drops C<T>(v)` consumes the receiver
+  and requires the preconditions of the checked consuming destructors for
+  every initialized element. Each nested collection uses its own bound
+  and projection. A match visits the active variant. A consuming method
+  ends that path and supplies a call edge even when its guard is true.
+  Specialization refuses an extra clause it could lose during composition.
+- `loan` selects a backing and whether the expiry contract needs the result.
+  The companion receives the saved inputs and, for a mutable owner, the
+  receiver's entry value. An inherited loan also carries the parent's
+  pointer. A detached iterator item can outlive the cursor. Its expiry
+  uses no pointer to that cursor.
+- `range` and `cursor` connect opaque handles to their owner. `forwards`
+  moves a handle while preserving a loan. `receiver` identifies a checked
+  coercion. `split` relates a root operation to its counterpart on a
+  subrange and requires contracts to retire nonescaping siblings.
+- `observer` permits an entry snapshot for an index. Its contract must
+  read a shared receiver, require only views and equate the result to
+  a total projection of the entry value.
+
+The [mixed collection proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/indexed-owners/items.click)
+exercise two different logical models in both orders. A new collection
+using these operations needs its nominal identity in the source name
+table, its library declarations and the usual documentation and tests.
+
 ## Where the implementation departs from this
 
 These front-end special cases predate the principles. Each is debt, unless
@@ -150,7 +197,7 @@ noted, and a new interface must not copy one.
 | --- | --- | --- | --- |
 | Rust | `?` checks the library's own `Try` and `FromResidual` impls, then rewrites them into the `match` they define | `src/languages/rust/charon/option_try.rs`, `src/languages/rust/charon/result_try.rs` | Contracts of `branch` and `from_residual` |
 | Rust | `Range`, integer `slice::Iter`, `ChunksExact` and `Enumerate` are importer statements (`RangeNext`, `ChunkNext`, ...) over the iterators' fields | `src/languages/rust/charon/`, `src/languages/rust/lowering/` | Contracts of each iterator's `next` |
-| Rust | With the standard allocator, `Option<Box<T>>` is eight bytes and `Vec<T>` 24 for every `T`, as `core::option` documents for a sized `T` and `alloc::vec` for its pointer, capacity and length; every other library value's size comes from the capture | `src/languages/rust/charon/value_layouts.rs` (`record_value_layout`) | Kernel proofs that keep such a value across a store and cover a field of a struct with an unknown size, or a layout the capture records for the generic type |
+| Rust | For the standard allocator, `record_value_layout` still recognizes the guarantee that `Option<Box<T>>` has a box's size. The three-word `Vec<T>` layout now comes from the bundled `layout` declaration. | `src/languages/rust/charon/value_layouts.rs`, `library/rust/effects.interface.click` | Capture the generic layout or declare the optional-pointer guarantee in the library. |
 | C++ | `std::span` and `std::array` contracts read their objects' layout | `library/cpp/span.interface.click`, `library/cpp/array.interface.click` | Contracts over each object's logical state ([C++ standard library](../reference/language/cpp.md#c-standard-library)) |
 | C | The allocator family is built into the C front end and the kernel | `src/languages/c/` | Justified: allocation is part of C's memory model, not a library call |
 | C | The selected runtime still implements synchronization, creation, join and publication in Rust. The six pthread contracts are in `library/c/pthread.interface.click`. | `src/kernel/thread_runtime.rs` (trusted transitions), `src/languages/c/thread_runtime.rs` (binding) | More general deferred calls and atomic publication. The selected runtime authenticates acquisitions and applies interference. |
@@ -159,12 +206,11 @@ noted, and a new interface must not copy one.
 ([variadic calls](../reference/language/c.md#variadic-calls)); the caller
 supplies the format length, field plan, and lengths of `%s` arguments.
 
-A gap is a missing feature in an interface that follows the principles:
+A gap is a missing feature in an interface that follows the principles.
 
 - The [`Vec<T>` owner](../reference/rust.md#vec-values) covers the buffer
-  and initialized elements opaquely. For [custom element cleanup](../reference/rust.md#dropping-owned-elements),
-  the drop contract requires the preconditions of the consuming
-  destructors reached through each live element's active variants.
+  and initialized elements opaquely. [Custom element cleanup](../reference/rust.md#dropping-owned-elements)
+  can recurse through active variants and nested indexed owners.
   The indexing contracts lend a single
   element through `&v[i]` or `&mut v[i]`. The [borrowed iterator contracts](../reference/library/index.md#borrowed-vector-iteration)
   track the source sequence, cursor position and remaining count.

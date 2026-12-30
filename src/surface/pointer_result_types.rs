@@ -577,6 +577,7 @@ impl Analysis<'_> {
             | SyntaxTerm::RegionResult(_)
             | SyntaxTerm::RegionAllocation(_)
             | SyntaxTerm::RegionParameter { .. }
+            | SyntaxTerm::RegionResource { .. }
             | SyntaxTerm::ProgramExpression(_) => {}
         }
         Ok(())
