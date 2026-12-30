@@ -189,6 +189,46 @@ fn freshen_shared_mutex_payload(
     .map_err(|error| error.into_runtime_error(mutex))
 }
 
+/// Records the blocks of the resource just released to `mutex` that a worker
+/// using the mutex may free. `before` is the state that still held it.
+fn note_deposit_shared(
+    state: &mut ExecutionState,
+    before: &ExecutionState,
+    mutex: &Address,
+    assumptions: &PureFactContext,
+    environment: &ExecutionEnvironment,
+    budget: &mut ExecutionBudget,
+) -> Result<(), RuntimeError> {
+    fn deposit<'a>(state: &'a ExecutionState, mutex: &Address) -> Option<&'a super::ResourceFact> {
+        state.mutex_ledger.as_ref()?.deposit(mutex)
+    }
+    let Some(released) = deposit(state, mutex) else {
+        return Ok(());
+    };
+    let may_own = match released.resource() {
+        Resource::Instance(instance) => environment
+            .modeled_mutex_definitions
+            .get(instance.name())
+            .is_some_and(|definition| definition.may_own_allocation()),
+        _ => false,
+    };
+    if !may_own {
+        return Ok(());
+    }
+    let (after, _) = freshen_shared_mutex_payload(state, mutex, assumptions, environment, budget)?;
+    let Some(again) = deposit(&after, mutex) else {
+        return Ok(());
+    };
+    let blocks = super::functions::blocks_others_may_free(
+        (released, before),
+        (again, &after),
+        &environment.modeled_mutex_definition_list,
+        assumptions,
+    );
+    state.note_possibly_freed(blocks);
+    Ok(())
+}
+
 fn mutex_paths(
     state: &ExecutionState,
     op: MutexOperation,
@@ -524,9 +564,13 @@ fn mutex_exchange(
                 assumptions,
             )
         };
-        context
+        let (mut next, evidence) = context
             .map_err(|error| error.into_runtime_error(mutex))?
-            .into_runtime_transition()
+            .into_runtime_transition();
+        if !acquiring {
+            note_deposit_shared(&mut next, state, mutex, assumptions, environment, budget)?;
+        }
+        (next, evidence)
     };
     if acquiring && let Some(output) = guard {
         let fact = super::mutexes::guard_resource(&next, mutex, false)

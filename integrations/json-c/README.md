@@ -155,10 +155,28 @@ capture roots.
 - `printbuf_free` consumes an `owned_printbuf(p)` resource for both null and
   nonnull pointers, freeing both `p->buf` and `p` when nonnull.
 
-`printbuf_new` and `printbuf_extend` (and therefore `printbuf_memappend`) use
-assignment-expression `malloc`/`realloc` forms that Click's C frontend does not
-yet import, so callers in `json_object.c` model `printbuf_memappend` through an
-`extern` contract.
+```sh
+integrations/json-c/verify.sh json-c printbuf-new
+integrations/json-c/verify.sh json-c printbuf-append
+```
+
+- [New](printbuf-new.click) verifies `printbuf_new`: a nonnull result owns the
+  structure and its 32-byte buffer with both allocations, and holds the empty
+  string. A null result leaves nothing allocated.
+- [Append](printbuf-append.click) verifies `printbuf_memappend` and the
+  `printbuf_extend` it calls, with `realloc` growing the buffer.
+  `printbuf_memappend` returns `size` and advances `p->bpos` by it, or returns
+  `-1` with `p->bpos` unchanged. Both ways the caller keeps the buffer, with
+  room for the terminating NUL. The contract does not say which bytes the buffer
+  then holds.
+
+The append contracts require sizes for which `printbuf_extend` does not
+overflow, since the arms that reject the others store to `errno`, and Click's
+[`__errno_location`](../../docs/reference/library/index.md#__errno_location)
+contract gives no write access to it.
+
+The encoder proofs below state the appended bytes, so they still model
+`printbuf_memappend` through an `extern` contract.
 
 ## Encoding null and booleans
 
@@ -227,31 +245,41 @@ The [escaped-character proof](encode-string-escapes.click) verifies
   the two-byte escape sequence (`\b`, `\n`, `\r`, `\t`, `\f`, `\"`, `\\`, `\/`),
   advances `pb->bpos` by `2`, preserves the prefix, and NUL-terminates.
 
-## Object type queries
+## Object type queries, boolean mutation, and reference counting
 
 ```sh
 integrations/json-c/verify.sh json-c object-types
+integrations/json-c/verify.sh json-c object-boolean-set
+integrations/json-c/verify.sh json-c object-refcount
 ```
 
-Two sidecars share a capture of `json_object.c` rooted at
-`json_object_is_type` and `json_object_get_type`:
-
-- [Non-null](object-types.click) proves that `json_object_get_type` returns
-  `jso->o_type` and `json_object_is_type` returns `1` iff `jso->o_type == type`.
-- [Null](object-types-null.click) proves that `json_object_get_type(NULL)`
-  returns `json_type_null` (`0`) and `json_object_is_type(NULL, type)` returns
-  `1` iff `type == json_type_null`.
+- [Object types](object-types.click) and [null object types](object-types-null.click)
+  share a capture of `json_object.c` rooted at `json_object_is_type` and
+  `json_object_get_type`: non-null objects return `jso->o_type` / `jso->o_type == type`,
+  and `NULL` returns `json_type_null` (`0`) / `type == json_type_null`.
+- [Boolean setter](object-boolean-set.click),
+  [non-boolean rejection](object-boolean-set-nonbool.click), and
+  [null rejection](object-boolean-set-null.click) share a capture rooted at
+  `json_object_set_boolean`: `NULL` and non-boolean objects return `0`, and a
+  `json_type_boolean` object writes `new_value` via `JC_BOOL(jso)->c_boolean`
+  and returns `1`.
+- [Refcount increment](object-refcount.click) and
+  [null refcount](object-refcount-null.click) share a capture rooted at
+  `json_object_get`: `NULL` returns `NULL`, and a non-null object with
+  `jso->_ref_count < UINT32_MAX` passes the overflow assertion, increments
+  `jso->_ref_count` by `1`, and returns `jso`.
 
 ## JSON tokener (decoder)
 
 ```sh
 integrations/json-c/verify.sh json-c tokener-utf8
 integrations/json-c/verify.sh json-c tokener-accessors
+integrations/json-c/verify.sh json-c tokener-reset
 ```
 
-Because `json_tokener.c` includes `<locale.h>` and `<strings.h>`, these proofs
-import `json_tokener.c` with GCC's native `-isystem` headers (following the
-same pattern as `integrations/cjson/verify.sh`).
+The first proof imports `json_tokener.c` with Click's modeled system headers.
+The second uses GCC's native `-isystem` headers, as
+`integrations/cjson/verify.sh` does.
 
 - [UTF-8 validator](tokener-utf8.click) verifies `json_tokener_validate_utf8`
   with no external assumptions: when `*nBytes == 0`, ASCII bytes (`< 0x80`)
@@ -261,8 +289,17 @@ same pattern as `integrations/cjson/verify.sh`).
   return `1` and decrement `*nBytes`, while non-continuation bytes return `0`
   without changing `*nBytes`.
 - [Tokener accessors](tokener-accessors.click) verifies `json_tokener_get_error`
-  (returns `tok->err`), `json_tokener_set_flags` (stores `tok->flags`), and
+  (returns `tok->err`), `json_tokener_set_flags` (stores `tok->flags`),
   `json_tokener_reset` on `tok == NULL` (returns without calling
-  `json_object_put`, whose `extern` contract requires `false`).
+  `json_object_put`, whose `extern` contract requires `false`), and
+  `json_tokener_error_desc` (total contract across all `uint32` error codes,
+  returning `json_tokener_errors[jerr]` for `jerr < 17` and the non-null
+  `"Unknown..."` fallback message for `jerr >= 17`).
+- [Tokener reset](tokener-reset.click) verifies `json_tokener_reset_level` for
+  any symbolic `0 <= depth < 32` (resetting `tok->stack[depth]`'s `state`,
+  `saved_state`, `current`, and `obj_field_name`) and non-null
+  `json_tokener_reset` at `tok->depth == 0` (calling `json_tokener_reset_level`
+  and resetting `tok->depth` and `tok->err` while preserving the reset stack
+  frame).
 
 [release]: https://github.com/json-c/json-c/tree/05180c1fa385eb39274cf0a17223da1b82832773

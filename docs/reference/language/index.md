@@ -2417,6 +2417,28 @@ allocated for the borrow; `owns`, `consumes`, and
 These are resource facts, not classical predicates, and are carried in the
 verifier's resource context rather than copied as pure facts.
 
+An external contract may borrow under a condition, for an argument that may be
+null. The clause is `views` or `owns`:
+
+<!-- verified-example: mdtests/a_nullable_output_is_borrowed_when_given.md -->
+```click
+extern int32 parse(int32 *end, int32 *flag) {
+    owns *flag;
+    if end != 0 {
+        owns *end;
+    }
+    ensures 0 <= result;
+}
+```
+
+The condition is read when the call starts. Where it is false the call takes
+nothing, and a contract `let` that only such a clause selects needs no value
+(`mdtests/setlocale_takes_a_name_or_null.md`). Where the caller's facts leave it
+undecided, the call is checked for both values. The caller gets an owned borrow
+back even if the call changes what the condition reads. A function with a body
+cannot write these clauses: it takes a resource whose body is `if ... { ... }`
+(`mdtests/a_nullable_argument_is_a_conditional_resource.md`).
+
 Memory a call `produces` holds what the callee left there. The caller keeps no
 earlier value of it, so a contract states each value a caller needs
 (`mdtests/memory_a_call_produces_keeps_no_earlier_value.md`). That holds for a
@@ -2592,8 +2614,13 @@ lender keeps the same object and invariant with fresh contents. A
 `views` clause only lends stable observations and cannot supply this
 permission. The cell's bytes cannot also appear in another share,
 ownership clause or stable view in the same contract.
-This first form supports one opaque cell under a pure
-invariant. It grants no permission to split the loan between threads.
+The invariant can also hold ordinary abstract tokens. For example,
+`owns (c.value) of permit(p);` stores one permit when the bit is one
+and none when it is zero. Exchanging zero for the old bit releases
+`result` permits to the caller. Restoring one requires a permit.
+The coefficient and token arguments must be independent of memory loads.
+See the [nonblocking lock](https://github.com/clicklang/click/blob/master/design/spinlock/spin.click).
+This form does not transfer protected memory or split the loan between threads.
 
 ### Uninitialized memory
 
