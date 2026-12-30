@@ -725,6 +725,15 @@ Checked examples: `mdtests/a_bool_read_owes_a_byte_of_zero_or_one.md`,
 `mdtests/a_loop_that_writes_a_bool_local_through_a_stored_pointer_is_refused.md` and
 `mdtests/a_bool_read_after_a_representation_copy_is_refused.md`.
 
+## A cast that drops `volatile` is not checked
+
+An access to an object declared `volatile` through a nonvolatile pointer is
+undefined (C11 6.7.3p6). Click does not check this, a known gap: with
+`volatile int v`, `*(int *)&v = 1` is accepted as an ordinary store. Only the
+explicit cast gets there, since an
+[implicit conversion that drops `volatile`](../reference/language/c.md#sequential-scalar-and-pointer-qualified-volatile-objects)
+is rejected.
+
 ## Requirements are safety facts
 
 A requirement can be needed even when the mathematical postcondition looks

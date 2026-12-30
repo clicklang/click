@@ -69,3 +69,11 @@ pub fn finish<U>(x: Cleanup<U>, y: Option<Cleanup<U>>) {
 pub fn choose_ready<A>(a: Cleanup<A>, b: Cleanup<A>, keep_b: bool) -> Cleanup<A> {
     choose(a, b, keep_b)
 }
+
+pub struct Wrapper<A> {
+    pub field: A,
+}
+
+pub fn clear_wrapper<T>(v: Wrapper<Cleanup<T>>) {
+    discard(v);
+}
