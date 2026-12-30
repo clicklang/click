@@ -30,6 +30,9 @@ int32 f(struct s* d, const uint8* q) {
     views q[0..3];
     owns d[0..1];
     ensures result == 1;
+} by {
+    step_until(function.exit);
+    close();
 }
 ```
 

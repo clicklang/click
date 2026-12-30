@@ -16506,9 +16506,7 @@ fn initialize_produced_memory(
         let storage_address = |at: &Address| assumptions.equality_graph.storage_address(at);
         let start = storage_address(&range.start_pointer());
         if segment.is_uninitialized() {
-            let effect = byte_span
-                .is_none()
-                .then(|| intern_derivation_base(&mut memory));
+            let before = intern_derivation_base(&mut memory);
             // The evidence may sit under any address stated equal to it.
             let span = byte_span.unwrap_or(SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN);
             let spellings = unwritten_overlap::spellings_on_its_line(&start, assumptions);
@@ -16562,10 +16560,11 @@ fn initialize_produced_memory(
             memory = memory.with_dropped_object(start, span, dropped);
             // The call's effect wrote these bytes; leaving them unwritten
             // changes the value of no others.
-            if let Some(base) = effect
-                && !memory.same_storage_roots(base.memory())
-            {
-                record_memory_derivation(&mut memory, MemoryDerivation::CellsForgotten { base });
+            if !memory.same_storage_roots(before.memory()) {
+                record_memory_derivation(
+                    &mut memory,
+                    MemoryDerivation::CellsForgotten { base: before },
+                );
             }
             continue;
         }

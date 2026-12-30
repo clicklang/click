@@ -30,5 +30,5 @@ void copy(int32 *d, const int32 *s) {
 ```
 
 ```expect
-fail: unclosed goal
+fail: could not establish `defined(d[0])`
 ```

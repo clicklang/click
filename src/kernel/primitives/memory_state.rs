@@ -6175,22 +6175,12 @@ impl SymbolicMemory {
         size: u32,
         dropped: DroppedBytes,
     ) -> Self {
-        let objects = &self.heap.uninitialized_objects;
-        let unwritten = objects.get(&pointer).is_some_and(|held| *held >= size);
         let held = self.heap.dropped_objects.get(&pointer);
         let dropped = held.map_or_else(|| dropped.clone(), |held| held.with(&dropped));
-        if held == Some(&dropped) {
-            return self.with_uninitialized_object(pointer, size);
-        }
-        // Where the bytes were unwritten already, every load reads what it
-        // read before.
-        let base = unwritten.then(|| intern_derivation_base(&mut self));
-        std::sync::Arc::make_mut(&mut self.heap)
-            .dropped_objects
-            .insert(pointer.clone(), dropped);
-        if let Some(base) = base {
-            record_memory_derivation(&mut self, MemoryDerivation::CellsForgotten { base });
-            return self;
+        if held != Some(&dropped) {
+            std::sync::Arc::make_mut(&mut self.heap)
+                .dropped_objects
+                .insert(pointer.clone(), dropped);
         }
         self.with_uninitialized_object(pointer, size)
     }
