@@ -7632,6 +7632,23 @@ fn raise_predicate_pointer_argument(
     }
     let expression =
         synthesize_surface_pointer_expression(pointer, parameter_binding, state, bound_variables)?;
+    // Storage no name in scope reaches, such as a local before its
+    // declaration, is spelled by its block. The address route types that block
+    // by the byte; the predicate reads it at the argument's own type.
+    let expression = match expression {
+        SyntaxTerm::ProgramExpression(ProgramExpression::Value(value))
+            if value.pointer().is_some_and(|storage| {
+                storage.address() == pointer.address()
+                    && storage.program_type() != pointer.program_type()
+            }) =>
+        {
+            SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::typed_pointer(
+                pointer.address().clone(),
+                pointer.program_type(),
+            )))
+        }
+        expression => expression,
+    };
     let expression = spelled_through_parameter_cast(expression, pointer, parameter_binding);
     if pointer.program_type().is_character_pointer()
         && matches!(
