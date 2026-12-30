@@ -6277,7 +6277,11 @@ id = "library.function.deque::item"
 path = "reference/library/index.md#clickrustdeque"
 
 [[item]]
-id = "library.function.destruct::ready"
+id = "library.bound.Destruct"
+path = "reference/library/index.md#clickrustdestruct"
+
+[[item]]
+id = "library.predicate.Destruct::ready"
 path = "reference/library/index.md#clickrustdestruct"
 
 [[item]]

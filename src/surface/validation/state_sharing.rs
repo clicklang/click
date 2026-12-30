@@ -196,15 +196,16 @@ impl<'a> ArrayUses<'a> {
                 }
             }
             Proposition(SyntaxProposition::PredicateCall { name, arguments }) => {
-                let name = generic_instance_source_name(name);
+                let name =
+                    predicate_declaration_name(&self.definitions.predicates.definitions, name);
                 let definition = self.definitions.predicates.get(name);
                 self.visit_call(
-                    definition.map(|definition| {
-                        (
+                    definition.and_then(|definition| {
+                        Some((
                             definition.name(),
                             definition.parameters(),
-                            Proposition(definition.body()),
-                        )
+                            Proposition(definition.body()?),
+                        ))
                     }),
                     arguments,
                 );

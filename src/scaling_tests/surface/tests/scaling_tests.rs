@@ -96,10 +96,10 @@ fn a_freed_pointer_check_reads_only_the_folded_owner_of_its_cell() {
     assert!(folded_owner_fact_work(4, 1, false).is_empty());
 }
 
-/// The work of the two parts of finding the names of the block a call frees,
+/// The work of the parts of finding the names of the block a call frees,
 /// beside `held` other resources of the family and with `facts` more
 /// pointers in each.
-fn freed_block_names_work(held: usize, facts: usize) -> [usize; 2] {
+fn freed_block_names_work(held: usize, facts: usize) -> [usize; 3] {
     use crate::instrumentation::{VerificationEvent, collect};
 
     let each =
@@ -119,7 +119,12 @@ fn freed_block_names_work(held: usize, facts: usize) -> [usize; 2] {
     );
     let (verified, events) = collect(|| verify_c_sources(&click, &[("t.c", &c)]));
     verified.unwrap_or_else(|error| panic!("held {held}, facts {facts}: {}", error.message()));
-    ["names of freed blocks", "memory held before a freeing call"].map(|operation| {
+    [
+        "names of freed blocks",
+        "memory held before a freeing call",
+        "other names of a freed block",
+    ]
+    .map(|operation| {
         let work = events
             .iter()
             .filter_map(|event| match event {
@@ -141,7 +146,7 @@ fn a_call_that_frees_reads_only_what_it_consumes() {
     let held = [0, 4, 16].map(|held| freed_block_names_work(held, 1));
     let facts = [2, 4, 8, 16].map(|facts| freed_block_names_work(0, facts));
     eprintln!("beside 0, 4 and 16 other resources {held:?}, for 2, 4, 8 and 16 facts {facts:?}");
-    for part in [0, 1] {
+    for part in [0, 1, 2] {
         let held = held.map(|work| work[part]);
         assert!(held.iter().all(|work| *work <= held[0] + 16), "{held:?}");
         let facts = facts.map(|work| work[part]);

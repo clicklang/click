@@ -2653,7 +2653,7 @@ fn parses_loadable_segment_proposition() {
     );
     assert!(matches!(
         file.predicate_definitions()[0].body(),
-        SyntaxProposition::Loadable { .. }
+        Some(SyntaxProposition::Loadable { .. })
     ));
 }
 
@@ -2682,7 +2682,7 @@ fn parses_resource_relation_propositions() {
 
     assert!(matches!(
         file.predicate_definitions()[0].body(),
-        SyntaxProposition::Separate { .. }
+        Some(SyntaxProposition::Separate { .. })
     ));
     assert!(matches!(
         function.requires()[0],

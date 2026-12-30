@@ -5443,6 +5443,66 @@ impl PureFactContext {
         }
     }
 
+    /// `exists k { ... and result == a + k }` puts `result` in the object of `a`
+    /// for every witness. The displacement stays unknown, so only the object is
+    /// filed, and only checks that refuse an operation read it. The work is
+    /// the size of the fact.
+    fn adjust_open_place(&mut self, proposition: &Proposition) {
+        let mut bound = BTreeSet::new();
+        let mut body = proposition;
+        while let Proposition::Exists {
+            var, body: inner, ..
+        } = body
+        {
+            bound.insert(**var);
+            body = inner;
+        }
+        if bound.is_empty() {
+            return;
+        }
+        let named_inside = |start: &Address| {
+            let mut variables = BTreeSet::new();
+            collect_pointer_bitvector_variables(start, &mut variables);
+            !variables.is_disjoint(&bound)
+        };
+        let mut pending = vec![body];
+        while let Some(part) = pending.pop() {
+            crate::instrumentation::record_deterministic_work(1);
+            match part {
+                Proposition::And(left, right) => pending.extend([left.as_ref(), right.as_ref()]),
+                Proposition::ConditionIs(condition, true) => {
+                    let sides = match condition.operand_view().pointer_equality() {
+                        Some(PointerEquality::Pointer(sides)) => {
+                            sides.each_ref().map(|side| side.node().address.export())
+                        }
+                        Some(PointerEquality::Address(sides)) => {
+                            sides.each_ref().map(|side| side.export())
+                        }
+                        _ => continue,
+                    };
+                    let [Ok(left), Ok(right)] = sides.map(|side| side.map(|at| at.object_base()))
+                    else {
+                        continue;
+                    };
+                    if left.base == right.base || named_inside(&left) || named_inside(&right) {
+                        continue;
+                    }
+                    for (placed, base) in [(&left, &right), (&right, &left)] {
+                        if matches!(
+                            placed.base,
+                            AddressBase::Symbolic(_)
+                                | AddressBase::Load(_)
+                                | AddressBase::PureFunctionApplication(_)
+                        ) {
+                            self.equality_graph.admit_open_place(&placed.base, base);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     fn adjust_pointer_class_fact(&mut self, proposition: &Proposition) {
         match proposition {
             Proposition::Equal(..)
@@ -6795,6 +6855,7 @@ impl PureFactContext {
             self.adjust_nonmemory_separation_fact(proposition);
             self.adjust_resource_contains_fact(proposition);
             self.adjust_pointer_class_fact(proposition);
+            self.adjust_open_place(proposition);
             self.content_fingerprint ^= Self::fingerprint(2, &proposition);
             let closed_if =
                 crate::kernel::proof::fact_reasoning::closed_algebraic_if_comparison(proposition);

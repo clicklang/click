@@ -54,6 +54,7 @@ use signature::Declaration;
 #[derive(Default)]
 pub(super) struct Catalog {
     declarations: BTreeMap<String, Declaration>,
+    pub preconditions: BTreeMap<Name, (Name, Name)>,
     pub owners: BTreeMap<Name, IndexedOwner>,
     pub drops: BTreeMap<String, IndexedOwner>,
     pub layouts: BTreeMap<Name, u32>,
@@ -125,6 +126,19 @@ impl Catalog {
             }
             let has = |path: &str| out.declarations.contains_key(&key(path));
             let valid = match (kind, words.as_slice()) {
+                ("predicate", &[member, "in", path, "=", binding]) => {
+                    let module = path
+                        .strip_prefix('"')
+                        .and_then(|s| s.strip_suffix('"'))
+                        .ok_or_else(|| format!("missing library path for {member}"))?;
+                    let operation = binding
+                        .strip_prefix("requires(")
+                        .and_then(|s| s.strip_suffix(')'))
+                        .ok_or_else(|| format!("expected requires(operation) for {member}"))?;
+                    operation.contains("::")
+                        && member.contains("::")
+                        && insert(&mut out.preconditions, operation, (module, member))
+                }
                 (
                     "indexed",
                     &[
@@ -322,6 +336,24 @@ mod tests {
     const LOAN: &str = "
         fn C::at<T>(c: &mut C<T>, i: usize) -> &mut T {
         fn C::at::on_expiry<T>(c: &mut C<T>, i: usize, slot: &mut T, before: C<T>) {";
+
+    #[test]
+    fn precondition_bindings_are_indexed_by_operation() {
+        let declaration =
+            r#"predicate Release::allowed in "library/release.click" = requires(Owner::release);"#;
+        let catalog = Catalog::read(&[], declaration).unwrap();
+        assert_eq!(
+            catalog.preconditions["Owner::release"],
+            ("library/release.click", "Release::allowed")
+        );
+        for invalid in [
+            r#"predicate Release::allowed in "library/release.click" = ensures(Owner::release);"#,
+            r#"predicate Release::allowed in "library/release.click" = requires(Owner::release);
+               predicate Second::test in "library/second.click" = requires(Owner::release);"#,
+        ] {
+            assert!(Catalog::read(&[], invalid).is_err());
+        }
+    }
 
     #[test]
     fn each_loan_selects_a_matching_expiry() {
