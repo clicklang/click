@@ -13165,6 +13165,8 @@ fn allocations_known_apart(
 #[cfg(test)]
 mod allocation_continuity_tests;
 
+mod block_names_in_bodies;
+use block_names_in_bodies::BlockNamesInBodies;
 mod given_up_folds;
 pub(in crate::kernel) use given_up_folds::{
     AllocationsByAddress, KeptByLoop, allocations_given_up, at_equal_fields, blocks_by_case,
@@ -13355,24 +13357,32 @@ fn apply_verified_heap_allocation_delta(
         };
     // A block an instance's body owns is consumed or returned with the
     // instance, just as one a field-free composite owns.
-    let open_allocations =
-        |resources: &ResourceContext, state: &ExecutionState, memory_of: &ExecutionState| {
-            with_instances_opened(
-                resources,
-                interface.composite_resource_definitions(),
-                CompositeResourceDefinition::may_own_allocation,
-                || state.clone().with_memory_of(memory_of),
-                assumptions,
-                None,
-            )
-        };
+    let open_allocations = |resources: &ResourceContext,
+                            state: &ExecutionState,
+                            memory_of: &ExecutionState,
+                            facts: Option<&mut Vec<Proposition>>| {
+        with_instances_opened(
+            resources,
+            interface.composite_resource_definitions(),
+            CompositeResourceDefinition::may_own_allocation,
+            || state.clone().with_memory_of(memory_of),
+            assumptions,
+            facts,
+        )
+    };
     let expand_allocations =
         |resources: &ResourceContext, state: &ExecutionState, memory_of: &ExecutionState| {
-            let (opened, _) = open_allocations(resources, state, memory_of);
+            let (opened, _) = open_allocations(resources, state, memory_of, None);
             expand_composites(&opened, state, memory_of)
         };
     // A consumed body that does not evaluate may own a block the call freed.
-    let (opened_input, unread) = open_allocations(input_resources, mutex_state, entry_state);
+    let mut stated_by_input = Vec::new();
+    let (opened_input, unread) = open_allocations(
+        input_resources,
+        mutex_state,
+        entry_state,
+        Some(&mut stated_by_input),
+    );
     if let Some(name) = unread {
         return Err(VerifiedAllocationDeltaError::Runtime(
             RuntimeError::FunctionContract(format!(
@@ -13545,62 +13555,15 @@ fn apply_verified_heap_allocation_delta(
             (lent_under(&given, &stated), stated)
         })
     };
-    // The names the consumed instances' own facts give a block: with
-    // `fact o->p == q`, the block at `o->p` is the one at `q` too. The caller
-    // may know a pointer only by such a field. Read once per call, only when
-    // the call frees a block.
+    // Read once per call, only when the call frees a block.
     let named_by_bodies = std::cell::OnceCell::new();
-    let named_by_bodies = || -> &(BTreeMap<u64, Vec<Address>>, PureFactContext) {
-        let read = || {
-            let mut facts = Vec::new();
-            with_instances_opened(
-                input_resources,
-                interface.composite_resource_definitions(),
-                CompositeResourceDefinition::may_own_allocation,
-                || mutex_state.clone().with_memory_of(entry_state),
-                assumptions,
-                Some(&mut facts),
-            );
-            let mut parts = Vec::new();
-            for fact in &facts {
-                crate::kernel::assumptions::collect_proposition_conjuncts(fact, &mut parts);
-            }
-            let mut stated = allocation_assumptions.clone();
-            let mut names = Vec::new();
-            for part in parts {
-                crate::instrumentation::record_deterministic_work(1);
-                let Some((left, right)) = PureFactContext::stated_pointer_equality(&part) else {
-                    continue;
-                };
-                let sides = [left.address(), right.address()];
-                names.extend(sides.map(Address::clone));
-                // `o->p + 1 == q` names the block at `o->p` by `q - 1`.
-                for (this, other) in [(sides[0], sides[1]), (sides[1], sides[0])] {
-                    if let Some(bytes) = this.offset.as_const()
-                        && bytes != 0
-                        && let Some(back) = bytes.checked_neg()
-                    {
-                        names.push(other.with_offset(AddressOffset::add(
-                            other.offset.clone(),
-                            AddressOffset::constant(back),
-                        )));
-                    }
-                }
-                stated = stated.assume_proposition(part);
-            }
-            let mut filed = BTreeMap::<_, Vec<_>>::new();
-            for name in names {
-                let class = stated.numeric_address_class(&name);
-                filed.entry(class).or_default().push(name);
-            }
-            (filed, stated)
-        };
+    let named_by_bodies = || -> &BlockNamesInBodies {
         named_by_bodies.get_or_init(|| {
             crate::instrumentation::measure_operation(
                 "kernel",
                 "verified call",
                 "names of freed blocks",
-                read,
+                || BlockNamesInBodies::stated_by(&stated_by_input, &allocation_assumptions),
             )
         })
     };
@@ -13927,19 +13890,15 @@ fn apply_verified_heap_allocation_delta(
                     RuntimeError::InvalidFree(InvalidFree::NonHeapPointer),
                 ))?;
         }
-        let (named, stated) = named_by_bodies();
-        let mut other_names = named
-            .get(&stated.numeric_address_class(&base))
-            .into_iter()
-            .flatten()
-            .filter(|name| **name != base)
-            .cloned()
-            .collect::<Vec<_>>();
-        other_names.extend(crate::kernel::eval::names_before_kept_calls(
-            &base,
-            held_at_entry(),
-            assumptions,
-        ));
+        let mut other_names = named_by_bodies().of(&base);
+        // Only an address read from a cell had names before.
+        if base.as_loaded_value().is_some() {
+            other_names.extend(crate::kernel::eval::names_before_kept_calls(
+                &base,
+                held_at_entry(),
+                assumptions,
+            ));
+        }
         // The caller's retained frame was just checked separate from the
         // allocation's whole extent, so the free keeps what it covers.
         memory = memory

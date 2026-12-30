@@ -96,10 +96,10 @@ fn a_freed_pointer_check_reads_only_the_folded_owner_of_its_cell() {
     assert!(folded_owner_fact_work(4, 1, false).is_empty());
 }
 
-/// The work of `operation`, a part of finding the names of the block a call
-/// frees, beside `held` other resources of the family and with `facts` more
+/// The work of the two parts of finding the names of the block a call frees,
+/// beside `held` other resources of the family and with `facts` more
 /// pointers in each.
-fn freed_block_names_work(operation: &str, held: usize, facts: usize) -> Vec<usize> {
+fn freed_block_names_work(held: usize, facts: usize) -> [usize; 2] {
     use crate::instrumentation::{VerificationEvent, collect};
 
     let each =
@@ -119,37 +119,36 @@ fn freed_block_names_work(operation: &str, held: usize, facts: usize) -> Vec<usi
     );
     let (verified, events) = collect(|| verify_c_sources(&click, &[("t.c", &c)]));
     verified.unwrap_or_else(|error| panic!("held {held}, facts {facts}: {}", error.message()));
-    events
-        .iter()
-        .filter_map(|event| match event {
-            VerificationEvent::OperationFinished { name, work, .. } if name == operation => {
-                Some(*work)
-            }
-            _ => None,
-        })
-        .collect()
+    ["names of freed blocks", "memory held before a freeing call"].map(|operation| {
+        let work = events
+            .iter()
+            .filter_map(|event| match event {
+                VerificationEvent::OperationFinished { name, work, .. } if name == operation => {
+                    Some(*work)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(work.len(), 1, "{operation}: one reading for the call");
+        work[0]
+    })
 }
 
 /// A call that frees a block reads the facts and the memory of the resources it
 /// consumes, once, and none of those the caller keeps.
 #[test]
 fn a_call_that_frees_reads_only_what_it_consumes() {
-    for operation in ["names of freed blocks", "memory held before a freeing call"] {
-        let work = |held, facts| {
-            let work = freed_block_names_work(operation, held, facts);
-            assert_eq!(work.len(), 1, "one reading for the call: {work:?}");
-            work[0]
-        };
-        let held = [0, 4, 16].map(|held| work(held, 1));
-        assert!(
-            held.iter().all(|work| *work <= held[0] + 16),
-            "{operation} beside 0, 4 and 16 other resources: {held:?}"
-        );
-        let facts = [2, 4, 8, 16].map(|facts| work(0, facts));
+    let held = [0, 4, 16].map(|held| freed_block_names_work(held, 1));
+    let facts = [2, 4, 8, 16].map(|facts| freed_block_names_work(0, facts));
+    eprintln!("beside 0, 4 and 16 other resources {held:?}, for 2, 4, 8 and 16 facts {facts:?}");
+    for part in [0, 1] {
+        let held = held.map(|work| work[part]);
+        assert!(held.iter().all(|work| *work <= held[0] + 16), "{held:?}");
+        let facts = facts.map(|work| work[part]);
         let per_fact = (facts[1] - facts[0]).div_ceil(2);
         assert!(
             facts[3] - facts[2] <= 8 * per_fact * 5 / 4,
-            "{operation} for 2, 4, 8 and 16 facts: {facts:?}"
+            "work for 2, 4, 8 and 16 facts: {facts:?}"
         );
     }
 }
