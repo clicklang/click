@@ -209,3 +209,49 @@ fn a_joined_pointer_is_followed_back_through_its_own_joins_only() {
         "a use visits the other joined locals: {by_locals:?}"
     );
 }
+
+/// Asking which locals a pass may find as an earlier one left them reads each
+/// statement and each name once, however deep the loops of the body are nested.
+#[test]
+fn finding_unfollowed_locals_is_linear_in_the_body_and_its_depth() {
+    let work = |size: u64, nested: bool| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut head = ExecutionState::new();
+        let mut body = ProgramStatement::Skip;
+        for index in 0..size {
+            let name = format!("z{index}");
+            let block = Address::symbolic(Variable(1_000 + index));
+            head = head.with_local(name.as_str(), ProgramValue::pointer(block));
+            body = ProgramStatement::seq(
+                std::sync::Arc::new(crate::kernel::program_assign(&name, variable("q"))),
+                std::sync::Arc::new(body),
+            );
+            if nested {
+                body = crate::kernel::program_while(variable("c"), Vec::new(), body);
+            }
+        }
+        // The only free is the last statement found.
+        body = ProgramStatement::seq(
+            std::sync::Arc::new(body),
+            std::sync::Arc::new(ProgramStatement::HeapFree {
+                pointer: variable("q"),
+            }),
+        );
+        let environment = ExecutionEnvironment::new();
+        let calls = CallsThatFree::new(Some(&environment), &[]);
+        let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
+            assert!(may_free_a_block(&body, &calls));
+            let known = PureFactContext::new();
+            unfollowed_locals(&head, &body, &BTreeSet::new(), &[], &known)
+        });
+        assert_eq!(found.len() as u64, size);
+        work
+    };
+    for nested in [false, true] {
+        let costs = [16, 64, 256].map(|size| work(size, nested));
+        assert!(
+            costs.windows(2).all(|pair| pair[1] <= 5 * pair[0]),
+            "the walk grows faster than the body: {costs:?}"
+        );
+    }
+}

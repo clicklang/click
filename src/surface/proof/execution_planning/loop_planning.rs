@@ -1714,6 +1714,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             preservation.note_locals_left_freed(
                 &mut freed_locals,
                 boundary.state(),
+                environment.function.composite_resource_definitions(),
                 boundary.prepared_edge().assumptions(),
             );
             back_edge_states.push(boundary.state().clone());

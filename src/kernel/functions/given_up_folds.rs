@@ -1016,6 +1016,66 @@ pub(in crate::kernel) fn blocks_held<'a>(
         .collect()
 }
 
+/// Those of `pointers` that `held` shows to be null or to start a block it owns.
+/// The work is that of [`blocks_not_shown_held`].
+pub(in crate::kernel) fn pointers_shown_held<'a>(
+    pointers: Vec<Pointer>,
+    held: impl IntoIterator<Item = &'a ResourceFact>,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> BTreeSet<Address> {
+    let mut shown: BTreeSet<_> = pointers
+        .iter()
+        .map(|pointer| pointer.address().clone())
+        .collect();
+    let asked = pointers.into_iter().map(|pointer| FoldBlock {
+        pointer,
+        bytes: AllocationSize::int32(0),
+        case: FoldCase::of_fold(0, "", &ResourceArguments::from_stored([])),
+    });
+    for (lost, _) in
+        blocks_not_shown_held(asked.collect(), held, definitions, state, None, assumptions)
+    {
+        shown.remove(&lost);
+    }
+    shown
+}
+
+/// Those of `blocks`, named by where they start, at which `held` owns nothing: no
+/// allocation, and no fold in any case left open, at a pointer that
+/// `assumptions` prove equal. One lookup for each block and each clause of the
+/// folds read.
+pub(in crate::kernel) fn starts_not_held<'a, T>(
+    blocks: Vec<(Address, T)>,
+    held: impl IntoIterator<Item = &'a ResourceFact>,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Vec<(Address, T)> {
+    let owned = blocks_held(held, definitions, state, assumptions);
+    // Registering an address may join classes, so every class is read after.
+    let graph = &assumptions.equality_graph;
+    let register = |pointer: &Address| {
+        crate::instrumentation::record_deterministic_work(1);
+        graph.register_address(pointer)
+    };
+    let owned: Vec<_> = owned.iter().map(register).collect();
+    let asked: Vec<_> = blocks
+        .into_iter()
+        .map(|block| (register(&block.0), block))
+        .collect();
+    let owned: BTreeSet<_> = owned
+        .into_iter()
+        .map(|address| graph.address_class(address))
+        .collect();
+    asked
+        .into_iter()
+        .filter(|(address, _)| !owned.contains(&graph.address_class(*address)))
+        .map(|(_, block)| block)
+        .collect()
+}
+
 /// Those of `blocks` that `held` does not show to be owned still: no allocation
 /// and no fold owns a block at a pointer the path proves equal. A fold whose
 /// case is not known owns it if

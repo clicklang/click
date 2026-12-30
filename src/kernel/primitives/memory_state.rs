@@ -7506,16 +7506,38 @@ impl SymbolicMemory {
                 .heap
                 .deallocated_allocations
                 .diff(&self.heap.deallocated_allocations)
-                .all(|change| {
-                    let start = change.key();
-                    match start.base {
-                        AddressBase::Heap(identity) => !earlier.heap_identity_allocated(identity),
-                        _ => {
-                            self.heap.made_by_calls.contains(start)
-                                && !earlier.heap.made_by_calls.contains(start)
-                        }
-                    }
-                })
+                .all(|change| self.made_block_since(change.key(), earlier))
+    }
+
+    /// Whether the block at `start` was made between `earlier` and this state.
+    fn made_block_since(&self, start: &Address, earlier: &Self) -> bool {
+        match start.base {
+            AddressBase::Heap(identity) => !earlier.heap_identity_allocated(identity),
+            _ => {
+                self.heap.made_by_calls.contains(start)
+                    && !earlier.heap.made_by_calls.contains(start)
+            }
+        }
+    }
+
+    /// The live blocks this state has beside those of `earlier`, if it has all
+    /// of those too and made the others since. Visits only what differs.
+    pub(in crate::kernel) fn live_blocks_made_since(
+        &self,
+        earlier: &Self,
+    ) -> Option<Vec<(Address, AllocationSize)>> {
+        earlier
+            .heap
+            .live_allocations
+            .diff(&self.heap.live_allocations)
+            .map(|change| match change {
+                HashedOrdMapChange::Added(start) if self.made_block_since(start, earlier) => {
+                    let bytes = self.heap.live_allocations.get(start)?;
+                    Some((start.clone(), bytes.clone()))
+                }
+                _ => None,
+            })
+            .collect()
     }
 
     /// The blocks freed since `earlier`, or that may have been. Visits only these.

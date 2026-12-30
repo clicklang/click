@@ -10659,9 +10659,26 @@ impl HeapMemory {
     /// by what the back edge still holds. Any other difference is refused as before. Work is the
     /// changed entries, found by the maps' structural diff.
     pub(super) fn has_same_allocation_lifetimes_up_to_ended(&self, next: &Self) -> bool {
-        self.live_allocations == next.live_allocations
-            && self.pending_allocations == next.pending_allocations
-            && self.uninitialized_allocations == next.uninitialized_allocations
+        self.live_allocations == next.live_allocations && self.differs_only_in_live_or_ended(next)
+    }
+
+    /// [`Self::has_same_allocation_lifetimes_up_to_ended`], without comparing
+    /// the live allocations. A live allocation that only `next` has may also be
+    /// marked there as malloc or calloc left it.
+    pub(super) fn differs_only_in_live_or_ended(&self, next: &Self) -> bool {
+        let marks_only_new = |here: &HashedOrdSet<Address>, there: &HashedOrdSet<Address>| {
+            here == there
+                || here.symmetric_difference(there).into_iter().all(|start| {
+                    crate::instrumentation::record_deterministic_work(1);
+                    next.live_allocations.contains_key(start)
+                        && !self.live_allocations.contains_key(start)
+                })
+        };
+        self.pending_allocations == next.pending_allocations
+            && marks_only_new(
+                &self.uninitialized_allocations,
+                &next.uninitialized_allocations,
+            )
             && self
                 .uninitialized_objects
                 .diff(&next.uninitialized_objects)
@@ -10674,7 +10691,7 @@ impl HeapMemory {
                     HashedOrdMapChange::Removed(_) => true,
                     _ => false,
                 })
-            && self.zeroed_allocations == next.zeroed_allocations
+            && marks_only_new(&self.zeroed_allocations, &next.zeroed_allocations)
             && self.zeroed_prefix_allocations == next.zeroed_prefix_allocations
             && self.zeroed_pending_allocations == next.zeroed_pending_allocations
             && self.pending_reallocations == next.pending_reallocations

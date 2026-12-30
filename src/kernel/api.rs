@@ -1231,14 +1231,16 @@ impl LoopPreservationContext {
     }
 
     /// Add to `left` the locals the loop always assigns before reading that a
-    /// pass ending in `state` leaves pointing into a freed allocation.
+    /// pass ending in `state` leaves pointing into a freed allocation, and those
+    /// it leaves in a block that a later pass may free.
     pub fn note_locals_left_freed(
         &self,
         left: &mut super::loops::LocalsLeftFreed,
         state: &ExecutionState,
+        definitions: &[CompositeResourceDefinition],
         assumptions: &PureFactContext,
     ) {
-        left.note_pass(&self.head, state, assumptions)
+        left.note_pass(&self.head, state, definitions, assumptions)
     }
 
     /// Why a pass that returns to the head may not: it wrote memory the

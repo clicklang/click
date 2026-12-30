@@ -339,8 +339,27 @@ them may have freed counts as freed
 `mdtests/a_loop_may_replace_a_block_on_its_way_out.md`,
 `mdtests/a_loop_that_frees_a_list_may_have_two_ways_out.md`).
 
+A pass may end with a block it made itself in a resource that it gives back, in place
+of the one the resource held (`mdtests/a_loop_may_replace_the_block_of_its_owner.md`).
+Where the next pass begins, nothing says which block a local points to that a pass
+left in one of those blocks, so a free of that block would not be seen. A pass that
+leaves a local so is refused, unless
+
+- every pass assigns the local before it reads it;
+- the loop holds the block by name, as with `owns second: block(b)`
+  (`mdtests/a_loop_may_replace_the_blocks_of_two_pointers.md`); or
+- an invariant says which block a resource holds is the local's, as
+  `held.item == z` does.
+
+The check does not look for a later read, so it also refuses a loop that never uses
+the local again. After the loop the local counts as freed if a pass that frees a
+block may have kept it from an earlier one.
+
 This does not yet cover:
 
+- a pointer saved before a loop, when a pass that leaves the function, or some pass
+  that may not assign it, uses it after a free, or a free after the loop ends its
+  block;
 - a pointer known only as the field of a resource, such as `s` after
   `ensures result == h.q`, when the call may free its block and the caller does not
   know in which case of a `match`, or under what `if`, the resource was, or the
@@ -349,9 +368,6 @@ This does not yet cover:
 - a pointer saved from a cell of a resource that names its block through a witness,
   as `let q: int32* where b->p == q` does, when a call, a loop or a joined worker may
   free the block;
-- a local that a pass copied from a cell for the next pass to use, when a call in
-  the next pass frees the block. Where a pass begins, nothing says which block the
-  local points to;
 - a cell read after a store into the same array, such as `a[i]` after `a[0] = r`;
 - an owned cell read after a loop that neither declares its resources nor states
   the cell's value. `invariant b->p == p` keeps the value, and the use is refused;

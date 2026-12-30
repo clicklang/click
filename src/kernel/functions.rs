@@ -12868,7 +12868,8 @@ mod given_up_folds;
 pub(in crate::kernel) use given_up_folds::{
     AllocationsByAddress, KeptByLoop, allocations_given_up, at_equal_fields, blocks_by_case,
     blocks_held, blocks_left_unowned, blocks_not_shown_held, blocks_of_folds, describe_after_marks,
-    folds_given_back, owns_only_definite_blocks, with_fold_facts,
+    folds_given_back, owns_only_definite_blocks, pointers_shown_held, starts_not_held,
+    with_fold_facts,
 };
 mod heap_retirement;
 pub(in crate::kernel) use heap_retirement::{
