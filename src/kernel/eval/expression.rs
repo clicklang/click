@@ -1232,6 +1232,13 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
     {
         return Some(UndefinedBehavior::FreedPointerUse);
     }
+    if state.joined_from.contains_key(address.atom())
+        && address
+            .export()
+            .is_ok_and(|address| joined_value_may_be_freed(state, &address, assumptions))
+    {
+        return Some(UndefinedBehavior::FreedPointerUse);
+    }
     if state.memory().heap_has_no_stale_pointers() {
         return None;
     }
@@ -1282,6 +1289,29 @@ fn freed_allocation_told_by_folded_owner(
     freed_allocation_at(state, address, &told)
 }
 
+/// Whether one of the pointers that `address`, the unknown value of a join,
+/// stands for is freed by now. A pointer that this path knows to differ from it
+/// does not count. One lookup, and the pointers the joins recorded.
+fn joined_value_may_be_freed(
+    state: &ExecutionState,
+    address: &Address,
+    assumptions: &PureFactContext,
+) -> bool {
+    if state.has_no_stale_pointers() || known_null(address.clone(), assumptions) {
+        return false;
+    }
+    let joined = Address::new(address.base.clone(), AddressOffset::constant(0));
+    let Some(values) = state.values_joined_in(&address.base) else {
+        return true;
+    };
+    values.iter().any(|value| {
+        (state.maybe_freed.contains_key(&value.base)
+            || state.memory().is_ended_local_block(&value.base)
+            || freed_allocation_at(state, value, assumptions).is_some())
+            && !known_to_differ(&joined, value, assumptions)
+    })
+}
+
 /// The freed allocation that `address` is known to point into, if any.
 pub(in crate::kernel) fn freed_allocation_at(
     state: &ExecutionState,
@@ -1315,6 +1345,12 @@ pub(in crate::kernel) fn freed_allocation_at(
         place = state.read_before_kept(&earlier, &mut member, assumptions);
     }
     None
+}
+
+/// Whether the facts of this path say that the two pointers differ.
+fn known_to_differ(left: &Address, right: &Address, assumptions: &PureFactContext) -> bool {
+    let equal = super::operators::pointer_equality_condition(left.clone(), right.clone());
+    decide_stored_with_facts(assumptions, &ExecutionFacts::new(), &equal) == Some(false)
 }
 
 /// Whether the facts of this path say that `place` is null.
@@ -3749,6 +3785,8 @@ pub(super) fn prepare_indexed_read_requirements(
     let plan = indexed_access_plan(state, target, IndexedAccess::Read)?;
     let (base, wide) = match plan.storage {
         IndexedStorage::LocalArray(slot) => (slot, false),
+        // The read itself says what these bytes owe.
+        IndexedStorage::HeldRange { range, .. } if range.promises_no_value => return None,
         IndexedStorage::HeldRange { base, wide, .. } => (base.address(), wide),
     };
     let address = base.offset_by_typed_elements(
@@ -4005,7 +4043,10 @@ pub(super) fn prepare_indexed_entry_value(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Option<ExecutionValuePath>> {
-    if range.has_holes() || base.access_provenance() != range.access_provenance() {
+    if range.has_holes()
+        || range.promises_no_value
+        || base.access_provenance() != range.access_provenance()
+    {
         return Ok(None);
     }
     let width = value_type.byte_width();
@@ -4422,7 +4463,17 @@ fn read_retained_lvalue_paths_without_ranges(
                 let abstract_object = matches!(lvalue.value_type,
                     ProgramType::Parameter(parameter) if parameter.has_abstract_size());
                 let read_authority: ReadAuthority = if !(is_external || require_owned) {
-                    false.into()
+                    // This function's own storage needs no permission, but only
+                    // its clause can say an object without a size is written.
+                    if abstract_object {
+                        let object = MemoryRange::access(pointer.clone(), lvalue.value_type);
+                        state
+                            .resources()
+                            .object_read(&object, &effective_assumptions)
+                            .without_permission()
+                    } else {
+                        false.into()
+                    }
                 } else if returned_aggregate {
                     true.into()
                 } else if !require_owned && assumptions.should_allow_symbolic_contract_loads() {
@@ -4430,14 +4481,10 @@ fn read_retained_lvalue_paths_without_ranges(
                 } else {
                     crate::kernel::api::with_extended_dag_bridging(|| {
                         if abstract_object {
-                            state
-                                .resources()
-                                .permits_object_access(
-                                    &MemoryRange::access(pointer.clone(), lvalue.value_type),
-                                    false,
-                                    &effective_assumptions,
-                                )
-                                .into()
+                            state.resources().object_read(
+                                &MemoryRange::access(pointer.clone(), lvalue.value_type),
+                                &effective_assumptions,
+                            )
                         } else {
                             let mut authority = state.resources().designated_memory_read(
                                 pointer,
@@ -4581,7 +4628,20 @@ fn read_retained_lvalue_paths_without_ranges(
                     }?;
                     Some((entry, point))
                 });
+                let mut obligations = obligations;
                 let mut paths = if let Some((entry, point)) = entry_read {
+                    // Bytes nothing changed since entry may never have been
+                    // written: the entry did not know of a body opened since.
+                    if !SpecificationAccessScope::is_active() {
+                        super::memory_loads::owe_entry_cell_read(
+                            state,
+                            pointer,
+                            lvalue.value_type,
+                            read_authority,
+                            &effective_assumptions,
+                            &mut obligations,
+                        );
+                    }
                     let evaluate = if SpecificationAccessScope::is_active() {
                         super::memory_loads::evaluate_retained_indexed_read
                     } else {

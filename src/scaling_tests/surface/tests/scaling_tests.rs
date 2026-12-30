@@ -4614,6 +4614,152 @@ fn calls_borrowing_a_64_bit_block_scale_near_linearly() {
     assert_near_linear_scaling("calls borrowing a 64-bit block", &samples);
 }
 
+/// `calls` calls that each take and return a resource whose body holds spare
+/// capacity `uninitialized(...)`, named through two pointers.
+fn calls_returning_an_unwritten_body(calls: usize) -> (String, String) {
+    let c_source = format!(
+        "struct a {{ int *data; int n; }};\nstruct r {{ struct a *arena; int start; }};\n\
+         void w(struct r *o);\nint f(struct r *o) {{\n{}    return 0;\n}}\n",
+        "    w(o);\n".repeat(calls)
+    );
+    let click_source = String::from(
+        "verifying \"calls.c\";\n\
+         resource st(o: struct r*) {\n    owns *o;\n    owns *(o->arena);\n\
+         \u{20}   owns uninitialized(o->arena->data[0..100]);\n}\n\
+         extern void w(struct r* o) {\n    owns st(o);\n}\n\
+         int32 f(struct r* o) {\n    owns st(o);\n    ensures result == 0;\n}\n",
+    );
+    (c_source, click_source)
+}
+
+/// Each call takes the marks of the body it is given, so a later read or call
+/// does not compare itself with every earlier return.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 15s in the parallel gate"]
+fn calls_returning_an_unwritten_body_scale_near_linearly() {
+    let samples = [4, 8, 16, 32]
+        .into_iter()
+        .map(|calls| {
+            let (c_source, click_source) = calls_returning_an_unwritten_body(calls);
+            let (verified, sample) = scaling_sample(calls, || {
+                verify_c_sources(&click_source, &[("calls.c", c_source.as_str())])
+            });
+            verified.unwrap_or_else(|error| panic!("{calls} calls failed: {}", error.message()));
+            sample
+        })
+        .collect::<Vec<_>>();
+    assert_near_linear_scaling("calls returning an unwritten body", &samples);
+}
+
+/// Unfolding a body gives out `children` folded resources, each with spare
+/// capacity `uninitialized(...)`. What each child claims is recorded once.
+fn unfolding_children_with_unwritten_parts(children: usize) -> (String, String) {
+    let list =
+        |item: &dyn Fn(usize) -> String| (0..children).map(item).collect::<Vec<_>>().join(", ");
+    let c_source = format!(
+        "struct r {{ int *d; int n; }};\nint f({}) {{\n    return q0->n;\n}}\n",
+        list(&|index| format!("struct r *q{index}"))
+    );
+    let click_source = format!(
+        "verifying \"children.c\";\n\
+         resource reg(q: struct r*) {{\n    owns *q;\n    owns uninitialized(q->d[0..q->n]);\n    fact 0 <= q->n;\n}}\n\
+         resource all({}) {{\n{}}}\n\
+         int32 f({}) {{\n    owns all({arguments});\n    ensures result == result;\n}} by {{\n\
+         \u{20}   unfold(all({arguments}));\n    unfold(reg(q0));\n    step();\n    fold(reg(q0));\n\
+         \u{20}   fold(all({arguments}));\n    close();\n}}\n",
+        list(&|index| format!("q{index}: struct r*")),
+        (0..children)
+            .map(|index| format!("    owns reg(q{index});\n"))
+            .collect::<String>(),
+        list(&|index| format!("struct r* q{index}")),
+        arguments = list(&|index| format!("q{index}")),
+    );
+    (c_source, click_source)
+}
+
+/// Work that one more repetition of an operation adds, beside `unrelated`
+/// clauses `uninitialized(...)` over other parameters.
+fn added_work_beside_unwritten_clauses(unfolds: bool, unrelated: usize) -> usize {
+    let work = |repeated: usize| {
+        let list = |item: &str| {
+            (0..unrelated)
+                .map(|index| format!(", {item}z{index}"))
+                .collect::<String>()
+        };
+        let clauses = (0..unrelated)
+            .map(|index| format!("    owns uninitialized(z{index}[0..2]);\n"))
+            .collect::<String>();
+        let (operation, clause, proof) = if unfolds {
+            let steps = "unfold(b(o));\n step();\n fold(b(o));\n".repeat(repeated);
+            let proof = format!(" by {{\n{steps} step_until(function.exit);\n close();\n}}");
+            ("o->v = 1;", "b(o)", proof)
+        } else {
+            ("k(q);", "q[0..2]", String::new())
+        };
+        let c_source = format!(
+            "struct s {{ int v; int w; }};\nvoid k(int *p);\n\
+             int g(struct s *o, int *q{}) {{\n{}    return 0;\n}}\n",
+            list("int *"),
+            format!("    {operation}\n").repeat(repeated)
+        );
+        let click_source = format!(
+            "verifying \"beside.c\";\nresource b(p: struct s*) {{\n    owns *p;\n}}\n\
+             extern void k(int32* p) {{\n    owns p[0..2];\n}}\n\
+             int32 g(struct s* o, int32* q{}) {{\n    owns {clause};\n{clauses}    ensures result == 0;\n}}{proof}\n",
+            list("int32* "),
+        );
+        let (verified, sample) = scaling_sample(unrelated, || {
+            verify_c_sources(&click_source, &[("beside.c", c_source.as_str())])
+        });
+        verified.unwrap_or_else(|error| panic!("{unrelated} clauses: {}", error.message()));
+        sample.work
+    };
+    (work(5) - work(1)) / 4
+}
+
+/// A clause that claims its bytes written settles the call by itself.
+#[test]
+fn a_call_ignores_unwritten_clauses_over_other_parameters() {
+    let samples = [2, 8, 32].map(|size| added_work_beside_unwritten_clauses(false, size));
+    assert!(
+        samples.iter().all(|work| *work <= samples[0] + 8),
+        "{samples:?}"
+    );
+}
+
+/// An unfolded clause claims nothing, so the fold still asks once for the owner
+/// of each unwritten object, and names the cells without a visit to any.
+#[test]
+fn unfolding_and_folding_asks_once_for_each_unwritten_clause() {
+    let sizes = [2, 8, 32];
+    let samples = sizes.map(|size| added_work_beside_unwritten_clauses(true, size));
+    for (size, work) in sizes.into_iter().zip(samples) {
+        assert!(work <= samples[0] + 4 * size, "{samples:?}");
+    }
+}
+
+/// The gate runs the kernel step alone, in
+/// `opening_children_that_hold_unwritten_bytes_is_linear_in_them`.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 21s"]
+fn unfolding_children_with_unwritten_parts_scales_near_linearly() {
+    let samples = [4, 8, 16, 32]
+        .into_iter()
+        .map(|children| {
+            let (c_source, click_source) = unfolding_children_with_unwritten_parts(children);
+            let (verified, sample) = scaling_sample(children, || {
+                verify_c_sources(&click_source, &[("children.c", c_source.as_str())])
+            });
+            verified
+                .unwrap_or_else(|error| panic!("{children} children failed: {}", error.message()));
+            sample
+        })
+        .collect::<Vec<_>>();
+    assert_near_linear_scaling("unfolding children with unwritten parts", &samples);
+}
+
 /// The frozen byte-representation round trip
 /// (`mdtests/byte_representation_roundtrip.md`) beside `unrelated` live heap
 /// allocations, each null-checked with every failure path freeing the earlier
@@ -6914,6 +7060,53 @@ fn applying_an_element_law_does_not_scan_unrelated_facts() {
         assert!(
             work[2] <= work[0] + work[0] / 4,
             "{index}: {work:?} at 8, 32 and 128 unrelated facts"
+        );
+    }
+}
+
+/// `close()` proves two elements separate from their two indices. Unrelated
+/// disequalities do not make it search longer, whether it proves the goal or
+/// misses.
+#[test]
+fn closing_an_element_separation_does_not_search_unrelated_facts() {
+    use crate::instrumentation::{VerificationEvent, collect};
+    for related in ["requires i != j;", "requires i <= j;"] {
+        let work = [8usize, 32, 128].map(|unrelated| {
+            let parameters = (0..unrelated)
+                .map(|k| format!(", x{k}: int32"))
+                .collect::<String>();
+            let facts = (1..unrelated)
+                .map(|k| format!("requires x{} != x{k};\n", k - 1))
+                .collect::<String>();
+            let source = format!(
+                "theorem apart(p: int32*, i: int32, j: int32{parameters}) {{
+                     {related}
+                     {facts}
+                     ensures separate(memory(p[i]), memory(p[j])) by {{ close(); }}
+                 }}"
+            );
+            let (verified, events) = collect(|| verify_c_sources(&source, &[]));
+            assert_eq!(
+                verified.is_ok(),
+                related.contains("!="),
+                "{unrelated} facts: {:?}",
+                verified.err().map(|error| error.report())
+            );
+            events
+                .into_iter()
+                .find_map(|event| match event {
+                    VerificationEvent::TacticFinished { tactic, work, .. }
+                        if tactic.tactic_name == "close" =>
+                    {
+                        Some(work)
+                    }
+                    _ => None,
+                })
+                .expect("one close")
+        });
+        assert!(
+            work[2] <= work[0] + work[0] / 4,
+            "{related} {work:?} at 8, 32 and 128 unrelated facts"
         );
     }
 }
@@ -13371,6 +13564,116 @@ fn a_mint_is_named_and_found_in_constant_work_as_recorded_states_and_mints_grow(
     }
 }
 
+/// `R.resource(name)` is found by the call and the callee contract's name
+/// for the instance, however many calls handed back one of the same name
+/// before. A call nested in a wider region keeps the name whichever of the
+/// two the path recorded first.
+#[test]
+fn a_call_names_the_resource_it_hands_back_in_constant_work_as_calls_grow() {
+    use crate::kernel::model_fields::{MintId, ModelMint};
+    use crate::kernel::{
+        AlgebraicValue, InstanceId, InstanceIntroduction, IntegerTerm, Resource, ResourceContext,
+        ResourceFact, ResourceFieldSchema, ResourceFieldType, ResourceInstance, Variable,
+    };
+    let id = |n: u64| InstanceId::from_variable(Variable(n));
+    let by_call = ModelMint::Produced {
+        callee: "bind".into(),
+        by_proof_step: false,
+    };
+    let instance = |identity: InstanceId, mint: MintId| {
+        ResourceInstance::new(
+            identity,
+            "box".into(),
+            vec![].into(),
+            ResourceFieldSchema::new(vec![("tag".into(), ResourceFieldType::Integer)]).unwrap(),
+            vec![AlgebraicValue::Integer(IntegerTerm::constant_i64(0))].into(),
+        )
+        .unwrap()
+        .introduced(InstanceIntroduction::at(
+            ExecutionState::new().program_point().id(),
+            &by_call,
+            Some(mint),
+        ))
+    };
+    let point = |region: usize, kind: ProgramPointKind| ProgramPointRef {
+        region: CodeRegionRef::Region(region),
+        kind,
+    };
+    let mut recordings = Vec::new();
+    let mut lookups = Vec::new();
+    for size in [16u64, 64, 256] {
+        let mut recorded_states = RecordedStates::new();
+        let mut context = ResourceContext::new();
+        let mut state = ExecutionState::new();
+        let mut call = |recorded_states: &mut RecordedStates,
+                        index: u64,
+                        widened: Option<usize>| {
+            let mint = MintId::for_test(800_000 + index);
+            let entry = state.clone().with_resource_context(context.clone());
+            context = context
+                .clone()
+                .unchecked_with_fact(ResourceFact::own(Resource::Instance(instance(
+                    id(810_000 + index),
+                    mint,
+                ))));
+            state.record_mint(Some(mint), []);
+            state.record_handed_back(mint, "c", id(810_000 + index));
+            let exit = state.clone().with_resource_context(context.clone());
+            for region in widened.into_iter().chain([index as usize]) {
+                recorded_states.insert(point(region, ProgramPointKind::Entry), entry.clone());
+                recorded_states.insert(point(region, ProgramPointKind::Exit), exit.clone());
+            }
+        };
+        for index in 0..size {
+            call(&mut recorded_states, index, None);
+        }
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            call(&mut recorded_states, size, None);
+        });
+        recordings.push(work);
+        for index in [0, size / 2, size] {
+            let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
+                recorded_states
+                    .region_resource(&CodeRegionRef::Region(index as usize), "c")
+                    .map(ResourceInstance::identity)
+            });
+            assert_eq!(found, Ok(id(810_000 + index)), "{size}");
+            lookups.push(work);
+        }
+        assert!(
+            recorded_states
+                .region_resource(&CodeRegionRef::Region(0), "o")
+                .is_err(),
+            "{size}: a name the contract does not use"
+        );
+        // Of two regions that made the same mint the later one is the
+        // nested one; here the wider one is recorded first.
+        let nested = size + 2;
+        call(&mut recorded_states, nested, Some(nested as usize - 1));
+        assert_eq!(
+            recorded_states
+                .region_resource(&CodeRegionRef::Region(nested as usize), "c")
+                .map(ResourceInstance::identity),
+            Ok(id(810_000 + nested)),
+            "{size}"
+        );
+        let wide = CodeRegionRef::Region(nested as usize - 1);
+        assert_eq!(
+            recorded_states.region_resource(&wide, "c").is_ok(),
+            false,
+            "{size}: one region names the mint"
+        );
+    }
+    assert!(
+        recordings.windows(2).all(|pair| pair[0] == pair[1]),
+        "recording a call grew with earlier calls: {recordings:?}"
+    );
+    assert!(
+        lookups.iter().all(|work| *work == lookups[0]),
+        "finding a call's resource grew with earlier calls: {lookups:?}"
+    );
+}
+
 /// A recorded point names the proof-step mints its path made since the state
 /// recorded before it, where the point's state still holds the instance of
 /// that very mint: one made again before the point is not named. Recording
@@ -14785,14 +15088,17 @@ fn a_loop_beside_unrelated_resources_grows_linearly_with_them() {
     }
 }
 
-/// Each folded `arr` states a partition of its own. A call or a loop asks
-/// about every cell it leaves alone, and each question must read the
-/// partitions of that cell and of the write, not every array's.
+/// Each folded `arr` states a partition of its own. A call checks each
+/// untouched cell against the partitions of that cell and of the write.
 #[test]
-fn a_call_or_loop_beside_unrelated_arrays_grows_linearly_with_them() {
-    for program in ["call", "loop"] {
-        assert_linear_beside_unrelated_resources(program, "arrays", [4, 8, 16, 32]);
-    }
+fn a_call_beside_unrelated_arrays_grows_linearly_with_them() {
+    assert_linear_beside_unrelated_resources("call", "arrays", [4, 8, 16, 32]);
+}
+
+/// Loop preservation makes the same separation checks at the loop head.
+#[test]
+fn a_loop_beside_unrelated_arrays_grows_linearly_with_them() {
+    assert_linear_beside_unrelated_resources("loop", "arrays", [4, 8, 16, 32]);
 }
 
 /// A call that writes at a symbolic place in one buffer keeps the cells of
@@ -15023,9 +15329,12 @@ fn a_freeing_loop_records_lists_for_what_it_carries() {
         carried[0] > 0 && carried.windows(2).all(|pair| pair[1] <= 5 * pair[0]),
         "the record grows faster than the lists the loop carries: {carried:?}"
     );
+    // The head also reads the carried list once, for what a pass may free. With
+    // that done, each later reading of any list costs a little less, so the
+    // difference shrinks with the lists kept. It must not grow.
     let kept = [2, 8, 16].map(|size| added(1, size));
     assert!(
-        kept.iter().all(|work| *work == kept[0]),
+        kept[2] > 0 && kept.windows(2).all(|pair| pair[1] <= pair[0]),
         "the record reads what the loop does not carry: {kept:?}"
     );
 }
@@ -15284,4 +15593,360 @@ fn a_call_that_returns_nodes_beside_a_list_reads_only_what_it_is_given() {
         kept[1] <= 2 * kept[0],
         "the record reads the nodes the call is not given: {kept:?}"
     );
+}
+
+/// The work of the `loop` tactic over a loop that reads `carried`
+/// pointers and replaces one block on every pass, while it carries the blocks
+/// of those pointers and the function holds `kept` others.
+fn work_of_a_loop_that_replaces_a_block(carried: usize, kept: usize) -> usize {
+    let all = carried + kept;
+    let c = format!(
+        "int *mk(void);\nvoid drop(int *n);\nint f(int *d, int k, {}) {{ int u = 0; while (k > 0) {{ {} drop(d); d = mk(); k = k - 1; }} drop(d); return u; }}\n",
+        pointers(all, ", ", |i| format!("int *p{i}")),
+        pointers(carried, " ", |i| format!("u = p{i} == 0;")),
+    );
+    let owns = |to| pointers(to, "\n", |i| format!("    owns x{i}: blk(p{i});"));
+    let source = format!(
+        r#"verifying "probe.c";
+resource blk(q: int32*) {{ field v: int32; owns q[0..1]; owns allocation(q, 4); fact q != 0; }}
+extern int32* mk() {{ produces h: blk(result); }}
+extern void drop(int32* n) {{ consumes h: blk(n); }}
+int32 f(int32* d, int32 k, {}) {{
+{}
+    consumes w: blk(d);
+    ensures 0 == 0;
+}} by {{
+    step_until(loop(0).entry);
+    loop {{
+        decreases k;
+        owns w: blk(d);
+{}
+        maintain by {{ {} step(drop, {{ h: w }}); let {{ h: made }} = step(mk, {{}}); step(); step(); }}
+    }}
+    step(drop, {{ h: w }});
+    step_until(function.exit);
+    close();
+}}
+"#,
+        pointers(all, ", ", |i| format!("int32* p{i}")),
+        owns(all),
+        owns(carried),
+        pointers(carried, " ", |_| "step();".to_owned()),
+    );
+    verified_work_of(&c, &source, |name| name == "loop")
+}
+
+/// A pass that replaces a block asks each pointer the body reads whether the
+/// loop still holds its block, by one lookup.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: a debug verify per size"]
+fn a_loop_that_replaces_a_block_costs_what_it_carries_and_reads() {
+    let carried = [4, 8, 16].map(|size| work_of_a_loop_that_replaces_a_block(size, 0));
+    let [first, second, third] = carried;
+    assert!(
+        first > 0 && third - second <= 3 * (second - first) + 64,
+        "the check grows faster than what the loop carries: {carried:?}"
+    );
+    let kept = [4, 8, 16].map(|size| work_of_a_loop_that_replaces_a_block(1, size));
+    let [first, second, third] = kept;
+    assert!(
+        third - second <= 3 * (second - first) + 64,
+        "the check grows with what the loop does not carry: {kept:?}"
+    );
+}
+
+/// The work of a loop with `breaks` ways out that each may replace the block of
+/// one box, after `freed` other blocks were freed.
+fn work_of_a_loop_that_replaces_a_block_on_its_way_out(breaks: usize, freed: usize) -> usize {
+    let c = format!(
+        "struct o {{ int *p; }};\nvoid rep(struct o *b);\nvoid drop(int *p);\n\
+         void f(struct o *b, int k{}) {{ int i = 0; {} while (i < k) {{ {} i = i + 1; }} }}\n",
+        pointers(freed, "", |i| format!(", int *a{i}")),
+        pointers(freed, " ", |i| format!("drop(a{i});")),
+        pointers(breaks, " ", |i| format!(
+            "if (i == {i}) {{ rep(b); break; }}"
+        )),
+    );
+    let source = format!(
+        r#"verifying "probe.c";
+resource held(o: struct o*) {{
+    field q: int32*;
+    owns *o;
+    owns *(o->p);
+    owns allocation(o->p, 4);
+    fact o->p == q;
+}}
+extern void rep(struct o* o) {{ consumes h: held(o); produces g: held(o); }}
+extern void drop(int32* p) {{ consumes p[0..1]; consumes allocation(p, 4); }}
+void f(struct o* b, int32 k{}) {{
+    owns hb: held(b);
+    requires 0 <= k;
+{}
+}} by {{
+    step_until(loop(0).entry);
+    loop {{
+        decreases k - i;
+        invariant 0 <= i;
+        invariant i <= k;
+        owns hb: held(b);
+    }}
+    step_until(function.exit);
+    close();
+}}
+"#,
+        pointers(freed, "", |i| format!(", int32* a{i}")),
+        pointers(freed, "\n", |i| format!(
+            "    consumes a{i}[0..1]; consumes allocation(a{i}, 4);"
+        )),
+    );
+    verified_work_of(&c, &source, |name| name == "loop")
+}
+
+/// The blocks each way out may have freed are joined without visiting those
+/// freed before the loop.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: a debug verify per size"]
+fn a_loop_that_replaces_a_block_on_its_way_out_costs_its_ways_out() {
+    let breaks = [2, 4, 8].map(|size| work_of_a_loop_that_replaces_a_block_on_its_way_out(size, 0));
+    let [first, second, third] = breaks;
+    assert!(
+        first > 0 && third - second <= 3 * (second - first) + 64,
+        "the check grows faster than the ways out: {breaks:?}"
+    );
+    let freed = [4, 8, 16].map(|size| work_of_a_loop_that_replaces_a_block_on_its_way_out(1, size));
+    let [first, second, third] = freed;
+    assert!(
+        third - second <= 3 * (second - first) + 64,
+        "the check grows with the blocks freed before the loop: {freed:?}"
+    );
+}
+
+/// The work of finding the blocks that one call may have replaced in the `lent`
+/// holders it borrows, each owning the block its cell points to, while the
+/// caller holds `kept` others.
+fn work_of_lending_holders(lent: usize, kept: usize) -> usize {
+    work_of_giving_holders("owns", lent, kept, "verified call replaced blocks")
+}
+
+/// The work of `operation` in one call that takes `lent` holders by `clause`,
+/// while the caller holds `kept` others. A holder that the call does not give
+/// back names its block in a field.
+fn work_of_giving_holders(clause: &str, lent: usize, kept: usize, operation: &str) -> usize {
+    use crate::instrumentation::{VerificationEvent, collect};
+
+    let all = lent + kept;
+    let c = format!(
+        "struct box {{ int *cell; }};\nvoid touch({});\nvoid f({}) {{ touch({}); }}\n",
+        pointers(lent, ", ", |i| format!("struct box *b{i}")),
+        pointers(all, ", ", |i| format!("struct box *b{i}")),
+        pointers(lent, ", ", |i| format!("b{i}")),
+    );
+    let clauses = |count| {
+        pointers(count, "\n", |i| {
+            let clause = if i < lent { clause } else { "owns" };
+            format!("    {clause} x{i}: holder(b{i});")
+        })
+    };
+    let parameters = |count| pointers(count, ", ", |i| format!("struct box* b{i}"));
+    let source = format!(
+        r#"verifying "probe.c";
+resource blk(q: int32*) {{ field v: int32; owns q[0..1]; owns allocation(q, 4); fact q != 0; }}
+resource holder(b: struct box*) {{
+    field w: int32;
+    {}
+    owns b->cell;
+    owns in: blk(b->cell);
+    fact in.v == w;
+}}
+extern void touch({}) {{
+{}
+}}
+void f({}) {{
+{}
+}} by {{
+    step(touch, {{ {} }});
+    step_until(function.exit);
+    close();
+}}
+"#,
+        if clause == "owns" {
+            ""
+        } else {
+            "field c: int32*; fact b->cell == c;"
+        },
+        parameters(lent),
+        clauses(lent),
+        parameters(all),
+        clauses(all),
+        pointers(lent, ", ", |i| format!("x{i}: x{i}")),
+    );
+    let (verified, events) = collect(|| verify_c_sources(&source, &[("probe.c", &c)]));
+    verified.unwrap_or_else(|error| panic!("{lent} lent, {kept} kept: {}", error.message()));
+    events
+        .iter()
+        .filter_map(|event| match event {
+            VerificationEvent::OperationFinished { name, work, .. } if name == operation => {
+                Some(*work)
+            }
+            _ => None,
+        })
+        .sum()
+}
+
+/// Finding the blocks a call may have replaced costs in line with the holders
+/// it borrows, and nothing for those the caller keeps.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: a debug verify per size"]
+fn a_call_that_borrows_holders_costs_what_it_borrows() {
+    let lent = [2, 4, 8, 16].map(|size| work_of_lending_holders(size, 0));
+    let [_, first, second, third] = lent;
+    assert!(
+        first > 0 && third - second <= 3 * (second - first) + 64,
+        "the check grows faster than what the call borrows: {lent:?}"
+    );
+    let kept = [2, 4, 8, 16].map(|size| work_of_lending_holders(1, size));
+    assert!(
+        kept[0] > 0 && kept[3] <= kept[0] + 64,
+        "the check grows with what the caller keeps: {kept:?}"
+    );
+}
+
+/// Finding the names that the fields of the resources a call takes give to the
+/// blocks it frees costs in line with them, and nothing for those the caller keeps.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: a debug verify per size"]
+fn a_call_that_takes_holders_costs_what_it_takes() {
+    let work =
+        |taken, kept| work_of_giving_holders("consumes", taken, kept, "verified call named blocks");
+    let taken = [4, 8, 16].map(|size| work(size, 0));
+    let [first, second, third] = taken;
+    assert!(
+        first > 0 && third - second <= 3 * (second - first) + 64,
+        "the check grows faster than what the call takes: {taken:?}"
+    );
+    let kept = [2, 4, 8, 16].map(|size| work(1, size));
+    assert!(
+        kept[0] > 0 && kept[3] <= kept[0] + 64,
+        "the check grows with what the caller keeps: {kept:?}"
+    );
+}
+
+/// The work of finding which blocks one call may have replaced in `holders`
+/// holders of `alike` resources each, all at the pointer in the holder's cell.
+/// Each may own the block there, in any of `full` cases, or nothing, and is
+/// wrapped in `depth` more resources. The call keeps cells and cases if `keeps`.
+fn work_of_lending_resources_with_cases(
+    [holders, alike, depth, full]: [usize; 4],
+    keeps: bool,
+) -> usize {
+    use crate::instrumentation::{VerificationEvent, collect};
+
+    let c = format!(
+        "struct box {{ int *cell; }};\nvoid touch({0});\nvoid f({0}) {{ touch({1}); }}\n",
+        pointers(holders, ", ", |i| format!("struct box *b{i}")),
+        pointers(holders, ", ", |i| format!("b{i}")),
+    );
+    let owns = pointers(holders, "\n", |i| format!("    owns x{i}: holder(b{i});"));
+    let kept = pointers(if keeps { holders } else { 0 }, "\n", |i| {
+        let cases = pointers(alike, "\n", |j| {
+            format!("    ensures x{i}.m{j} == old(x{i}.m{j});")
+        });
+        format!("    ensures x{i}.c == old(x{i}.c);\n{cases}")
+    });
+    let source = format!(
+        r#"verifying "probe.c";
+spec enum Mode {{ Empty, {modes} }}
+resource blk0(q: int32*) {{
+    field m: Mode;
+    match m {{
+        Mode::Empty => {{ }},
+{arms}
+    }}
+}}
+{wrappers}
+resource holder(b: struct box*) {{
+    field c: int32*;
+{fields}
+    owns b->cell;
+    fact b->cell == c;
+{inner}
+}}
+extern void touch({parameters}) {{
+{owns}
+{kept}
+}}
+void f({parameters}) {{
+{owns}
+}} by {{
+    step(touch, {{ {given} }});
+    step_until(function.exit);
+    close();
+}}
+"#,
+        modes = pointers(full, ", ", |a| format!("Full{a}")),
+        arms = pointers(full, "\n", |a| {
+            format!("        Mode::Full{a} => {{ owns q[0..1]; owns allocation(q, 4); }},")
+        }),
+        wrappers = pointers(depth, "\n", |d| {
+            format!(
+                "resource blk{}(q: int32*) {{ field m: Mode; owns inner: blk{d}(q); fact inner.m == m; }}",
+                d + 1
+            )
+        }),
+        fields = pointers(alike, "\n", |j| format!("    field m{j}: Mode;")),
+        inner = pointers(alike, "\n", |j| {
+            format!("    owns in{j}: blk{depth}(b->cell);\n    fact in{j}.m == m{j};")
+        }),
+        parameters = pointers(holders, ", ", |i| format!("struct box* b{i}")),
+        given = pointers(holders, ", ", |i| format!("x{i}: x{i}")),
+    );
+    let (verified, events) = collect(|| verify_c_sources(&source, &[("probe.c", &c)]));
+    verified.unwrap_or_else(|error| {
+        panic!(
+            "{holders} of {alike}, {depth} deep, {full} cases: {}",
+            error.message()
+        )
+    });
+    events
+        .iter()
+        .filter_map(|event| match event {
+            VerificationEvent::OperationFinished { name, work, .. }
+                if name == "verified call replaced blocks" =>
+            {
+                Some(*work)
+            }
+            _ => None,
+        })
+        .sum()
+}
+
+/// Finding whether a call kept the case that owns each block costs in line with
+/// the resources it borrows, also when they are all at one pointer, nested, or
+/// have many cases, and when it kept none.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: a debug verify per size"]
+fn a_call_that_borrows_resources_with_cases_costs_what_it_borrows() {
+    let sizes = |shape: fn(usize) -> [usize; 4], keeps| {
+        [4, 8, 16].map(|size| work_of_lending_resources_with_cases(shape(size), keeps))
+    };
+    let apart = sizes(|size| [size, 1, 0, 1], true);
+    let alike = sizes(|size| [1, size, 0, 1], true);
+    let deep = sizes(|size| [1, 1, size, 1], true);
+    let cases = sizes(|size| [1, 1, 0, size], true);
+    let lost = sizes(|size| [size, 1, 0, 1], false);
+    let deep_lost = sizes(|size| [1, 1, size, 1], false);
+    let cases_lost = sizes(|size| [1, 1, 0, size], false);
+    for work in [apart, alike, deep, cases, lost, deep_lost, cases_lost] {
+        println!("{work:?}");
+        let [first, second, third] = work;
+        assert!(
+            first > 0 && third - second <= 3 * (second - first) + 64,
+            "the check grows faster than what the call borrows: {work:?}"
+        );
+    }
 }

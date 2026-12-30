@@ -114,6 +114,30 @@ impl<'a> CallsThatFree<'a> {
         }
     }
 
+    /// Whether the call `statement` may free a block the caller had: it is
+    /// given an allocation or a resource that may hold one, or its contract is
+    /// not known here.
+    fn call_may_free(&self, statement: &ProgramStatement) -> bool {
+        let (ProgramStatement::Call {
+            function_name,
+            callee: None,
+            dispatch: crate::kernel::CallDispatch::Direct,
+            ..
+        }
+        | ProgramStatement::CallResult {
+            function_name,
+            callee: None,
+            dispatch: crate::kernel::CallDispatch::Direct,
+            ..
+        }) = statement
+        else {
+            return true;
+        };
+        !self
+            .environment
+            .is_some_and(|environment| super::takes_no_block(environment, function_name))
+    }
+
     /// Whether `function` consumes the allocation its parameter `index` points
     /// to, stated directly or in a resource of that parameter.
     fn consumes_block_of(&self, function: Option<&ProgramFunction>, index: usize) -> bool {
@@ -667,9 +691,13 @@ pub(super) fn with_equal_pointers_freed(
 /// Why a pass ending in `state` may not return to `head`: it leaves freed a
 /// local that a pass may read before assigning it. A local whose value at the
 /// head is marked already may end the pass freed for the same reasons.
+///
+/// Nor may a pass that frees a block it did not make, if the body may read a
+/// local whose block the loop held at entry and is not known to hold now.
 pub(super) fn freed_local_read_next_pass(
     head: &LoopHead,
     state: &ExecutionState,
+    definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
 ) -> Option<String> {
     let name = head
@@ -691,19 +719,323 @@ pub(super) fn freed_local_read_next_pass(
                         FreedMark::either(Some(at_head.clone()), mark) != *at_head
                     })
                 })
-        })?;
+        })
+        .or_else(|| read_local_left_unheld(head, state, definitions, assumptions));
+    let Some(name) = name else {
+        let names = head.unfollowed.unknown.keys();
+        let names = names.filter(|name| !head.overwritten.contains_key(*name));
+        let left = locals_left_in_a_given_block(head, names, state, definitions, assumptions);
+        let name = left.first()?;
+        return Some(format!(
+            "the next pass of the loop may read the local `{name}` after a free, and this pass leaves `{name}` pointing into a block that a resource holds; state in an invariant which block that is, such as `{name} == h.p`, or assign `{name}` at the start of each pass"
+        ));
+    };
     Some(format!(
         "the next pass of the loop may read the local `{name}`, which this pass leaves pointing into a freed allocation"
     ))
 }
 
-/// The overwritten locals of a loop's head that its passes leave freed.
+/// Whether running `statement` may free a block the pass did not just make.
+pub(super) fn may_free_a_block(statement: &ProgramStatement, calls: &CallsThatFree<'_>) -> bool {
+    crate::instrumentation::record_deterministic_work(1);
+    match statement {
+        ProgramStatement::HeapFree { .. } | ProgramStatement::CallConstruct { .. } => true,
+        ProgramStatement::Call { .. } | ProgramStatement::CallResult { .. } => {
+            calls.call_may_free(statement)
+        }
+        _ => any_statement_child(statement, |child| may_free_a_block(child, calls)),
+    }
+}
+
+/// The most locals of one loop for which it is asked which block they name when
+/// they are not null. The rest count as unknown.
+const MOST_LOCALS_ASKED_UNLESS_NULL: usize = 16;
+
+/// Pointer locals that a pass may find as an earlier one left them, with the
+/// block of each one's value at the head.
 #[derive(Clone, Debug, Default)]
-pub struct LocalsLeftFreed(BTreeMap<AddressBase, FreedMark>);
+pub(super) struct UnfollowedLocals {
+    /// Nothing the head holds says which block it is, so a free of the block
+    /// would not be seen.
+    pub(super) unknown: BTreeMap<BindingName, AddressBase>,
+    /// The head shows which block it is if it is not null, as `z == 0 or z == h.q`
+    /// does. It is the local's until a pass frees a block it did not make.
+    pub(super) unless_null: BTreeSet<AddressBase>,
+}
+
+/// The pointer locals that `body` assigns, or that a pointer may reach, as they
+/// are at the start of a pass, `head`. Left out are those that the resources held
+/// there show to be null or in a block of theirs: a free of that block is seen in
+/// the pass that makes it.
+pub(super) fn unfollowed_locals(
+    head: &ExecutionState,
+    body: &ProgramStatement,
+    escaped: &BTreeSet<BindingName>,
+    overwritten: &BTreeMap<BindingName, AddressBase>,
+    definitions: &[CompositeResourceDefinition],
+    assumptions: &PureFactContext,
+) -> UnfollowedLocals {
+    let mut found = UnfollowedLocals::default();
+    let mut names = BTreeSet::new();
+    collect_loop_modified_locals(body, &mut names);
+    names.extend(escaped.iter().cloned());
+    let asked: BTreeMap<_, _> = names
+        .into_iter()
+        .filter_map(|name| {
+            crate::instrumentation::record_deterministic_work(1);
+            let pointer = head.locals.get(&name)?.pointer()?.clone();
+            Some((name, pointer))
+        })
+        .collect();
+    if asked.is_empty() {
+        return found;
+    }
+    let held = || head.resources().facts().iter().filter(|fact| fact.is_own());
+    let known =
+        crate::kernel::functions::with_fold_facts(assumptions.clone(), held(), definitions, head);
+    let shown = |pointers, known: &PureFactContext| {
+        crate::kernel::functions::pointers_shown_held(pointers, held(), definitions, head, known)
+    };
+    let sure = shown(asked.values().cloned().collect(), &known);
+    let mut cases_asked = 0;
+    for (name, pointer) in asked {
+        if sure.contains(pointer.address()) {
+            continue;
+        }
+        let block = pointer.address().base.clone();
+        // Each name is asked alone, since another may be null, and each such
+        // question reads all that is held, so only some are asked.
+        let mut unless_null = false;
+        if known.has_disjunction_facts()
+            && !overwritten.contains_key(&name)
+            && cases_asked < MOST_LOCALS_ASKED_UNLESS_NULL
+        {
+            cases_asked += 1;
+            let null = crate::kernel::eval::operators::pointer_is_null_condition(
+                pointer.address().clone(),
+            );
+            let known = known
+                .clone()
+                .assume_proposition(Proposition::condition_is(null, false));
+            unless_null = !shown(vec![pointer], &known).is_empty();
+        }
+        if unless_null {
+            found.unless_null.insert(block);
+        } else {
+            found.unknown.insert(name, block);
+        }
+    }
+    found
+}
+
+/// Whether the local `name` may still hold at `state` what the head had in it, a
+/// pointer into `block`.
+fn may_still_hold(state: &ExecutionState, name: &BindingName, block: &AddressBase) -> bool {
+    let Some(pointer) = state.locals.get(name).and_then(|value| value.pointer()) else {
+        return false;
+    };
+    let now = &pointer.address().base;
+    now == block
+        || state
+            .values_joined_in(now)
+            .is_none_or(|joined| joined.iter().any(|value| value.base == *block))
+}
+
+/// Those of `names` that `state`, the end of a pass, leaves pointing into a
+/// block that a resource the pass gave back owns. The next head knows neither
+/// value, so no later pass can tell that the block it frees is the local's.
+fn locals_left_in_a_given_block<'a>(
+    head: &LoopHead,
+    names: impl Iterator<Item = &'a BindingName>,
+    state: &ExecutionState,
+    definitions: &[CompositeResourceDefinition],
+    assumptions: &PureFactContext,
+) -> Vec<&'a BindingName> {
+    let mut asked = Vec::new();
+    let mut unlimited = Vec::new();
+    for name in names {
+        crate::instrumentation::record_deterministic_work(1);
+        let Some(pointer) = state.locals.get(name).and_then(|value| value.pointer()) else {
+            continue;
+        };
+        let address = pointer.address();
+        if address.shared().is_null()
+            || head.body.locals.binding(name) == state.locals.binding(name)
+        {
+            continue;
+        }
+        // Where branches joined, it is one of the pointers they left.
+        let Some(joined) = state.values_joined_in(&address.base) else {
+            unlimited.push(name);
+            continue;
+        };
+        for address in std::iter::once(address.clone()).chain(joined) {
+            // An interior pointer is into the block that its base starts.
+            if address.base != AddressBase::ExternalArgument {
+                asked.push((address.with_offset(AddressOffset::constant(0)), name));
+            }
+            asked.push((address, name));
+        }
+    }
+    if asked.is_empty() {
+        return unlimited;
+    }
+    let held = state
+        .resources()
+        .facts_added_since(head.body.resources())
+        .into_iter()
+        .filter(|fact| fact.allocation_size().is_none())
+        .collect::<Vec<_>>();
+    if held.is_empty() {
+        return unlimited;
+    }
+    let known = crate::kernel::functions::with_fold_facts(
+        assumptions.clone(),
+        held.iter().copied(),
+        definitions,
+        state,
+    );
+    let unheld =
+        crate::kernel::functions::starts_not_held(asked.clone(), held, definitions, state, &known);
+    let mut unheld = unheld.iter().peekable();
+    asked
+        .into_iter()
+        .filter(|asked| unheld.next_if(|unheld| *unheld == asked).is_none())
+        .map(|(_, name)| name)
+        .chain(unlimited)
+        .collect()
+}
+
+fn read_local_left_unheld<'a>(
+    head: &'a LoopHead,
+    state: &ExecutionState,
+    definitions: &[CompositeResourceDefinition],
+    assumptions: &PureFactContext,
+) -> Option<&'a BindingName> {
+    let before = head.body.memory();
+    if head.read.is_empty() || state.memory().frees_only_blocks_made_since(before) {
+        return None;
+    }
+    // A pass holds only what the loop declares. What the function keeps beside
+    // the loop is in the head's own state, unchanged since the entry.
+    let (entered, top) = (head.entry.resources(), head.top.resources());
+    let (body, now) = (head.body.resources(), state.resources());
+    let mut given = entered.facts_added_since(top);
+    let taken = body.facts_added_since(now).into_iter();
+    given.extend(taken.filter(|fact| entered.contains_exact_representation(fact)));
+    let mut held = now.facts_added_since(body);
+    let kept = top.facts_added_since(entered).into_iter();
+    held.extend(kept.filter(|fact| now.contains_exact_representation(fact)));
+    let mut after = state.clone();
+    after.note_possibly_freed(blocks_not_held_since_entry(
+        head,
+        (given, held),
+        definitions,
+        state,
+        assumptions,
+    ));
+    head.read.iter().find(|name| {
+        crate::instrumentation::record_deterministic_work(1);
+        !head.overwritten.contains_key(*name)
+            && local_freed_mark(&after, name, assumptions).is_some()
+            && local_freed_mark(&head.body, name, assumptions).is_none()
+    })
+}
+
+/// The blocks held where a loop was entered that its head does not show held. A
+/// pass that frees a block it was given may free one of them, and the head's
+/// names for its blocks do not say which. The first such free in a pass marks
+/// them all.
+#[derive(Clone, Debug)]
+pub(in crate::kernel) struct HeldBeforeLoop {
+    /// The memory a pass starts with: a block made since is the pass's own.
+    pub(in crate::kernel) start: SymbolicMemory,
+    pub(in crate::kernel) blocks: Vec<(Address, AllocationSize)>,
+    /// The head's values that may point into one of them, or into a block that
+    /// only a case of the invariants names.
+    pub(in crate::kernel) values: BTreeSet<AddressBase>,
+    /// Those of the loop around this one.
+    pub(in crate::kernel) outer: Option<std::sync::Arc<Self>>,
+}
+
+/// What a pass of `head` starts with for [`HeldBeforeLoop`]. One lookup for each
+/// block the loop takes and each of its unfollowed locals.
+pub(super) fn held_before_loop(
+    head: &LoopHead,
+    definitions: &[CompositeResourceDefinition],
+    known_at_head: &PureFactContext,
+) -> Option<std::sync::Arc<HeldBeforeLoop>> {
+    let entered = head.entry.resources();
+    let held: Vec<_> = head.body.resources().facts().iter().collect();
+    let mut given = entered.facts_added_since(head.top.resources());
+    given.extend(
+        held.iter()
+            .copied()
+            .filter(|fact| entered.contains_exact_representation(fact)),
+    );
+    let blocks =
+        blocks_not_held_since_entry(head, (given, held), definitions, &head.body, known_at_head);
+    let outer = head.entry.held_before_loop.clone();
+    let mut values = head.unfollowed.unless_null.clone();
+    if blocks.is_empty() && values.is_empty() {
+        return outer;
+    }
+    let mut lost = head.entry.clone();
+    lost.note_possibly_freed(blocks.clone());
+    let unknown = head.unfollowed.unknown.iter();
+    values.extend(
+        unknown
+            .filter(|(name, _)| local_freed_mark(&lost, name, known_at_head).is_some())
+            .map(|(_, block)| block.clone()),
+    );
+    Some(std::sync::Arc::new(HeldBeforeLoop {
+        start: head.body.memory().clone(),
+        blocks,
+        values,
+        outer,
+    }))
+}
+
+/// What the passes of a loop leave in the locals of its head, each named by the
+/// block of its value there.
+#[derive(Clone, Debug, Default)]
+pub struct LocalsLeftFreed {
+    /// The overwritten locals that a pass leaves freed.
+    freed: BTreeMap<AddressBase, FreedMark>,
+    /// The unfollowed ones that a pass leaves in a block another may free.
+    left: BTreeSet<AddressBase>,
+    /// Those that a pass which freed a block may end with as it found them.
+    kept: BTreeSet<AddressBase>,
+}
 
 impl LocalsLeftFreed {
-    /// Add the locals of `head` that a pass ending in `state` leaves freed.
+    /// Add the locals of `head` that a pass ending in `state` leaves freed, or
+    /// where a free in another pass may reach them.
     pub(in crate::kernel) fn note_pass(
+        &mut self,
+        head: &LoopHead,
+        state: &ExecutionState,
+        definitions: &[CompositeResourceDefinition],
+        assumptions: &PureFactContext,
+    ) {
+        self.note_freed(head, state, assumptions);
+        let names = head.unfollowed.unknown.keys();
+        for name in locals_left_in_a_given_block(head, names, state, definitions, assumptions) {
+            self.left.insert(head.unfollowed.unknown[name].clone());
+        }
+        if !state
+            .memory()
+            .frees_only_blocks_made_since(head.body.memory())
+        {
+            let kept = head.unfollowed.unknown.iter().filter(|(name, block)| {
+                crate::instrumentation::record_deterministic_work(1);
+                may_still_hold(state, name, block)
+            });
+            self.kept.extend(kept.map(|(_, block)| block.clone()));
+        }
+    }
+
+    fn note_freed(
         &mut self,
         head: &LoopHead,
         state: &ExecutionState,
@@ -711,8 +1043,8 @@ impl LocalsLeftFreed {
     ) {
         for (name, block) in &head.overwritten {
             if let Some(mark) = local_freed_mark(state, name, assumptions) {
-                let mark = FreedMark::either(self.0.remove(block), mark);
-                self.0.insert(block.clone(), mark);
+                let mark = FreedMark::either(self.freed.remove(block), mark);
+                self.freed.insert(block.clone(), mark);
             }
         }
     }
@@ -721,7 +1053,11 @@ impl LocalsLeftFreed {
 /// What the marks of a head's overwritten locals become once every pass is
 /// checked: `None` for a value that no pass, nor the way in, left freed.
 #[derive(Clone, Debug, Default)]
-pub(super) struct SettledMarks(BTreeMap<AddressBase, Option<FreedMark>>);
+pub(super) struct SettledMarks {
+    marks: BTreeMap<AddressBase, Option<FreedMark>>,
+    /// The values that a free in one more pass may have ended.
+    left: BTreeSet<AddressBase>,
+}
 
 impl SettledMarks {
     /// `mark` with the settled heads it names replaced by what they became.
@@ -731,7 +1067,7 @@ impl SettledMarks {
         };
         let mut result = None;
         for head in heads.iter() {
-            let became = match self.0.get(head) {
+            let became = match self.marks.get(head) {
                 Some(settled) => settled.clone(),
                 None => Some(FreedMark::of_head(head)),
             };
@@ -744,7 +1080,17 @@ impl SettledMarks {
 
     /// Settle the marks `state` got inside the loop of `head`.
     pub(super) fn apply(&self, head: &LoopHead, state: &mut ExecutionState) {
-        if self.0.is_empty() {
+        // A `break` leaves a pass that may have freed a block.
+        if !self.left.is_empty()
+            && !state
+                .memory()
+                .frees_only_blocks_made_since(head.body.memory())
+        {
+            for block in &self.left {
+                state.maybe_freed.insert(block.clone(), FreedMark::Freed);
+            }
+        }
+        if self.marks.is_empty() {
             return;
         }
         let marks = state.maybe_freed.clone();
@@ -754,6 +1100,11 @@ impl SettledMarks {
                     Some(settled) => state.maybe_freed.insert(block.clone(), settled),
                     None => state.maybe_freed.remove(block),
                 };
+            }
+        }
+        for (block, mark) in &self.marks {
+            if *mark == Some(FreedMark::Freed) {
+                state.maybe_freed.insert(block.clone(), FreedMark::Freed);
             }
         }
     }
@@ -770,32 +1121,48 @@ pub(super) fn settle_marks<'a>(
     assumptions: &PureFactContext,
 ) {
     let mut supported = LocalsLeftFreed::default();
-    supported.note_pass(head, entry, assumptions);
-    for (block, mark) in passes.flat_map(|pass| &pass.0) {
-        let mark = FreedMark::either(supported.0.remove(block), mark.clone());
-        supported.0.insert(block.clone(), mark);
+    supported.note_freed(head, entry, assumptions);
+    // The way in leaves a local in a block, as a pass may.
+    if let Some(before) = &head.body.held_before_loop {
+        supported.left.extend(before.values.iter().cloned());
+    }
+    for pass in passes {
+        for (block, mark) in &pass.freed {
+            let mark = FreedMark::either(supported.freed.remove(block), mark.clone());
+            supported.freed.insert(block.clone(), mark);
+        }
+        supported.left.extend(pass.left.iter().cloned());
+        supported.kept.extend(pass.kept.iter().cloned());
+    }
+    // One pass leaves the local in a block, and another frees that one and
+    // leaves the local.
+    for block in supported.left.intersection(&supported.kept) {
+        supported.freed.insert(block.clone(), FreedMark::Freed);
     }
     let blocks = std::mem::take(&mut head.overwritten);
-    let mut settled = SettledMarks(blocks.into_values().map(|block| (block, None)).collect());
+    let mut settled = SettledMarks {
+        marks: blocks.into_values().map(|block| (block, None)).collect(),
+        left: supported.left,
+    };
     let mut dependents: BTreeMap<&AddressBase, Vec<&AddressBase>> = BTreeMap::new();
-    for (block, mark) in &supported.0 {
+    for (block, mark) in &supported.freed {
         if let FreedMark::OnlyIf(heads) = mark {
             for on in heads.iter().filter(|on| *on != block) {
                 dependents.entry(on).or_default().push(block);
             }
         }
     }
-    let mut open = supported.0.keys().collect::<Vec<_>>();
+    let mut open = supported.freed.keys().collect::<Vec<_>>();
     while let Some(block) = open.pop() {
         crate::instrumentation::record_deterministic_work(1);
-        let became = settled.settle(&supported.0[block]);
-        if settled.0.get(block) != Some(&became) {
-            settled.0.insert(block.clone(), became);
+        let became = settled.settle(&supported.freed[block]);
+        if settled.marks.get(block) != Some(&became) {
+            settled.marks.insert(block.clone(), became);
             open.extend(dependents.get(block).into_iter().flatten());
         }
     }
     for state in [&mut head.top, &mut head.guard] {
-        for (block, mark) in &settled.0 {
+        for (block, mark) in &settled.marks {
             match mark {
                 Some(mark) => state.maybe_freed.insert(block.clone(), mark.clone()),
                 None => state.maybe_freed.remove(block),

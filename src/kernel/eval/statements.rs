@@ -1331,12 +1331,12 @@ fn write_program_lvalue_paths_for_initialization(
             let extent = crate::kernel::AccessExtent::of_type(written_value.program_type());
             if matches!(extent, crate::kernel::AccessExtent::Object(_))
                 && next_memory.has_unwritten_objects()
-                && state.resources().is_unwritten_clause(
+                && let Some(object) = state.resources().whole_unwritten_clause(
                     &written_pointer,
                     &MemoryRange::of_access(&written_pointer, extent),
                 )
             {
-                next_memory = next_memory.without_uninitialized_object(&written_pointer);
+                next_memory = next_memory.without_uninitialized_object(&object);
             }
             let before = state.clone();
             state.set_memory_with_checked_stores(next_memory, true);
@@ -4101,6 +4101,7 @@ fn execute_program_heap_free_paths(
             .with_resource_context(resources);
         let after_point = next.program_point();
         next.note_kept_since(state, &next.resources().clone());
+        next.note_blocks_held_before_loop(state);
         for (address, value_type) in pointer_frames {
             let point = state.program_point();
             let before = if let Some(version) = point.indexed_typed_version(&address, value_type) {

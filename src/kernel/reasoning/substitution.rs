@@ -991,6 +991,8 @@ fn walk_program_function<S: VariableSubstitution + ?Sized>(
             sealed: definition.sealed,
             reaches_population: definition.reaches_population,
             may_own_allocation: definition.may_own_allocation,
+            may_hold_unwritten: definition.may_hold_unwritten,
+            beside_unwritten: definition.beside_unwritten,
             owned_footprint_unnamed: definition.owned_footprint_unnamed,
             owns_an_abstract_resource: definition.owns_an_abstract_resource,
             footprint_reads_memory: definition.footprint_reads_memory,
@@ -1315,6 +1317,30 @@ fn walk_resource_fields<S: VariableSubstitution + ?Sized>(
     }
 }
 
+fn walk_held_before_loop<S: VariableSubstitution + ?Sized>(
+    held: &crate::kernel::loops::HeldBeforeLoop,
+    s: &S,
+) -> crate::kernel::loops::HeldBeforeLoop {
+    let value = |block: &AddressBase| {
+        s.pointer(&Address::new(block.clone(), AddressOffset::constant(0)))
+            .base
+            .clone()
+    };
+    crate::kernel::loops::HeldBeforeLoop {
+        start: s.memory(&held.start),
+        blocks: held
+            .blocks
+            .iter()
+            .map(|(at, bytes)| (s.pointer(at), s.allocation_size(bytes)))
+            .collect(),
+        values: held.values.iter().map(value).collect(),
+        outer: held
+            .outer
+            .as_deref()
+            .map(|outer| std::sync::Arc::new(walk_held_before_loop(outer, s))),
+    }
+}
+
 fn walk_execution_state<S: VariableSubstitution + ?Sized>(
     state: &ExecutionState,
     s: &S,
@@ -1459,6 +1485,19 @@ fn walk_execution_state<S: VariableSubstitution + ?Sized>(
                 freed
             },
         ),
+        joined_from: state.joined_from.iter().fold(
+            Default::default(),
+            |mut joined, (block, held)| {
+                let whole = Address::new(block.clone(), AddressOffset::constant(0));
+                let held = held.iter().map(|value| s.pointer(value)).collect();
+                joined.insert(s.pointer(&whole).base.clone(), held);
+                joined
+            },
+        ),
+        held_before_loop: state
+            .held_before_loop
+            .as_deref()
+            .map(|held| std::sync::Arc::new(walk_held_before_loop(held, s))),
         thread_ledger: state.thread_ledger.clone(),
         mutex_ledger: state.mutex_ledger.clone(),
         mutex_input_reservations: state.mutex_input_reservations.clone(),
@@ -4061,8 +4100,8 @@ fn collect_memory_bound_variables_entering(
 ) {
     for (before, after) in [
         (
-            &base.heap.uninitialized_objects,
-            &memory.heap.uninitialized_objects,
+            base.heap.uninitialized_objects.as_map(),
+            memory.heap.uninitialized_objects.as_map(),
         ),
         (
             base.heap.initialized.as_map(),
@@ -7640,6 +7679,7 @@ fn substitute_bitvector_variable_in_memory_contents(
                     )
                 })
                 .collect(),
+            holds_copied_unwritten: memory.heap.holds_copied_unwritten,
             uninitialized_objects: memory
                 .heap
                 .uninitialized_objects
@@ -7693,6 +7733,12 @@ fn substitute_bitvector_variable_in_memory_contents(
             returned_allocations: memory
                 .heap
                 .returned_allocations
+                .iter()
+                .map(|base| substitution.pointer(base))
+                .collect(),
+            made_by_calls: memory
+                .heap
+                .made_by_calls
                 .iter()
                 .map(|base| substitution.pointer(base))
                 .collect(),
@@ -8098,6 +8144,7 @@ pub(crate) fn substitute_pointer_variable_in_memory(
                     )
                 })
                 .collect(),
+            holds_copied_unwritten: memory.heap.holds_copied_unwritten,
             uninitialized_objects: memory
                 .heap
                 .uninitialized_objects
@@ -8164,6 +8211,12 @@ pub(crate) fn substitute_pointer_variable_in_memory(
             returned_allocations: memory
                 .heap
                 .returned_allocations
+                .iter()
+                .map(|base| substitute_pointer_variable_in_pointer(base, from, to))
+                .collect(),
+            made_by_calls: memory
+                .heap
+                .made_by_calls
                 .iter()
                 .map(|base| substitute_pointer_variable_in_pointer(base, from, to))
                 .collect(),

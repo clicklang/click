@@ -3,10 +3,11 @@ use super::borrows::{
     empty_checked_borrow_evidence_sequence,
 };
 use super::prelude::*;
+pub(super) use overwritten_locals::HeldBeforeLoop;
 pub use overwritten_locals::LocalsLeftFreed;
 pub(super) use overwritten_locals::{FreedMark, local_freed_mark};
 use overwritten_locals::{
-    freed_local_read_next_pass, pointers_overwritten_before_read, settle_marks,
+    freed_local_read_next_pass, pointers_overwritten_before_read, settle_marks, unfollowed_locals,
     with_equal_pointers_freed,
 };
 
@@ -830,6 +831,7 @@ pub(crate) fn loop_state_components_match_at_back_edge(
     loop_state_components_match_at_back_edge_inner(
         top_state,
         next_state,
+        next_state,
         composite_resource_definitions,
         assumptions,
         &[],
@@ -881,6 +883,7 @@ pub fn loop_binder_state_components_match_at_back_edge(
     loop_state_components_match_at_back_edge_inner(
         top,
         &loop_state_with_head_binder_models(next, top, binders),
+        next,
         definitions,
         assumptions,
         &checked,
@@ -1078,9 +1081,47 @@ fn condition_complement(condition: &StoredConditionTerm) -> Option<StoredConditi
     ))
 }
 
+/// Whether the heaps of a pass's start and end differ only in blocks that ended,
+/// and in live ones the pass made and gives back in a resource. The head holds
+/// that resource folded, so it does not know the block either way. The block
+/// the resource held before is one that ended. Whether the block's bytes were
+/// written needs no record at the head: a resource body owns only written ones.
+fn new_blocks_are_given_back(
+    top: &ExecutionState,
+    next: &ExecutionState,
+    definitions: &[CompositeResourceDefinition],
+    assumptions: &PureFactContext,
+) -> bool {
+    if !top
+        .memory()
+        .heap
+        .differs_only_in_live_or_ended(&next.memory().heap)
+    {
+        return false;
+    }
+    let Some(made) = next.memory().live_blocks_made_since(top.memory()) else {
+        return false;
+    };
+    let held = next.resources().facts_added_since(top.resources());
+    let held = held
+        .into_iter()
+        .filter(|fact| fact.allocation_size().is_none())
+        .collect::<Vec<_>>();
+    let known = super::functions::with_fold_facts(
+        assumptions.clone(),
+        held.iter().copied(),
+        definitions,
+        next,
+    );
+    super::functions::starts_not_held(made, held, definitions, next, &known).is_empty()
+}
+
+/// `ended` is the state the pass ended in. `next_state` is the same one with the
+/// fields of the head's binders, which no fact of a body may be read with.
 fn loop_state_components_match_at_back_edge_inner(
     top_state: &ExecutionState,
     next_state: &ExecutionState,
+    ended: &ExecutionState,
     composite_resource_definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
     checked_mutexes: &[Address],
@@ -1120,6 +1161,8 @@ fn loop_state_components_match_at_back_edge_inner(
         held_since: _,
         kept_since: _,
         maybe_freed: _,
+        joined_from: _,
+        held_before_loop: _,
         // Set only while a resource body or one statement is evaluated.
         instance_field_scope: _,
         body_field_view: _,
@@ -1133,12 +1176,25 @@ fn loop_state_components_match_at_back_edge_inner(
         mint_log: _,
     } = next_state;
     let mut changed = Vec::new();
-    if !top_state
+    let same_lifetimes = top_state
         .memory()
         .heap
-        .has_same_allocation_lifetimes_up_to_ended(&next_state.memory().heap)
+        .has_same_allocation_lifetimes_up_to_ended(&next_state.memory().heap);
+    if !(same_lifetimes
+        || new_blocks_are_given_back(
+            top_state,
+            ended,
+            composite_resource_definitions,
+            assumptions,
+        ))
+        || !super::functions::new_marks_touch_only_folded_memory(top_state, next_state, assumptions)
     {
         changed.push("heap allocation lifetime");
+    }
+    // The head trusts its clauses' claims of written bytes, which a copy of
+    // possibly unwritten ones ends.
+    if top_state.memory().holds_copied_unwritten() != next_state.memory().holds_copied_unwritten() {
+        changed.push("which bytes are initialized: the loop body leaves memory uninitialized that was initialized at the loop head");
     }
     // The read authority an owned instance publishes is an observation of
     // that instance, which the head derives again on every visit. Ownership
@@ -1710,8 +1766,9 @@ impl LoopExitFacts {
 }
 
 /// The blocks the loop's folds could own where it was entered, if a pass freed
-/// something and nothing `exit` holds could own them: a loop that frees a list
-/// moves its fold past the first node.
+/// a block it did not make itself and nothing `exit` holds is known to own
+/// them: a loop that frees a list moves its fold past the first node, and one
+/// that renews a block holds another one after it.
 fn blocks_given_up_at_exit(
     head: &LoopHead,
     definitions: &[CompositeResourceDefinition],
@@ -1722,38 +1779,67 @@ fn blocks_given_up_at_exit(
     if !head.passes_free
         && exit
             .memory()
-            .shares_heap_deallocations_with(head.top.memory())
+            .frees_only_blocks_made_since(head.top.memory())
     {
-        return Vec::new();
-    }
-    // What the loop never touched is held at the same occurrence still, beside
-    // the folds the loop was given.
-    let entered = head.entry.resources();
-    let given_up = super::functions::blocks_of_given_up_folds(
-        entered.facts_added_since(exit.resources()),
-        definitions,
-        &head.entry,
-        assumptions,
-    );
-    if given_up.is_empty() {
         return Vec::new();
     }
     // The false guard is what says that the fold the loop leaves is empty.
     let at_exit = assumptions_with_path_context(assumptions, facts, obligations);
-    super::functions::blocks_left_unowned(
-        given_up,
-        super::functions::allocations_given_up(
-            entered.facts_added_since(exit.resources()),
-            definitions,
-            &head.entry,
-            assumptions,
-        ),
-        exit.resources().facts_added_since(entered),
-        entered,
+    // What the loop never touched is held at the same occurrence still, beside
+    // the folds the loop was given.
+    let entered = head.entry.resources();
+    let mut given = entered.facts_added_since(exit.resources());
+    let mut held = exit.resources().facts_added_since(entered);
+    // A pass may have exchanged the block of a fold that kept its name.
+    let changed = head.changed_by_passes.iter();
+    let renamed_alike = changed.filter(|fact| {
+        crate::instrumentation::record_deterministic_work(1);
+        entered.contains_exact_representation(fact)
+            && exit.resources().contains_exact_representation(fact)
+    });
+    for fact in renamed_alike {
+        given.push(fact);
+        held.push(fact);
+    }
+    blocks_not_held_since_entry(head, (given, held), definitions, exit, &at_exit)
+}
+
+/// The blocks the folds in `given` could own where the loop was entered that
+/// nothing in `held`, read at `state`, is known to own.
+fn blocks_not_held_since_entry(
+    head: &LoopHead,
+    (given, held): (Vec<&ResourceFact>, Vec<&ResourceFact>),
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Vec<(Address, AllocationSize)> {
+    let blocks = super::functions::blocks_by_case(
+        given.iter().copied(),
         definitions,
-        exit,
-        &at_exit,
-    )
+        &head.entry,
+        assumptions,
+    );
+    if blocks.is_empty() {
+        return Vec::new();
+    }
+    // A body's own equation may say that a cell holds what it held at entry.
+    let known = super::functions::with_fold_facts(
+        assumptions.clone(),
+        given.iter().copied(),
+        definitions,
+        &head.entry,
+    );
+    let known = super::functions::with_fold_facts(known, held.iter().copied(), definitions, state);
+    let kept = super::functions::KeptByLoop::between(&head.entry, &head.top);
+    let lost = super::functions::blocks_not_shown_held(
+        blocks,
+        held,
+        definitions,
+        state,
+        kept.as_ref(),
+        &known,
+    );
+    super::functions::at_equal_fields(lost, given, &known)
 }
 
 /// Joins every way out of one loop into the single successor path the
@@ -1801,6 +1887,7 @@ fn join_loop_exits(
             path,
             assumptions,
         ));
+        given_up.extend(state.memory().blocks_freed_since(head.top.memory()));
     }
     for (state, facts, _, _, context) in &mut exits {
         if !given_up.is_empty() {
@@ -1814,6 +1901,9 @@ fn join_loop_exits(
             // The marks write nothing, so what is held covers what it did.
             state.continue_held_since(&exit);
         }
+        // The path goes on in the pass around this loop, if there is one.
+        state.held_before_loop = head.entry.held_before_loop.clone();
+        state.note_blocks_held_before_loop(&head.entry);
         *state = with_equal_pointers_freed(state.clone(), facts, context.as_ref(), assumptions);
     }
     let exit_state = exits.first()?.0.clone();
@@ -1859,6 +1949,7 @@ fn join_loop_exits(
     };
     if mismatch.is_none() {
         exit_state.join_loop_exit_program_points(&states);
+        exit_state = exit_state.with_claims_every_arm_makes(&states);
     }
     let source_exits = exits
         .iter()
@@ -2153,6 +2244,7 @@ fn abstract_loop_exit_states(
     let mut successor = rebound[0].clone();
     for state in &rebound[1..] {
         successor.keep_maybe_freed_of(state);
+        successor.keep_joined_values_of(state);
     }
     let mut restatements = vec![LoopExitRestatement::default(); rebound.len()];
     // Every binding shared by all exits already has its joined value and
@@ -3471,6 +3563,9 @@ fn abstract_loop_exit_locals(
                 .maybe_freed
                 .insert(pointer.address().base.clone(), mark);
         }
+        if let Some(pointer) = fresh.pointer() {
+            successor.note_joined_value(pointer.address(), &name, exits);
+        }
         for (restatement, held) in restatements.iter_mut().zip(held) {
             restatement.pin(&fresh, &held.native());
         }
@@ -3940,6 +4035,8 @@ fn loop_exit_state_difference(
         // The function's own, the same on every path.
         resource_definitions: _,
         maybe_freed: _,
+        joined_from: _,
+        held_before_loop: _,
         thread_ledger,
         mutex_ledger,
         preserves_mutex_protocols,
@@ -4121,13 +4218,17 @@ fn execute_program_loop_exit_paths(
             // unusable once the loop is done.
             let passes = back_edges.iter().map(|proof| &proof.freed_locals);
             settle_marks(&mut head, passes, state, assumptions);
-            head.passes_free = back_edges.iter().any(|proof| {
-                proof.states.iter().any(|state| {
-                    !state
-                        .memory()
-                        .shares_heap_deallocations_with(proof.head.body.memory())
-                })
-            });
+            for proof in back_edges {
+                let body = &proof.head.body;
+                for state in &proof.states {
+                    if state.memory().frees_only_blocks_made_since(body.memory()) {
+                        continue;
+                    }
+                    head.passes_free = true;
+                    let changed = body.resources().facts_added_since(state.resources());
+                    head.changed_by_passes.extend(changed.into_iter().cloned());
+                }
+            }
             head
         }
         None => prepare_loop_top_state(
@@ -4747,6 +4848,143 @@ pub(super) fn collect_loop_entry_goals(
     )
 }
 
+/// The range an invariant `forall (k: int32) { lo <= k and k < hi implies
+/// defined(base[k]) }` states written, with that claim, or `None` for an
+/// invariant of any other form.
+fn invariant_written_range(
+    state: &ExecutionState,
+    check: &LoopInvariantCheck,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Option<MemoryRange>> {
+    let program = |expression: &SpecExpression| match expression {
+        SpecExpression::ProgramExpression(expression) => Some(expression.clone()),
+        SpecExpression::Value(value) => Some(ProgramExpression::value(value.clone())),
+        _ => None,
+    };
+    let recognized = || {
+        let SpecProposition::ForAllInt32 { variable, body, .. } = check.proposition() else {
+            return None;
+        };
+        let SpecProposition::Implies(guard, conclusion) = &**body else {
+            return None;
+        };
+        let SpecProposition::And(lower, upper) = &**guard else {
+            return None;
+        };
+        let (
+            SpecProposition::Comparison {
+                left: low,
+                operator: ComparisonOperator::LessEqual,
+                right: from,
+            },
+            SpecProposition::Comparison {
+                left: to,
+                operator: ComparisonOperator::LessThan,
+                right: high,
+            },
+            SpecProposition::OperationDefined(SpecExpression::MemoryLoad {
+                point: SpecPoint::Current,
+                pointer,
+                value_type,
+                ..
+            }),
+        ) = (&**lower, &**upper, &**conclusion)
+        else {
+            return None;
+        };
+        let SpecExpression::PointerOffset {
+            pointer,
+            elements,
+            byte_width,
+        } = &**pointer
+        else {
+            return None;
+        };
+        let bound = SpecExpression::value(ProgramType::Int32.symbolic_binding(*variable)?);
+        let whole = (value_type.is_thin_pointer() || value_type.is_bool_or_numeric())
+            && value_type.byte_width() == *byte_width;
+        (whole && *from == bound && *to == bound && **elements == bound)
+            .then(|| {
+                Some(
+                    MemorySegment::new(program(pointer)?, program(low)?, program(high)?)
+                        .with_element_width(*byte_width),
+                )
+            })
+            .flatten()
+    };
+    let Some(segment) = recognized() else {
+        return Ok(None);
+    };
+    Ok(
+        evaluate_loop_effect_segment(state, &segment, assumptions, budget)?
+            .ok()
+            .map(|range| range.claimed_written(true)),
+    )
+}
+
+/// `state` with the bytes its loop's invariants state written claimed by the
+/// clauses that hold them.
+fn with_invariant_written_claims(
+    state: ExecutionState,
+    invariant_checks: &[LoopInvariantCheck],
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<ExecutionState> {
+    let mut resources = state.resources().clone();
+    for check in invariant_checks {
+        if let Some(range) = invariant_written_range(&state, check, assumptions, budget)? {
+            resources = resources.with_claimed_written(&range);
+        }
+    }
+    Ok(state.with_resource_context(resources))
+}
+
+/// The loop head `top` and its `body`, which holds what the loop's own clauses
+/// lend it, agreeing on which of the lent bytes are claimed written. The body
+/// alone can leave one unwritten, and the back edge compares the claims the
+/// body started with. So each part of a lent range that `top` claims is claimed
+/// by the body's clause too, and `top` claims none that could not be.
+fn with_lent_written_claims(
+    top: ExecutionState,
+    body: ExecutionState,
+    assumptions: &PureFactContext,
+) -> (ExecutionState, ExecutionState) {
+    if body.resources().shares_lineage(top.resources()) {
+        return (top, body);
+    }
+    let mut held = top.resources().clone();
+    let mut lent = body.resources().clone();
+    let mut found_all = true;
+    let ranges = body
+        .resources()
+        .facts()
+        .iter()
+        .filter_map(ResourceFact::memory_own_range)
+        .filter(|range| !range.claims_all_written())
+        .cloned()
+        .collect::<Vec<_>>();
+    for range in ranges {
+        crate::instrumentation::record_deterministic_work(1);
+        let (with_claims, carried) = lent.with_every_claim_of(top.resources(), &range, assumptions);
+        lent = with_claims;
+        if !carried {
+            found_all &= held.drop_claims_beside(&range, assumptions);
+        }
+    }
+    let (top, body) = (
+        top.with_resource_context(held),
+        body.with_resource_context(lent),
+    );
+    if found_all {
+        return (top, body);
+    }
+    (
+        top.with_same_bytes(SymbolicMemory::distrusting_written_claims),
+        body.with_same_bytes(SymbolicMemory::distrusting_written_claims),
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn collect_invariant_check_obligations_with_mode(
     state: &ExecutionState,
@@ -4806,6 +5044,26 @@ fn collect_invariant_check_obligations_with_mode(
                 "loop invariant bundle",
                 "invariant obligations: lower declaration",
             );
+            // The held clause already claims these bytes written, up to one
+            // element the body wrote itself, so the declaration is owed nothing.
+            if let Some(range) =
+                invariant_written_range(state, check, &effective_assumptions, budget)?
+                && (range.is_empty_under(&effective_assumptions)
+                    || state.resources().memory_ranges_beside(&range).any(|held| {
+                        crate::kernel::primitives::memory_range_covers(
+                            held,
+                            &range,
+                            &effective_assumptions,
+                        )
+                    }) && super::functions::held_range_is_written(
+                        state,
+                        &range,
+                        &effective_assumptions,
+                    ))
+            {
+                next_contexts.push((facts, obligations, guards, prepared_assumptions));
+                continue;
+            }
             let dropped_span_before = budget.dropped_range_span().is_some();
             let paths = lower_spec_proposition_at_state_with_loop_entry(
                 state,
@@ -5385,7 +5643,12 @@ pub(super) fn collect_loop_preservation_summary(
                             )
                             .err()
                             .or_else(|| {
-                                freed_local_read_next_pass(head, &next_state, &path_assumptions)
+                                freed_local_read_next_pass(
+                                    head,
+                                    &next_state,
+                                    composite_resource_definitions,
+                                    &path_assumptions,
+                                )
                             })
                         };
                         if let Some(message) = join_failure {
@@ -5660,10 +5923,18 @@ pub(super) struct LoopHead {
     /// The locals a pass may end with freed, by the block of the head's
     /// unknown value of each: every pass assigns them before reading them.
     overwritten: BTreeMap<BindingName, AddressBase>,
+    /// The pointer locals the body reads.
+    read: BTreeSet<BindingName>,
+    /// Those whose block a pass that frees one may not know, in a body that may.
+    unfollowed: overwritten_locals::UnfollowedLocals,
     /// What became of these marks once every pass was checked.
     settled_marks: overwritten_locals::SettledMarks,
-    /// Some pass that returns to the head frees an allocation, or may.
+    /// Some pass that returns to the head frees a block it did not make itself,
+    /// or may.
     passes_free: bool,
+    /// What such a pass was given and did not leave as it was. A resource with no
+    /// field has one name for what it owned before and after.
+    changed_by_passes: BTreeSet<ResourceFact>,
 }
 
 /// Why a declared loop resource could not be taken from the enclosing
@@ -5769,13 +6040,39 @@ pub(crate) fn restore_loop_exit_state(
     assumptions: &PureFactContext,
 ) -> ExecutionState {
     let mut state = state.clone();
+    // Only its owner can leave a byte unwritten. The frame speaks for what it
+    // kept, and the exit alone for what the body was lent.
+    let lent = body.iter().filter_map(ResourceFact::memory_own_range);
+    let mut frame = std::borrow::Cow::Borrowed(frame);
+    let mut found_all_lent = true;
+    for range in lent {
+        crate::instrumentation::record_deterministic_work(1);
+        if !super::functions::held_range_is_written(&state, range, assumptions) {
+            found_all_lent &= frame.to_mut().drop_claims_beside(range, assumptions);
+        }
+    }
+    if !found_all_lent {
+        state = state.with_same_bytes(SymbolicMemory::distrusting_written_claims);
+    }
+    // The body may hold what it was lent under another name, as a call of
+    // `p + 2` returns it.
+    if let Some(exchanged) = state.resources().changed_facts_since(body) {
+        let resources = state.resources().clone();
+        let resources = resources
+            .with_pieces_joined_beside(exchanged.iter(), assumptions)
+            .restated_as(body, exchanged.iter(), assumptions)
+            .claiming_where(exchanged.iter(), &[body], |range| {
+                crate::kernel::held_range_is_written(&state, range, assumptions)
+            });
+        state = state.with_resource_context(resources);
+    }
     state.leave_loop_held_since();
     if state.resources() == body {
-        return state.with_resource_context(frame.clone());
+        return state.with_resource_context(frame.into_owned());
     }
     let Some(resources) = state
         .resources()
-        .restore_frame_after_exchange(body, frame, assumptions)
+        .restore_frame_after_exchange(body, &frame, assumptions)
     else {
         // No additional authority is granted for an unrepresentable or
         // conflicting exchange. Exit obligations still see the actual state.
@@ -5943,9 +6240,10 @@ pub(super) fn prepare_loop_top_state(
     )?;
     let include_mutable_summaries = statement_may_write_memory(entry_state, body);
     // The locals whose address a body that writes memory may write through,
-    // found once for the write set below and the head's havoc.
-    let escaped = if include_mutable_summaries {
-        address_escaped_locals(entry_state, body, assumptions)
+    // found once for the write set below and the head's havoc; and the pointer
+    // locals it reads by name. A body that writes no memory frees nothing.
+    let (escaped, read) = if include_mutable_summaries {
+        locals_escaped_and_read(entry_state, body, assumptions)
     } else {
         Default::default()
     };
@@ -6048,13 +6346,14 @@ pub(super) fn prepare_loop_top_state(
         },
         &moved.assigned,
     )?;
+    let calls = overwritten_locals::CallsThatFree::new(environment, definitions);
     let mut overwritten = BTreeMap::new();
     for name in pointers_overwritten_before_read(
         entry_state,
         body,
         &escaped,
         include_mutable_summaries,
-        &overwritten_locals::CallsThatFree::new(environment, definitions),
+        &calls,
         invariant_checks,
         resource_specs,
         &effect_checks,
@@ -6371,6 +6670,15 @@ pub(super) fn prepare_loop_top_state(
         top_state = top_state.with_resource_context(refreshed);
         kept_with_frame = Some(withheld);
     }
+    top_state =
+        super::functions::without_hidden_written_records(top_state, definitions, assumptions);
+    let held = top_state.resources().clone();
+    top_state = super::functions::with_folded_body_initialization(
+        top_state,
+        held.facts().iter(),
+        definitions,
+        assumptions,
+    );
     let (mut body_state, body_failures) = loop_body_resource_context(
         &head_state,
         &top_state,
@@ -6419,6 +6727,18 @@ pub(super) fn prepare_loop_top_state(
     // Publish owned projections with their support before adding any remaining
     // arm views. A bare view inserted first would make the attachment pass
     // skip that cell, leaving call recovery with no supporting occurrence.
+    let [top_state, body_state] = [top_state, body_state].map(|state| {
+        super::functions::with_opaque_objects_claimed_written(state, &entry_state, assumptions)
+    });
+    let top_state =
+        with_invariant_written_claims(top_state, invariant_checks, assumptions, budget)?;
+    let body_state =
+        with_invariant_written_claims(body_state, invariant_checks, assumptions, budget)?;
+    let (top_state, body_state) = if ordinary_specs.is_empty() {
+        (top_state, body_state)
+    } else {
+        with_lent_written_claims(top_state, body_state, assumptions)
+    };
     // The guard and the exit are both read at the head, so one decision
     // serves them; only the guard goes on to add the remaining views.
     let attached_top_state = with_selected_arm_views_attached(
@@ -6467,6 +6787,31 @@ pub(super) fn prepare_loop_top_state(
     body_state
         .resources()
         .publish_memory_changes_from(&before_views, assumptions);
+    // What the head says of its pointers, for a body whose free may end one.
+    let known_at_head = match overwritten_locals::may_free_a_block(body, &calls) {
+        true => Some(known_under_invariants(
+            &body_state,
+            &entry_state,
+            invariant_checks,
+            &iterations,
+            assumptions,
+            budget,
+        )?),
+        false => None,
+    };
+    let unfollowed = known_at_head
+        .as_ref()
+        .map(|known| {
+            unfollowed_locals(
+                &body_state,
+                body,
+                &escaped,
+                &overwritten,
+                definitions,
+                known,
+            )
+        })
+        .unwrap_or_default();
     // The exit also keeps each observation attached to its owned instance.
     let mut top_state = attached_top_state;
     let mut body_state = body_state;
@@ -6489,7 +6834,7 @@ pub(super) fn prepare_loop_top_state(
     }
     let mut guard_state = guard_state;
     guard_state.share_held_since_of(&top_state);
-    Ok(LoopHead {
+    let mut head = LoopHead {
         top: top_state,
         body: body_state,
         guard: guard_state,
@@ -6500,8 +6845,43 @@ pub(super) fn prepare_loop_top_state(
         effect_checks,
         forgotten: loop_havoc_ranges,
         overwritten,
+        read,
+        unfollowed,
         settled_marks: Default::default(),
         passes_free: false,
+        changed_by_passes: BTreeSet::new(),
+    };
+    if let Some(known) = &known_at_head {
+        head.body.held_before_loop =
+            overwritten_locals::held_before_loop(&head, definitions, known);
+    }
+    Ok(head)
+}
+
+/// `assumptions` with what the invariants say at `head`. Two readings of them
+/// would be two sets of premises, and then none is used. The invariants are
+/// lowered once.
+fn known_under_invariants(
+    head: &ExecutionState,
+    loop_entry_state: &ExecutionState,
+    invariant_checks: &[LoopInvariantCheck],
+    iterations: &IntegerTerm,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<PureFactContext> {
+    let contexts = assume_invariant_checks(
+        head,
+        loop_entry_state,
+        invariant_checks,
+        iterations,
+        assumptions,
+        &[],
+        &[],
+        budget,
+    )?;
+    Ok(match contexts.as_slice() {
+        [(facts, obligations, _)] => assumptions_with_path_context(assumptions, facts, obligations),
+        _ => assumptions.clone(),
     })
 }
 
@@ -6699,16 +7079,13 @@ fn loop_declared_and_withheld_resources(
     budget: &mut ExecutionBudget,
     inherit_view_bindings: bool,
 ) -> ExecutionResult<Result<(ResourceContext, ResourceContext), LoopResourceFailure>> {
-    let evaluated = if inherit_view_bindings {
-        super::functions::evaluate_loop_resource_context(
-            entry_state,
-            resource_specs,
-            assumptions,
-            budget,
-        )
-    } else {
-        evaluate_function_resource_context(entry_state, resource_specs, &[], assumptions, budget)
-    };
+    let evaluated = super::functions::evaluate_loop_resource_context(
+        entry_state,
+        resource_specs,
+        assumptions,
+        budget,
+        inherit_view_bindings,
+    );
     let declared = match evaluated? {
         Ok(declared) => declared,
         Err(error) => {
@@ -6770,7 +7147,7 @@ fn with_owner_read_authority_rederived(
                     .unchecked_with_fact(owner.clone()),
                 owner,
                 definitions,
-                Some(&head.program_point()),
+                &head.program_point(),
                 assumptions,
             )
             .map(|(_, children, _)| {
@@ -7647,6 +8024,51 @@ fn viewed_form_of_resource_fact(fact: &ResourceFact) -> Option<ResourceFact> {
     }
 }
 
+/// Whether a pass that ends in `end` no longer shows some bytes written that a
+/// clause of the loop's `head` claims are. The head stands for every pass, so
+/// the next one would read them on the strength of that claim. Clauses the pass
+/// left alone keep their claims. So do views: viewed bytes do not change, and a
+/// view of a folded resource's body holds what the pass had to show to fold it
+/// again.
+fn loop_body_loses_written_claim(
+    head: &ExecutionState,
+    end: &ExecutionState,
+    definitions: &[CompositeResourceDefinition],
+    assumptions: &PureFactContext,
+) -> bool {
+    // Where the head's clauses are no evidence, nothing can be lost.
+    !head.memory().holds_copied_unwritten()
+        && loses_written_claim_of(head.resources(), end, definitions, assumptions)
+}
+
+/// Whether `end` no longer shows some bytes written that a clause of `held`
+/// claims are. Visits the clauses that differ. What `end` holds in pieces is
+/// shown written as a `fold` of the whole clause there would show it.
+fn loses_written_claim_of(
+    held: &ResourceContext,
+    end: &ExecutionState,
+    definitions: &[CompositeResourceDefinition],
+    assumptions: &PureFactContext,
+) -> bool {
+    held.claims_missing_from(end.resources())
+        .filter_map(ResourceFact::memory_own_range)
+        .any(|range| {
+            let shown = |written: MemoryRange| {
+                super::functions::held_range_is_written(end, &written, assumptions)
+                    || super::functions::clause_can_be_folded_as_written(
+                        end,
+                        &written,
+                        definitions,
+                        assumptions,
+                    )
+            };
+            range
+                .claimed_windows()
+                .filter(|window| !range.window_misses(window, assumptions))
+                .any(|window| !range.written_part(window, assumptions).is_some_and(shown))
+        })
+}
+
 /// A write one pass made to storage the loop head keeps at its loop-entry
 /// value, or keeps initialized, described for the refusal. The head stands for every pass, so such
 /// a pass may not return to it.
@@ -7664,7 +8086,7 @@ pub(super) fn unabstracted_loop_write(
     definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
 ) -> Option<String> {
-    if let Some(refusal) = freed_local_read_next_pass(head, state, assumptions) {
+    if let Some(refusal) = freed_local_read_next_pass(head, state, definitions, assumptions) {
         return Some(refusal);
     }
     let entry_locals = &head.entry.locals;
@@ -7703,7 +8125,7 @@ pub(super) fn unabstracted_loop_write(
         }
     }
     // The head forgets values, never that their bytes were initialized.
-    if !state.memory().keeps_initialization_of(head.body.memory())
+    if !crate::kernel::functions::loop_body_keeps_written_records(&head.body, state, assumptions)
         || crate::kernel::functions::loop_body_loses_written_padding(
             &head.body,
             state.memory(),
@@ -7712,6 +8134,12 @@ pub(super) fn unabstracted_loop_write(
     {
         return Some(
             "the loop body leaves memory uninitialized that was initialized at the loop head"
+                .to_owned(),
+        );
+    }
+    if loop_body_loses_written_claim(&head.body, state, definitions, assumptions) {
+        return Some(
+            "the loop body leaves memory uninitialized that a clause held as initialized at the loop head"
                 .to_owned(),
         );
     }
@@ -8148,6 +8576,18 @@ pub(super) fn evaluate_loop_effect_segment_with_facts(
     if let Some(refusal) = memory_range_bounds_refusal(base, &evaluated, &context) {
         return Ok(Err(refusal.into()));
     }
+    let mut evaluated = evaluated;
+    evaluated.promises_no_value = segment.is_uninitialized();
+    let claimed = super::functions::segment_claims_whole_cells(state, segment, &evaluated);
+    // Function entry and the opening of a held body were each checked where
+    // their bytes were supplied. A loop's own clause is not, so it claims only
+    // what the state before the loop shows. Any other clause claims nothing.
+    let shown = if assumptions.should_check_written_claims() {
+        super::functions::held_range_is_written(state, &evaluated, assumptions)
+    } else {
+        assumptions.should_assume_entry_clause_spans()
+    };
+    evaluated = evaluated.claimed_written(claimed && shown);
     Ok(Ok((evaluated, facts.into())))
 }
 
@@ -9295,6 +9735,18 @@ fn statement_may_make_a_block(
 /// returns neither an allocation nor a resource that may hold one. A call can
 /// also be checked against a named contract, so none may be declared.
 fn returns_no_block(environment: &ExecutionEnvironment, name: &str) -> bool {
+    passes_no_block(environment, name, false)
+}
+
+/// Whether a call of `name` can free no block its caller had: its contract is
+/// given neither an allocation nor a resource that may hold one.
+fn takes_no_block(environment: &ExecutionEnvironment, name: &str) -> bool {
+    passes_no_block(environment, name, true)
+}
+
+/// Whether the contract of `name` states no block among what a call gives, or
+/// among what it returns.
+fn passes_no_block(environment: &ExecutionEnvironment, name: &str, gives: bool) -> bool {
     environment.declares_no_function_contract()
         && environment
             .get_verified_function_rule(name)
@@ -9306,7 +9758,15 @@ fn returns_no_block(environment: &ExecutionEnvironment, name: &str) -> bool {
             })
             .is_some_and(|function| {
                 let interface = function.contract_interface();
-                !interface.resource_ensures().iter().any(|clause| {
+                let clauses = match gives {
+                    true => interface.resource_requires(),
+                    false => interface.resource_ensures(),
+                };
+                !clauses.iter().any(|clause| {
+                    // A view gives up no block.
+                    if gives && clause.is_view() {
+                        return false;
+                    }
                     clause.declared_name() == Some(ResourceFact::ALLOCATION_RESOURCE_NAME)
                         || clause.may_hide_a_block(|family| {
                             interface
@@ -9585,14 +10045,25 @@ fn run_slots_clear_of_loop_summaries(
 /// Locals whose storage may be reached by a pointer held at loop entry, or
 /// by an address `body` can use: one an integer local holds, or one that
 /// `assumptions` equate with a pointer local.
-/// Interior pointers name their containing aggregate or array as well.
-pub(super) fn address_escaped_locals(
+/// Interior pointers name their containing aggregate or array as well. Also the
+/// pointer locals `body` names, found in the same walk.
+pub(super) fn locals_escaped_and_read(
     state: &ExecutionState,
     body: &ProgramStatement,
     assumptions: &PureFactContext,
-) -> BTreeSet<BindingName> {
-    let mut escaped = BTreeSet::new();
-    collect_address_taken_locals(body, &mut escaped);
+) -> (BTreeSet<BindingName>, BTreeSet<BindingName>) {
+    let (mut escaped, mut loaded, mut read) = Default::default();
+    collect_locals_escaped_and_read(body, &mut escaped, &mut loaded, &mut read);
+    escaped.extend(loaded.into_iter().filter(|name| {
+        !matches!(
+            state.locals.binding(name),
+            Some(LocalBinding::Object { .. } | LocalBinding::UninitializedObject { .. })
+        )
+    }));
+    read.retain(|name| {
+        let value = state.locals.get(name);
+        value.is_some_and(|value| value.pointer().is_some())
+    });
 
     let record_address = |pointer: &Address, escaped: &mut BTreeSet<BindingName>| {
         if let Some(name) = state.locals.name_for_slot(pointer) {
@@ -9663,7 +10134,7 @@ pub(super) fn address_escaped_locals(
             record_address(&slot, &mut escaped);
         }
     }
-    escaped
+    (escaped, read)
 }
 
 /// Locals whose value `statement` may use as an address to write: the ones it
@@ -9858,30 +10329,75 @@ pub(super) fn visit_direct_expressions<'a>(
     }
 }
 
-pub(crate) fn collect_address_taken_locals(
+/// The variables an address in `statement` may expose, and those it names. One
+/// walk. `direct` holds those whose own storage an `&` names. `loaded` holds
+/// those an `&` names only beneath a load: `&s->field` is computed from the value
+/// of a pointer `s` and exposes no storage of `s`, but an aggregate or array named
+/// there stands for its own address, so the caller decides by the kind of binding.
+fn collect_locals_escaped_and_read(
     statement: &ProgramStatement,
-    names: &mut BTreeSet<BindingName>,
+    direct: &mut BTreeSet<BindingName>,
+    loaded: &mut BTreeSet<BindingName>,
+    read: &mut BTreeSet<BindingName>,
 ) {
-    for_each_statement_expression(statement, IndirectCallees::Skip, &mut |expression| {
-        collect_address_taken_in_expression(expression, names);
+    visit_direct_expressions(statement, IndirectCallees::Skip, &mut |expression| {
+        collect_address_taken_in_expression(expression, AddressPosition::Value, direct, loaded);
+    });
+    visit_direct_expressions(statement, IndirectCallees::Include, &mut |expression| {
+        collect_variable_names(expression, read);
+    });
+    for_each_statement_child(statement, |child| {
+        collect_locals_escaped_and_read(child, direct, loaded, read);
     });
 }
 
-pub(super) fn collect_address_taken_in_expression(
+#[derive(Clone, Copy)]
+enum AddressPosition {
+    /// Outside every `&`.
+    Value,
+    /// In the operand of an `&`.
+    Operand,
+    /// In the operand of an `&`, beneath a load.
+    Loaded,
+}
+
+fn collect_address_taken_in_expression(
     expression: &ProgramExpression,
-    names: &mut BTreeSet<BindingName>,
+    position: AddressPosition,
+    direct: &mut BTreeSet<BindingName>,
+    loaded: &mut BTreeSet<BindingName>,
 ) {
-    match expression {
-        // `&target`: any local reachable in the target may have its address
-        // escape, so conservatively record every variable it mentions.
-        ProgramExpression::AddressOf(target)
-        | ProgramExpression::CheckedObjectAddress(_, target) => {
-            collect_variable_names(target, names)
-        }
-        _ => crate::kernel::program_expression::for_each_child(expression, |child| {
-            collect_address_taken_in_expression(child, names)
-        }),
+    if !matches!(position, AddressPosition::Value) {
+        crate::instrumentation::record_deterministic_work(1);
     }
+    let position = match expression {
+        ProgramExpression::Variable(name) => {
+            match position {
+                AddressPosition::Value => {}
+                AddressPosition::Operand => {
+                    direct.insert(name.clone());
+                }
+                AddressPosition::Loaded => {
+                    loaded.insert(name.clone());
+                }
+            }
+            return;
+        }
+        ProgramExpression::AddressOf(_) | ProgramExpression::CheckedObjectAddress(..) => {
+            AddressPosition::Operand
+        }
+        ProgramExpression::Load(_)
+        | ProgramExpression::TypedLoad { .. }
+        | ProgramExpression::Index(..)
+            if matches!(position, AddressPosition::Operand) =>
+        {
+            AddressPosition::Loaded
+        }
+        _ => position,
+    };
+    crate::kernel::program_expression::for_each_child(expression, |child| {
+        collect_address_taken_in_expression(child, position, direct, loaded)
+    });
 }
 
 pub(super) use crate::kernel::program_expression::collect_variables as collect_variable_names;

@@ -1215,8 +1215,8 @@ earlier point is a **historical read**.
 
 Other built-in syntax that isn't an ordinary function names a value rather
 than changing how an argument is read, so it isn't a special form: `result`,
-`program::name`, `count(...)`, and region values such as `R.result` and
-`R.parameter(v)`. Nor are propositions such as `viewable(...)` and
+`program::name`, `count(...)`, and region values such as `R.result`,
+`R.parameter(v)` and `R.resource(c)`. Nor are propositions such as `viewable(...)` and
 `separate(...)`, whose arguments are read at the surrounding point as usual.
 
 See [special forms](language/index.md#special-forms) in the language

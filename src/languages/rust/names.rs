@@ -279,19 +279,22 @@ pub fn qualified_name<'s>(segments: impl IntoIterator<Item = &'s str>) -> String
     encoded
 }
 
+/// The pinned target gives these scalars the same kernel type. This
+/// normalization applies inside library value constructors, including
+/// after binding a formerly abstract argument.
+pub fn library_scalar(ty: &str) -> &str {
+    match ty {
+        "u64" => "usize",
+        "isize" => "i64",
+        other => other,
+    }
+}
+
 /// The importer's name for the type Rust `Option<argument>`, the library's
 /// `spec enum Option<T>` at `argument`, which a sidecar names `Option<argument>`.
 pub fn option_type_name(argument: &str) -> String {
     let mut name = qualified_name(["core", "option", "Option"]);
-    // `u64` and `usize`, and `i64` and `isize`, are the same values on the
-    // pinned target, which the kernel does not tell apart: an `Option` of
-    // either is one instance.
-    let argument = match argument {
-        "u64" => "usize",
-        "isize" => "i64",
-        other => other,
-    };
-    push_type_argument(&mut name, argument);
+    push_type_argument(&mut name, library_scalar(argument));
     name
 }
 
@@ -301,36 +304,46 @@ pub fn option_type_name(argument: &str) -> String {
 pub fn result_type_name(ok: &str, err: &str) -> String {
     let mut name = qualified_name(["core", "result", "Result"]);
     for argument in [ok, err] {
-        // As for `Option`, `u64` and `usize`, and `i64` and `isize`, are one
-        // kernel type.
-        let argument = match argument {
-            "u64" => "usize",
-            "isize" => "i64",
-            other => other,
-        };
-        push_type_argument(&mut name, argument);
+        push_type_argument(&mut name, library_scalar(argument));
     }
     name
 }
 
-/// The importer's name for the type Rust `Vec<element>`, the library's
-/// primitive `Vec<T>` at `element`, which a sidecar names `Vec<element>`.
-pub fn vec_type_name(element: &str) -> String {
-    let mut name = qualified_name(["alloc", "vec", "Vec"]);
-    // As for `Option`, `u64` and `usize`, and `i64` and `isize`, are one
-    // kernel type.
-    let element = match element {
-        "u64" => "usize",
-        "isize" => "i64",
-        other => other,
-    };
-    push_type_argument(&mut name, element);
-    name
+/// Source identities only. Ownership, observations and expiry live in
+/// the Click interfaces. A local type with the same last segment does
+/// not select one of these paths.
+#[derive(Clone, Copy, Debug)]
+pub struct IndexedPath {
+    pub name: &'static str,
+    pub source: &'static [&'static str],
 }
 
-/// Whether a sidecar path names Rust's `Vec`, `Vec` or its full path.
-pub fn is_vec_path(segments: &[&str]) -> bool {
-    matches!(segments, ["Vec"] | ["alloc" | "std", "vec", "Vec"])
+impl IndexedPath {
+    pub fn instance(self, element: &str) -> String {
+        let mut name = path_name(self.source);
+        push_type_argument(&mut name, library_scalar(element));
+        name
+    }
+}
+
+pub fn indexed_path(segments: &[&str]) -> Option<IndexedPath> {
+    let (name, source): (_, &[&str]) = match segments {
+        ["Vec"] | ["alloc" | "std", "vec", "Vec"] => ("Vec", &["alloc", "vec", "Vec"]),
+        ["VecDeque"]
+        | ["std" | "alloc", "collections", "VecDeque"]
+        | ["alloc", "collections", "vec_deque", "VecDeque"] => (
+            "VecDeque",
+            &["alloc", "collections", "vec_deque", "VecDeque"],
+        ),
+        _ => return None,
+    };
+    Some(IndexedPath { name, source })
+}
+
+/// The library spelling of a generic Rust `&[T]` or `&mut [T]`.
+/// Its backing owner and expiry protocol come from the interface.
+pub fn slice_handle(mutable: bool) -> &'static str {
+    if mutable { "SliceMut" } else { "SliceRef" }
 }
 
 /// Whether a sidecar path names Rust's `Result`, `Result` or its full path.
@@ -350,10 +363,8 @@ pub fn library_type(segments: &[&str]) -> Option<&'static str> {
         Some("Option")
     } else if is_result_path(segments) {
         Some("Result")
-    } else if is_vec_path(segments) {
-        Some("Vec")
     } else {
-        None
+        indexed_path(segments).map(|path| path.name)
     }
 }
 
@@ -709,11 +720,8 @@ pub fn resource_instance_display(name: &str) -> Option<String> {
         if base.is_empty() || base.contains(PREFIX) {
             return None;
         }
-        let rust_instance = name.contains("Box_A")
-            || name.contains(PREFIX)
-            || is_vec_path(&[base])
-            || is_option_path(&[base])
-            || is_result_path(&[base]);
+        let rust_instance =
+            name.contains("Box_A") || name.contains(PREFIX) || library_type(&[base]).is_some();
         if !rust_instance {
             return None;
         }

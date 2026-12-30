@@ -1231,14 +1231,16 @@ impl LoopPreservationContext {
     }
 
     /// Add to `left` the locals the loop always assigns before reading that a
-    /// pass ending in `state` leaves pointing into a freed allocation.
+    /// pass ending in `state` leaves pointing into a freed allocation, and those
+    /// it leaves in a block that a later pass may free.
     pub fn note_locals_left_freed(
         &self,
         left: &mut super::loops::LocalsLeftFreed,
         state: &ExecutionState,
+        definitions: &[CompositeResourceDefinition],
         assumptions: &PureFactContext,
     ) {
-        left.note_pass(&self.head, state, assumptions)
+        left.note_pass(&self.head, state, definitions, assumptions)
     }
 
     /// Why a pass that returns to the head may not: it wrote memory the
@@ -2332,6 +2334,7 @@ fn abstract_execution_state_for_join_across_with_policy(
     let no_facts = PureFactContext::new();
     for sibling in sibling_states {
         abstract_state.keep_maybe_freed_of(sibling);
+        abstract_state.keep_joined_values_of(sibling);
     }
 
     // A local that some arm of an interface join left uninitialized is
@@ -2459,6 +2462,9 @@ fn abstract_execution_state_for_join_across_with_policy(
                 {
                     let block = pointer.address().base.clone();
                     abstract_state.maybe_freed.insert(block, mark);
+                }
+                if let ProgramValue::Pointer(pointer) = &joined {
+                    abstract_state.note_joined_value(pointer.address(), name, sibling_states);
                 }
                 // Or the one an arm holds to a new block.
                 if let ProgramValue::Pointer(pointer) = &joined
