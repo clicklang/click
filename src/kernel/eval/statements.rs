@@ -4414,6 +4414,36 @@ fn own_local_address_return(
     (returned, state)
 }
 
+/// Whether a `return` hands back a pointer the facts equate with one into the
+/// function's own local, or into one that has ended. GCC may return null for it
+/// as in [`own_local_address_return`], so the equality the facts state does not
+/// hold of the result. A pointer the caller passed in is the caller's, whatever
+/// address it has. Facts only refuse here; the value stays as written.
+fn returns_known_own_local(
+    state: &ExecutionState,
+    value: &ExecutionValue,
+    facts: &ExecutionFacts,
+    obligations: &[ProofObligation],
+    assumptions: &PureFactContext,
+) -> bool {
+    let Some(pointer) = value
+        .pointer()
+        .filter(|pointer| pointer.program_type().is_thin_pointer() && !state.returns_record)
+    else {
+        return false;
+    };
+    let address = pointer.address();
+    let assumptions = assumptions_with_path_context(assumptions, facts, obligations);
+    let place = assumptions.equality_graph.storage_address(address);
+    let block = &place.base;
+    *block != address.base
+        && block.is_local_block()
+        && (state.locals().has_slot_in_block(block) || state.memory().is_ended_local_block(block))
+        && assumptions
+            .pointer_in_block(address, &AddressBase::ExternalArgument)
+            .is_none()
+}
+
 fn execute_program_return_expression_paths(
     state: &ExecutionState,
     expression: &ProgramExpression,
@@ -4500,6 +4530,9 @@ fn execute_program_return_expression_paths(
                     ))
                 } else if state.memory().has_pending_heap_allocation() {
                     StatementOutcome::RuntimeError(RuntimeError::UnresolvedAllocationOutcome)
+                } else if returns_known_own_local(state, &value, &facts, &obligations, assumptions)
+                {
+                    StatementOutcome::UndefinedBehavior(UndefinedBehavior::EndedLocalPointerUse)
                 } else {
                     let (value, state) = own_local_address_return(state, value.into());
                     StatementOutcome::Return {

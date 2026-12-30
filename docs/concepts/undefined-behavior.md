@@ -631,6 +631,9 @@ The same operations are refused on a pointer to a local whose lifetime has
 ended, by the end of its block or the return of its function
 (`use of a pointer to a local whose lifetime has ended`). Moving the pointer
 is not a use, and a load or store through it is an invalid memory access.
+So are they on a pointer that a known equality ties to that local alone, such as
+the result of a call, unless it is shown to be null or in a live object
+(`mdtests/a_pointer_a_call_returned_to_an_ended_local_is_not_usable.md`).
 
 <!-- verified-example: mdtests/a_pointer_to_an_ended_local_may_be_moved.md -->
 
@@ -640,10 +643,12 @@ contract, invariant or `have` can prove it null, non-null, or equal to or
 different from another pointer, including a copy of the same address stored
 elsewhere: GCC returns null for `return &x;` and Clang does not
 (`mdtests/the_returned_address_of_a_local_is_unknown.md`). A function that
-returns a record by value returns its contents and is unaffected. The rule does
-not cover an address known only through a fact, such as a callee's
-`ensures result == p` or a loop's `invariant p == &x`: the returned pointer
-keeps its value there, although GCC may return null for it too.
+returns a record by value returns its contents and is unaffected. A `return` of
+a pointer known to be such an address only through a fact, such as a callee's
+`ensures result == p`, is refused, since the fact does not hold of what GCC
+returns (`mdtests/the_address_of_a_local_is_not_returned_through_a_call.md`).
+The contract of a function that returns such an address does not say so: its
+callers may use the pointer, and that use is not refused.
 
 After `q = realloc(p, n)`, `p` may already be freed, so these operations on it
 are refused until `q` is compared with null
