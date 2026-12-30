@@ -234,8 +234,9 @@ fn noting_the_arm_of_a_joined_pointer_visits_the_new_ones_only() {
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             state.note_joined_when([&before, &before], [case(true), case(false)]);
         });
-        let left = state.values_joined_in(&joined.base, &|_, had| had);
-        assert_eq!(left, Some(vec![pointer(2)]));
+        let left = state.values_joined_in(&joined.base, &|_, had| had).unwrap();
+        let left: Vec<_> = left.into_iter().map(|value| value.pointer).collect();
+        assert_eq!(left, vec![pointer(2)]);
         work
     };
     let costs = [16, 256, 4_096].map(measure);
@@ -245,127 +246,67 @@ fn noting_the_arm_of_a_joined_pointer_visits_the_new_ones_only() {
     );
 }
 
-/// Asking which locals a pass may find as an earlier one left them reads each
-/// statement and each name once, however deep the loops of the body are nested.
+/// Where two arms join, a joined pointer keeps what each arm had freed. Noting that
+/// visits none of the `others` joined before, and a use visits none of the blocks
+/// freed `before` the arms.
 #[test]
-fn finding_unfollowed_locals_is_linear_in_the_body_and_its_depth() {
-    let work = |size: u64, nested: bool| {
-        let _session = crate::kernel::VerificationSession::enter();
-        let mut head = ExecutionState::new();
-        let mut body = ProgramStatement::Skip;
-        for index in 0..size {
-            let name = format!("z{index}");
-            let block = Address::symbolic(Variable(1_000 + index));
-            head = head.with_local(name.as_str(), ProgramValue::pointer(block));
-            body = ProgramStatement::seq(
-                std::sync::Arc::new(crate::kernel::program_assign(&name, variable("q"))),
-                std::sync::Arc::new(body),
-            );
-            if nested {
-                body = crate::kernel::program_while(variable("c"), Vec::new(), body);
-            }
-        }
-        // The only free is the last statement found.
-        body = ProgramStatement::seq(
-            std::sync::Arc::new(body),
-            std::sync::Arc::new(ProgramStatement::HeapFree {
-                pointer: variable("q"),
-            }),
-        );
-        let environment = ExecutionEnvironment::new();
-        let calls = CallsThatFree::new(Some(&environment), &[]);
-        let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
-            assert!(may_free_a_block(&body, &calls));
-            let known = PureFactContext::new();
-            unfollowed_locals(&head, &body, &BTreeSet::new(), &[], &known)
-        });
-        assert_eq!(found.len() as u64, size);
-        work
-    };
-    for nested in [false, true] {
-        let costs = [16, 64, 256].map(|size| work(size, nested));
-        assert!(
-            costs.windows(2).all(|pair| pair[1] <= 5 * pair[0]),
-            "the walk grows faster than the body: {costs:?}"
-        );
-    }
-}
-
-/// Beside `blocks` blocks held before each of `loops` nested loops, a pass makes
-/// and frees `own` blocks, then frees one it did not make. The frees of its own
-/// visit none of the others, and each of those is marked once.
-#[test]
-fn blocks_held_before_a_loop_are_marked_once_in_a_pass() {
-    let measure = |blocks: u64, loops: u64, own: u64| {
+fn what_each_arm_freed_is_kept_without_a_visit_to_what_came_before() {
+    let measure = |others: u64, before: u64| {
         let _session = crate::kernel::VerificationSession::enter();
         let none = PureFactContext::new();
-        let place = |base| Address::new(base, AddressOffset::constant(0));
-        let four = || AllocationSize::int32(4);
-        let foreign = place(AddressBase::Heap(1));
-        let start = SymbolicMemory::new()
-            .with_heap_allocation_claim(foreign.clone(), four())
-            .unwrap();
-        let held_block = |level: u64, index: u64| {
-            AddressBase::Symbolic(Variable(1_000 + level * blocks + index))
-        };
-        let mut state = ExecutionState::new().with_memory(start.clone());
-        for level in 0..loops {
-            let held = (0..blocks).map(|index| (place(held_block(level, index)), four()));
-            state.held_before_loop = Some(std::sync::Arc::new(HeldBeforeLoop {
-                start: start.clone(),
-                blocks: held.collect::<Vec<_>>().into(),
-                values: Default::default(),
-                outer: state.held_before_loop.clone(),
-            }));
+        let block = |index| Address::new(AddressBase::Heap(index), AddressOffset::constant(0));
+        let pointer = |index| Address::symbolic(Variable(1_000 + index));
+        let name = BindingName::from("z");
+        let mut start = ExecutionState::new();
+        for index in 0..others {
+            let arm = ExecutionState::new().with_local("z", ProgramValue::pointer(pointer(1)));
+            start.note_joined_value(&pointer(10_000 + index), &name, &[arm]);
         }
-        let free = |state: &mut ExecutionState, block: &Address| {
-            let before = state.clone();
-            let memory = state
-                .memory()
-                .clone()
-                .free_heap_block(block, &none)
-                .ok()
-                .unwrap();
-            *state = state.clone().with_memory(memory);
-            let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
-                state.note_blocks_held_before_loop(&before)
-            });
-            work
+        let size = || Some(AllocationSize::int32(4));
+        start.note_possibly_freed(
+            (0..before)
+                .map(|index| (block(100_000 + index), size()))
+                .collect(),
+        );
+        // The first use after a free indexes what is freed, for all later ones.
+        let other = ProgramValue::pointer(pointer(7));
+        assert!(crate::kernel::eval::freed_pointer_use(&start, &other, &none).is_none());
+        let kept = start
+            .clone()
+            .with_local("z", ProgramValue::pointer(block(1)));
+        let mut replaced = start
+            .clone()
+            .with_local("z", ProgramValue::pointer(block(2)));
+        replaced.note_possibly_freed(vec![(block(1), size())]);
+        let arms = [&kept, &replaced];
+        let mut state = replaced.clone();
+        state.note_joined_value(&pointer(0), &name, &arms);
+        let ((), noted) = crate::instrumentation::measure_deterministic_work(|| {
+            state.note_joined_paths(&arms);
+        });
+        let joined = ProgramValue::pointer(pointer(0));
+        let ask = |state: &ExecutionState| {
+            crate::kernel::eval::freed_pointer_use(state, &joined, &none).is_some()
         };
-        let marked = |state: &ExecutionState, block: AddressBase| {
-            let mut freed = state.memory().blocks_freed_since(&start);
-            freed.any(|(at, _)| at.base == block)
-        };
-        let mut of_its_own = 0;
-        for index in 0..own {
-            let block = place(AddressBase::Heap(10 + index));
-            let memory = state
-                .memory()
-                .clone()
-                .with_heap_allocation_claim(block.clone(), four())
-                .unwrap();
-            state = state.with_memory(memory);
-            of_its_own += free(&mut state, &block);
-        }
-        assert!(!marked(&state, held_block(0, 0)));
-        let of_another = free(&mut state, &foreign);
-        assert!(marked(&state, held_block(0, 0)));
-        assert!(marked(&state, held_block(loops - 1, blocks - 1)));
-        assert!(state.held_before_loop.is_none());
-        (of_its_own, of_another)
+        let (freed, used) = crate::instrumentation::measure_deterministic_work(|| ask(&state));
+        assert!(!freed, "only the other arm freed the block");
+        let mut again = state.clone();
+        again.note_possibly_freed(vec![(block(1), size())]);
+        assert!(ask(&again), "the block may be freed after the join");
+        let mut unknown = state.clone();
+        unknown.note_possibly_freed(vec![(pointer(5), size())]);
+        assert!(ask(&unknown), "the freed block may be the one an arm had");
+        [noted, used]
     };
-    let few = measure(1, 1, 16).0;
-    assert!(
-        measure(256, 8, 16).0 <= few + 16,
-        "a free of the pass's own block visits those held before the loop"
-    );
-    assert!(
-        measure(1, 1, 64).0 <= 5 * few,
-        "a free visits the earlier ones of the pass"
-    );
-    let marked = [16, 64, 256].map(|blocks| measure(blocks, 2, 1).1);
-    assert!(
-        marked.windows(2).all(|pair| pair[1] <= 6 * pair[0]),
-        "marking grows faster than the blocks: {marked:?}"
-    );
+    for grown in [
+        [16, 256, 4_096].map(|others| measure(others, 1)),
+        [16, 256, 4_096].map(|before| measure(1, before)),
+    ] {
+        assert!(
+            grown
+                .windows(2)
+                .all(|pair| (0..2).all(|cost| pair[1][cost] <= pair[0][cost] + 64)),
+            "the cost grows with what came before the arms: {grown:?}"
+        );
+    }
 }

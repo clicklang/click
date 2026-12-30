@@ -3611,6 +3611,12 @@ impl OpenedContractEntry {
             self.entry.caller_state.clone(),
             ExecutionFrontier::default(),
         );
+        // The entry evidence starts from is the one the first statement
+        // runs from.
+        core.frontier.entered = EnteredState(Arc::new(std::sync::Mutex::new(Some((
+            core.state.clone(),
+            self.entry.entry_state.clone(),
+        )))));
         core.function_entry = Some(self.entry);
         core.entry_facts = Some(self.facts);
         core
@@ -4389,6 +4395,7 @@ impl CheckedProofCaseJoin {
             constructed_state
                 .note_joined_when(arm_cores.map(|arm| arm.reached_state()), [case(0), case(1)]);
         }
+        constructed_state.note_joined_paths(&arm_cores.map(|arm| arm.reached_state()));
         let joined_state = &constructed_state;
         let conditional_heap_frees = conditional_heap_frees(
             &start_state,
@@ -5258,6 +5265,7 @@ impl CheckedExecutionBranch {
         )?;
         constructed_state
             .note_joined_when(arms.map(|arm| arm.reached_state()), split.arm_conditions());
+        constructed_state.note_joined_paths(&arms.map(|arm| arm.reached_state()));
         let joined_state = &constructed_state;
         let (checked_arms, position) =
             parent.continuing_branch_arms(function, &split, arms, arm_theorems, arm_facts)?;
@@ -6239,7 +6247,19 @@ pub struct ExecutionFrontier {
     /// A proof-only natural cycle's checked forward exit, when this frontier
     /// is executing that loop body.
     pub natural_exit_target: Option<crate::kernel::ControlTargetId>,
+    pub entered: EnteredState,
 }
+
+/// The state the function's first statement runs from, bound once for the
+/// caller state it was bound from. Binding a parameter's storage takes a step
+/// of memory, so binding it twice makes two program points. The goals stated
+/// before the statement and the statement itself share the one kept here, so
+/// `statement(0).entry` names what either reads. Copies of a frontier share
+/// it; another caller state replaces it.
+#[derive(Clone, Default)]
+pub struct EnteredState(
+    Arc<std::sync::Mutex<Option<(SharedValue<ExecutionState>, ExecutionState)>>>,
+);
 
 /// The control transfers taken by the frames around a bounded `branch` arm.
 /// The arm holds no frame of its parent, so it records here, when it opens,
@@ -13192,6 +13212,29 @@ pub enum FrontierPosition {
 }
 
 impl ExecutionFrontier {
+    /// [`crate::kernel::program_function_entry_state`] at this frontier: the
+    /// state kept for this very `caller`, or a new one, which it keeps.
+    pub fn entered_state(
+        &self,
+        caller: &SharedValue<ExecutionState>,
+        function: &ProgramFunction,
+        arguments: &[ProgramExpression],
+    ) -> Option<ExecutionState> {
+        let mut kept = self
+            .entered
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((from, entered)) = kept.as_ref()
+            && from.shares_storage_with(caller)
+        {
+            return Some(entered.clone());
+        }
+        let entered = crate::kernel::program_function_entry_state(caller, function, arguments)?;
+        *kept = Some((caller.clone(), entered.clone()));
+        Some(entered)
+    }
+
     pub fn is_at_function_exit(&self) -> bool {
         matches!(self.position, FrontierPosition::FunctionExit { .. })
     }

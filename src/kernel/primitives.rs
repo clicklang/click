@@ -431,7 +431,7 @@ pub(crate) use memory_state::placing_kept_range;
 pub(in crate::kernel) use memory_state::{
     DroppedBytes, WholeUnwrittenObject, dropped_ranges_entering, join_dropped_objects,
 };
-pub(in crate::kernel) use memory_state::{JoinedPointer, JoinedWhere};
+pub(in crate::kernel) use memory_state::{JoinedPaths, JoinedPointer, JoinedWhere};
 pub(in crate::kernel) use memory_state::{byte_offset_bounds, indexed_byte_bounds};
 pub use memory_state::{
     held_operand_fingerprint, held_operand_read_identity, recorded_integer_of, value_holds_operand,
@@ -5937,6 +5937,12 @@ pub enum ProgramStatement {
         names: Vec<BindingName>,
         steps: Vec<u32>,
     },
+    /// The declaration of static objects. Their storage exists from the
+    /// program's start; from here to the end of the scope their names mean
+    /// them.
+    DeclareStatic {
+        names: Vec<BindingName>,
+    },
 }
 
 /// Where an effectful loop test runs relative to its body.
@@ -9472,8 +9478,11 @@ pub struct LocalEnvironment {
     /// The snapshot carried by a direct unsigned-byte load into a private
     /// automatic. Rebinding the local drops it, even for the same number.
     pub(super) byte_origins: PersistentMap<BindingName, StoredAlgebraicTerm>,
-    pub(super) visible_names: PersistentMap<String, PersistentMap<(u32, bool, u32), BindingName>>,
+    pub(super) visible_names: VisibleNames,
 }
+
+/// By source spelling, the declarations of the body in scope, outermost first.
+pub(super) type VisibleNames = PersistentMap<String, PersistentMap<(u32, bool, u32), BindingName>>;
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub(super) enum LocalBinding {
@@ -10399,7 +10408,7 @@ pub(super) struct HeapMemory {
     /// Heap identities are never reused within a proof. These are semantic
     /// tombstones for double-free and stale-pointer diagnostics, not
     /// resources or surviving allocation authority.
-    pub(super) deallocated_allocations: HashedOrdMap<Address, AllocationSize>,
+    pub(super) deallocated_allocations: HashedOrdMap<Address, Option<AllocationSize>>,
     /// A malloc result whose null/success outcome has not yet been refined by
     /// control flow or direct return. Pending allocations carry no authority
     /// until resolved.
@@ -10455,7 +10464,7 @@ pub(super) struct HeapMemory {
     /// The old block of each entry of `pending_reallocations`, and its size.
     /// An index of that map, so comparisons and hashes of heap states leave it
     /// out.
-    pub(super) reallocating_blocks: HashedOrdMap<Address, AllocationSize>,
+    pub(super) reallocating_blocks: HashedOrdMap<Address, Option<AllocationSize>>,
     /// The starts of blocks a call returned ownership of, or may have in a
     /// resource it returned about them. An allocation this function makes itself has a heap
     /// block of its own; see [`SymbolicMemory::is_new_heap_object`].
@@ -10688,26 +10697,9 @@ impl HeapMemory {
     /// by what the back edge still holds. Any other difference is refused as before. Work is the
     /// changed entries, found by the maps' structural diff.
     pub(super) fn has_same_allocation_lifetimes_up_to_ended(&self, next: &Self) -> bool {
-        self.live_allocations == next.live_allocations && self.differs_only_in_live_or_ended(next)
-    }
-
-    /// [`Self::has_same_allocation_lifetimes_up_to_ended`], without comparing
-    /// the live allocations. A live allocation that only `next` has may also be
-    /// marked there as malloc or calloc left it.
-    pub(super) fn differs_only_in_live_or_ended(&self, next: &Self) -> bool {
-        let marks_only_new = |here: &HashedOrdSet<Address>, there: &HashedOrdSet<Address>| {
-            here == there
-                || here.symmetric_difference(there).into_iter().all(|start| {
-                    crate::instrumentation::record_deterministic_work(1);
-                    next.live_allocations.contains_key(start)
-                        && !self.live_allocations.contains_key(start)
-                })
-        };
-        self.pending_allocations == next.pending_allocations
-            && marks_only_new(
-                &self.uninitialized_allocations,
-                &next.uninitialized_allocations,
-            )
+        self.live_allocations == next.live_allocations
+            && self.pending_allocations == next.pending_allocations
+            && self.uninitialized_allocations == next.uninitialized_allocations
             && self
                 .uninitialized_objects
                 .diff(&next.uninitialized_objects)
@@ -10720,7 +10712,7 @@ impl HeapMemory {
                     HashedOrdMapChange::Removed(_) => true,
                     _ => false,
                 })
-            && marks_only_new(&self.zeroed_allocations, &next.zeroed_allocations)
+            && self.zeroed_allocations == next.zeroed_allocations
             && self.zeroed_prefix_allocations == next.zeroed_prefix_allocations
             && self.zeroed_pending_allocations == next.zeroed_pending_allocations
             && self.pending_reallocations == next.pending_reallocations
@@ -12424,9 +12416,9 @@ pub struct ExecutionState {
     /// Blocks standing for the unknown value a local got where paths joined,
     /// with the pointers it held on them. It selects nothing but a refusal.
     pub(super) joined_from: PersistentMap<AddressBase, Arc<[JoinedPointer]>>,
-    /// In a loop pass that has freed no block it was given: the blocks held
-    /// where the loop was entered that its head does not show held.
-    pub(super) held_before_loop: Option<Arc<super::loops::HeldBeforeLoop>>,
+    /// For such a block, what each of the paths had freed when they joined. Dropped
+    /// once a call may have freed a block. It only lifts a refusal.
+    pub(super) joined_paths: PersistentMap<AddressBase, Arc<JoinedPaths>>,
     /// Suspended worker calls and modular invocation obligations on this C
     /// path. The owning completion facts live in the resource context.
     pub(super) thread_ledger: Option<super::threads::ThreadLedger>,
@@ -12559,7 +12551,7 @@ impl ExecutionState {
             kept_since: _,
             maybe_freed: _,
             joined_from: _,
-            held_before_loop: _,
+            joined_paths: _,
             thread_ledger,
             mutex_ledger,
             preserves_mutex_protocols,
@@ -13088,7 +13080,19 @@ impl ProgramExpression {
         match self {
             Self::Variable(name) => Some(name),
             Self::Cast { expression, .. } => expression.root_variable(),
-            Self::PointerOffsetBytes { pointer, .. } => pointer.root_variable(),
+            Self::PointerOffsetBytes { pointer, .. }
+            | Self::Subobject { pointer, .. }
+            | Self::TypedLoad {
+                pointer,
+                value_type: ProgramType::Array(..),
+                ..
+            } => pointer.root_variable(),
+            Self::AddressOf(place) => match &**place {
+                Self::Index(pointer, _) | Self::Load(pointer) | Self::TypedLoad { pointer, .. } => {
+                    pointer.root_variable()
+                }
+                _ => None,
+            },
             Self::Add(left, _) | Self::Subtract(left, _) => left.root_variable(),
             _ => None,
         }

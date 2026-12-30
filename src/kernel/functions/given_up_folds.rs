@@ -8,6 +8,10 @@ use super::*;
 use crate::kernel::WrittenPointerEquality;
 use crate::persistent::PersistentMap;
 
+/// Where a block starts, and how large it is if that can be read. A size may
+/// be a value of the case the fold is in, or be kept in the block itself.
+type OwnedBlock = (Pointer, Option<AllocationSize>);
+
 /// What a matched fold may be: its definition and the arms its model leaves
 /// under `assumptions`.
 fn matched_fold<'a>(
@@ -68,7 +72,7 @@ pub(in crate::kernel) fn blocks_of_folds<'a>(
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
     assumptions: &PureFactContext,
-) -> Vec<(Pointer, AllocationSize)> {
+) -> Vec<OwnedBlock> {
     blocks_by_case(folds, definitions, state, assumptions)
         .into_iter()
         .map(|block| (block.pointer, block.bytes))
@@ -78,8 +82,20 @@ pub(in crate::kernel) fn blocks_of_folds<'a>(
 /// A block that a fold owns in `case`.
 pub(in crate::kernel) struct FoldBlock<'a> {
     pointer: Pointer,
-    bytes: AllocationSize,
+    /// `None` if it cannot be read.
+    bytes: Option<AllocationSize>,
     case: FoldCase<'a>,
+}
+
+impl FoldBlock<'_> {
+    /// A block that is known to have been owned, whatever held it.
+    pub(in crate::kernel) fn owned(pointer: Pointer, bytes: AllocationSize) -> Self {
+        Self {
+            pointer,
+            bytes: Some(bytes),
+            case: FoldCase::of_fold(0, "", &ResourceArguments::default()),
+        }
+    }
 }
 
 /// The way through the bodies of a fold to a block, and what is not known to
@@ -335,7 +351,7 @@ pub(in crate::kernel) fn blocks_by_case<'a, 'd>(
                 if let Some((pointer, bytes)) = owned.allocation_size() {
                     blocks.push(FoldBlock {
                         pointer: pointer.clone(),
-                        bytes,
+                        bytes: Some(bytes),
                         case: whole.clone(),
                     });
                 } else if let Resource::Composite { name, arguments } = owned.resource()
@@ -430,13 +446,123 @@ fn at_arguments(
     evaluation
 }
 
+/// What the facts of `definition` say a witness is: the witness of
+/// `cell == witness + 1` is `cell - 1`. One entry for each side of an equality
+/// that names a witness, each fact read once.
+fn stated_witnesses(
+    definition: &CompositeResourceDefinition,
+) -> Vec<(&ProgramParameter, SpecExpression)> {
+    if definition.witnesses().is_empty() {
+        return Vec::new();
+    }
+    let witnesses: BTreeMap<_, _> = definition
+        .witnesses()
+        .iter()
+        .map(|witness| (witness.binding_name(), witness))
+        .collect();
+    let mut stated = Vec::new();
+    let mut facts: Vec<_> = definition.facts().iter().rev().collect();
+    while let Some(fact) = facts.pop() {
+        crate::instrumentation::record_deterministic_work(1);
+        match fact {
+            SpecProposition::And(left, right) => facts.extend([&**right, &**left]),
+            SpecProposition::Comparison {
+                left,
+                operator: ComparisonOperator::Equal,
+                right,
+            } => {
+                for (side, other) in [(left, right), (right, left)] {
+                    if let Some((name, value)) = solved_for_a_variable(side, other)
+                        && let Some(witness) = witnesses.get(name)
+                    {
+                        stated.push((*witness, value));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    stated
+}
+
+/// The variable `side` is, or is a constant number of bytes from, and its value
+/// when `side` equals `other`.
+fn solved_for_a_variable<'a>(
+    mut side: &'a SpecExpression,
+    other: &SpecExpression,
+) -> Option<(&'a BindingName, SpecExpression)> {
+    fn is_constant(count: &SpecExpression) -> bool {
+        match count {
+            SpecExpression::Value(_)
+            | SpecExpression::ProgramExpression(ProgramExpression::Value(_)) => true,
+            SpecExpression::Negate(count) => is_constant(count),
+            SpecExpression::Subtract(left, right) => is_constant(left) && is_constant(right),
+            _ => false,
+        }
+    }
+    let mut back = Vec::new();
+    while let SpecExpression::PointerOffset {
+        pointer,
+        elements,
+        byte_width,
+    } = side
+        && is_constant(elements)
+    {
+        back.push((elements, *byte_width));
+        side = pointer;
+    }
+    let SpecExpression::ProgramExpression(ProgramExpression::Variable(name)) = side else {
+        return None;
+    };
+    let value = back
+        .into_iter()
+        .fold(other.clone(), |pointer, (elements, byte_width)| {
+            SpecExpression::PointerOffset {
+                pointer: Box::new(pointer),
+                elements: Box::new(SpecExpression::Subtract(
+                    Box::new(SpecExpression::int32_literal(0)),
+                    elements.clone(),
+                )),
+                byte_width,
+            }
+        });
+    Some((name, value))
+}
+
+/// Binds each witness in `stated` whose value can be read at `evaluation`, and
+/// drops its entries. Whether there was one.
+fn bind_stated_witnesses(
+    stated: &mut Vec<(&ProgramParameter, SpecExpression)>,
+    evaluation: &mut ExecutionState,
+    assumptions: &PureFactContext,
+) -> bool {
+    let mut any = false;
+    stated.retain(|(witness, value)| {
+        crate::instrumentation::record_deterministic_work(1);
+        if evaluation.locals.get(witness.binding_name()).is_some() {
+            return false;
+        }
+        let Some(value) = clause_argument(evaluation, value, assumptions) else {
+            return true;
+        };
+        evaluation.locals.set_typed(
+            witness.binding_name().clone(),
+            value,
+            witness.program_type(),
+        );
+        any = true;
+        false
+    });
+    any
+}
+
 /// Allocations filed by the class of their address, so that asking whether a
 /// block is one of them does not read them all.
-pub(in crate::kernel) struct AllocationsByAddress(BTreeMap<u64, Vec<(Pointer, AllocationSize)>>);
+pub(in crate::kernel) struct AllocationsByAddress(BTreeMap<u64, Vec<OwnedBlock>>);
 
 impl AllocationsByAddress {
     pub(in crate::kernel) fn new(
-        allocations: impl IntoIterator<Item = (Pointer, AllocationSize)>,
+        allocations: impl IntoIterator<Item = OwnedBlock>,
         assumptions: &PureFactContext,
     ) -> Self {
         let mut filed = BTreeMap::<_, Vec<_>>::new();
@@ -447,20 +573,28 @@ impl AllocationsByAddress {
         Self(filed)
     }
 
-    /// Whether one of them is known to be the allocation at `pointer`.
+    /// Whether one of them is known to be the allocation at `pointer`. If either
+    /// size is unknown, the address alone tells.
     pub(in crate::kernel) fn contain(
         &self,
         pointer: &Address,
-        size: &AllocationSize,
+        size: Option<&AllocationSize>,
         assumptions: &PureFactContext,
     ) -> bool {
         let same_address = self.0.get(&assumptions.address_class(pointer));
         same_address.into_iter().flatten().any(|(filed, bytes)| {
             crate::instrumentation::record_deterministic_work(1);
-            matches!(
-                allocation_continuity(filed.address(), bytes, pointer, size, assumptions),
-                AllocationContinuity::Same
-            )
+            match (bytes, size) {
+                (Some(bytes), Some(size)) => matches!(
+                    allocation_continuity(filed.address(), bytes, pointer, size, assumptions),
+                    AllocationContinuity::Same
+                ),
+                _ => pointers_proven_equal_for_memory_resolution(
+                    filed.address(),
+                    pointer,
+                    assumptions,
+                ),
+            }
         })
     }
 }
@@ -472,7 +606,7 @@ fn allocations_of_plain_fold(
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
     assumptions: &PureFactContext,
-) -> Option<Vec<(Pointer, AllocationSize)>> {
+) -> Option<Vec<OwnedBlock>> {
     let name = match fact.resource() {
         Resource::Composite { name, .. } => name.as_str(),
         Resource::Instance(instance) => instance.name(),
@@ -494,7 +628,7 @@ fn allocations_a_fold_could_own(
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
     assumptions: &PureFactContext,
-) -> Option<Vec<(Pointer, AllocationSize)>> {
+) -> Option<Vec<OwnedBlock>> {
     let (name, arguments, instance) = match fact.resource() {
         Resource::Composite { name, arguments } => (name.as_str(), arguments, None),
         Resource::Instance(instance) => (instance.name(), instance.arguments(), Some(instance)),
@@ -530,40 +664,56 @@ fn allocations_a_fold_could_own(
             ResourceTerm::Token {
                 name, arguments, ..
             } if name == ResourceFact::ALLOCATION_RESOURCE_NAME => {
-                let mut budget = ExecutionBudget::beside_live_state();
-                // The fold evaluated the clause of the case it is in, so that
-                // `n * 8` has its one defined value there.
-                let mut in_case = assumptions.clone();
-                for argument in arguments {
-                    let paths = crate::kernel::spec::evaluate_resource_child_argument_paths(
-                        &evaluation,
-                        argument,
-                        &in_case,
-                        &BTreeMap::new(),
-                        &BTreeMap::new(),
-                        &mut budget,
-                    )
-                    .ok()?;
-                    let mut defined = paths
-                        .into_iter()
-                        .filter(|path| matches!(path.outcome, ExpressionOutcome::Value(_)));
-                    let (Some(path), None) = (defined.next(), defined.next()) else {
-                        return None;
-                    };
-                    in_case =
-                        assumptions_with_path_context(&in_case, &path.facts, &path.obligations);
-                }
-                let token =
-                    evaluate_function_resource_spec(&evaluation, clause, &in_case, &mut budget)
-                        .ok()?
-                        .ok()?;
-                let (pointer, bytes) = token.allocation_size()?;
-                allocations.push((pointer.clone(), bytes));
+                let block = allocation_clause(&evaluation, arguments, assumptions)?;
+                allocations.push(block);
             }
             _ => return None,
         }
     }
     Some(allocations)
+}
+
+/// The value of an argument of a held fold's clause, without what it needs, such
+/// as that `n * 8` is in range: only the code that made the fold need know that.
+fn clause_argument(
+    evaluation: &ExecutionState,
+    argument: &SpecExpression,
+    assumptions: &PureFactContext,
+) -> Option<ProgramValue> {
+    let mut budget = ExecutionBudget::beside_live_state();
+    let paths = crate::kernel::spec::evaluate_resource_child_argument_paths(
+        evaluation,
+        argument,
+        assumptions,
+        &BTreeMap::new(),
+        &BTreeMap::new(),
+        &mut budget,
+    )
+    .ok()?;
+    let mut values = paths.into_iter().filter_map(|path| match path.outcome {
+        ExpressionOutcome::Value(value) => Some(value.native().into_owned()),
+        _ => None,
+    });
+    values.next().filter(|_| values.next().is_none())
+}
+
+/// The block that a held fold's `allocation(pointer, bytes)` clause names.
+/// `None` if its start cannot be read.
+fn allocation_clause(
+    evaluation: &ExecutionState,
+    arguments: &[SpecExpression],
+    assumptions: &PureFactContext,
+) -> Option<OwnedBlock> {
+    let [pointer, bytes] = arguments else {
+        return None;
+    };
+    let Some(ProgramValue::Pointer(pointer)) = clause_argument(evaluation, pointer, assumptions)
+    else {
+        return None;
+    };
+    let bytes = clause_argument(evaluation, bytes, assumptions)
+        .and_then(|bytes| AllocationSize::from_value(ExecutionValue::Native(bytes)));
+    Some((pointer, bytes))
 }
 
 /// The allocations in `given_up` that are owned in every case, on their own or
@@ -573,11 +723,11 @@ pub(in crate::kernel) fn allocations_given_up<'a>(
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
     assumptions: &PureFactContext,
-) -> Vec<(Pointer, AllocationSize)> {
+) -> Vec<OwnedBlock> {
     let owned = given_up.into_iter().filter(|fact| fact.is_own());
     owned
         .flat_map(|fact| match fact.allocation_size() {
-            Some((pointer, bytes)) => vec![(pointer.clone(), bytes)],
+            Some((pointer, bytes)) => vec![(pointer.clone(), Some(bytes))],
             None => {
                 allocations_of_plain_fold(fact, definitions, state, assumptions).unwrap_or_default()
             }
@@ -636,17 +786,30 @@ fn read_fold<'a>(
     if inside.is_some() {
         // The cells the clauses below may read a pointer from.
         let in_arms = arms.iter().flat_map(|arm| &arm.contains);
-        for clause in definition.contains.iter().chain(in_arms) {
-            crate::instrumentation::record_deterministic_work(1);
-            if matches!(clause.term(), ResourceTerm::Memory(_))
-                && let Ok(Ok(cells)) = evaluate_function_resource_spec(
+        let mut clauses: Vec<_> = definition.contains.iter().chain(in_arms).collect();
+        let mut stated = stated_witnesses(definition);
+        loop {
+            clauses.retain(|clause| {
+                crate::instrumentation::record_deterministic_work(1);
+                if !matches!(clause.term(), ResourceTerm::Memory(_)) {
+                    return false;
+                }
+                let Ok(Ok(cells)) = evaluate_function_resource_spec(
                     &evaluation,
                     clause,
                     assumptions,
                     &mut ExecutionBudget::beside_live_state(),
-                )
-            {
-                evaluation.resources = evaluation.resources.unchecked_with_facts([cells]);
+                ) else {
+                    return true;
+                };
+                let held = evaluation.resources.clone();
+                evaluation.resources = held.unchecked_with_facts([cells]);
+                false
+            });
+            // A witness is the pointer its `where` clause equates it with, which
+            // may be in one of those cells. Each round binds one or is the last.
+            if !bind_stated_witnesses(&mut stated, &mut evaluation, assumptions) {
+                break;
             }
         }
     }
@@ -667,31 +830,15 @@ fn read_fold<'a>(
             (arm, case.in_arm(place.unwrap_or_default(), open))
         })
         .collect();
-    // A clause's argument, without what it needs, such as that `n * 8` is in
-    // range: only the code that made the fold need know that.
-    let value = |argument: &SpecExpression| {
-        let mut budget = ExecutionBudget::beside_live_state();
-        let paths = crate::kernel::spec::evaluate_resource_child_argument_paths(
-            &evaluation,
-            argument,
-            assumptions,
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            &mut budget,
-        )
-        .ok()?;
-        let mut values = paths.into_iter().filter_map(|path| match path.outcome {
-            ExpressionOutcome::Value(value) => Some(value.native().into_owned()),
-            _ => None,
-        });
-        values.next().filter(|_| values.next().is_none())
-    };
     let read = |arguments: &[SpecExpression]| -> Vec<_> {
         passed(arguments)
             .into_iter()
             .zip(arguments)
             .map(|(passed, argument)| {
-                passed.or_else(|| inside.as_ref().and_then(|_| value(argument)))
+                passed.or_else(|| {
+                    inside.as_ref()?;
+                    clause_argument(&evaluation, argument, assumptions)
+                })
             })
             .collect()
     };
@@ -738,12 +885,8 @@ fn read_fold<'a>(
             } if name == ResourceFact::ALLOCATION_RESOURCE_NAME
                 && (inside.is_some() || arguments.first().and_then(position).is_some()) =>
             {
-                let [pointer, bytes] = arguments.as_slice() else {
-                    continue;
-                };
-                if let Some(ProgramValue::Pointer(pointer)) = value(pointer)
-                    && let Some(bytes) = value(bytes)
-                        .and_then(|bytes| AllocationSize::from_value(ExecutionValue::Native(bytes)))
+                if let Some((pointer, bytes)) =
+                    allocation_clause(&evaluation, arguments, assumptions)
                     && pointer.address() != &Address::null()
                     && !pointers_proven_equal_for_memory_resolution(
                         pointer.address(),
@@ -835,15 +978,15 @@ pub(in crate::kernel) fn folds_given_back<'a>(
 /// Any other fold not known to own none could own any block, so the folds are
 /// asked once for all blocks.
 pub(in crate::kernel) fn blocks_left_unowned<'a>(
-    blocks: Vec<(Pointer, AllocationSize)>,
-    taken: Vec<(Pointer, AllocationSize)>,
+    blocks: Vec<OwnedBlock>,
+    taken: Vec<OwnedBlock>,
     held: impl IntoIterator<Item = &'a ResourceFact>,
     arguments: &[ProgramValue],
     before: &ResourceContext,
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
     assumptions: &PureFactContext,
-) -> Vec<(Address, AllocationSize)> {
+) -> Vec<(Address, Option<AllocationSize>)> {
     let may_own = |name: &str| {
         composite_definition(definitions, name)
             .is_some_and(CompositeResourceDefinition::may_own_allocation)
@@ -861,7 +1004,7 @@ pub(in crate::kernel) fn blocks_left_unowned<'a>(
         crate::instrumentation::record_deterministic_work(1);
         if let Some((pointer, bytes)) = fact.allocation_size() {
             if !before.contains_exact_representation(fact) {
-                allocations.push((pointer.clone(), bytes));
+                allocations.push((pointer.clone(), Some(bytes)));
             }
             continue;
         }
@@ -907,7 +1050,7 @@ pub(in crate::kernel) fn blocks_left_unowned<'a>(
                     || *was_taken.get_or_init(|| {
                         taken
                             .get_or_init(|| AllocationsByAddress::new(unfiled.take(), assumptions))
-                            .contain(pointer.address(), size, assumptions)
+                            .contain(pointer.address(), size.as_ref(), assumptions)
                     })
                     || allocations_known_apart(
                         &block.0,
@@ -917,16 +1060,10 @@ pub(in crate::kernel) fn blocks_left_unowned<'a>(
                     )
                     || {
                         crate::instrumentation::record_deterministic_work(1);
-                        let (block, bytes) = block;
-                        matches!(
-                            allocation_continuity(
-                                block.address(),
-                                bytes,
-                                pointer.address(),
-                                size,
-                                assumptions,
-                            ),
-                            AllocationContinuity::Distinct
+                        pointers_proven_distinct_for_memory_resolution(
+                            block.0.address(),
+                            pointer.address(),
+                            assumptions,
                         )
                     }
             })
@@ -1083,66 +1220,6 @@ pub(in crate::kernel) fn blocks_held<'a>(
         .collect()
 }
 
-/// Those of `pointers` that `held` shows to be null or to start a block it owns.
-/// The work is that of [`blocks_not_shown_held`].
-pub(in crate::kernel) fn pointers_shown_held<'a>(
-    pointers: Vec<Pointer>,
-    held: impl IntoIterator<Item = &'a ResourceFact>,
-    definitions: &[CompositeResourceDefinition],
-    state: &ExecutionState,
-    assumptions: &PureFactContext,
-) -> BTreeSet<Address> {
-    let mut shown: BTreeSet<_> = pointers
-        .iter()
-        .map(|pointer| pointer.address().clone())
-        .collect();
-    let asked = pointers.into_iter().map(|pointer| FoldBlock {
-        pointer,
-        bytes: AllocationSize::int32(0),
-        case: FoldCase::of_fold(0, "", &ResourceArguments::from_stored([])),
-    });
-    for (lost, _) in
-        blocks_not_shown_held(asked.collect(), held, definitions, state, None, assumptions)
-    {
-        shown.remove(&lost);
-    }
-    shown
-}
-
-/// Those of `blocks`, named by where they start, at which `held` owns nothing: no
-/// allocation, and no fold in any case left open, at a pointer that
-/// `assumptions` prove equal. One lookup for each block and each clause of the
-/// folds read.
-pub(in crate::kernel) fn starts_not_held<'a, T>(
-    blocks: Vec<(Address, T)>,
-    held: impl IntoIterator<Item = &'a ResourceFact>,
-    definitions: &[CompositeResourceDefinition],
-    state: &ExecutionState,
-    assumptions: &PureFactContext,
-) -> Vec<(Address, T)> {
-    let owned = blocks_held(held, definitions, state, assumptions);
-    // Registering an address may join classes, so every class is read after.
-    let graph = &assumptions.equality_graph;
-    let register = |pointer: &Address| {
-        crate::instrumentation::record_deterministic_work(1);
-        graph.register_address(pointer)
-    };
-    let owned: Vec<_> = owned.iter().map(register).collect();
-    let asked: Vec<_> = blocks
-        .into_iter()
-        .map(|block| (register(&block.0), block))
-        .collect();
-    let owned: BTreeSet<_> = owned
-        .into_iter()
-        .map(|address| graph.address_class(address))
-        .collect();
-    asked
-        .into_iter()
-        .filter(|(address, _)| !owned.contains(&graph.address_class(*address)))
-        .map(|(_, block)| block)
-        .collect()
-}
-
 /// Those of `blocks` that `held` does not show to be owned still: no allocation
 /// and no fold owns a block at a pointer the path proves equal. A fold whose
 /// case is not known owns it if
@@ -1159,7 +1236,7 @@ pub(in crate::kernel) fn blocks_not_shown_held<'a>(
     state: &ExecutionState,
     loop_step: Option<&KeptByLoop>,
     assumptions: &PureFactContext,
-) -> Vec<(Address, AllocationSize)> {
+) -> Vec<(Address, Option<AllocationSize>)> {
     let (tokens, folds): (Vec<_>, Vec<_>) = held
         .into_iter()
         .filter(|fact| fact.is_own())
@@ -1396,7 +1473,7 @@ pub(in crate::kernel) fn blocks_others_may_free(
     (again, after): (&ResourceFact, &ExecutionState),
     definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
-) -> Vec<(Address, AllocationSize)> {
+) -> Vec<(Address, Option<AllocationSize>)> {
     crate::instrumentation::measure_operation(
         "pthread_mutex_unlock",
         "mutex transition",
@@ -1409,7 +1486,14 @@ pub(in crate::kernel) fn blocks_others_may_free(
             let known = with_fold_facts(assumptions.clone(), [released], definitions, before);
             let known = with_fold_facts(known, [again], definitions, after);
             let unshown = blocks_not_shown_held(blocks, [again], definitions, after, None, &known);
-            at_equal_fields(unshown, [released], &known)
+            with_other_names(
+                at_equal_fields(unshown, [released], &known),
+                || {
+                    let given = std::iter::once(released);
+                    held_with_given(before.resources(), given, definitions, before, assumptions)
+                },
+                &known,
+            )
         },
     )
 }
@@ -1436,10 +1520,10 @@ pub(in crate::kernel) fn pointer_fields(fold: &ResourceFact) -> impl Iterator<It
 /// such a field, as after `ensures result == h.q`, while the body's `fact
 /// o->p == q` ties the field to the cell. One lookup for each block and field.
 pub(in crate::kernel) fn at_equal_fields<'a>(
-    mut lost: Vec<(Address, AllocationSize)>,
+    mut lost: Vec<(Address, Option<AllocationSize>)>,
     folds: impl IntoIterator<Item = &'a ResourceFact>,
     assumptions: &PureFactContext,
-) -> Vec<(Address, AllocationSize)> {
+) -> Vec<(Address, Option<AllocationSize>)> {
     if lost.is_empty() {
         return lost;
     }
@@ -1620,14 +1704,96 @@ fn described_after(
     }
 }
 
+/// `blocks`, each also under its other names: those that the facts of the
+/// resources given up state, and those its start had before the last calls,
+/// stores and loops that kept the cell it was read from. A pointer known by
+/// either is to the same block. `opened` is what the function held when it gave
+/// the blocks up, asked for once. The walk back is of a fixed length for each
+/// block, and the stated names are one lookup.
+pub(in crate::kernel) fn with_other_names(
+    blocks: Vec<(Address, Option<AllocationSize>)>,
+    opened: impl FnOnce() -> HeldWithGiven,
+    assumptions: &PureFactContext,
+) -> Vec<(Address, Option<AllocationSize>)> {
+    if blocks.is_empty() {
+        return blocks;
+    }
+    crate::instrumentation::measure_operation(
+        "kernel",
+        "given up blocks",
+        "other names of given up blocks",
+        || {
+            let opened = opened();
+            let stated = BlockNamesInBodies::stated_by(&opened.facts, assumptions);
+            let mut named = Vec::with_capacity(blocks.len());
+            for (start, size) in blocks {
+                let mut names = stated.of(&start);
+                // Only an address read from a cell had names before.
+                if start.as_loaded_value().is_some() {
+                    names.extend(crate::kernel::eval::names_before_kept_calls(
+                        &start,
+                        &opened.memory,
+                        assumptions,
+                    ));
+                }
+                named.extend(names.into_iter().map(|name| (name, size.clone())));
+                named.push((start, size));
+            }
+            named
+        },
+    )
+}
+
+/// What a function held where it gave up some resources, with those opened.
+pub(in crate::kernel) struct HeldWithGiven {
+    memory: ResourceContext,
+    /// What the bodies opened state.
+    facts: Vec<Proposition>,
+}
+
+/// The memory of `kept` and of `given`, opened: what a function held at `state`,
+/// where it gave up `given`. The cell that names a block is mostly inside the
+/// fold that owns it, and a store left that cell alone only beside both.
+pub(in crate::kernel) fn held_with_given<'a>(
+    kept: &ResourceContext,
+    given: impl Iterator<Item = &'a ResourceFact>,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> HeldWithGiven {
+    let mut facts = Vec::new();
+    let given =
+        ResourceContext::new_with_equalities(assumptions).unchecked_with_facts(given.cloned());
+    let (opened, _) = with_instances_opened(
+        &given,
+        definitions,
+        CompositeResourceDefinition::may_own_allocation,
+        || state.clone(),
+        assumptions,
+        Some(&mut facts),
+    );
+    let opened =
+        expand_composites_for_frame(&opened, definitions, &state.program_point(), assumptions)
+            .unwrap_or(opened);
+    let memory = kept
+        .clone()
+        .unchecked_with_facts(opened.memory_input_facts().keys().cloned());
+    HeldWithGiven { memory, facts }
+}
+
 impl ExecutionState {
     /// Records that `blocks` may have been freed on the way to this state.
     pub(in crate::kernel) fn note_possibly_freed(
         &mut self,
-        blocks: Vec<(Address, AllocationSize)>,
+        blocks: Vec<(Address, Option<AllocationSize>)>,
     ) {
         if blocks.is_empty() {
             return;
+        }
+        // A block that is marked already does not show that it was freed again.
+        let marked = |(block, _): &(Address, _)| self.memory().is_marked_freed(block);
+        if !self.joined_paths.is_empty() && blocks.iter().any(marked) {
+            self.joined_paths = Default::default();
         }
         let memory = blocks
             .into_iter()

@@ -428,7 +428,6 @@ fn exit_join_drops_forgotten_local_slot_and_intersects_initialized_bytes() {
         forgotten: None,
         overwritten: Default::default(),
         read: Default::default(),
-        unfollowed: Default::default(),
         settled_marks: Default::default(),
         passes_free: false,
         changed_by_passes: Default::default(),

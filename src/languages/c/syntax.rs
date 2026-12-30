@@ -2363,6 +2363,11 @@ pub enum CStatement {
         steps: Vec<u32>,
         site: CSite,
     },
+    /// A `static` declaration, by the objects it declares.
+    DeclareStatic {
+        names: Vec<BindingName>,
+        site: CSite,
+    },
     Skip,
     Break,
     Continue,
@@ -3874,6 +3879,7 @@ impl CStatement {
     pub fn site(&self) -> Option<&CSite> {
         match self {
             Self::EndAggregateLifetimes { site, .. }
+            | Self::DeclareStatic { site, .. }
             | Self::Declare { site, .. }
             | Self::StepValue { site, .. }
             | Self::DeclareStructValue { site, .. }
@@ -3911,6 +3917,7 @@ impl CStatement {
         match self {
             Self::EndAggregateLifetimes { site, .. } => Some(site),
             Self::Declare { site, .. }
+            | Self::DeclareStatic { site, .. }
             | Self::StepValue { site, .. }
             | Self::DeclareStructValue { site, .. }
             | Self::Assign { site, .. }
@@ -4041,6 +4048,9 @@ impl CStatement {
                     names: names.clone(),
                     steps: steps.clone(),
                 }
+            }
+            Self::DeclareStatic { names, .. } => {
+                crate::kernel::program_declare_static(names.clone())
             }
             Self::Skip => crate::kernel::program_skip(),
             Self::Break => crate::kernel::program_break(),
@@ -5107,6 +5117,7 @@ fn validate_function_returns(
         | CStatement::FillArrayTail { .. }
         | CStatement::BuiltinConstantP { .. }
         | CStatement::Skip
+        | CStatement::DeclareStatic { .. }
         | CStatement::Break
         | CStatement::Continue
         | CStatement::Goto { .. }
@@ -5683,6 +5694,7 @@ fn statement_contains_control_transfer(statement: &CStatement) -> bool {
         | CStatement::FillArrayTail { .. }
         | CStatement::BuiltinConstantP { .. }
         | CStatement::Skip
+        | CStatement::DeclareStatic { .. }
         | CStatement::Declare { .. }
         | CStatement::DeclareStructValue { .. }
         | CStatement::Assign { .. }
@@ -6369,9 +6381,11 @@ fn normalize_static_initializer(
     parser: &Parser,
     interface_type: InterfaceType,
     pointee_constant: bool,
+    pointee_volatile: bool,
     initializer: &CExpression,
     storage: InitializerStorage,
 ) -> Result<CExpression, CSyntaxError> {
+    parser.reject_discarded_volatile(interface_type, pointee_volatile, initializer)?;
     if !is_non_bool_integer_type(interface_type) {
         let initializer = if interface_type.is_pointer() {
             parser.decayed_static_pointer_initializer(initializer)
@@ -7796,10 +7810,17 @@ impl Parser {
         self.compound_literal_declarations.push(Default::default());
     }
 
-    /// The automatic objects the innermost scope declared that something can
-    /// still reach after it: aggregates, whose names convert to their address,
-    /// scalars whose address was taken, and any object whose name hides a
-    /// global or an outer local. Left bound, that object would answer for the
+    /// Whether the name declared here means another object outside its scope.
+    fn hides_an_object(&self, binding: &ScopeBinding) -> bool {
+        binding.previous_visible.is_some()
+            || (binding.source_name.as_deref())
+                .is_some_and(|source| self.is_file_scope_object(source))
+    }
+
+    /// The objects the innermost scope declared that something can still
+    /// reach after it: automatic aggregates, whose names convert to their
+    /// address, automatic scalars whose address was taken, and any object
+    /// whose name hides a global or an outer local. Left bound, that object would answer for the
     /// one its name hid.
     fn scope_objects_reachable_after_it(&self) -> Vec<BindingName> {
         self.scopes
@@ -7810,18 +7831,14 @@ impl Parser {
             .filter(|binding| {
                 crate::instrumentation::record_deterministic_work(1);
                 let name = &binding.kernel_name;
-                name.local_id().is_some()
-                    && (binding.previous_visible.is_some()
-                        || binding
-                            .source_name
-                            .as_deref()
-                            .is_some_and(|source| self.is_file_scope_object(source))
-                        || self.address_taken_variables.contains(name)
-                        || self.local_bit_fields.contains_key(name)
-                        || self
-                            .variable_types
-                            .get(name)
-                            .is_none_or(|ty| !(ty.is_c_arithmetic() || ty.is_pointer())))
+                self.hides_an_object(binding)
+                    || name.local_id().is_some()
+                        && (self.address_taken_variables.contains(name)
+                            || self.local_bit_fields.contains_key(name)
+                            || self
+                                .variable_types
+                                .get(name)
+                                .is_none_or(|ty| !(ty.is_c_arithmetic() || ty.is_pointer())))
             })
             .map(|binding| binding.kernel_name.clone())
             .collect()
@@ -8393,10 +8410,11 @@ impl Parser {
         }
     }
 
-    fn reject_discarded_const_pointer(
+    fn reject_discarded_qualifier(
         &self,
         declared_type: InterfaceType,
         declared_pointee_constant: bool,
+        declared_pointee_volatile: bool,
         expression: &mut CExpression,
     ) -> Result<(), CSyntaxError> {
         self.validate_char_pointer_assignment(declared_type, expression)?;
@@ -8407,6 +8425,24 @@ impl Parser {
         {
             return Err(
                 self.error_here("cannot discard const qualification from a pointer initializer")
+            );
+        }
+        self.reject_discarded_volatile(declared_type, declared_pointee_volatile, expression)
+    }
+
+    /// C11 6.5.16.1p1: only a cast may drop `volatile` from what is pointed to.
+    fn reject_discarded_volatile(
+        &self,
+        declared_type: InterfaceType,
+        declared_pointee_volatile: bool,
+        expression: &CExpression,
+    ) -> Result<(), CSyntaxError> {
+        if declared_type.is_pointer()
+            && !declared_pointee_volatile
+            && self.expression_pointee_is_volatile(expression)
+        {
+            return Err(
+                self.error_here("cannot discard volatile qualification from a pointer initializer")
             );
         }
         Ok(())
@@ -8818,7 +8854,7 @@ impl Parser {
         let kernel_name = match storage {
             LocalStorage::Automatic => self.new_automatic_binding(Some(name.to_owned())),
             LocalStorage::Static => {
-                let kernel_name: BindingName = StaticBindingId::new(
+                let kernel_name: BindingName = StaticBindingId::new_in_scope(
                     StaticBindingOwner::Function(
                         self.binding_function
                             .clone()
@@ -8826,6 +8862,7 @@ impl Parser {
                     ),
                     self.next_static_binding,
                     name.to_owned(),
+                    self.scopes.len() as u32,
                 )
                 .into();
                 self.next_static_binding = self.next_static_binding.saturating_add(1);
@@ -11763,9 +11800,10 @@ impl Parser {
             self.parse_expression()?
         };
         self.validate_pointer_assignment(Some(self.current_return_type), &mut expression)?;
-        self.reject_discarded_const_pointer(
+        self.reject_discarded_qualifier(
             self.current_return_type,
             self.current_return_pointee_constant,
+            false,
             &mut expression,
         )?;
         // Check wide-to-int representability at the return statement,
@@ -12098,7 +12136,10 @@ impl Parser {
                             .iter()
                             .rev()
                             .flat_map(|scope| scope.iter().rev())
-                            .filter(|binding| binding.kernel_name.local_id().is_some())
+                            .filter(|binding| {
+                                binding.kernel_name.local_id().is_some()
+                                    || self.hides_an_object(binding)
+                            })
                             .map(|binding| binding.kernel_name.clone())
                             .collect(),
                         position,
@@ -12770,9 +12811,10 @@ impl Parser {
                             self.validate_function_pointer_value(signature, &expression)?;
                         }
                         self.validate_pointer_assignment(Some(interface_type), &mut expression)?;
-                        self.reject_discarded_const_pointer(
+                        self.reject_discarded_qualifier(
                             interface_type,
                             pointee_constant,
+                            pointee_volatile,
                             &mut expression,
                         )?;
                         CStatement::Seq(
@@ -12791,9 +12833,10 @@ impl Parser {
                         self.validate_function_pointer_value(signature, &expression)?;
                     }
                     self.validate_pointer_assignment(Some(interface_type), &mut expression)?;
-                    self.reject_discarded_const_pointer(
+                    self.reject_discarded_qualifier(
                         interface_type,
                         pointee_constant,
+                        pointee_volatile,
                         &mut expression,
                     )?;
                     if object_constant {
@@ -12889,9 +12932,11 @@ impl Parser {
             None
         };
 
+        let mut names = Vec::new();
         loop {
             let source_name = self.expect_ident("static local name")?;
             let kernel_name = self.declare_static_name(&source_name)?;
+            names.push(kernel_name.clone());
             if let Some(layout) = &aggregate_struct {
                 let struct_name = declared_struct_tag(layout);
                 if self.peek() == Some(&Token::LBracket) {
@@ -13077,6 +13122,7 @@ impl Parser {
                         self,
                         parsed_type.interface_type,
                         parsed_type.pointee_constant,
+                        parsed_type.pointee_is_volatile(),
                         &initializer,
                         InitializerStorage::StaticLocal,
                     )?
@@ -13105,10 +13151,12 @@ impl Parser {
         }
         self.expect(Token::Semicolon)?;
 
-        // Static storage is materialized at function entry. Keeping a no-op in
-        // the statement tree preserves the source declaration's position
-        // without reinitializing the object on every invocation.
-        Ok(CStatement::Skip)
+        // Static storage is materialized at function entry, so the declaration
+        // initializes nothing here. It gives the names their meaning.
+        Ok(CStatement::DeclareStatic {
+            names,
+            site: CSite::NONE,
+        })
     }
 
     fn parse_static_array_initializer(
@@ -13268,9 +13316,10 @@ impl Parser {
             if let Some(signature) = parsed_type.interface_type.callback() {
                 self.validate_function_pointer_value(signature, &expression)?;
             }
-            self.reject_discarded_const_pointer(
+            self.reject_discarded_qualifier(
                 parsed_type.interface_type,
                 pointee_constant,
+                parsed_type.pointee_is_volatile(),
                 &mut expression,
             )?;
             initializers.push(CStatement::Seq(
@@ -13416,12 +13465,13 @@ impl Parser {
                 }
                 {
                     let mut expression = self.parse_expression()?;
-                    self.reject_discarded_const_pointer(
+                    self.reject_discarded_qualifier(
                         self.variable_types
                             .get(&name)
                             .copied()
                             .unwrap_or(InterfaceType::Void),
                         self.variable_pointee_is_constant(&name),
+                        self.variable_pointee_is_volatile(&name),
                         &mut expression,
                     )?;
                     self.validate_function_pointer_assignment(&name, &expression)?;
@@ -13564,9 +13614,10 @@ impl Parser {
             let mut value = self.parse_expression()?;
             if let Some(target_type) = self.source_expression_type(&target) {
                 self.validate_record_pointer_value(target_type, &value)?;
-                self.reject_discarded_const_pointer(
+                self.reject_discarded_qualifier(
                     target_type,
                     self.expression_pointee_is_constant(&target),
+                    self.expression_pointee_is_volatile(&target),
                     &mut value,
                 )?;
             }
@@ -14105,7 +14156,13 @@ impl Parser {
         }
 
         let mut value = self.parse_assignment()?;
-        self.reject_discarded_const_pointer(interface_type, pointee_constant, &mut value)?;
+        self.reject_discarded_qualifier(
+            interface_type,
+            pointee_constant,
+            matches!(&target, CAssignmentTarget::Variable(name)
+                if self.variable_pointee_is_volatile(name)),
+            &mut value,
+        )?;
         self.validate_char_pointer_assignment(interface_type, &mut value)?;
         self.validate_pointer_assignment(Some(interface_type), &mut value)?;
 
@@ -14341,6 +14398,7 @@ impl Parser {
                 | CStatement::FillArrayTail { .. }
                 | CStatement::BuiltinConstantP { .. }
                 | CStatement::Skip
+                | CStatement::DeclareStatic { .. }
                 | CStatement::Break
                 | CStatement::Continue
                 | CStatement::Goto { .. }
@@ -14658,6 +14716,7 @@ impl Parser {
             | CStatement::FillArrayTail { .. }
             | CStatement::BuiltinConstantP { .. }
             | CStatement::Skip
+            | CStatement::DeclareStatic { .. }
             | CStatement::Break
             | CStatement::Continue
             | CStatement::Goto { .. }
@@ -17238,9 +17297,10 @@ impl Parser {
                 .and_then(|name| self.variable_types.callback(&self.resolve_name(name)))
                 .and_then(|signature| signature.parameters.get(argument_index))
             {
-                self.reject_discarded_const_pointer(
+                self.reject_discarded_qualifier(
                     parameter.interface_type,
                     parameter.pointee_constant,
+                    false,
                     &mut expression,
                 )?;
             }
@@ -17265,10 +17325,16 @@ impl Parser {
                         parameter.interface_type,
                         &mut expression,
                     )?;
+                    self.reject_discarded_volatile(
+                        parameter.interface_type,
+                        parameter.pointee_is_volatile(),
+                        &expression,
+                    )?;
                 } else {
-                    self.reject_discarded_const_pointer(
+                    self.reject_discarded_qualifier(
                         parameter.interface_type,
                         parameter.pointee_is_constant(),
+                        parameter.pointee_is_volatile(),
                         &mut expression,
                     )?;
                 }
@@ -17368,9 +17434,10 @@ impl Parser {
     ) -> Result<Vec<CExpression>, CSyntaxError> {
         let mut arguments = self.parse_call_arguments(None)?;
         for (argument, parameter) in arguments.iter_mut().zip(signature.parameters()) {
-            self.reject_discarded_const_pointer(
+            self.reject_discarded_qualifier(
                 parameter.interface_type,
                 parameter.pointee_constant,
+                false,
                 argument,
             )?;
             self.validate_pointer_assignment(Some(parameter.interface_type()), argument)?;
@@ -18200,9 +18267,10 @@ impl Parser {
     ) -> Result<CExpression, CSyntaxError> {
         self.reject_constant_lvalue_write(target)?;
         let mut value = value.clone();
-        self.reject_discarded_const_pointer(
+        self.reject_discarded_qualifier(
             interface_type,
             self.expression_pointee_is_constant(target),
+            self.expression_pointee_is_volatile(target),
             &mut value,
         )?;
         self.validate_pointer_assignment(Some(interface_type), &mut value)?;

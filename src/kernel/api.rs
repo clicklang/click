@@ -3081,6 +3081,11 @@ pub fn program_copy_aggregate(
     }
 }
 
+/// The declaration of static objects, which gives their names a meaning.
+pub fn program_declare_static(names: Vec<BindingName>) -> ProgramStatement {
+    ProgramStatement::DeclareStatic { names }
+}
+
 /// Retire automatic storage at a source-language lifetime boundary. Frontends
 /// supply the objects whose lifetimes end; this grants no cleanup authority.
 pub fn program_end_automatic_lifetimes(names: Vec<BindingName>) -> ProgramStatement {
@@ -3496,6 +3501,7 @@ pub fn try_for_each_statement_child<'a, E>(
         | ProgramStatement::CreateClosure { .. }
         | ProgramStatement::BuiltinConstantP { .. }
         | ProgramStatement::Skip
+        | ProgramStatement::DeclareStatic { .. }
         | ProgramStatement::EndAutomaticLifetimes { .. }
         | ProgramStatement::Break
         | ProgramStatement::Continue
