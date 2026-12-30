@@ -1014,6 +1014,9 @@ pub(super) struct ObjectModels {
     cpp: BTreeMap<String, object_model::ObjectModel>,
     rust: BTreeMap<String, object_model::ObjectModel>,
     scopes: BTreeMap<String, std::sync::Arc<names::ReferenceScope>>,
+    /// The type resources written out, `Box<u64>`, which an importing
+    /// module uses in place of its own.
+    pub(super) type_resources: BTreeSet<String>,
 }
 
 impl ObjectModels {
@@ -1050,6 +1053,8 @@ impl ObjectModels {
                 .or_insert_with(|| model.clone());
         }
         self.scopes.extend(models.scopes.clone());
+        self.type_resources
+            .extend(models.type_resources.iter().cloned());
     }
 }
 
@@ -2619,6 +2624,8 @@ impl Parser {
                 &layouts.rust_enums,
                 &parser.rust_enum_types,
                 copy,
+                &imported_models.type_resources,
+                &mut parser.object_models.type_resources,
             )?;
             parser.matching_parentheses = validate_parenthesis_nesting(&tokens, &positions)?;
             parser.tokens = tokens;
@@ -2876,6 +2883,7 @@ impl Parser {
                 cpp: cpp_models,
                 rust: rust_models,
                 scopes: BTreeMap::new(),
+                type_resources: BTreeSet::new(),
             },
             record_spellings: BTreeMap::new(),
             c_typedefs: BTreeMap::new(),
