@@ -630,6 +630,25 @@ impl ResourceContextIndex {
         }
     }
 
+    /// Counts a fact that ends at a constant byte in, or out.
+    fn count_constant_end(&mut self, range: &MemoryRange, held: bool) {
+        let Some((key, end)) = constant_end(range) else {
+            return;
+        };
+        let ends = self.memory_by_constant_end.get(&key);
+        let count = ends.and_then(|ends| ends.get(&end)).copied().unwrap_or(0);
+        let ends = ends.cloned().unwrap_or_default();
+        let ends = match if held { count + 1 } else { count - 1 } {
+            0 => ends.without_key(&end),
+            count => ends.with_inserted(end, count),
+        };
+        self.memory_by_constant_end = if ends.is_empty() {
+            self.memory_by_constant_end.without_key(&key)
+        } else {
+            self.memory_by_constant_end.with_inserted(key, ends)
+        };
+    }
+
     fn refresh_suspect_mutex_authority(&mut self, identity: Resource) {
         let suspect = self
             .by_resource
@@ -919,6 +938,7 @@ impl ResourceContextIndex {
                 (range.base().clone(), range.start_bound.clone()),
                 entry,
             );
+            result.count_constant_end(range, true);
             result.structural_memory.update(range.base(), entry, true);
             result
                 .memory_addresses
@@ -1348,6 +1368,7 @@ impl ResourceContextIndex {
                 &(range.base().clone(), range.start_bound.clone()),
                 entry,
             );
+            result.count_constant_end(range, false);
             result.structural_memory.update(range.base(), entry, false);
             result
                 .memory_addresses
@@ -4332,6 +4353,19 @@ impl ResourceContext {
             .flat_map(ResourceEntryIds::iter)
             .map(|entry| self.fact(*entry))
             .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+    }
+
+    /// Whether a byte at or after `address` in its block is held, at a
+    /// constant distance from it: one lookup of the furthest held byte.
+    pub(in crate::kernel) fn holds_byte_from(&self, address: &Address) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        let (stem, at) = super::cell_store::offset_stem_and_constant(&address.offset);
+        self.storage
+            .index
+            .memory_by_constant_end
+            .get(&(address.base.clone(), stem.cloned()))
+            .and_then(PersistentMap::last)
+            .is_some_and(|(end, _)| at < *end)
     }
 
     /// Owned memory at exactly one block, without visiting observations or
@@ -16295,6 +16329,22 @@ fn memory_range_definitely_shorter(available: &MemoryRange, required: &MemoryRan
         Some(u64::from(count) * u64::from(range.element_width()))
     };
     matches!((bytes(available), bytes(required)), (Some(a), Some(r)) if a < r)
+}
+
+/// Where a nonempty range with constant bounds ends: its block, the stem of
+/// its base's offset, and the byte past its last one after that stem.
+#[allow(clippy::type_complexity)]
+fn constant_end(range: &MemoryRange) -> Option<((AddressBase, Option<AddressOffset>), i64)> {
+    let start = range.signed_constant_start()?;
+    let end = range.signed_constant_end()?;
+    // A hole may be the last byte, which is then not held.
+    if start >= end || range.has_holes() {
+        return None;
+    }
+    let (stem, base) = super::cell_store::offset_stem_and_constant(&range.base().offset);
+    let bytes = end.checked_mul(i64::from(range.element_width()))?;
+    let key = (range.base().base.clone(), stem.cloned());
+    Some((key, base.checked_add(bytes)?))
 }
 
 /// A constant range as the pair an address statement is made of: the signed
