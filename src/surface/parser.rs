@@ -322,14 +322,15 @@ pub(super) fn parse_for_target(
 pub(in crate::surface) struct FunctionLocals {
     /// Exact C execution identity; absent when the source spelling is ambiguous.
     pub(in crate::surface) execution_name: Option<String>,
-    /// The declared type, when all declarations with this spelling agree.
+    /// The declared type, when all locals with this spelling agree.
     pub(in crate::surface) types: std::sync::Arc<BTreeMap<String, InterfaceType>>,
-    /// The file-scope declarations of the names above that a local hides
-    /// from its own declaration on. A name read as it stood at the function's
-    /// entry has this type.
+    /// The file-scope declarations a local or static of the same spelling
+    /// hides from its own declaration on. A name read as it stood at the
+    /// function's entry has this type.
     pub(in crate::surface) hidden_objects: std::sync::Arc<BTreeMap<String, StorageDeclaration>>,
-    /// The spellings whose declarations do not agree on a type.
-    pub(in crate::surface) disagreeing: std::sync::Arc<BTreeSet<String>>,
+    /// The type all locals and statics with this spelling agree on, if they
+    /// do.
+    pub(in crate::surface) declared: std::sync::Arc<BTreeMap<String, Option<InterfaceType>>>,
     /// What each name means at each statement, kept where a spelling names
     /// more than one object and one definition has this source spelling.
     pub(in crate::surface) statement_names: Option<StatementNames>,
@@ -349,7 +350,14 @@ pub(in crate::surface) struct StatementNames(std::sync::Arc<StatementNamesData>)
 struct StatementNamesData {
     layout: super::lowering::SourceExecutionLayout,
     local_types: std::sync::Arc<BTreeMap<crate::kernel::BindingName, InterfaceType>>,
+    /// What the locals' spellings mean together, once for each lexical scope
+    /// that gives a different combination. The first is no local at all.
+    meanings: std::sync::OnceLock<Vec<NameMeanings>>,
 }
+
+/// The type of the local each spelling names, without the spellings that
+/// name none.
+pub(in crate::surface) type NameMeanings = BTreeMap<String, InterfaceType>;
 
 impl std::fmt::Debug for StatementNames {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -375,7 +383,54 @@ impl StatementNames {
         Self(std::sync::Arc::new(StatementNamesData {
             layout,
             local_types,
+            meanings: std::sync::OnceLock::new(),
         }))
+    }
+
+    /// The type of the object a proof state's name is bound to. One lookup.
+    pub(in crate::surface) fn declaration_type(
+        &self,
+        declaration: &crate::kernel::BindingName,
+    ) -> Option<InterfaceType> {
+        crate::instrumentation::record_deterministic_work(1);
+        self.0.local_types.get(declaration).copied()
+    }
+
+    /// Every combination of meanings a statement of the function gives its
+    /// contested spellings together, collected once.
+    fn combinations(&self, contested: impl Fn(&str) -> bool) -> &[NameMeanings] {
+        self.0.meanings.get_or_init(|| {
+            let mut spellings = BTreeSet::new();
+            for binding in self.0.local_types.keys() {
+                spellings.extend(
+                    binding
+                        .source_spelling()
+                        .filter(|name| contested(name))
+                        .map(str::to_owned),
+                );
+            }
+            let mut seen = BTreeSet::new();
+            let mut all = vec![NameMeanings::new()];
+            seen.insert(Vec::new());
+            for scope in self.0.layout.source_scopes() {
+                crate::instrumentation::record_deterministic_work(1 + spellings.len());
+                let meanings = spellings
+                    .iter()
+                    .filter_map(|name| {
+                        let (_, binding) = scope.get(name)?;
+                        Some((name.clone(), *self.0.local_types.get(binding)?))
+                    })
+                    .collect::<NameMeanings>();
+                let key = meanings
+                    .iter()
+                    .map(|(name, ty)| (name.clone(), format!("{ty:?}")))
+                    .collect::<Vec<_>>();
+                if seen.insert(key) {
+                    all.push(meanings);
+                }
+            }
+            all
+        })
     }
 
     /// The statement `point` belongs to, and which of its scopes it is in.
@@ -461,10 +516,83 @@ enum ReadScope {
     /// At the statement a proof tactic has reached, which is not known when
     /// the tactic is parsed.
     ProofStep,
+    /// At a proof tactic's statement, with each contested name meaning the
+    /// object [`Parser::step_meanings`] gives it.
+    StepReading,
     /// In a scope of a statement region.
     Statement(usize, StatementScope),
     /// At a point whose statement is not known here.
     UnknownStatement,
+}
+
+/// What is parsed once for each combination of objects its names can mean.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReadingKind {
+    /// A step read in one state, with all it nests.
+    Step,
+    /// The header of a step that runs C before its nested steps.
+    Header,
+}
+
+enum MeaningReadings<T> {
+    Same(T),
+    Differ(DifferingReadings<T>),
+}
+
+struct DifferingReadings<T> {
+    names: StatementNames,
+    read: BTreeSet<String>,
+    readings: Vec<(NameMeanings, Result<T, ClickError>)>,
+}
+
+impl<T> DifferingReadings<T> {
+    fn tactics(self, mut tactic: impl FnMut(T) -> ProofTactic) -> ProofReadings {
+        ProofReadings {
+            names: self.names,
+            read: self.read,
+            readings: self
+                .readings
+                .into_iter()
+                .map(|(meanings, read)| ProofReading {
+                    meanings,
+                    tactic: read.map(&mut tactic),
+                })
+                .collect(),
+        }
+    }
+}
+
+/// The reading an inner one interrupts.
+struct OuterReading {
+    contested: BTreeSet<String>,
+    meanings: NameMeanings,
+    in_fixed_step: bool,
+    step_scope: bool,
+    bodies: Option<BTreeMap<usize, ParsedBody>>,
+}
+
+struct ReadingMark {
+    position: usize,
+    names: name_table::NameScope,
+    resource_ids: crate::kernel::ResourceBinderIds,
+    values: crate::persistent::PersistentSet<String>,
+    implicit_spans: usize,
+    block_spans: usize,
+    clause_spans: usize,
+    loop_block_depth: usize,
+    loop_name_context: Option<String>,
+    /// Whether a `loop` around the text binds `iterations`.
+    iterations_bound: bool,
+}
+
+/// The nested steps parsed from one position of a header being read.
+struct ParsedBody {
+    end: usize,
+    resource_ids: crate::kernel::ResourceBinderIds,
+    implicit_spans: Vec<ImplicitProofSpan>,
+    block_spans: Vec<ProofBlockSpan>,
+    clause_spans: Vec<ProofClauseSpan>,
+    proof: Result<SourceProof, ClickError>,
 }
 
 /// The object a contested name means where it is read.
@@ -1643,6 +1771,17 @@ struct Parser {
     /// A name read at a point of the body where Click cannot tell which of
     /// its objects it means, and those have different types.
     contested_name: std::cell::RefCell<Option<String>>,
+    /// The contested names read so far by the proof step being parsed.
+    step_contested: std::cell::RefCell<BTreeSet<String>>,
+    /// The locals the contested names mean in the reading being parsed.
+    step_meanings: NameMeanings,
+    /// Inside a step that does not run C, whose nested steps are read with it.
+    in_fixed_step: bool,
+    /// Whether that step is parsed for one combination of meanings.
+    step_scope: bool,
+    /// The nested steps already parsed for the header being read, by the
+    /// position they start at.
+    step_bodies: Option<BTreeMap<usize, ParsedBody>>,
     /// Instances introduced by `let { slot: name } = unfold(parent)`. The slot's
     /// resource is declared by the parent's matched arm, which may not be
     /// parsed yet, so the recorded family is the parent's and every family
@@ -2909,6 +3048,11 @@ impl Parser {
             at_depth: 0,
             name_scope: std::cell::Cell::new(ReadScope::OutsideBody),
             contested_name: Default::default(),
+            step_contested: Default::default(),
+            step_meanings: Default::default(),
+            in_fixed_step: false,
+            step_scope: false,
+            step_bodies: None,
             child_slot_identities: BTreeSet::new(),
             in_resource_definition: false,
             declared_resource_fields: BTreeMap::new(),
@@ -12115,6 +12259,10 @@ impl Parser {
     }
 
     fn parse_by_clause(&mut self) -> Result<SourceProof, ClickError> {
+        self.parse_step_body(Self::parse_by_clause_here, |proof| proof, |proof| proof)
+    }
+
+    fn parse_by_clause_here(&mut self) -> Result<SourceProof, ClickError> {
         // A proof reads its theorem's element sizes as the numbers they are.
         let element_types = std::mem::take(&mut self.theorem_element_types);
         let contract_access = std::mem::take(&mut self.contract_access);
@@ -12417,7 +12565,7 @@ impl Parser {
                     return Err(self.error("field output conflicts with a resource binding"));
                 }
                 let identity = self.fresh_instance_identity();
-                self.names.insert(NameKind::ProofBinder, name.clone());
+                self.names.set_scoped(NameKind::ProofBinder, &name, true);
                 result.push((slot, name, identity));
                 continue;
             }
@@ -12512,9 +12660,253 @@ impl Parser {
             )));
         }
         self.proof_nesting += 1;
-        let result = self.with_name_scope(ReadScope::ProofStep, Self::parse_proof_tactic_inner);
+        let result = if self.in_fixed_step {
+            let scope = match self.step_scope {
+                true => ReadScope::StepReading,
+                false => ReadScope::ProofStep,
+            };
+            self.with_name_scope(scope, Self::parse_proof_tactic_inner)
+        } else {
+            self.parse_outer_proof_tactic()
+        };
         self.proof_nesting -= 1;
         result
+    }
+
+    /// Parse a step whose C state is known only when it runs. A step that
+    /// reads a contested name keeps one reading for each combination of
+    /// objects its names can mean; the state it runs in selects one.
+    fn parse_outer_proof_tactic(&mut self) -> Result<ProofTactic, ClickError> {
+        // These steps run C between their header and their nested steps, so
+        // each nested step has readings of its own.
+        let kind = match self.peek_ident() {
+            // Each condition of an `else if` chain has its own readings.
+            Some("if") => {
+                self.position += 1;
+                return self.with_name_scope(ReadScope::ProofStep, Self::parse_if_proof_tactic);
+            }
+            Some("with" | "loop" | "match" | "branch" | "switch" | "cases" | "outcomes") => {
+                ReadingKind::Header
+            }
+            _ => ReadingKind::Step,
+        };
+        Ok(
+            match self.read_for_each_meaning(kind, Self::parse_proof_tactic_inner)? {
+                MeaningReadings::Same(tactic) => tactic,
+                MeaningReadings::Differ(readings) => {
+                    ProofTactic::Readings(std::sync::Arc::new(readings.tactics(|tactic| tactic)))
+                }
+            },
+        )
+    }
+
+    /// Parse the text at the cursor once for each combination of objects its
+    /// contested names can mean.
+    fn read_for_each_meaning<T: Clone + PartialEq>(
+        &mut self,
+        kind: ReadingKind,
+        parse: fn(&mut Self) -> Result<T, ClickError>,
+    ) -> Result<MeaningReadings<T>, ClickError> {
+        let outer = OuterReading {
+            contested: self.step_contested.take(),
+            meanings: std::mem::take(&mut self.step_meanings),
+            in_fixed_step: self.in_fixed_step,
+            step_scope: self.step_scope,
+            bodies: self.step_bodies.take(),
+        };
+        let result = self.read_meanings(kind, parse);
+        self.step_contested.replace(outer.contested);
+        self.step_meanings = outer.meanings;
+        self.in_fixed_step = outer.in_fixed_step;
+        self.step_scope = outer.step_scope;
+        self.step_bodies = outer.bodies;
+        result
+    }
+
+    fn read_meanings<T: Clone + PartialEq>(
+        &mut self,
+        kind: ReadingKind,
+        parse_one: fn(&mut Self) -> Result<T, ClickError>,
+    ) -> Result<MeaningReadings<T>, ClickError> {
+        let names = self
+            .reference_binding_function
+            .as_ref()
+            .and_then(|function| {
+                self.locals_by_function
+                    .get(function)?
+                    .statement_names
+                    .clone()
+            });
+        let fixed = kind == ReadingKind::Step;
+        let mark = self.reading_mark();
+        self.in_fixed_step = fixed;
+        self.step_scope = false;
+        self.step_bodies = (!fixed && names.is_some()).then(BTreeMap::new);
+        let first = self.with_name_scope(ReadScope::ProofStep, parse_one);
+        let Some(names) = names.filter(|_| !self.step_contested.borrow().is_empty()) else {
+            return first.map(MeaningReadings::Same);
+        };
+        let parse = |parser: &mut Self, meanings: &NameMeanings| {
+            parser.restore_reading_mark(&mark);
+            parser.step_meanings = meanings.clone();
+            parser.in_fixed_step = fixed;
+            parser.step_scope = fixed;
+            parser.with_name_scope(ReadScope::StepReading, parse_one)
+        };
+        // Each reading gives every contested spelling its meaning in one
+        // scope and adds the names it meets to `step_contested`. A reading
+        // that fails to parse does not meet the names after the failure, so
+        // go over the scopes until all of them agree with some reading on
+        // every name met.
+        let scopes = self.contested_combinations(&names);
+        let mut readings: Vec<(&NameMeanings, Result<T, ClickError>)> = Vec::new();
+        loop {
+            let known = self.step_contested.borrow().len();
+            for scope in scopes {
+                crate::instrumentation::record_deterministic_work(1);
+                let agree = |read: &BTreeSet<String>| {
+                    readings.iter().any(|(other, _)| {
+                        read.iter().all(|name| other.get(name) == scope.get(name))
+                    })
+                };
+                if !agree(&self.step_contested.borrow()) {
+                    let tactic = parse(self, scope);
+                    readings.push((scope, tactic));
+                }
+            }
+            if self.step_contested.borrow().len() == known {
+                break;
+            }
+        }
+        // Leave the cursor and the names after a reading that parsed.
+        let Some((meanings, _)) = readings.iter().find(|(_, tactic)| tactic.is_ok()) else {
+            // `first` may have parsed with objects no scope gives together.
+            return readings.swap_remove(0).1.map(MeaningReadings::Same);
+        };
+        let tactic = parse(self, meanings)?;
+        if readings
+            .iter()
+            .all(|(_, reading)| reading.as_ref().is_ok_and(|other| *other == tactic))
+        {
+            return Ok(MeaningReadings::Same(tactic));
+        }
+        let read = self.step_contested.borrow().clone();
+        let readings = readings
+            .into_iter()
+            .map(|(scope, tactic)| {
+                let meanings = read
+                    .iter()
+                    .filter_map(|name| Some((name.clone(), *scope.get(name)?)))
+                    .collect();
+                (meanings, tactic)
+            })
+            .collect();
+        Ok(MeaningReadings::Differ(DifferingReadings {
+            names,
+            read,
+            readings,
+        }))
+    }
+
+    /// What a reading may change before its successor starts at the same text.
+    fn reading_mark(&self) -> ReadingMark {
+        ReadingMark {
+            position: self.position,
+            names: self.names.scope(),
+            resource_ids: self.resource_ids.clone(),
+            values: self.loop_proof_value_names.clone(),
+            implicit_spans: self.implicit_proof_spans.len(),
+            block_spans: self.proof_block_spans.len(),
+            clause_spans: self.proof_clause_spans.len(),
+            loop_block_depth: self.loop_block_depth,
+            loop_name_context: self.loop_name_context.clone(),
+            iterations_bound: self.names.contains(
+                NameKind::IntegerParameter,
+                crate::surface::LOOP_ITERATIONS_NAME,
+            ),
+        }
+    }
+
+    fn restore_reading_mark(&mut self, mark: &ReadingMark) {
+        self.position = mark.position;
+        self.names.end(mark.names);
+        self.resource_ids = mark.resource_ids.clone();
+        self.loop_proof_value_names = mark.values.clone();
+        self.implicit_proof_spans.truncate(mark.implicit_spans);
+        self.proof_block_spans.truncate(mark.block_spans);
+        self.proof_clause_spans.truncate(mark.clause_spans);
+        self.loop_block_depth = mark.loop_block_depth;
+        self.loop_name_context = mark.loop_name_context.clone();
+        // A `loop` header that failed to parse left its binding behind.
+        if !mark.iterations_bound {
+            self.names.remove(
+                NameKind::IntegerParameter,
+                crate::surface::LOOP_ITERATIONS_NAME,
+            );
+        }
+    }
+
+    /// Parse the nested steps at the cursor. Every reading of the header
+    /// around them has the same ones, so they are parsed once.
+    fn parse_step_body<T: Clone>(
+        &mut self,
+        parse: fn(&mut Self) -> Result<T, ClickError>,
+        script: fn(T) -> SourceProof,
+        unwrap: fn(SourceProof) -> T,
+    ) -> Result<T, ClickError> {
+        let Some(mut bodies) = self.step_bodies.take() else {
+            return parse(self);
+        };
+        let position = self.position;
+        if let Some(body) = bodies.get(&position) {
+            self.position = body.end;
+            self.resource_ids = body.resource_ids.clone();
+            self.proof_clause_owner = None;
+            self.implicit_proof_spans
+                .extend(body.implicit_spans.iter().cloned());
+            self.proof_block_spans
+                .extend(body.block_spans.iter().cloned());
+            self.proof_clause_spans
+                .extend(body.clause_spans.iter().cloned());
+            let proof = body.proof.clone();
+            self.step_bodies = Some(bodies);
+            return proof.map(unwrap);
+        }
+        let spans = (
+            self.implicit_proof_spans.len(),
+            self.proof_block_spans.len(),
+            self.proof_clause_spans.len(),
+        );
+        let meanings = std::mem::take(&mut self.step_meanings);
+        let parsed = self.with_name_scope(ReadScope::ProofStep, parse);
+        self.step_meanings = meanings;
+        bodies.insert(
+            position,
+            ParsedBody {
+                end: self.position,
+                resource_ids: self.resource_ids.clone(),
+                implicit_spans: self.implicit_proof_spans[spans.0..].to_vec(),
+                block_spans: self.proof_block_spans[spans.1..].to_vec(),
+                clause_spans: self.proof_clause_spans[spans.2..].to_vec(),
+                proof: parsed.clone().map(script),
+            },
+        );
+        self.step_bodies = Some(bodies);
+        parsed
+    }
+
+    /// Every combination of objects the contested names of the function
+    /// being proved can mean together.
+    fn contested_combinations<'n>(&self, names: &'n StatementNames) -> &'n [NameMeanings] {
+        let Some(locals) = self
+            .reference_binding_function
+            .as_ref()
+            .and_then(|function| self.locals_by_function.get(function))
+        else {
+            return &[];
+        };
+        let parameters = &self.names.program_parameter_types;
+        names.combinations(|name| locals.contests(name, parameters.get(name).copied()))
     }
 
     fn parse_proof_tactic_inner(&mut self) -> Result<ProofTactic, ClickError> {
@@ -12736,7 +13128,7 @@ impl Parser {
         };
         for (_, name) in &witnesses {
             self.bind_proof_name(name, false)?;
-            self.names.insert(NameKind::ProofBinder, name.clone());
+            self.names.set_scoped(NameKind::ProofBinder, &name, true);
         }
         Ok(ProofTactic::UnfoldWitnesses {
             resource: target,
@@ -13025,7 +13417,7 @@ impl Parser {
             self.names
                 .set_scoped(NameKind::ContractBinding, &name, !integer);
             self.names.set_scoped(NameKind::IntegerLet, &name, integer);
-            self.names.insert(NameKind::ProofBinder, name.clone());
+            self.names.set_scoped(NameKind::ProofBinder, &name, true);
             bindings.push((name, click_type));
             source = body;
         }
@@ -14018,6 +14410,30 @@ impl Parser {
         if self.peek_ident() != Some("ensuring") {
             return Ok(None);
         }
+        // The clause is read where the arms rejoin, which is not the state
+        // that selects a reading of the header around it.
+        if !self.in_fixed_step {
+            let mark = self.reading_mark();
+            if let MeaningReadings::Differ(readings) =
+                self.read_for_each_meaning(ReadingKind::Step, Self::parse_join_interface)?
+            {
+                self.restore_reading_mark(&mark);
+                return Err(self.error(format!(
+                    "{} names objects of different types in this function, and an `ensuring` clause cannot tell which one it reads",
+                    readings
+                        .read
+                        .iter()
+                        .map(|name| format!("`{name}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )));
+            }
+            self.restore_reading_mark(&mark);
+        }
+        self.parse_join_interface()
+    }
+
+    fn parse_join_interface(&mut self) -> Result<Option<Vec<ProofAssertion>>, ClickError> {
         self.position += 1;
         self.expect(Token::LBrace)?;
         let mut assertions = Vec::new();
@@ -14100,7 +14516,11 @@ impl Parser {
         let mut scopes = Vec::new();
         let result = (|| {
             loop {
-                let condition = self.parse_proposition()?;
+                let condition = if self.in_fixed_step {
+                    MeaningReadings::Same(self.parse_proposition()?)
+                } else {
+                    self.read_for_each_meaning(ReadingKind::Step, Self::parse_proposition)?
+                };
                 let ensuring = self.parse_binary_join_interface()?;
                 let then_tactics = self.parse_possibly_empty_tactic_block()?;
                 self.expect_ident_spelling("else")?;
@@ -14157,12 +14577,25 @@ impl Parser {
                 self.names.replace(NameKind::ProofBinder, names);
                 self.loop_proof_value_names = value_scope;
                 self.skip_redundant_semicolon();
-                nested = Some(ProofTactic::If(ProofIf {
-                    condition,
-                    ensuring,
-                    then_tactics,
-                    else_tactics,
-                }));
+                nested = Some(match condition {
+                    MeaningReadings::Same(condition) => ProofTactic::If(ProofIf {
+                        condition,
+                        ensuring,
+                        then_tactics,
+                        else_tactics,
+                    }),
+                    MeaningReadings::Differ(readings) => {
+                        let readings = readings.tactics(|condition| {
+                            ProofTactic::If(ProofIf {
+                                condition,
+                                ensuring: ensuring.clone(),
+                                then_tactics: then_tactics.clone(),
+                                else_tactics: else_tactics.clone(),
+                            })
+                        });
+                        ProofTactic::Readings(std::sync::Arc::new(readings))
+                    }
+                });
             }
             Ok(nested.expect("an if spine has a root"))
         })();
@@ -14267,6 +14700,17 @@ impl Parser {
     }
 
     fn parse_possibly_empty_tactic_block(&mut self) -> Result<Vec<ProofTactic>, ClickError> {
+        self.parse_step_body(
+            Self::parse_tactic_block_here,
+            SourceProof::Script,
+            |proof| match proof {
+                SourceProof::Script(tactics) => tactics,
+                _ => unreachable!("a tactic block is a script"),
+            },
+        )
+    }
+
+    fn parse_tactic_block_here(&mut self) -> Result<Vec<ProofTactic>, ClickError> {
         self.expect(Token::LBrace)?;
         let tactics = self.parse_tactics_until_rbrace()?;
         self.expect(Token::RBrace)?;
@@ -16873,9 +17317,17 @@ impl Parser {
                 None
             }
             Some(NamedObject::FileScope(hidden)) => Some(hidden),
-            Some(NamedObject::Local(ty)) => ty
-                .struct_name()
-                .map(|_| StorageDeclaration::Complete(ty.to_kernel_type())),
+            // A record's fields and a matrix's subscripts are read by the
+            // declared layout.
+            Some(NamedObject::Local(ty)) => {
+                let kernel_type = ty.to_kernel_type();
+                let matrix = matches!(
+                    kernel_type.array_element_type(),
+                    Some(ProgramType::Array(..))
+                );
+                (matrix || ty.struct_name().is_some())
+                    .then_some(StorageDeclaration::Complete(kernel_type))
+            }
             None => self.names.object_declarations.get(name).copied(),
         }
     }
@@ -16884,12 +17336,22 @@ impl Parser {
     /// spelling to more than one and the place read tells them apart.
     fn contested_object(&self, name: &str) -> Option<NamedObject> {
         let scope = self.name_scope.get();
-        if scope == ReadScope::ProofStep {
-            return None;
-        }
         let locals = self
             .locals_by_function
             .get(self.reference_binding_function.as_ref()?)?;
+        if matches!(scope, ReadScope::ProofStep | ReadScope::StepReading)
+            && locals.contests(name, self.names.program_parameter_types.get(name).copied())
+        {
+            self.step_contested.borrow_mut().insert(name.to_owned());
+        }
+        if scope == ReadScope::ProofStep {
+            return None;
+        }
+        if scope == ReadScope::StepReading
+            && let Some(local) = self.step_meanings.get(name)
+        {
+            return Some(NamedObject::Local(*local));
+        }
         let hidden = locals
             .hidden_objects
             .get(name)
@@ -16899,7 +17361,9 @@ impl Parser {
         let statement = match scope {
             ReadScope::Statement(region, scope) => Some((region, scope)),
             ReadScope::UnknownStatement => None,
-            ReadScope::OutsideBody | ReadScope::ProofStep => return hidden,
+            ReadScope::OutsideBody | ReadScope::StepReading | ReadScope::ProofStep => {
+                return hidden;
+            }
         };
         let meaning = statement.zip(locals.statement_names.as_ref());
         match meaning.and_then(|((region, scope), names)| names.local(region, scope, name)) {

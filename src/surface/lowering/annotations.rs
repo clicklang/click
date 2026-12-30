@@ -7664,10 +7664,20 @@ impl AnnotationLowerer<'_> {
                 SpecPoint::Current => self.local_type_state,
                 _ => None,
             });
-        let name = match name
-            .named()
-            .and_then(|source| read_state?.locals().visible_declaration(source))
-        {
+        // A clause lowered with its statement, before any state, reads its
+        // names in the statement's scope.
+        let declared = name.named().and_then(|source| match read_state {
+            Some(state) => state.locals().visible_declaration(source),
+            None if matches!(environment.current_point, SpecPoint::Current) => {
+                Some(&self.source_bindings.as_ref()?.get(source)?.1)
+            }
+            None => None,
+        });
+        let local_in_scope = read_state.is_none()
+            && declared
+                .and_then(crate::kernel::BindingName::local_id)
+                .is_some_and(|id| !id.is_parameter());
+        let name = match declared {
             Some(hiding @ crate::kernel::BindingName::Static(_))
                 if name.named_in(values).is_none() =>
             {
@@ -7767,11 +7777,12 @@ impl AnnotationLowerer<'_> {
                         .address_type(),
                 )))
             }
-            // A contract's parameter hides the global of its name.
+            // A contract's parameter hides the global of its name, and so does
+            // a local where it is in scope.
             None if let Some(value_type) = self
                 .entry_state
                 .global_object_type(&name)
-                .filter(|_| !self.is_contract_parameter(&name, environment)) =>
+                .filter(|_| !local_in_scope && !self.is_contract_parameter(&name, environment)) =>
             {
                 let pointer = match self.hidden_global_address(&name, environment) {
                     Some(pointer) => SpecExpression::value(pointer),
