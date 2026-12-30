@@ -203,15 +203,26 @@ past one beyond an object is already undefined, so every such address is an
 object address. An empty range is excluded because C allows a null pointer
 with a zero length.
 
-Seven axioms in `library/bytes.click` are laws of the snapshot type
-`Representation`. Four treat a snapshot as a finite sequence of stored
+Eleven axioms in `library/bytes.click` are laws of stored bytes. Seven are about
+the snapshot type `Representation`. Four treat a snapshot as a finite sequence of stored
 fragments: the empty, slice, join and shift laws. The other three,
 `bytes::decode_signed`, `bytes::decode_unsigned` and `bytes::decode_pointer`,
-say that a typed read is a function of the fragments and the type. That holds
+say that a typed read, and whether it is defined, is a function of the fragments
+and the type. That holds
 because an integer's or a pointer's whole value, with a pointer's origin, is in
 its own bytes. It would not hold for a library value such as `Vec<T>`, which
 also stands for its heap contents, so no law covers other types. No law
 turns equal numeric bytes into equal snapshots.
+
+The other four are about what was written. `bytes::defined_signed` and
+`bytes::defined_unsigned` say that an integer is defined exactly when each of its
+bytes is, since every bit pattern is a value of an integer type.
+`bytes::defined_pointer` gives only the bytes from the pointer, never a pointer from
+written bytes. `bytes::uint32_little_endian` gives the value of a written `uint32`
+from its four bytes, under a little-endian target. In `library/integer.click`,
+`integer::pointer_add_add`, `integer::pointer_add_int32` and
+`integer::pointer_add_bytes` state how offsets of a pointer to any type add up, and
+where the bytes of its elements lie, over wrapping 64-bit addresses.
 
 The unsigned address-word library adds twelve elementary word axioms and thirty
 scalar-pointer offset axioms (ten pointee types, with `int32`, `int64` and

@@ -2865,7 +2865,7 @@ fn a_read_of_too_many_byte_copies_counts_as_freed() {
                 None,
                 &[],
                 None,
-                Some(std::sync::Arc::new(copied)),
+                std::sync::Arc::new([copied]),
             );
             state = state.with_memory(next);
         }
@@ -2995,7 +2995,7 @@ fn values_a_copied_integer_may_have_are_looked_for_in_bounded_work() {
                 None,
                 &[],
                 None,
-                Some(std::sync::Arc::new(copied)),
+                std::sync::Arc::new([copied]),
             );
             state = state.with_memory(next);
         }

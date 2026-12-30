@@ -6215,27 +6215,34 @@ fn recent_values(
                     {
                         continue;
                     }
-                    let Some(copied) = copied else {
-                        if mutable_ranges
+                    if copied.is_empty()
+                        && mutable_ranges
                             .iter()
                             .any(|range| assumptions.kept_range_holds_access(range, &cell, bytes))
-                        {
-                            continue 'paths;
-                        }
-                        // The rest of the cell is as it was.
-                        continue;
-                    };
-                    // The copy may be to the same cell under another name.
-                    if crate::kernel::reasoning::pointers_proven_equal_for_memory_resolution(
-                        copied.destination(),
-                        &cell,
-                        assumptions,
-                    ) {
-                        cell = copied.destination().clone();
+                    {
+                        continue 'paths;
                     }
-                    let (held, earlier) = copied.values_reaching(&cell, bytes, base.memory());
-                    if !only_to_the_cell || earlier.as_ref() != Some(&cell) {
-                        found.extend(held);
+                    // Whatever no stated copy covers is as it was.
+                    let mut earlier = Some(cell.clone());
+                    for copied in copied.iter() {
+                        // The copy may be to the same cell under another name.
+                        let named =
+                            crate::kernel::reasoning::pointers_proven_equal_for_memory_resolution(
+                                copied.destination(),
+                                &cell,
+                                assumptions,
+                            );
+                        if named {
+                            cell = copied.destination().clone();
+                        }
+                        let (held, before) = copied.values_reaching(&cell, bytes, base.memory());
+                        if !only_to_the_cell || before.as_ref() != Some(&cell) {
+                            found.extend(held);
+                        }
+                        if before.as_ref() != Some(&cell) {
+                            earlier = before;
+                            break;
+                        }
                     }
                     let Some(earlier) = earlier else {
                         continue 'paths;

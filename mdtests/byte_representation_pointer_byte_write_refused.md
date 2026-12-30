@@ -2,14 +2,10 @@
 
 This is the frozen `rep_copy.c` round trip
 (`examples/byte-representation/rep_copy.c`) with `buf[8] = 0;` between the two
-copies: a defined write of the first byte of the copied `target` pointer.
-The byte view updates integer cells in place, but a pointer cell has no byte
-view, so the store forgets the pointer cell and records only the written
-byte. The second copy then carries a one-byte cell, not a pointer, to
-`dst->target`, and the eight-byte pointer load of `dst->target` is refused
-because that byte does not fit a pointer. The overwritten pointer is not
-reconstructed from its remaining bytes, and no pointer is fabricated from the
-written one.
+copies: a defined write of the first byte of the copied `target` pointer. The
+eight bytes at `buf + 8` no longer equal the pointer's snapshot, so the second
+copy does not give `dst->target` a pointer: `defined(dst->target)` cannot be
+shown. The overwritten pointer is not reconstructed from its remaining bytes.
 
 ```c filename=pointer_byte_write.c
 void *malloc(unsigned long size);
@@ -60,13 +56,56 @@ int f(void) {
 ```
 
 ```click
+import click::bytes;
+
 verifying "pointer_byte_write.c";
 
 int f() {
     ensures result == 18 or result == -1;
+} by {
+    step();
+    step();
+    branch {
+        true => { step_until(function.exit); close(); }
+        false => {}
+    }
+    step();
+    step();
+    branch {
+        true => { step_until(function.exit); close(); }
+        false => {}
+    }
+    step();
+    step();
+    branch {
+        true => { step_until(function.exit); close(); }
+        false => {}
+    }
+    step();
+    step();
+    branch {
+        true => { step_until(function.exit); close(); }
+        false => {}
+    }
+    step_until(call(memcpy, 0).entry);
+    apply(bytes::decode_unsigned(&src->tag));
+    apply(bytes::decode_pointer(&src->target));
+    have defined(src->tag) by { close(); }
+    have defined(src->target) by { close(); }
+    step();
+    apply(bytes::representation_part(buf, at(call(memcpy, 0).entry, src as (uint8*)), 16u64, 0u64, 4u64));
+    apply(bytes::representation_part(buf, at(call(memcpy, 0).entry, src as (uint8*)), 16u64, 8u64, 8u64));
+    step();
+    step();
+    apply(bytes::representation_part(dst as (uint8*), at(call(memcpy, 1).entry, buf), 16u64, 0u64, 4u64));
+    apply(bytes::representation_part(dst as (uint8*), at(call(memcpy, 1).entry, buf), 16u64, 8u64, 8u64));
+    apply(bytes::decode_pointer(&dst->target));
+    have defined(dst->target) by { close(); }
+    step_until(function.exit);
+    close();
 }
 ```
 
 ```expect
-fail: a 8-byte load at `dst->target` did not fit the cell's value
+fail: could not establish `defined(dst->target)`
 ```
