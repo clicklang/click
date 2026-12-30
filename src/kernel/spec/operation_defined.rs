@@ -1074,6 +1074,25 @@ fn displaced_pointer(expression: &SpecExpression) -> Option<(&Pointer, u32)> {
     }
 }
 
+/// The claim of a subtraction whose evaluated pointers are written too far
+/// apart: the retained distance fact, as for any pair, rather than a refusal.
+fn out_of_range_distance(expression: &SpecExpression) -> Option<Proposition> {
+    let (left, right) = match expression {
+        SpecExpression::Subtract(left, right) => match (left.as_ref(), right.as_ref()) {
+            (SpecExpression::Value(left), SpecExpression::Value(right)) => (left, right),
+            _ => return None,
+        },
+        SpecExpression::ProgramExpression(ProgramExpression::Subtract(left, right)) => {
+            match (left.as_ref(), right.as_ref()) {
+                (ProgramExpression::Value(left), ProgramExpression::Value(right)) => (left, right),
+                _ => return None,
+            }
+        }
+        _ => return None,
+    };
+    crate::kernel::eval::out_of_range_distance_proposition(left.pointer()?, right.pointer()?)
+}
+
 /// A specification's narrowing to a member, over its evaluated pointer, as
 /// C's own member selection, whose domain is the claim. As a term the
 /// narrowing names an address and owes nothing.
@@ -1277,7 +1296,7 @@ fn root(
     checked.integer_bindings = bindings;
     let selection = member_selection(expression);
     let expression = selection.as_ref().unwrap_or(expression);
-    let mut context = definedness_context(assumptions);
+    let mut context = definedness_context(assumptions).claim_pointer_distance();
     if claims_address(expression) || displaced_pointer(expression).is_some() {
         context = context.claim_member_coverage();
     }
@@ -1292,6 +1311,14 @@ fn root(
         _ => None,
     };
     let Some(mut claim) = definedness_claim(paths) else {
+        if let Some(claim) = out_of_range_distance(expression) {
+            return Ok(Some(DefinedPath {
+                claim,
+                value: None,
+                facts,
+                obligations,
+            }));
+        }
         budget.count_unevaluated_spec_path();
         return Ok(None);
     };

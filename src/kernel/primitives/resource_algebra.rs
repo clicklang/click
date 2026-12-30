@@ -18385,14 +18385,14 @@ fn range_over_supplier(
 ) -> Option<MemoryRange> {
     let displacement = range.base().offset_from_base(&range.base().object_base())?;
     let offset = AddressOffset::add(start.offset.clone(), displacement);
-    // Whether its bytes are written is what the call says of them, not what
-    // the caller held before it.
-    Some(
-        range
-            .with_base(start.with_offset(offset))
-            .with_carrier_of(supplier)
-            .claimed_written(matches!(range.written, WrittenPart::All)),
-    )
+    let mut renamed = range
+        .with_base(start.with_offset(offset))
+        .with_carrier_of(supplier);
+    // Which of its bytes are written is what `range` says of them, not what
+    // the caller held before the call. A window of it keeps its meaning: the
+    // bounds are the same, counted from the same address.
+    renamed.written = range.written.clone();
+    Some(renamed)
 }
 
 /// `range` with each of its bounds that the facts show equal to the same bound

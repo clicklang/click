@@ -201,14 +201,18 @@ replacements. They are expanded in source order across a source file and its
 local headers. Recursive expansion and unsupported parameter features receive
 diagnostics.
 
-## Atomics are one publication protocol
+## Atomic operations
 
-The modeled `<stdatomic.h>` operations cover one protocol: an `atomic_int`
-flag initialized to zero publishes one field-less payload once, through a
-release store and an acquire load. Other atomic types, read-modify-write
-operations, fences, and orders other than release/acquire (including
-`memory_order_seq_cst`) are refused. A flag's storage is not returned after
-the protocol, and a flag cannot be reinitialized for a second publication.
+Direct C supports [sequentially consistent exchange](c.md#atomic-exchange)
+on an already initialized `atomic_int`. A [shared input](index.md#sharing-an-invariant)
+can lend one such cell under a pure invariant to synchronous calls.
+Splitting that loan between workers, transferring a payload across an
+opening, explicit exchange orders and fences are outside this subset.
+
+The modeled-pthread publication protocol initializes a flag to zero and
+publishes one field-less payload once, through a release store and an
+acquire load. It has separate permissions. A flag's storage is not returned
+after the protocol, and a flag cannot be reinitialized for a second publication.
 
 ## Callback contracts have known gaps
 

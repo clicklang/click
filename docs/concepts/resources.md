@@ -2120,7 +2120,9 @@ pieces and against what the caller held beside it: after
 holds `a[0..i]`, `a[i..j]`, `a[j..k]` and `a[k..n]`, so `a[k]` is found by its
 index. A range given back `uninitialized` up to a symbolic index keeps them
 too: only that edge tells where the unwritten part ends. At constant indices
-every piece rejoins.
+every piece rejoins. An index the facts bound by constants is then found in
+the piece that holds every place they leave: with `1 <= i and i <= 3`, `a[i]`
+is in `a[0..4]`, whatever other pieces the caller holds.
 
 <!-- verified-example: mdtests/pieces_a_call_gives_back_at_variable_indices_are_found_again.md -->
 ```click

@@ -899,6 +899,16 @@ pub(super) fn c_layouts(
     let mut frontend_contracts = BTreeMap::<String, String>::new();
     for source_path in verifying_paths {
         let unit = parse_c_source_unit(&source_path, c_sources, target)?;
+        let check_header = |name: &str| -> Result<(), ClickError> {
+            if let Some(header) = syntax::required_library_header(name)
+                && !unit.builtin_concurrency_declarations.contains(name)
+            {
+                return Err(ClickError::new(format!(
+                    "the C generic operation `{name}` requires Click's built-in `<{header}>` in `{source_path}`"
+                )).with_kind(ClickErrorKind::Type));
+            }
+            Ok(())
+        };
         for global in unit
             .globals
             .values()
@@ -959,6 +969,7 @@ pub(super) fn c_layouts(
             .get("stdout")
             .is_some_and(syntax::CGlobal::is_hosted_stdout);
         for (name, header) in &unit.function_declarations {
+            check_header(header.linkage_name())?;
             if let Some(contract) = syntax::library_interface_contract(header, hosted_stdout) {
                 frontend_contracts
                     .entry(name.clone())
@@ -1004,10 +1015,11 @@ pub(super) fn c_layouts(
         for function in &unit.functions {
             tables.register_local_bindings(function);
             tables.register_string_literals(function.string_literals());
-            calls
-                .entry(function.source_name().to_string())
-                .or_default()
-                .extend(super::c_statement_calls(function));
+            let callees = calls.entry(function.source_name().to_string()).or_default();
+            for callee in super::c_statement_calls(function) {
+                check_header(&callee)?;
+                callees.insert(callee);
+            }
             record_function_tables(&mut tables, function);
         }
     }
@@ -1684,7 +1696,7 @@ pub(super) fn validate_modeled_pthread_binding(
             let Some(declaration) = unit.function_declarations.get(name) else {
                 continue;
             };
-            if !unit.builtin_pthread_declarations.contains(name) {
+            if !unit.builtin_concurrency_declarations.contains(name) {
                 return Err(ClickError::new(format!(
                     "modeled-pthread binding requires `{name}` from Click's built-in `<pthread.h>` in `{source_path}`"
                 )));
@@ -1717,7 +1729,7 @@ pub(super) fn validate_modeled_pthread_binding(
             let Some(declaration) = unit.function_declarations.get(name) else {
                 continue;
             };
-            if !unit.builtin_pthread_declarations.contains(name)
+            if !unit.builtin_concurrency_declarations.contains(name)
                 || !declaration.compatible_with(&reference.function_declarations[name])
             {
                 return Err(ClickError::new(format!(

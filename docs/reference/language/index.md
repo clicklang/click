@@ -2262,7 +2262,13 @@ such as a composite resource `fact`. The axiom
 stating that the expression's root operation reaches a value rather than
 undefined behavior, with its operands taken as values. Click elaborates the
 operation with the kernel's C expression semantics, so signed overflow,
-division, shifts, and memory-load conditions share the same rules as execution.
+division and shifts share the same rules as execution. For a read,
+`defined(p[i])` claims that the address is in live storage holding an
+initialized value of the type read. It does not claim that `p` may reach it: C
+code also refuses a read outside the member or array `p` was formed from, so
+`defined((&d->x)[1])` can hold where the C read `(&d->x)[1]` is refused
+(`mdtests/a_one_past_scalar_member_pointer_cannot_read_its_sibling.md`). A
+memory clause such as `views p[0..n]` shows that `p` reaches its range.
 An operand's own domain is not part of the claim: it is owed wherever the
 expression is written, as for any term. So `defined(a + b + c)` claims that
 adding `c` to the value of `a + b` is defined and owes `a + b`'s domain
@@ -2340,6 +2346,12 @@ one past its end, their distance in bytes fits in `ptrdiff_t`,
 which is `int64` on this target, and that distance is a whole number of
 elements
 (`mdtests/a_defined_pointer_distance_is_a_whole_number_of_elements.md`).
+The claim is one fact however the pointers are written, so
+`defined((p + end) - (p + i))` and `defined(b - a)` with `a == p + i` and
+`b == p + end` state the same thing. For two offsets from one pointer, `close()`
+proves it from `p != 0` and bounds on the offsets; the claim does not in turn
+supply those bounds
+(`mdtests/a_pointer_distance_within_one_object_is_one_claim.md`).
 It implies `same_allocation(right, left)`,
 but shared provenance does not imply it: a function that subtracts two
 independently supplied pointers requires `defined(right - left)`
@@ -2536,6 +2548,51 @@ uint8 read(const uint8* bytes, uint64 length, uint64 index) {
 Top-level verification gets its resource context from the function's resource
 verbs, while function calls apply the callee's verified contract as one opaque
 execution step.
+
+### Sharing an invariant
+
+In a C function contract, `shares bit(p) as b;` lends access to a
+resource for the duration of a call. Any participant may have changed
+its contents between operations. The resource declaration is ordinary.
+
+<!-- verified-example: mdtests/shared_atomic_exchange.md -->
+```click
+resource bit(p: void*) {
+    owns c: atomic_cell(p);
+    fact c.value == 0 or c.value == 1;
+}
+
+int32 direct_pulse(atomic_int* p) {
+    shares bit(p) as b;
+    ensures result == 0 or result == 1;
+} by {
+    with(b) {
+        step(atomic_exchange, { c: b.c });
+    }
+    with(b) {
+        let { result: r } = step(atomic_exchange, { c: b.c });
+        have r == 0 or r == 1;
+    }
+    step();
+    close();
+}
+```
+
+Each `with(b)` exposes a fresh value satisfying the invariant. Pass the
+exposed child to exactly one [atomic exchange](../library/index.md#atomic_exchange).
+The closing proof checks the invariant with the new value. Storing two
+would fail at the first close, even though the next operation stores zero.
+The returned integer remains available as a sample. A field of `b` has
+no readable value outside an opening, including through `old`.
+
+An owner can lend the invariant to a synchronous call. A participant
+can pass it on to another `shares` input. When the call returns the
+lender keeps the same object and invariant with fresh contents. A
+`views` clause only lends stable observations and cannot supply this
+permission. The cell's bytes cannot also appear in another share,
+ownership clause or stable view in the same contract.
+This first form supports one opaque cell under a pure
+invariant. It grants no permission to split the loan between threads.
 
 ### Uninitialized memory
 

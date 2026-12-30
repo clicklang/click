@@ -641,7 +641,6 @@ fn load_locked<'a>(
                 &clean,
                 &map,
                 &source.functions,
-                native_roots,
                 native_roots && has_switch(&source.args, "-fvisibility=hidden"),
             )
             .map_err(|reason| {

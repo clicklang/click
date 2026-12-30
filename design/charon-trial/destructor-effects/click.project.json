@@ -1,0 +1,18 @@
+{
+  "units": {
+    "destructor_effects": {
+      "language": "rust",
+      "sources": { "values.rs": {} },
+      "crate": {
+        "name": "destructor_effects",
+        "edition": "2021",
+        "features": [],
+        "roots": [
+          "destructor_effects::relay", "destructor_effects::exchange", "destructor_effects::clear",
+          "destructor_effects::select", "destructor_effects::finish", "destructor_effects::choose_ready"
+        ],
+        "files": ["values.rs"]
+      }
+    }
+  }
+}

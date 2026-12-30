@@ -138,7 +138,11 @@ impl Adapter<'_> {
         if !self.enum_instances.borrow_mut().active.insert(id) {
             return Err(unsupported("recursive enum payload"));
         }
-        let parameters = arguments.iter().cloned().map(Some).collect();
+        let parameters = arguments
+            .iter()
+            .cloned()
+            .map(Some)
+            .collect::<ParameterScope>();
         let result = self.with_callable_parameters(parameters, || {
             self.parameter_spellings.replace(spellings);
             match &decl.kind {

@@ -4677,7 +4677,7 @@ pub struct CTranslationUnit {
     pub functions: Vec<ImportedFunction>,
     pub function_declarations: BTreeMap<String, CFunctionHeader>,
     pub function_declaration_lines: BTreeMap<String, Vec<usize>>,
-    pub builtin_pthread_declarations: BTreeSet<String>,
+    pub builtin_concurrency_declarations: BTreeSet<String>,
     pub shadowed_pthread_names: BTreeSet<String>,
     pub structs: DeclarationMap<RecordLayout>,
     pub unions: DeclarationMap<CUnionLayout>,
@@ -4795,13 +4795,13 @@ pub fn parse_translation_unit_for_target(
     .with_interfaces(interfaces, variadic_types)
     .with_target(target)
     .parse_translation_unit()?;
-    unit.builtin_pthread_declarations = unit
+    unit.builtin_concurrency_declarations = unit
         .function_declaration_lines
         .iter()
         .filter(|(_, lines)| {
             lines
                 .iter()
-                .any(|line| line_map.is_builtin_pthread_line(*line))
+                .any(|line| line_map.is_builtin_concurrency_line(*line))
         })
         .map(|(name, _)| name.clone())
         .collect();
@@ -6440,8 +6440,8 @@ fn align_up(offset: u32, alignment: u32) -> Option<u32> {
 /// The address of `field` within the struct at `base`. The member is its own
 /// subobject (`design/pointer-subobject-bounds.md`): arithmetic from its
 /// address stays inside it, and an access through it may not reach a sibling
-/// at an adjacent address. A union member is not narrowed; union members
-/// overlap by design.
+/// at an adjacent address. An embedded union is not narrowed as a member of its
+/// struct; each of its members is.
 fn member_pointer(base: CExpression, field: &RecordField) -> CExpression {
     let member = offset_field_pointer(base, field.offset_bytes());
     if field.interface_type.union_name().is_some() || field.byte_width == 0 {
@@ -7392,7 +7392,9 @@ impl CFunctionHeader {
 pub(crate) mod compiler_builtins;
 mod standard_library;
 pub use standard_library::allocator;
-pub use standard_library::{library_contract_module, library_contract_module_named};
+pub use standard_library::{
+    library_contract_module, library_contract_module_named, required_library_header,
+};
 
 /// The `extern` contract a C library declaration of `header` brings, read
 /// with the sidecar as a C++ library interface is: `fprintf`, declared as the
@@ -9106,7 +9108,7 @@ impl Parser {
             functions,
             function_declarations: self.function_declarations,
             function_declaration_lines: self.function_declaration_lines,
-            builtin_pthread_declarations: BTreeSet::new(),
+            builtin_concurrency_declarations: BTreeSet::new(),
             shadowed_pthread_names: self.shadowed_pthread_names,
             structs: self.structs,
             unions: self.unions,
@@ -18844,13 +18846,9 @@ impl Parser {
                 )));
             }
             let pointer = offset_field_pointer(base.clone(), field.offset_bytes);
-            let pointer = if field.interface_type.array_length().is_some() {
-                CExpression::Subobject {
-                    pointer: Box::new(pointer),
-                    width: field.byte_width,
-                }
-            } else {
-                pointer
+            let pointer = CExpression::Subobject {
+                pointer: Box::new(pointer),
+                width: field.byte_width,
             };
             return Ok((pointer, field.interface_type, field.pointee_constant, None));
         }

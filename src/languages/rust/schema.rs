@@ -23,12 +23,18 @@ pub struct RustExport {
     /// parameter identity even when two actual arguments coincide.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub enum_templates: BTreeMap<String, EnumTemplate>,
+    /// Whole entry values whose destruction needs a checked contract at
+    /// this generic instance. The inner key is the argument position.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub generic_drops: GenericDrops,
     /// The layout of each datatype value the functions and structs hold. A
     /// capture made before layouts were recorded has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub value_layouts: Vec<ValueLayout>,
     pub functions: Vec<Function>,
 }
+
+pub type GenericDrops = BTreeMap<String, BTreeMap<usize, String>>;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]

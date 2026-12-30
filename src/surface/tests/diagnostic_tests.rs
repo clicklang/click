@@ -5544,3 +5544,30 @@ fn an_entry_clause_with_an_unstated_address_is_a_contract_error() {
             .unwrap_or_else(|error| panic!("{}", error.report()));
     }
 }
+
+/// `i * 16` overflows when `i` is 2^59. The facts make `i` a constant, so the
+/// step says so itself, with nothing left for a search to try.
+#[test]
+fn an_overflow_of_known_constants_is_refused_without_a_search() {
+    let c_source = "struct pair { long a; long b; };
+        int f(unsigned long i) { struct pair p[4]; void *t = p + i; return 0; }";
+    for (bound, refusal) in [
+        ("i == 576460752303423488u64", "signed overflow"),
+        ("i == 1152921504606846976u64", "signed overflow"),
+        (
+            "i == 576460752303423487u64",
+            "pointer arithmetic left the pointed-to object",
+        ),
+    ] {
+        let click = format!(
+            "verifying \"x.c\"; int32 f(uint64 i) {{ requires {bound}; ensures result == 0; }}"
+        );
+        let error = verify_c_sources(&click, &[("x.c", c_source)])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("produced undefined behavior") && error.contains(refusal),
+            "{bound}: {error}"
+        );
+    }
+}
