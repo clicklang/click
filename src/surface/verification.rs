@@ -3011,26 +3011,8 @@ fn verify_program_in_context(
             verification_function_environment =
                 verification_function_environment.with_conditional_resource_cases();
         }
-        let implicit_safety_clause = EnsureClause {
-            refinement: None,
-            proof_bindings: Vec::new(),
-            proof_goal: None,
-            name: None,
-            ensure: Ensure::Proposition(SyntaxProposition::Comparison {
-                left: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
-                operator: ComparisonOperator::Equal,
-                right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
-            }),
-            proof: SourceProof::Tactic(SmartTactic::ImplicitTail),
-            borrowed: false,
-            view_source: None,
-            condition: None,
-        };
-        let mut claims = function_claims(&function_block);
-        let has_explicit_claims = !claims.is_empty();
-        if !has_explicit_claims {
-            claims.push(FunctionClaimRef::Ensure(0, &implicit_safety_clause));
-        }
+        let safety = implicit_safety_clause();
+        let (claims, has_explicit_claims) = function_claims(&function_block, &safety);
         let mut function_verified = Vec::new();
         // Claims with their own `by` are proved one by one below; every other
         // claim, or the body-safety claim of a contract without any, is
