@@ -227,20 +227,29 @@ The [escaped-character proof](encode-string-escapes.click) verifies
   the two-byte escape sequence (`\b`, `\n`, `\r`, `\t`, `\f`, `\"`, `\\`, `\/`),
   advances `pb->bpos` by `2`, preserves the prefix, and NUL-terminates.
 
-## Object type queries
+## Object type queries, boolean mutation, and reference counting
 
 ```sh
 integrations/json-c/verify.sh json-c object-types
+integrations/json-c/verify.sh json-c object-boolean-set
+integrations/json-c/verify.sh json-c object-refcount
 ```
 
-Two sidecars share a capture of `json_object.c` rooted at
-`json_object_is_type` and `json_object_get_type`:
-
-- [Non-null](object-types.click) proves that `json_object_get_type` returns
-  `jso->o_type` and `json_object_is_type` returns `1` iff `jso->o_type == type`.
-- [Null](object-types-null.click) proves that `json_object_get_type(NULL)`
-  returns `json_type_null` (`0`) and `json_object_is_type(NULL, type)` returns
-  `1` iff `type == json_type_null`.
+- [Object types](object-types.click) and [null object types](object-types-null.click)
+  share a capture of `json_object.c` rooted at `json_object_is_type` and
+  `json_object_get_type`: non-null objects return `jso->o_type` / `jso->o_type == type`,
+  and `NULL` returns `json_type_null` (`0`) / `type == json_type_null`.
+- [Boolean setter](object-boolean-set.click),
+  [non-boolean rejection](object-boolean-set-nonbool.click), and
+  [null rejection](object-boolean-set-null.click) share a capture rooted at
+  `json_object_set_boolean`: `NULL` and non-boolean objects return `0`, and a
+  `json_type_boolean` object writes `new_value` via `JC_BOOL(jso)->c_boolean`
+  and returns `1`.
+- [Refcount increment](object-refcount.click) and
+  [null refcount](object-refcount-null.click) share a capture rooted at
+  `json_object_get`: `NULL` returns `NULL`, and a non-null object with
+  `jso->_ref_count < UINT32_MAX` passes the overflow assertion, increments
+  `jso->_ref_count` by `1`, and returns `jso`.
 
 ## JSON tokener (decoder)
 
@@ -261,8 +270,11 @@ same pattern as `integrations/cjson/verify.sh`).
   return `1` and decrement `*nBytes`, while non-continuation bytes return `0`
   without changing `*nBytes`.
 - [Tokener accessors](tokener-accessors.click) verifies `json_tokener_get_error`
-  (returns `tok->err`), `json_tokener_set_flags` (stores `tok->flags`), and
+  (returns `tok->err`), `json_tokener_set_flags` (stores `tok->flags`),
   `json_tokener_reset` on `tok == NULL` (returns without calling
-  `json_object_put`, whose `extern` contract requires `false`).
+  `json_object_put`, whose `extern` contract requires `false`), and
+  `json_tokener_error_desc` (total contract across all `uint32` error codes,
+  returning `json_tokener_errors[jerr]` for `jerr < 17` and the non-null
+  `"Unknown..."` fallback message for `jerr >= 17`).
 
 [release]: https://github.com/json-c/json-c/tree/05180c1fa385eb39274cf0a17223da1b82832773
