@@ -1,7 +1,7 @@
 /* Click's <locale.h>: the category constants of Linux and exactly the functions
- * that have a standard-library contract. No contract
- * can state `uselocale`, whose locale belongs to the calling thread, or
- * `setlocale`, whose name may be null, so neither is declared.
+ * that have a standard-library contract. `uselocale`
+ * is not declared: no contract can state a locale that belongs to the calling
+ * thread.
  */
 #ifndef _LOCALE_H
 #define _LOCALE_H 1
@@ -22,6 +22,7 @@
 #define LC_MONETARY_MASK (1 << LC_MONETARY)
 #define LC_MESSAGES_MASK (1 << LC_MESSAGES)
 typedef struct __locale_struct *locale_t;
+char *setlocale(int category, const char *name);
 locale_t newlocale(int category_mask, const char *name, locale_t base);
 locale_t duplocale(locale_t locale);
 void freelocale(locale_t locale);

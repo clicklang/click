@@ -1006,7 +1006,7 @@ impl<'a> Proof<'a> {
                             &Default::default(),
                             false,
                             Some(&common_states),
-                            None,
+                            rejoins_cases.then_some(&arms[0].execution.core.state),
                             context.spec_definitions,
                         ),
                     )
