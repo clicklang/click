@@ -6356,9 +6356,9 @@ pub(in crate::kernel) fn read_predates_unnamed_blocks(
 /// function kept the cell across, which its own name does not follow: inside a
 /// folded resource, or at a place only `assumptions` give. Passes a store to
 /// memory `held`, what the function holds, owns apart from the cell, and every
-/// loop, as it may not have run. Each is one value with `pointer` on some path to the read, so they
-/// serve to refuse uses of a freed block. Looks back over a fixed number of
-/// calls, joins, loops and stores.
+/// loop, as it may not have run. Each is one value with `pointer` on some path
+/// to the read, so they serve to refuse uses of a freed block. Looks back over a
+/// fixed number of calls, joins, loops and stores.
 pub(in crate::kernel) fn names_before_kept_calls(
     pointer: &Address,
     held: &ResourceContext,
