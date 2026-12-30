@@ -28544,8 +28544,8 @@ pub(in crate::kernel) use call_initialization::{
     loop_body_keeps_written_records, new_marks_touch_only_folded_memory,
     owns_hidden_unwritten_bytes, segment_claims_whole_cells, with_bytes_written_as_in,
     with_folded_body_initialization, with_folded_body_records, with_folded_padding_unwritten,
-    with_opaque_objects_claimed_written, without_claims_an_assignment_ended,
-    without_claims_on_padding, without_drops_written_again, without_given_written_records,
+    with_opaque_objects_claimed_written, with_padding_unwritten,
+    without_claims_an_assignment_ended, without_drops_written_again, without_given_written_records,
     without_hidden_written_records,
 };
 #[cfg(test)]

@@ -2,6 +2,7 @@ use super::borrows::{
     CheckedBorrowCallEvidenceSequence, concat_checked_borrow_evidence,
     empty_checked_borrow_evidence_sequence,
 };
+use super::functions::with_padding_unwritten;
 use super::prelude::*;
 pub use overwritten_locals::LocalsLeftFreed;
 pub(super) use overwritten_locals::{FreedMark, local_freed_mark};
@@ -6642,10 +6643,8 @@ pub(super) fn prepare_loop_top_state(
                 budget,
             )?;
         }
-        top_state =
-            super::functions::without_claims_on_padding(top_state, &pass.assigned, assumptions);
         top_state = super::functions::with_bytes_written_as_in(
-            top_state.opening_object_padding(pass.assigned),
+            with_padding_unwritten(top_state, &pass.assigned, assumptions),
             &known,
             &pass.written_last,
             assumptions,
@@ -10076,7 +10075,7 @@ fn with_declared_padding_unwritten(
 ) -> ExecutionResult<ExecutionState> {
     if specs.is_empty() {
         let objects = state.memory().padded_clause_objects();
-        return Ok(state.opening_object_padding(objects));
+        return Ok(with_padding_unwritten(state, &objects, assumptions));
     }
     let mut objects = Vec::new();
     for spec in specs {
@@ -10099,7 +10098,7 @@ fn with_declared_padding_unwritten(
             ));
         }
     }
-    Ok(state.opening_object_padding(objects))
+    Ok(with_padding_unwritten(state, &objects, assumptions))
 }
 
 /// Whether a call of `name` can leave no block with its caller: its contract

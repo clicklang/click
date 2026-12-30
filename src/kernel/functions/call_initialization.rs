@@ -1501,9 +1501,9 @@ fn end_claims_over(
     resources.end_claims_in_block(start, &gaps, assumptions)
 }
 
-/// `state` with no clause claiming the padding of `objects` written, which may
-/// be unwritten.
-pub(in crate::kernel) fn without_claims_on_padding(
+/// `state`, a loop head, with the padding of `objects` unwritten and no clause
+/// claiming it written.
+pub(in crate::kernel) fn with_padding_unwritten(
     state: ExecutionState,
     objects: &[(Address, Option<u32>, ObjectPadding)],
     assumptions: &PureFactContext,
@@ -1518,10 +1518,11 @@ pub(in crate::kernel) fn without_claims_on_padding(
         ended &= end_claims_over(&mut resources, start, gaps, assumptions);
     }
     let state = state.with_resource_context(resources);
-    match ended {
+    let state = match ended {
         true => state,
         false => state.with_same_bytes(SymbolicMemory::distrusting_written_claims),
-    }
+    };
+    state.opening_object_padding(objects.iter().cloned())
 }
 
 /// `state`, where a struct assignment left the padding of the object at
