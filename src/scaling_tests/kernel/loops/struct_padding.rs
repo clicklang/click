@@ -121,6 +121,62 @@ fn opening_the_padding_a_loop_assigns_is_linear_in_the_assignments() {
     );
 }
 
+/// Finding what the arms of a pass leave written is linear in the branches,
+/// one after the other or each in the arm of the last.
+#[test]
+fn joining_the_arms_of_a_pass_is_linear_in_the_branches() {
+    let work = |branches: u32, nested: bool| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut state = ExecutionState::new();
+        let store = |name: &str| ProgramStatement::TypedStore {
+            pointer: crate::kernel::program_expression::variable(name),
+            value: crate::kernel::program_expression::int32_literal(1),
+            value_type: ProgramType::Int32,
+            access_class: None,
+            volatile: false,
+            pointee_constant: false,
+            source: Default::default(),
+        };
+        let branch = |first, second| ProgramStatement::If {
+            condition: crate::kernel::program_expression::int32_literal(1),
+            then_branch: Box::new(first),
+            else_branch: Box::new(second),
+        };
+        let mut body = ProgramStatement::Skip;
+        for index in 0..branches {
+            let object = SymbolicMemory::local_lifetime_pointer(index.into(), "object");
+            let name = format!("p{index}");
+            let pointer = Pointer::new(object, ProgramType::Int32.ptr());
+            state = state.with_local(name.as_str(), ProgramValue::Pointer(pointer));
+            let (first, second) = (store(&name), store(&name));
+            body = if nested {
+                branch(
+                    ProgramStatement::seq(std::sync::Arc::new(first), std::sync::Arc::new(body)),
+                    second,
+                )
+            } else {
+                let both = branch(first, second);
+                ProgramStatement::seq(std::sync::Arc::new(both), std::sync::Arc::new(body))
+            };
+        }
+        let assumptions = PureFactContext::new();
+        let (written, work) = crate::instrumentation::measure_deterministic_work(|| {
+            let budget = &mut ExecutionBudget::beside_live_state();
+            let pass = PassPadding::of(&body, state.clone(), None, &assumptions, budget);
+            pass.unwrap().written_last().len()
+        });
+        assert_eq!(written, if nested { 1 } else { branches as usize });
+        work
+    };
+    for nested in [false, true] {
+        let samples = [8, 32, 128].map(|branches| work(branches, nested));
+        assert!(
+            samples.windows(2).all(|pair| pair[1] <= 5 * pair[0]),
+            "nested {nested}: {samples:?}"
+        );
+    }
+}
+
 /// Sharing what the ways out of a loop leave unwritten costs what differs
 /// between them, however many other structs the memory names.
 #[test]

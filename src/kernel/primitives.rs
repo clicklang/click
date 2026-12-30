@@ -6163,6 +6163,16 @@ impl WrittenPart {
 }
 
 impl MemoryRange {
+    /// The first byte and the number of bytes, where both bounds are constants.
+    pub(in crate::kernel) fn constant_bytes(&self) -> Option<(Address, u32)> {
+        let place = WrittenPart::constant_place;
+        let elements = place(&self.end_bound)?.checked_sub(place(&self.start_bound)?)?;
+        let bytes = u32::try_from(elements)
+            .ok()?
+            .checked_mul(self.element_width)?;
+        (!self.has_holes()).then(|| (self.start_pointer(), bytes))
+    }
+
     /// What this range still claims written once the bytes in `gaps` may not
     /// be: spans of offsets into the block its base is in, ascending and apart.
     /// A window that may reach a gap at no constant place is lost, but for what

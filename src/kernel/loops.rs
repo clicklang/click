@@ -6641,21 +6641,24 @@ pub(super) fn prepare_loop_top_state(
         );
         let known = top_state.clone();
         let pass = PassPadding::of(body, top_state.clone(), environment, assumptions, budget)?;
-        if effects.handles_a_padded_struct {
-            top_state = with_declared_padding_unwritten(
-                top_state,
-                &head_state,
-                &ordinary_specs,
+        // What it only loses on its way out of the loop, the next pass keeps.
+        if pass.path.loses {
+            if effects.handles_a_padded_struct {
+                top_state = with_declared_padding_unwritten(
+                    top_state,
+                    &head_state,
+                    &ordinary_specs,
+                    assumptions,
+                    budget,
+                )?;
+            }
+            top_state = super::functions::with_bytes_written_as_in(
+                with_padding_unwritten(top_state, &pass.assigned, assumptions),
+                &known,
+                &pass.written_last(),
                 assumptions,
-                budget,
-            )?;
+            );
         }
-        top_state = super::functions::with_bytes_written_as_in(
-            with_padding_unwritten(top_state, &pass.assigned, assumptions),
-            &known,
-            &pass.written_last,
-            assumptions,
-        );
     }
     top_state = super::functions::with_folded_body_records(
         top_state,
@@ -9752,6 +9755,49 @@ fn padded_struct_copy(statement: &ProgramStatement) -> Option<(&ProgramExpressio
     ))
 }
 
+/// The values one pointer may have, and for each whether an index the head does
+/// not know is in range set it. Such a value is the pointer the index is added to.
+type PassPointers = Vec<(Pointer, bool)>;
+
+/// Bytes by the block they are in, each stretch from its offset there on.
+type BytesInBlocks = BTreeMap<(Address, i64), u32>;
+
+/// What one way through part of a pass did to padding.
+#[derive(Default)]
+struct PassPath {
+    loses: bool,
+    /// The bytes it wrote since it last lost any.
+    written: BytesInBlocks,
+}
+
+impl PassPath {
+    fn place(start: &Address) -> (Address, i64) {
+        match start.offset.as_const() {
+            Some(offset) => (start.with_offset(AddressOffset::constant(0)), offset),
+            None => (start.clone(), 0),
+        }
+    }
+
+    fn write(&mut self, start: &Address, bytes: u32) {
+        let held = self.written.entry(Self::place(start)).or_default();
+        *held = bytes.max(*held);
+    }
+
+    fn wrote(&self, (block, offset): &(Address, i64), bytes: u32) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        let before = self.written.range(..=(block.clone(), *offset));
+        before.last().is_some_and(|((held, start), length)| {
+            held == block && offset + i64::from(bytes) <= start + i64::from(*length)
+        })
+    }
+}
+
+/// One of the ways on from a branch: what it did, and the pointers it set.
+struct PassArm {
+    path: PassPath,
+    named: BTreeMap<BindingName, PassPointers>,
+}
+
 /// What a pass does to padding, by the names its pointers have at the head.
 /// This only chooses what the head forgets: a pass that loses padding the head
 /// keeps is refused where it ends.
@@ -9761,15 +9807,24 @@ struct PassPadding<'a> {
     /// The structs in locals and heap blocks that it assigns whole or copies
     /// the bytes of a struct over.
     assigned: Vec<(Address, Option<u32>, ObjectPadding)>,
-    /// The bytes it stores on every path since it last lost any.
-    written_last: Vec<(Address, u32)>,
-    losses: usize,
-    /// Pointers it sets by an index the head does not know is in range. Each
-    /// has in `names` the pointer the index is added to.
-    indexed: BTreeSet<BindingName>,
+    path: PassPath,
+    /// The way from the start of the innermost loop to here has lost some.
+    lost_on_the_way: bool,
+    /// A jump took such a way to where what is written later does not count.
+    jumped: bool,
+    /// Inside another loop or a `switch`, whose `break` does not end the pass.
+    nested: bool,
+    /// The pointers it set.
+    pointers: BTreeMap<BindingName, PassPointers>,
+    /// What each of them was before, for the other arms of a branch.
+    renamed: Vec<(BindingName, Option<PassPointers>)>,
 }
 
 impl<'a> PassPadding<'a> {
+    /// How many values a pointer set in several arms keeps apart. The structs
+    /// it may point to past them keep their padding at the head.
+    const POINTER_LIMIT: usize = 4;
+
     fn of(
         body: &ProgramStatement,
         names: ExecutionState,
@@ -9781,83 +9836,285 @@ impl<'a> PassPadding<'a> {
             names,
             environment,
             assigned: Vec::new(),
-            written_last: Vec::new(),
-            losses: 0,
-            indexed: BTreeSet::new(),
+            path: PassPath::default(),
+            lost_on_the_way: false,
+            jumped: false,
+            nested: false,
+            pointers: BTreeMap::new(),
+            renamed: Vec::new(),
         };
         collect_pass_padding(body, &mut pass, assumptions, budget)?;
+        if pass.jumped {
+            pass.lose();
+        }
         Ok(pass)
     }
 
     fn lose(&mut self) {
-        self.losses += 1;
-        self.written_last.clear();
+        self.path.loses = true;
+        self.path.written.clear();
+        self.lost_on_the_way = true;
     }
 
-    fn name(&mut self, name: BindingName, (pointer, indexed): (Pointer, bool)) {
-        if indexed {
-            self.indexed.insert(name.clone());
-        } else {
-            self.indexed.remove(&name);
+    /// The bytes every way to the end of the pass wrote since it lost any.
+    fn written_last(&self) -> Vec<(Address, u32)> {
+        let written = self.path.written.iter();
+        written
+            .map(|((block, offset), bytes)| {
+                let start = match block.offset.as_const() {
+                    Some(_) => block.with_offset(AddressOffset::constant(*offset)),
+                    None => block.clone(),
+                };
+                (start, *bytes)
+            })
+            .collect()
+    }
+
+    fn name(&mut self, name: BindingName, mut values: PassPointers) {
+        let Some((pointer, _)) = values.first() else {
+            return;
+        };
+        let pointer = ProgramValue::Pointer(pointer.clone());
+        self.names = self.names.clone().with_local(name.clone(), pointer);
+        values.truncate(Self::POINTER_LIMIT);
+        let before = self.pointers.insert(name.clone(), values);
+        self.renamed.push((name, before));
+    }
+
+    /// Runs one arm of a branch by `run`, which says whether it goes on past
+    /// the branch, and takes back the names it set. `None` if it does not go on.
+    fn arm(
+        &mut self,
+        run: impl FnOnce(&mut Self) -> ExecutionResult<bool>,
+    ) -> ExecutionResult<Option<PassArm>> {
+        let before = std::mem::take(&mut self.path);
+        let (names, lost) = (self.names.clone(), self.lost_on_the_way);
+        let (renamed, assigned) = (self.renamed.len(), self.assigned.len());
+        let goes_on = run(self)?;
+        let path = std::mem::replace(&mut self.path, before);
+        self.names = names;
+        self.lost_on_the_way = lost;
+        let mut named = BTreeMap::new();
+        for (name, before) in self.renamed.split_off(renamed).into_iter().rev() {
+            let after = match before {
+                Some(before) => self.pointers.insert(name.clone(), before),
+                None => self.pointers.remove(&name),
+            };
+            // The last value is met first.
+            if let Some(after) = after {
+                named.entry(name).or_insert(after);
+            }
         }
-        let pointer = ProgramValue::Pointer(pointer);
-        self.names = self.names.clone().with_local(name, pointer);
+        if !goes_on && !self.jumped {
+            // The loop's exit, not its next pass, has what it left.
+            self.assigned.truncate(assigned);
+        }
+        Ok(goes_on.then_some(PassArm { path, named }))
+    }
+
+    /// Goes on from the arms of a branch that do. False if there is none.
+    fn join(&mut self, arms: Vec<PassArm>) -> bool {
+        let loses = arms.iter().any(|arm| arm.path.loses);
+        let smallest = arms
+            .iter()
+            .filter(|arm| arm.path.loses || !loses)
+            .min_by_key(|arm| arm.path.written.len());
+        let Some(smallest) = smallest else {
+            return false;
+        };
+        // An arm that lost nothing left what an earlier way through lost, and
+        // else everything, as it was.
+        let lost_before = self.path.loses;
+        let written = smallest.path.written.iter().filter(|(place, bytes)| {
+            arms.iter().all(|arm| {
+                arm.path.wrote(place, **bytes)
+                    || !arm.path.loses && loses && (!lost_before || self.path.wrote(place, **bytes))
+            })
+        });
+        let written = written
+            .map(|(place, bytes)| (place.clone(), *bytes))
+            .collect::<Vec<_>>();
+        if loses {
+            self.lose();
+        }
+        for (place, bytes) in written {
+            let held = self.path.written.entry(place).or_default();
+            *held = bytes.max(*held);
+        }
+        let names = arms.iter().flat_map(|arm| arm.named.keys().cloned());
+        for name in names.collect::<BTreeSet<_>>() {
+            let before = self.pointers.get(&name).cloned().or_else(|| {
+                let pointer = self.names.locals().get(&name)?.pointer()?.clone();
+                Some(vec![(pointer, false)])
+            });
+            let mut values = PassPointers::new();
+            for arm in &arms {
+                let after = arm.named.get(&name).or(before.as_ref());
+                for value in after.into_iter().flatten() {
+                    if !values.contains(value) {
+                        values.push(value.clone());
+                    }
+                }
+            }
+            self.name(name, values);
+        }
+        true
+    }
+
+    /// Where `expression` may point, and whether by an index the head does not
+    /// know is in range. The pointer it is added to then stands for all the
+    /// structs of the array.
+    fn structs_at(
+        &self,
+        expression: &ProgramExpression,
+        assumptions: &PureFactContext,
+        budget: &mut ExecutionBudget,
+    ) -> ExecutionResult<PassPointers> {
+        let mut root = expression;
+        while let ProgramExpression::Cast { expression, .. }
+        | ProgramExpression::Add(expression, _) = root
+        {
+            root = expression;
+        }
+        let set = match root {
+            ProgramExpression::Variable(name) => self.pointers.get_key_value(name),
+            _ => None,
+        };
+        let Some((name, values)) = set else {
+            return structs_named(&self.names, expression, false, assumptions, budget);
+        };
+        let mut found = PassPointers::new();
+        for (pointer, indexed) in values {
+            let pointer = ProgramValue::Pointer(pointer.clone());
+            let names = self.names.clone().with_local(name.clone(), pointer);
+            found.extend(structs_named(
+                &names,
+                expression,
+                *indexed,
+                assumptions,
+                budget,
+            )?);
+        }
+        Ok(found)
+    }
+
+    /// Notes the bytes a call returns written, by the ranges its contract names.
+    fn note_written_by_call(
+        &mut self,
+        name: &str,
+        arguments: &[ProgramExpression],
+        assumptions: &PureFactContext,
+        budget: &mut ExecutionBudget,
+    ) -> ExecutionResult<()> {
+        let Some(interface) = contract_of(self.environment, name) else {
+            return Ok(());
+        };
+        let returned = interface.resource_ensures().iter().filter(|clause| {
+            clause.guard().is_none()
+                && clause.term().memory_segment().is_some_and(|segment| {
+                    !segment.is_uninitialized() && segment.padding().is_none()
+                })
+        });
+        let returned = returned.collect::<Vec<_>>();
+        if returned.is_empty() {
+            return Ok(());
+        }
+        let mut values = Vec::new();
+        for argument in arguments {
+            let set = match argument {
+                ProgramExpression::Variable(name) => self.pointers.get(name),
+                _ => None,
+            };
+            let known = set.is_none_or(|values| matches!(values.as_slice(), [(_, false)]));
+            let paths =
+                evaluate_program_expression_paths(&self.names, argument, assumptions, budget)?;
+            match paths.as_slice() {
+                [path] if known && let ExpressionOutcome::Value(value) = &path.outcome => {
+                    values.push(value.clone());
+                }
+                _ => return Ok(()),
+            }
+        }
+        let names = super::functions::contract_interface_argument_views(
+            &self.names,
+            interface,
+            &values,
+            false,
+        );
+        for clause in returned {
+            let fact = super::functions::evaluate_function_resource_spec(
+                &names,
+                clause,
+                assumptions,
+                budget,
+            )?;
+            if let Ok(fact) = fact
+                && let Some((start, bytes)) = fact
+                    .memory_own_range()
+                    .and_then(MemoryRange::constant_bytes)
+            {
+                self.path.write(&start, bytes);
+            }
+        }
+        Ok(())
     }
 }
 
-/// Runs `statement` for its effect on `pass`.
+/// [`PassPadding::structs_at`] by what `names` says of the names.
+fn structs_named(
+    names: &ExecutionState,
+    mut expression: &ProgramExpression,
+    mut indexed: bool,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<PassPointers> {
+    loop {
+        let paths = evaluate_program_expression_paths(names, expression, assumptions, budget)?;
+        // The pass proves that no path with undefined behavior is taken.
+        let values = paths.into_iter().filter_map(|path| match path.outcome {
+            ExpressionOutcome::Value(value) => Some(value),
+            _ => None,
+        });
+        let pointers = values
+            .map(|value| match value {
+                ProgramValue::Pointer(pointer) => Some((pointer, indexed)),
+                _ => None,
+            })
+            .collect::<Option<PassPointers>>();
+        if let Some(pointers) = pointers.filter(|pointers| !pointers.is_empty()) {
+            return Ok(pointers);
+        }
+        expression = match expression {
+            ProgramExpression::Cast { expression, .. } => expression,
+            ProgramExpression::Add(pointer, _) => {
+                indexed = true;
+                pointer
+            }
+            _ => return Ok(PassPointers::new()),
+        };
+    }
+}
+
+/// Runs `statement` for its effect on `pass`. False where the pass does not go
+/// on to the next statement.
 fn collect_pass_padding(
     statement: &ProgramStatement,
     pass: &mut PassPadding<'_>,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-) -> ExecutionResult<()> {
+) -> ExecutionResult<bool> {
     crate::instrumentation::record_deterministic_work(1);
-    let mut pointer_at = |names: &ExecutionState, expression: &ProgramExpression| {
-        let paths = evaluate_program_expression_paths(names, expression, assumptions, budget)?;
-        // The pass proves that no path with undefined behavior is taken.
-        let mut values = paths.into_iter().filter_map(|path| match path.outcome {
-            ExpressionOutcome::Value(value) => Some(value),
-            _ => None,
-        });
-        Ok(match (values.next(), values.next()) {
-            (Some(ProgramValue::Pointer(pointer)), None) => Some(pointer),
-            _ => None,
-        })
-    };
-    // A pointer into an array of structs, and whether an index sets which one
-    // it is. The head does not know that the index is in range, so the pointer
-    // it is added to stands for all of them.
-    let mut struct_at = |pass: &PassPadding<'_>, mut expression: &ProgramExpression| {
-        let mut indexed = false;
-        loop {
-            if let Some(pointer) = pointer_at(&pass.names, expression)? {
-                while let ProgramExpression::Cast { expression: of, .. } = expression {
-                    expression = of;
-                }
-                if let ProgramExpression::Variable(name) = expression {
-                    indexed |= pass.indexed.contains(name);
-                }
-                return Ok(Some((pointer, indexed)));
-            }
-            expression = match expression {
-                ProgramExpression::Cast { expression, .. } => expression,
-                ProgramExpression::Add(pointer, _) => {
-                    indexed = true;
-                    pointer
-                }
-                _ => return Ok(None),
-            };
-        }
-    };
     match statement {
         ProgramStatement::CopyAggregate { .. } => {
             if let Some((target, padding)) = padded_struct_copy(statement) {
                 pass.lose();
-                if let Some((target, indexed)) = struct_at(pass, target)? {
+                for (target, indexed) in pass.structs_at(target, assumptions, budget)? {
                     let memory = pass.names.memory();
-                    let object =
-                        memory.assigned_struct_in_own_block(target.address(), indexed, padding);
+                    let object = memory.assigned_struct_in_own_block(
+                        target.address(),
+                        indexed,
+                        padding.clone(),
+                    );
                     pass.assigned.extend(object);
                 }
             }
@@ -9868,10 +10125,9 @@ fn collect_pass_padding(
             let environment = pass.environment;
             if BodyEffects::of(statement, environment).loses_padding {
                 pass.lose();
-                if let Some(copy) = byte_copy(statement, environment)
-                    && let Some((target, indexed)) = struct_at(pass, copy.target)?
-                    && let Some((source, _)) = struct_at(pass, copy.source)?
-                {
+                if let Some(copy) = byte_copy(statement, environment) {
+                    let targets = pass.structs_at(copy.target, assumptions, budget)?;
+                    let sources = pass.structs_at(copy.source, assumptions, budget)?;
                     let paths = evaluate_program_expression_paths(
                         &pass.names,
                         copy.bytes,
@@ -9887,14 +10143,33 @@ fn collect_pass_padding(
                         },
                         _ => None,
                     };
-                    let object = pass.names.memory().copied_structs_in_own_block(
-                        target.address(),
-                        indexed,
-                        source.address(),
-                        bytes,
-                    );
-                    pass.assigned.extend(object);
+                    for (target, indexed) in &targets {
+                        for (source, _) in &sources {
+                            let object = pass.names.memory().copied_structs_in_own_block(
+                                target.address(),
+                                *indexed,
+                                source.address(),
+                                bytes,
+                            );
+                            pass.assigned.extend(object);
+                        }
+                    }
                 }
+            }
+            if let ProgramStatement::Call {
+                function_name,
+                arguments,
+                callee: None,
+                ..
+            }
+            | ProgramStatement::CallResult {
+                function_name,
+                arguments,
+                callee: None,
+                ..
+            } = statement
+            {
+                pass.note_written_by_call(function_name, arguments, assumptions, budget)?;
             }
         }
         ProgramStatement::Store { pointer, .. } | ProgramStatement::TypedStore { pointer, .. } => {
@@ -9903,10 +10178,10 @@ fn collect_pass_padding(
                 _ => crate::kernel::eval::program_expression_pointee_type(&pass.names, pointer),
             };
             if let Some(stored) = stored.filter(|stored| !stored.is_aggregate())
-                && let Some((pointer, false)) = struct_at(pass, pointer)?
+                && let [(pointer, false)] =
+                    pass.structs_at(pointer, assumptions, budget)?.as_slice()
             {
-                let bytes = (pointer.address().clone(), stored.byte_width());
-                pass.written_last.push(bytes);
+                pass.path.write(pointer.address(), stored.byte_width());
             }
         }
         ProgramStatement::Declare {
@@ -9915,10 +10190,8 @@ fn collect_pass_padding(
             initializer: Some(value),
             ..
         } if program_type.pointee_type().is_some() => {
-            if let Some(pointer) = struct_at(pass, value)? {
-                let name = name.binding().clone();
-                pass.name(name, pointer);
-            }
+            let pointers = pass.structs_at(value, assumptions, budget)?;
+            pass.name(name.binding().clone(), pointers);
         }
         ProgramStatement::Assign {
             name, expression, ..
@@ -9929,32 +10202,70 @@ fn collect_pass_padding(
                 .locals()
                 .get(name)
                 .is_none_or(|value| value.pointer().is_some());
-            if may_point && let Some(pointer) = struct_at(pass, expression)? {
-                pass.name(name.clone(), pointer);
+            if may_point {
+                let pointers = pass.structs_at(expression, assumptions, budget)?;
+                pass.name(name.clone(), pointers);
             }
         }
-        ProgramStatement::Seq(_) => crate::kernel::api::try_for_each_statement_child(
-            statement,
-            crate::kernel::api::StatementOrder::Structural,
-            |child| collect_pass_padding(child, pass, assumptions, budget),
-        )?,
-        _ => {
-            // Only some paths run what is inside.
-            let written = std::mem::take(&mut pass.written_last);
-            let losses = pass.losses;
-            crate::kernel::api::try_for_each_statement_child(
-                statement,
-                crate::kernel::api::StatementOrder::Structural,
-                |child| collect_pass_padding(child, pass, assumptions, budget),
-            )?;
-            pass.written_last = written;
-            if pass.losses != losses {
-                pass.written_last.clear();
+        ProgramStatement::Seq(items) => {
+            for item in items.iter() {
+                if !collect_pass_padding(item, pass, assumptions, budget)? {
+                    return Ok(false);
+                }
             }
-            return Ok(());
         }
+        ProgramStatement::If {
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            let mut arms = Vec::new();
+            for branch in [then_branch, else_branch] {
+                arms.extend(
+                    pass.arm(|pass| collect_pass_padding(branch, pass, assumptions, budget))?,
+                );
+            }
+            return Ok(pass.join(arms));
+        }
+        ProgramStatement::Return(_) => return Ok(false),
+        ProgramStatement::Break if !pass.nested => return Ok(false),
+        ProgramStatement::Break | ProgramStatement::Continue | ProgramStatement::Goto { .. } => {
+            pass.jumped |= pass.lost_on_the_way;
+            return Ok(false);
+        }
+        ProgramStatement::Loop { .. }
+        | ProgramStatement::Switch { .. }
+        | ProgramStatement::TryCatchInt32 { .. }
+        | ProgramStatement::UnwindCleanup { .. } => {
+            // Only some ways run what is inside, a loop's body any number of
+            // times.
+            let jumped = std::mem::take(&mut pass.jumped);
+            let nested = std::mem::replace(&mut pass.nested, true);
+            let inside = pass.arm(|pass| {
+                pass.lost_on_the_way = false;
+                crate::kernel::api::try_for_each_statement_child(
+                    statement,
+                    crate::kernel::api::StatementOrder::Structural,
+                    |child| collect_pass_padding(child, pass, assumptions, budget).map(|_| ()),
+                )?;
+                if pass.jumped
+                    || pass.path.loses && !matches!(statement, ProgramStatement::Loop { .. })
+                {
+                    pass.lose();
+                }
+                Ok(true)
+            })?;
+            pass.jumped = jumped;
+            pass.nested = nested;
+            let around = PassArm {
+                path: PassPath::default(),
+                named: BTreeMap::new(),
+            };
+            pass.join(inside.into_iter().chain([around]).collect());
+        }
+        _ => {}
     }
-    Ok(())
+    Ok(true)
 }
 
 /// The arguments of a call that copies bytes, as `memcpy` does.

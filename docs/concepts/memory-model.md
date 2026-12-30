@@ -469,6 +469,21 @@ and size in automatic or heap storage. A wrapper can also copy into an
 unwritten raw output of its own contract. A weaker summary can leave the
 caller unable to prove initialization of any byte in the affected output.
 
+A struct assignment, and a `memcpy` from a struct whose padding may be
+unwritten, leave the padding of the destination unwritten, whatever was written
+there before. At a loop head this holds for every struct whose padding a pass
+may leave so, and the padding is unwritten after the loop too. A pass that
+writes the same bytes again on every path back to the head keeps them written.
+Some correct loops are refused:
+
+- A pass that calls a function owning one struct with padding makes the padding
+  of every such struct the loop owns unwritten. Leave a struct the loop does not
+  change out of its `owns` clauses.
+- A struct held in a folded resource has unwritten padding at the head. Keep the
+  resource unfolded across the loop to keep it.
+- Bytes written again inside a `switch` or a `try` do not count as written on
+  every path. This is a loss without a way round.
+
 A store the facts cannot place (`a[u] = 7` where `u` may name several
 elements), ordinary call or loop havoc, or a join can forget cached values
 while keeping the bytes initialized. A later read can have an unknown value.

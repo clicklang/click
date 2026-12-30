@@ -122,7 +122,7 @@ pub(super) fn with_bound_contract_interface_argument_views(
     }
 }
 
-fn contract_interface_argument_views(
+pub(in crate::kernel) fn contract_interface_argument_views(
     state: &ExecutionState,
     interface: &FunctionContractInterface,
     values: &[impl ContractArgumentValue],
