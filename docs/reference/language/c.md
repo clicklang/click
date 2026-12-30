@@ -3577,6 +3577,20 @@ must be exactly
 layout calculation as field access and Click's `*item` resource. The
 assignment form `item = malloc(sizeof(struct item));` is supported too.
 
+An allocation call may be cast to its pointer type, returned, stored in a
+pointer member, and assigned inside a condition. The cast, or otherwise the
+target or the function's return type, supplies the pointee type.
+
+<!-- verified-example: mdtests/an_allocation_may_be_assigned_to_a_member_inside_a_condition.md -->
+```c
+b->n = 16;
+if (!(b->p = (char *)malloc(b->n))) return 0;
+```
+
+`free` must be a statement of its own. A call whose pointee type nothing
+supplies, such as `if (malloc(4))`, is refused
+(`mdtests/an_allocation_whose_type_is_unknown_is_refused.md`).
+
 `malloc` returns either null or a fresh base pointer. A normal null check must
 refine that outcome before the function returns. Successful storage is
 uninitialized: every field must be stored before it is read. `free(NULL)` is a
@@ -3624,11 +3638,13 @@ size and transfers the complete allocation authority to the successful
 fresh result. When the source is a pointer-array `calloc`, the retained prefix
 remains initialized to null and any grown tail is uninitialized.
 
-For a live, nonzero allocation held by an integer data pointer of 16 to 128
-bits, a `uint8*`, or a matching `struct T*`, `realloc(data, bytes)` accepts a
-positive byte count, which need not be a whole number of elements
-(`mdtests/arbitrary_layout_realloc.md`); `int8*`, `float*`, and `double*`
-targets are refused. It returns a pending null-or-success result like `malloc`: failure leaves
+For a live, nonzero allocation held by an integer data pointer of 8 to 128
+bits, a `float*`, a `double*`, or a matching `struct T*`, `realloc(data, bytes)`
+accepts a positive byte count, which need not be a whole number of elements
+(`mdtests/arbitrary_layout_realloc.md`,
+`mdtests/realloc_keeps_the_prefix_of_char_and_floating_point_blocks.md`). The
+block may be one the function received with its `allocation` from the caller
+(`mdtests/realloc_takes_a_block_the_function_was_given.md`). It returns a pending null-or-success result like `malloc`: failure leaves
 `data` and its allocation authority unchanged, while success retires the old
 allocation, returns a fresh allocation, and preserves initialized cells whose
 complete elements fit in the new size. When the source is a bounded zeroed
@@ -3637,7 +3653,7 @@ uninitialized. Fixtures exercise `int32*`, `uint8*`, `int32**`, `uint8**`, and
 struct pointers.
 
 This is a modeled C builtin, not general libc compatibility. Zero-size
-allocation, incomplete types, allocator results declared as `void *`,
+allocation, incomplete types, allocator results with no pointee type,
 unmodeled allocator prototypes, and non-concrete zeroed-prefix `realloc` cases
 remain unsupported.
 

@@ -155,10 +155,28 @@ capture roots.
 - `printbuf_free` consumes an `owned_printbuf(p)` resource for both null and
   nonnull pointers, freeing both `p->buf` and `p` when nonnull.
 
-`printbuf_new` and `printbuf_extend` (and therefore `printbuf_memappend`) use
-assignment-expression `malloc`/`realloc` forms that Click's C frontend does not
-yet import, so callers in `json_object.c` model `printbuf_memappend` through an
-`extern` contract.
+```sh
+integrations/json-c/verify.sh json-c printbuf-new
+integrations/json-c/verify.sh json-c printbuf-append
+```
+
+- [New](printbuf-new.click) verifies `printbuf_new`: a nonnull result owns the
+  structure and its 32-byte buffer with both allocations, and holds the empty
+  string. A null result leaves nothing allocated.
+- [Append](printbuf-append.click) verifies `printbuf_memappend` and the
+  `printbuf_extend` it calls, with `realloc` growing the buffer.
+  `printbuf_memappend` returns `size` and advances `p->bpos` by it, or returns
+  `-1` with `p->bpos` unchanged. Both ways the caller keeps the buffer, with
+  room for the terminating NUL. The contract does not say which bytes the buffer
+  then holds.
+
+The append contracts require sizes for which `printbuf_extend` does not
+overflow, since the arms that reject the others store to `errno`, and Click's
+[`__errno_location`](../../docs/reference/library/index.md#__errno_location)
+contract gives no write access to it.
+
+The encoder proofs below state the appended bytes, so they still model
+`printbuf_memappend` through an `extern` contract.
 
 ## Encoding null and booleans
 

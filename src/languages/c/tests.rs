@@ -4141,7 +4141,7 @@ fn c_call_lowering_diagnostics_preserve_original_call_positions() {
     for (source, expected_message, expected_position) in [
         (
             "int32 caller() {\n    return malloc(1);\n}\n",
-            "allocation and deallocation builtins must be used in statement form",
+            "the type of this allocation is unknown; assign the result of `malloc` to a pointer, or cast it to its pointer type",
             crate::source::SourcePosition::new(2, 12),
         ),
         (
@@ -4282,7 +4282,7 @@ fn imported_call_lowering_diagnostics_use_original_header_line() {
     };
     assert_eq!(
         error.message(),
-        "allocation and deallocation builtins must be used in statement form"
+        "the type of this allocation is unknown; assign the result of `malloc` to a pointer, or cast it to its pointer type"
     );
     assert!(error.to_string().starts_with("include/alloc.h:1:"));
 }

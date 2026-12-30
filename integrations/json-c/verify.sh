@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [[ $# != 2 ]]; then
-    echo "Usage: $0 /path/to/json-c-checkout {version|array-list|array-index|array-delete-tail|array-delete-invalid|string-length|string-data|string-getter|printbuf|encode-null|encode-boolean|encode-string-plain}" >&2
+    echo "Usage: $0 /path/to/json-c-checkout {version|array-list|array-index|array-delete-tail|array-delete-invalid|string-length|string-data|string-getter|printbuf|printbuf-new|printbuf-append|encode-null|encode-boolean|encode-string-plain}" >&2
     exit 2
 fi
 
@@ -52,6 +52,14 @@ case $2 in
     printbuf)
         source_file=printbuf.c
         source_options='{"projection": "dependency-closure", "functions": ["printbuf_reset", "printbuf_free"]}'
+        ;;
+    printbuf-new)
+        source_file=printbuf.c
+        source_options='{"projection": "dependency-closure", "functions": ["printbuf_new"]}'
+        ;;
+    printbuf-append)
+        source_file=printbuf.c
+        source_options='{"projection": "dependency-closure", "functions": ["printbuf_memappend"]}'
         ;;
     encode-null)
         source_file=json_object.c

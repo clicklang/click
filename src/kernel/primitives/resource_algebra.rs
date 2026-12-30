@@ -15744,10 +15744,37 @@ fn memory_range_covers_by_routes(
         || element_window_apart(available, required, assumptions).is_some()
 }
 
+/// A signed endpoint as a native coordinate: the 64-bit value it truncates,
+/// where that survives, or its own value where the facts show it is not
+/// negative, which sign extension then keeps.
+pub(in crate::kernel) fn checked_shared_native_range_endpoint(
+    term: MachineOperandView<'_>,
+    assumptions: &PureFactContext,
+) -> Option<SharedMachineIntegerTerm> {
+    if let Some(native) = untruncated_native_range_endpoint(term, assumptions) {
+        return Some(native);
+    }
+    let zero = KernelTerm::int32_literal(0);
+    let nonnegative = StoredConditionTerm::word32_compare_views(
+        MachineIntegerType::Int32,
+        CompareRelation::LessEqual,
+        [MachineOperandView::Shared(&zero), term],
+    );
+    (assumptions.decide_boolean_operand(nonnegative.producer_view()) == Some(true)).then(|| {
+        let extended = KernelTerm::machine_cast_folded(
+            MachineCastSpelling::UInt64FromInt32,
+            MachineIntegerType::Int32,
+            MachineIntegerType::UInt64,
+            term,
+        );
+        MachineOperandView::Shared(&extended).retain(MachineIntegerType::UInt64)
+    })
+}
+
 /// Interpret a signed endpoint as a native coordinate only when its complete
 /// value survives truncation. Addition commutes modulo 2^32; the native upper
 /// bound below rules out both truncation and crossing the signed high bit.
-pub(in crate::kernel) fn checked_shared_native_range_endpoint(
+fn untruncated_native_range_endpoint(
     term: MachineOperandView<'_>,
     assumptions: &PureFactContext,
 ) -> Option<SharedMachineIntegerTerm> {

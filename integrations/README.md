@@ -11,7 +11,8 @@ Run every integration that fetches its upstream source with
 `json-c-version`, `json-c-array-list`, `json-c-array-index`,
 `json-c-array-delete-tail`, `json-c-array-delete-invalid`,
 `json-c-string-length`, `json-c-string-data`, `json-c-string-getter`,
-`json-c-printbuf`, `json-c-encode-null`, `json-c-encode-boolean`,
+`json-c-printbuf`, `json-c-printbuf-new`, `json-c-printbuf-append`,
+`json-c-encode-null`, `json-c-encode-boolean`,
 `json-c-encode-string-plain`). The nightly
 workflow runs them all ([Testing Click](../docs/internals/testing.md)).
 
