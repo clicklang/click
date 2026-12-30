@@ -743,6 +743,22 @@ pub(super) fn may_free_a_block(statement: &ProgramStatement, calls: &CallsThatFr
     }
 }
 
+/// Whether the head no longer knows the value of some pointer local that `body`
+/// assigns, or that a pointer may reach.
+pub(super) fn forgets_a_pointer(
+    head: &ExecutionState,
+    body: &ProgramStatement,
+    escaped: &BTreeSet<BindingName>,
+) -> bool {
+    let mut names = BTreeSet::new();
+    collect_loop_modified_locals(body, &mut names);
+    names.iter().chain(escaped).any(|name| {
+        crate::instrumentation::record_deterministic_work(1);
+        let value = head.locals.get(name);
+        value.is_some_and(|value| value.pointer().is_some())
+    })
+}
+
 /// The pointer locals that `body` assigns, or that a pointer may reach, with the
 /// value of each at the start of a pass, `head`. Left out are those that the
 /// resources held there show to be null or in a block of theirs: a free of that
@@ -824,10 +840,10 @@ fn read_local_left_unheld<'a>(
 pub(in crate::kernel) struct HeldBeforeLoop {
     /// The memory a pass starts with: a block made since is the pass's own.
     pub(in crate::kernel) start: SymbolicMemory,
-    pub(in crate::kernel) blocks: Vec<(Address, AllocationSize)>,
+    pub(in crate::kernel) blocks: std::sync::Arc<Vec<(Address, AllocationSize)>>,
     /// The head's values of the locals it does not follow, which may point into
     /// one of them, or into a block an earlier pass made.
-    pub(in crate::kernel) values: BTreeSet<AddressBase>,
+    pub(in crate::kernel) values: std::sync::Arc<BTreeSet<AddressBase>>,
     /// Those of the loop around this one.
     pub(in crate::kernel) outer: Option<std::sync::Arc<Self>>,
 }
@@ -856,9 +872,37 @@ pub(super) fn held_before_loop(
     let values = head.unfollowed.values().map(|value| value.base.clone());
     Some(std::sync::Arc::new(HeldBeforeLoop {
         start: head.body.memory().clone(),
-        blocks,
-        values: values.collect(),
+        blocks: blocks.into(),
+        values: values.collect::<BTreeSet<_>>().into(),
         outer,
+    }))
+}
+
+impl LoopHead {
+    /// Whether a pass starts with `held` for this loop itself.
+    pub(super) fn starts_with(&self, held: &std::sync::Arc<HeldBeforeLoop>) -> bool {
+        let is = |other: &Option<std::sync::Arc<HeldBeforeLoop>>| {
+            other
+                .as_ref()
+                .is_some_and(|other| std::sync::Arc::ptr_eq(other, held))
+        };
+        is(&self.body.held_before_loop) && !is(&self.entry.held_before_loop)
+    }
+}
+
+/// What the code after the loop of `head` starts with, on a way out that freed
+/// none of the blocks the loop took: a pointer that the passes may have changed
+/// may name any of them. `around` is what the loop around it has left.
+pub(super) fn held_after_loop(
+    head: &LoopHead,
+    around: Option<std::sync::Arc<HeldBeforeLoop>>,
+) -> Option<std::sync::Arc<HeldBeforeLoop>> {
+    let held = head.body.held_before_loop.as_ref()?;
+    Some(std::sync::Arc::new(HeldBeforeLoop {
+        start: held.start.clone(),
+        blocks: held.blocks.clone(),
+        values: held.values.clone(),
+        outer: around,
     }))
 }
 

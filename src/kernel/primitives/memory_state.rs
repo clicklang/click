@@ -15574,10 +15574,10 @@ impl ExecutionState {
                 return;
             }
             let unmarked = self.clone();
-            self.note_possibly_freed(held.blocks.clone());
+            self.note_possibly_freed((*held.blocks).clone());
             // The marks write nothing, so what is held covers what it did.
             self.continue_held_since(&unmarked);
-            for value in &held.values {
+            for value in held.values.iter() {
                 self.maybe_freed
                     .insert(value.clone(), crate::kernel::loops::FreedMark::Freed);
             }

@@ -1350,8 +1350,14 @@ fn walk_held_before_loop<S: VariableSubstitution + ?Sized>(
             .blocks
             .iter()
             .map(|(at, bytes)| (s.pointer(at), s.allocation_size(bytes)))
-            .collect(),
-        values: held.values.iter().map(value).collect(),
+            .collect::<Vec<_>>()
+            .into(),
+        values: held
+            .values
+            .iter()
+            .map(value)
+            .collect::<BTreeSet<_>>()
+            .into(),
         outer: held
             .outer
             .as_deref()

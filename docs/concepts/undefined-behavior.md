@@ -419,6 +419,17 @@ A pointer that a fact shows null or live, as `z == 0 or z == g` does while the f
 still owns `g`, is usable after the free too
 (`mdtests/a_pointer_an_invariant_shows_null_or_live_is_used_after_a_pass_frees_another_block.md`).
 
+The same holds for a free after the loop: a pointer local that a pass may assign
+counts as freed from the first free of a block that the function held before the
+loop, until it is assigned again
+(`mdtests/a_pointer_a_loop_may_assign_is_not_used_after_a_later_free.md`), unless the
+loop's resources or invariants say which block it is, or that it is null where the
+loop ends
+(`mdtests/a_pointer_a_loop_leaves_null_is_used_after_a_later_free.md`,
+`mdtests/a_pointer_into_a_live_array_that_a_loop_moves_is_used_after_a_free.md`). In
+`while (p) { n = p->next; free(p); p = n; }`, `invariant n == 0 or n == p` says that
+`n` is null after the loop. Only locals are followed so, not cells such as `a[0]`.
+
 A pointer read from a cell is still followed to its block when the cell was
 inside a folded resource that later calls were not given. When `b->p` is freed,
 the values read from it before those calls count as freed too, also past stores
@@ -435,8 +446,6 @@ the same condition, split the proof on the condition before the first of the two
 
 This does not yet cover:
 
-- a pointer saved before a loop that some pass may assign, when a call or a free
-  after the loop ends the block it named;
 - a value read from a cell before more than 16 calls, stores, loops and branch
   joins, counted over all arms, during which a folded resource held the cell.
   Older values than that stay usable after the free;

@@ -1905,9 +1905,15 @@ fn join_loop_exits(
             // The marks write nothing, so what is held covers what it did.
             state.continue_held_since(&exit);
         }
-        // The path goes on in the pass around this loop, if there is one.
+        // The path goes on in the pass around this loop, if there is one. What
+        // this exit did not free, a free after the loop may.
+        let held = state.held_before_loop.take();
         state.held_before_loop = head.entry.held_before_loop.clone();
         state.note_blocks_held_before_loop(&head.entry);
+        if held.is_some_and(|held| head.starts_with(&held)) {
+            let around = state.held_before_loop.take();
+            state.held_before_loop = overwritten_locals::held_after_loop(head, around);
+        }
         *state = with_equal_pointers_freed(state.clone(), facts, context.as_ref(), assumptions);
     }
     let exit_state = exits.first()?.0.clone();
@@ -6793,8 +6799,12 @@ pub(super) fn prepare_loop_top_state(
     body_state
         .resources()
         .publish_memory_changes_from(&before_views, assumptions);
-    // What the head says of its pointers, for a body whose free may end one.
-    let known_at_head = match overwritten_locals::may_free_a_block(body, &calls) {
+    // What the head says of its pointers. A free in the body, or one after the
+    // loop, may end the block of one.
+    let names_blocks = overwritten_locals::may_free_a_block(body, &calls)
+        || overwritten_locals::forgets_a_pointer(&body_state, body, &escaped)
+        || !resource_specs.is_empty();
+    let known_at_head = match names_blocks {
         true => Some(known_under_invariants(
             &body_state,
             &entry_state,
@@ -6849,8 +6859,10 @@ pub(super) fn prepare_loop_top_state(
         changed_by_passes: BTreeSet::new(),
     };
     if let Some(known) = &known_at_head {
-        head.body.held_before_loop =
-            overwritten_locals::held_before_loop(&head, definitions, known);
+        let held = overwritten_locals::held_before_loop(&head, definitions, known);
+        head.top.held_before_loop = held.clone();
+        head.guard.held_before_loop = held.clone();
+        head.body.held_before_loop = held;
     }
     Ok(head)
 }
