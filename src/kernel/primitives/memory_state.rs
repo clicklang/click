@@ -6772,9 +6772,11 @@ impl SymbolicMemory {
         for aliased in &aliased_blocks {
             std::sync::Arc::make_mut(&mut self.blocks).remove(aliased);
         }
-        std::sync::Arc::make_mut(&mut self.heap)
-            .deallocated_allocations
-            .insert(pointer.clone(), bytes.clone());
+        let freed = &mut std::sync::Arc::make_mut(&mut self.heap).deallocated_allocations;
+        for earlier in crate::kernel::eval::names_before_kept_calls(pointer, kept, assumptions) {
+            freed.insert(earlier, bytes.clone());
+        }
+        freed.insert(pointer.clone(), bytes.clone());
         // Statuses recorded under an aliased spelling of this same allocation
         // die with it: keeping them would let loads through that spelling see
         // uninitialized or zeroed-after-free knowledge nobody retired.

@@ -283,8 +283,25 @@ a known unsound gap. After `r = keep(p)`, where `keep` takes one list and gives
 back another, or after a loop that frees some nodes and links the others into
 `r`, a use of `p` is accepted although the first node may have been freed.
 
+A pointer read from a cell is still followed to its block when the cell was
+inside a folded resource that later calls were not given. When `b->p` is freed,
+the values read from it before those calls count as freed too, also past stores
+to other memory the function owns
+(`mdtests/a_pointer_read_before_calls_that_kept_its_box_folded_is_freed_through_the_box.md`,
+`mdtests/a_pointer_read_before_calls_that_kept_its_box_folded_outlives_another_box.md`).
+This only refuses uses: that `b->p` kept its value across the call is not
+known to a proof.
+
 This does not yet cover:
 
+- a value read from a cell before more than 16 calls, stores, loops and branch
+  joins during which a folded resource held the cell. Older values than that
+  stay usable after the free;
+- a cell in a folded resource across a loop that makes a call and does not
+  declare its resources. When the loop declares them, the use is refused;
+- a cell that a folded resource reaches only through memory or through a
+  resource inside it, such as `o->in->p` where the box at `o` contains the box
+  at `o->in`;
 - a cell read after a store into the same array, such as `a[i]` after `a[0] = r`;
 - an owned cell read after a loop that neither declares its resources nor states
   the cell's value. `invariant b->p == p` keeps the value, and the use is refused;
