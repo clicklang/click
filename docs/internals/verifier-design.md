@@ -376,6 +376,16 @@ guarded requirement on the prepared step. A path fragment, or a caller
 expression whose substitution would introduce additional obligations, needs
 its own proof.
 
+A `fold` prepares each body clause with its kernel proposition, introduction
+chain and outstanding evaluation conditions. Check those conditions when the
+clause opens, where earlier entries are available. Even a reflexive equality
+can owe a nonzero divisor. For a clause paired with its instantiated source,
+both the implicit closer and a single `by` open the kernel goal directly.
+A written `requires` entry still states its own proposition. Keep the source for
+diagnostics and expansion, including distinct statements for a named predicate
+and its unfolded definition. A spelling recovered from an older fact can
+include extra conjuncts or refer to another state and still needs checking.
+
 Measure lowering at the operation that does the work. Skipping a spelling in
 one strategy can leave the next strategy paying for the same goal. Verify
 the printed proof with implicit search disabled.
