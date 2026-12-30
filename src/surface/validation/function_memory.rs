@@ -708,7 +708,8 @@ fn check_expression(
         | SyntaxTerm::ResourceWildcard
         | SyntaxTerm::RegionResult(_)
         | SyntaxTerm::RegionAllocation(_)
-        | SyntaxTerm::RegionParameter { .. } => return Err(()),
+        | SyntaxTerm::RegionParameter { .. }
+        | SyntaxTerm::RegionResource { .. } => return Err(()),
         SyntaxTerm::TypeValue(_)
         | SyntaxTerm::TypeOf(_)
         | SyntaxTerm::IntegerLiteral(_)

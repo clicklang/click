@@ -2,13 +2,14 @@
 set -euo pipefail
 
 if [[ $# != 2 ]]; then
-    echo "Usage: $0 /path/to/json-c-checkout {version|array-list|array-index|array-delete-tail|array-delete-invalid|string-length|string-data|string-getter}" >&2
+    echo "Usage: $0 /path/to/json-c-checkout {version|array-list|array-index|array-delete-tail|array-delete-invalid|string-length|string-data|string-getter|printbuf|encode-null|encode-boolean|encode-string-plain}" >&2
     exit 2
 fi
 
 integration_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 checkout=$1
 sidecars=("$2.click")
+sources_json=''
 case $2 in
     version)
         source_file=json_c_version.c
@@ -48,8 +49,28 @@ case $2 in
             string-data-const-heap-payload.click
         )
         ;;
+    printbuf)
+        source_file=printbuf.c
+        source_options='{"projection": "dependency-closure", "functions": ["printbuf_reset", "printbuf_free"]}'
+        ;;
+    encode-null)
+        source_file=json_object.c
+        source_options='{"projection": "dependency-closure", "functions": ["json_object_to_json_string_length"]}'
+        ;;
+    encode-boolean)
+        sources_json='{"printbuf.c": {"projection": "dependency-closure", "functions": ["printbuf_reset", "printbuf_free"]}, "json_object.c": {"projection": "dependency-closure", "functions": ["json_object_boolean_to_json_string", "json_object_to_json_string_length"]}}'
+        sidecars=(encode-boolean-top.click encode-boolean.click printbuf.click)
+        ;;
+    encode-string-plain)
+        source_file=json_object.c
+        source_options='{"projection": "dependency-closure", "functions": ["json_object_string_to_json_string"]}'
+        ;;
     *) echo "Unknown json-c proof: $2" >&2; exit 2 ;;
 esac
+
+if [[ -z $sources_json ]]; then
+    sources_json="{\"$source_file\": $source_options}"
+fi
 
 revision=05180c1fa385eb39274cf0a17223da1b82832773
 work_dir=$(mktemp -d)
@@ -71,7 +92,7 @@ cat > "$work_dir/source/click.project.json" <<JSON
       "compiler": "/usr/bin/gcc",
       "env": {"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
       "args": ["-D_GNU_SOURCE", "-DJSON_C_DLL", "-I.", "-I../build"],
-      "sources": {"$source_file": $source_options}
+      "sources": $sources_json
     }
   }
 }

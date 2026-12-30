@@ -10441,6 +10441,9 @@ pub(super) struct HeapMemory {
     /// resource it returned about them. An allocation this function makes itself has a heap
     /// block of its own; see [`SymbolicMemory::is_new_heap_object`].
     pub(super) returned_allocations: HashedOrdSet<Address>,
+    /// The starts of blocks a call returned that it was given none to return,
+    /// so that they are none the caller held before the call.
+    pub(super) made_by_calls: HashedOrdSet<Address>,
     /// Pointers a call returned that may be to a new block it was given, and the
     /// records it returned that may hold one. Unlike a pointer in
     /// `returned_allocations`, such a pointer may also be an older one.
@@ -10471,6 +10474,10 @@ impl std::hash::Hash for HeapMemory {
         if !self.returned_allocations.is_empty() {
             "returned_allocations".hash(state);
             self.returned_allocations.hash(state);
+        }
+        if !self.made_by_calls.is_empty() {
+            "made_by_calls".hash(state);
+            self.made_by_calls.hash(state);
         }
         if !self.possibly_returned_arguments.is_empty() {
             "possibly_returned_arguments".hash(state);
@@ -10527,6 +10534,7 @@ impl HeapMemory {
             pending_reallocations,
             reallocating_blocks: _,
             returned_allocations: _,
+            made_by_calls: _,
             possibly_returned_arguments: _,
             effective_types: _,
             sealed_allocations,
@@ -10566,6 +10574,7 @@ impl HeapMemory {
             reallocating_blocks: _,
             returned_allocations,
             possibly_returned_arguments,
+            made_by_calls,
             effective_types,
             sealed_allocations,
             holds_copied_unwritten,
@@ -10606,6 +10615,7 @@ impl HeapMemory {
                 &other.possibly_returned_arguments,
                 &base.possibly_returned_arguments,
             )
+            && made_by_calls.eq_relative_to(&other.made_by_calls, &base.made_by_calls)
             && effective_types.eq_relative_to(&other.effective_types, &base.effective_types)
             && sealed_allocations
                 .eq_relative_to(&other.sealed_allocations, &base.sealed_allocations)
@@ -12623,6 +12633,10 @@ pub struct MintLog {
     /// The instance each mint drew its fields for, where they all belong to
     /// one, written by the step that made the mint.
     instances: imbl::HashMap<crate::kernel::model_fields::MintId, InstanceId>,
+    /// The name a called contract gives the resource instance each call mint
+    /// handed back, with that instance: written by the call that made the
+    /// mint. A tactic or lemma application, which runs no call, writes none.
+    handed_back: imbl::HashMap<crate::kernel::model_fields::MintId, (Arc<str>, InstanceId)>,
 }
 
 #[derive(Clone, Debug)]
@@ -12644,6 +12658,15 @@ impl MintLog {
     /// exactly one: one lookup.
     pub fn instance(&self, mint: crate::kernel::model_fields::MintId) -> Option<InstanceId> {
         self.instances.get(&mint).copied()
+    }
+
+    /// The callee contract's name for the resource instance the call mint
+    /// `mint` handed back, with that instance: one lookup.
+    pub fn handed_back(
+        &self,
+        mint: crate::kernel::model_fields::MintId,
+    ) -> Option<&(Arc<str>, InstanceId)> {
+        self.handed_back.get(&mint)
     }
 
     /// What a model-field variable this path minted stands for: one lookup.
@@ -13059,6 +13082,20 @@ impl ExecutionState {
             }
         }
         self.mint_log.record_origins(origins, true);
+    }
+
+    /// Records that the call which made `mint` handed back `identity` as the
+    /// resource its callee's contract names `binder`.
+    pub fn record_handed_back(
+        &mut self,
+        mint: crate::kernel::model_fields::MintId,
+        binder: &str,
+        identity: InstanceId,
+    ) {
+        crate::instrumentation::record_deterministic_work(1);
+        self.mint_log
+            .handed_back
+            .insert(mint, (Arc::from(binder), identity));
     }
 
     /// Stand for a path that went on to `path`: a function-exit frontier

@@ -58,6 +58,7 @@ how far it is trusted:
 | [`click::rust::i8` ... `click::rust::usize`](#clickrusti8-through-clickrustusize) | `import click::rust::u32;`; named by path in Rust core-method contracts | specification |
 | [`click::rust::option`](#clickrustoption) | `import click::rust::option;` | specification |
 | [`click::rust::result`](#clickrustresult) | `import click::rust::result;` | specification |
+| [`click::rust::deque`](#clickrustdeque) | `import click::rust::deque;` | specification |
 | [`click::rust::vec`](#clickrustvec) | `import click::rust::vec;` | specification, with trusted axioms |
 | [`click::rust::slice`](#clickrustslice) | `import click::rust::slice;` | specification |
 | [`click::rust::str`](#clickruststr) | `import click::rust::str;`, or with a Rust sidecar's `&str` value | specification |
@@ -11288,6 +11289,25 @@ import it with `import click::rust::result::{unwrap_or};`.
 
 **Verified use:** [`result-values/results.click`](https://github.com/clicklang/click/blob/master/design/charon-trial/result-values/results.click).
 
+## `click::rust::deque`
+
+The primitive type `VecDeque<T>` records the elements in order from the
+front to the back. `deque::count` counts live elements. `deque::item`
+observes a logical position starting at zero. Its value outside that
+range is unspecified. The [method contracts](#vecdequet-methods)
+relate these observations across operations. There is no extensionality
+axiom and the model gives no access to the underlying buffer.
+
+```click
+type VecDeque<T>;
+
+function count<T>(v: VecDeque<T>) -> uint64;
+
+function item<T>(v: VecDeque<T>, i: uint64) -> T;
+```
+
+**Verified use:** [Deque slots](https://github.com/clicklang/click/blob/master/design/charon-trial/indexed-owners/items.click).
+
 ## `click::rust::vec`
 
 Source: `library/rust/vec.click`, `import click::rust::vec;`.
@@ -11656,8 +11676,9 @@ any whitespace between two non-whitespace bytes.
 
 ## Rust core interfaces
 
-The Rust importer appends `library/rust/core.interface.click` or
-`library/rust/index.interface.click` when an import calls one of its methods,
+The Rust importer appends `library/rust/core.interface.click`,
+`library/rust/borrowed.interface.click` or `library/rust/index.interface.click`
+when an import calls one of its methods,
 and writes each generic `extern fn` block out at each element type a call
 names, `Vec::push<u32>`. A block no call names is dropped. The integer
 core-method contracts are in [Rust integer methods](#rust-integer-methods).
@@ -12207,6 +12228,128 @@ fn SliceMut::split_at_mut::end_half<T>(v: &mut Vec<T>, slot: SliceMut<T>) {
 [returning descendants](https://github.com/clicklang/click/blob/master/design/charon-trial/deep-splits/ranges.rs)
 and [Rust import tests](https://github.com/clicklang/click/blob/master/tests/rust_import.rs).
 
+### `VecDeque<T>` methods
+
+`VecDeque<T>` owns its storage and each live element's resource.
+The [logical model](#clickrustdeque) uses front-relative indices even
+when the physical buffer wraps. A push needs room for one more element.
+A pop returns `None` for an empty deque and moves the removed element's
+resource into the result otherwise. The two index methods reuse
+`element_view` and `element_loan` from the [indexing interface](#vect-methods).
+Both require an in-bounds index. Expiry of the exclusive loan restores
+the deque with the final contents of that slot and preserves every
+other element. Cleanup recursively checks the remaining elements.
+
+```click
+type VecDeque<T> {
+    abstract;
+}
+
+fn VecDeque::drop<T>(v: VecDeque<T>) {
+    drops VecDeque<T>(v);
+}
+
+fn VecDeque::new<T>() -> VecDeque<T> {
+    produces VecDeque<T>(result);
+    ensures click::rust::deque::count(result) == 0u64;
+}
+
+fn VecDeque::len<T>(v: &VecDeque<T>) -> usize {
+    views *v;
+    views VecDeque<T>(*v);
+    ensures result == click::rust::deque::count(old(*v));
+}
+
+// Moving at the front shifts the logical indices of the retained items.
+fn VecDeque::push_front<T>(v: &mut VecDeque<T>, x: T) {
+    owns *v;
+    consumes VecDeque<T>(*v);
+    moves_in T(x);
+    produces VecDeque<T>(*v);
+    requires click::rust::deque::count(*v) < 18446744073709551615u64;
+    ensures click::rust::deque::count(*v) == click::rust::deque::count(old(*v)) + 1;
+    ensures click::rust::deque::item(*v, 0u64) == x;
+    ensures forall (k: usize) { k < click::rust::deque::count(old(*v)) implies click::rust::deque::item(*v, k + 1) == click::rust::deque::item(old(*v), k) };
+}
+
+fn VecDeque::pop_front<T>(v: &mut VecDeque<T>) -> Option<T> {
+    owns *v;
+    consumes VecDeque<T>(*v);
+    produces VecDeque<T>(*v);
+    moves_out Option<T>(result);
+    ensures click::rust::deque::count(old(*v)) == 0u64 implies *v == old(*v);
+    ensures click::rust::deque::count(old(*v)) == 0u64 implies result == Option<T>::None;
+    ensures 0u64 < click::rust::deque::count(old(*v)) implies click::rust::deque::count(*v) == click::rust::deque::count(old(*v)) - 1;
+    ensures 0u64 < click::rust::deque::count(old(*v)) implies result == Option<T>::Some(click::rust::deque::item(old(*v), 0u64));
+    ensures forall (k: usize) { k < click::rust::deque::count(*v) implies click::rust::deque::item(*v, k) == click::rust::deque::item(old(*v), k + 1) };
+}
+
+// Moving at the back preserves the logical indices of the retained items.
+fn VecDeque::push_back<T>(v: &mut VecDeque<T>, x: T) {
+    owns *v;
+    consumes VecDeque<T>(*v);
+    moves_in T(x);
+    produces VecDeque<T>(*v);
+    requires click::rust::deque::count(*v) < 18446744073709551615u64;
+    ensures click::rust::deque::count(*v) == click::rust::deque::count(old(*v)) + 1;
+    ensures click::rust::deque::item(*v, click::rust::deque::count(old(*v))) == x;
+    ensures forall (k: usize) { k < click::rust::deque::count(old(*v)) implies click::rust::deque::item(*v, k) == click::rust::deque::item(old(*v), k) };
+}
+
+fn VecDeque::pop_back<T>(v: &mut VecDeque<T>) -> Option<T> {
+    owns *v;
+    consumes VecDeque<T>(*v);
+    produces VecDeque<T>(*v);
+    moves_out Option<T>(result);
+    ensures click::rust::deque::count(old(*v)) == 0u64 implies *v == old(*v);
+    ensures click::rust::deque::count(old(*v)) == 0u64 implies result == Option<T>::None;
+    ensures 0u64 < click::rust::deque::count(old(*v)) implies click::rust::deque::count(*v) == click::rust::deque::count(old(*v)) - 1;
+    ensures 0u64 < click::rust::deque::count(old(*v)) implies result == Option<T>::Some(click::rust::deque::item(old(*v), click::rust::deque::count(*v)));
+    ensures forall (k: usize) { k < click::rust::deque::count(*v) implies click::rust::deque::item(*v, k) == click::rust::deque::item(old(*v), k) };
+}
+
+fn VecDeque::index<T>(v: &VecDeque<T>, i: usize) -> &T {
+    views *v;
+    views VecDeque<T>(*v) as backing;
+    requires i < click::rust::deque::count(*v);
+    projects element_view<VecDeque<T>, T>(result, old(*v)) from backing;
+    ensures *result == click::rust::deque::item(old(*v), i);
+}
+
+fn VecDeque::index::on_expiry<T>(v: &VecDeque<T>, i: usize, slot: &T) {
+    views *v;
+    consumes element_view<VecDeque<T>, T>(slot, *v);
+}
+
+fn VecDeque::index_mut<T>(v: &mut VecDeque<T>, i: usize) -> &mut T {
+    owns *v;
+    consumes VecDeque<T>(*v);
+    requires i < click::rust::deque::count(*v);
+    produces element_loan<VecDeque<T>, T>(v, i, result, old(*v));
+    produces *result;
+    moves_out T(*result);
+    ensures *v == old(*v);
+    ensures *result == click::rust::deque::item(old(*v), i);
+}
+
+// Return the final value and its resources to the same slot. Here old
+// names the state immediately before the loan ends.
+fn VecDeque::index_mut::on_expiry<T>(v: &mut VecDeque<T>, i: usize, slot: &mut T, before: VecDeque<T>) {
+    consumes element_loan<VecDeque<T>, T>(v, i, slot, before);
+    consumes *slot;
+    moves_in T(*slot);
+    owns *v;
+    produces VecDeque<T>(*v);
+    ensures click::rust::deque::count(*v) == click::rust::deque::count(before);
+    ensures click::rust::deque::item(*v, i) == old(*slot);
+    ensures forall (k: usize) { k < click::rust::deque::count(*v) and k != i implies click::rust::deque::item(*v, k) == click::rust::deque::item(before, k) };
+}
+```
+
+**Verified use:** [Deque operations and nested cleanup](https://github.com/clicklang/click/blob/master/design/charon-trial/indexed-owners/items.rs),
+[proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/indexed-owners/items.click)
+and [Rust import tests](https://github.com/clicklang/click/blob/master/tests/rust_import.rs).
+
 ### `Vec<T>` methods
 
 ```click
@@ -12214,8 +12357,7 @@ type Vec<T> {
     abstract;
 }
 fn Vec::drop<T>(v: Vec<T>) {
-    consumes Vec<T>(v);
-    requires forall (i: usize) { i < click::rust::vec::len(v) implies drop_ready<T>(click::rust::vec::get(v, i)) };
+    drops Vec<T>(v);
 }
 
 fn Vec::new<T>() -> Vec<T> {
@@ -12315,8 +12457,10 @@ caller. Popping an empty vector returns `None`. Removing an element at
 its resource, leaves the earlier elements in place and shifts every later
 element left by one.
 
-Drop consumes the vector and its remaining elements. The library
-template asks for `drop_ready<T>(x)` at every initialized position.
+The library clause `drops Vec<T>(v)` consumes the owner and requires
+each initialized element `x` to be ready for destruction. The
+[indexed owner declaration](../../concepts/library-interfaces.md)
+specifies which positions are live and how to read them.
 At an enum with a [custom destructor](../rust.md#dropping-owned-elements)
 this expands to the value preconditions of `Destruct::drop_glue` at `x`.
 For a surrounding enum it matches the active variant and requires
