@@ -316,13 +316,20 @@ pub(in crate::kernel) fn position_order(
     terms.sort_by_key(|term| term.coefficient);
     match terms.as_slice() {
         [] => Some(StoredConditionTerm::constant(constant >= 0)),
-        // The unsigned reading of a signed word can show its sign.
-        [scaled]
-            if scaled.coefficient > 0 && constant >= 0 && index_is_nonnegative(scaled, decide) =>
-        {
-            Some(StoredConditionTerm::constant(true))
+        [scaled] => {
+            let order = nonnegative(scaled, constant)?;
+            // The unsigned reading of a signed word can show its sign. A bound
+            // that is decided as it stands is returned: the path records it.
+            let shown_unsigned = scaled.coefficient > 0
+                && constant >= 0
+                && decide(&order) != Some(true)
+                && index_is_nonnegative(scaled, decide);
+            Some(if shown_unsigned {
+                StoredConditionTerm::constant(true)
+            } else {
+                order
+            })
         }
-        [scaled] => nonnegative(scaled, constant),
         [lower, upper]
             if upper.format == lower.format && upper.coefficient == -lower.coefficient =>
         {
