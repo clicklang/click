@@ -1,6 +1,6 @@
-//! Compose the checked destructors reached through the initialized
-//! elements of an indexed owner. Each declaration supplies its own
-//! bound and projection. The active constructor chooses the payloads.
+//! Compose the checked destructors reached from dropped arguments and
+//! initialized elements. Each indexed owner supplies its own bound and
+//! projection. The active constructor chooses the payloads.
 
 use super::rust_generic_functions::instance_contract;
 use super::rust_trait_objects::{Spanned, error_at, is_ident, matching, split_clauses};
@@ -57,10 +57,19 @@ pub(super) fn prepare(
     Ok(())
 }
 
-struct IndexedDrop {
-    owner: IndexedOwner,
-    caller: String,
-    element: String,
+enum Receiver {
+    Collection {
+        owner: IndexedOwner,
+        element: String,
+    },
+    Input {
+        ty: String,
+    },
+}
+
+struct DropRule {
+    kind: Receiver,
+    caller: usize,
     receiver: String,
     /// Insert the guard just before the closing brace.
     at: usize,
@@ -71,9 +80,12 @@ struct IndexedDrop {
 #[derive(Default)]
 pub(super) struct DropContracts {
     pub(super) implementations: Vec<usize>,
+    /// A generic name includes every type argument. Share it across
+    /// the receivers dropped by the same instance.
+    callers: Vec<String>,
     /// Source order for editing, indexed by the consumed resource type for
     /// recursive uses. A use can precede the declaration it needs.
-    rules: Vec<IndexedDrop>,
+    rules: Vec<DropRule>,
     collections: BTreeMap<String, usize>,
 }
 
@@ -101,13 +113,40 @@ impl DropContracts {
         }
         let mut caller = crate::languages::rust::names::qualified_name(owner.cleanup.split("::"));
         crate::languages::rust::names::push_type_argument(&mut caller, element);
-        self.rules.push(IndexedDrop {
-            owner,
-            caller,
+        self.rules.push(DropRule {
+            kind: Receiver::Collection {
+                owner,
+                element: element.to_owned(),
+            },
+            caller: self.callers.len(),
             at,
-            element: element.to_owned(),
             receiver: receiver.clone(),
         });
+        self.callers.push(caller);
+        Ok(())
+    }
+
+    pub(super) fn register_inputs(
+        &mut self,
+        caller: String,
+        inputs: &BTreeMap<usize, String>,
+        parameters: &[String],
+        at: usize,
+        position: &SourcePosition,
+    ) -> Result<(), ClickError> {
+        crate::instrumentation::record_deterministic_work(caller.len() + inputs.len());
+        for (&slot, ty) in inputs {
+            let receiver = parameters
+                .get(slot)
+                .ok_or_else(|| error_at(position, "missing generic destructor argument"))?;
+            self.rules.push(DropRule {
+                kind: Receiver::Input { ty: ty.clone() },
+                caller: self.callers.len(),
+                at,
+                receiver: receiver.clone(),
+            });
+        }
+        self.callers.push(caller);
         Ok(())
     }
 
@@ -150,19 +189,23 @@ impl DropContracts {
                 position,
             };
             let mut guard = Vec::new();
-            let token = |t| (t, position.clone());
-            guards.write_collection(
-                id,
-                &[token(Token::Ident(rule.receiver.clone()))],
-                0,
-                &mut guard,
-            )?;
+            let value = [(Token::Ident(rule.receiver.clone()), position.clone())];
+            let subject = match &rule.kind {
+                Receiver::Collection { element, .. } => {
+                    guards.write_collection(id, &value, 0, &mut guard)?;
+                    element
+                }
+                Receiver::Input { ty } => {
+                    guards.write(id, ty, &value, 0, &mut guard)?;
+                    ty
+                }
+            };
             if effects[id].callbacks.is_empty() {
                 return Err(error_at(
                     position,
                     format!(
-                        "no consuming destructor in collection element `{}`",
-                        display_rust_names(&rule.element)
+                        "no consuming destructor in `{}`",
+                        display_rust_names(subject)
                     ),
                 ));
             }
@@ -170,11 +213,12 @@ impl DropContracts {
                 edits.push((rule.at, guard));
             }
         }
+        let mut direct = vec![Vec::new(); self.callers.len()];
         for (rule, effect) in self.rules.into_iter().zip(effects) {
-            callbacks
-                .entry(rule.caller)
-                .or_default()
-                .extend(effect.callbacks);
+            direct[rule.caller].extend(effect.callbacks);
+        }
+        for (caller, edges) in self.callers.into_iter().zip(direct) {
+            callbacks.entry(caller).or_default().extend(edges);
         }
 
         let mut output = Vec::with_capacity(source.len());
@@ -215,7 +259,7 @@ struct DropEffects {
 /// still contributes its callback to termination and assumption reporting.
 struct ElementGuards<'a> {
     drops: &'a DropContracts,
-    outer: &'a IndexedDrop,
+    outer: &'a DropRule,
     indices: Vec<Spanned>,
     enums: &'a EnumInstances,
     methods: &'a BTreeMap<String, ConsumingMethod<'a>>,
@@ -244,7 +288,7 @@ impl ElementGuards<'_> {
         if let Some(&id) = self.drops.collections.get(owner) {
             self.effects[caller]
                 .callbacks
-                .insert(self.drops.rules[id].caller.clone());
+                .insert(self.drops.callers[self.drops.rules[id].caller].clone());
             self.write_collection(id, value, depth, out)?;
         } else if let Some(instance) = self.enums.get(owner)
             && !instance.declaration.has_drop
@@ -291,7 +335,9 @@ impl ElementGuards<'_> {
         depth: usize,
         out: &mut Vec<Spanned>,
     ) -> Result<(), ClickError> {
-        let rule = &self.drops.rules[id];
+        let Receiver::Collection { owner, element } = &self.drops.rules[id].kind else {
+            unreachable!("only collection rules have indexed elements")
+        };
         let token = |t| (t, self.position.clone());
         let count = self.indices.len();
         let mut name = if count == 0 {
@@ -322,14 +368,14 @@ impl ElementGuards<'_> {
             crate::instrumentation::record_deterministic_work(value.len());
             out.extend_from_slice(value);
         };
-        projection(rule.owner.length, out);
+        projection(owner.length, out);
         out.push(token(Token::RParen));
         out.push(token(Token::Ident("implies".into())));
         let mut item = Vec::new();
-        projection(rule.owner.element, &mut item);
+        projection(owner.element, &mut item);
         item.extend([token(Token::Comma), index, token(Token::RParen)]);
         let before = out.len();
-        self.write(id, &rule.element, &item, depth, out)?;
+        self.write(id, element, &item, depth, out)?;
         if out.len() == before {
             out.truncate(start);
             self.indices.truncate(count);
@@ -528,7 +574,7 @@ impl ConsumingMethod<'_> {
     }
 }
 
-/// A container supplies exactly the selected owner's resource. Each
+/// A drop supplies exactly the selected owner's resource. Each
 /// additional requirement must depend on the value alone. Restrict the
 /// grammar so instantiation can neither read a caller's memory nor capture
 /// a free name under a quantifier.
@@ -540,7 +586,7 @@ fn value_guard(
     let refuse = || {
         error_at(
             method.first().map_or(position, |t| &t.1),
-            "collection element cleanup requires `fn drop_glue(self)` with only value preconditions and optional `ensures true`",
+            "consuming cleanup requires `fn drop_glue(self)` with only value preconditions and optional `ensures true`",
         )
     };
     if !is_ident(method.first(), "fn")

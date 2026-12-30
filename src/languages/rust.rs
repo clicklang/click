@@ -41,6 +41,8 @@ pub type EnumInstances = std::collections::BTreeMap<String, EnumInstance>;
 pub struct ValueTypes {
     pub carriers: std::collections::BTreeMap<String, crate::kernel::TypeParameterName>,
     pub enums: EnumInstances,
+    /// Entry values subject to a checked destructor at each instance.
+    pub generic_drops: std::sync::Arc<schema::GenericDrops>,
     /// Shared with the parser after lowering the definitions and their callers.
     pub returned_loans: std::sync::Arc<std::collections::BTreeMap<String, LoanResult>>,
     /// Companion instances reached only through a generic function.

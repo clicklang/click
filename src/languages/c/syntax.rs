@@ -6454,8 +6454,8 @@ fn align_up(offset: u32, alignment: u32) -> Option<u32> {
 /// The address of `field` within the struct at `base`. The member is its own
 /// subobject (`design/pointer-subobject-bounds.md`): arithmetic from its
 /// address stays inside it, and an access through it may not reach a sibling
-/// at an adjacent address. A union member is not narrowed; union members
-/// overlap by design.
+/// at an adjacent address. An embedded union is not narrowed as a member of its
+/// struct; each of its members is.
 fn member_pointer(base: CExpression, field: &RecordField) -> CExpression {
     let member = offset_field_pointer(base, field.offset_bytes());
     if field.interface_type.union_name().is_some() || field.byte_width == 0 {
@@ -18990,13 +18990,9 @@ impl Parser {
                 )));
             }
             let pointer = offset_field_pointer(base.clone(), field.offset_bytes);
-            let pointer = if field.interface_type.array_length().is_some() {
-                CExpression::Subobject {
-                    pointer: Box::new(pointer),
-                    width: field.byte_width,
-                }
-            } else {
-                pointer
+            let pointer = CExpression::Subobject {
+                pointer: Box::new(pointer),
+                width: field.byte_width,
             };
             return Ok((pointer, field.interface_type, field.pointee_constant, None));
         }

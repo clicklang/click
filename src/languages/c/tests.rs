@@ -5942,14 +5942,18 @@ fn c_tagged_union_member_addresses_preserve_member_type_and_offset() {
     assert_eq!(union_name, "payload");
     assert!(matches!(
         pointer.as_ref(),
-        syntax::CExpression::UnionAddress {
-            pointer,
-            union_name,
-        } if union_name == "payload"
-            && matches!(
+        syntax::CExpression::Subobject { pointer, width: 4 }
+            if matches!(
                 pointer.as_ref(),
-                syntax::CExpression::PointerOffsetBytes { bytes, .. }
-                    if *bytes == payload_offset
+                syntax::CExpression::UnionAddress {
+                    pointer,
+                    union_name,
+                } if union_name == "payload"
+                    && matches!(
+                        pointer.as_ref(),
+                        syntax::CExpression::PointerOffsetBytes { bytes, .. }
+                            if *bytes == payload_offset
+                    )
             )
     ));
 
@@ -5969,7 +5973,12 @@ fn c_tagged_union_member_addresses_preserve_member_type_and_offset() {
     };
     assert!(matches!(
         pointer.as_ref(),
-        crate::kernel::ProgramExpression::PointerOffsetBytes { bytes, .. } if *bytes == payload_offset.into()
+        crate::kernel::ProgramExpression::Subobject { pointer, width: 4 }
+            if matches!(
+                pointer.as_ref(),
+                crate::kernel::ProgramExpression::PointerOffsetBytes { bytes, .. }
+                    if *bytes == payload_offset.into()
+            )
     ));
 
     let address_pointer = functions

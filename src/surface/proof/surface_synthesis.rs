@@ -589,7 +589,7 @@ fn parameter_struct_cast(
         )),
         target_type: ProgramType::struct_type(struct_name).ptr(),
         integer_mode: crate::kernel::IntegerCastMode::Standard,
-        pointee_struct_size: Some(layout.size_bytes()),
+        pointee_struct_size: layout.size().bytes(),
         pointee_volatile: false,
         pointee_constant: false,
         explicit_qualification: false,
@@ -743,25 +743,19 @@ fn synthesize_struct_loadable_segment(
         else {
             continue;
         };
-        let Some(end) = start
-            .checked_add(bytes)
-            .filter(|end| *end <= owner.layout.size_bytes())
-        else {
+        let Some(end) = start.checked_add(bytes).filter(|end| {
+            // A symbolic size bounds nothing here: the span is spelled
+            // from the owner's address either way.
+            let size = owner.layout.size().bytes();
+            size.is_none_or(|size| *end <= size)
+        }) else {
             continue;
         };
         for (name, field) in owner.layout.fields() {
-            if start != field.offset_bytes() {
+            if field.offset().bytes() != Some(start) {
                 continue;
             }
-            let slot_end = owner
-                .layout
-                .fields()
-                .values()
-                .map(crate::languages::interface::RecordField::offset_bytes)
-                .filter(|offset| *offset > field.offset_bytes())
-                .min()
-                .unwrap_or_else(|| owner.layout.size_bytes());
-            if end != slot_end
+            if Some(end) != owner.layout.field_slot_end(field)
                 || field.array_shape().is_some()
                 || matches!(
                     field.interface_type(),
@@ -839,7 +833,7 @@ fn field_pointer_bases(
             if width == 0 {
                 continue;
             }
-            let field_pointer = owner.pointer.offset_by_bytes(field.offset_bytes());
+            let field_pointer = owner.pointer.offset_by_layout(field.offset());
             let loaded = match state.memory().load(&field_pointer) {
                 ExpressionOutcome::Value(ProgramValue::Pointer(loaded)) => loaded,
                 // Contract memory can keep a pointer field as the
@@ -872,7 +866,7 @@ fn field_pointer_bases(
                     field: field_name.clone(),
                     field_type: Some(field.interface_type()),
                     lowered: lowered.clone(),
-                    offset_bytes: field.offset_bytes().into(),
+                    offset_bytes: field.offset(),
                 },
                 lowered,
                 pointer: loaded,
@@ -7630,7 +7624,7 @@ fn raise_predicate_pointer_argument(
             expression: Box::new(address),
             target_type: pointer.program_type(),
             integer_mode: crate::kernel::IntegerCastMode::Standard,
-            pointee_struct_size: Some(layout.size_bytes()),
+            pointee_struct_size: layout.size().bytes(),
             pointee_volatile: false,
             pointee_constant: false,
             explicit_qualification: false,
@@ -9545,7 +9539,7 @@ fn declared_cell_type(
                 .fields()
                 .iter()
                 .find_map(|(_, field)| {
-                    let field_pointer = owner.pointer.offset_by_bytes(field.offset_bytes());
+                    let field_pointer = owner.pointer.offset_by_layout(field.offset());
                     (field_pointer.base == pointer.base
                         && crate::kernel::offsets_have_same_canonical_form(
                             &field_pointer.offset,
@@ -9553,9 +9547,9 @@ fn declared_cell_type(
                         ))
                     .then(|| {
                         if field.struct_name().is_some()
-                            && let Some((_, _, nested_type, _)) = owner
-                                .layout
-                                .scalar_field_at_byte_offset(field.offset_bytes())
+                            && let Some(offset) = field.offset().bytes()
+                            && let Some((_, _, nested_type, _)) =
+                                owner.layout.scalar_field_at_byte_offset(offset)
                         {
                             nested_type.to_kernel_type()
                         } else {
@@ -11182,7 +11176,7 @@ pub(super) fn synthesize_surface_resource_subject(
                     .structs
                     .get(name)
                     .or_else(|| owners.prepared_record_layouts.get(name))
-                    .map(|layout| layout.size_bytes())
+                    .and_then(|layout| layout.size().bytes())
             }) == Some(range.element_width())
             && matches!(base, SyntaxTerm::RegionResult(_))
         {
@@ -11922,7 +11916,7 @@ fn synthesize_member_array_range(
         };
         let Some((name, field, index)) = owner.layout.fields().iter().find_map(|(name, field)| {
             let element_type = scalar_array_field_element_type(field)?;
-            let from = offset.checked_sub(field.offset_bytes())?;
+            let from = offset.checked_sub(field.offset().bytes()?)?;
             (element_type.byte_width() == width && from < field.byte_width() && from % width == 0)
                 .then(|| (name, field, from / width))
         }) else {
@@ -12271,14 +12265,7 @@ fn field_address(
     field_name: String,
     field: &crate::languages::interface::RecordField,
 ) -> SyntaxTerm {
-    let pointer = if field.offset_bytes() == 0 {
-        base.clone()
-    } else {
-        ProgramExpression::PointerOffsetBytes {
-            pointer: Box::new(base.clone()),
-            bytes: field.offset_bytes().into(),
-        }
-    };
+    let pointer = owner_field_pointer(&base, field.offset());
     let read = ProgramExpression::TypedLoad {
         pointer: Box::new(pointer),
         value_type: field.interface_type().to_kernel_type(),
@@ -12293,7 +12280,7 @@ fn field_address(
             field: field_name,
             field_type: Some(field.interface_type()),
             lowered: read.clone(),
-            offset_bytes: field.offset_bytes().into(),
+            offset_bytes: field.offset(),
         }),
         op: CUnaryOp::split(&ProgramExpression::AddressOf(Box::new(read)))
             .expect("an address is a unary C operation")
@@ -12440,7 +12427,7 @@ fn synthesize_parameter_field_pointer_value(
             if !value_type.is_thin_pointer() {
                 continue;
             }
-            let field_pointer = base.offset_by_bytes(field.offset_bytes());
+            let field_pointer = base.offset_by_layout(field.offset());
             let loaded_offset = match state.memory().load(&field_pointer) {
                 ExpressionOutcome::Value(ProgramValue::Pointer(value)) => value.offset.clone(),
                 _ => continue,
@@ -12464,7 +12451,7 @@ fn synthesize_parameter_field_pointer_value(
                     access_class: None,
                     source: Default::default(),
                 },
-                offset_bytes: field.offset_bytes().into(),
+                offset_bytes: field.offset(),
             });
         }
     }
@@ -12477,7 +12464,7 @@ fn synthesize_parameter_field_pointer_value(
             if !value_type.is_thin_pointer() {
                 continue;
             }
-            let field_pointer = owner.pointer.offset_by_bytes(field.offset_bytes());
+            let field_pointer = owner.pointer.offset_by_layout(field.offset());
             let loaded_offset = match state.memory().load(&field_pointer) {
                 ExpressionOutcome::Value(ProgramValue::Pointer(value)) => value.offset.clone(),
                 ExpressionOutcome::Value(ProgramValue::Int32(value)) => {
@@ -12506,7 +12493,7 @@ fn synthesize_parameter_field_pointer_value(
                     access_class: None,
                     source: Default::default(),
                 },
-                offset_bytes: field.offset_bytes().into(),
+                offset_bytes: field.offset(),
             });
         }
     }
@@ -14363,14 +14350,7 @@ fn synthesize_local_aggregate_field(
         .flat_array_parts()
         .map_or(1, |(_, length)| length);
     let base = ProgramExpression::Variable(surface_local_name(name));
-    let lowered_pointer = if field.offset_bytes() == 0 {
-        base.clone()
-    } else {
-        ProgramExpression::PointerOffsetBytes {
-            pointer: Box::new(base.clone()),
-            bytes: field.offset_bytes().into(),
-        }
-    };
+    let lowered_pointer = owner_field_pointer(&base, field.offset());
     let field_expression = SyntaxTerm::Field {
         base: Box::new(SyntaxTerm::ProgramExpression(base)),
         field: field.name().to_string(),
@@ -14383,7 +14363,7 @@ fn synthesize_local_aggregate_field(
             access_class: None,
             source: Default::default(),
         },
-        offset_bytes: field.offset_bytes().into(),
+        offset_bytes: field.offset(),
     };
     if element_count == 1 {
         Some(field_expression)
@@ -14655,7 +14635,7 @@ fn synthesize_local_field_load_matching(
         // object reached through an opaque `void *` keeps a byte-scaled
         // offset that element arithmetic over the struct width would miss.
         let Some((field_name, field)) = owner.layout.fields().iter().find(|(_, field)| {
-            let field_pointer = owner.pointer.offset_by_bytes(field.offset_bytes());
+            let field_pointer = owner.pointer.offset_by_layout(field.offset());
             field_pointer.base == pointer.base
                 && crate::kernel::offsets_have_same_canonical_form(
                     &field_pointer.offset,
@@ -14681,7 +14661,7 @@ fn synthesize_local_field_load_matching(
                 access_class: None,
                 source: Default::default(),
             },
-            offset_bytes: field.offset_bytes().into(),
+            offset_bytes: field.offset(),
         });
     }
     None
@@ -15028,8 +15008,7 @@ fn synthesize_owned_pointer_field(pointer: &Address, state: &ExecutionState) -> 
     let slot = state.locals().aggregate_object_pointer(&name)?;
     let layout = state.locals().aggregate_layout(&name)?;
     let field = layout.fields().iter().find(|field| {
-        field.program_type().is_thin_pointer()
-            && slot.offset_by_bytes(field.offset_bytes()) == address
+        field.program_type().is_thin_pointer() && slot.offset_by_layout(field.offset()) == address
     })?;
     if is_materialized_address(&address) {
         return Some(synthesize_typed_load(
@@ -15043,14 +15022,14 @@ fn synthesize_owned_pointer_field(pointer: &Address, state: &ExecutionState) -> 
         field: field.name().to_string(),
         field_type: None,
         lowered: ProgramExpression::TypedLoad {
-            pointer: Box::new(owner_field_pointer(&base, field.offset_bytes())),
+            pointer: Box::new(owner_field_pointer(&base, field.offset())),
             value_type: field.program_type(),
             volatile: false,
             pointee_constant: false,
             access_class: None,
             source: Default::default(),
         },
-        offset_bytes: field.offset_bytes().into(),
+        offset_bytes: field.offset(),
     })
 }
 
@@ -15483,8 +15462,8 @@ fn array_member_at(
             let (element, length) = field.interface_type().to_kernel_type().flat_array_parts()?;
             let size = field.byte_width().checked_div(length)?;
             (i64::from(size) == byte_width
-                && base.address().offset_by_bytes(field.offset_bytes()) == start)
-                .then_some((element, field.offset_bytes(), size))
+                && base.address().offset_by_layout(field.offset()) == start)
+                .then_some((element, field.offset().bytes()?, size))
         })
 }
 
@@ -17206,34 +17185,26 @@ fn synthesize_member_address_in<Owners: IntoIterator<Item = StructOwner>>(
         return None;
     }
     for owner in owners() {
-        let Some(offset) = pointer
+        let bytes = pointer
             .shared_element_index_from_base_with_width(&owner.pointer, 1)
-            .and_then(|index| index.operand_view().word32_constant())
-        else {
-            continue;
-        };
+            .and_then(|index| index.operand_view().word32_constant());
         let mut matches = owner
             .layout
             .typed_leaf_fields()
             .filter(|(_, field_offset, ty)| {
                 let field = ty.to_kernel_type();
-                *field_offset == offset
-                    && field.byte_width() == width
-                    && (void_view || Some(field) == pointee)
+                let here = match field_offset.bytes() {
+                    Some(field_bytes) => bytes == Some(field_bytes),
+                    None => owner.pointer.offset_by_layout(*field_offset) == *pointer,
+                };
+                here && field.byte_width() == width && (void_view || Some(field) == pointee)
             });
-        let (Some((field_path, _, interface_type)), None) = (matches.next(), matches.next()) else {
+        let (Some((field_path, offset, interface_type)), None) = (matches.next(), matches.next())
+        else {
             continue;
         };
-        let field_pointer = if offset == 0 {
-            owner.base.clone()
-        } else {
-            ProgramExpression::PointerOffsetBytes {
-                pointer: Box::new(owner.base.clone()),
-                bytes: offset.into(),
-            }
-        };
         let field_pointer = ProgramExpression::Subobject {
-            pointer: Box::new(field_pointer),
+            pointer: Box::new(owner_field_pointer(&owner.base, offset)),
             width,
         };
         let read = ProgramExpression::TypedLoad {
@@ -17249,7 +17220,7 @@ fn synthesize_member_address_in<Owners: IntoIterator<Item = StructOwner>>(
             field: field_path.to_owned(),
             field_type: Some(interface_type),
             lowered: read.clone(),
-            offset_bytes: offset.into(),
+            offset_bytes: offset,
         };
         let member = SyntaxTerm::CUnary {
             operand: Box::new(field_term),

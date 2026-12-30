@@ -2077,6 +2077,7 @@ mod tests {
                 records: vec![record.clone()],
                 enums: vec![],
                 enum_templates: Default::default(),
+                generic_drops: Default::default(),
                 value_layouts: vec![],
                 functions: vec![owned.clone()],
             };
