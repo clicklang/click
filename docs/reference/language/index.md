@@ -3533,7 +3533,10 @@ that need not have replaced the resource:
 A named resource whose body hides a pointer and can own an allocation cannot be
 given to a call, which could not record the block as freed
 (`mdtests/a_call_given_a_named_resource_that_hides_a_block_rejected.md`). Give it
-the parts, or a resource without a name.
+the parts, or a resource without a name. It can be given when its body, without
+`match`, owns only memory and allocations at places written without the hidden
+pointer, such as `allocation(o->p, 4)`
+(`mdtests/a_pointer_stays_usable_after_a_call_that_keeps_a_block_beside_a_witness.md`).
 
 A witness that is new may still be the block an earlier pointer is into, and
 nothing says which. All that a call or a loop is given may be in each resource it
