@@ -4750,26 +4750,48 @@ impl PureFactContext {
         pointer: &'a Address,
     ) -> impl Iterator<Item = &'a Address> {
         crate::instrumentation::record_deterministic_work(1);
-        self.exact_pointer_aliases(pointer).filter(move |alias| {
-            let key = if pointer < *alias {
-                StoredConditionTerm::address_equal(pointer, alias)
-            } else {
-                StoredConditionTerm::address_equal(alias, pointer)
-            };
-            self.equality_graph
-                .admitted
-                .pointer_address_sources
-                .get(&key)
-                .is_some_and(|sources| {
-                    sources.iter().any(|source| {
-                        crate::instrumentation::record_deterministic_work(1);
-                        matches!(
-                            source.pointer_equality(),
-                            Some(crate::kernel::PointerEquality::Pointer(_))
-                        )
-                    })
+        self.exact_pointer_aliases(pointer)
+            .filter(move |alias| self.states_same_pointer(pointer, alias))
+    }
+
+    /// The reads that [`Self::stated_same_pointers`] gives for `pointer`, or
+    /// `None` when equalities join it to more than `limit` pointers.
+    pub(in crate::kernel) fn few_stated_same_reads<'a>(
+        &'a self,
+        pointer: &'a Address,
+        limit: usize,
+    ) -> Option<impl Iterator<Item = &'a Address>> {
+        crate::instrumentation::record_deterministic_work(1);
+        self.exact_pointer_aliases(pointer)
+            .nth(limit)
+            .is_none()
+            .then(|| {
+                self.stated_same_pointers(pointer)
+                    .filter(|alias| matches!(alias.base, AddressBase::Load(_)))
+            })
+    }
+
+    /// Whether a fact states `left` and `right` to be one pointer, not only
+    /// equal addresses as a C comparison does.
+    fn states_same_pointer(&self, left: &Address, right: &Address) -> bool {
+        let key = if left < right {
+            StoredConditionTerm::address_equal(left, right)
+        } else {
+            StoredConditionTerm::address_equal(right, left)
+        };
+        self.equality_graph
+            .admitted
+            .pointer_address_sources
+            .get(&key)
+            .is_some_and(|sources| {
+                sources.iter().any(|source| {
+                    crate::instrumentation::record_deterministic_work(1);
+                    matches!(
+                        source.pointer_equality(),
+                        Some(crate::kernel::PointerEquality::Pointer(_))
+                    )
                 })
-        })
+            })
     }
 
     /// The pointers a chain of recorded cross-block equalities joins to
