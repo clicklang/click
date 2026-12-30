@@ -5553,6 +5553,41 @@ impl PureFactContext {
             )
     }
 
+    /// Whether every place the recorded bounds of its indices give an access
+    /// lies in `base[start..end]`, wherever their own bounds leave the ends.
+    /// The distance is taken in exact 64-bit bytes, so `p + 1 + i` with a 64-bit `i` needs no
+    /// 32-bit index. Keyed lookups per index of the distance.
+    fn bounded_access_in_range(
+        &self,
+        pointer: &Address,
+        byte_width: u32,
+        base: &Address,
+        [start, end]: [MachineOperandView<'_>; 2],
+        element_width: u32,
+    ) -> bool {
+        let Some(distance) = pointer.offset_from_base(base) else {
+            return false;
+        };
+        if byte_width == 0 || !distance.has_wide_index() {
+            return false;
+        }
+        let known = |end: MachineOperandView<'_>| {
+            super::exact_signed_constant_view(end, self)
+                .map(|value| (value, value))
+                .or_else(|| self.indexed_constant_interval_view(end, false))
+        };
+        let (Some((_, start)), Some((end, _)), Some((low, high))) = (
+            known(start),
+            known(end),
+            self.indexed_byte_displacement(&distance),
+        ) else {
+            return false;
+        };
+        let element = i128::from(element_width);
+        i128::from(start) * element <= i128::from(low)
+            && i128::from(high) + i128::from(byte_width) <= i128::from(end) * element
+    }
+
     pub(in crate::kernel) fn pointer_access_in_range(
         &self,
         pointer: &Address,
@@ -5594,6 +5629,15 @@ impl PureFactContext {
             let delta = i128::from(at) - i128::from(origin);
             return i128::from(start as i32) <= delta
                 && delta + i128::from(byte_width) <= i128::from(end as i32);
+        }
+        if self.bounded_access_in_range(
+            pointer,
+            byte_width,
+            base,
+            [start.view(), end.view()],
+            element_width,
+        ) {
+            return true;
         }
         // From here on an access's end is exact, or guarded alike.
         let signed_length = |length: u32| i32::try_from(length).is_ok();
