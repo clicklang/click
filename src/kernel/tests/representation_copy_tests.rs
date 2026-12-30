@@ -1,5 +1,4 @@
 use super::*;
-use crate::kernel::test_terms::*;
 
 fn heap_pointer(block: &str) -> Address {
     Address::new(AddressBase::from(block), AddressOffset::constant(0))
