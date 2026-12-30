@@ -15234,8 +15234,12 @@ fn synthesize_proof_byte_pointer_displacement(
 
 /// The concrete byte stride of a typed pointer's pointee, consulting the
 /// active function's struct/record layout tables when the pointee is a
-/// complete struct (since `ProgramType::Struct` carries only the tag).
+/// complete struct (since `ProgramType::Struct` carries only the tag). Zero for
+/// a template's `T`, through which Surface has no step.
 fn synthesis_pointee_width(spelled_type: ProgramType) -> Option<u32> {
+    if spelled_type.pointee_type().is_some_and(has_no_known_size) {
+        return Some(0);
+    }
     if let Some(width) = spelled_type.pointee_width() {
         return Some(width);
     }
@@ -15804,6 +15808,7 @@ fn local_element_name(
     let element_width = match slice_element {
         Some(element) => element.byte_width(),
         None => match base.program_type().pointee_type() {
+            Some(pointee) if has_no_known_size(pointee) => 0,
             Some(pointee) => pointee.byte_width(),
             // A `void *` local has no element stride; it names exactly its
             // own value.
@@ -18172,7 +18177,7 @@ fn synthesize_surface_pointer_expression_routes(
             );
         }
         // Element arithmetic at the declaration's pointee width.
-        if let Some(width) = synthesis_pointee_width(spelled_type)
+        if let Some(width) = synthesis_pointee_width(spelled_type).filter(|width| *width != 0)
             && let Some(index) = synthesis_element_index(pointer, &origin, width)
         {
             let index = raise_pointer_index(&index, &pointer.offset)?;

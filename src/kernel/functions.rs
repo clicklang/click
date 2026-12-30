@@ -6054,6 +6054,19 @@ fn execute_verified_function_applications_with_suspension(
         // with it, whichever arm it was in. The ensures may show that a fold it
         // gives back is empty.
         let definitions = interface.composite_resource_definitions();
+        let held_when_called = || {
+            let given = transfer
+                .consumed_inputs
+                .iter()
+                .chain(&transfer.borrowed_inputs);
+            held_with_given(
+                caller_state.resources(),
+                given.map(|input| &input.fact),
+                definitions,
+                &entry_state,
+                &effective_assumptions,
+            )
+        };
         let consumed = || {
             let inputs = transfer.consumed_inputs.iter();
             inputs
@@ -6082,7 +6095,11 @@ fn execute_verified_function_applications_with_suspension(
                 &post_state,
                 &assumptions_with_path_context(&effective_assumptions, &facts, &obligations),
             );
-            post_state.note_possibly_freed(unowned);
+            post_state.note_possibly_freed(with_other_names(
+                unowned,
+                held_when_called,
+                &effective_assumptions,
+            ));
         }
         // A fold the call was lent may own another block when it comes back, and
         // a block it consumed may not be the one it returns.
@@ -6149,7 +6166,11 @@ fn execute_verified_function_applications_with_suspension(
                     None,
                     &known,
                 );
-                post_state.note_possibly_freed(at_equal_fields(unshown, lent, &known));
+                post_state.note_possibly_freed(with_other_names(
+                    at_equal_fields(unshown, lent, &known),
+                    held_when_called,
+                    &known,
+                ));
             },
         );
         describe_after_marks(
@@ -10737,7 +10758,8 @@ pub(super) fn call_kept_ownership(
             vec![],
             (!residual.owned_composite_facts().is_empty() && !definitions.is_empty())
                 .then(|| definitions.clone()),
-        ),
+        )
+        .opening_instances_of(residual, definitions),
         assumptions,
     )
 }
@@ -13150,8 +13172,8 @@ mod given_up_folds;
 pub(in crate::kernel) use given_up_folds::{
     AllocationsByAddress, KeptByLoop, allocations_given_up, at_equal_fields, blocks_by_case,
     blocks_held, blocks_left_unowned, blocks_not_shown_held, blocks_of_folds,
-    blocks_others_may_free, describe_after_marks, folds_given_back, owns_only_definite_blocks,
-    with_fold_facts,
+    blocks_others_may_free, describe_after_marks, folds_given_back, held_with_given,
+    owns_only_definite_blocks, with_fold_facts, with_other_names,
 };
 mod heap_retirement;
 pub(in crate::kernel) use heap_retirement::{
