@@ -454,9 +454,11 @@ This does not yet cover:
   value, such as `b->p` after a call that takes `*(b->p)`, its allocation and
   `owns b->p`. With `views b->p`, or `ensures b->p == old(b->p)`, the use is
   refused;
-- a pointer that `memcpy` copied into or out of memory the function was given,
-  such as `s[0]` after `memcpy(&s[0], &p, sizeof(p))`. After `s[0] = p`, or a
-  copy between the function's own locals, the use is refused;
+- a pointer that `memcpy` copied into memory the function was given, such as
+  `s[0]` after `memcpy(&s[0], &p, sizeof(p))`, when 15 or more writes through
+  another parameter follow the copy. Click looks back through at most 16 memory
+  steps for where the pointer came from. After fewer such writes, after writes
+  to `s` itself, or after `s[0] = p`, the use is refused;
 - a pointer whose block a call may have freed through an abstract resource, such
   as `p` after `fin(p)` under `consumes own(p)`, where `own` is abstract. Click
   cannot see that `own` holds the block. If the contract also takes
