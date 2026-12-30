@@ -8341,7 +8341,8 @@ fn resource_clause_to_resource_spec_with_metadata(
                             lower(inner, result_type)?
                         }
                         (_, Some(Contract(lower) | Body(lower)))
-                            if resource_argument_has_division(inner) =>
+                            if resource_argument_has_division(inner)
+                                || resource_argument_steps_a_record(inner, *ty) =>
                         {
                             lower(inner, result_type)?
                         }
