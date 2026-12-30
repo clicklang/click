@@ -17004,6 +17004,42 @@ fn shared_rebased_wide_bounds(
     Some((shifted(start), shifted(end)))
 }
 
+/// `delta + bound`, where a cut at `delta` ends. The constants of
+/// `(i - 1) + 1` are added up, so the piece after `p[i - 1]` starts at `i`, as
+/// the code that reads it says. The word is the same: `+` wraps.
+fn cut_edge(
+    delta: MachineOperandView<'_>,
+    bound: MachineOperandView<'_>,
+) -> SharedMachineIntegerTerm {
+    let add =
+        |left, right| crate::kernel::assumptions::index_binary(MachineBinaryOp::Add, left, right);
+    if let Some(bound) = bound.word32_constant()
+        && let Some((MachineIntegerType::Int32, MachineBinaryOp::Add, [left, right])) =
+            delta.binary()
+    {
+        let total = |constant: u32| KernelTerm::int32_literal(constant.wrapping_add(bound));
+        let (constant, rest, leads) = match (left.word32_constant(), right.word32_constant()) {
+            (Some(constant), _) => (total(constant), right, true),
+            (_, Some(constant)) => (total(constant), left, false),
+            _ => {
+                return add(
+                    delta,
+                    MachineOperandView::Shared(&KernelTerm::int32_literal(bound)),
+                );
+            }
+        };
+        let constant = MachineOperandView::Shared(&constant);
+        return if constant.word32_constant() == Some(0) {
+            rest.retain(MachineIntegerType::Int32)
+        } else if leads {
+            add(constant, rest)
+        } else {
+            add(rest, constant)
+        };
+    }
+    add(delta, bound)
+}
+
 pub(in crate::kernel) fn split_memory_range(
     available: &MemoryRange,
     required: &MemoryRange,
@@ -17166,16 +17202,8 @@ pub(in crate::kernel) fn split_memory_range(
                 })
             })
     }?;
-    let required_start = crate::kernel::assumptions::index_binary(
-        MachineBinaryOp::Add,
-        base_delta.operand_view(),
-        required.start_operand(),
-    );
-    let required_end = crate::kernel::assumptions::index_binary(
-        MachineBinaryOp::Add,
-        base_delta.operand_view(),
-        required.end_operand(),
-    );
+    let required_start = cut_edge(base_delta.operand_view(), required.start_operand());
+    let required_end = cut_edge(base_delta.operand_view(), required.end_operand());
     let keeps_prefix = assumptions.decide_boolean_operand(
         crate::kernel::assumptions::index_comparison(
             CompareRelation::Equal,

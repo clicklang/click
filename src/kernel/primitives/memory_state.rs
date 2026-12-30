@@ -5278,8 +5278,8 @@ fn call_havoc_keeps_cell(
 }
 
 /// Whether a call is shown to write no byte of an access: the caller still owns
-/// all of it, or the write set misses it. What the caller owns is one index
-/// lookup, so it is asked before any search for a separation. Whole parameter
+/// all of it, or the write set misses it. What the caller owns is two index
+/// lookups, so it is asked before any search for a separation. Whole parameter
 /// runs are filtered by the flat caller frame already; this also covers what a
 /// partial borrow leaves of one.
 fn call_misses_access(
@@ -5291,6 +5291,12 @@ fn call_misses_access(
 ) -> bool {
     kept.is_some_and(|kept| {
         assumptions.access_held_by_owned_member(&kept.residual, pointer, extent)
+            // The member may be written over an equal pointer.
+            || extent.bytes().is_some_and(|bytes| {
+                kept.residual
+                    .kept_range_via_address_class(pointer, bytes, assumptions, false)
+                    .is_some()
+            })
     }) || extent.bytes().is_some_and(|bytes| {
         assumptions.ranges_directly_disjoint_from_access(mutable_ranges, pointer, bytes)
     }) || assumptions.ranges_proven_disjoint_from_access(mutable_ranges, pointer, extent)

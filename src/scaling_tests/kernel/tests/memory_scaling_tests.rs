@@ -1976,6 +1976,97 @@ fn a_kept_range_base_equality_is_proved_once_per_fact_set() {
     assert_constant_plus_log_growth("asking a kept range's base equality again", &repeats, 16.0);
 }
 
+/// A call keeps the value of `d[i]` that the caller holds as `a[i..8]` with
+/// `d == a`. One index lookup finds the piece: other objects, other pieces of
+/// `a` and other names for it add nothing but the index's depth. A cell no
+/// piece holds is dropped without visiting the pieces.
+#[test]
+fn a_call_finds_the_kept_piece_of_an_equal_pointer_by_one_lookup() {
+    const A: u64 = 6_200_000;
+    const D: u64 = 6_200_001;
+    const INDEX: u64 = 6_200_002;
+    for (grown, held) in [
+        ("objects", true),
+        ("pieces", true),
+        ("names", true),
+        ("objects", false),
+        ("pieces", false),
+    ] {
+        let mut samples = Vec::new();
+        for size in [16u64, 64, 256] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let index = int32_var(Variable(INDEX));
+            let equal = |other: u64| {
+                Proposition::condition_is(
+                    StoredConditionTerm::address_equal(
+                        &external_object(other),
+                        &external_object(A),
+                    ),
+                    true,
+                )
+            };
+            let mut facts = PureFactContext::new()
+                .assume_proposition(equal(D))
+                .assume_condition_field(
+                    root_condition::signed_less_equal(int32_literal(5), index.clone()),
+                    true,
+                )
+                .assume_condition_field(
+                    root_condition::signed_less_equal(index.clone(), int32_literal(7)),
+                    true,
+                );
+            let start = external_object(A)
+                .offset_by_elements(crate::kernel::MachineOperandView::Shared(&index), 4);
+            let mut owners = vec![ResourceFact::own_memory(external_range(A, 0, 4))];
+            if held {
+                owners.push(ResourceFact::own_memory(
+                    crate::kernel::test_terms::int32_literal_range(start.clone(), 0, 1),
+                ));
+            }
+            for other in 0..size {
+                match grown {
+                    "objects" => {
+                        owners.push(ResourceFact::own_memory(external_range(other + 1, 0, 4)))
+                    }
+                    "pieces" => {
+                        let first = 16 + 2 * u32::try_from(other).unwrap();
+                        owners.push(ResourceFact::own_memory(external_range(
+                            A,
+                            first,
+                            first + 1,
+                        )));
+                    }
+                    _ => facts = facts.assume_proposition(equal(other + 1)),
+                }
+            }
+            let residual =
+                ResourceContext::new_with_equalities(&facts).unchecked_with_facts(owners);
+            residual.admit_memory_input(&facts);
+            let kept = CallKeptOwnership::new(
+                residual,
+                CallKeptRanges::new(ResourceContext::new(), Vec::new(), None),
+                &facts,
+            );
+            let cell = external_object(D)
+                .offset_by_elements(crate::kernel::MachineOperandView::Shared(&index), 4);
+            let value = crate::kernel::test_terms::int32_literal_value(29);
+            let memory = SymbolicMemory::new().store(cell.clone(), value.clone());
+            // The callee's object is not known to be another one.
+            let written = [external_range(3_000_000, 0, 16)];
+            let (after, work) = crate::instrumentation::measure_deterministic_work(|| {
+                memory.with_call_memory_havoc(Variable(3_000_001), &written, &facts, Some(&kept))
+            });
+            assert_eq!(after.known_value(&cell), held.then_some(value));
+            samples.push((size as usize, work));
+        }
+        assert_constant_plus_log_growth(
+            &format!("keeping an equal name's cell, {grown}, held={held}"),
+            &samples,
+            16.0,
+        );
+    }
+}
+
 /// A cell of an object the queried range is spelled through an alias of is
 /// inside the range, so it is never separate from it. `arena + 16` against
 /// `x[4..5)` of four-byte elements under `arena == x` is decided from the
