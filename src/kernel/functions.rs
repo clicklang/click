@@ -16814,6 +16814,7 @@ fn prepare_contract_resource_transfer_unexplained(
     if purpose.lends()
         && let Some(events) = &caller_state.population_effects.creation
     {
+        let authorities = direct_authority_anchors(interface);
         for checked in &checked_required_resources {
             if checked.role != ResourceTransferRole::Consume {
                 continue;
@@ -16823,6 +16824,14 @@ fn prepare_contract_resource_transfer_unexplained(
             };
             let description = ResourceDescription::from_instance(instance);
             if !events.tracks_population(&description) {
+                // The callee counts this member, but the caller holds it under
+                // an equal name that its own count does not have.
+                if authorities.contains_key(instance.name()) {
+                    return Ok(Err(RuntimeError::FunctionContract(format!(
+                        "named helper consumption refused: {}",
+                        crate::kernel::population_authority::storage_creation::CreationRefusal::MissingMembers
+                    ))));
+                }
                 continue;
             }
             let scope = events
