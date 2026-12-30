@@ -431,6 +431,7 @@ pub(crate) use memory_state::placing_kept_range;
 pub(in crate::kernel) use memory_state::{
     DroppedBytes, WholeUnwrittenObject, dropped_ranges_entering, join_dropped_objects,
 };
+pub(in crate::kernel) use memory_state::{JoinedPaths, JoinedPointer, JoinedWhere};
 pub(in crate::kernel) use memory_state::{byte_offset_bounds, indexed_byte_bounds};
 pub use memory_state::{
     held_operand_fingerprint, held_operand_read_identity, recorded_integer_of, value_holds_operand,
@@ -12389,6 +12390,12 @@ pub struct ExecutionState {
     /// Blocks standing for a pointer some loop pass may have left freed: the
     /// head's or the exit's unknown value of a local. Using one is refused.
     pub(super) maybe_freed: PersistentMap<AddressBase, super::loops::FreedMark>,
+    /// Blocks standing for the unknown value a local got where paths joined,
+    /// with the pointers it held on them. It selects nothing but a refusal.
+    pub(super) joined_from: PersistentMap<AddressBase, Arc<[JoinedPointer]>>,
+    /// For such a block, what each of the paths had freed when they joined. Dropped
+    /// once a call may have freed a block. It only lifts a refusal.
+    pub(super) joined_paths: PersistentMap<AddressBase, Arc<JoinedPaths>>,
     /// Suspended worker calls and modular invocation obligations on this C
     /// path. The owning completion facts live in the resource context.
     pub(super) thread_ledger: Option<super::threads::ThreadLedger>,
@@ -12520,6 +12527,8 @@ impl ExecutionState {
             held_since: _,
             kept_since: _,
             maybe_freed: _,
+            joined_from: _,
+            joined_paths: _,
             thread_ledger,
             mutex_ledger,
             preserves_mutex_protocols,

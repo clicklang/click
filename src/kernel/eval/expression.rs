@@ -1235,7 +1235,14 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
         && state.maybe_freed.contains_key(address.atom())
         && !address
             .export()
-            .is_ok_and(|address| known_null(address, assumptions))
+            .is_ok_and(|address| known_null_or_live(state, &address, assumptions))
+    {
+        return Some(UndefinedBehavior::FreedPointerUse);
+    }
+    if state.joined_from.contains_key(address.atom())
+        && address
+            .export()
+            .is_ok_and(|address| joined_value_may_be_freed(state, &address, assumptions))
     {
         return Some(UndefinedBehavior::FreedPointerUse);
     }
@@ -1342,6 +1349,58 @@ fn freed_allocation_told_by_folded_owner(
         .into_iter()
         .fold(assumptions.clone(), PureFactContext::assume_proposition);
     freed_allocation_at(state, address, &told)
+}
+
+/// Whether one of the pointers that `address`, the unknown value of a join,
+/// stands for is freed by now. A pointer does not count if this path knows that it
+/// differs from the value, or that it came from an arm not taken. Nor does any if
+/// the value is known to be one that is not freed. One lookup, and the pointers
+/// the joins recorded.
+fn joined_value_may_be_freed(
+    state: &ExecutionState,
+    address: &Address,
+    assumptions: &PureFactContext,
+) -> bool {
+    if state.has_no_stale_pointers() || known_null_or_live(state, address, assumptions) {
+        return false;
+    }
+    let joined = Address::new(address.base.clone(), AddressOffset::constant(0));
+    let decided = |condition: &StoredConditionTerm| {
+        decide_stored_with_facts(assumptions, &ExecutionFacts::new(), condition)
+    };
+    let refuted = |condition: &StoredConditionTerm, had: bool| decided(condition) == Some(!had);
+    let Some(values) = state.values_joined_in(&address.base, &refuted) else {
+        return true;
+    };
+    let equal = |value: &Address| {
+        decided(&super::operators::pointer_equality_condition(
+            joined.clone(),
+            value.clone(),
+        ))
+    };
+    // A C comparison says only that the addresses differ, and then the pointers do.
+    let differs = |value: &Address| {
+        let apart =
+            super::operators::program_pointer_comparison_condition(joined.clone(), value.clone());
+        equal(value) == Some(false) || decided(&apart) == Some(false)
+    };
+    let is_freed = |state: &ExecutionState, value: &Address| {
+        state.maybe_freed.contains_key(&value.base)
+            || freed_allocation_at(state, value, assumptions).is_some()
+    };
+    let (freed, usable): (Vec<_>, Vec<_>) = values.iter().partition(|value| {
+        // Another path may have freed it, not the one that held it. The end of a
+        // local is never only another path's.
+        state.memory().is_ended_local_block(&value.pointer.base)
+            || is_freed(state, &value.pointer)
+                && state
+                    .as_on_path_of(value)
+                    .is_none_or(|on_path| is_freed(&on_path, &value.pointer))
+    });
+    freed.into_iter().any(|value| !differs(&value.pointer))
+        && !usable
+            .into_iter()
+            .any(|value| equal(&value.pointer) == Some(true))
 }
 
 /// The most pointers a read is followed to through the writes that may have
@@ -1470,6 +1529,36 @@ fn ended_allocation_at(
         place = state.read_before_kept(&earlier, &mut member, assumptions);
     }
     None
+}
+
+/// The most pointers stated to be one pointer that are asked whether they are live.
+const SAME_POINTERS_ASKED: usize = 8;
+
+/// Whether the facts of this path say that `place` is null, or in an object that
+/// is still live, or one of the two, as `z == 0 or z == p` does. A pointer stated
+/// to be the same one may show it, as `q + i` does of `z == q + i`. Keyed lookups.
+fn known_null_or_live(
+    state: &ExecutionState,
+    place: &Address,
+    assumptions: &PureFactContext,
+) -> bool {
+    let shown = |known: &PureFactContext| {
+        super::operators::is_shown_live_or_null(state, place, known)
+            || known
+                .stated_same_pointers(place)
+                .take(SAME_POINTERS_ASKED)
+                .any(|same| super::operators::is_shown_live_or_null(state, same, known))
+    };
+    if shown(assumptions) {
+        return true;
+    }
+    if !assumptions.has_disjunction_facts() {
+        return false;
+    }
+    let null = super::operators::pointer_is_null_condition(place.clone());
+    let otherwise = Proposition::condition_is(null, false);
+    let otherwise = assumptions.clone().assume_proposition(otherwise);
+    otherwise.is_inconsistent() || shown(&otherwise)
 }
 
 /// Whether the facts of this path say that `place` is null.

@@ -221,7 +221,11 @@ holds its allocation, under any pointer known to be equal
 
 A symbolic pointer the verifier cannot tie to a freed block keeps its ordinary
 meaning, with one exception below. That includes a pointer returned by a call
-whose contract does not say which block it points into.
+whose contract does not say which block it points into. If an `ensures` names a
+pointer that the result is or may be, as `result == q or result == 0` does, the
+result is freed once that pointer is
+(`mdtests/a_pointer_a_call_may_return_is_not_used_after_its_block_is_freed.md`,
+`mdtests/a_pointer_a_call_may_return_is_used_after_another_block_is_freed.md`).
 
 When a call takes the allocation at `x` and returns one, `ensures result != x`
 says that the block at `x` did not come back, so it counts as freed
@@ -248,6 +252,40 @@ converted. Write `ensures result == x` where it holds
 `mdtests/a_pointer_is_stepped_after_a_call_that_returns_its_block.md`). The same
 holds after a loop whose passes make such a call
 (`mdtests/a_pointer_is_not_usable_after_a_loop_that_may_replace_its_block.md`).
+
+Where branches join, or a loop with several ways out ends, a local that holds a
+different pointer on each path may be any of them. It is freed once one of those
+is, unless this path knows that the two differ, as inside `if (z != p)`
+(`mdtests/a_pointer_one_arm_took_is_used_before_its_block_is_freed.md`,
+`mdtests/a_pointer_compared_unequal_to_a_block_is_used_after_that_block_is_freed.md`).
+Inside `if (z == q)`, split the proof with `if z == p { ... } else { ... }`. A pointer
+that came from an arm whose condition is known to have been false does not count,
+so `if (c) { z = p; }` leaves `z` usable under `if (!c)` after `free(p)`
+(`mdtests/a_pointer_one_arm_took_is_used_where_that_arm_was_not_taken.md`). This
+needs `branch` or a proof `if`, and a condition with one path for each truth
+value, which `c && d` is not. If a second flag `d` rules the arm out, write what ties
+the two as `requires c == 0 or d == 0; requires c != 0 or d != 0;`. If the contract lists
+the cases instead, as `(c == 0 and d != 0) or (c != 0 and d == 0)` does, state
+`have c == 0;` before the use
+(`mdtests/a_pointer_one_arm_took_is_used_where_a_second_flag_rules_that_arm_out.md`,
+`mdtests/a_pointer_one_arm_took_is_not_used_where_a_second_flag_allows_that_arm.md`).
+A block that only one path freed does not count for the
+pointer the other path kept, so `if (c) { refill(b); x = b->p; }` leaves `x` usable
+where `refill` frees the old `b->p`. That lasts until a call or `free` frees a block
+this function did not allocate, which could be the block of either path. To use `x` after
+that, split the proof before the `if`, with the rest in each arm
+(`mdtests/a_pointer_is_used_after_one_path_replaced_its_block.md`,
+`mdtests/a_pointer_is_used_after_a_break_that_replaced_its_block.md`,
+`mdtests/a_pointer_is_not_used_after_a_box_that_one_path_refilled_frees_its_block.md`).
+If only facts of one arm say that a pointer is to a block that arm freed, as a call's
+`ensures b->p == old(b->p)` may, it counts as freed after the join too
+(`mdtests/a_pointer_that_only_one_arm_knows_freed_is_not_used_after_the_join.md`,
+`mdtests/a_joined_pointer_that_only_its_arm_knows_freed_is_not_used.md`,
+`mdtests/a_joined_pointer_that_each_arm_read_again_is_used.md`).
+The arms are followed
+back to at most 64 pointers; a local that joins more counts as freed after any
+free. A memory cell that the arms leave different is not covered, which is a known
+unsound gap.
 
 A cell the function owns or views across a free keeps its value, so a pointer
 read from it afterwards is tied to the block as it was before: under
@@ -450,7 +488,6 @@ This does not yet cover:
   Older values than that stay usable after the free;
 - a cell held before a store through another folded resource, when that one is
   folded again at the free;
-- a value read in only one arm of an `if` and used after it;
 - a value read from a cell of a folded resource before another block was freed;
 - a pointer that moved from the cell of one folded resource to the cell of
   another between two calls, and is freed through the second;
