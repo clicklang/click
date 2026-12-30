@@ -5118,3 +5118,4 @@ generated in resource bodies. Speed not measured.
 - 07:07 (real, 12-30): merged #8263 554+557 (33rd tonight). #8264 queued.
 - 07:14 (real, 12-30): 550 = 87e9b6eca3 read, PR opened with auto-merge; 23 has the hash. 27 runs a full round for the rest of 515, then C, 501 E.
 - 07:15 (real, 12-30): 550 = PR #8266. 17: 561 fix 89 lines: 32 wrong refused, 0 of 2,641 lost → full round. 552: 16 of 16 wrong refused, 0 of 108 lost → own small PR. 533: 27 of 801 lost where the function doesn't own the other pointer (16 need one invariant per field, 11 rightly refused), 0 where it owns; one mdtest is the USER's earlier choice → ask later.
+- 07:19 (real, 12-30): 498 = c1ea593006 read, Clippy checked, PR opened with auto-merge; conflicts in one line with #8266 (550): whichever lands second needs a merge.
