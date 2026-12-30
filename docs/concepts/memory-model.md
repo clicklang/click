@@ -371,6 +371,17 @@ follow the same rule, and each must also be known to lie inside its object: one
 past the end of an object may be the start of another. Saved words with tag bits
 are never decided from the objects.
 
+A stated `separate(memory(a), memory(b))` says that no byte of one has the
+address of a byte of the other, and it stays known after either object ends. So
+two different objects prove it only where both ranges are shown to lie in live
+objects, and the separation of a live object from a freed block or an ended
+local is refused (`mdtests/a_separation_from_a_freed_block_is_refused.md`), as is
+one whose range leaves its object
+(`mdtests/a_range_past_its_object_is_not_separate.md`). State it while both are
+alive (`mdtests/a_separation_of_living_objects_outlives_them.md`). A local whose
+address the function never takes is separate from every other object at any
+point.
+
 A block a call returns under `allocates(result, n)` may be empty when the
 contract allows `n == 0`, and an empty block may share another's address. Such a
 block needs a byte shown at the comparison too: a readable first cell, or a size

@@ -334,6 +334,15 @@ fn int32_end(position: MachineOperandView<'_>, length: u32) -> SharedMachineInte
     )
 }
 
+/// What a query about two separate resources asks for.
+#[derive(Clone, Copy)]
+enum SeparateBy {
+    /// Different objects, or different bytes of one: what framing a write asks.
+    Object,
+    /// Different addresses, now and after either object ends.
+    Address,
+}
+
 impl PureFactContext {
     /// Whether any `defined` fact about a memory read is held.
     pub(in crate::kernel) fn has_memory_read_defined_facts(&self) -> bool {
@@ -4046,8 +4055,19 @@ impl PureFactContext {
         bounds == Some(true)
     }
 
+    /// Whether a write to one of these resources leaves the other alone. Two
+    /// different objects do, even when one has ended.
     pub(crate) fn proves_resource_separate(&self, left: &Resource, right: &Resource) -> bool {
-        self.proves_resource_separate_inner(left, right)
+        self.proves_resource_separate_inner(left, right, SeparateBy::Object)
+    }
+
+    /// Whether `separate(left, right)` holds as a proof states it: no byte of
+    /// one has the address of a byte of the other. The fact is kept after the
+    /// objects end and decides comparisons of their addresses, so different
+    /// objects are not enough. The state supplies that case for two living
+    /// objects ([`ExecutionState::separates_living_objects`]).
+    pub(crate) fn proves_stated_separation(&self, left: &Resource, right: &Resource) -> bool {
+        self.proves_resource_separate_inner(left, right, SeparateBy::Address)
     }
 
     /// Project one selected separation from the live ownership partition.
@@ -4102,7 +4122,7 @@ impl PureFactContext {
                 .iter()
                 .any(ResourceFact::is_own)
                 && self
-                    .held_member_covering_range(resources, range)
+                    .held_member_covering_range(resources, range, false)
                     .is_some_and(|(_, owner)| !owner.is_string_literal());
         }
         // Finding an operand inside a larger owned member is a memory rule.
@@ -4117,12 +4137,14 @@ impl PureFactContext {
                     .exact_resource_facts(&Resource::Memory(owned.clone()))
                     .iter()
                     .any(ResourceFact::is_own)
-                    || self.held_member_covering_range(resources, owned).is_some();
+                    || self
+                        .held_member_covering_range(resources, owned, false)
+                        .is_some();
             }
         }
         let (Some((left_entry, left_owner)), Some((right_entry, right_owner))) = (
-            self.held_member_covering_range(resources, left_range),
-            self.held_member_covering_range(resources, right_range),
+            self.held_member_covering_range(resources, left_range, false),
+            self.held_member_covering_range(resources, right_range, false),
         ) else {
             return false;
         };
@@ -4152,10 +4174,13 @@ impl PureFactContext {
             .any(|view| view.resource().is_string_literal())
     }
 
-    fn held_member_covering_range<'a>(
+    /// The held member whose bytes hold every byte of `requested`: an owned
+    /// one, or also a viewed one with `include_views`.
+    pub(in crate::kernel) fn held_member_covering_range<'a>(
         &self,
         resources: &'a ResourceContext,
         requested: &MemoryRange,
+        include_views: bool,
     ) -> Option<(u64, &'a MemoryRange)> {
         // Keep symbolic and wide exact ownership on the fast path above.
         // A fixed-size field/range uses the same complete-access membership
@@ -4177,7 +4202,7 @@ impl PureFactContext {
         let pointer = requested.start_pointer();
         for base in additive_base_spellings(&pointer) {
             for alias in std::iter::once(&base).chain(self.exact_pointer_aliases(&base)) {
-                for (entry, range) in resources.owned_memory_members_with_base(alias) {
+                for (entry, range) in resources.memory_members_with_base(alias, include_views) {
                     if self.kept_range_holds_access(range, &pointer, bytes) {
                         return Some((entry, range));
                     }
@@ -4190,7 +4215,12 @@ impl PureFactContext {
         resources.owned_memory_member_covering_access(&pointer, bytes, self)
     }
 
-    fn proves_resource_separate_inner(&self, left: &Resource, right: &Resource) -> bool {
+    fn proves_resource_separate_inner(
+        &self,
+        left: &Resource,
+        right: &Resource,
+        by: SeparateBy,
+    ) -> bool {
         if self.resource_separation_conflicts_with_equalities(left, right) {
             return false;
         }
@@ -4201,9 +4231,15 @@ impl PureFactContext {
         match (left, right) {
             (Resource::Iterated(iterated), Resource::Memory(range))
             | (Resource::Memory(range), Resource::Iterated(iterated)) => {
-                return crate::kernel::iterated::iterated_separate_from_range(
-                    iterated, range, self,
-                );
+                return match by {
+                    SeparateBy::Object => {
+                        crate::kernel::iterated::iterated_separate_from_range(iterated, range, self)
+                    }
+                    SeparateBy::Address => self.proves_stated_separation(
+                        &Resource::Memory(iterated.spanning_range()),
+                        &Resource::Memory(range.clone()),
+                    ),
+                };
             }
             (Resource::Iterated(_), _) | (_, Resource::Iterated(_)) => return false,
             _ => {}
@@ -4252,14 +4288,19 @@ impl PureFactContext {
                 && self.proves_resource_separate_inner(
                     &Resource::Memory(rebased_left.unwrap_or_else(|| left_range.clone())),
                     &Resource::Memory(rebased_right.unwrap_or_else(|| right_range.clone())),
+                    by,
                 )
             {
                 return true;
             }
         }
         if let (Resource::Memory(left), Resource::Memory(right)) = (left, right)
-            && (left.base().blocks_proven_distinct(right.base())
-                || crate::kernel::primitives::symbolic_ranges_disjoint(left, right))
+            && (match by {
+                SeparateBy::Object => left.base().blocks_proven_distinct(right.base()),
+                SeparateBy::Address => {
+                    crate::kernel::primitives::hidden_local_is_apart(left, right)
+                }
+            } || crate::kernel::primitives::symbolic_ranges_disjoint(left, right))
         {
             return true;
         }

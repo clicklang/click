@@ -2182,6 +2182,110 @@ pub(in crate::kernel) fn block_storage_covers(
         })
 }
 
+impl ExecutionState {
+    /// Whether `left` and `right` name bytes of two different objects that
+    /// are both alive in this state.
+    ///
+    /// Two objects alive together have different addresses, and an address
+    /// never changes, so the separation stays true after either one ends. Not
+    /// so for an object that has ended: a later one can be given its address.
+    /// Nor for a range that leaves its object, whose end can be where another
+    /// object starts. Each question is a keyed lookup of the two bases.
+    pub(in crate::kernel) fn separates_living_objects(
+        &self,
+        left: &MemoryRange,
+        right: &MemoryRange,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        let stored = |range: &MemoryRange| {
+            range.with_base(assumptions.equality_graph.storage_address(range.base()))
+        };
+        let (left, right) = (stored(left), stored(right));
+        left.base().blocks_proven_distinct(right.base())
+            && [left, right]
+                .iter()
+                .all(|range| self.holds_living_bytes(range, assumptions))
+    }
+
+    /// Whether a write that must miss a live view does, where the proof has no
+    /// separation to state for it.
+    ///
+    /// The written range and the view are each checked to lie in their object
+    /// where they are used, so different objects are enough here. Where both
+    /// are shown to be alive as well, a proof can state the separation, and it
+    /// is not decided.
+    pub fn write_misses_view(
+        &self,
+        proposition: &Proposition,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        if self
+            .memory()
+            .separates_known_locals(proposition, assumptions)
+        {
+            return true;
+        }
+        proposition
+            .memory_separation()
+            .is_some_and(|(written, viewed)| {
+                let stored =
+                    |range: &MemoryRange| assumptions.equality_graph.storage_address(range.base());
+                stored(written).blocks_proven_distinct(&stored(viewed))
+                    && !crate::kernel::primitives::hidden_local_is_apart(written, viewed)
+                    && !self.separates_living_objects(written, viewed, assumptions)
+            })
+    }
+
+    /// Whether `range` lies in a parameter of a running call, which lives until
+    /// that call returns. The state records a parameter's storage only once its
+    /// address is used, and marks it ended when its call returns.
+    fn own_parameter_covers(&self, range: &MemoryRange) -> bool {
+        let AddressBase::AutomaticLocal { binding, .. } = &range.base().base else {
+            return false;
+        };
+        let (Some(start), Some(bytes)) = (
+            range.start_pointer().offset.as_const(),
+            range.constant_byte_count(),
+        ) else {
+            return false;
+        };
+        binding.is_parameter()
+            && !self.memory().is_ended_local_address(range.base())
+            && binding
+                .program_type()
+                .and_then(super::ProgramType::checked_byte_width)
+                .is_some_and(|width| {
+                    start >= 0
+                        && start
+                            .checked_add(i64::from(bytes))
+                            .is_some_and(|end| end <= i64::from(width))
+                })
+    }
+
+    /// Whether every byte of `range` belongs to an object alive in this state:
+    /// one whose storage this state records, or bytes the function holds.
+    fn holds_living_bytes(&self, range: &MemoryRange, assumptions: &PureFactContext) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        let memory = self.memory();
+        let base = range.base();
+        let recorded = matches!(
+            base.base,
+            AddressBase::StaticObject { .. }
+                | AddressBase::Concrete(_)
+                | AddressBase::AutomaticLocal { .. }
+                | AddressBase::Heap(_)
+        ) && !memory.is_ended_local_address(base)
+            && !memory.is_formed_from_freed_block(base)
+            && block_storage_covers(memory, range, assumptions);
+        recorded
+            || self.own_parameter_covers(range)
+            || self.resources().holds_exactly(range)
+            || assumptions
+                .held_member_covering_range(self.resources(), range, true)
+                .is_some()
+    }
+}
+
 impl super::SymbolicMemory {
     /// Whether `proposition` separates two ranges that lie in different
     /// blocks, once a base known to equal a live local's address is read as
