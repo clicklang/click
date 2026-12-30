@@ -2363,6 +2363,11 @@ pub enum CStatement {
         steps: Vec<u32>,
         site: CSite,
     },
+    /// A `static` declaration, by the objects it declares.
+    DeclareStatic {
+        names: Vec<BindingName>,
+        site: CSite,
+    },
     Skip,
     Break,
     Continue,
@@ -3874,6 +3879,7 @@ impl CStatement {
     pub fn site(&self) -> Option<&CSite> {
         match self {
             Self::EndAggregateLifetimes { site, .. }
+            | Self::DeclareStatic { site, .. }
             | Self::Declare { site, .. }
             | Self::StepValue { site, .. }
             | Self::DeclareStructValue { site, .. }
@@ -3911,6 +3917,7 @@ impl CStatement {
         match self {
             Self::EndAggregateLifetimes { site, .. } => Some(site),
             Self::Declare { site, .. }
+            | Self::DeclareStatic { site, .. }
             | Self::StepValue { site, .. }
             | Self::DeclareStructValue { site, .. }
             | Self::Assign { site, .. }
@@ -4041,6 +4048,9 @@ impl CStatement {
                     names: names.clone(),
                     steps: steps.clone(),
                 }
+            }
+            Self::DeclareStatic { names, .. } => {
+                crate::kernel::program_declare_static(names.clone())
             }
             Self::Skip => crate::kernel::program_skip(),
             Self::Break => crate::kernel::program_break(),
@@ -5107,6 +5117,7 @@ fn validate_function_returns(
         | CStatement::FillArrayTail { .. }
         | CStatement::BuiltinConstantP { .. }
         | CStatement::Skip
+        | CStatement::DeclareStatic { .. }
         | CStatement::Break
         | CStatement::Continue
         | CStatement::Goto { .. }
@@ -5683,6 +5694,7 @@ fn statement_contains_control_transfer(statement: &CStatement) -> bool {
         | CStatement::FillArrayTail { .. }
         | CStatement::BuiltinConstantP { .. }
         | CStatement::Skip
+        | CStatement::DeclareStatic { .. }
         | CStatement::Declare { .. }
         | CStatement::DeclareStructValue { .. }
         | CStatement::Assign { .. }
@@ -7798,10 +7810,17 @@ impl Parser {
         self.compound_literal_declarations.push(Default::default());
     }
 
-    /// The automatic objects the innermost scope declared that something can
-    /// still reach after it: aggregates, whose names convert to their address,
-    /// scalars whose address was taken, and any object whose name hides a
-    /// global or an outer local. Left bound, that object would answer for the
+    /// Whether the name declared here means another object outside its scope.
+    fn hides_an_object(&self, binding: &ScopeBinding) -> bool {
+        binding.previous_visible.is_some()
+            || (binding.source_name.as_deref())
+                .is_some_and(|source| self.is_file_scope_object(source))
+    }
+
+    /// The objects the innermost scope declared that something can still
+    /// reach after it: automatic aggregates, whose names convert to their
+    /// address, automatic scalars whose address was taken, and any object
+    /// whose name hides a global or an outer local. Left bound, that object would answer for the
     /// one its name hid.
     fn scope_objects_reachable_after_it(&self) -> Vec<BindingName> {
         self.scopes
@@ -7812,18 +7831,14 @@ impl Parser {
             .filter(|binding| {
                 crate::instrumentation::record_deterministic_work(1);
                 let name = &binding.kernel_name;
-                name.local_id().is_some()
-                    && (binding.previous_visible.is_some()
-                        || binding
-                            .source_name
-                            .as_deref()
-                            .is_some_and(|source| self.is_file_scope_object(source))
-                        || self.address_taken_variables.contains(name)
-                        || self.local_bit_fields.contains_key(name)
-                        || self
-                            .variable_types
-                            .get(name)
-                            .is_none_or(|ty| !(ty.is_c_arithmetic() || ty.is_pointer())))
+                self.hides_an_object(binding)
+                    || name.local_id().is_some()
+                        && (self.address_taken_variables.contains(name)
+                            || self.local_bit_fields.contains_key(name)
+                            || self
+                                .variable_types
+                                .get(name)
+                                .is_none_or(|ty| !(ty.is_c_arithmetic() || ty.is_pointer())))
             })
             .map(|binding| binding.kernel_name.clone())
             .collect()
@@ -8839,7 +8854,7 @@ impl Parser {
         let kernel_name = match storage {
             LocalStorage::Automatic => self.new_automatic_binding(Some(name.to_owned())),
             LocalStorage::Static => {
-                let kernel_name: BindingName = StaticBindingId::new(
+                let kernel_name: BindingName = StaticBindingId::new_in_scope(
                     StaticBindingOwner::Function(
                         self.binding_function
                             .clone()
@@ -8847,6 +8862,7 @@ impl Parser {
                     ),
                     self.next_static_binding,
                     name.to_owned(),
+                    self.scopes.len() as u32,
                 )
                 .into();
                 self.next_static_binding = self.next_static_binding.saturating_add(1);
@@ -12120,7 +12136,10 @@ impl Parser {
                             .iter()
                             .rev()
                             .flat_map(|scope| scope.iter().rev())
-                            .filter(|binding| binding.kernel_name.local_id().is_some())
+                            .filter(|binding| {
+                                binding.kernel_name.local_id().is_some()
+                                    || self.hides_an_object(binding)
+                            })
                             .map(|binding| binding.kernel_name.clone())
                             .collect(),
                         position,
@@ -12913,9 +12932,11 @@ impl Parser {
             None
         };
 
+        let mut names = Vec::new();
         loop {
             let source_name = self.expect_ident("static local name")?;
             let kernel_name = self.declare_static_name(&source_name)?;
+            names.push(kernel_name.clone());
             if let Some(layout) = &aggregate_struct {
                 let struct_name = declared_struct_tag(layout);
                 if self.peek() == Some(&Token::LBracket) {
@@ -13130,10 +13151,12 @@ impl Parser {
         }
         self.expect(Token::Semicolon)?;
 
-        // Static storage is materialized at function entry. Keeping a no-op in
-        // the statement tree preserves the source declaration's position
-        // without reinitializing the object on every invocation.
-        Ok(CStatement::Skip)
+        // Static storage is materialized at function entry, so the declaration
+        // initializes nothing here. It gives the names their meaning.
+        Ok(CStatement::DeclareStatic {
+            names,
+            site: CSite::NONE,
+        })
     }
 
     fn parse_static_array_initializer(
@@ -14375,6 +14398,7 @@ impl Parser {
                 | CStatement::FillArrayTail { .. }
                 | CStatement::BuiltinConstantP { .. }
                 | CStatement::Skip
+                | CStatement::DeclareStatic { .. }
                 | CStatement::Break
                 | CStatement::Continue
                 | CStatement::Goto { .. }
@@ -14692,6 +14716,7 @@ impl Parser {
             | CStatement::FillArrayTail { .. }
             | CStatement::BuiltinConstantP { .. }
             | CStatement::Skip
+            | CStatement::DeclareStatic { .. }
             | CStatement::Break
             | CStatement::Continue
             | CStatement::Goto { .. }

@@ -5,6 +5,17 @@
 //! it while the lowerer is in use.
 use super::*;
 
+/// The state a clause's names are read in.
+#[derive(Clone, Copy)]
+pub(super) enum ReadPoint<'a> {
+    /// Where the clause stands.
+    Current(Option<&'a ExecutionState>),
+    /// The state recorded at the point an enclosing `at` names, if any is.
+    Recorded(Option<&'a ExecutionState>),
+    /// The function's entry, as `old` reads.
+    Entry(Option<&'a ExecutionState>),
+}
+
 #[derive(Clone)]
 pub(super) struct Declarations<'a> {
     pub(super) source_bindings: Option<syntax::CSourceBindings>,
@@ -146,21 +157,58 @@ impl<'a> Declarations<'a> {
 }
 
 impl Declarations<'_> {
+    /// The state whose bindings type a name read at `read`.
+    fn read_state<'s>(&'s self, read: ReadPoint<'s>) -> Option<&'s ExecutionState> {
+        match read {
+            ReadPoint::Current(_) => self.local_type_state,
+            ReadPoint::Recorded(state) => state.or(self.local_type_state),
+            ReadPoint::Entry(state) => state.or(self.entry_state),
+        }
+    }
+
+    /// The C object `name` spells where `read` reads it. A state knows the
+    /// locals and hiding statics visible in it: after a block's last statement
+    /// those are still the block's, which the next statement's `source_bindings` no longer have.
     pub(super) fn source_binding(
         &self,
         name: crate::kernel::BindingName,
+        read: ReadPoint<'_>,
     ) -> crate::kernel::BindingName {
-        name.named()
-            .and_then(|name| self.source_bindings.as_ref()?.get(name))
-            .map(|(_, binding)| binding.clone())
-            .unwrap_or(name)
+        let Some(source) = name.named() else {
+            return name;
+        };
+        let declared = (self.source_bindings.as_ref()).and_then(|bindings| bindings.get(source));
+        let (state, elsewhere) = match read {
+            ReadPoint::Current(state) => (state, false),
+            ReadPoint::Recorded(state) => (state, state.is_some()),
+            ReadPoint::Entry(state) => (state.or(self.entry_state), true),
+        };
+        if let Some(binding) = state.and_then(|state| state.locals().visible_declaration(source)) {
+            return binding.clone();
+        }
+        match declared {
+            // The state read elsewhere is before this position's declaration,
+            // so the name is the parameter or global it hides, if it hides one.
+            Some(_) if elsewhere && self.declared_outside_body(source) => name,
+            Some((_, binding)) => binding.clone(),
+            None => name,
+        }
+    }
+
+    /// Whether `source` names a parameter, a global or a static.
+    fn declared_outside_body(&self, source: &str) -> bool {
+        let name = crate::kernel::BindingName::Named(source.to_owned());
+        self.program_parameter_types.contains_key(source)
+            || (self.entry_state).is_some_and(|state| state.locals().binds(name.clone()))
+            || (self.global_declarations.as_ref()).is_some_and(|globals| globals.declares(&name))
     }
 
     pub(super) fn declared_pointer_element_type(
         &self,
         name: impl Into<crate::kernel::BindingName>,
+        read: ReadPoint<'_>,
     ) -> Option<ProgramType> {
-        let name = self.source_binding(name.into());
+        let name = self.source_binding(name.into(), read);
         if name == crate::kernel::CONTRACT_RESULT {
             return self.result_type.subscript_type();
         }
@@ -172,7 +220,7 @@ impl Declarations<'_> {
         {
             return Some(element);
         }
-        self.local_type_state
+        self.read_state(read)
             .and_then(|state| {
                 state
                     .local_object_type(&name)
@@ -208,8 +256,9 @@ impl Declarations<'_> {
     pub(super) fn c_variable_type(
         &self,
         name: impl Into<crate::kernel::BindingName>,
+        read: ReadPoint<'_>,
     ) -> Option<ProgramType> {
-        let name = self.source_binding(name.into());
+        let name = self.source_binding(name.into(), read);
         if name == crate::kernel::CONTRACT_RESULT {
             return Some(self.result_type);
         }
@@ -237,7 +286,7 @@ impl Declarations<'_> {
                     .and_then(|declarations| declarations.object_type(&name)),
             })
             .or_else(|| {
-                self.local_type_state
+                self.read_state(read)
                     .and_then(|state| state.local_object_type(&name))
             })
             // A state holds a global once the entry binds it. The declaration
@@ -274,7 +323,7 @@ impl Declarations<'_> {
         {
             return Some(exception_type);
         }
-        let name = self.source_binding(name);
+        let name = self.source_binding(name, typing.read_point());
         if name == crate::kernel::CONTRACT_RESULT {
             return Some(self.result_type);
         }
@@ -296,7 +345,7 @@ impl Declarations<'_> {
                         .map(|value| value.program_type())
                 })
                 .or_else(|| {
-                    self.local_type_state
+                    self.read_state(typing.read_point())
                         .and_then(|state| state.locals().get(&name))
                         .map(|value| value.program_type())
                 })
@@ -326,7 +375,7 @@ impl Declarations<'_> {
                         .and_then(|name| self.entry_values.get_retained(name))
                         .map(|value| value.program_type())
                         .or_else(|| {
-                            self.local_type_state
+                            self.read_state(typing.read_point())
                                 .and_then(|state| state.locals().get(&name))
                                 .map(|value| value.program_type())
                         })
@@ -359,7 +408,7 @@ impl Declarations<'_> {
     ) -> Option<ProgramType> {
         let slice_type = match slice {
             ProgramExpression::Variable(name) => {
-                let binding = self.source_binding(name.clone());
+                let binding = self.source_binding(name.clone(), typing.read_point());
                 binding
                     .program_type()
                     .or_else(|| {
@@ -372,7 +421,7 @@ impl Declarations<'_> {
                             .map(|value| value.program_type())
                     })
                     .or_else(|| {
-                        self.local_type_state
+                        self.read_state(typing.read_point())
                             .and_then(|state| state.local_object_type(&binding))
                     })
                     .or_else(|| self.program_name_type(name.clone(), typing))
@@ -438,19 +487,19 @@ impl Declarations<'_> {
                     // A record parameter has an address-backed private copy.
                     // A proof can bind its value to that address. Taking the
                     // address of the place still points to the declared record.
-                    let binding = self.source_binding(name.clone());
+                    let binding = self.source_binding(name.clone(), typing.read_point());
                     binding
                         .named()
                         .and_then(|name| typing.aggregate_local_type(name))
                         .filter(|ty| ty.record_name().is_some())
                         .or_else(|| {
-                            self.local_type_state
+                            self.read_state(typing.read_point())
                                 .or(self.entry_state)?
                                 .locals()
                                 .aggregate_layout(&binding)?
                                 .record_type()
                         })
-                        .or_else(|| self.c_variable_type(name))
+                        .or_else(|| self.c_variable_type(name, typing.read_point()))
                         .or_else(|| typing.point_local_type(name.named()?))
                 }
                 // `&p[i]` and `&*p` point at `p`'s element: `*&p[i]` reads
@@ -473,7 +522,7 @@ impl Declarations<'_> {
             }
             ProgramExpression::Variable(name) => typing
                 .bound_array_element_type(name)
-                .or_else(|| self.declared_pointer_element_type(name))
+                .or_else(|| self.declared_pointer_element_type(name, typing.read_point()))
                 .or_else(|| {
                     (name == &crate::kernel::CONTRACT_RESULT)
                         .then(|| self.result_type.pointee_type())
@@ -499,7 +548,7 @@ impl Declarations<'_> {
                 // referent.
                 .or_else(|| {
                     name.reference_referent()?;
-                    self.c_variable_type(name.clone())
+                    self.c_variable_type(name.clone(), typing.read_point())
                         .and_then(ProgramType::pointee_type)
                         .or_else(|| typing.point_reference_pointee(name))
                 })
@@ -586,8 +635,8 @@ impl Declarations<'_> {
     /// its type: a parameter, a local of the entry or current state, or a
     /// global or static object. An object with no scalar type, such as an
     /// array of structs, is declared although no type answers for it.
-    pub(super) fn declares_c_object(&self, name: &str) -> bool {
-        let name = self.source_binding(crate::kernel::BindingName::Named(name.to_owned()));
+    pub(super) fn declares_c_object(&self, name: &str, read: ReadPoint<'_>) -> bool {
+        let name = self.source_binding(crate::kernel::BindingName::Named(name.to_owned()), read);
         let spelled = |map: &BTreeMap<String, ProgramType>| {
             name.named()
                 .is_some_and(|spelling| map.contains_key(spelling))
