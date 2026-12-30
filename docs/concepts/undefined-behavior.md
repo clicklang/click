@@ -376,6 +376,9 @@ This does not yet cover:
 - a cell held before a store through another folded resource, when that one is
   folded again at the free;
 - a value read in only one arm of an `if` and used after it;
+- a value read from a cell of a folded resource before another block was freed;
+- a pointer that moved from the cell of one folded resource to the cell of
+  another between two calls, and is freed through the second;
 - a cell that a folded resource owns by a clause naming one element or a field
   of a nested struct, such as `owns a[0];` or `owns a->b.p;`. With
   `owns a[0..1];`, `owns *a;` or `owns a->p;` the use is refused;
