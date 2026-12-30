@@ -4200,12 +4200,30 @@ fn loop_resource_declarations(
                 continue;
             }
             let resource = &loop_resource_with_field_schema(resource, resource_environment)?;
+            let start = declaration.specs.len();
             append_entry_resource_specs(
                 resource,
                 parsed_function.parameters(),
                 resource_environment,
                 &mut declaration.specs,
             )?;
+            if let ResourceClause::Named { binding, .. } = resource
+                && binding.shared
+            {
+                let definitions =
+                    crate::surface::verification::prepared_composite_resource_definitions(
+                        resource_environment,
+                        lowerer.spec_definitions,
+                    )?;
+                for spec in &mut declaration.specs[start..] {
+                    *spec = spec
+                        .clone()
+                        .with_instance_access(crate::kernel::InstanceAccess::Shared, definitions)
+                        .map_err(|message| {
+                            ClickError::new(message).with_kind(crate::surface::ClickErrorKind::Type)
+                        })?;
+                }
+            }
         }
         if let Some(loop_bindings) = bindings {
             for spec in &mut declaration.specs[loop_start..] {

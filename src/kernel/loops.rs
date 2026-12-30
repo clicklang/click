@@ -7433,6 +7433,14 @@ fn rebind_one_loop_binder_instance(
         }
         selected
     };
+    // A loan is keyed by its actual identity and fixed arguments. Only
+    // the exact match above may carry it. Renaming the folded instance
+    // would detach it from the ledger and expose it as an exclusive owner.
+    if state.is_shared_input(identity) || state.is_shared_input(selected.identity()) {
+        return Err(LoopResourceFailure::Tactic(format!(
+            "loop binder `{binder}` cannot rebind a shared input"
+        )));
+    }
     claimed.insert(identity);
     let held = ResourceFact::own(Resource::Instance(selected.clone()));
     let Some(rebound) = ResourceInstance::new_with_resource_arguments(
