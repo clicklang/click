@@ -5927,7 +5927,9 @@ pub(in crate::kernel) fn call_kept_read_source_point(
     cell: &Address,
     bytes: u32,
 ) -> Option<ProgramPoint> {
-    kept_read_source_point(point, cell, &|kept| kept.holds_cell(cell, bytes))
+    kept_read_source_point(point, cell, &|kept| {
+        kept.is_some_and(|kept| kept.holds_cell(cell, bytes))
+    })
 }
 
 /// The most steps a read looks back through for a new block's pointer, those in
@@ -6335,11 +6337,12 @@ pub(in crate::kernel) fn read_predates_unnamed_blocks(
             return true;
         };
         let before = point.arms_joined_here().or_else(|| {
-            let source = kept_read_source_point(&point, cell, &holds).or_else(|| {
-                point
-                    .loop_entry_keeping(&holds)
-                    .filter(|_| !cell.base.is_local_block())
-            })?;
+            let source = kept_read_source_point(&point, cell, &|kept| kept.is_some_and(&holds))
+                .or_else(|| {
+                    point
+                        .loop_entry_keeping(&holds)
+                        .filter(|_| !cell.base.is_local_block())
+                })?;
             Some(vec![source])
         });
         let Some(before) = before else {
@@ -6361,11 +6364,12 @@ pub(in crate::kernel) fn read_predates_unnamed_blocks(
 
 /// The names `pointer`, read from a cell, had before the last calls that the
 /// function kept the cell across, which its own name does not follow: inside a
-/// folded resource, or at a place only `assumptions` give. Passes a store to
-/// memory `held`, what the function holds, owns apart from the cell, and every
-/// loop, as it may not have run. Each is one value with `pointer` on some path
-/// to the read, so they serve to refuse uses of a freed block. Looks back over a
-/// fixed number of calls, joins, loops and stores.
+/// folded resource, or at a place only `assumptions` give. Passes a call that
+/// took the cell where `assumptions` say that it holds the same value after it,
+/// a store to memory `held`, what the function holds, owns apart from the cell,
+/// and every loop, as it may not have run. Each is one value with `pointer` on
+/// some path to the read, so they serve to refuse uses of a freed block. Looks
+/// back over a fixed number of calls, joins, loops and stores.
 pub(in crate::kernel) fn names_before_kept_calls(
     pointer: &Address,
     held: &ResourceContext,
@@ -6380,15 +6384,39 @@ pub(in crate::kernel) fn names_before_kept_calls(
         kept.range_holding(assumptions, None, cell, bytes).is_some()
             || kept.folded_clause_holds(assumptions, cell, bytes)
     };
-    let mut pending = vec![read.point.clone()];
+    // The version a read of the cell at a point names, and what it held there.
+    let held_at = |point: &ProgramPoint| {
+        let version = point
+            .place_read_version(cell, ProgramType::Void.ptr())
+            .unwrap_or_else(|| point.pointer_read_point(cell));
+        let held = point
+            .seen_memory()
+            .memory()
+            .known_value(cell)
+            .and_then(|value| value.pointer().map(|held| held.address().clone()))
+            .unwrap_or_else(|| Load::at(version.clone(), cell).address());
+        (version, held)
+    };
+    let now = Load::at(read.point.clone(), cell).address();
+    let mut pending = vec![(read.point.clone(), now)];
     let mut seen = Vec::new();
     let mut names = Vec::new();
     for _ in 0..KEPT_CALLS_CHECKED {
-        let Some(point) = pending.pop() else {
+        let Some((point, held_after)) = pending.pop() else {
             break;
         };
         let before = point.arms_joined_here().unwrap_or_else(|| {
-            kept_read_source_point(&point, cell, &holds)
+            kept_read_source_point(&point, cell, &|kept| kept.is_some_and(&holds))
+                .or_else(|| {
+                    // The call may have promised to leave the cell as it was.
+                    kept_read_source_point(&point, cell, &|_| true).filter(|before| {
+                        pointers_proven_equal_for_memory_resolution(
+                            &held_at(before).1,
+                            &held_after,
+                            assumptions,
+                        )
+                    })
+                })
                 .or_else(|| {
                     // The loop may not have run, whatever it changed.
                     point.loop_entry().filter(|_| !cell.base.is_local_block())
@@ -6409,36 +6437,28 @@ pub(in crate::kernel) fn names_before_kept_calls(
                 .collect()
         });
         for before in before {
-            let version = before
-                .place_read_version(cell, ProgramType::Void.ptr())
-                .unwrap_or_else(|| before.pointer_read_point(cell));
+            let (version, held) = held_at(&before);
             let id = version.memory_point_id();
             if seen.contains(&id) {
                 continue;
             }
             seen.push(id);
-            let held = before
-                .seen_memory()
-                .memory()
-                .known_value(cell)
-                .and_then(|value| value.pointer().map(|held| held.address().clone()))
-                .unwrap_or_else(|| Load::at(version.clone(), cell).address());
-            names.push(held.with_offset(AddressOffset::raw_add(
+            names.push(held.clone().with_offset(AddressOffset::raw_add(
                 held.offset.clone(),
                 read.displacement.clone(),
             )));
-            pending.push(version);
+            pending.push((version, held));
         }
     }
     names
 }
 
-/// [`call_kept_read_source_point`], where `holds` says whether a call's kept
-/// ranges hold the cell.
+/// [`call_kept_read_source_point`], where `holds` says whether a call left the
+/// cell as it was, given the ranges the caller kept, if it kept any.
 fn kept_read_source_point(
     point: &ProgramPoint,
     cell: &Address,
-    holds: &dyn Fn(&crate::kernel::primitives::CallKeptRanges) -> bool,
+    holds: &dyn Fn(Option<&crate::kernel::primitives::CallKeptRanges>) -> bool,
 ) -> Option<ProgramPoint> {
     // A read registered while a placement is under way (in the kept
     // members' own graph) adds nothing that placement needs and would
@@ -6475,21 +6495,21 @@ fn kept_read_source_point(
     Some(ProgramPoint::of_fact(base.memory(), before))
 }
 
-/// The memory a call's edge starts from, when the edge records a range the
-/// caller kept that holds the cell.
+/// The memory a call's edge starts from, when `holds` accepts the ranges the
+/// caller kept.
 fn kept_call_edge_base(
     edge: &MemoryDerivation,
-    holds: &dyn Fn(&crate::kernel::primitives::CallKeptRanges) -> bool,
+    holds: &dyn Fn(Option<&crate::kernel::primitives::CallKeptRanges>) -> bool,
 ) -> Option<SharedMemory> {
     let MemoryDerivation::CallHavoc {
         base,
-        kept_by_caller: Some(kept),
+        kept_by_caller: kept,
         ..
     } = edge
     else {
         return None;
     };
-    holds(kept).then(|| base.clone())
+    holds(kept.as_ref()).then(|| base.clone())
 }
 
 /// [`call_kept_read_source_point`] for the whole object of a type parameter's
@@ -6504,7 +6524,7 @@ pub(crate) fn call_kept_object_source_point(
         return None;
     }
     opening_call_kept_source_point(point, cell, |kept| {
-        kept.holds_whole_object(&PureFactContext::new(), cell, parameter)
+        kept.is_some_and(|kept| kept.holds_whole_object(&PureFactContext::new(), cell, parameter))
     })
 }
 
@@ -6515,14 +6535,14 @@ pub(crate) fn call_kept_object_source_point(
 fn opening_call_kept_source_point(
     point: &ProgramPoint,
     cell: &Address,
-    keeps: impl FnOnce(&crate::kernel::primitives::CallKeptRanges) -> bool,
+    keeps: impl FnOnce(Option<&crate::kernel::primitives::CallKeptRanges>) -> bool,
 ) -> Option<ProgramPoint> {
     let call = point
         .path_link()
         .recorded_call_havoc_past_claims(&point.seen_memory(), cell)?;
     let MemoryDerivation::CallHavoc {
         mutable_ranges,
-        kept_by_caller: Some(kept),
+        kept_by_caller: kept,
         ..
     } = call.step.as_ref()
     else {
@@ -6537,7 +6557,7 @@ fn opening_call_kept_source_point(
         && mutable_ranges
             .iter()
             .any(crate::kernel::MemoryRange::is_unnamed_footprint)
-        && keeps(kept))
+        && keeps(kept.as_ref()))
     .then(|| ProgramPoint::of_fact(call.start.memory(), before))
 }
 

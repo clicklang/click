@@ -1588,6 +1588,59 @@ fn a_loop_clause_takes_its_claims_beside_any_number_of_others() {
     );
 }
 
+/// A clause that names the bytes by an equal pointer takes the claims of the
+/// range that holds them, however many ranges and names stand beside.
+#[test]
+fn a_loop_clause_takes_its_claims_through_an_equal_pointer() {
+    let literal = |value: i32| crate::kernel::test_terms::int32_literal(value as u32);
+    let range = |base: u64, start: i32, end: i32| {
+        MemoryRange::new(parameter_address(base), &literal(start), &literal(end))
+    };
+    for names in [false, true] {
+        let mut samples = Vec::new();
+        for count in [4_u64, 16, 64, 256] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let equal = |facts: PureFactContext, left: u64, bytes| {
+                let right = parameter_address(980_000).offset_by_bytes(bytes);
+                let equal = StoredConditionTerm::address_equal(&parameter_address(left), &right);
+                facts.assume_condition_field(equal, true)
+            };
+            let mut assumptions = equal(PureFactContext::new(), 990_000, 4);
+            let mut held = vec![ResourceFact::own_memory(range(980_000, 0, 4))];
+            for other in 1..=count {
+                if names {
+                    assumptions = equal(assumptions, 990_000 + other, 4);
+                } else {
+                    let other = range(980_000 + other, 0, 4).claimed_written(true);
+                    held.push(ResourceFact::own_memory(other));
+                }
+            }
+            let head = ResourceContext::new_with_equalities(&assumptions)
+                .unchecked_with_facts(held)
+                .with_claimed_written(&range(980_000, 2, 4).claimed_written(true));
+            let lent = range(990_000, 0, 2);
+            let body = ResourceContext::new_with_equalities(&assumptions)
+                .unchecked_with_facts([ResourceFact::own_memory(lent.clone())]);
+            let ((body, every), work) = crate::instrumentation::measure_deterministic_work(|| {
+                body.with_every_claim_of(&head, &lent, &assumptions)
+            });
+            assert!(every);
+            let claims = |start, end| {
+                let written = ResourceFact::view_memory(range(990_000, start, end));
+                body.memory_ranges_beside(&lent).any(|held| {
+                    ResourceFact::own_memory(held.clone()).claims_written(&written, &assumptions)
+                })
+            };
+            assert_eq!([claims(1, 2), claims(0, 1)], [true, false]);
+            samples.push(work);
+        }
+        assert!(
+            samples.iter().all(|&work| work <= samples[0] * 2 + 64),
+            "names {names}: {samples:?}"
+        );
+    }
+}
+
 /// A loop exit drops the claims of the clauses beside a range it was lent.
 /// Where many clauses share the base it looks at none it was not told of, and
 /// says so.
