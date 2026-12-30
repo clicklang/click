@@ -1,0 +1,6 @@
+#include <stdlib.h>
+#include <string.h>
+#include <stdint.h>
+struct S { unsigned char *data; unsigned char *slot; struct S *next; uintptr_t u; int n; };
+unsigned char *xalloc(void); void mk(unsigned char **out); void drop(unsigned char *a); void nop(void); void bump(struct S *t); void touch(struct S *t); void grow(struct S *t); void growb(struct S *t); void fill(unsigned char *p);
+int f(struct S *t, struct S *w, unsigned char *r, int c) { unsigned char *p; unsigned char *q; unsigned char *x; int i; int z;  t->next = w; t->u = (uintptr_t)r; x = t->data; p = xalloc(); t->slot = p; fill(p); z = t->slot == p; drop(p); return z; }
