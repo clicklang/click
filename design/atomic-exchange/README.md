@@ -106,6 +106,9 @@ the projected header.
 item, an empty slot has none, and replacing an item hands the old one
 back. The clauses `consumes v of item(p);` and
 `produces result of item(p);` already account for those transfers.
-Sharing this resource would require admitting a payload in addition
-to the cell. Splitting the loan across workers and imposing a thread
+The [nonblocking lock](../spinlock/README.md) shares a related
+resource using the cell value directly as the quantity of an ordinary
+abstract token. The slot here has an additional model field and an
+authorized population, both outside that subset. Splitting the loan across workers and
+imposing a thread
 policy on a mutex guard are separate extensions.

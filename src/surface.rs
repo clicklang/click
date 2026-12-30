@@ -12515,6 +12515,18 @@ pub(in crate::surface) struct TheoremRequirementSource {
     bindings: std::sync::Arc<[(String, SyntaxTerm)]>,
 }
 
+/// A tactic can supply syntax to lower, or the presentation of a whole
+/// clause it has already instantiated. Only the latter can open a proof
+/// with the recorded proposition and its own introduction chain.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::surface) enum RequirementSurface {
+    ToLower(SyntaxProposition),
+    Instantiated {
+        syntax: SyntaxProposition,
+        evaluation: Vec<ProofObligation>,
+    },
+}
+
 /// A required kernel verification condition that a checked execution step
 /// could not discharge through its exact routes.
 ///
@@ -12534,10 +12546,7 @@ pub(in crate::surface) struct UnresolvedRequirement {
     pub(in crate::surface) theorem_source: Option<std::sync::Arc<TheoremRequirementSource>>,
     /// The defined successor of a C operation supplied this safety goal.
     pub(in crate::surface) statement_safety: bool,
-    /// The Surface spelling the tactic that owes this requirement gave it
-    /// where it created it, such as a `fold` body fact with the resource's
-    /// arguments substituted. Proofs state the requirement this way.
-    pub(in crate::surface) surface: Option<SyntaxProposition>,
+    pub(in crate::surface) surface: Option<RequirementSurface>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -15557,20 +15566,52 @@ impl ClickError {
     /// carries: the lowered `proposition`, its Surface spelling, and what
     /// owes it.
     pub(in crate::surface) fn with_spelled_requirement(
-        mut self,
+        self,
         proposition: Proposition,
         surface: SyntaxProposition,
         context: String,
     ) -> Self {
+        self.with_tactic_requirement(
+            proposition,
+            Default::default(),
+            Some(RequirementSurface::ToLower(surface)),
+            Some(context),
+        )
+    }
+
+    pub(in crate::surface) fn with_body_requirement(
+        self,
+        clause: &crate::kernel::ResourceBodyClauseRecord,
+        syntax: Option<SyntaxProposition>,
+        context: Option<String>,
+    ) -> Self {
+        self.with_tactic_requirement(
+            clause.proposition.clone(),
+            clause.introductions.clone(),
+            syntax.map(|syntax| RequirementSurface::Instantiated {
+                syntax,
+                evaluation: clause.evaluation.clone(),
+            }),
+            context,
+        )
+    }
+
+    fn with_tactic_requirement(
+        mut self,
+        proposition: Proposition,
+        introductions: crate::kernel::LoweringIntroductions,
+        surface: Option<RequirementSurface>,
+        context: Option<String>,
+    ) -> Self {
         self.unresolved_requirement = Some(std::sync::Arc::new(UnresolvedRequirement {
             proposition,
-            context: Some(context),
-            introductions: Default::default(),
+            context,
+            introductions,
             call_site: None,
             assertion_condition: None,
             theorem_source: None,
             statement_safety: false,
-            surface: Some(surface),
+            surface,
         }));
         self
     }
