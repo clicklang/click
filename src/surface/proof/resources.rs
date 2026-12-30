@@ -4235,9 +4235,24 @@ fn fold_composite_resources_on_outcome_with_facts(
                 None
             };
             if collecting {
-                let spelled = spelled.ok_or_else(|| {
-                    ClickError::new("fold body requirement has no source spelling")
-                })?;
+                let Some(spelled) = spelled else {
+                    let undetermined = crate::kernel::undetermined_composite_resource_witnesses(
+                        &guard_target,
+                        crate::surface::verification::compiled_composite_resource_definitions(
+                            resource_environment,
+                            spec_definitions,
+                        )?,
+                        state,
+                        pure_facts.assumptions(),
+                    );
+                    return Err(ClickError::new(match undetermined.first() {
+                        Some(witness) => format!(
+                            "`fold({})` cannot tell which pointer `{witness}` is; it finds a `let` pointer only from a stored integer word (`word == address({witness})`) or from a resource held for it",
+                            describe_resource_clause(spelling_resource)
+                        ),
+                        None => "fold body requirement has no source spelling".to_owned(),
+                    }));
+                };
                 refuse_or_record_open_obligation(
                     ClickError::new(format!(
                         "`{claim_label}` path {path_index}: `fold({})` requires {}",

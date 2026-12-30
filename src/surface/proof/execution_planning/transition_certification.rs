@@ -823,13 +823,13 @@ fn certified_transitions_from_execution(
                 let prerequisite_assumptions = facts_for_obligation(obligation);
                 let proposition = obligation.proposition();
                 let live_view_write = obligation.live_view_write_overlap();
-                // The call can ask for a different descriptor for the same
-                // physical byte spans. Check that entry fact before collecting
-                // an internal prerequisite whose descriptor may not raise.
+                // The step can ask for a different descriptor for the same
+                // physical byte spans, as through a pointer equal to a
+                // local's address. Check that entry fact before collecting an
+                // internal prerequisite whose descriptor may not raise.
                 // Keep collecting obligations already stated as written so
                 // explicit step proofs keep their existing obligation list.
                 if !rejected_contract_call
-                    && obligation.call_requirement_site().is_some()
                     && live_view_write == Some(false)
                     && !executed_under.contains_assumed_exact(proposition)
                     && executed_under.states_prepared_memory_separation(proposition)

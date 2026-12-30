@@ -199,6 +199,12 @@ impl<'r, 'a, E> LiveArm<EnclosingArm<'r, 'a>, E> {
                 current
                     .execution_continuation()
                     .check_indexed(current, step)?;
+                let read = step.read_in(current.naming_state()).map_err(|error| {
+                    current
+                        .at_source_tactic(step.source_index)
+                        .attach_step_diagnostic(error)
+                })?;
+                let step = read.as_ref();
                 let event = if matches!(step.tactic, ProofTactic::Finish) {
                     let (owner, evidence) = self.finish().ok_or_else(|| {
                         proof

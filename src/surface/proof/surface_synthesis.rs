@@ -18820,6 +18820,24 @@ pub(in crate::surface) fn raised_model_field(
     }
 }
 
+/// Spell a model field with its declared type, as in a region field read.
+fn model_field_access(
+    holder: &crate::kernel::model_fields::ModelFieldHolder,
+    instance: &crate::kernel::ResourceInstance,
+) -> Option<SyntaxTerm> {
+    let (_, ty) = instance.schema().fields().get(holder.field_index)?;
+    Some(SyntaxTerm::ResourceField(ResourceFieldAccess {
+        owner: holder.owner.as_ref()?.to_string(),
+        resource_name: instance.name().to_string(),
+        identity: holder.identity.into(),
+        children: vec![],
+        field: holder.field.to_string(),
+        field_index: holder.field_index,
+        click_type: Some(ClickType::of_model_field(ty)),
+        point_scope: crate::surface::PointScope::Lexical,
+    }))
+}
+
 /// The source spelling of a scalar model-field variable: where its mint put
 /// it (`spell_minted_model_field`), `old(o.size)` or `at(P, o.size)`.
 fn synthesize_scalar_model_field(variable: Variable, state: &ExecutionState) -> Option<SyntaxTerm> {
@@ -18828,26 +18846,10 @@ fn synthesize_scalar_model_field(variable: Variable, state: &ExecutionState) -> 
     })?;
     let field_at = |holder: &crate::kernel::model_fields::ModelFieldHolder,
                     instance: &crate::kernel::ResourceInstance| {
-        let owner = holder.owner.as_ref()?;
         if scalar_model_field_variable(instance.fields(), holder.field_index)? != variable {
             return None;
         }
-        // The field's declared C type, as the parser's elaboration records it.
-        let crate::kernel::ResourceFieldType::Program(interface_type) =
-            instance.schema().fields().get(holder.field_index)?.1
-        else {
-            return None;
-        };
-        Some(SyntaxTerm::ResourceField(ResourceFieldAccess {
-            owner: owner.to_string(),
-            resource_name: instance.name().to_string(),
-            identity: holder.identity.into(),
-            children: vec![],
-            field: holder.field.to_string(),
-            field_index: holder.field_index,
-            click_type: Some(ClickType::Program(InterfaceType::from(interface_type))),
-            point_scope: crate::surface::PointScope::Lexical,
-        }))
+        model_field_access(holder, instance)
     };
     spell_minted_model_field(&origin, state, field_at)
 }
@@ -18876,21 +18878,7 @@ fn synthesize_pointer_model_field(
         {
             return None;
         }
-        let crate::kernel::ResourceFieldType::Program(interface_type) =
-            instance.schema().fields().get(holder.field_index)?.1
-        else {
-            return None;
-        };
-        Some(SyntaxTerm::ResourceField(ResourceFieldAccess {
-            owner: holder.owner.as_ref()?.to_string(),
-            resource_name: instance.name().to_string(),
-            identity: holder.identity.into(),
-            children: vec![],
-            field: holder.field.to_string(),
-            field_index: holder.field_index,
-            click_type: Some(ClickType::Program(InterfaceType::from(interface_type))),
-            point_scope: crate::surface::PointScope::Lexical,
-        }))
+        model_field_access(holder, instance)
     })
 }
 
@@ -18933,23 +18921,13 @@ fn synthesize_integer_model_field(
 ) -> Option<SyntaxTerm> {
     let field_at = |holder: &crate::kernel::model_fields::ModelFieldHolder,
                     instance: &crate::kernel::ResourceInstance| {
-        let owner = holder.owner.as_ref()?;
         let crate::kernel::ResourceFieldValue::Integer(crate::kernel::IntegerTerm::Variable(held)) =
             instance.fields().get(holder.field_index)?
         else {
             return None;
         };
         (*held == variable).then_some(())?;
-        Some(SyntaxTerm::ResourceField(ResourceFieldAccess {
-            owner: owner.to_string(),
-            resource_name: instance.name().to_string(),
-            identity: holder.identity.into(),
-            children: vec![],
-            field: holder.field.to_string(),
-            field_index: holder.field_index,
-            click_type: Some(ClickType::Integer),
-            point_scope: crate::surface::PointScope::Lexical,
-        }))
+        model_field_access(holder, instance)
     };
     spell_minted_model_field(origin, state, field_at)
 }
@@ -19531,28 +19509,12 @@ fn synthesize_surface_algebraic_unaudited(
             // As for a scalar field: spelled where it was minted.
             let field_at = |holder: &crate::kernel::model_fields::ModelFieldHolder,
                             instance: &crate::kernel::ResourceInstance| {
-                let owner = holder.owner.as_ref()?;
-                let held = instance.fields().get(holder.field_index)?;
-                let exact = match held {
-                    crate::kernel::ResourceFieldValue::Algebraic(value) => value == term,
-                    crate::kernel::ResourceFieldValue::Program(ProgramValue::Parameter(value)) => {
-                        value.as_ref() == term
-                    }
-                    _ => false,
-                };
-                exact.then_some(())?;
-                Some(SyntaxTerm::ResourceField(ResourceFieldAccess {
-                    owner: owner.to_string(),
-                    resource_name: instance.name().to_string(),
-                    identity: holder.identity.into(),
-                    children: vec![],
-                    field: holder.field.to_string(),
-                    field_index: holder.field_index,
-                    click_type: Some(ClickType::Algebraic(surface_algebraic_type(
-                        &term.algebraic_type,
-                    ))),
-                    point_scope: crate::surface::PointScope::Lexical,
-                }))
+                let held = instance
+                    .fields()
+                    .get(holder.field_index)?
+                    .as_algebraic_term()?;
+                (held == term).then_some(())?;
+                model_field_access(holder, instance)
             };
             if let Some(origin) = model_field_origin_on_path(*variable, state)
                 && let Some(field) = spell_minted_model_field(&origin, state, field_at)

@@ -35,6 +35,7 @@ impl SourceSiteKind {
 /// source location for nested or omitted automation without changing its
 /// intrinsic tactic class.
 pub(in crate::surface) fn source_site_kind(tactic: &ProofTactic) -> SourceSiteKind {
+    let tactic = tactic.written();
     if let ProofTactic::Both(_)
     | ProofTactic::All(_)
     | ProofTactic::IntroBlock { .. }
@@ -61,7 +62,7 @@ pub(in crate::surface) fn source_site_kind(tactic: &ProofTactic) -> SourceSiteKi
             return SourceSiteKind::SimpleOperation;
         }
     }
-    if let ProofTactic::Loop(loop_clause) = tactic
+    if let ProofTactic::Loop(loop_clause) = tactic.written()
         && (loop_clause.initialize_proof().is_none() || loop_clause.preserve_proof().is_none())
     {
         // The loop keyword is the shared source anchor for every omitted
@@ -83,6 +84,7 @@ pub(in crate::surface) fn source_site_kind(tactic: &ProofTactic) -> SourceSiteKi
 /// A bare `close()` checks the available facts before spending search
 /// budget. A `have` with only that closer gets the same fast path.
 fn budget_class(tactic: &ProofTactic) -> &'static str {
+    let tactic = tactic.written();
     if matches!(tactic, ProofTactic::Close)
         || matches!(
             tactic,
