@@ -16109,7 +16109,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 assertion_condition: None,
                 theorem_source: None,
                 statement_safety: false,
-                surface: Some(surface),
+                surface: Some(crate::surface::RequirementSurface::ToLower(surface)),
             };
             let Some(Some(spelling)) =
                 attempt::candidate_outcome(proof.requirement_surface(&requirement, &step))?
