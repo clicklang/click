@@ -357,6 +357,13 @@ no range held, the contract states the position, as in
 such as `container_of`'s, back from a member, needs the enclosing struct held or
 its position stated; the member's own bytes do not show it.
 
+An index between 0 and `n` keeps a byte pointer in `p[0..n]` without the product
+(`mdtests/a_byte_offset_below_an_element_count_stays_in_the_range.md`). For a step
+from a stated position, compare the two offsets over Integers when the bound is
+written another way: with `defined((p as (uint8*)) + (n + 1))` and `i <= n * 1`,
+add `have to_integer(i) <= to_integer(n + 1);`
+(`mdtests/a_step_from_a_stated_position_takes_its_bound_over_integers.md`).
+
 A step between two stated positions tries only a few of the positions stated
 from one pointer. When a contract states more than eight, name the right one:
 prove a theorem that takes both positions, and `apply` it before the step
