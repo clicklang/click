@@ -13070,9 +13070,9 @@ impl ProgramExpression {
                 ..
             } => pointer.root_variable(),
             Self::AddressOf(place) => match &**place {
-                Self::Index(pointer, _)
-                | Self::Load(pointer)
-                | Self::TypedLoad { pointer, .. } => pointer.root_variable(),
+                Self::Index(pointer, _) | Self::Load(pointer) | Self::TypedLoad { pointer, .. } => {
+                    pointer.root_variable()
+                }
                 _ => None,
             },
             Self::Add(left, _) | Self::Subtract(left, _) => left.root_variable(),
