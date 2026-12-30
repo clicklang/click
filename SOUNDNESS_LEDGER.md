@@ -5047,3 +5047,4 @@ generated in resource bodies. Speed not measured.
 - 03:58 (real, 12-30): merged #8249 446 index, #8250 stack (516+517+overflow). Told 3 (531), 27 (519), 19 (rejoining, then 546).
 - 04:00 (real, 12-30): 19: rejoining part = b8a8e3471a (local, on 1ef05907f9; +1,441/−76); before the move: +256 and +73 correct gained, 9 lost (two names, each a tested way round), 0 false; full round running → 17, 23 attack → my decision. Then 546.
 - 04:00 (real, 12-30): 27: 519 moving to 1ef05907f9, full round; 550's history part written (+62/−52), needs 531's walk → lands AFTER 531.
+- 04:01 (real, 12-30): 527 (29, c550523065; merged with master = 45f765907a in p-527): +4 correct, 0 lost, 0 false of 525 + 162; diff read; Clippy running, then PR.
