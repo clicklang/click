@@ -639,6 +639,7 @@ fn composite_resource_relation_propositions(
         assumptions,
         None,
         anonymous_witnesses,
+        None,
     )?;
     let mut budget = ExecutionBudget::beside_live_state();
     let evaluation_assumptions = assumptions
@@ -993,6 +994,7 @@ pub fn lower_composite_resource_required_facts(
         &mut state,
         Some(&held),
         assumptions,
+        None,
         None,
         None,
     )
@@ -1633,6 +1635,7 @@ fn bind_composite_resource_body<'d>(
         assumptions,
         None,
         None,
+        None,
     )
     .ok_or_else(|| format!("could not bind resource `{name}` witnesses"))?;
     Ok((definition, state))
@@ -1700,6 +1703,7 @@ fn instantiate_composite_resource_facts_in_state(
         assumptions,
         None,
         anonymous_witnesses,
+        None,
     )?;
     let mut result = Vec::new();
     let mut declared = Vec::new();
