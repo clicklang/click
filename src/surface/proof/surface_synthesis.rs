@@ -15389,8 +15389,8 @@ fn parameter_element_pointer(
         }
     };
     // `p->arr[k]` steps an array member from the member's own start.
-    let member_array = array_member_at(pointer, parameter, base)
-        .filter(|(_, _, size)| *size != element_width);
+    let member_array =
+        array_member_at(pointer, parameter, base).filter(|(_, _, size)| *size != element_width);
     let (name, start, element_width) = match member_array {
         None => (name, None, element_width),
         Some((element, offset, size)) => {
