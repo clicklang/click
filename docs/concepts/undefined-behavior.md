@@ -494,6 +494,13 @@ This does not yet cover:
   another parameter follow the copy. Click looks back through at most 16 memory
   steps for where the pointer came from. After fewer such writes, after writes
   to `s` itself, or after `s[0] = p`, the use is refused;
+- the same `s[0]` after a call whose contract keeps it only as a number,
+  `ensures s[0] as uint64 == old(s[0]) as uint64`, when the proof has not applied
+  `bytes::decode_pointer` to the copy. After `ensures s[0] == old(s[0])` the use is
+  refused
+  (`mdtests/a_copied_pointer_kept_by_a_contract_is_not_compared_after_the_free.md`).
+  A pointer that such promises or copies carry through more than eight reads counts
+  as freed after any free, unless something shows it live or null;
 - a pointer whose block a call may have freed through an abstract resource, such
   as `p` after `fin(p)` under `consumes own(p)`, where `own` is abstract. Click
   cannot see that `own` holds the block. If the contract also takes
