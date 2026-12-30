@@ -5021,3 +5021,4 @@ generated in resource bodies. Speed not measured.
 - 02:54 (real, 12-30): 12: 504 = dc8457146c (local; 0 lost, 20 gained, 10,781 files unchanged): ACCEPTED, pushes on master after #8240; short attack by 23. New raise-lower failure on newer master (one): asked for file. #8246, #8241 in the queue.
 - 02:55 (real, 12-30): **row 544** (12): raise-lower failure new on master between ceef78829a and 91c09b3507 (#8214/#8220/#8221, guess #8214): `to_integer(if ..)` printed as `(if ..) as int32`; mdtest a_wrong_scalar_if_over_a_by_value_record_field...; not a soundness hole as far as seen → 27, with the printers.
 - 02:56 (real, 12-30): #8230 497 merged.
+- 02:59 (real, 12-30): **row 545** (21): call consumes a block + allocation, produces one, silent on whether it is the old: stepping/null-testing/copying the old pointer accepted (UB, no wrong value; reads, writes, frees refused); on master and 31a95948bc → 7, cost count first. Program kept off pushed branches.
