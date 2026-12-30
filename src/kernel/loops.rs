@@ -6566,34 +6566,33 @@ pub(super) fn prepare_loop_top_state(
     let held = top_state.resources().clone();
     // The head stands for every pass, so padding a pass may leave unwritten is
     // not known written here, whatever the function wrote before the loop.
-    let handles_a_struct =
-        statement_may_leave_padding(body, &|name| may_handle_a_padded_struct(environment, name));
-    // Bytes that come back unwritten show where the pass ends, unless they are
-    // the padding of a struct it folded.
-    if handles_a_struct
-        || statement_may_leave_padding(body, &|name| may_return_unwritten_bytes(environment, name))
-    {
+    if statement_may_leave_padding(body, &|name| may_lose_padding(environment, name)) {
+        // A pass that loses the padding of a struct it holds open is refused
+        // where it ends. One it folded shows nothing there.
         top_state = super::functions::with_folded_padding_unwritten(
             top_state,
             held.facts().iter(),
             definitions,
             assumptions,
         );
-    }
-    if handles_a_struct {
-        top_state = with_declared_padding_unwritten(
-            top_state,
-            &head_state,
-            &ordinary_specs,
-            assumptions,
-            budget,
-        )?;
-        if copies_a_padded_struct(body) {
-            let mut assigned = Vec::new();
-            let mut names = top_state.clone();
-            collect_assigned_local_padding(body, &mut names, assumptions, budget, &mut assigned)?;
-            top_state = top_state.opening_object_padding(assigned);
+        let known = top_state.clone();
+        let pass = PassPadding::of(body, top_state.clone(), environment, assumptions, budget)?;
+        if statement_may_leave_padding(body, &|name| may_handle_a_padded_struct(environment, name))
+        {
+            top_state = with_declared_padding_unwritten(
+                top_state,
+                &head_state,
+                &ordinary_specs,
+                assumptions,
+                budget,
+            )?;
         }
+        top_state = super::functions::with_bytes_written_as_in(
+            top_state.opening_object_padding(pass.assigned),
+            &known,
+            &pass.written_last,
+            assumptions,
+        );
     }
     top_state = super::functions::with_folded_body_records(
         top_state,
@@ -9673,23 +9672,56 @@ fn padded_struct_copy(statement: &ProgramStatement) -> Option<(&ProgramExpressio
     ))
 }
 
-fn copies_a_padded_struct(statement: &ProgramStatement) -> bool {
-    crate::instrumentation::record_deterministic_work(1);
-    padded_struct_copy(statement).is_some()
-        || any_statement_child(statement, copies_a_padded_struct)
+/// What a pass does to padding, by the names its pointers have at the head.
+/// This only chooses what the head forgets: a pass that loses padding the head
+/// keeps is refused where it ends.
+struct PassPadding<'a> {
+    names: ExecutionState,
+    environment: Option<&'a ExecutionEnvironment>,
+    /// The structs in locals and heap blocks that it assigns whole or copies
+    /// the bytes of a struct over.
+    assigned: Vec<(Address, Option<u32>, ObjectPadding)>,
+    /// The bytes it stores on every path since it last lost any.
+    written_last: Vec<(Address, u32)>,
+    losses: usize,
 }
 
-/// Adds to `objects` the structs in locals and heap blocks that `statement`
-/// assigns whole.
-/// `names` is the loop head, with each pointer the pass has set so far. This
-/// only chooses what the head forgets: a pass that loses the padding of a
-/// struct not found here is refused where it ends.
-fn collect_assigned_local_padding(
+impl<'a> PassPadding<'a> {
+    fn of(
+        body: &ProgramStatement,
+        names: ExecutionState,
+        environment: Option<&'a ExecutionEnvironment>,
+        assumptions: &PureFactContext,
+        budget: &mut ExecutionBudget,
+    ) -> ExecutionResult<Self> {
+        let mut pass = Self {
+            names,
+            environment,
+            assigned: Vec::new(),
+            written_last: Vec::new(),
+            losses: 0,
+        };
+        collect_pass_padding(body, &mut pass, assumptions, budget)?;
+        Ok(pass)
+    }
+
+    fn lose(&mut self) {
+        self.losses += 1;
+        self.written_last.clear();
+    }
+
+    fn name(&mut self, name: BindingName, pointer: Pointer) {
+        let pointer = ProgramValue::Pointer(pointer);
+        self.names = self.names.clone().with_local(name, pointer);
+    }
+}
+
+/// Runs `statement` for its effect on `pass`.
+fn collect_pass_padding(
     statement: &ProgramStatement,
-    names: &mut ExecutionState,
+    pass: &mut PassPadding<'_>,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
-    objects: &mut Vec<(Address, Option<u32>, ObjectPadding)>,
 ) -> ExecutionResult<()> {
     crate::instrumentation::record_deterministic_work(1);
     let mut pointer_at = |names: &ExecutionState, expression: &ProgramExpression| {
@@ -9704,17 +9736,83 @@ fn collect_assigned_local_padding(
             _ => None,
         })
     };
+    // A pointer into an array of structs, and whether an index sets which one
+    // it is. The head does not know that the index is in range, so the pointer
+    // it is added to stands for all of them.
+    let mut struct_at = |names: &ExecutionState, mut expression: &ProgramExpression| {
+        let mut indexed = false;
+        loop {
+            if let Some(pointer) = pointer_at(names, expression)? {
+                return Ok(Some((pointer, indexed)));
+            }
+            expression = match expression {
+                ProgramExpression::Cast { expression, .. } => expression,
+                ProgramExpression::Add(pointer, _) => {
+                    indexed = true;
+                    pointer
+                }
+                _ => return Ok(None),
+            };
+        }
+    };
     match statement {
         ProgramStatement::CopyAggregate { .. } => {
-            if let Some((target, padding)) = padded_struct_copy(statement)
-                && let Some(target) = pointer_at(names, target)?
-            {
-                let object = names
-                    .memory()
-                    .assigned_struct_in_own_block(target.address(), padding);
-                objects.extend(object);
+            if let Some((target, padding)) = padded_struct_copy(statement) {
+                pass.lose();
+                if let Some((target, indexed)) = struct_at(&pass.names, target)? {
+                    let memory = pass.names.memory();
+                    let object =
+                        memory.assigned_struct_in_own_block(target.address(), indexed, padding);
+                    pass.assigned.extend(object);
+                }
             }
-            Ok(())
+        }
+        ProgramStatement::Call { .. }
+        | ProgramStatement::CallResult { .. }
+        | ProgramStatement::CallConstruct { .. } => {
+            let environment = pass.environment;
+            if statement_may_leave_padding(statement, &|name| may_lose_padding(environment, name)) {
+                pass.lose();
+                if let Some(copy) = byte_copy(statement, environment)
+                    && let Some((target, indexed)) = struct_at(&pass.names, copy.target)?
+                    && let Some((source, _)) = struct_at(&pass.names, copy.source)?
+                {
+                    let paths = evaluate_program_expression_paths(
+                        &pass.names,
+                        copy.bytes,
+                        assumptions,
+                        budget,
+                    )?;
+                    let bytes = match paths.as_slice() {
+                        [path] => match &path.outcome {
+                            ExpressionOutcome::Value(value) => {
+                                super::functions::constant_representation_copy_count(value)
+                            }
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    let object = pass.names.memory().copied_structs_in_own_block(
+                        target.address(),
+                        indexed,
+                        source.address(),
+                        bytes,
+                    );
+                    pass.assigned.extend(object);
+                }
+            }
+        }
+        ProgramStatement::Store { pointer, .. } | ProgramStatement::TypedStore { pointer, .. } => {
+            let stored = match statement {
+                ProgramStatement::TypedStore { value_type, .. } => Some(*value_type),
+                _ => crate::kernel::eval::program_expression_pointee_type(&pass.names, pointer),
+            };
+            if let Some(stored) = stored.filter(|stored| !stored.is_aggregate())
+                && let Some(pointer) = pointer_at(&pass.names, pointer)?
+            {
+                let bytes = (pointer.address().clone(), stored.byte_width());
+                pass.written_last.push(bytes);
+            }
         }
         ProgramStatement::Declare {
             name,
@@ -9722,34 +9820,80 @@ fn collect_assigned_local_padding(
             initializer: Some(value),
             ..
         } if program_type.pointee_type().is_some() => {
-            if let Some(pointer) = pointer_at(names, value)? {
-                *names = names
-                    .clone()
-                    .with_local(name.binding().clone(), ProgramValue::Pointer(pointer));
+            if let Some(pointer) = pointer_at(&pass.names, value)? {
+                let name = name.binding().clone();
+                pass.name(name, pointer);
             }
-            Ok(())
         }
         ProgramStatement::Assign {
             name, expression, ..
         } => {
             // Integers have no address to assign through.
-            let may_point = names
+            let may_point = pass
+                .names
                 .locals()
                 .get(name)
                 .is_none_or(|value| value.pointer().is_some());
-            if may_point && let Some(pointer) = pointer_at(names, expression)? {
-                *names = names
-                    .clone()
-                    .with_local(name.clone(), ProgramValue::Pointer(pointer));
+            if may_point && let Some(pointer) = pointer_at(&pass.names, expression)? {
+                pass.name(name.clone(), pointer);
             }
-            Ok(())
         }
-        _ => crate::kernel::api::try_for_each_statement_child(
+        ProgramStatement::Seq(_) => crate::kernel::api::try_for_each_statement_child(
             statement,
             crate::kernel::api::StatementOrder::Structural,
-            |child| collect_assigned_local_padding(child, names, assumptions, budget, objects),
-        ),
+            |child| collect_pass_padding(child, pass, assumptions, budget),
+        )?,
+        _ => {
+            // Only some paths run what is inside.
+            let written = std::mem::take(&mut pass.written_last);
+            let losses = pass.losses;
+            crate::kernel::api::try_for_each_statement_child(
+                statement,
+                crate::kernel::api::StatementOrder::Structural,
+                |child| collect_pass_padding(child, pass, assumptions, budget),
+            )?;
+            pass.written_last = written;
+            if pass.losses != losses {
+                pass.written_last.clear();
+            }
+            return Ok(());
+        }
     }
+    Ok(())
+}
+
+/// The arguments of a call that copies bytes, as `memcpy` does.
+struct ByteCopy<'a> {
+    target: &'a ProgramExpression,
+    source: &'a ProgramExpression,
+    bytes: &'a ProgramExpression,
+}
+
+fn byte_copy<'a>(
+    statement: &'a ProgramStatement,
+    environment: Option<&ExecutionEnvironment>,
+) -> Option<ByteCopy<'a>> {
+    let (ProgramStatement::Call {
+        function_name,
+        arguments,
+        callee: None,
+        ..
+    }
+    | ProgramStatement::CallResult {
+        function_name,
+        arguments,
+        callee: None,
+        ..
+    }) = statement
+    else {
+        return None;
+    };
+    let copy = contract_of(environment, function_name)?.representation_copy?;
+    Some(ByteCopy {
+        target: arguments.get(copy.destination_argument)?,
+        source: arguments.get(copy.source_argument)?,
+        bytes: arguments.get(copy.bytes_argument)?,
+    })
 }
 
 /// Whether `may` holds for the contract of `name`. An unknown one may.
@@ -9758,19 +9902,26 @@ fn contract_may(
     name: &str,
     may: impl FnOnce(&FunctionContractInterface) -> bool,
 ) -> bool {
-    environment
-        .filter(|environment| environment.declares_no_function_contract())
-        .and_then(|environment| {
-            environment
-                .get_verified_function_rule(name)
-                .map(|rule| &rule.function)
-                .or_else(|| {
-                    environment
-                        .get_external_function_rule(name)
-                        .map(|rule| &rule.function)
-                })
-        })
-        .is_none_or(|function| may(function.contract_interface()))
+    contract_of(environment, name).is_none_or(may)
+}
+
+fn contract_of<'a>(
+    environment: Option<&'a ExecutionEnvironment>,
+    name: &str,
+) -> Option<&'a FunctionContractInterface> {
+    let environment = environment.filter(|known| known.declares_no_function_contract())?;
+    let verified = environment.get_verified_function_rule(name);
+    let function = verified.map(|rule| &rule.function).or_else(|| {
+        environment
+            .get_external_function_rule(name)
+            .map(|rule| &rule.function)
+    })?;
+    Some(function.contract_interface())
+}
+
+/// Whether a call of `name` may leave padding unwritten that was written.
+fn may_lose_padding(environment: Option<&ExecutionEnvironment>, name: &str) -> bool {
+    may_handle_a_padded_struct(environment, name) || may_return_unwritten_bytes(environment, name)
 }
 
 /// Whether `clause` names a resource whose body `may`. An abstract one may.

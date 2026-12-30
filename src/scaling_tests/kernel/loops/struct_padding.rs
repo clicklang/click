@@ -98,18 +98,16 @@ fn opening_the_padding_a_loop_assigns_is_linear_in_the_assignments() {
         let head = state.with_memory(memory);
         let assumptions = PureFactContext::new();
         let (objects, work) = crate::instrumentation::measure_deterministic_work(|| {
-            assert!(copies_a_padded_struct(&body));
-            let mut objects = Vec::new();
-            collect_assigned_local_padding(
+            let pass = PassPadding::of(
                 &body,
-                &mut head.clone(),
+                head.clone(),
+                None,
                 &assumptions,
                 &mut ExecutionBudget::beside_live_state(),
-                &mut objects,
             )
             .unwrap();
-            let count = objects.len();
-            let _ = head.clone().opening_object_padding(objects);
+            let count = pass.assigned.len();
+            let _ = head.clone().opening_object_padding(pass.assigned);
             count
         });
         assert_eq!(objects, assigned as usize);
