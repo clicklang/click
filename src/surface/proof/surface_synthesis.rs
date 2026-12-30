@@ -9474,78 +9474,94 @@ fn raise_kernel_term_dispatch(
                 raise_machine_variable(term, *variable, parameter_binding, state, bound_variables)?
             }
         }
-        Node::MachineCast {
-            encoding,
-            source,
-            destination,
-            operand,
-        } => {
-            if let Some(named) = synthesize_named_integer_local(
-                state,
-                state.locals().names_holding_kernel_integer(term),
-            ) {
-                return Some(named);
+        Node::MachineCast { .. } => return raise_machine_cast(term, inputs),
+    })
+}
+
+/// A machine conversion. Kept out of the recursive raiser's stack frame.
+#[inline(never)]
+fn raise_machine_cast(term: &KernelTerm, inputs: SynthesisInputs<'_>) -> Option<SyntaxTerm> {
+    use crate::kernel::KernelTermNode as Node;
+    let SynthesisInputs {
+        parameter_binding,
+        state,
+        ..
+    } = inputs;
+    let Node::MachineCast {
+        encoding,
+        source,
+        destination,
+        operand,
+    } = term.node()
+    else {
+        return None;
+    };
+    let recurse = |term| inputs.term(term);
+    Some({
+        if let Some(named) =
+            synthesize_named_integer_local(state, state.locals().names_holding_kernel_integer(term))
+        {
+            return Some(named);
+        }
+        if let Some(widened) = raise_widened_low_word(operand, *source, *destination, inputs) {
+            return Some(widened);
+        }
+        let mut expression = recurse(operand)?;
+        if *encoding == MachineCastSpelling::UInt64FromInt64
+            && (spelled_declared_type(&expression, parameter_binding, state)
+                == Some(ProgramType::UInt64)
+                || unsigned_pointer_difference(MachineOperandView::Shared(operand)))
+        {
+            expression = synthesize_observation_operand(expression, ProgramType::Int64)?;
+        }
+        // Widen the retained narrow operation, not its C promotion.
+        if matches!(
+            operand.node(),
+            Node::MachineBinary { .. } | Node::MachineUnary { .. }
+        ) {
+            expression = typed_narrow_operation(expression, *source);
+        }
+        if *encoding == MachineCastSpelling::Generic
+            && crate::kernel::is_narrow_widening32(*source, *destination)
+        {
+            if *destination == MachineIntegerType::UInt32 {
+                synthesize_uint32_operand(expression)?
+            } else {
+                synthesize_int32_operand(expression)?
             }
-            if let Some(widened) = raise_widened_low_word(operand, *source, *destination, inputs) {
-                return Some(widened);
-            }
-            let mut expression = recurse(operand)?;
-            if *encoding == MachineCastSpelling::UInt64FromInt64
-                && (spelled_declared_type(&expression, parameter_binding, state)
-                    == Some(ProgramType::UInt64)
-                    || unsigned_pointer_difference(MachineOperandView::Shared(operand)))
-            {
-                expression = synthesize_observation_operand(expression, ProgramType::Int64)?;
-            }
-            // Widen the retained narrow operation, not its C promotion.
+        } else {
             if matches!(
-                operand.node(),
-                Node::MachineBinary { .. } | Node::MachineUnary { .. }
+                encoding,
+                MachineCastSpelling::Int64From32
+                    | MachineCastSpelling::Int64FromUInt32
+                    | MachineCastSpelling::UInt64From32
+                    | MachineCastSpelling::UInt64FromInt32
             ) {
-                expression = typed_narrow_operation(expression, *source);
-            }
-            if *encoding == MachineCastSpelling::Generic
-                && crate::kernel::is_narrow_widening32(*source, *destination)
-            {
-                if *destination == MachineIntegerType::UInt32 {
+                expression = if matches!(
+                    encoding,
+                    MachineCastSpelling::Int64FromUInt32 | MachineCastSpelling::UInt64From32
+                ) {
                     synthesize_uint32_operand(expression)?
                 } else {
+                    // Sign-extend the low word directly. Casting through
+                    // uint32 first inserts a separate signedness change.
+                    spell_signed_low_word_operand(
+                        MachineOperandView::Shared(operand),
+                        &mut expression,
+                    );
                     synthesize_int32_operand(expression)?
-                }
-            } else {
-                if matches!(
-                    encoding,
-                    MachineCastSpelling::Int64From32
-                        | MachineCastSpelling::Int64FromUInt32
-                        | MachineCastSpelling::UInt64From32
-                        | MachineCastSpelling::UInt64FromInt32
-                ) {
-                    expression = if matches!(
-                        encoding,
-                        MachineCastSpelling::Int64FromUInt32 | MachineCastSpelling::UInt64From32
-                    ) {
-                        synthesize_uint32_operand(expression)?
+                };
+            }
+            SyntaxTerm::CUnary {
+                operand: Box::new(expression),
+                op: CUnaryOp::Cast(CastShape::new(
+                    destination.program_type(),
+                    if *encoding == MachineCastSpelling::UInt32From64 {
+                        crate::kernel::IntegerCastMode::Standard
                     } else {
-                        // Sign-extend the low word directly. Casting through
-                        // uint32 first inserts a separate signedness change.
-                        spell_signed_low_word_operand(
-                            MachineOperandView::Shared(operand),
-                            &mut expression,
-                        );
-                        synthesize_int32_operand(expression)?
-                    };
-                }
-                SyntaxTerm::CUnary {
-                    operand: Box::new(expression),
-                    op: CUnaryOp::Cast(CastShape::new(
-                        destination.program_type(),
-                        if *encoding == MachineCastSpelling::UInt32From64 {
-                            crate::kernel::IntegerCastMode::Standard
-                        } else {
-                            crate::kernel::IntegerCastMode::CConversion
-                        },
-                    )),
-                }
+                        crate::kernel::IntegerCastMode::CConversion
+                    },
+                )),
             }
         }
     })
