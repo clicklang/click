@@ -2768,6 +2768,7 @@ fn values_a_copied_integer_may_have_are_looked_for_in_bounded_work() {
                 &PureFactContext::new(),
                 None,
                 None,
+                None,
                 &[],
                 None,
                 Some(std::sync::Arc::new(copied)),
