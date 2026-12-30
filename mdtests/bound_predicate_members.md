@@ -9,7 +9,13 @@ bound Release<T> {
     law can_start() { ensures allowed(initial()); }
 }
 
-bound QueueItem<T> extends Release<T> {}
+bound QueueItem<T> extends Release<T> {
+    law preserves(x: T, y: T) {
+        requires x == y;
+        requires Release::allowed(x);
+        ensures Release::allowed(y);
+    }
+}
 
 spec enum Phase { Pending, Done }
 
@@ -31,7 +37,13 @@ instance Release<Phase> {
     law can_start = start_done;
 }
 
-instance QueueItem<Phase> {}
+theorem same_phase(x: Phase, y: Phase) {
+    requires x == y;
+    requires completed(x);
+    ensures completed(y);
+}
+
+instance QueueItem<Phase> { law preserves = same_phase; }
 
 predicate can_release<T: QueueItem>(x: T) { Release::allowed(x) }
 
@@ -46,6 +58,15 @@ theorem forward<T: QueueItem>(x: T) {
     requires can_release<T>(x);
     ensures Release::allowed<T>(x) by {
         reveal(can_release(x));
+        close();
+    }
+}
+
+theorem inherited<T: QueueItem>(x: T, y: T) {
+    requires x == y;
+    requires Release::allowed(x);
+    ensures Release::allowed(y) by {
+        apply(QueueItem::preserves(x, y));
         close();
     }
 }

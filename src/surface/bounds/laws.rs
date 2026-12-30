@@ -103,7 +103,7 @@ fn law_predicates<'a>(
     let mut calls = MemoryCalls {
         mode: MemoryScan::Reads,
         names: Vec::new(),
-        follow_predicates: true,
+        predicate_bindings: Some(&definitions.functions.bounds),
     };
     for proposition in propositions {
         if click_proposition_reads_memory(proposition, &mut calls) {
@@ -168,6 +168,7 @@ pub(in crate::surface) fn validate_laws<'a>(
     // instances. Only members actually mentioned in a law need to be
     // independent of memory. A different slot may observe a program state.
     let mut required = BTreeMap::<&str, BTreeSet<String>>::new();
+    let mut checked = BTreeSet::new();
     for law in theorems.values().filter(|t| t.is_bound_law()) {
         let (owner, _) = law.name().split_once("::").expect("qualified law");
         if !local.bounds.declarations.contains_key(owner)
@@ -189,30 +190,34 @@ pub(in crate::surface) fn validate_laws<'a>(
         let predicates = law_predicates(propositions, definitions, independent)
             .map_err(|reason| ClickError::new(format!("law `{}` {reason}", law.name())))?;
         for name in predicates {
-            let Some((_, slot)) = name.split_once("::").filter(|(class, slot)| {
-                *class == owner
-                    && file
-                        .bounds
-                        .declaration(owner)
-                        .is_some_and(|b| b.predicates.contains_key(*slot))
-            }) else {
-                return Err(ClickError::new(format!(
-                    "law `{}` must be independent of memory",
-                    law.name()
-                )));
-            };
-            required.entry(owner).or_default().insert(slot.to_owned());
+            if file.bounds.observation(&name).is_some() {
+                // A forwarded member may be declared on a parent.
+                required.entry(owner).or_default().insert(name);
+            } else {
+                check_predicate_memory(&name, definitions, independent, &mut checked).map_err(
+                    |callee| {
+                        ClickError::new(format!(
+                            "law `{}` must be independent of memory, but `{callee}` can read it",
+                            law.name()
+                        ))
+                    },
+                )?;
+            }
         }
     }
-    let mut checked = BTreeSet::new();
     for (owner, table) in &local.bounds.instances {
         let class = file.bounds.declaration(owner).expect("checked bound");
         for instance in table.values() {
             let ty = &instance.ty;
-            for slot in required.get(owner.as_str()).into_iter().flatten() {
-                check_predicate_memory(&instance.predicates[slot], definitions, independent, &mut checked)
+            for member in required.get(owner.as_str()).into_iter().flatten() {
+                let target = file
+                    .bounds
+                    .select(Operation::Predicate, member, |_| Some(ty), None)
+                    .map_err(declaration_error)?
+                    .ok_or_else(|| declaration_error(format!("missing predicate `{member}`")))?;
+                check_predicate_memory(target, definitions, independent, &mut checked)
                     .map_err(|name| ClickError::new(format!(
-                        "`{owner}::{slot}` occurs in a law and must be independent of memory, but `{name}` can read it"
+                        "`{member}` occurs in a law and must be independent of memory, but `{name}` can read it"
                     )))?;
             }
             let substitution =

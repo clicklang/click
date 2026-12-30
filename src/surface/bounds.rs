@@ -998,14 +998,15 @@ mod tests {
 
     #[test]
     fn a_predicate_in_a_law_must_not_read_through_its_argument() {
-        let source = "bound Release<T> {
-                predicate allowed(value: T);
-                law accept(x: T) { ensures allowed(x); }
+        let source = "bound Release<T> { predicate allowed(value: T); }
+            bound Child<T> extends Release<T> {
+                law accept(x: T) { ensures Release::allowed(x); }
             }
             predicate checked(p: int32*) { *p > 0 }
             predicate positive(p: int32*) { checked(p) }
             theorem bad(p: int32*) { ensures positive(p); }
-            instance Release<int32*> { predicate allowed = positive; law accept = bad; }";
+            instance Release<int32*> { predicate allowed = positive; }
+            instance Child<int32*> { law accept = bad; }";
         for condition in ["allowed(x)", "allowed(x) == true"] {
             let error = parser::parse(&source.replace("allowed(x)", condition)).unwrap_err();
             assert!(error.message().contains("`checked` can read it"), "{error}");

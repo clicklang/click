@@ -11624,12 +11624,23 @@ enum MemoryScan {
     Reads,
 }
 
-struct MemoryCalls {
+struct MemoryCalls<'a> {
     mode: MemoryScan,
     names: Vec<String>,
     /// A law can discharge the memory check for an abstract predicate
     /// at each instance. Elsewhere a predicate conservatively reads state.
-    follow_predicates: bool,
+    predicate_bindings: Option<&'a bounds::Catalog>,
+}
+
+impl MemoryCalls<'_> {
+    fn record(&mut self, name: &str, arguments: &CallArguments) -> Result<(), ClickError> {
+        let target = match self.predicate_bindings {
+            Some(catalog) => catalog.predicate_dependency(name, arguments)?,
+            None => name,
+        };
+        self.names.push(target.to_owned());
+        Ok(())
+    }
 }
 
 /// Click functions whose bodies, transitively, read no C memory.
@@ -11676,7 +11687,7 @@ fn memory_independent_click_functions(
         let mut callees = MemoryCalls {
             mode,
             names: Vec::new(),
-            follow_predicates: false,
+            predicate_bindings: None,
         };
         let reads = contract_expression_reads_memory(body, &mut callees);
         let unknown_callee = mode == MemoryScan::Conservative
@@ -11712,7 +11723,10 @@ fn memory_independent_click_functions(
     candidates
 }
 
-fn contract_expression_reads_memory(expression: &SyntaxTerm, callees: &mut MemoryCalls) -> bool {
+fn contract_expression_reads_memory(
+    expression: &SyntaxTerm,
+    callees: &mut MemoryCalls<'_>,
+) -> bool {
     match expression {
         SyntaxTerm::Resource(_)
         | SyntaxTerm::ProgramExpression(
@@ -11776,14 +11790,16 @@ fn contract_expression_reads_memory(expression: &SyntaxTerm, callees: &mut Memor
         | SyntaxTerm::Old(_)
         | SyntaxTerm::Exact(_)
         | SyntaxTerm::At { .. } => return true,
-        SyntaxTerm::Call { name, .. }
+        SyntaxTerm::Call { name, arguments }
             // Numeric conversions and exact integer operations are pure;
             // any memory read remains visible in their explicit arguments.
             if !integer_conversions::is_integer_conversion(name)
                 && !integer_truncation::is_integer_truncation(name)
                 && name != "to_nat"
             => {
-                callees.names.push(name.clone());
+                if callees.record(name, arguments).is_err() {
+                    return true;
+                }
             }
         _ => {}
     }
@@ -11792,14 +11808,13 @@ fn contract_expression_reads_memory(expression: &SyntaxTerm, callees: &mut Memor
 
 fn click_proposition_reads_memory(
     proposition: &SyntaxProposition,
-    callees: &mut MemoryCalls,
+    callees: &mut MemoryCalls<'_>,
 ) -> bool {
     match proposition {
-        SyntaxProposition::PredicateCall { name, .. } if name != "ieee_eq" => {
-            if !callees.follow_predicates {
+        SyntaxProposition::PredicateCall { name, arguments } if name != "ieee_eq" => {
+            if callees.predicate_bindings.is_none() || callees.record(name, arguments).is_err() {
                 return true;
             }
-            callees.names.push(name.clone());
             input_reads_memory(validation::AnalysisInput::Proposition(proposition), callees)
         }
         // Resource separation, containment, loadability, states, and
@@ -11813,7 +11828,7 @@ fn click_proposition_reads_memory(
     }
 }
 
-fn input_reads_memory(input: validation::AnalysisInput<'_>, callees: &mut MemoryCalls) -> bool {
+fn input_reads_memory(input: validation::AnalysisInput<'_>, callees: &mut MemoryCalls<'_>) -> bool {
     use validation::AnalysisInput;
     input.any_child(|child| match child {
         AnalysisInput::Term(term) => contract_expression_reads_memory(term, callees),

@@ -255,7 +255,7 @@ pub(in crate::surface) fn proposition_contains_liveness_claim(
             let mut calls = MemoryCalls {
                 mode: MemoryScan::Conservative,
                 names: Vec::new(),
-                follow_predicates: false,
+                predicate_bindings: None,
             };
             contract_expression_reads_memory(expression, &mut calls)
         }

@@ -551,7 +551,8 @@ A law is a conditional theorem schema. After the operations, declare the
 required propositions with ordinary pure theorem parameters, `requires`
 and `ensures`. Use short names for the bound's own operations, including
 nullary operations. The bound supplies their type argument. Give each law
-an existing proof in each instance. A law may use the bound's predicates.
+an existing proof in each instance. A law may use the bound's predicates
+and those of a parent. Qualify a parent's predicate by the declaring bound.
 The implementation of each predicate it uses must be independent of
 memory, including through helper calls.
 
