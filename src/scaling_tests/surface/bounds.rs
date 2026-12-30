@@ -4,7 +4,7 @@ use super::*;
 #[test]
 fn constructor_evidence_and_forwarded_slots_visit_each_position_once() {
     let _session = crate::kernel::VerificationSession::enter();
-    let file = parser::parse(
+    let file = parser::parse_file_items(
         "
         spec enum Wrap<T> { Item(T) }
         bound A<T> { predicate left(x: T); }

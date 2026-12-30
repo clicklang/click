@@ -1028,7 +1028,9 @@ mod tests {
         assert!(error.message().contains("recursive predicate"), "{error}");
     }
 
+    #[cfg(not(feature = "fast-gate"))]
     #[test]
+    #[ignore = "nightly: 0.82s in parallel across imports"]
     fn predicate_dependencies_follow_the_receivers_passed_to_helpers() {
         let interface = "bound Release<T> { predicate ready(x: T); }
             predicate forward<U: Release>(v: U) { Release::ready(v) }";
