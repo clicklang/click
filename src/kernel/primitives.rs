@@ -10398,7 +10398,7 @@ pub(super) struct HeapMemory {
     /// Heap identities are never reused within a proof. These are semantic
     /// tombstones for double-free and stale-pointer diagnostics, not
     /// resources or surviving allocation authority.
-    pub(super) deallocated_allocations: HashedOrdMap<Address, AllocationSize>,
+    pub(super) deallocated_allocations: HashedOrdMap<Address, Option<AllocationSize>>,
     /// A malloc result whose null/success outcome has not yet been refined by
     /// control flow or direct return. Pending allocations carry no authority
     /// until resolved.
@@ -10454,7 +10454,7 @@ pub(super) struct HeapMemory {
     /// The old block of each entry of `pending_reallocations`, and its size.
     /// An index of that map, so comparisons and hashes of heap states leave it
     /// out.
-    pub(super) reallocating_blocks: HashedOrdMap<Address, AllocationSize>,
+    pub(super) reallocating_blocks: HashedOrdMap<Address, Option<AllocationSize>>,
     /// The starts of blocks a call returned ownership of, or may have in a
     /// resource it returned about them. An allocation this function makes itself has a heap
     /// block of its own; see [`SymbolicMemory::is_new_heap_object`].
@@ -13952,6 +13952,12 @@ pub(super) struct ResourceContextIndex {
     /// a clause that claims written bytes is found beside any number of
     /// others over the same base.
     pub(super) memory_by_base_start: PersistentMap<(Address, StoredMachineTerm), ResourceEntryIds>,
+    /// How many nonempty memory facts with constant bounds end at each byte,
+    /// under their block and the stem of their base's offset. The furthest
+    /// end answers whether a held byte lies beyond an address, without
+    /// visiting the block's facts.
+    pub(super) memory_by_constant_end:
+        PersistentMap<(AddressBase, Option<AddressOffset>), PersistentMap<i64, usize>>,
     /// Ownership-only exact-base buckets. Validity checks must not filter
     /// read observations out of the general memory bucket.
     pub(super) owned_memory_by_base: PersistentMap<Address, ResourceEntryIds>,
