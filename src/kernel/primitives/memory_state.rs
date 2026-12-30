@@ -4608,6 +4608,9 @@ impl CallKeptRanges {
         let folded = self
             .ranges
             .owned_composite_families()
+            .chain(self.ranges.owned_instance_families())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
             .filter_map(|name| {
                 definitions
                     .binary_search_by(|definition| definition.name().cmp(name))
@@ -4616,6 +4619,19 @@ impl CallKeptRanges {
             })
             .collect::<Vec<_>>();
         self.kept_folded = (!folded.is_empty()).then(|| folded.into());
+        self
+    }
+
+    /// Also records how to open the resources with fields that a call left to
+    /// its caller, for [`Self::folded_clause_holds`] alone.
+    pub(in crate::kernel) fn opening_instances_of(
+        mut self,
+        residual: &ResourceContext,
+        definitions: &std::sync::Arc<[CompositeResourceDefinition]>,
+    ) -> Self {
+        if residual.has_owned_instances_with_pointer_arguments() {
+            self.kept_folded = Some(definitions.clone());
+        }
         self
     }
 
@@ -4708,8 +4724,11 @@ impl CallKeptRanges {
         let residual = self.residual.as_ref().unwrap_or(&self.ranges);
         let _placing = PlacingKeptRange::enter();
         let holds = |fact: &ResourceFact| {
-            let Resource::Composite { name, .. } = fact.resource() else {
-                return false;
+            // The fields of an instance place none of the clauses read here.
+            let (name, arguments) = match fact.resource() {
+                Resource::Composite { name, arguments } => (name.as_str(), arguments),
+                Resource::Instance(instance) => (instance.name(), instance.arguments()),
+                _ => return false,
             };
             let Some(part) = definitions
                 .binary_search_by(|definition| definition.name().cmp(name))
@@ -4718,8 +4737,12 @@ impl CallKeptRanges {
             else {
                 return false;
             };
+            let fact = ResourceFact::own(Resource::Composite {
+                name: name.to_owned(),
+                arguments: arguments.clone(),
+            });
             crate::kernel::functions::argument_direct_composite_ranges(
-                fact,
+                &fact,
                 std::slice::from_ref(&part),
             )
             .iter()
@@ -4730,6 +4753,14 @@ impl CallKeptRanges {
             .iter()
             .filter_map(|base| residual.unique_owned_composite_with_pointer_argument(base))
             .any(holds)
+            || bases
+                .iter()
+                .filter_map(|base| {
+                    let mut owners = residual.owned_instances_with_pointer_argument(base);
+                    let (_, owner) = owners.next()?;
+                    owners.next().is_none().then_some(owner)
+                })
+                .any(holds)
             || bases
                 .iter()
                 .map(|base| &base.base)
@@ -6201,30 +6232,14 @@ impl SymbolicMemory {
         size: u32,
         dropped: DroppedBytes,
     ) -> Self {
-        let objects = &self.heap.uninitialized_objects;
-        let unwritten = objects.get(&pointer).is_some_and(|held| *held >= size);
         let held = self.heap.dropped_objects.get(&pointer);
         let dropped = held.map_or_else(|| dropped.clone(), |held| held.with(&dropped));
-        if held == Some(&dropped) {
-            return self.with_uninitialized_object(pointer, size);
-        }
-        // Where the bytes were unwritten already, every load reads what it
-        // read before.
-        let base = unwritten.then(|| intern_derivation_base(&mut self));
-        std::sync::Arc::make_mut(&mut self.heap)
-            .dropped_objects
-            .insert(pointer.clone(), dropped);
-        if let Some(base) = base {
-            record_memory_derivation(&mut self, MemoryDerivation::CellsForgotten { base });
-            return self;
+        if held != Some(&dropped) {
+            std::sync::Arc::make_mut(&mut self.heap)
+                .dropped_objects
+                .insert(pointer.clone(), dropped);
         }
         self.with_uninitialized_object(pointer, size)
-    }
-
-    /// How many bytes a call lost at `pointer`, where that many is known.
-    pub(in crate::kernel) fn bytes_dropped_at(&self, pointer: &Address) -> Option<u32> {
-        let dropped = self.heap.dropped_objects.get(pointer)?;
-        dropped.range.is_none().then_some(dropped.size)
     }
 
     /// What was dropped at `pointer` was written again.
@@ -6259,13 +6274,15 @@ impl SymbolicMemory {
     }
 
     /// This memory with only the unwritten objects that `earlier` does not have
-    /// as unwritten too, or `None` where there are none. Objects of `earlier`
+    /// as unwritten too and that are not `shown_written`, or `None` where there
+    /// are none. Objects of `earlier`
     /// that together cover one at constant distances have it. Visits the
     /// objects the two do not share, and once the objects `earlier` has under
     /// each of their root pointers.
     pub(in crate::kernel) fn with_only_unwritten_objects_new_since(
         &self,
         earlier: &Self,
+        shown_written: impl Fn(&Address, u32) -> bool,
     ) -> Option<Self> {
         let (before, after) = (
             &earlier.heap.uninitialized_objects,
@@ -6278,7 +6295,8 @@ impl SymbolicMemory {
                 crate::instrumentation::record_deterministic_work(1);
                 let object = change.key();
                 let size = *after.get(object)?;
-                (size != 0 && !covered.cover(object, size)).then(|| (object.clone(), size))
+                (size != 0 && !covered.cover(object, size) && !shown_written(object, size))
+                    .then(|| (object.clone(), size))
             })
             .collect();
         if new.is_empty() {
@@ -9065,7 +9083,7 @@ impl SymbolicMemory {
             None,
             &[],
             None,
-            None,
+            std::sync::Arc::new([]),
         )
     }
 
@@ -9088,7 +9106,7 @@ impl SymbolicMemory {
             None,
             &[],
             Some(resource_bound),
-            None,
+            std::sync::Arc::new([]),
         )
     }
 
@@ -9125,7 +9143,7 @@ impl SymbolicMemory {
             None,
             &[],
             None,
-            None,
+            std::sync::Arc::new([]),
         )
     }
 
@@ -9143,7 +9161,7 @@ impl SymbolicMemory {
         handed_over: Option<&HandedOverBytes>,
         taken_statics: &[Address],
         resource_bound: Option<std::sync::Arc<Resource>>,
-        copied: Option<std::sync::Arc<CopiedBytes>>,
+        copied: std::sync::Arc<[CopiedBytes]>,
     ) -> Self {
         self.with_memory_havoc(
             variable,
@@ -9171,7 +9189,7 @@ impl SymbolicMemory {
         handed_over: Option<&HandedOverBytes>,
         taken_statics: &[Address],
         resource_bound: Option<std::sync::Arc<Resource>>,
-        copied: Option<std::sync::Arc<CopiedBytes>>,
+        copied: std::sync::Arc<[CopiedBytes]>,
     ) -> Self {
         let base = Some(intern_derivation_base(&mut self));
         let candidates = call_havoc_candidates(mutable_ranges);
@@ -9257,40 +9275,10 @@ impl SymbolicMemory {
             initialization => (&[][..], initialization),
         };
         match initialization {
-            Some(CallInitialization::Copy(copy)) => {
-                self.replace_initialization_for_representation_copy(
-                    base.as_ref().expect("call entry"),
-                    copy,
-                );
-            }
-            Some(CallInitialization::Written { destination, bytes }) => {
-                std::sync::Arc::make_mut(&mut self.heap)
-                    .initialized
-                    .record(destination, *bytes);
-            }
-            Some(CallInitialization::Rewritten(object)) => {
-                self = self.without_dropped_object(object);
-            }
             Some(CallInitialization::Forget(spans)) => {
                 for (start, bytes) in spans {
                     self.forget_initialized_bytes(start, *bytes);
                     self.record_raw_write(start, *bytes);
-                }
-            }
-            Some(CallInitialization::WrittenBut {
-                destination,
-                bytes,
-                unwritten,
-            }) => {
-                for name in crate::kernel::functions::padded_object_spellings(
-                    &self,
-                    destination,
-                    assumptions,
-                ) {
-                    self.write_padding(&name, *bytes);
-                    for &(offset, length) in unwritten {
-                        self.forget_written_padding(&name.offset_by_bytes(offset), length);
-                    }
                 }
             }
             Some(CallInitialization::Padding { .. }) | None => {}
@@ -9348,62 +9336,6 @@ impl SymbolicMemory {
             );
         }
         self
-    }
-
-    /// A representation copy replaces the destination's initialization,
-    /// including holes. Use the pre-call state even when the two spans share
-    /// one block. The ordinary call edge already describes the write, so
-    /// publish this metadata as part of that edge.
-    fn replace_initialization_for_representation_copy(
-        &mut self,
-        source_memory: &SymbolicMemory,
-        copy: &RepresentationCopyRange,
-    ) {
-        std::sync::Arc::make_mut(&mut self.heap).holds_copied_unwritten = true;
-        let source_start = copy.source.offset.as_const().expect("exact source");
-        let source_end = source_start + i64::from(copy.bytes);
-        let destination_start = copy
-            .destination
-            .offset
-            .as_const()
-            .expect("exact destination");
-        let at = |offset| copy.source.with_offset(AddressOffset::constant(offset));
-        let mut initialized = self.heap.initialized.clone();
-        initialized
-            .copy_exact_range_from(
-                &source_memory.heap.initialized,
-                &copy.source,
-                &copy.destination,
-                copy.bytes,
-            )
-            .expect("checked representation copy range");
-        let mut record = |start: i64, bytes| {
-            let address = copy.destination.with_offset(AddressOffset::constant(
-                destination_start + (start - source_start),
-            ));
-            initialized.record(&address, bytes);
-        };
-        // A cell can establish initialization even if it has no separate
-        // record, or if the copy cuts through it and cannot retain its type.
-        let first = source_memory
-            .cells
-            .range(at(i64::MIN)..at(source_start))
-            .next_back()
-            .map_or_else(|| at(source_start), |(address, _)| address.clone());
-        crate::instrumentation::record_deterministic_work(1);
-        for (address, value) in source_memory.cells.range(first..at(source_end)) {
-            crate::instrumentation::record_deterministic_work(1);
-            let offset = address.offset.as_const().expect("constant cell range");
-            let start = offset.max(source_start);
-            let end = offset
-                .saturating_add(i64::from(value.byte_width()))
-                .min(source_end);
-            if start < end {
-                record(start, u32::try_from(end - start).expect("clipped cell"));
-            }
-        }
-        Arc::make_mut(&mut self.heap).initialized = initialized;
-        self.record_raw_write(&copy.destination, copy.bytes);
     }
 
     /// A raw write can leave holes in previously initialized storage.
@@ -9492,9 +9424,8 @@ impl SymbolicMemory {
         {
             let at = name.offset_by_bytes(byte);
             self.write_padding(&at, 1);
-            if matches!(at.base, AddressBase::Heap(_)) {
-                Arc::make_mut(&mut self.heap).initialized.record(&at, 1);
-            }
+            // What showed it written may be a fact about the memory before.
+            Arc::make_mut(&mut self.heap).initialized.record(&at, 1);
         }
         if !self.heap.initialized.partial_map().is_empty() {
             Arc::make_mut(&mut self.heap)
@@ -11165,17 +11096,23 @@ impl SymbolicMemory {
         value_type: ProgramType,
     ) -> bool {
         crate::instrumentation::record_deterministic_work(1);
-        if !self.heap.deallocated_allocations.is_empty() || self.is_ended_local_address(pointer) {
+        // A local is never a heap block, freed or fresh.
+        let local = pointer.base.is_local_block();
+        if (!local && !self.heap.deallocated_allocations.is_empty())
+            || self.is_ended_local_address(pointer)
+        {
             return false;
         }
         // Only fresh heap blocks enter the unwritten allocation indexes.
         // A caller's argument object predates them. Its exact typed cells
         // below remain usable, but an opaque pointer can name a fresh block.
-        if !matches!(
-            pointer.base,
-            AddressBase::ExternalArgument | AddressBase::ExternalObject(_)
-        ) && (!self.heap.uninitialized_allocations.is_empty()
-            || !self.heap.zeroed_prefix_allocations.is_empty())
+        if !local
+            && !matches!(
+                pointer.base,
+                AddressBase::ExternalArgument | AddressBase::ExternalObject(_)
+            )
+            && (!self.heap.uninitialized_allocations.is_empty()
+                || !self.heap.zeroed_prefix_allocations.is_empty())
         {
             // The allocation can still have an unwritten tail. Require the
             // exact stored type and initialization of the entire selected

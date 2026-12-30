@@ -1319,6 +1319,26 @@ pub(in crate::surface) fn folded_matched_instance_note(
     )
 }
 
+/// `segment` with its `uint64` literal bounds written as `int32` ones, when both
+/// fit.
+fn with_int32_literal_bounds(segment: &ContractSegment) -> Option<ContractSegment> {
+    let narrow = |bound: &ProgramExpression| {
+        let value = bound
+            .machine_word(crate::kernel::MachineIntegerType::UInt64)?
+            .uint64_constant()?;
+        let value = i32::try_from(value).ok()?;
+        Some(crate::kernel::program_expression::int32_literal(
+            value as u32,
+        ))
+    };
+    let (start, end) = (narrow(&segment.start)?, narrow(&segment.end)?);
+    Some(ContractSegment {
+        start,
+        end,
+        ..segment.clone()
+    })
+}
+
 fn materialize_access_segment_cells(
     mut memory: SymbolicMemory,
     entry_frame: &ExecutionState,
@@ -1376,6 +1396,9 @@ fn materialize_access_segment_cells(
         }
         return Ok(memory);
     }
+    // Constant `uint64` bounds name the same cells as the same `int32` ones.
+    let narrowed = with_int32_literal_bounds(source_segment);
+    let source_segment = narrowed.as_ref().unwrap_or(source_segment);
     let Ok(segment) = evaluate_requirement_segment(parameter_binding, &state, source_segment)
     else {
         return Ok(memory);

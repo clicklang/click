@@ -1485,7 +1485,14 @@ pub(in crate::kernel) fn blocks_others_may_free(
             let known = with_fold_facts(assumptions.clone(), [released], definitions, before);
             let known = with_fold_facts(known, [again], definitions, after);
             let unshown = blocks_not_shown_held(blocks, [again], definitions, after, None, &known);
-            at_equal_fields(unshown, [released], &known)
+            with_other_names(
+                at_equal_fields(unshown, [released], &known),
+                || {
+                    let given = std::iter::once(released);
+                    held_with_given(before.resources(), given, definitions, before, assumptions)
+                },
+                &known,
+            )
         },
     )
 }
@@ -1649,6 +1656,83 @@ fn described_after(
         }),
         _ => None,
     }
+}
+
+/// `blocks`, each also under its other names: those that the facts of the
+/// resources given up state, and those its start had before the last calls,
+/// stores and loops that kept the cell it was read from. A pointer known by
+/// either is to the same block. `opened` is what the function held when it gave
+/// the blocks up, asked for once. The walk back is of a fixed length for each
+/// block, and the stated names are one lookup.
+pub(in crate::kernel) fn with_other_names(
+    blocks: Vec<(Address, Option<AllocationSize>)>,
+    opened: impl FnOnce() -> HeldWithGiven,
+    assumptions: &PureFactContext,
+) -> Vec<(Address, Option<AllocationSize>)> {
+    if blocks.is_empty() {
+        return blocks;
+    }
+    crate::instrumentation::measure_operation(
+        "kernel",
+        "given up blocks",
+        "other names of given up blocks",
+        || {
+            let opened = opened();
+            let stated = BlockNamesInBodies::stated_by(&opened.facts, assumptions);
+            let mut named = Vec::with_capacity(blocks.len());
+            for (start, size) in blocks {
+                let mut names = stated.of(&start);
+                // Only an address read from a cell had names before.
+                if start.as_loaded_value().is_some() {
+                    names.extend(crate::kernel::eval::names_before_kept_calls(
+                        &start,
+                        &opened.memory,
+                        assumptions,
+                    ));
+                }
+                named.extend(names.into_iter().map(|name| (name, size.clone())));
+                named.push((start, size));
+            }
+            named
+        },
+    )
+}
+
+/// What a function held where it gave up some resources, with those opened.
+pub(in crate::kernel) struct HeldWithGiven {
+    memory: ResourceContext,
+    /// What the bodies opened state.
+    facts: Vec<Proposition>,
+}
+
+/// The memory of `kept` and of `given`, opened: what a function held at `state`,
+/// where it gave up `given`. The cell that names a block is mostly inside the
+/// fold that owns it, and a store left that cell alone only beside both.
+pub(in crate::kernel) fn held_with_given<'a>(
+    kept: &ResourceContext,
+    given: impl Iterator<Item = &'a ResourceFact>,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> HeldWithGiven {
+    let mut facts = Vec::new();
+    let given =
+        ResourceContext::new_with_equalities(assumptions).unchecked_with_facts(given.cloned());
+    let (opened, _) = with_instances_opened(
+        &given,
+        definitions,
+        CompositeResourceDefinition::may_own_allocation,
+        || state.clone(),
+        assumptions,
+        Some(&mut facts),
+    );
+    let opened =
+        expand_composites_for_frame(&opened, definitions, &state.program_point(), assumptions)
+            .unwrap_or(opened);
+    let memory = kept
+        .clone()
+        .unchecked_with_facts(opened.memory_input_facts().keys().cloned());
+    HeldWithGiven { memory, facts }
 }
 
 impl ExecutionState {

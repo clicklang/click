@@ -1022,11 +1022,10 @@ fn rejoin_borrowed_memory(
     let produced = produced
         .into_iter()
         .map(|fact| {
-            let taken_from = fact
-                .memory_own_range()
-                .filter(|range| !unwritten(range))
-                .and_then(|range| taken.get(range))
-                .map(|range| (*range).clone());
+            let taken_from = fact.memory_own_range().and_then(|range| {
+                let whole = *taken.get(range)?;
+                (whole.promises_no_value || !unwritten(range)).then(|| whole.clone())
+            });
             (fact, taken_from)
         })
         .collect::<Vec<_>>();
@@ -3829,34 +3828,61 @@ struct FunctionContractApplication<'a> {
     aggregate_result: Option<&'a AggregateResultLayout>,
 }
 
-fn representation_copy_arguments(
-    values: &[ProgramValue],
-    effect: RepresentationCopyEffect,
-) -> Option<(&Address, &Address, &ProgramValue)> {
-    let ProgramValue::Pointer(destination) = values.get(effect.destination_argument)? else {
-        return None;
-    };
-    let ProgramValue::Pointer(source) = values.get(effect.source_argument)? else {
-        return None;
-    };
-    Some((
-        destination.address(),
-        source.address(),
-        values.get(effect.bytes_argument)?,
-    ))
+/// The copies a contract's postconditions state, where the arguments place
+/// them. A comparison of copied pointers looks through them for the values it
+/// may meet, so a range that cannot be placed is left out.
+fn stated_copies(
+    entry: &ExecutionState,
+    interface: &FunctionContractInterface,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Arc<[CopiedBytes]>> {
+    let mut placed = Vec::new();
+    for copy in &interface.stated_copies {
+        let mut value = |expression: &SpecExpression| -> ExecutionResult<Option<ProgramValue>> {
+            let paths = crate::kernel::spec::evaluate_spec_expression_paths_with_bindings(
+                entry,
+                expression,
+                assumptions,
+                &BTreeMap::new(),
+                budget,
+            )?;
+            // An expression with several values places nothing.
+            let path = <[_; 1]>::try_from(paths).ok();
+            Ok(path.map(|[path]| path.value.into_native()))
+        };
+        let mut start = |range: &CopiedRange| -> ExecutionResult<Option<(Address, i64)>> {
+            let (Some(ProgramValue::Pointer(pointer)), Some(start)) =
+                (value(&range.pointer)?, value(&range.start)?)
+            else {
+                return Ok(None);
+            };
+            Ok(constant_byte_count(&start).map(|start| (pointer.address().clone(), start)))
+        };
+        let (Some((destination, to)), Some((source, from))) =
+            (start(&copy.destination)?, start(&copy.source)?)
+        else {
+            continue;
+        };
+        let end = value(&copy.source.end)?
+            .as_ref()
+            .and_then(constant_byte_count);
+        let at = |base: Address, start| {
+            base.with_offset(AddressOffset::add(
+                base.offset.clone(),
+                AddressOffset::constant(start),
+            ))
+        };
+        placed.push(CopiedBytes::new(
+            at(destination, to),
+            at(source, from),
+            end.map(|end| end.saturating_sub(from)),
+        ));
+    }
+    Ok(placed.into())
 }
 
-/// The bytes a call under `effect` copies.
-fn copied_bytes(values: &[ProgramValue], effect: RepresentationCopyEffect) -> Option<CopiedBytes> {
-    let (destination, source, bytes) = representation_copy_arguments(values, effect)?;
-    Some(CopiedBytes::new(
-        destination.clone(),
-        source.clone(),
-        constant_representation_copy_count(bytes),
-    ))
-}
-
-fn constant_representation_copy_count(bytes: &ProgramValue) -> Option<i64> {
+fn constant_byte_count(bytes: &ProgramValue) -> Option<i64> {
     match bytes {
         ProgramValue::UInt64(_) => {
             let (_, word) = bytes.written_integer_operand()?;
@@ -3867,104 +3893,6 @@ fn constant_representation_copy_count(bytes: &ProgramValue) -> Option<i64> {
         )),
         _ => None,
     }
-}
-
-/// Recovers complete initialized cells justified by a snapshot postcondition.
-///
-/// Only a cell whose complete byte representation lies inside the copied
-/// source range moves, and only when both endpoints are constant so the offset
-/// mapping and the alignment test are exact. A cell the copy would split, a
-/// symbolic range, or a misaligned destination is left alone: the destination
-/// keeps its post-havoc state. The representation equality justifies the
-/// transferred observations. Numeric byte equality alone cannot supply them.
-pub(in crate::kernel) fn transfer_representation_copy_cells(
-    entry_memory: &SymbolicMemory,
-    argument_values: &[ProgramValue],
-    memory: SymbolicMemory,
-    effect: RepresentationCopyEffect,
-) -> SymbolicMemory {
-    representation_copy_cell_moves(entry_memory, argument_values, effect)
-        .into_iter()
-        .fold(memory, |memory, (pointer, value)| {
-            memory.store(pointer, value)
-        })
-}
-
-/// The destination cells a recognized byte copy plants, in source order.
-///
-/// The source cells are found with one bounded range query, so this work is
-/// the copied span's cell count plus one, independent of every other cell
-/// in memory.
-pub(in crate::kernel) fn representation_copy_cell_moves(
-    entry_memory: &SymbolicMemory,
-    argument_values: &[ProgramValue],
-    effect: RepresentationCopyEffect,
-) -> Vec<(Address, ProgramValue)> {
-    let Some((destination, source, bytes)) = representation_copy_arguments(argument_values, effect)
-    else {
-        return Vec::new();
-    };
-    let bytes = constant_representation_copy_count(bytes);
-    let (Some(source_offset), Some(destination_offset), Some(bytes)) = (
-        source.offset.as_const(),
-        destination.offset.as_const(),
-        bytes,
-    ) else {
-        return Vec::new();
-    };
-    if bytes <= 0 {
-        return Vec::new();
-    }
-    if destination_offset.checked_add(bytes).is_none() {
-        return Vec::new();
-    }
-    // The ranges may overlap: each cell is read here from the entry memory,
-    // and stored only after the call has dropped the destination's cells.
-    // Constant offsets order before every other offset form and among
-    // themselves by value, and a copied cell of positive width starts in
-    // `source_offset .. source_offset + bytes`. This range is therefore
-    // exactly the candidate cells. A cell at `i64::MAX` cannot fit its
-    // positive width, so saturating the end loses no candidate.
-    let start = source.with_offset(AddressOffset::constant(source_offset));
-    let end = source.with_offset(AddressOffset::constant(source_offset.saturating_add(bytes)));
-    crate::instrumentation::record_deterministic_work(1);
-    let mut moves = Vec::new();
-    for (cell, value) in entry_memory.cells.range(start..end) {
-        crate::instrumentation::record_deterministic_work(1);
-        let Some(cell_offset) = cell.offset.as_const() else {
-            continue;
-        };
-        let width = i64::from(value.byte_width());
-        if width == 0 {
-            continue;
-        }
-        let relative = cell_offset - source_offset;
-        if relative < 0 || relative + width > bytes {
-            continue;
-        }
-        let destination_cell_offset = destination_offset + relative;
-        // A byte copy may write any declared object, but it cannot make a
-        // source cell readable through an incompatible declared scalar type.
-        // The byte equality postcondition alone does not change that type.
-        if let Some(declared) = entry_memory
-            .blocks
-            .get(&destination.base)
-            .and_then(|block| block.declared_scalar_type)
-            && !declared.accepts(value)
-        {
-            continue;
-        }
-        // The copied bytes preserve the source value, but a typed observation
-        // at a misaligned destination is not a defined load.
-        if destination_cell_offset % width != 0 {
-            continue;
-        }
-        moves.push((
-            destination.with_offset(AddressOffset::constant(destination_cell_offset)),
-            value.clone(),
-        ));
-    }
-    moves
 }
 
 fn resource_case_argument(
@@ -4595,9 +4523,7 @@ fn execute_verified_function_applications_with_suspension(
         let first_retirement_ordinal = first_mutex_ordinal + mutex_requirement_count;
         let initialization = match call_initialization::borrowed_outputs(
             &entry_state,
-            caller_state,
             application.interface,
-            &argument_values,
             &transfer.borrowed_inputs,
             environment,
             &effective_assumptions,
@@ -4695,11 +4621,7 @@ fn execute_verified_function_applications_with_suspension(
                 handed_over.as_ref(),
                 &taken_statics,
                 resource_bound,
-                application
-                    .interface
-                    .representation_copy
-                    .and_then(|effect| copied_bytes(argument_values.native_values()?, effect))
-                    .map(Arc::new),
+                stated_copies(&entry_state, interface, &effective_assumptions, budget)?,
             );
             // Writes there say nothing once the call returns bytes unwritten.
             if returns_unwritten_bytes(interface) {
@@ -4728,19 +4650,6 @@ fn execute_verified_function_applications_with_suspension(
         } else {
             None
         };
-        // Transfer only the typed cells covered by the snapshot equality.
-        let with_copied_cells = |memory| match application.interface.representation_copy {
-            Some(effect) => transfer_representation_copy_cells(
-                entry_state.memory(),
-                argument_values
-                    .native_values()
-                    .expect("representation copy arguments"),
-                memory,
-                effect,
-            ),
-            None => memory,
-        };
-        let memory = with_copied_cells(memory);
         let memory = if mutex_storage_effects.is_empty() {
             memory
         } else {
@@ -4982,9 +4891,7 @@ fn execute_verified_function_applications_with_suspension(
                 )?
             };
         if !produced_effects.is_empty() {
-            // The snapshot equality holds when the call returns, so it also
-            // gives the copied cells back where the forgetting took them.
-            post_state.stage_memory(with_copied_cells(memory));
+            post_state.stage_memory(memory);
             worker_effects.extend(produced_effects.iter().cloned());
         }
         // Every value the call writes is in place: the call's effect point,
@@ -5902,19 +5809,7 @@ fn execute_verified_function_applications_with_suspension(
             ));
             continue;
         }
-        // Heap storage takes the type of what is copied into it, which a
-        // copy of bytes does not say: each byte is defined, and no more.
-        let (copied_to_heap, copied): (Vec<_>, Vec<_>) = call_initialization::copied_range_written(
-            caller_state,
-            interface,
-            argument_values.native_values(),
-            &transfer.borrowed_inputs,
-            &effective_assumptions,
-        )
-        .into_iter()
-        .partition(|range| matches!(range.start_pointer().base, AddressBase::Heap(_)));
-        let copied = copied.into_iter().next();
-        for range in symbolic_initialized_bytes.iter().chain(&copied_to_heap) {
+        for range in &symbolic_initialized_bytes {
             let fact = crate::kernel::api::contract_certification::input_initialization::initialized_scalar_range_fact(
                 &post_state,
                 range,
@@ -5946,14 +5841,6 @@ fn execute_verified_function_applications_with_suspension(
             .filter_map(as_held)
             .collect::<Vec<_>>();
         returned_written.extend(held_written);
-        // Copied bytes give a typed name no value of its type.
-        if let Some(copied) = copied {
-            let held = as_held(&copied);
-            if held.as_ref().is_none_or(|held| held.element_width() == 1) {
-                returned_written.extend(held);
-                returned_written.push(copied);
-            }
-        }
         let claiming_produced = |resources: &ResourceContext| {
             produced
                 .iter()
@@ -6054,6 +5941,19 @@ fn execute_verified_function_applications_with_suspension(
         // with it, whichever arm it was in. The ensures may show that a fold it
         // gives back is empty.
         let definitions = interface.composite_resource_definitions();
+        let held_when_called = || {
+            let given = transfer
+                .consumed_inputs
+                .iter()
+                .chain(&transfer.borrowed_inputs);
+            held_with_given(
+                caller_state.resources(),
+                given.map(|input| &input.fact),
+                definitions,
+                &entry_state,
+                &effective_assumptions,
+            )
+        };
         let consumed = || {
             let inputs = transfer.consumed_inputs.iter();
             inputs
@@ -6082,7 +5982,11 @@ fn execute_verified_function_applications_with_suspension(
                 &post_state,
                 &assumptions_with_path_context(&effective_assumptions, &facts, &obligations),
             );
-            post_state.note_possibly_freed(unowned);
+            post_state.note_possibly_freed(with_other_names(
+                unowned,
+                held_when_called,
+                &effective_assumptions,
+            ));
         }
         // A fold the call was lent may own another block when it comes back, and
         // a block it consumed may not be the one it returns.
@@ -6149,7 +6053,11 @@ fn execute_verified_function_applications_with_suspension(
                     None,
                     &known,
                 );
-                post_state.note_possibly_freed(at_equal_fields(unshown, lent, &known));
+                post_state.note_possibly_freed(with_other_names(
+                    at_equal_fields(unshown, lent, &known),
+                    held_when_called,
+                    &known,
+                ));
             },
         );
         describe_after_marks(
@@ -10377,7 +10285,7 @@ fn forget_produced_memory(
             None,
             &[],
             None,
-            None,
+            Arc::new([]),
         )
     };
     // Memory whose place is read from memory the call hands back is at another
@@ -10408,7 +10316,7 @@ fn forget_produced_memory(
         None,
         &[],
         None,
-        None,
+        Arc::new([]),
     );
     // A record passed by value is an object of the caller's, and a contract
     // reads its fields as they were passed.
@@ -10737,7 +10645,8 @@ pub(super) fn call_kept_ownership(
             vec![],
             (!residual.owned_composite_facts().is_empty() && !definitions.is_empty())
                 .then(|| definitions.clone()),
-        ),
+        )
+        .opening_instances_of(residual, definitions),
         assumptions,
     )
 }
@@ -13150,8 +13059,8 @@ mod given_up_folds;
 pub(in crate::kernel) use given_up_folds::{
     AllocationsByAddress, KeptByLoop, allocations_given_up, at_equal_fields, blocks_by_case,
     blocks_held, blocks_left_unowned, blocks_not_shown_held, blocks_of_folds,
-    blocks_others_may_free, describe_after_marks, folds_given_back, owns_only_definite_blocks,
-    with_fold_facts,
+    blocks_others_may_free, describe_after_marks, folds_given_back, held_with_given,
+    owns_only_definite_blocks, with_fold_facts, with_other_names,
 };
 mod heap_retirement;
 pub(in crate::kernel) use heap_retirement::{
@@ -16400,6 +16309,7 @@ fn prepare_contract_resource_transfer_unexplained(
             &composite_backings,
             purpose == ResourceTransitionPurpose::SuspendedWorker,
             guard_call.as_ref().map(|guards| &guards.storage),
+            &exchanged_memory_inputs(interface),
         ) {
             Ok(mut plan) => {
                 for use_plan in &plan.mutex_uses {
@@ -16903,6 +16813,34 @@ fn taken_static_objects(taken: &[MemoryRange], assumptions: &PureFactContext) ->
             Some(())
         });
     statics
+}
+
+/// The inputs whose memory the call takes and hands back by the same clause,
+/// as `consumes` and `produces uninitialized(p[a..b])` do. The caller owns the
+/// range again, and may no longer hold its bytes written.
+fn exchanged_memory_inputs(interface: &FunctionContractInterface) -> BTreeSet<usize> {
+    let produced = interface
+        .resource_ensures()
+        .iter()
+        .filter(|clause| clause.role() == ResourceTransferRole::Produce)
+        .filter_map(|clause| clause.term().memory_segment())
+        .collect::<BTreeSet<_>>();
+    if produced.is_empty() {
+        return BTreeSet::new();
+    }
+    interface
+        .resource_requires()
+        .iter()
+        .enumerate()
+        .filter(|(_, clause)| {
+            clause.role() == ResourceTransferRole::Consume
+                && clause
+                    .term()
+                    .memory_segment()
+                    .is_some_and(|segment| produced.contains(segment))
+        })
+        .map(|(index, _)| index)
+        .collect()
 }
 
 /// Whether the contract hands the caller bytes it says nothing about.
@@ -28605,20 +28543,18 @@ mod unwritten_overlap;
 #[cfg(test)]
 mod verified_call_initialization_tests;
 pub(super) use call_initialization::bind_raw_outputs;
-#[cfg(test)]
-use call_initialization::lost_object_a_copy_refills;
 pub(in crate::kernel) use call_initialization::opened_padding;
 pub use call_initialization::{
     borrowed_range_keeps_initialization, held_range_is_written, range_is_stated_defined,
     returned_range_is_initialized, with_unwritten_range,
 };
 pub(in crate::kernel) use call_initialization::{
-    clause_can_be_folded_as_written, dropped_memory_is_written_again, family_hides_unwritten_bytes,
-    handed_over_bytes, holds_unwritten_clause, iterated_elements_are_written,
-    loop_body_keeps_written_records, new_marks_touch_only_folded_memory,
-    owns_hidden_unwritten_bytes, segment_claims_whole_cells, with_folded_body_initialization,
-    with_opaque_objects_claimed_written, without_drops_written_again,
-    without_given_written_records, without_hidden_written_records,
+    clause_can_be_folded_as_written, dropped_memory_is_written_again, every_value_is_written,
+    family_hides_unwritten_bytes, handed_over_bytes, holds_unwritten_clause,
+    iterated_elements_are_written, loop_body_keeps_written_records,
+    new_marks_touch_only_folded_memory, owns_hidden_unwritten_bytes, segment_claims_whole_cells,
+    with_folded_body_initialization, with_opaque_objects_claimed_written,
+    without_drops_written_again, without_given_written_records, without_hidden_written_records,
 };
 pub(in crate::kernel) use unwritten_overlap::{
     base_spellings, bytes_are_unwritten_through_an_alias, bytes_are_written_through_an_alias,

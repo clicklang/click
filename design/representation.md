@@ -7,17 +7,14 @@
 - **Fast** — Snapshot construction selects a version point by storage block,
   just as an array reference does. An indexed store reads the range selected
   by its base and the saved fragment of a private local by binding. It adds at
-  most three equalities. Contract construction indexes a whole-range equality
-  against its parameter and resource clauses. At application the argument
-  and input indices select the copy, and a block and byte interval select
-  the affected cells and initialization runs.
+  most three equalities. Contract construction lists the equalities between a
+  current and an entry snapshot, and a call evaluates their bounds, so that a
+  later pointer comparison can look through the copy.
 - **Slow** — Existing proof search can close equalities and arithmetic.
   The proof names the sequence laws to apply. Expansion and replay use the
   ordinary call, loop and equality rules. There is no new search strategy.
 - **Scale** — See [cost checks](#cost-checks). Logical range length and
   unrelated memory should add no work to a symbolic induction step.
-  Moving concrete cells costs work proportional to the selected contents,
-  up to indexing costs.
 - **Fact stability** — The selected array version, index and C operation
   determine the terms. Facts can discharge bounds, access and separation
   obligations. They cannot select a different fragment for a byte.
@@ -119,38 +116,28 @@ This is why the handwritten loops have a stronger precondition.
 
 ## Memory effects at a call
 
-An equality can be useful in a proof even where the memory model cannot
-recover a typed cell. The current recovery rule indexes a direct equality
-between a final destination and an entry source on `[0..n]` in either
-order. The parameter count must be a `uint64`. The source needs a matching
-borrowed view and the destination an exclusive `owns uninitialized` range.
-The rule requires unconditional borrowed memory clauses. It supplies
-no evidence for the equality. External contracts remain reported
-assumptions, including the C library's own contract.
+An equality is an ordinary fact after a call, for `memcpy` and for any other
+function. The call forgets the destination's cells and plants none. The
+[decoding laws](representation-decode.md) read a typed value, and whether it was
+written, from the equality. External contracts remain reported assumptions,
+including the C library's own contract.
 
-After invalidating the destination, a call can recover a complete, aligned
-cell at a known offset from an equally placed source cell. Split cells,
-unknown offsets or lengths, and incompatible storage stay conservative.
+An earlier version recognized the shape of `memcpy`'s contract and moved the
+source's cells and initialization to the destination. That was removed: a
+function with a slightly different contract did not get it, and what it did
+could not be written as a proof.
+
 The [memory model](../docs/internals/byte-representation.md) describes
 the checks for typed loads, effective type, authority and lifetime.
 
-Borrowing a raw output alone permits initialization. A raw view together
-with a raw output also permits copying unwritten bytes over written ones.
-A precise representation equality transfers the corresponding initialization
-history. A [weaker contract](../mdtests/representation_weakened_output.md)
-can hide where the bytes came from, so callers lose their old initialization
-evidence for the affected span. A symbolic raw destination already known
-to contain no written bytes needs no such invalidation. If a possible loss
-of initialization cannot be accounted for, the call is refused.
+A function that takes a range as `uninitialized` and returns it so may leave any of
+it unwritten. A [weaker contract](../mdtests/representation_weakened_output.md)
+can hide where the bytes came from, so callers have no evidence that they are
+written.
 
 ## Cost checks
 
 - `representation_prefix_step` checks a symbolic induction through a byte
   temporary and two invalid stores with lengths 8, 32, 128 and 512.
-- `representation_copy_lookup_work_is_linear_in_the_copied_span` varies
-  the selected complete cells. `fixed_representation_copy_lookup_work_is_independent_of_unrelated_memory`
-  holds that interval fixed while varying unrelated memory.
-- `replacing_copy_initialization_visits_only_the_copied_runs` varies
-  initialized runs and unrelated memory independently.
 - The wrapper, both loops and the straight-line assignment are targets for
   expansion, replay, raise-lower and fact-stability audits.
