@@ -1270,14 +1270,21 @@ pub(in crate::kernel) fn blocks_others_may_free(
     definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
 ) -> Vec<(Address, AllocationSize)> {
-    let blocks = blocks_by_case([released], definitions, before, assumptions);
-    if blocks.is_empty() {
-        return Vec::new();
-    }
-    let known = with_fold_facts(assumptions.clone(), [released], definitions, before);
-    let known = with_fold_facts(known, [again], definitions, after);
-    let unshown = blocks_not_shown_held(blocks, [again], definitions, after, None, &known);
-    at_equal_fields(unshown, [released], &known)
+    crate::instrumentation::measure_operation(
+        "pthread_mutex_unlock",
+        "mutex transition",
+        "unlock released blocks",
+        || {
+            let blocks = blocks_by_case([released], definitions, before, assumptions);
+            if blocks.is_empty() {
+                return Vec::new();
+            }
+            let known = with_fold_facts(assumptions.clone(), [released], definitions, before);
+            let known = with_fold_facts(known, [again], definitions, after);
+            let unshown = blocks_not_shown_held(blocks, [again], definitions, after, None, &known);
+            at_equal_fields(unshown, [released], &known)
+        },
+    )
 }
 
 /// `lost` with each block also at the pointer fields of `folds` that
