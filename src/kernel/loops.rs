@@ -1842,11 +1842,18 @@ fn join_loop_exits(
     for (state, facts, obligations, _, _) in &mut exits {
         head.settled_marks.apply(head, state);
         let path = (&*facts, obligations.as_slice());
-        given_up.extend(blocks_given_up_at_exit(
-            head,
-            definitions,
-            state,
-            path,
+        given_up.extend(super::functions::with_other_names(
+            blocks_given_up_at_exit(head, definitions, state, path, assumptions),
+            || {
+                let entered = head.entry.resources();
+                super::functions::held_with_given(
+                    entered,
+                    entered.facts_added_since(state.resources()).into_iter(),
+                    definitions,
+                    &head.entry,
+                    assumptions,
+                )
+            },
             assumptions,
         ));
         given_up.extend(state.memory().blocks_freed_since(head.top.memory()));
