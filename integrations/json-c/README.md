@@ -274,6 +274,7 @@ integrations/json-c/verify.sh json-c object-refcount
 ```sh
 integrations/json-c/verify.sh json-c tokener-utf8
 integrations/json-c/verify.sh json-c tokener-accessors
+integrations/json-c/verify.sh json-c tokener-reset
 ```
 
 The first proof imports `json_tokener.c` with Click's modeled system headers.
@@ -294,5 +295,11 @@ The second uses GCC's native `-isystem` headers, as
   `json_tokener_error_desc` (total contract across all `uint32` error codes,
   returning `json_tokener_errors[jerr]` for `jerr < 17` and the non-null
   `"Unknown..."` fallback message for `jerr >= 17`).
+- [Tokener reset](tokener-reset.click) verifies `json_tokener_reset_level` for
+  any symbolic `0 <= depth < 32` (resetting `tok->stack[depth]`'s `state`,
+  `saved_state`, `current`, and `obj_field_name`) and non-null
+  `json_tokener_reset` at `tok->depth == 0` (calling `json_tokener_reset_level`
+  and resetting `tok->depth` and `tok->err` while preserving the reset stack
+  frame).
 
 [release]: https://github.com/json-c/json-c/tree/05180c1fa385eb39274cf0a17223da1b82832773

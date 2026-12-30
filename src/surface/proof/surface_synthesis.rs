@@ -15152,6 +15152,33 @@ fn synthesize_proof_byte_pointer_displacement(
     )
 }
 
+/// The concrete byte stride of a typed pointer's pointee, consulting the
+/// active function's struct/record layout tables when the pointee is a
+/// complete struct (since `ProgramType::Struct` carries only the tag).
+fn synthesis_pointee_width(spelled_type: ProgramType) -> Option<u32> {
+    if let Some(width) = spelled_type.pointee_width() {
+        return Some(width);
+    }
+    let mut pointee = spelled_type.pointee_type()?;
+    let mut count = 1u32;
+    while let ProgramType::Array(element, length) = pointee {
+        count = count.checked_mul(length)?;
+        pointee = element.get();
+    }
+    let name = pointee.struct_name()?;
+    let element_width = SYNTHESIS_STRUCT_OWNERS.with(|slot| {
+        let owners = slot.borrow();
+        let owners = owners.as_ref()?;
+        owners
+            .structs
+            .get(name)
+            .or_else(|| owners.prepared_record_layouts.get(name))
+            .and_then(|layout| layout.size().bytes())
+            .filter(|width| *width != 0)
+    })?;
+    count.checked_mul(element_width)
+}
+
 /// An Add in the address displacement is a sequence of pointer steps.
 /// Only arithmetic inside a scaled operand belongs to an integer index.
 fn synthesize_element_additions(
@@ -15169,6 +15196,12 @@ fn synthesize_element_additions(
         match offset.view() {
             OffsetView::Add(left, right) => offsets.extend([right, left]),
             OffsetView::Constant(0) => {}
+            OffsetView::Constant(bytes)
+                if (width == 0 || bytes % i64::from(width) != 0)
+                    && let Ok(bytes) = u32::try_from(bytes) =>
+            {
+                expression = synthesize_byte_offset(expression, bytes)?;
+            }
             _ => {
                 let address = origin.with_offset(offset.clone());
                 let index = synthesis_element_index(&address, &origin, width)?;
@@ -17999,7 +18032,7 @@ fn synthesize_surface_pointer_expression_routes(
         if matches!(read.displacement.view(), OffsetView::Constant(0)) {
             return Some(base);
         }
-        let width = value_type.pointee_width()?;
+        let width = synthesis_pointee_width(value_type)?;
         return synthesize_element_additions(
             base,
             pointer,
@@ -18017,7 +18050,7 @@ fn synthesize_surface_pointer_expression_routes(
         }
         let origin = pointer.with_offset(AddressOffset::constant(0));
         if matches!(pointer.offset.view(), OffsetView::Add(..)) {
-            let width = spelled_type.pointee_width()?;
+            let width = synthesis_pointee_width(spelled_type)?;
             return synthesize_element_additions(
                 base,
                 pointer,
@@ -18028,7 +18061,7 @@ fn synthesize_surface_pointer_expression_routes(
             );
         }
         // Element arithmetic at the declaration's pointee width.
-        if let Some(width) = spelled_type.pointee_width().filter(|width| *width != 0)
+        if let Some(width) = synthesis_pointee_width(spelled_type)
             && let Some(index) = synthesis_element_index(pointer, &origin, width)
         {
             let index = raise_pointer_index(&index, &pointer.offset)?;

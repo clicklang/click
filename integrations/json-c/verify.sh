@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [[ $# != 2 ]]; then
-    echo "Usage: $0 /path/to/json-c-checkout {version|array-list|array-index|array-delete-tail|array-delete-invalid|string-length|string-data|string-getter|printbuf|printbuf-new|printbuf-append|encode-null|encode-boolean|encode-string-plain|encode-string-escapes|object-types|object-boolean-set|object-refcount|tokener-utf8|tokener-accessors}" >&2
+    echo "Usage: $0 /path/to/json-c-checkout {version|array-list|array-index|array-delete-tail|array-delete-invalid|string-length|string-data|string-getter|printbuf|printbuf-new|printbuf-append|encode-null|encode-boolean|encode-string-plain|encode-string-escapes|object-types|object-boolean-set|object-refcount|tokener-utf8|tokener-accessors|tokener-reset}" >&2
     exit 2
 fi
 
@@ -100,6 +100,11 @@ case $2 in
     tokener-accessors)
         source_file=json_tokener.c
         source_options='{"projection": "dependency-closure", "functions": ["json_tokener_get_error", "json_tokener_set_flags", "json_tokener_reset", "json_tokener_error_desc"]}'
+        native_headers=1
+        ;;
+    tokener-reset)
+        source_file=json_tokener.c
+        source_options='{"projection": "dependency-closure", "functions": ["json_tokener_reset"]}'
         native_headers=1
         ;;
     *) echo "Unknown json-c proof: $2" >&2; exit 2 ;;
