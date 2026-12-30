@@ -1,4 +1,6 @@
-# A borrowed call does not owe bounds merely to state separation
+# A borrowed call owes the bounds of a range it separates
+
+`a[0..n]` can reach past `a`, where `b` may start.
 
 ```c filename=borrowed.c
 int32 a[1];
@@ -22,5 +24,5 @@ int32 caller(int32 n) {
 ```
 
 ```expect
-pass
+fail: could not establish `separate(memory(a[0..n]), memory(b[0..1]))`
 ```

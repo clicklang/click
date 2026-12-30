@@ -17303,14 +17303,33 @@ pub(in crate::kernel) fn contract_entry_memory_overlap(
             .any(|range| range.is_empty_under(assumptions))
 }
 
-/// Whether one range is based on a local whose address the function never takes
-/// and the other on a different object. No pointer value reaches such a local,
+/// Whether one range lies in a local whose address the function never takes
+/// and the other in a different object. No pointer value reaches such a local,
 /// so it can be thought of as lying far from every other object, before and
-/// after either one ends.
+/// after either one ends. Its range must be at a constant distance from it, and
+/// the other may be at one that 32 bits hold: a 64-bit index passes over every
+/// address.
 pub(in crate::kernel) fn hidden_local_is_apart(left: &MemoryRange, right: &MemoryRange) -> bool {
-    let hidden =
-        |range: &MemoryRange| super::block_is_never_address_taken_local(&range.base().base);
-    (hidden(left) || hidden(right)) && left.base().blocks_proven_distinct(right.base())
+    let hidden = |range: &MemoryRange| {
+        super::block_is_never_address_taken_local(&range.base().base)
+            && range.constant_byte_count().is_some()
+            && range.start_pointer().offset.as_const().is_some()
+    };
+    let nearby = |range: &MemoryRange| {
+        range.kind() == RangeIndexKind::Int32 && !has_wide_index(&range.start_pointer().offset)
+    };
+    (hidden(left) && nearby(right) || hidden(right) && nearby(left))
+        && left.base().blocks_proven_distinct(right.base())
+}
+
+/// Whether a 64-bit index is part of `offset`. Costs its written size.
+fn has_wide_index(offset: &AddressOffset) -> bool {
+    crate::instrumentation::record_deterministic_work(1);
+    match offset.view() {
+        OffsetView::Constant(_) | OffsetView::Variable(_) | OffsetView::Int32Scaled { .. } => false,
+        OffsetView::Int64Scaled { .. } => true,
+        OffsetView::Add(left, right) => has_wide_index(left) || has_wide_index(right),
+    }
 }
 
 /// Exact geometry in a shared coordinate system. None means the bases or

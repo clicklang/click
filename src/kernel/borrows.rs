@@ -2182,15 +2182,39 @@ pub(in crate::kernel) fn block_storage_covers(
         })
 }
 
+/// Whether a block of a constant size, counted in the range's own elements,
+/// holds the range. Its endpoints then compare as they are written, so a
+/// symbolic start such as `a[i..10]` needs no byte product.
+fn block_elements_cover(
+    memory: &super::SymbolicMemory,
+    range: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> bool {
+    let start = range.base().with_offset(super::AddressOffset::constant(0));
+    memory
+        .block_allocation_size(&start.base)
+        .and_then(|size| size.constant_bytes()?.checked_div(range.element_width()))
+        .filter(|count| i32::try_from(*count).is_ok())
+        .is_some_and(|count| {
+            let elements = MemoryRange::new_with_element_width(
+                start,
+                &crate::kernel::KernelTerm::int32_literal(0),
+                &crate::kernel::KernelTerm::int32_literal(count),
+                range.element_width(),
+            );
+            !range.has_wide_bounds() && memory_range_covers(&elements, range, assumptions)
+        })
+}
+
 impl ExecutionState {
-    /// Whether `left` and `right` are ranges of two different objects that are
-    /// both alive in this state.
+    /// Whether `left` and `right` name bytes of two different objects that
+    /// are both alive in this state.
     ///
     /// Two objects alive together have different addresses, and an address
     /// never changes, so the separation stays true after either one ends. Not
     /// so for an object that has ended: a later one can be given its address.
-    /// A range belongs to the object its base points into. Each question is a
-    /// keyed lookup of the two bases.
+    /// Nor for a range that leaves its object, whose end can be where another
+    /// object starts. Each question is a keyed lookup of the two bases.
     pub(in crate::kernel) fn separates_living_objects(
         &self,
         left: &MemoryRange,
@@ -2204,13 +2228,16 @@ impl ExecutionState {
         left.base().blocks_proven_distinct(right.base())
             && [left, right]
                 .iter()
-                .all(|range| self.names_living_object(range, assumptions))
+                .all(|range| self.holds_living_bytes(range, assumptions))
     }
 
     /// Whether a write that must miss a live view does, where the proof has no
-    /// separation to state for it: the two objects are different, and one is
-    /// not shown to be alive. The written range and the view are each checked
-    /// where they are used, so different objects are enough here.
+    /// separation to state for it.
+    ///
+    /// The written range and the view are each checked to lie in their object
+    /// where they are used, so different objects are enough here. Where both
+    /// are shown to be alive as well, a proof can state the separation, and it
+    /// is not decided.
     pub fn write_misses_view(
         &self,
         proposition: &Proposition,
@@ -2233,30 +2260,66 @@ impl ExecutionState {
             })
     }
 
-    /// Whether `range` is based on an object alive in this state: storage the
-    /// state records, or a running call's parameter. Any other pointer names an
-    /// object only through the bytes the function holds there, so the range
-    /// must lie in them: an empty holding says nothing about the pointer.
-    fn names_living_object(&self, range: &MemoryRange, assumptions: &PureFactContext) -> bool {
+    /// Whether `range` lies in a parameter of a running call, which lives until
+    /// that call returns. The state records a parameter's storage only once its
+    /// address is used, and marks it ended when its call returns.
+    fn own_parameter_covers(&self, range: &MemoryRange, assumptions: &PureFactContext) -> bool {
+        let AddressBase::AutomaticLocal { binding, .. } = &range.base().base else {
+            return false;
+        };
+        binding.is_parameter()
+            && !self.memory().is_ended_local_address(range.base())
+            && binding
+                .program_type()
+                .and_then(super::ProgramType::checked_byte_width)
+                .is_some_and(|width| {
+                    let start = range.base().with_offset(super::AddressOffset::constant(0));
+                    let whole = MemoryRange::object(start, crate::kernel::LayoutSize::Bytes(width));
+                    memory_range_covers(&whole, range, assumptions)
+                })
+    }
+
+    /// Whether every byte of `range` belongs to an object alive in this state:
+    /// one whose storage this state records, or bytes the function holds.
+    fn holds_living_bytes(&self, range: &MemoryRange, assumptions: &PureFactContext) -> bool {
         crate::instrumentation::record_deterministic_work(1);
         let memory = self.memory();
         let base = range.base();
-        let recorded = match &base.base {
-            // A parameter lives until its call returns, which marks it ended.
-            // Its storage is recorded only once its address is used.
-            AddressBase::AutomaticLocal { binding, .. } => {
-                binding.is_parameter() || memory.has_block(&base.base)
-            }
-            AddressBase::StaticObject { .. } | AddressBase::Concrete(_) | AddressBase::Heap(_) => {
-                memory.has_block(&base.base)
-            }
-            _ => false,
-        };
-        recorded && !memory.is_ended_local_address(base) && !memory.is_formed_from_freed_block(base)
+        let recorded = matches!(
+            base.base,
+            AddressBase::StaticObject { .. }
+                | AddressBase::Concrete(_)
+                | AddressBase::AutomaticLocal { .. }
+                | AddressBase::Heap(_)
+        ) && !memory.is_ended_local_address(base)
+            && !memory.is_formed_from_freed_block(base)
+            && (block_storage_covers(memory, range, assumptions)
+                || block_elements_cover(memory, range, assumptions));
+        recorded
+            || self.own_parameter_covers(range, assumptions)
             || self.resources().holds_exactly(range)
             || assumptions
                 .held_member_covering_range(self.resources(), range, true)
                 .is_some()
+            || self.states_living_bytes(range, assumptions)
+    }
+
+    /// Whether `viewable(range)` holds in this state, which is that its storage
+    /// is live. Only for a constant number of bytes that 32 bits hold: a count wraps,
+    /// so it can say less than the range it is written for.
+    fn states_living_bytes(&self, range: &MemoryRange, assumptions: &PureFactContext) -> bool {
+        let bytes = || {
+            let elements = range
+                .signed_constant_end()?
+                .checked_sub(range.signed_constant_start()?)?;
+            u32::try_from(elements)
+                .ok()?
+                .checked_mul(range.element_width())
+        };
+        bytes().is_some_and(|bytes| bytes > 0)
+            && assumptions.proves_atomic_memory_or_resource(
+                &range.loadable_fact(self.memory(), self.memory_point()),
+            )
     }
 }
 
