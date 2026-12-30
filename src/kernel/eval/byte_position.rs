@@ -10,8 +10,8 @@ use crate::kernel::assumptions::affine_index_terms_views;
 use crate::kernel::machine_integer::comparison::condition_for_operand_views;
 use crate::kernel::primitives::{OffsetTree, OffsetView};
 use crate::kernel::{
-    Address, AddressOffset, CompareRelation, KernelTerm, MachineIntegerType, MachineOperandView,
-    SharedMachineIntegerTerm, StoredConditionTerm,
+    Address, AddressOffset, CompareRelation, KernelTerm, KernelType, MachineBinaryOp,
+    MachineIntegerType, MachineOperandView, SharedMachineIntegerTerm, StoredConditionTerm,
 };
 
 /// `coefficient * index`, the index read in its own format.
@@ -68,8 +68,68 @@ fn nonnegative(scaled: &Scaled, constant: i128) -> Option<StoredConditionTerm> {
     ))
 }
 
+/// The conversion `view` is, with the formats it converts between. One between
+/// the formats of one width can be the same word read again, with no cast: a
+/// product then keeps its own format, and a signed reading can be of an
+/// unsigned operand.
+fn conversion(
+    view: MachineOperandView<'_>,
+    format: MachineIntegerType,
+) -> Option<(
+    MachineIntegerType,
+    MachineIntegerType,
+    MachineOperandView<'_>,
+)> {
+    if let Some((_, source, destination, operand)) = view.cast() {
+        return Some((source, destination, operand));
+    }
+    let producer = view.written_producer();
+    let source = if let Some((written, ..)) = producer.binary() {
+        written
+    } else if format == MachineIntegerType::Int64 {
+        let MachineOperandView::Shared(root) = producer;
+        let KernelType::Program(program) = root.ty() else {
+            return None;
+        };
+        MachineIntegerType::from_program_type(*program)?
+    } else {
+        return None;
+    };
+    (source != format && source.bits() == format.bits()).then_some((source, format, producer))
+}
+
+/// The same word read in the other format of its width, with no cast.
+fn reread(
+    index: &SharedMachineIntegerTerm,
+    format: MachineIntegerType,
+) -> SharedMachineIntegerTerm {
+    let word = index.producer().with_machine_observation_type(format);
+    MachineOperandView::Shared(&word).retain(format)
+}
+
+/// Whether the facts decide `0 <= index`. A signed 64-bit word is also shown
+/// nonnegative by its unsigned reading, at most `i64::MAX`.
+fn index_is_nonnegative(term: &Scaled, decide: &Decide<'_>) -> bool {
+    let holds = |index: SharedMachineIntegerTerm, format, coefficient, constant| {
+        let scaled = Scaled {
+            index,
+            format,
+            coefficient,
+        };
+        nonnegative(&scaled, constant).is_some_and(|condition| decide(&condition) == Some(true))
+    };
+    holds(term.index.clone(), term.format, 1, 0)
+        || term.format == MachineIntegerType::Int64
+            && holds(
+                reread(&term.index, MachineIntegerType::UInt64),
+                MachineIntegerType::UInt64,
+                -1,
+                i64::MAX.into(),
+            )
+}
+
 /// The operand's value as `c * x + k` over the integers. Arithmetic is taken
-/// apart, and a widening read through, only where the facts decide that the
+/// apart, and a conversion read through, only where the facts decide that the
 /// value is kept.
 fn exact(
     view: MachineOperandView<'_>,
@@ -82,10 +142,57 @@ fn exact(
         coefficient: 1,
     };
     let whole = || (Some(opaque(view)), 0);
-    let (Some((least, greatest)), Some((terms, constant))) = (
-        limits(format),
-        affine_index_terms_views(format, &[(view, 1)]),
-    ) else {
+    let Some((least, greatest)) = limits(format) else {
+        return whole();
+    };
+    // `0 <= coefficient * index + constant`, which `0 <= index` shows where
+    // neither is negative.
+    let holds = |scaled: &Scaled, constant: i128| {
+        nonnegative(scaled, constant).is_some_and(|condition| decide(&condition) == Some(true))
+            || scaled.coefficient > 0 && constant >= 0 && index_is_nonnegative(scaled, decide)
+    };
+    let negated = |scaled: &Scaled| Scaled {
+        coefficient: -scaled.coefficient,
+        ..scaled.clone()
+    };
+    // `scaled + constant` is a value of `format`, so the arithmetic is exact.
+    let fits = |scaled: &Option<Scaled>, constant: i128| match scaled {
+        None => (least..=greatest).contains(&constant),
+        Some(scaled) => {
+            holds(scaled, constant - least) && holds(&negated(scaled), greatest - constant)
+        }
+    };
+    // A conversion that keeps the value: every value its operand may have, or
+    // the operand's bounds are decided.
+    let kept = |view: MachineOperandView<'_>| {
+        let (source, destination, operand) = conversion(view, format)?;
+        let (from, to) = limits(source)?;
+        let index = Scaled {
+            index: operand.retain(source),
+            format: source,
+            coefficient: 1,
+        };
+        (destination == format
+            && (from >= least || holds(&index, -least))
+            && (to <= greatest || holds(&negated(&index), greatest)))
+        .then(|| exact(operand, source, decide))
+    };
+    // Taking the sum apart below drops a conversion between the formats of one
+    // width. Read `z as int64`, and the `0 - (z as int64)` of a step back, first.
+    if let Some(value) = kept(view) {
+        return value;
+    }
+    if let Some((written, MachineBinaryOp::Subtract, [zero, operand])) = view.binary()
+        && written == format
+        && zero.int64_constant() == Some(0)
+        && let Some((scaled, constant)) = kept(operand)
+    {
+        let scaled = scaled.as_ref().map(negated);
+        if fits(&scaled, -constant) {
+            return (scaled, -constant);
+        }
+    }
+    let Some((terms, constant)) = affine_index_terms_views(format, &[(view, 1)]) else {
         return whole();
     };
     let constant = i128::from(constant);
@@ -98,52 +205,42 @@ fn exact(
         },
         _ => return whole(),
     };
-    let holds = |scaled: &Scaled, constant| {
-        nonnegative(scaled, constant).is_some_and(|condition| decide(&condition) == Some(true))
-    };
-    let negated = Scaled {
-        coefficient: -scaled.coefficient,
-        ..scaled.clone()
-    };
-    if (scaled.coefficient, constant) != (1, 0)
-        && !(holds(&scaled, constant - least) && holds(&negated, greatest - constant))
+    let combined = kept(scaled.index.operand_view()).and_then(|(inner, offset)| {
+        let factor = scaled.coefficient;
+        let offset = offset.checked_mul(factor)?.checked_add(constant)?;
+        let Some(inner) = inner else {
+            return Some((None, offset));
+        };
+        let coefficient = inner.coefficient.checked_mul(factor)?;
+        Some((
+            Some(Scaled {
+                coefficient,
+                ..inner
+            }),
+            offset,
+        ))
+    });
+    let scaled = Some(scaled);
+    // The converted operand can show what the converted term does not.
+    if (scaled.as_ref().map(|term| term.coefficient), constant) != (Some(1), 0)
+        && !fits(&scaled, constant)
+        && !combined
+            .as_ref()
+            .is_some_and(|(inner, offset)| fits(inner, *offset))
     {
         return whole();
     }
-    // A conversion that keeps every value its operand may have.
-    if let Some((_, source, destination, operand)) = scaled.index.operand_view().cast()
-        && destination == format
-        && let Some((from, to)) = limits(source)
-        && to <= greatest
-        && (from >= least
-            || holds(
-                &Scaled {
-                    index: operand.retain(source),
-                    format: source,
-                    coefficient: 1,
-                },
-                -least,
-            ))
-    {
-        let (inner, offset) = exact(operand, source, decide);
-        let factor = scaled.coefficient;
-        let combined = || {
-            let offset = offset.checked_mul(factor)?.checked_add(constant)?;
-            let Some(inner) = inner else {
-                return Some((None, offset));
-            };
-            let coefficient = inner.coefficient.checked_mul(factor)?;
-            Some((
-                Some(Scaled {
-                    coefficient,
-                    ..inner
-                }),
-                offset,
-            ))
-        };
-        return combined().unwrap_or((Some(scaled), constant));
-    }
-    (Some(scaled), constant)
+    combined.unwrap_or((scaled, constant))
+}
+
+/// Whether two readings of one 64-bit word have the same value.
+fn same_value(left: &Scaled, right: &Scaled, decide: &Decide<'_>) -> bool {
+    let (signed, unsigned) = match (left.format, right.format) {
+        (MachineIntegerType::Int64, MachineIntegerType::UInt64) => (left, right),
+        (MachineIntegerType::UInt64, MachineIntegerType::Int64) => (right, left),
+        _ => return false,
+    };
+    reread(&signed.index, unsigned.format) == unsigned.index && index_is_nonnegative(signed, decide)
 }
 
 /// Adds `sign * offset` to the sum `terms + constant`, like indices combined.
@@ -186,10 +283,17 @@ fn add_offset(
             .find(|term| term.index == scaled.index && term.format == scaled.format)
         {
             Some(term) => term.coefficient = term.coefficient.checked_add(coefficient)?,
-            None => terms.push(Scaled {
-                coefficient,
-                ..scaled
-            }),
+            // The signed and unsigned readings of one word that both hold.
+            None => match terms
+                .iter_mut()
+                .find(|term| same_value(term, &scaled, decide))
+            {
+                Some(term) => term.coefficient = term.coefficient.checked_add(coefficient)?,
+                None => terms.push(Scaled {
+                    coefficient,
+                    ..scaled
+                }),
+            },
         }
     }
     Some(())
@@ -236,6 +340,86 @@ pub(in crate::kernel) fn position_order(
                 (decide(&order) == Some(true)).then(|| StoredConditionTerm::constant(true))
             }
         }
+        [first, second] => sum_is_nonnegative(first, second, constant, decide)
+            .then(|| StoredConditionTerm::constant(true)),
         _ => None,
     }
+}
+
+/// Whether the facts decide `0 <= first + second + constant` for two indices
+/// no single comparison relates: of different formats, or with coefficients
+/// that differ. `first` has the smaller coefficient.
+fn sum_is_nonnegative(
+    first: &Scaled,
+    second: &Scaled,
+    constant: i128,
+    decide: &Decide<'_>,
+) -> bool {
+    let nonnegative_index = |term: &Scaled| index_is_nonnegative(term, decide);
+    if first.coefficient > 0 {
+        return constant >= 0 && nonnegative_index(first) && nonnegative_index(second);
+    }
+    // `a * x <= b * y` for `0 < a <= b` follows from `x <= y` and `0 <= y`,
+    // and `a * x + a <= b * y` from `x < y`.
+    let step = -first.coefficient;
+    if second.coefficient < step {
+        return false;
+    }
+    let relation = if constant >= 0 {
+        CompareRelation::LessEqual
+    } else if constant >= -step {
+        CompareRelation::LessThan
+    } else {
+        return false;
+    };
+    // Compare in the format C converts both operands to, where that keeps the
+    // converted value.
+    let rank = |format| match format {
+        MachineIntegerType::Int32 => 0,
+        MachineIntegerType::UInt32 => 1,
+        MachineIntegerType::Int64 => 2,
+        _ => 3,
+    };
+    let common = if rank(first.format) < rank(second.format) {
+        second.format
+    } else {
+        first.format
+    };
+    let kept = |term: &Scaled, common| {
+        let limits = limits(term.format).zip(limits(common));
+        term.format == common
+            || limits.is_some_and(|((from, to), (least, greatest))| {
+                to <= greatest && (from >= least || nonnegative_index(term))
+            })
+    };
+    let ordered = |common, recast: bool| {
+        let [low, high] = [first, second].map(|term| {
+            if term.format == common {
+                term.index.clone()
+            } else if term.format.bits() == common.bits() && !recast {
+                reread(&term.index, common)
+            } else {
+                term.index.checking_cast_operand(common)
+            }
+        });
+        let order = condition_for_operand_views(
+            common,
+            relation,
+            [low.operand_view(), high.operand_view()],
+        );
+        decide(&order) == Some(true)
+    };
+    let shown = |common| {
+        // The facts name a word in its own format, or cast to the other.
+        let same_width =
+            first.format != second.format && first.format.bits() == second.format.bits();
+        kept(first, common)
+            && kept(second, common)
+            && (ordered(common, false) || same_width && ordered(common, true))
+    };
+    // A step back reads an unsigned index as signed, so the facts can bound
+    // its unsigned reading.
+    (second.coefficient == step || nonnegative_index(second))
+        && (shown(common)
+            || common == MachineIntegerType::Int64 && shown(MachineIntegerType::UInt64))
 }

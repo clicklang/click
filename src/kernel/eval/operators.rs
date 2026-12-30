@@ -6074,11 +6074,24 @@ pub(in crate::kernel) fn byte_position_between(
     ) else {
         return false;
     };
-    // The one bound that relates the two positions comes first: a miss
-    // against each claim on a block then costs one comparison.
-    decide(&LessEqual.condition(offset.clone(), distance))
-        && decide(&LessEqual.condition(IntegerTerm::constant_i64(0), offset))
-        && distance_fits_an_object(&end.0, end.1, &decide)
+    let stated = || {
+        decide(&LessEqual.condition(offset.clone(), distance))
+            && decide(&LessEqual.condition(IntegerTerm::constant_i64(0), offset))
+    };
+    // The facts can bound the indices themselves, in another format or with a
+    // product, where they do not bound the two distances.
+    let exact = || {
+        let known = |condition: &StoredConditionTerm| decide(condition).then_some(true);
+        [[position, to], [from, position]]
+            .into_iter()
+            .all(|[low, high]| {
+                super::byte_position::position_order(low, high, &known)
+                    .is_some_and(|order| decide(&order))
+            })
+    };
+    // The bound that relates the position to `to` comes first: most claims on
+    // a block fail it.
+    (stated() || exact()) && distance_fits_an_object(&end.0, end.1, &decide)
 }
 
 /// Whether a distance is at most `i64::MAX`: each index takes an equal share
