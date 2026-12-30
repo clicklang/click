@@ -604,7 +604,7 @@ impl RangeSupports {
     /// The owner whose one constant edge is nearest to `bytes` bytes at
     /// `pointer`, on the side it can hold them from, when the facts show that
     /// its symbolic edge reaches past them: `a[3..n]` for `a[4]` with `5 <= n`.
-    /// Two ordered lookups and at most one decision for each; the caller
+    /// Four ordered lookups and at most one decision for each; the caller
     /// checks what is selected.
     pub(super) fn one_sided_owner(
         &self,
@@ -617,10 +617,7 @@ impl RangeSupports {
         if self.one_sided_starts.entries.is_empty() && self.one_sided_ends.entries.is_empty() {
             return None;
         }
-        let (root, start) = undisplaced_in(graph, pointer);
-        let class = graph.address_class(graph.register_address(&root));
-        let end = start.checked_add(bytes)?;
-        let covers = |entry: &ResourceEntryId| {
+        let covers = |entry: &ResourceEntryId, start: i128, end: i128| {
             let range = facts.get(entry)?.memory_range()?;
             let (_, base) = undisplaced_in(graph, range.base());
             let width = i128::from(range.element_width());
@@ -647,13 +644,22 @@ impl RangeSupports {
                 at_most(MachineOperandView::Shared(&past), range.end_operand())
             })
         };
-        [
-            self.one_sided_starts.nearest(class, start, true),
-            self.one_sided_ends.nearest(class, end, false),
-        ]
-        .into_iter()
-        .flatten()
-        .find(|entry| covers(entry) == Some(true))
+        // `p + k` may be filed under another pointer equal to it. The value of
+        // `k` then still leads to `p`.
+        [undisplaced_in, undisplaced_by_known_indices]
+            .into_iter()
+            .find_map(|undisplaced| {
+                let (root, start) = undisplaced(graph, pointer);
+                let class = graph.address_class(graph.register_address(&root));
+                let end = start.checked_add(bytes)?;
+                [
+                    self.one_sided_starts.nearest(class, start, true),
+                    self.one_sided_ends.nearest(class, end, false),
+                ]
+                .into_iter()
+                .flatten()
+                .find(|entry| covers(entry, start, end) == Some(true))
+            })
     }
     pub(super) fn object_supplier(&self, class: u64) -> Option<ResourceEntryId> {
         // Known nonempty footprints need no candidate search. Unknown symbolic
