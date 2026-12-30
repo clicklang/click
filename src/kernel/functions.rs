@@ -13543,6 +13543,7 @@ fn apply_verified_heap_allocation_delta(
     let mut exchange = HiddenBlockExchange::default();
     // The blocks that end here, by the names they may have.
     let mut ended = Vec::new();
+    let mut given_away = Vec::new();
     let returned_unopened = if unopened.is_empty() {
         Vec::new()
     } else {
@@ -13589,6 +13590,7 @@ fn apply_verified_heap_allocation_delta(
                             &block.known,
                             &[preserved_caller_resources, output_resources],
                         )
+                        .only(|name| *name != block.base)
                         .names,
                 )
                 .map(|name| (name, block.bytes.clone())),
@@ -13972,7 +13974,11 @@ fn apply_verified_heap_allocation_delta(
                     }),
             );
         }
-        ended.extend(called.iter().map(|name| (name.clone(), bytes.clone())));
+        let blocks = match hidden_pointer_block(&base) {
+            Some(_) => &mut ended,
+            None => &mut given_away,
+        };
+        blocks.extend(called.iter().map(|name| (name.clone(), bytes.clone())));
         // A pointer of the caller's that may be the block's is not used after
         // the call, unless what the caller still holds shows that it is live.
         if left_out {
@@ -14115,17 +14121,23 @@ fn apply_verified_heap_allocation_delta(
             })?;
     }
     let held = [preserved_caller_resources, output_resources];
-    for (bytes, blocks) in earlier_names::blocks_by_size(ended) {
-        let earlier = mutex_state
-            .earlier_names_of(blocks, &allocation_assumptions, &held)
-            .only(|name| {
-                !exchange.came_back.contains(name)
-                    && held
-                        .iter()
-                        .all(|held| !held.holds_byte_at(name, &allocation_assumptions))
-            });
-        possibly_freed.extend(earlier.names.into_iter().map(|name| (name, bytes.clone())));
-        exchange.ended.extend(earlier.ended);
+    // Who gave away a block by its own pointer still has that pointer, and the
+    // call may only keep the block. What named a hidden block ends with it.
+    let own_names: BTreeSet<_> = given_away.iter().map(|(name, _)| name.clone()).collect();
+    for (blocks, own_names) in [(ended, BTreeSet::new()), (given_away, own_names)] {
+        for (bytes, blocks) in earlier_names::blocks_by_size(blocks) {
+            let earlier = mutex_state
+                .earlier_names_of(blocks, &allocation_assumptions, &held)
+                .only(|name| {
+                    !own_names.contains(name)
+                        && !exchange.came_back.contains(name)
+                        && held
+                            .iter()
+                            .all(|held| !held.holds_byte_at(name, &allocation_assumptions))
+                });
+            possibly_freed.extend(earlier.names.into_iter().map(|name| (name, bytes.clone())));
+            exchange.ended.extend(earlier.ended);
+        }
     }
     for block in possibly_freed {
         crate::instrumentation::record_deterministic_work(1);
