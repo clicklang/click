@@ -1306,9 +1306,9 @@ fn recover_candidate_stable_view_resources(
                 .is_some_and(|(support_occurrence, support)| {
                     residual.support_occurrence_is_live(support_occurrence, support)
                 });
-        // A view of read-only storage is intrinsic read authority rather
+        // A view of permanent constant storage is intrinsic read authority rather
         // than a capability this call lent, minted, or must recover: no
-        // path may write those bytes, so nothing has to stabilize them,
+        // path may write or end those bytes, so nothing has to stabilize them,
         // and the caller held the same authority before the call. Entry
         // already decides it with this exact block test, in
         // `install_borrowed_contract_inputs` (such a contract input view
@@ -1323,7 +1323,7 @@ fn recover_candidate_stable_view_resources(
         let intrinsic_read_only = matches!(
             fact.resource(),
             Resource::Memory(range)
-                if caller_state.memory().is_read_only_block(&range.base().base)
+                if caller_state.memory().is_permanent_constant_block(&range.base().base)
         );
         if !returned_input && !preserved_outer && !projected_from_owner && !intrinsic_read_only {
             return Err(RuntimeError::UnbackedReturnedView {
@@ -8757,14 +8757,28 @@ fn prepare_verified_function_call<'a>(
     // a callee that declares it mutable would let the call store there:
     // string-literal bytes are the reachable case, since C models a
     // literal as an ordinary `uint8*` and no qualifier catches it.
-    if let Some(range) = mutable_ranges
+    // The storage asked about is the one the footprint's address is known to equal, or the
+    // one whose owner the caller supplies, however the argument names it.
+    let supplied = transfer
+        .canonical_borrowed_owners
         .iter()
-        .find(|range| entry_state.memory().is_read_only_block(&range.base().base))
-    {
+        .filter_map(|(_, owner)| owner.memory_own_range());
+    if let Some(storage) = mutable_ranges.iter().chain(supplied).find_map(|range| {
+        let storage = effective_assumptions
+            .equality_graph
+            .storage_address(range.base());
+        // All parameters are places in one block, so one that equals a constant
+        // relates each other to it too, at an unknown distance. No caller can
+        // supply an owner that lies in a constant.
+        let beside_a_parameter = range.base().base == AddressBase::ExternalArgument
+            && !matches!(storage.offset.view(), OffsetView::Constant(_));
+        (!beside_a_parameter && entry_state.memory().is_read_only_block(&storage.base))
+            .then_some(storage)
+    }) {
         return Ok(Err(FunctionPath::new(
             FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(format!(
                 "mutable footprint covers read-only storage `{}`",
-                range.base().base
+                storage.base
             ))),
             facts,
             obligations,
@@ -15726,7 +15740,8 @@ fn prepare_contract_resource_transfer_unexplained(
     }
     // Implicit local storage authority has no owned fact to escrow. At a
     // call site it backs a checked local borrow, so writes and lifetime ends
-    // remain blocked even when a worker outlives the call. Read-only storage
+    // remain blocked even when a worker outlives the call; a constant local
+    // ends with its scope like any other. Permanent constant storage
     // retains intrinsic read authority. An explicitly supplied owner or view
     // takes the ordinary lend/reborrow route, including stale-binding checks.
     let unsupplied_local = |range: &MemoryRange| {
@@ -15747,7 +15762,7 @@ fn prepare_contract_resource_transfer_unexplained(
                 Resource::Memory(range)
                     if requirement.fact.is_view()
                         && (unsupplied_local(range)
-                            || callee_state.memory().is_read_only_block(&range.base().base))
+                            || callee_state.memory().is_permanent_constant_block(&range.base().base))
             )
         })
         .cloned()
@@ -15869,9 +15884,11 @@ fn prepare_contract_resource_transfer_unexplained(
             }
         }
     }
-    let (local_read_views, intrinsic_read_views): (Vec<_>, Vec<_>) = implicit_read_views.into_iter()
-        .partition(|requirement| matches!(requirement.fact.resource(), Resource::Memory(range)
-            if range.base().base.is_local_block() && !callee_state.memory().is_read_only_block(&range.base().base)));
+    let (local_read_views, intrinsic_read_views): (Vec<_>, Vec<_>) =
+        implicit_read_views.into_iter().partition(|requirement| {
+            matches!(requirement.fact.resource(), Resource::Memory(range)
+            if range.base().base.is_local_block())
+        });
     // A composite view whose checked body is empty on this path protects no
     // bytes and holds no token, so there is nothing to lend and nothing a
     // borrow could suspend (D6: an empty permission grants no dereference).
@@ -16423,7 +16440,7 @@ fn prepare_contract_resource_transfer_unexplained(
             Resource::Memory(range)
                 if (range.base().base.is_local_block()
                     && !local_view_range_within_block(range, callee_state.memory()))
-                    || (callee_state.memory().is_read_only_block(&range.base().base)
+                    || (callee_state.memory().is_permanent_constant_block(&range.base().base)
                         && !super::borrows::block_storage_covers(
                             callee_state.memory(),
                             range,

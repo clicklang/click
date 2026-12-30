@@ -12111,8 +12111,8 @@ fn synthesize_member_array_element_address(
 }
 
 /// Whether a parameter's bare name still means the value it was passed: false
-/// once the function has reassigned it, when the bare name means the new value
-/// and the passed one is spelled at function entry instead.
+/// once the function has reassigned it or a local hides it, when the bare name
+/// means another value and the passed one is spelled at function entry instead.
 fn parameter_names_its_argument(
     name: &crate::kernel::BindingName,
     argument: &ProgramExpression,
@@ -12126,6 +12126,10 @@ fn parameter_names_its_argument(
         return argument
             .pointer_literal()
             .is_none_or(|passed| passed.address() == slot);
+    }
+    // An array, or a local that has no value yet, hides it too.
+    if state.locals().hides_parameter(name.source_name()) {
+        return false;
     }
     let ProgramExpression::Value(passed) = argument else {
         return true;
