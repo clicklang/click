@@ -1,9 +1,7 @@
-# A witness block owned at an offset is refused after a call may replace it
+# A witness block owned at an offset survives a call that may replace it
 
-The program is correct, but Click takes `q` to be the same pointer after the call, and the
-call may have freed that block, so `q - 1` is refused. The clause can name the block by the
-cell instead: `owns allocation(b->p, 8);`, as in
-`a_witness_block_owned_through_its_cell_survives_a_call_that_may_replace_it.md`.
+The clause names the block by `q - 1`. After the call `q` is a new pointer, so the
+block that may have been freed is not the one that `st(b)` now owns.
 
 ```c filename=t.c
 struct box { int *p; };
@@ -47,5 +45,5 @@ int32 f(struct box* b) {
 ```
 
 ```expect
-fail: use of a pointer into a freed allocation
+pass
 ```
