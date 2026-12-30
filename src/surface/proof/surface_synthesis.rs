@@ -15339,8 +15339,17 @@ fn parameter_element_size(parameter: &ImportedParameter) -> Option<crate::kernel
     if element.record_name().is_some() {
         return parameter.struct_layout().map(|layout| layout.size());
     }
+    if has_no_known_size(element) {
+        return None;
+    }
     let width = element.byte_width();
     (width != 0).then_some(crate::kernel::LayoutSize::Bytes(width))
+}
+
+/// Whether only `sizeof` names this type's size: a template's `T`, whose
+/// instances differ, supplies no stride.
+fn has_no_known_size(ty: ProgramType) -> bool {
+    matches!(ty, ProgramType::Parameter(parameter) if parameter.has_abstract_size())
 }
 
 /// A pointer into a parameter's object, `p + k`, at the parameter's element
@@ -15363,13 +15372,12 @@ fn parameter_element_pointer(
     }
     let name = parameter_pointer_name(parameter, argument);
     let element_width = match parameter_element_size(parameter) {
-        None if parameter
-            .interface_type()
-            .pointee()
-            .and_then(InterfaceType::record_name)
-            .is_some() =>
+        None if parameter.interface_type().pointee().is_some_and(|pointee| {
+            pointee.record_name().is_some() || has_no_known_size(pointee.to_kernel_type())
+        }) =>
         {
-            // A forward declaration supplies no arithmetic stride.
+            // A forward declaration supplies no arithmetic stride, nor does a
+            // template's `T`.
             let bytes = pointer
                 .shared_element_index_from_base_with_width(base, 1)?
                 .operand_view()
@@ -17620,6 +17628,23 @@ fn synthesize_pointer_equality_address(
             let value = points.borrow().as_ref()?.region_result_value(region).ok()?;
             Some(value.value().program_type())
         }),
+        // `&square` where a `Shape` pointer is compared.
+        SyntaxTerm::ProgramExpression(ProgramExpression::AddressOf(place)) => {
+            match place.as_ref() {
+                ProgramExpression::Variable(name) => state
+                    .locals()
+                    .aggregate_layout(name)
+                    .map(crate::kernel::AggregateLayout::program_type)
+                    .filter(|record| {
+                        record.record_name().is_some()
+                            && program_type
+                                .pointee_type()
+                                .is_some_and(|pointee| pointee.record_name().is_some())
+                    })
+                    .map(ProgramType::ptr),
+                _ => None,
+            }
+        }
         _ => None,
     };
     // A byte displacement keeps the base's type, even when it
