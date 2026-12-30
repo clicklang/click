@@ -24,7 +24,12 @@ int32 answer() {
 } by {
     step_until(call(memcpy, 0).entry);
     have source[0] == 42u8 by { close(); }
+    have defined(source[0]) by { close(); }
     step();
+    apply(bytes::representation_part(dest + 1, at(call(memcpy, 0).entry, source), 2u64, 0u64, 1u64));
+    apply(bytes::decode_unsigned(at(call(memcpy, 0).entry, source)));
+    apply(bytes::decode_unsigned(dest + 1));
+    have defined(dest[1]) by { close(); }
     apply(bytes::representation_byte(dest + 1, at(call(memcpy, 0).entry, source), 0u64, 2u64, 0u64));
     have dest[1] == 42u8 by { close(); }
     step_until(function.exit);

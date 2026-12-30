@@ -20,7 +20,10 @@ use crate::kernel::primitives::{
 pub(super) fn range_may_meet_unwritten_object(
     memory: &SymbolicMemory,
     range: &MemoryRange,
-    returned_by: Option<[&ResourceContext; 2]>,
+    returned_by: Option<(
+        [&ResourceContext; 2],
+        &crate::kernel::program_point::PathLink,
+    )>,
     assumptions: &PureFactContext,
 ) -> bool {
     if !memory.has_unwritten_objects_in_block(&range.base().base) {
@@ -36,14 +39,17 @@ fn range_from_may_meet_unwritten_object(
     memory: &SymbolicMemory,
     bases: Vec<Address>,
     range: &MemoryRange,
-    returned_by: Option<[&ResourceContext; 2]>,
+    returned_by: Option<(
+        [&ResourceContext; 2],
+        &crate::kernel::program_point::PathLink,
+    )>,
     beside: Option<&ResourceContext>,
     assumptions: &PureFactContext,
 ) -> bool {
     let block = &range.base().base;
     let inner = InnerSpellings::of(bases, assumptions);
     let apart_needs_every_object = returned_by.is_some();
-    let mut apart = returned_by.map(|held| apart_by_owners(held, range, assumptions));
+    let mut apart = returned_by.map(|(held, _)| apart_by_owners(held, range, assumptions));
     let mut meets =
         |(object, size): (&Address, u32)| {
             // An equality that places the object settles it, as for a read.
@@ -68,6 +74,12 @@ fn range_from_may_meet_unwritten_object(
                     meets
                     // One written whole since is unwritten nowhere.
                     && !bytes_are_written(memory, std::slice::from_ref(object), size, assumptions)
+                    // A function may state it, as after a copy of written bytes.
+                    && !returned_by.is_some_and(|(_, point)| {
+                        call_initialization::every_value_is_written(
+                            memory, point, object, size, assumptions,
+                        )
+                    })
                 })
         };
     // Without owners to ask, an object under another pointer counts only where
@@ -94,6 +106,7 @@ fn range_from_may_meet_unwritten_object(
 /// both at once, at its return or at its entry, shows them apart for good.
 pub(super) fn returned_range_may_meet_unwritten_object_elsewhere(
     memory: &SymbolicMemory,
+    point: &crate::kernel::program_point::PathLink,
     held: [&ResourceContext; 2],
     range: &MemoryRange,
     assumptions: &PureFactContext,
@@ -102,6 +115,13 @@ pub(super) fn returned_range_may_meet_unwritten_object_elsewhere(
     memory.any_unwritten_object_elsewhere(&range.base().base, |object, size| {
         apart(object, size) != Some(true)
             && !bytes_are_written(memory, std::slice::from_ref(object), size, assumptions)
+            && !call_initialization::every_value_is_written(
+                memory,
+                point,
+                object,
+                size,
+                assumptions,
+            )
     })
 }
 

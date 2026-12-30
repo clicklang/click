@@ -9,9 +9,35 @@ void f(unsigned char *o, unsigned char *s) { memcpy(o, s, 4); memcpy(o + 4, s + 
 ```
 
 ```click
+import click::bytes;
+
 verifying "memcpy_from_written_bytes_leaves_its_destination_written.c";
 resource by(o: uint8*, n: int32) { owns o[0..n]; }
-void f(uint8* o, uint8* s) { consumes uninitialized(o[0..8]); views s[0..8]; produces by(o, 8); ensures 0 == 0; } by { step_until(function.exit); fold(by(o, 8)); close(); }
+void f(uint8* o, uint8* s) {
+    consumes uninitialized(o[0..8]);
+    views s[0..8];
+    produces by(o, 8);
+    ensures 0 == 0;
+} by {
+    step();
+    apply(bytes::copied_bytes(o, old(s), 4u64));
+    have defined(o[0]) by { close(); }
+    have defined(o[1]) by { close(); }
+    have defined(o[2]) by { close(); }
+    have defined(o[3]) by { close(); }
+    step();
+    apply(bytes::copied_bytes(o + 4, at(statement(1).entry, s + 4), 4u64));
+    have separate(statement(1).footprint, memory(o[0..4])) by {
+        deduce(separate(memory(o[4..8]), memory(o[0..4])));
+    }
+    have defined(o[0]) by { close(); }
+    have defined(o[1]) by { close(); }
+    have defined(o[2]) by { close(); }
+    have defined(o[3]) by { close(); }
+    step_until(function.exit);
+    fold(by(o, 8));
+    close();
+}
 ```
 
 ```expect

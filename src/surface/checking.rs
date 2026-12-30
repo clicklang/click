@@ -133,7 +133,7 @@ fn returned_range_left_uninitialized(
                 runs.as_deref(),
                 definitions,
                 assumptions,
-            )
+            ) || crate::kernel::range_is_stated_defined(post_state, range, assumptions)
         } else {
             let padding = segment.and_then(crate::surface::lowering::contract_segment_padding);
             crate::kernel::returned_range_is_initialized(

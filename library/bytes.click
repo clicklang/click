@@ -65,6 +65,22 @@ axiom decode_pointer<T>(p: T**) {
     ensures bytes::written<T*>(representation((p as Pointer) as (uint8*), 0u64, 8u64)) implies defined(p[0]);
 }
 
+// An integer may be read exactly when each of its bytes may. A pointer is left
+// out: its bytes are not numbers, and numbers do not make a pointer.
+axiom defined_signed<T: intn>(p: T*) {
+    ensures defined(p[0]) implies
+        forall (k: uint64) { 0u64 <= k and k < sizeof(T) implies defined(((p as Pointer) as (uint8*))[k]) };
+    ensures (forall (k: uint64) { 0u64 <= k and k < sizeof(T) implies defined(((p as Pointer) as (uint8*))[k]) })
+        implies defined(p[0]);
+}
+
+axiom defined_unsigned<T: uintn>(p: T*) {
+    ensures defined(p[0]) implies
+        forall (k: uint64) { 0u64 <= k and k < sizeof(T) implies defined(((p as Pointer) as (uint8*))[k]) };
+    ensures (forall (k: uint64) { 0u64 <= k and k < sizeof(T) implies defined(((p as Pointer) as (uint8*))[k]) })
+        implies defined(p[0]);
+}
+
 // Equal snapshots hold equal bytes. The converse is not a law: equal numbers
 // do not show equal pointer origins.
 theorem representation_byte(a: uint8[], b: uint8[], lo: uint64, hi: uint64, i: uint64) {

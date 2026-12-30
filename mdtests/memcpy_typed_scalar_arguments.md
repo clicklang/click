@@ -36,8 +36,10 @@ uint32_t copy_u32(uint32_t value) {
 } by {
     step_until(call(memcpy, 0).entry);
     apply(bytes::decode_unsigned(&value));
+    have defined((&value)[0]) by { close(); }
     step();
     apply(bytes::decode_unsigned(&out));
+    have defined((&out)[0]) by { close(); }
     step();
     close();
 }
@@ -47,8 +49,10 @@ uint32_t copy_field(uint32_t value) {
 } by {
     step_until(call(memcpy, 0).entry);
     apply(bytes::decode_unsigned(&source.right));
+    have defined((&source.right)[0]) by { close(); }
     step();
     apply(bytes::decode_unsigned(&out));
+    have defined((&out)[0]) by { close(); }
     step();
     close();
 }

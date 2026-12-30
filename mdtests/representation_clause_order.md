@@ -33,8 +33,10 @@ int32 example() {
 } by {
     step_until(call(transfer, 0).entry);
     apply(bytes::decode_pointer(&p));
+    have defined((&p)[0]) by { close(); }
     step();
     apply(bytes::decode_pointer(&q));
+    have defined((&q)[0]) by { close(); }
     have q == &x by { close(); }
     step();
     close();

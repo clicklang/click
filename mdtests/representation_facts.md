@@ -63,6 +63,13 @@ uint64 copy_size(uint8* d, const uint8* s, uint64 n) {
     owns uninitialized(d[0..n]);
     ensures result == n;
     ensures representation(d[0..n]) == old(representation(s[0..n]));
+} by {
+    step_until(call(memcpy, 0).entry);
+    step();
+    apply(bytes::copied_bytes(d, old(s), n));
+    step();
+    have forall (k: uint64) { 0u64 <= k and k < n implies defined(d[k]) } by { close(); }
+    close();
 }
 
 void checked(uint8* d, const uint8* s, uint64 n) {
@@ -79,8 +86,10 @@ int32 example() {
 } by {
     step_until(call(copy_size, 0).entry);
     apply(bytes::decode_pointer(&p));
+    have defined((&p)[0]) by { close(); }
     step();
     apply(bytes::decode_pointer(&q));
+    have defined((&q)[0]) by { close(); }
     have q == &x by { close(); }
     step();
     close();

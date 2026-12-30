@@ -32,8 +32,10 @@ int32 copied_key(struct node *p) {
 } by {
     step_until(call(memcpy, 0).entry);
     apply(bytes::decode_pointer(&p));
+    have defined((&p)[0]) by { close(); }
     step();
     apply(bytes::decode_pointer(&copy));
+    have defined((&copy)[0]) by { close(); }
     have copy == p by { close(); }
     step();
     close();
@@ -45,7 +47,9 @@ int32 replaced_key(struct node *p, struct node *next) {
 } by {
     step();
     apply(bytes::decode_pointer(&next));
+    have defined((&next)[0]) by { close(); }
     apply(bytes::decode_pointer(&p));
+    have defined((&p)[0]) by { close(); }
     have p == next by { close(); }
     step();
     close();

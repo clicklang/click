@@ -22,8 +22,10 @@ int32 answer() {
 } by {
     step_until(call(memcpy, 0).entry);
     apply(bytes::decode_signed(&y));
+    have defined((&y)[0]) by { close(); }
     step();
     apply(bytes::decode_signed(&x));
+    have defined((&x)[0]) by { close(); }
     step();
     close();
 }

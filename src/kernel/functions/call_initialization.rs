@@ -1003,8 +1003,8 @@ fn padding_under_clause_is_written(
 /// more element at its end that this function wrote itself, as a push does. A
 /// call that took a piece leaves several clauses side by side, which are
 /// followed from the start of `range`: at most [`WRITTEN_PIECE_LIMIT`] indexed
-/// lookups. Between and after them, a piece of constant length may be this
-/// function's own stores.
+/// lookups. Between and after them, a piece may be stated `defined`, and one of
+/// constant length may be this function's own stores.
 pub fn held_range_is_written(
     state: &ExecutionState,
     range: &MemoryRange,
@@ -1020,19 +1020,20 @@ pub fn held_range_is_written(
         return false;
     }
     let is_stored = |piece: &MemoryRange| {
-        longest_constant_range(piece, assumptions).is_some_and(|longest| {
-            longest.constant_byte_count().is_some_and(|bytes| {
-                bytes != 0
-                    && bytes_are_initialized(
-                        state.memory(),
-                        &state.memory_point(),
-                        &longest.start_pointer(),
-                        bytes,
-                        longest.element_width(),
-                        assumptions,
-                    )
+        range_is_stated_defined(state, piece, assumptions)
+            || longest_constant_range(piece, assumptions).is_some_and(|longest| {
+                longest.constant_byte_count().is_some_and(|bytes| {
+                    bytes != 0
+                        && bytes_are_initialized(
+                            state.memory(),
+                            &state.memory_point(),
+                            &longest.start_pointer(),
+                            bytes,
+                            longest.element_width(),
+                            assumptions,
+                        )
+                })
             })
-        })
     };
     // The clause that holds the bytes claims them, or this function wrote all
     // of it under the name it has there.
@@ -1593,13 +1594,14 @@ pub fn borrowed_range_keeps_initialization(
             let dropped = memory.with_only_unwritten_object(object.clone(), dropped.size);
             super::unwritten_overlap::returned_range_may_meet_unwritten_object_elsewhere(
                 &dropped,
+                &point,
                 held,
                 range,
                 assumptions,
             ) || super::unwritten_overlap::range_may_meet_unwritten_object(
                 &dropped,
                 range,
-                Some(held),
+                Some((held, &point)),
                 assumptions,
             )
         });
@@ -1610,7 +1612,7 @@ pub fn borrowed_range_keeps_initialization(
 /// Whether `size` bytes at `object` were all written, value by value. Of bytes a
 /// call handed back unwritten it asks whether they were written since: a write
 /// that covers an object of unknown length takes it off the record.
-fn every_value_is_written(
+pub(super) fn every_value_is_written(
     memory: &SymbolicMemory,
     point: &crate::kernel::program_point::PathLink,
     object: &Address,
@@ -1770,6 +1772,7 @@ fn own_storage_is_tracked(
 /// spelling or by what the facts say about it. A local block is not asked.
 fn may_hold_unwritten_storage(
     memory: &SymbolicMemory,
+    point: &crate::kernel::program_point::PathLink,
     range: &MemoryRange,
     value_runs: Option<&[(u32, u32)]>,
     asked: Asked<'_>,
@@ -1818,7 +1821,7 @@ fn may_hold_unwritten_storage(
             && value_runs.is_none_or(|runs| runs.iter().any(meets))
     };
     let returned_by = match asked {
-        Asked::Returned(held, _) => Some(held),
+        Asked::Returned(held, _) => Some((held, point)),
         Asked::Lent(_) => None,
     };
     let came_without_a_value = match asked {
@@ -1831,6 +1834,7 @@ fn may_hold_unwritten_storage(
         Asked::Returned(resources, _) => {
             super::unwritten_overlap::returned_range_may_meet_unwritten_object_elsewhere(
                 memory,
+                point,
                 resources,
                 range,
                 assumptions,
@@ -1870,7 +1874,7 @@ fn check_range_initialization(
 ) -> bool {
     let start = range.start_pointer();
     let tracked = (start.base.is_local_block() && memory.has_block(&start.base))
-        || may_hold_unwritten_storage(memory, range, value_runs, asked, assumptions);
+        || may_hold_unwritten_storage(memory, point, range, value_runs, asked, assumptions);
     if !tracked
         || (range.constant_byte_count().is_none()
             && super::unwritten_overlap::is_empty(range, assumptions))

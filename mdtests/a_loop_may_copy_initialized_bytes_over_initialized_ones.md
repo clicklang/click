@@ -28,6 +28,8 @@ int32 f() {
 ```
 
 ```click
+import click::bytes;
+
 verifying "a_loop_may_copy_initialized_bytes_over_initialized_ones.c";
 
 int32 f() {
@@ -37,6 +39,17 @@ int32 f() {
     loop {
         invariant i >= 0 and i <= 2;
         decreases 2 - i;
+        apply(bytes::decode_signed(&y[0]));
+        apply(bytes::decode_signed(&y[1]));
+        step();
+        apply(bytes::representation_part(x as (uint8*), y as (uint8*), 8u64, 4u64, 4u64));
+        apply(bytes::representation_part(x as (uint8*), y as (uint8*), 8u64, 0u64, 4u64));
+        apply(bytes::decode_signed(&x[0]));
+        apply(bytes::decode_signed(&x[1]));
+        have defined(x[0]) by { close(); }
+        have defined(x[1]) by { close(); }
+        step();
+        close();
     }
 }
 ```
