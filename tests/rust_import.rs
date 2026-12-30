@@ -8719,7 +8719,200 @@ fn charon_collection_drop_cannot_hide_recursive_cleanup() {
     }
 }
 
+const INDEXED_OWNERS: &str = include_str!("../design/charon-trial/indexed-owners/items.click");
+
+#[test]
+fn charon_indexed_owners_keep_their_layout_and_expiry_receiver() {
+    use click::languages::rust::{names::display_rust_names, schema::Type};
+
+    let p = Project::from_fixture("design/charon-trial/indexed-owners");
+    fs::write(p.root.join("borrow.click"), INDEXED_OWNERS).unwrap();
+    let prepared = p.prepared().unwrap();
+    let export = prepared.export();
+    let method = |name: &str| {
+        export
+            .functions
+            .iter()
+            .find(|f| display_rust_names(&f.name) == name)
+            .unwrap_or_else(|| panic!("missing {name}"))
+    };
+    let receiver = |name: &str| {
+        let Type::Reference {
+            mutable: true,
+            pointee,
+        } = &method(name).parameters[0].value_type
+        else {
+            panic!("{name} needs a mutable receiver");
+        };
+        pointee.as_ref()
+    };
+    let deque = receiver("VecDeque::pop_front<T>");
+    let vector = receiver("Vec::push<T>");
+    assert_ne!(deque, vector);
+    // This capture supplies neither generic size. Only one library
+    // declaration guarantees a fixed layout across all element types.
+    let known = |ty: &Type| export.value_layouts.iter().any(|l| &l.value_type == ty);
+    assert!(known(vector));
+    assert!(!known(deque));
+    let expiry = "VecDeque::index_mut::on_expiry<T>";
+    assert_eq!(receiver(expiry), deque);
+    assert_eq!(&method(expiry).parameters.last().unwrap().value_type, deque);
+}
+
+#[test]
 #[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: cross-collection resource transfers, returned loans and nested cleanup"]
+fn charon_indexed_owners_compose_without_sharing_authority() {
+    let source = INDEXED_OWNERS;
+    let prepared = replay_rust_functions(
+        "indexed-owners",
+        source,
+        &[
+            "pass",
+            "relay",
+            "cycle",
+            "back_round_trip",
+            "move_front",
+            "middle",
+            "middle_mut",
+            "occupied",
+            "take_middle",
+            "rows",
+            "columns",
+        ],
+    );
+    for (function, before, after, expected) in [
+        // The callee can transfer a deque once, even through a plain T.
+        (
+            "relay",
+            "ensures result == q;",
+            "produces VecDeque<Option<Box<T>>>(result); produces VecDeque<Option<Box<T>>>(result); ensures result == q;",
+            "must return",
+        ),
+        (
+            "move_front",
+            "requires 0u64 < q.len();",
+            "owns *q; consumes VecDeque<T>(*q); produces Vec<T>(*q); requires 0u64 < q.len();",
+            "expects Vec<T>, got VecDeque<T>",
+        ),
+        (
+            "middle",
+            "requires 0u64 < q.len();",
+            "",
+            "unproved obligation",
+        ),
+        // A returned mutable loan keeps the backing until expiry.
+        (
+            "middle_mut",
+            "requires 0u64 < q.len();",
+            "owns *q; owns VecDeque<T>(*q); produces *result; produces T(*result); requires 0u64 < q.len();",
+            "missing resource fact `owns VecDeque<T>",
+        ),
+        (
+            "take_middle",
+            "q[old(q.len()) / 2u64]",
+            "q[0u64]",
+            "unclosed goal: click::rust::deque::item(*q, 0u64)",
+        ),
+        // Each order needs the consuming guard on the innermost live slot.
+        (
+            "rows",
+            "vec::get(row, k) != indexed_owners::Cleanup<T>::Pending",
+            "true",
+            "precondition clause 2 of `VecDeque::drop",
+        ),
+        (
+            "columns",
+            "deque::item(column, k) != indexed_owners::Cleanup<T>::Pending",
+            "true",
+            "precondition clause 2 of `Vec::drop",
+        ),
+    ] {
+        let head = format!("fn indexed_owners::{function}<");
+        let at = source.find(&head).unwrap();
+        let invalid = format!(
+            "{}{}",
+            &source[..at],
+            source[at..].replacen(before, after, 1)
+        );
+        assert_ne!(source, invalid);
+        let error = verify_rust_proof_after(&invalid, &prepared, &head)
+            .expect_err("the malformed transfer must be refused")
+            .report();
+        let error = click::languages::rust::names::display_rust_names(&error);
+        assert!(error.contains(expected), "{function}: {error}");
+        if matches!(function, "rows" | "columns") {
+            assert!(
+                error.contains("::Pending")
+                    && error.contains("vec::get")
+                    && error.contains("deque::item"),
+                "{function}: {error}"
+            );
+        }
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: mixed-owner assumption chains and round-trip audit"]
+fn charon_indexed_owners_report_nested_callbacks_and_replay_their_guards() {
+    let directory = "design/charon-trial/indexed-owners";
+    let p = Project::from_fixture(directory);
+    let output = Command::new(env!("CARGO_BIN_EXE_click"))
+        .args(["verify", "--locked"])
+        .arg(p.root.join("items.click"))
+        .output()
+        .unwrap();
+    let report = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{report}");
+    for (function, methods) in [
+        (
+            "rows",
+            &["VecDeque::drop<", "Vec::drop<", "Box::drop<T>"][..],
+        ),
+        (
+            "columns",
+            &["VecDeque::drop<", "Vec::drop<", "Box::drop<T>"][..],
+        ),
+        (
+            "move_front",
+            &["VecDeque::pop_front<T>", "Vec::push<T>"][..],
+        ),
+        (
+            "take_middle",
+            &["VecDeque::len<", "VecDeque::index_mut::on_expiry<"][..],
+        ),
+    ] {
+        let prefix = format!("assumptions: indexed_owners::{function} ->");
+        let line = report
+            .lines()
+            .find(|line| line.starts_with(&prefix))
+            .unwrap_or_else(|| panic!("no assumptions for {function}: {report}"));
+        for method in methods {
+            assert!(line.contains(method), "{line}");
+        }
+    }
+    let records = check_rust_round_trip(directory, "items.click");
+    // Audit records abbreviate long binders. Require both nested
+    // quantifiers and the correct outer observation in each direction.
+    // The mutations above exercise the guard inside the innermost arm.
+    for (function, length, item) in [
+        ("rows", "deque::count", "deque::item"),
+        ("columns", "vec::len", "vec::get"),
+    ] {
+        let scope = format!("(in indexed_owners::{function})");
+        assert!(
+            records.lines().any(|line| {
+                line.contains(&scope)
+                    && line.contains("forall/implies/forall/")
+                    && line.contains(length)
+                    && line.contains(item)
+            }),
+            "{function} has no audited nested cleanup"
+        );
+    }
+}
+
 const OWNED_VARIANTS: &str = include_str!("../design/charon-trial/owned-variants/slot.click");
 
 #[test]
@@ -9441,7 +9634,19 @@ fn charon_owned_generics_move_what_a_value_owns() {
     );
     let consumed = "    consumes Box<T>(b);\n";
     assert!(OWNED_GENERICS_SIDECAR.contains(consumed));
-    let (verified, output) = verify(&OWNED_GENERICS_SIDECAR.replacen(consumed, "", 1));
+    // The signature supplies the same resources in the generic definition
+    // and every specialization, including the box of a box.
+    let inferred = OWNED_GENERICS_SIDECAR
+        .replace(consumed, "")
+        .replace(produced, "");
+    let (verified, output) = verify(&inferred);
+    assert!(
+        verified,
+        "implicit ownership should match explicit ownership: {output}"
+    );
+    // A written view replaces the default transfer, so it cannot free.
+    let (verified, output) =
+        verify(&OWNED_GENERICS_SIDECAR.replacen(consumed, "    views Box<T>(b);\n", 1));
     assert!(
         !verified && output.contains("owned_generics::unboxed"),
         "`unboxed` cannot move out of and free a box it does not own: {output}"
@@ -12538,6 +12743,8 @@ mod extern_functions;
 mod function_pointers;
 #[path = "rust_import/generic_layouts.rs"]
 mod generic_layouts;
+#[path = "rust_import/generic_methods.rs"]
+mod generic_methods;
 #[path = "rust_import/generic_traits.rs"]
 mod generic_traits;
 #[path = "rust_import/impl_fn.rs"]

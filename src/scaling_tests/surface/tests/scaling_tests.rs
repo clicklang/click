@@ -13591,9 +13591,8 @@ fn a_call_names_the_resource_it_hands_back_in_constant_work_as_calls_grow() {
             "{size}"
         );
         let wide = CodeRegionRef::Region(nested as usize - 1);
-        assert_eq!(
-            recorded_states.region_resource(&wide, "c").is_ok(),
-            false,
+        assert!(
+            recorded_states.region_resource(&wide, "c").is_err(),
             "{size}: one region names the mint"
         );
     }
@@ -15021,14 +15020,17 @@ fn a_loop_beside_unrelated_resources_grows_linearly_with_them() {
     }
 }
 
-/// Each folded `arr` states a partition of its own. A call or a loop asks
-/// about every cell it leaves alone, and each question must read the
-/// partitions of that cell and of the write, not every array's.
+/// Each folded `arr` states a partition of its own. A call checks each
+/// untouched cell against the partitions of that cell and of the write.
 #[test]
-fn a_call_or_loop_beside_unrelated_arrays_grows_linearly_with_them() {
-    for program in ["call", "loop"] {
-        assert_linear_beside_unrelated_resources(program, "arrays", [4, 8, 16, 32]);
-    }
+fn a_call_beside_unrelated_arrays_grows_linearly_with_them() {
+    assert_linear_beside_unrelated_resources("call", "arrays", [4, 8, 16, 32]);
+}
+
+/// Loop preservation makes the same separation checks at the loop head.
+#[test]
+fn a_loop_beside_unrelated_arrays_grows_linearly_with_them() {
+    assert_linear_beside_unrelated_resources("loop", "arrays", [4, 8, 16, 32]);
 }
 
 /// A call that writes at a symbolic place in one buffer keeps the cells of

@@ -1,6 +1,6 @@
 //! The compiler's layouts of the datatype values a crate holds: its enums,
-//! tuples and the generic library types' instances. Nothing here knows a
-//! library type; an instance is found by its full path and arguments.
+//! tuples and the generic library types' instances. Look up a captured
+//! layout by full path and arguments before using a library guarantee.
 use super::*;
 
 /// The size and alignment of each instance of a generic type, by its
@@ -178,7 +178,7 @@ impl Adapter<'_> {
     pub(super) fn record_value_layout(&self, t: &a::Ty, ty: &Type) {
         if !matches!(
             ty,
-            Type::Enum { .. } | Type::Vec { .. } | Type::Tuple { .. }
+            Type::Enum { .. } | Type::Collection { .. } | Type::Tuple { .. }
         ) || self.value_layouts.borrow().contains_key(ty)
         {
             return;
@@ -191,9 +191,8 @@ impl Adapter<'_> {
                 .instance_spelling(t)
                 .and_then(|name| self.instance_layouts.0.get(&name).copied()),
         }
-        // Rust fixes two sizes for every type argument, so no instance has to
-        // state them: an optional box's, that of the box, and a vector's, "a
-        // (pointer, capacity, length) triplet".
+        // Only use the library's size guarantee with the allocator it
+        // names. A different collection must supply its own layout.
         .or_else(|| {
             let word = self
                 .krate
@@ -201,8 +200,11 @@ impl Adapter<'_> {
                 .get(out::TARGET)?
                 .target_pointer_size;
             let word = u32::try_from(word).ok()?;
-            if matches!(ty, Type::Vec { .. }) {
-                return self.is_globally_allocated(t).then_some((3 * word, word));
+            if let Type::Collection { constructor, .. } = ty {
+                let words = super::super::standard_library::layout_words(constructor)?;
+                return self
+                    .is_globally_allocated(t)
+                    .then_some((words * word, word));
             }
             let payload = self.option_payload(t)?;
             (matches!(self.ty(payload), Ok(Type::Box { .. }))
@@ -214,7 +216,7 @@ impl Adapter<'_> {
         }
     }
 
-    /// Whether the box or vector `t` has the standard allocator, which takes
+    /// Whether the box or collection `t` has the standard allocator, which takes
     /// no space in it. Another may take some.
     fn is_globally_allocated(&self, t: &a::Ty) -> bool {
         let a::TyKind::Adt(r) = t.kind() else {
@@ -281,13 +283,19 @@ impl Adapter<'_> {
 
 /// The alignment every instance of a struct with a field of type `ty` has at
 /// least.
-pub(super) fn least_alignment(ty: &Type) -> Result<u32, String> {
+pub(super) fn least_alignment(
+    ty: &Type,
+    layouts: &BTreeMap<Type, (u32, u32)>,
+) -> Result<u32, String> {
     match ty {
         Type::Bool | Type::Parameter { .. } | Type::Enum { .. } => Ok(1),
-        Type::Box { .. } | Type::Vec { .. } => Ok(8),
+        Type::Box { .. } => Ok(8),
+        // The element type and the indexed operations alone imply no
+        // layout. Use the same evidence as a size query of this field.
+        Type::Collection { .. } => Ok(layouts.get(ty).map_or(1, |&(_, alignment)| alignment)),
         integer if let Some(bits) = integer.integer_bits() => Ok(bits / 8),
         _ => Err(unsupported(
-            "generic struct field other than a parameter, scalar, enum, vector or box",
+            "generic struct field other than a parameter, scalar, enum, collection or box",
         )),
     }
 }
@@ -310,4 +318,22 @@ fn scalar_spelling(ty: &Type) -> Option<String> {
         _ => return None,
     };
     Some(format!("{scalar:?}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn indexed_fields_only_inherit_alignment_from_their_own_layout() {
+        let field = |name: &str, element| Type::Collection {
+            constructor: name.into(),
+            element: Box::new(element),
+        };
+        let recorded = field("One", Type::U32);
+        let layouts = BTreeMap::from([(recorded.clone(), (12, 4))]);
+        assert_eq!(least_alignment(&recorded, &layouts), Ok(4));
+        assert_eq!(least_alignment(&field("Two", Type::U32), &layouts), Ok(1));
+        assert_eq!(least_alignment(&field("One", Type::U64), &layouts), Ok(1));
+    }
 }

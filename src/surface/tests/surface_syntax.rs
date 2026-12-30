@@ -5346,7 +5346,9 @@ fn a_layout_query_keeps_the_imported_rust_type_arguments() {
         "Vec".into(),
         vec![AlgebraicValueType::Application(option)],
     )));
-    let name = names::vec_type_name(&names::option_type_name("u32"));
+    let name = names::indexed_path(&["Vec"])
+        .unwrap()
+        .instance(&names::option_type_name("u32"));
     let parsed = parser::parse_with_layouts_and_aggregate_objects(
         r#"verifying "cells.rs"; fn read(x: u32) -> u32 { ensures result == x; }"#,
         parser::ProgramLayouts {
