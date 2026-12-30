@@ -5092,3 +5092,4 @@ generated in resource bodies. Speed not measured.
 - 05:53 (real, 12-30): 539 = 61e188145b (17): 13 of 1,057 lost, all with a tested proof split; 130 wrong newly refused; read, merged 9fb76c4a48 in p-539, Clippy, then PR. 552 draft: 12 of 12 wrong refused, 0 of 108 lost; pointer array member still passes.
 - 05:56 (real, 12-30): 539 = PR #8258 opened, auto-merge on.
 - 05:56 (real, 12-30): merged #8253 531. Told 27: 550 may go.
+- 06:01 (real, 12-30): #8258 conflicted with #8253 (one import list), resolved, pushed; Clippy clean.
