@@ -157,7 +157,7 @@ fn computes_atom(goal: &Proposition, expected: bool) -> bool {
             if let (Resource::Memory(left), Resource::Memory(right)) =
                 (left.as_ref(), right.as_ref()) =>
         {
-            (declared_object_ranges_separate(left, right)
+            (hidden_local_is_apart_from_declared(left, right)
                 || crate::kernel::primitives::constant_memory_overlap(left, right) == Some(false))
             .then_some(true)
         }
@@ -238,21 +238,19 @@ fn unchanged_machine_folds_equal(
         .is_some_and(|(left, right)| left == right)
 }
 
-/// These exact block kinds use the structural separation rule without
-/// asking about pointer loads or resolving aliases. Range formation has
-/// its own checked obligations before the separation goal is opened.
-fn declared_object_ranges_separate(left: &MemoryRange, right: &MemoryRange) -> bool {
+/// A local whose address the function never takes, beside another local or a
+/// parameter's memory. These exact block kinds ask about no pointer load and
+/// resolve no alias. Range formation has its own checked obligations before
+/// the separation goal is opened.
+fn hidden_local_is_apart_from_declared(left: &MemoryRange, right: &MemoryRange) -> bool {
     use AddressBase::{AutomaticLocal, ExternalArgument, ExternalObject};
-    let left = left.base();
-    let right = right.base();
-    (matches!(
-        (&left.base, &right.base),
+    matches!(
+        (&left.base().base, &right.base().base),
         (
             AutomaticLocal { .. },
             AutomaticLocal { .. } | ExternalArgument | ExternalObject(_),
         ) | (ExternalArgument | ExternalObject(_), AutomaticLocal { .. })
-    ) || left.base.is_static_storage_block() && right.base.is_static_storage_block())
-        && left.blocks_proven_distinct(right)
+    ) && crate::kernel::primitives::hidden_local_is_apart(left, right)
 }
 
 /// Constant operands and reflexivity only: a bounded structural check, with

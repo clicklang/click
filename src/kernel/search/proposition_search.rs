@@ -351,7 +351,7 @@ impl super::ProofSearch<PureFactContext> {
             }
             Proposition::ResourceSeparate { left, right } => {
                 context.contains_proposition_fact(proposition)
-                    || context.proves_resource_separate(left, right)
+                    || context.proves_stated_separation(left, right)
             }
             Proposition::ResourceContains { parent, child } => {
                 context.contains_proposition_fact(proposition)
