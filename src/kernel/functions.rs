@@ -13567,7 +13567,13 @@ fn apply_verified_heap_allocation_delta(
     };
     // Several units, also when their number is known to be one.
     let gives_units = !one_of_each_folded_count(input_resources, interface, assumptions).is_empty();
-    let keeps_something = !preserved_caller_resources.facts().is_empty();
+    // Views the caller keeps are compared with the block by the call's proof.
+    let keeps_an_owner = || {
+        preserved_caller_resources.facts().iter().any(|kept| {
+            crate::instrumentation::record_deterministic_work(1);
+            kept.is_own()
+        })
+    };
     let partly_owned_units = || {
         VerifiedAllocationDeltaError::Runtime(RuntimeError::FunctionContract(
             "the call is given units of a resource that hides an allocation, and a unit does \
@@ -13597,7 +13603,7 @@ fn apply_verified_heap_allocation_delta(
         if returned {
             continue;
         }
-        if keeps_something && !block.owned && (gives_units || block.counted) {
+        if !block.owned && (gives_units || block.counted) && keeps_an_owner() {
             return Err(partly_owned_units());
         }
         let ties = HiddenPointerTies::of(&block.facts, &block.known, assumptions);
@@ -13969,8 +13975,7 @@ fn apply_verified_heap_allocation_delta(
         if bytes.constant_bytes() == Some(0) {
             continue;
         }
-        if keeps_something
-            && gives_units
+        if gives_units
             && hidden_pointer_block(&base).is_some()
             && !heap_retirement::lent_owned_memory_covers_allocation(
                 &input,
@@ -13978,6 +13983,7 @@ fn apply_verified_heap_allocation_delta(
                 bytes,
                 &allocation_assumptions,
             )
+            && keeps_an_owner()
         {
             return Err(partly_owned_units());
         }

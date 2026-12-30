@@ -3486,7 +3486,7 @@ hidden block and is not used once that ends, even where the tags would put it
 outside
 (`mdtests/a_pointer_beside_the_block_a_tagged_word_carries_is_not_used_after_a_call.md`).
 A call is not given units of a resource, such as `2 of part(x)`, that hides a block
-and owns only part of its memory while the caller keeps anything else
+and owns only part of its memory while the caller keeps ownership of anything else
 (`mdtests/a_call_is_not_given_units_that_own_part_of_a_hidden_block.md`).
 
 To keep the witness, unfold the resource before the loop or the branch, own what
