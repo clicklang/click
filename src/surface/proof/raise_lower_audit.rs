@@ -2385,6 +2385,31 @@ pass
         );
     }
 
+    /// Rewriting `f as int32` to its value beside a `uint32` conditional
+    /// states a machine equality of the two words. The conditional is read as
+    /// signed beside `-1`: read as unsigned, the goal would be another claim.
+    #[test]
+    fn a_constant_rewritten_beside_an_unsigned_conditional_round_trips() {
+        for (name, source, goal) in [
+            (
+                "a_wrong_scalar_if_over_a_by_value_record_field_is_refused_at_its_claim.md",
+                include_str!(
+                    "../../../mdtests/a_wrong_scalar_if_over_a_by_value_record_field_is_refused_at_its_claim.md"
+                ),
+                "0 == ((if old((p->flag as uint8)) == (0u8 as uint8) { 1u32 } else { old(p->value) }) as int32)",
+            ),
+            (
+                "a_negative_narrow_value_beside_an_unsigned_if_is_refused_at_its_claim.md",
+                include_str!(
+                    "../../../mdtests/a_negative_narrow_value_beside_an_unsigned_if_is_refused_at_its_claim.md"
+                ),
+                "-1 == ((if (f as int8) == ((-1 as int8) as int8) { 1u32 } else { v }) as int32)",
+            ),
+        ] {
+            assert_round_trips(&round_trip_records(name, source), &[goal]);
+        }
+    }
+
     /// Rewriting `q` to `&i` in `q != 0` compares a local with null, which
     /// its written form decides, so the goal is that truth value.
     #[test]

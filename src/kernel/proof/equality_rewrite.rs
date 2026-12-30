@@ -653,6 +653,60 @@ fn rewrite_with_admitted_equality(
     exact
 }
 
+/// The native equality of a 32- or 64-bit conditional and a constant, at the
+/// conditional's own type: `f == (if c { x } else { y })` rewritten by `f == 0`
+/// is `0 == (if c { x } else { y })`. Its exact observation at the other
+/// signedness has no spelling. Equal words have equal observations at either
+/// signedness, so the constant is the word it denotes at the observed format;
+/// one outside that format's range is no word, and the Integer form stays.
+fn native_equality_of_observed_conditional(
+    arguments: &[KernelTerm; 2],
+    value: bool,
+) -> Option<Proposition> {
+    let (conditional, constant, observed_first) = match arguments.each_ref().map(KernelTerm::node) {
+        [
+            KernelTermNode::MachineObservation { format, operand },
+            KernelTermNode::IntegerLiteral(constant),
+        ] => ((*format, operand), constant, true),
+        [
+            KernelTermNode::IntegerLiteral(constant),
+            KernelTermNode::MachineObservation { format, operand },
+        ] => ((*format, operand), constant, false),
+        _ => return None,
+    };
+    let (observed, conditional) = conditional;
+    if !matches!(observed.bits(), 32 | 64)
+        || !matches!(conditional.node(), KernelTermNode::If { .. })
+    {
+        return None;
+    }
+    let KernelType::Program(ty) = conditional.ty() else {
+        return None;
+    };
+    let own = MachineIntegerType::from_program_type(*ty)?;
+    if own.bits() != observed.bits() {
+        return None;
+    }
+    let bits = crate::kernel::MachineIntegerConstant::from_integer(observed, constant)?.bits();
+    let constant = KernelTerm::written_machine_literal(own, bits);
+    let conditional = crate::kernel::MachineOperandView::Shared(conditional);
+    let constant = crate::kernel::MachineOperandView::Shared(&constant);
+    let condition = StoredConditionTerm::machine_compare_views(
+        own,
+        CompareRelation::Equal,
+        if observed_first {
+            [conditional, constant]
+        } else {
+            [constant, conditional]
+        },
+    );
+    condition
+        .producer_view()
+        .constant()
+        .is_none()
+        .then(|| Proposition::condition_is(condition, value))
+}
+
 /// The native comparison an Integer comparison of two computed observations
 /// of one 32- or 64-bit format reads, built from the observed roots without
 /// exporting them. `None` for any other comparison.
@@ -667,6 +721,11 @@ fn native_comparison_of_computed_observations(
     else {
         return None;
     };
+    if *operator == IntegerComparisonOperator::Equal
+        && let Some(equality) = native_equality_of_observed_conditional(arguments, value)
+    {
+        return Some(equality);
+    }
     let observed = arguments.each_ref().map(|argument| match argument.node() {
         KernelTermNode::MachineObservation { format, operand }
             if matches!(format.bits(), 32 | 64)
