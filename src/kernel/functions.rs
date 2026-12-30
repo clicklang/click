@@ -5685,6 +5685,20 @@ fn execute_verified_function_applications_with_suspension(
             })
             .cloned();
         memory = memory.with_returned_pointers(returned, argument.into_iter().collect());
+        // Given nothing that may own a block, the call made those it hands back.
+        let given = &transfer.callee_resources;
+        if !opens_sealed
+            && !given.has_owned_allocation_tokens()
+            && !given.has_folded_composites()
+            && given.owned_folded_of_families(owns_blocks).next().is_none()
+        {
+            memory = memory.with_blocks_made_by_a_call(blocks_held(
+                output_resources.facts(),
+                interface.composite_resource_definitions(),
+                &post_state,
+                &effective_assumptions,
+            ));
+        }
         // What a folded or abstract resource owns may be a block nothing here
         // names. A call that writes memory recorded this on its own step. One
         // that takes resources without a write set derived from them, a proof
@@ -5840,6 +5854,7 @@ fn execute_verified_function_applications_with_suspension(
         .with_resource_context(held);
         let post_contract_state =
             with_bound_contract_interface_argument_views(&post_state, interface, &argument_values);
+        let before_bodies = facts.clone();
         let returned_body_state = post_contract_state.clone();
         let post_contract_state = match checked_contract_control_read_state(
             &post_contract_state,
@@ -5920,15 +5935,16 @@ fn execute_verified_function_applications_with_suspension(
         // A fold the call takes and gives nothing back for may have been freed
         // with it, whichever arm it was in. The ensures may show that a fold it
         // gives back is empty.
+        let definitions = interface.composite_resource_definitions();
         let consumed = || {
             let inputs = transfer.consumed_inputs.iter();
             inputs
                 .filter(|input| !input.moves_intact(interface))
                 .map(|input| &input.fact)
         };
-        let given_up = blocks_of_given_up_folds(
-            consumed(),
-            interface.composite_resource_definitions(),
+        let given_up = blocks_of_folds(
+            consumed().filter(|fact| !owns_only_definite_blocks(fact, definitions)),
+            definitions,
             &entry_state,
             &effective_assumptions,
         );
@@ -5943,12 +5959,48 @@ fn execute_verified_function_applications_with_suspension(
                 ),
                 output_resources.facts(),
                 caller_state.resources(),
-                interface.composite_resource_definitions(),
+                definitions,
                 &post_state,
                 &assumptions_with_path_context(&effective_assumptions, &facts, &obligations),
             );
             post_state.note_possibly_freed(unowned);
         }
+        // A fold the call was lent may own another block when it comes back.
+        crate::instrumentation::measure_operation(
+            name,
+            "verified function rule application",
+            "verified call replaced blocks",
+            || {
+                let lent = folds_given_back(
+                    transfer.borrowed_inputs.iter().map(|input| &input.fact),
+                    transfer.consumed_inputs.iter().map(|input| &input.fact),
+                    output_resources.facts(),
+                );
+                let blocks = blocks_by_case(
+                    lent.iter().copied(),
+                    definitions,
+                    &entry_state,
+                    &effective_assumptions,
+                );
+                if blocks.is_empty() {
+                    return;
+                }
+                let returned = output_resources.facts();
+                let known =
+                    assumptions_with_path_context(&effective_assumptions, &facts, &obligations);
+                let known = with_fold_facts(known, lent.iter().copied(), definitions, &entry_state);
+                let known = with_fold_facts(known, returned, definitions, &post_state);
+                let unshown =
+                    blocks_not_shown_held(blocks, returned, definitions, &post_state, None, &known);
+                post_state.note_possibly_freed(at_equal_fields(unshown, lent, &known));
+            },
+        );
+        describe_after_marks(
+            &mut facts,
+            &before_bodies,
+            &returned_body_state,
+            &post_state,
+        );
         // The applicable interfaces share the result and post-call point,
         // but bind their own argument names against the original entry state.
         let mut population_ensure_lowerings = Vec::new();
@@ -10963,10 +11015,24 @@ fn instance_body_with_children(
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
     assumptions: &PureFactContext,
-    mut facts: Option<&mut Vec<Proposition>>,
+    facts: Option<&mut Vec<Proposition>>,
     unread: &mut Option<String>,
 ) -> Vec<ResourceFact> {
+    instance_body_and_matched_children(fact, definitions, state, assumptions, facts, unread).0
+}
+
+/// [`instance_body_with_children`], and beside it the resources met whose bodies
+/// have cases or witnesses, at the arguments the cells around them give.
+fn instance_body_and_matched_children(
+    fact: &ResourceFact,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+    mut facts: Option<&mut Vec<Proposition>>,
+    unread: &mut Option<String>,
+) -> (Vec<ResourceFact>, Vec<ResourceFact>) {
     let mut owned = Vec::new();
+    let mut matched = Vec::new();
     let mut pending = vec![(fact.clone(), BTreeSet::new())];
     while let Some((fact, mut inside)) = pending.pop() {
         crate::instrumentation::record_deterministic_work(1);
@@ -10976,9 +11042,11 @@ fn instance_body_with_children(
         let Some(definition) = resource_definition(definitions, instance.name()) else {
             continue;
         };
-        if definition.matched.is_some()
-            || !definition.witnesses.is_empty()
-            || !inside.insert(definition.name())
+        if definition.matched.is_some() || !definition.witnesses.is_empty() {
+            matched.push(fact);
+            continue;
+        }
+        if !inside.insert(definition.name())
             || definition.condition.is_some()
                 && instance_body_guard_case(state, instance, definition, assumptions) != Some(true)
         {
@@ -10996,7 +11064,9 @@ fn instance_body_with_children(
             let evaluation_assumptions = assumptions
                 .clone()
                 .allow_symbolic_contract_loads()
-                .prefer_symbolic_external_loads();
+                .prefer_symbolic_external_loads()
+                .assume_entry_clause_spans()
+                .assume_held_resource_domains();
             facts.extend(lowered_body_facts(
                 &evaluation,
                 &definition.contains,
@@ -11024,7 +11094,7 @@ fn instance_body_with_children(
         }
         owned.extend(body.iter().flat_map(|body| body.facts().iter().cloned()));
     }
-    owned
+    (owned, matched)
 }
 
 /// A named child of the unmatched body of `parent`, for reading what it owns.
@@ -12835,7 +12905,9 @@ mod allocation_continuity_tests;
 
 mod given_up_folds;
 pub(in crate::kernel) use given_up_folds::{
-    AllocationsByAddress, allocations_given_up, blocks_left_unowned, blocks_of_given_up_folds,
+    AllocationsByAddress, KeptByLoop, allocations_given_up, at_equal_fields, blocks_by_case,
+    blocks_held, blocks_left_unowned, blocks_not_shown_held, blocks_of_folds, describe_after_marks,
+    folds_given_back, owns_only_definite_blocks, with_fold_facts,
 };
 mod heap_retirement;
 pub(in crate::kernel) use heap_retirement::{
@@ -13303,13 +13375,14 @@ fn apply_verified_heap_allocation_delta(
         let body = ResourceContext::new_with_equalities(assumptions).unchecked_with_facts(body);
         expand_composites(&body, mutex_state, output_state).unwrap_or(body)
     };
+
     // What a returned list could own at its parameters. It may be empty, so it
     // has no token above, but a block it could own is not known to be freed.
     let folded_outputs = std::cell::OnceCell::new();
     let may_be_folded = |base: &Address, bytes: &AllocationSize| {
         let blocks: &AllocationsByAddress = folded_outputs.get_or_init(|| {
             AllocationsByAddress::new(
-                blocks_of_given_up_folds(
+                blocks_of_folds(
                     output_resources.facts(),
                     interface.composite_resource_definitions(),
                     output_state,
