@@ -449,10 +449,10 @@ fn memory_relationship_rewrite_transports_only_a_complete_pointer_carrier() {
     };
     let input = relationship(&source);
     let mut full = TermRewrite::for_pointer_value_exact(&source, &target);
-    assert_eq!(full.proposition(&input), relationship(&target));
+    assert_eq!(full.rewrite_proposition(&input), relationship(&target));
     assert!(full.refusal().is_none());
     let mut numeric = TermRewrite::for_pointer_exact(source.address(), target.address());
-    let rewritten = numeric.proposition(&input);
+    let rewritten = numeric.rewrite_proposition(&input);
     let Proposition::ResourceContains { child, .. } = rewritten else {
         panic!("containment")
     };
@@ -502,7 +502,7 @@ fn a_full_pointer_rewrite_does_not_adopt_another_read_carrier_at_the_same_addres
         )),
     };
     let mut rewrite = TermRewrite::for_pointer_value_exact(&source, &target);
-    let Proposition::ResourceSeparate { left, .. } = rewrite.proposition(&input) else {
+    let Proposition::ResourceSeparate { left, .. } = rewrite.rewrite_proposition(&input) else {
         panic!("separation")
     };
     let Resource::Memory(range) = left.as_ref() else {
