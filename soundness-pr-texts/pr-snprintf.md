@@ -19,7 +19,7 @@ The rewrite already asked `logical_spec_if_arm`, the function lowering uses, whe
 
 ## Checks
 
-`scripts/check.sh` (11,642 + 5 passed) and Clippy on ba329dbf56. All ten `snprintf_*` mdtests give their expected results. New test, which fails without the change: `a_rewritten_call_to_an_equality_selects_the_arm_it_guards`. The rest of the nightly suite was not run.
+`scripts/check.sh` (11,642 + 5 passed) and Clippy on ba329dbf56. All ten `snprintf_*` mdtests give their expected results. New test, which fails without the change: `a_rewritten_call_to_an_equality_selects_the_arm_it_guards`. Fact stability: 0 failing of 939,639. Raise-lower: 0 failing of 205,010 (9 before). The `design/` proofs give the same results as before. The rest of the nightly suite was not run.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
