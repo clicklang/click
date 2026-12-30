@@ -16233,6 +16233,72 @@ void f({}) {{
         .sum()
 }
 
+/// The work of finding the blocks one call may have replaced when it borrows a
+/// resource that names `named` blocks by a witness each, while the caller holds
+/// `kept` more such resources.
+fn work_of_lending_witness_blocks(named: usize, kept: usize) -> usize {
+    use crate::instrumentation::{VerificationEvent, collect};
+
+    let c = format!(
+        "struct box {{ {} }};\nvoid op(struct box *b);\nvoid f(struct box *b{}) {{ op(b); }}\n",
+        pointers(named, " ", |i| format!("int *p{i};")),
+        pointers(kept, "", |i| format!(", struct box *c{i}")),
+    );
+    let source = format!(
+        r#"verifying "probe.c";
+resource st(b: struct box*) {{
+{}
+{}
+}}
+extern void op(struct box* b) {{ owns st(b); }}
+void f(struct box* b{}) {{
+    owns st(b);
+{}
+}}
+"#,
+        pointers(named, "\n", |i| format!(
+            "    let q{i}: int32* where b->p{i} == q{i};"
+        )),
+        pointers(named, "\n", |i| format!(
+            "    owns b->p{i}; owns q{i}[0..1]; owns allocation(q{i}, 4);"
+        )),
+        pointers(kept, "", |i| format!(", struct box* c{i}")),
+        pointers(kept, "\n", |i| format!("    owns st(c{i});")),
+    );
+    let (verified, events) = collect(|| verify_c_sources(&source, &[("probe.c", &c)]));
+    verified.unwrap_or_else(|error| panic!("{named} named, {kept} kept: {}", error.message()));
+    events
+        .iter()
+        .filter_map(|event| match event {
+            VerificationEvent::OperationFinished { name, work, .. }
+                if name == "verified call replaced blocks" =>
+            {
+                Some(*work)
+            }
+            _ => None,
+        })
+        .sum()
+}
+
+/// Finding the blocks a borrowed resource names by witnesses costs in line with
+/// its definition, and nothing for the resources the caller keeps.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: a debug verify per size"]
+fn a_call_that_borrows_witness_blocks_costs_what_it_borrows() {
+    let named = [2, 4, 8, 16].map(|size| work_of_lending_witness_blocks(size, 0));
+    let [_, first, second, third] = named;
+    assert!(
+        first > 0 && third - second <= 3 * (second - first) + 64,
+        "the check grows faster than what the call borrows: {named:?}"
+    );
+    let kept = [2, 4, 8, 16].map(|size| work_of_lending_witness_blocks(1, size));
+    assert!(
+        kept[0] > 0 && kept[3] <= kept[0] + 64,
+        "the check grows with what the caller keeps: {kept:?}"
+    );
+}
+
 /// The work of finding the blocks another thread may free once a mutex that
 /// guards `guarded` of them is unlocked, while the caller holds `kept` boxes.
 fn work_of_unlocking(guarded: usize, kept: usize) -> usize {
