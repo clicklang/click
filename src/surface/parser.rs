@@ -1137,46 +1137,7 @@ pub(super) fn parse_file_items_for_module(
                 .entry(block.signature().name().to_string())
                 .or_default();
         }
-        let parameters = block
-            .signature()
-            .parameters()
-            .iter()
-            .map(|parameter| parameter.name().to_string())
-            .collect::<Vec<_>>();
-        // A `let` value parameter is mapped by its own name, as the
-        // importing file's callee would be.
-        if !named_contract {
-            let witnesses = &parameters[parameters.len() - block.witness_count()..];
-            for name in witnesses {
-                parser
-                    .callee_resource_binders
-                    .entry(block.signature().name().to_string())
-                    .or_default()
-                    .insert(name.clone(), Parser::value_parameter_callee_binder());
-            }
-        }
-        for requirement in block.requires() {
-            if let Requirement::Resource(resource) = requirement {
-                parser.record_callee_resource_binder(
-                    block.signature().name(),
-                    resource,
-                    &parameters,
-                    CalleeResourceBinderKind::Supplied,
-                );
-            }
-        }
-        for ensure in block.ensures() {
-            if !ensure.borrowed()
-                && let Ensure::Resource(resource) = ensure.ensure()
-            {
-                parser.record_callee_resource_binder(
-                    block.signature().name(),
-                    resource,
-                    &parameters,
-                    CalleeResourceBinderKind::Produced,
-                );
-            }
-        }
+        parser.record_imported_binders(block);
     }
     parser.in_contract_definition = false;
     parser.current_reference_binding = None;
@@ -1930,6 +1891,9 @@ struct Parser {
     /// for resolving `Name(f, { name: value })`.
     contract_value_parameter_names: BTreeMap<String, Vec<String>>,
     in_function_block: bool,
+    /// Only present while parsing contract clauses. In proofs, the path
+    /// decides whether a shared input's field can be read at a given point.
+    contract_access: BTreeMap<crate::kernel::InstanceId, crate::kernel::InstanceAccess>,
 }
 
 /// One `owns`, `consumes`, or `produces` instance binder of a C function
@@ -3017,6 +2981,7 @@ impl Parser {
             closure_captures: BTreeMap::new(),
             contract_value_parameter_names: BTreeMap::new(),
             in_function_block: false,
+            contract_access: BTreeMap::new(),
             resource_parameters: BTreeMap::new(),
             integer_literal_context: false,
             proof_block_spans: Vec::new(),
@@ -3216,6 +3181,20 @@ impl Parser {
         &mut self,
         imported_callees: &[ImportedCallee<'_>],
     ) -> Result<ClickFile, ClickError> {
+        // A C header can supply a resource with model fields. Make the same
+        // field schema available when parsing a client's named child slot.
+        if !self.library_module && self.language == SourceLanguage::C {
+            for identity in &self.implied_library_modules {
+                if !identity.starts_with("library/c/") {
+                    continue;
+                }
+                let module = super::validation::library_module_declarations(identity)?;
+                for definition in module.resource_definitions() {
+                    self.declared_resource_fields
+                        .insert(definition.name().to_string(), definition.fields().to_vec());
+                }
+            }
+        }
         self.index_default_source_aliases();
         let generic_resources = self.index_algebraic_variant_fields();
         // Standalone proofs and C sidecars both write Click types.
@@ -6198,6 +6177,7 @@ impl Parser {
         let mut contract_let_names = BTreeSet::new();
         let mut requires = Vec::new();
         let mut moves_in = BTreeSet::new();
+        let outer_access = std::mem::take(&mut self.contract_access);
         let mut moves_out = BTreeMap::new();
         let mut requirement_positions: Vec<Option<SourcePosition>> = Vec::new();
         let mut view_inputs = BTreeMap::new();
@@ -6560,12 +6540,67 @@ impl Parser {
                         ));
                     }
                 }
-                Some("owns") => {
-                    self.position += 1;
-                    if self.value_binder_follows(false) {
-                        return Err(self.value_binder_refusal(false));
+                Some("atomic") => {
+                    if !external || !self.library_primitives {
+                        return Err(self.error(
+                            "an atomic operation can be declared only in a bundled library interface",
+                        ));
                     }
-                    let resource = self.parse_function_contract_memory_binding()?;
+                    self.position += 1;
+                    let name = self.expect_resource_binder("atomic input name")?;
+                    self.expect(Token::Semicolon)?;
+                    let id = self
+                        .names
+                        .resource_bindings
+                        .get(&name)
+                        .and_then(|(binder, _)| binder.instance())
+                        .ok_or_else(|| {
+                            self.error("an atomic operation needs a named owned input")
+                        })?;
+                    if !self.contract_access.is_empty() {
+                        return Err(self.error("an operation can select only one atomic input"));
+                    }
+                    self.contract_access
+                        .insert(id, crate::kernel::InstanceAccess::Atomic);
+                }
+                Some(keyword @ ("owns" | "shares")) => {
+                    let shared = keyword == "shares";
+                    self.position += 1;
+                    let resource = if shared {
+                        if self.language != SourceLanguage::C
+                            || self.in_contract_definition
+                            || self.in_override_contract
+                            || !self.in_function_block
+                        {
+                            return Err(self.error("`shares` requires a C function contract"));
+                        }
+                        let resource =
+                            self.parse_declared_resource_call_with_access(ResourceAccessMode::Own)?;
+                        let ResourceClause::Declared { name: family, .. } = &resource else {
+                            return Err(self.error("`shares` requires one declared resource"));
+                        };
+                        self.expect_ident_spelling("as")?;
+                        let name = self.expect_resource_binder("shared input name")?;
+                        if self.names.resource_bindings.contains_key(&name)
+                            || self.names.contains(NameKind::ContractBinding, &name)
+                        {
+                            return Err(
+                                self.error(format!("duplicate resource instance binding `{name}`"))
+                            );
+                        }
+                        let identity = self.fresh_resource_identity(Some(family));
+                        let id = identity.instance().ok_or_else(|| {
+                            self.error("`shares` requires a named resource instance")
+                        })?;
+                        self.contract_access
+                            .insert(id, crate::kernel::InstanceAccess::Shared);
+                        self.bind_named_resource(name, family.clone(), identity, resource)
+                    } else {
+                        if self.value_binder_follows(false) {
+                            return Err(self.value_binder_refusal(false));
+                        }
+                        self.parse_function_contract_memory_binding()?
+                    };
                     self.record_entry_resource_target(&resource);
                     let proof = self.parse_proof_clause_or_default()?;
                     let (resource, ensure) =
@@ -6948,13 +6983,13 @@ impl Parser {
                 }
                 Some(keyword) => {
                     return Err(self.error(format!(
-                        "expected `let`, `requires`, `decreases`, `owns`, `views`, `consumes`, `produces`, `constructs`, `ensures`, `exceptional ensures`, or `}}` in `{}`, got `{keyword}`",
+                        "expected `let`, `requires`, `decreases`, `owns`, `views`, `shares`, `consumes`, `produces`, `constructs`, `ensures`, `exceptional ensures`, or `}}` in `{}`, got `{keyword}`",
                         signature.name()
                     )));
                 }
                 None => {
                     return Err(self.error(format!(
-                        "expected `let`, `requires`, `decreases`, `owns`, `views`, `consumes`, `produces`, `constructs`, `ensures`, or `}}` in `{}`",
+                        "expected `let`, `requires`, `decreases`, `owns`, `views`, `shares`, `consumes`, `produces`, `constructs`, `ensures`, or `}}` in `{}`",
                         signature.name()
                     )));
                 }
@@ -7089,6 +7124,7 @@ impl Parser {
             previous_parameter_struct_casts,
         );
         self.in_function_block = previous_function_block;
+        let instance_access = std::mem::replace(&mut self.contract_access, outer_access);
         if let Some(function) = &table_name
             && !self.in_contract_definition
             && !self.verifies_rust()
@@ -7321,6 +7357,7 @@ impl Parser {
             },
             requirement_source_clauses,
             moves_in,
+            instance_access,
             moves_out,
             iterated_views,
             decreases,
@@ -9448,7 +9485,7 @@ impl Parser {
         .cloned()
         .unwrap_or_default();
         if has_map && binding_contract.is_none() && !named_contract && declared.is_empty() {
-            declared = self.library_callee_value_parameters(&callee)?;
+            declared = self.library_callee_binders(&callee)?;
         }
         if has_map {
             self.expect(Token::LBrace)?;
@@ -9830,27 +9867,71 @@ impl Parser {
         })
     }
 
-    /// The value parameters of the C library function `callee`, such as
-    /// `strlen`'s `n`, for a call map in a program's sidecar. The library's
-    /// declarations are parsed apart from the sidecar, so its parameters are
-    /// not in the sidecar's registry. A library module itself never asks:
-    /// the library is not loaded while it is being parsed.
-    fn library_callee_value_parameters(
-        &self,
+    fn record_imported_binders(&mut self, block: &FunctionBlock) {
+        let parameters = block
+            .signature()
+            .parameters()
+            .iter()
+            .map(|parameter| parameter.name().to_string())
+            .collect::<Vec<_>>();
+        // A `let` value parameter is mapped by its own name, as the
+        // importing file's callee would be.
+        if !self.in_contract_definition {
+            let witnesses = &parameters[parameters.len() - block.witness_count()..];
+            for name in witnesses {
+                self.callee_resource_binders
+                    .entry(block.signature().name().to_string())
+                    .or_default()
+                    .insert(name.clone(), Parser::value_parameter_callee_binder());
+            }
+        }
+        for requirement in block.requires() {
+            if let Requirement::Resource(resource) = requirement {
+                self.record_callee_resource_binder(
+                    block.signature().name(),
+                    resource,
+                    &parameters,
+                    CalleeResourceBinderKind::Supplied,
+                );
+            }
+        }
+        for ensure in block.ensures() {
+            if !ensure.borrowed()
+                && let Ensure::Resource(resource) = ensure.ensure()
+            {
+                self.record_callee_resource_binder(
+                    block.signature().name(),
+                    resource,
+                    &parameters,
+                    CalleeResourceBinderKind::Produced,
+                );
+            }
+        }
+    }
+
+    /// A call map uses the binders of the selected declaration, whether the
+    /// map supplies a witness, an instance or both. Avoid recursively loading
+    /// the catalog while parsing a bundled module.
+    fn library_callee_binders(
+        &mut self,
         callee: &str,
     ) -> Result<BTreeMap<String, CalleeResourceBinder>, ClickError> {
-        if self.library_module
-            || crate::languages::c::syntax::library_contract_module_named(callee).is_none()
+        if !self.library_module
+            && let Some(module) = crate::languages::c::syntax::library_contract_module_named(callee)
+            && let Some(block) = super::validation::library_module_declarations(module)?
+                .function_blocks()
+                .iter()
+                .find(|block| block.is_external() && block.signature().name() == callee)
         {
-            return Ok(BTreeMap::new());
+            crate::instrumentation::record_deterministic_work(1);
+            self.record_imported_binders(block);
+            return Ok(self
+                .callee_resource_binders
+                .get(callee)
+                .cloned()
+                .unwrap_or_default());
         }
-        crate::instrumentation::record_deterministic_work(1);
-        Ok(
-            super::validation::library_program_function_value_parameters(callee)?
-                .into_iter()
-                .map(|name| (name, Self::value_parameter_callee_binder()))
-                .collect(),
-        )
+        Ok(BTreeMap::new())
     }
 
     /// A callee's value parameter, `let n: uint64;`, as its callers' call maps
@@ -11885,7 +11966,9 @@ impl Parser {
     fn parse_by_clause(&mut self) -> Result<SourceProof, ClickError> {
         // A proof reads its theorem's element sizes as the numbers they are.
         let element_types = std::mem::take(&mut self.theorem_element_types);
+        let contract_access = std::mem::take(&mut self.contract_access);
         let proof = self.parse_by_clause_after_statement();
+        self.contract_access = contract_access;
         self.theorem_element_types = element_types;
         proof
     }
@@ -18266,6 +18349,7 @@ impl Parser {
                             .clone()
                             .or_else(|| self.names.resource_bindings.get(owner).cloned())
                     {
+                        self.require_stable_field(identity, owner)?;
                         let point_scope = if point_scoped.is_some() {
                             crate::surface::PointScope::PointOnly
                         } else if self.at_depth > 0 {
@@ -19648,6 +19732,7 @@ impl Parser {
                     unreachable!()
                 };
                 let identity = binding.identity;
+                self.require_stable_field(identity, &binding.name)?;
                 let mut path = Vec::new();
                 while self.peek() == Some(&Token::Dot) {
                     self.position += 1;
@@ -20724,6 +20809,23 @@ self.parse_tuple_components(|parser| {
             return Err(self.unknown_instance(&owner, "resource instance"));
         }
         Ok((depth, owner))
+    }
+
+    fn require_stable_field(
+        &self,
+        binder: crate::kernel::ResourceBinder,
+        name: &str,
+    ) -> Result<(), ClickError> {
+        if binder
+            .instance()
+            .and_then(|id| self.contract_access.get(&id))
+            == Some(&crate::kernel::InstanceAccess::Shared)
+        {
+            return Err(self.error(format!(
+                "a contract cannot read fields of shared input `{name}`. Open it with `with({name})` around one atomic operation in the proof"
+            )));
+        }
+        Ok(())
     }
 
     fn parse_shadowed_term(&mut self) -> Result<SyntaxTerm, ClickError> {

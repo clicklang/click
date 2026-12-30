@@ -4048,6 +4048,24 @@ fn execute_verified_function_applications_with_suspension(
         )]);
     }
     let application = applications[0];
+    let shared_event = if let Some(opening) = caller_state.shared_opening {
+        let Some((0, selected)) = resource_application else {
+            return Ok(vec![resource_call_failure(
+                "a shared opening requires the selected atomic call",
+            )]);
+        };
+        if applications.len() != 1 || application.statement_free || selected_contract.is_some() {
+            return Ok(vec![resource_call_failure(
+                "a shared opening requires one direct atomic call",
+            )]);
+        }
+        match opening.perform(application.interface, &selected.bindings) {
+            Ok(spent) => Some(spent),
+            Err(reason) => return Ok(vec![resource_call_failure(reason)]),
+        }
+    } else {
+        None
+    };
     // A throwing interface is applied alone, whether it is a direct callee's
     // own or a named contract a call through a pointer is made under.
     if applications
@@ -5086,7 +5104,12 @@ fn execute_verified_function_applications_with_suspension(
                     fresh_resource_instance_fields(before.schema(), site, &mut variables, budget)?;
                 let introduction = site.introduction();
                 post_state.record_mint(Some(site.mint_id), origins);
+                // A share returns the loan. A cell used in its opening is
+                // immediately re-encapsulated. Neither hands the caller a
+                // resource it could later name with call(...).resource(...).
                 if !application.statement_free
+                    && caller_state.shared_opening.is_none()
+                    && resource.instance_access() != super::InstanceAccess::Shared
                     && let Some(binder) = resource.instance_binder()
                 {
                     post_state.record_handed_back(site.mint_id, binder, before.identity);
@@ -6205,6 +6228,7 @@ fn execute_verified_function_applications_with_suspension(
             .retake_unwritten_holdings(caller_state.resources(), post_state.resources());
         return_state.borrow_ledger = return_ledger;
         return_state.borrow_participant = return_participant;
+        return_state.shared_opening = shared_event;
         return_state = return_state.with_borrow_bindings(return_view_bindings);
         let claimed = claiming_produced(return_state.resources());
         return_state = return_state.with_resource_context(claimed);
@@ -9022,6 +9046,11 @@ impl ResourceCallApplication {
                     caller_state.resolve_named_authority(actual).is_some()
                 }
                 ResourceBinder::Instance(actual) => {
+                    if caller_state.is_shared_input(actual)
+                        && parameter.instance_access() != super::InstanceAccess::Shared
+                    {
+                        return Err("a shared input cannot supply an exclusive resource");
+                    }
                     caller_state.owned_resource_instance(actual).is_some()
                 }
             };
@@ -19050,7 +19079,14 @@ pub(super) fn exchange_member_instance(
     )
 }
 
-enum InstanceBodyOperation {
+mod shared_invariants;
+pub(in crate::kernel) use shared_invariants::{
+    SharedOpening, close_shared_instance, open_shared_instance,
+};
+
+enum InstanceBodyOperation<'a> {
+    OpenShared(&'a ResourceInstance),
+    CloseShared,
     Create,
     Destroy,
     Fold,
@@ -19104,12 +19140,14 @@ fn rewrite_resource_instance_selecting_children_unspelled(
     definition: &CompositeResourceDefinition,
     definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
-    operation: InstanceBodyOperation,
+    operation: InstanceBodyOperation<'_>,
     selected_children: Option<&[(String, InstanceId)]>,
 ) -> Result<ResourceInstanceRewriteResult, ResourceRewriteRefusal> {
     let unfold = !matches!(
         operation,
-        InstanceBodyOperation::Fold | InstanceBodyOperation::Create
+        InstanceBodyOperation::Fold
+            | InstanceBodyOperation::Create
+            | InstanceBodyOperation::CloseShared
     );
     let tactic = match operation {
         InstanceBodyOperation::Create => "create",
@@ -19117,8 +19155,18 @@ fn rewrite_resource_instance_selecting_children_unspelled(
         InstanceBodyOperation::Unfold | InstanceBodyOperation::UnfoldNamingCells => "unfold",
         InstanceBodyOperation::Fold => "fold",
         InstanceBodyOperation::Observe => "observe",
+        InstanceBodyOperation::OpenShared(_) => "open shared invariant",
+        InstanceBodyOperation::CloseShared => "close shared invariant",
     };
     let observe = matches!(operation, InstanceBodyOperation::Observe);
+    if state.is_shared_input(instance.identity())
+        && !matches!(
+            operation,
+            InstanceBodyOperation::OpenShared(_) | InstanceBodyOperation::CloseShared
+        )
+    {
+        return Err("a shared input can only be opened by `with` for one atomic operation".into());
+    }
     if definition.name() != instance.name()
         || definition.instance_schema.as_ref() != Some(instance.schema())
         || definition.recursive
@@ -19148,6 +19196,12 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             "{tactic} result identity is already in use"
         )));
     }
+    // Consume the actual folded occurrence, but evaluate the invariant at
+    // the arbitrary model for this opening. No fact relates two openings.
+    let instance = match operation {
+        InstanceBodyOperation::OpenShared(fresh) => fresh,
+        _ => instance,
+    };
     // Capture the caller's closed graph before opening adds temporary facts.
     // Only an empty memory input is attached here; ambient frames keep their
     // existing publication. A later fold then advances the selected delta.
@@ -19761,6 +19815,9 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             return Err("owned child does not match the resource argument".into());
         }
         if !unfold {
+            if state.is_shared_input(identity) {
+                return Err("a shared input cannot supply an owned child".into());
+            }
             let actual = state.resources.owned_instance(identity).ok_or_else(|| {
                 ResourceRewriteRefusal::OwnedMessage(format!(
                     "{tactic} requires an owned, folded child"
@@ -19810,6 +19867,9 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             }
             child_instance = actual.clone();
         }
+        if let InstanceBodyOperation::OpenShared(fresh) = operation {
+            child_instance = child_instance.introduced(fresh.introduction.clone());
+        }
         resource_bindings.insert_instance(child.binding, identity);
         introduced_children.push(child_instance.clone());
         body = body
@@ -19847,7 +19907,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
     } else if unfold {
         next.resources = next
             .resources
-            .unfold_instance_body(instance, body.facts().iter().cloned(), assumptions)
+            .unfold_instance_body(&folded_instance, body.facts().iter().cloned(), assumptions)
             .map_err(|error| {
                 ResourceRewriteRefusal::OwnedMessage(format!(
                     "instance body overlaps existing ownership: {}",
@@ -24639,6 +24699,18 @@ fn evaluate_function_resource_spec_with_entry_and_selected_loads(
                     "named resource instance is not owned".into(),
                 )));
             };
+            if state.is_shared_input(instance.identity()) {
+                if resource.instance_access() != super::InstanceAccess::Shared {
+                    return Ok(Err(RuntimeError::FunctionContract(
+                        "a shared input cannot supply an exclusive resource".into(),
+                    )));
+                }
+                if let Err(error) = state.check_shared_input(instance) {
+                    return Ok(Err(RuntimeError::FunctionContract(format!(
+                        "the shared input has no live matching loan: {error}"
+                    ))));
+                }
+            }
             let ResourceFact::Own(Resource::Composite { name, arguments }, quantity) = required
             else {
                 return Ok(Err(RuntimeError::FunctionContract(

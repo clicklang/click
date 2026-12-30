@@ -2549,6 +2549,51 @@ Top-level verification gets its resource context from the function's resource
 verbs, while function calls apply the callee's verified contract as one opaque
 execution step.
 
+### Sharing an invariant
+
+In a C function contract, `shares bit(p) as b;` lends access to a
+resource for the duration of a call. Any participant may have changed
+its contents between operations. The resource declaration is ordinary.
+
+<!-- verified-example: mdtests/shared_atomic_exchange.md -->
+```click
+resource bit(p: void*) {
+    owns c: atomic_cell(p);
+    fact c.value == 0 or c.value == 1;
+}
+
+int32 direct_pulse(atomic_int* p) {
+    shares bit(p) as b;
+    ensures result == 0 or result == 1;
+} by {
+    with(b) {
+        step(atomic_exchange, { c: b.c });
+    }
+    with(b) {
+        let { result: r } = step(atomic_exchange, { c: b.c });
+        have r == 0 or r == 1;
+    }
+    step();
+    close();
+}
+```
+
+Each `with(b)` exposes a fresh value satisfying the invariant. Pass the
+exposed child to exactly one [atomic exchange](../library/index.md#atomic_exchange).
+The closing proof checks the invariant with the new value. Storing two
+would fail at the first close, even though the next operation stores zero.
+The returned integer remains available as a sample. A field of `b` has
+no readable value outside an opening, including through `old`.
+
+An owner can lend the invariant to a synchronous call. A participant
+can pass it on to another `shares` input. When the call returns the
+lender keeps the same object and invariant with fresh contents. A
+`views` clause only lends stable observations and cannot supply this
+permission. The cell's bytes cannot also appear in another share,
+ownership clause or stable view in the same contract.
+This first form supports one opaque cell under a pure
+invariant. It grants no permission to split the loan between threads.
+
 ### Uninitialized memory
 
 A plain memory clause holds initialized bytes. `owns p[a..b]`, `views
