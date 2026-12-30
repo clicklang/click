@@ -4760,6 +4760,107 @@ fn unfolding_children_with_unwritten_parts_scales_near_linearly() {
     assert_near_linear_scaling("unfolding children with unwritten parts", &samples);
 }
 
+/// An array held in `pieces` written over `a`, and `calls` calls that each
+/// borrow or replace a cell of one through one of `names` pointers equal to
+/// `a + 1`.
+fn calls_through_pointers_into_pieces(
+    calls: usize,
+    names: usize,
+    pieces: usize,
+) -> (String, String) {
+    let parameters = |kind: &str| {
+        (0..names).fold(format!("{kind} *a"), |list, name| {
+            format!("{list}, {kind} *d{name}")
+        })
+    };
+    let mut c_source = format!(
+        "void set(int *p);\nvoid swap(int *p);\nint f({}) {{\n",
+        parameters("int")
+    );
+    for call in 0..calls {
+        c_source.push_str(&format!(
+            "    {}(d{} + {});\n",
+            ["set", "swap"][call % 2],
+            call % names,
+            4 * (call % pieces)
+        ));
+    }
+    c_source.push_str("    return d0[0] == 1;\n}\n");
+    let mut click_source = format!(
+        "verifying \"pieces.c\";\nextern void set(int32* p) {{ owns p[0..1]; }}\nextern void swap(int32* p) {{ consumes p[0..2]; produces p[0..1]; produces p[1..2]; }}\nint32 f({}) {{\n",
+        parameters("int32")
+    );
+    for name in 0..names {
+        click_source.push_str(&format!("    requires d{name} == a + 1;\n"));
+    }
+    for piece in 0..pieces {
+        click_source.push_str(&format!("    owns a[{}..{}];\n", 4 * piece, 4 * piece + 3));
+    }
+    click_source.push_str("}\n");
+    (c_source, click_source)
+}
+
+/// Each call selects its piece through the pointer it is given and rejoins it:
+/// the work grows near-linearly in the calls, names and pieces together.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 5s in an unoptimized test build"]
+fn calls_through_pointers_into_pieces_scale_near_linearly() {
+    let samples = [2, 4, 8, 16]
+        .into_iter()
+        .map(|size| {
+            let (c_source, click_source) = calls_through_pointers_into_pieces(size, size, size);
+            let (verified, sample) = scaling_sample(size, || {
+                verify_c_sources(&click_source, &[("pieces.c", c_source.as_str())])
+            });
+            verified.unwrap_or_else(|error| panic!("size {size}: {}", error.message()));
+            sample
+        })
+        .collect::<Vec<_>>();
+    assert_near_linear_scaling("calls through pointers into pieces", &samples);
+}
+
+/// An array held in `pieces`, and two stores each at a variable index the
+/// facts put in one of them.
+fn stores_at_variable_indices_into_pieces(pieces: usize) -> (String, String) {
+    let c_source =
+        "int f(int *a, int i, int j) {\n    a[i] = 1;\n    a[j] = 2;\n    return 0;\n}\n";
+    let mut click_source =
+        "verifying \"places.c\";\nint32 f(int32* a, int32 i, int32 j) {\n".to_owned();
+    for (index, piece) in [("i", pieces / 2), ("j", pieces - 1)] {
+        let start = 4 * piece;
+        click_source.push_str(&format!(
+            "    requires {start} <= {index} and {index} <= {};\n",
+            start + 2
+        ));
+    }
+    for piece in 0..pieces {
+        click_source.push_str(&format!("    owns a[{}..{}];\n", 4 * piece, 4 * piece + 3));
+    }
+    click_source.push_str("}\n");
+    (c_source.to_owned(), click_source)
+}
+
+/// A store finds its piece by the bounds of its index, with one lookup and no
+/// visit to the others: the work grows as the contract that lists them does.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: contracts of up to 64 pieces"]
+fn stores_at_variable_indices_into_pieces_scale_near_linearly() {
+    let samples = [8, 16, 32, 64]
+        .into_iter()
+        .map(|size| {
+            let (c_source, click_source) = stores_at_variable_indices_into_pieces(size);
+            let (verified, sample) = scaling_sample(size, || {
+                verify_c_sources(&click_source, &[("places.c", c_source.as_str())])
+            });
+            verified.unwrap_or_else(|error| panic!("size {size}: {}", error.message()));
+            sample
+        })
+        .collect::<Vec<_>>();
+    assert_near_linear_scaling("stores at variable indices into pieces", &samples);
+}
+
 /// The frozen byte-representation round trip
 /// (`mdtests/byte_representation_roundtrip.md`) beside `unrelated` live heap
 /// allocations, each null-checked with every failure path freeing the earlier
@@ -16097,6 +16198,75 @@ fn lending_a_resource_is_linear_in_the_resources_beside_it() {
 fn meeting_a_resource_is_linear_in_the_resources_beside_it() {
     let samples = [2, 4, 8, 16].map(|size| renewed_hidden_block_sample(LENT_IN_AN_ARM, 1, size));
     assert_near_linear_scaling("resources beside the renewed one", &samples);
+}
+
+/// The work of a call that may return another block than the one it takes, after
+/// `before` such calls and beside `held` other blocks.
+fn work_of_a_call_that_may_free(before: usize, held: usize) -> usize {
+    use crate::instrumentation::{VerificationEvent, collect};
+
+    let each =
+        |count: usize, item: &dyn Fn(usize) -> String| (0..count).map(item).collect::<String>();
+    let c = format!(
+        "int *grow(int *p);\nint *f(int *p0{}) {{\n{}    return p{};\n}}\n",
+        each(held, &|index| format!(", int *x{index}")),
+        each(before + 1, &|index| format!(
+            "    int *p{} = grow(p{index});\n",
+            index + 1
+        )),
+        before + 1,
+    );
+    let owned = each(held, &|index| {
+        format!("    owns x{index}[0..1];\n    owns allocation(x{index}, 4);\n")
+    });
+    let source = format!(
+        r#"verifying "t.c";
+extern int32* grow(int32* p) {{
+    consumes p[0..1];
+    consumes allocation(p, 4);
+    produces result[0..1];
+    produces allocation(result, 4);
+}}
+int32* f(int32* p0{}) {{
+    consumes p0[0..1];
+    consumes allocation(p0, 4);
+{owned}    produces result[0..1];
+    produces allocation(result, 4);
+}} by {{
+{}    step_until(function.exit);
+    close();
+}}
+"#,
+        each(held, &|index| format!(", int32* x{index}")),
+        "    step();\n".repeat(before + 1),
+    );
+    let (verified, events) = collect(|| verify_c_sources(&source, &[("t.c", &c)]));
+    verified.unwrap_or_else(|error| panic!("{before} before, {held} held: {}", error.message()));
+    events
+        .iter()
+        .filter_map(|event| match event {
+            VerificationEvent::TacticFinished { tactic, work, .. }
+                if tactic.tactic_name == "step" =>
+            {
+                Some(*work)
+            }
+            _ => None,
+        })
+        .next_back()
+        .expect("the last call is a step")
+}
+
+#[test]
+fn a_call_that_may_free_a_block_costs_the_same_after_others() {
+    let sizes = [4, 8, 16];
+    let before = sizes.map(|size| work_of_a_call_that_may_free(size, 2));
+    let held = sizes.map(|size| work_of_a_call_that_may_free(2, size));
+    for work in [before, held] {
+        assert!(
+            work[2] <= work[0] + work[0] / 4,
+            "after others {before:?}, beside others {held:?}"
+        );
+    }
 }
 
 /// The work of the steps over a call that takes `taken` blocks and `named` other

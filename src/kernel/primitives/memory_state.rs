@@ -1937,25 +1937,27 @@ pub(crate) fn resource_context_has_symbolic_range_read(
 }
 
 impl LocalEnvironment {
-    /// The innermost live declaration spelled `source`, when a local is
-    /// one: a local that hides a parameter of that spelling. One lookup.
+    /// The innermost declaration of the body spelled `source`: a local, or a
+    /// static that hides another object of that spelling. One lookup.
+    pub fn visible_declaration(&self, source: &str) -> Option<&BindingName> {
+        crate::instrumentation::record_deterministic_work(1);
+        (self.visible_names.get(source)?.last()).map(|(_, binding)| binding)
+    }
+
+    /// [`Self::visible_declaration`], when it is a local.
     pub fn visible_local_declaration(
         &self,
         source: &str,
     ) -> Option<&crate::kernel::LocalBindingId> {
-        crate::instrumentation::record_deterministic_work(1);
-        match self.visible_names.get(source)?.last()? {
-            (_, BindingName::Local(id)) => Some(id),
-            _ => None,
-        }
+        self.visible_declaration(source)?.local_id()
     }
 
-    /// Whether a local declared in the body has taken the name `source` over,
-    /// so the parameter of that spelling is not what it names here. The local
-    /// need not hold a value yet. One lookup.
+    /// Whether an object declared in the body has taken the name `source`
+    /// over, so the parameter of that spelling is not what it names here. A
+    /// local need not hold a value yet. One lookup.
     pub fn hides_parameter(&self, source: &str) -> bool {
-        self.visible_local_declaration(source)
-            .is_some_and(|local| !local.is_parameter())
+        (self.visible_declaration(source))
+            .is_some_and(|binding| !binding.local_id().is_some_and(|id| id.is_parameter()))
     }
 
     pub fn resolve_binding(&self, name: &BindingName) -> BindingName {
@@ -2005,29 +2007,34 @@ impl LocalEnvironment {
         };
         (self.resolve_binding(&BindingName::from(source)) == *name).then_some(source)
     }
-    fn index_source_binding(&mut self, name: &BindingName) {
-        let BindingName::Local(id) = name else {
-            return;
-        };
-        let Some(source) = id.spelling() else {
+    /// The source spelling of a declaration in the body, and its place
+    /// among the declarations of that spelling: by scope, a parameter first.
+    fn source_scope(name: &BindingName) -> Option<(&str, (u32, bool, u32))> {
+        match name {
+            BindingName::Local(id) => Some((
+                id.spelling()?,
+                (id.scope_depth(), !id.is_parameter(), id.ordinal()),
+            )),
+            BindingName::Static(id) => {
+                Some((id.spelling(), (id.scope_depth(), true, id.ordinal())))
+            }
+            _ => None,
+        }
+    }
+    pub(in crate::kernel) fn index_source_binding(&mut self, name: &BindingName) {
+        let Some((source, place)) = Self::source_scope(name) else {
             return;
         };
         let mut entries = self.visible_names.get(source).cloned().unwrap_or_default();
-        entries.insert(
-            (id.scope_depth(), !id.is_parameter(), id.ordinal()),
-            name.clone(),
-        );
+        entries.insert(place, name.clone());
         self.visible_names.insert(source.to_owned(), entries);
     }
     /// The declaration of `name` is running, so every scope nested in its own
-    /// has ended. A bare block runs no statement at its end, so a local it
-    /// declared under the same source name can still be visible; it is not
-    /// from here on.
+    /// has ended, and so has every other scope at its depth. A bare block runs
+    /// no statement at its end, so an object it declared under the same source
+    /// name can still be visible; it is not from here on.
     pub(in crate::kernel) fn hide_ended_scopes_at_declaration(&mut self, name: &BindingName) {
-        let BindingName::Local(id) = name else {
-            return;
-        };
-        let Some(source) = id.spelling() else {
+        let Some((source, (depth, ..))) = Self::source_scope(name) else {
             return;
         };
         let Some(entries) = self.visible_names.get(source) else {
@@ -2036,29 +2043,22 @@ impl LocalEnvironment {
         let ended = entries
             .iter()
             .rev()
-            .map(|(_, binding)| binding)
-            .take_while(|binding| {
-                binding
-                    .local_id()
-                    .is_some_and(|local| local.scope_depth() > id.scope_depth())
-            })
-            .cloned()
+            .take_while(|((scope, body, _), _)| *scope > depth || *scope == depth && *body)
+            .map(|(_, binding)| binding.clone())
+            .filter(|binding| binding != name)
             .collect::<Vec<_>>();
         for binding in &ended {
             self.unindex_source_binding(binding);
         }
     }
-    fn unindex_source_binding(&mut self, name: &BindingName) {
-        let BindingName::Local(id) = name else {
-            return;
-        };
-        let Some(source) = id.spelling() else {
+    pub(in crate::kernel) fn unindex_source_binding(&mut self, name: &BindingName) {
+        let Some((source, place)) = Self::source_scope(name) else {
             return;
         };
         let Some(mut entries) = self.visible_names.get(source).cloned() else {
             return;
         };
-        entries.remove(&(id.scope_depth(), !id.is_parameter(), id.ordinal()));
+        entries.remove(&place);
         if entries.is_empty() {
             self.visible_names.remove(&source.to_owned());
         } else {
@@ -3543,6 +3543,7 @@ impl LocalEnvironment {
     pub(in crate::kernel) fn from_parts(
         bindings: crate::persistent::PersistentMap<BindingName, LocalBinding>,
         slots: crate::persistent::PersistentMap<Address, BindingName>,
+        visible_names: VisibleNames,
     ) -> Self {
         let held_terms = bindings
             .iter()
@@ -3568,7 +3569,7 @@ impl LocalEnvironment {
             .keys()
             .filter_map(|slot| Some((automatic_slot_key(slot)?, ())))
             .collect();
-        let mut result = Self {
+        Self {
             bindings,
             slots,
             automatic_slots,
@@ -3576,19 +3577,16 @@ impl LocalEnvironment {
             pointer_objects_by_block,
             pointer_objects_by_address,
             byte_origins: Default::default(),
-            visible_names: Default::default(),
-        };
-        for (name, _) in result.bindings.clone().iter() {
-            result.index_source_binding(name);
+            visible_names,
         }
-        result
     }
 
     pub(in crate::kernel) fn insert_binding(&mut self, name: BindingName, binding: LocalBinding) {
         if !self.byte_origins.is_empty() {
             self.byte_origins.remove(&name);
         }
-        if !self.bindings.contains_key(&name) {
+        // A static is bound from the program's start, not from its declaration.
+        if name.local_id().is_some() && !self.bindings.contains_key(&name) {
             self.index_source_binding(&name);
         }
         let slot = binding.slot().clone();
@@ -6160,6 +6158,12 @@ impl SymbolicMemory {
         }
     }
 
+    /// Whether a clause left everything from `pointer` on unwritten, to an end
+    /// that is not a constant.
+    pub(in crate::kernel) fn is_unwritten_to_an_unknown_end(&self, pointer: &Address) -> bool {
+        self.heap.uninitialized_objects.get(pointer) == Some(&Self::UNBOUNDED_UNWRITTEN_SPAN)
+    }
+
     /// Empties the marker at `pointer`: every byte it stood for was written.
     /// No stored value changes, so every load reads what it read before. The
     /// empty marker stays, so that writes and dropped cells go on being
@@ -6797,9 +6801,9 @@ impl SymbolicMemory {
         }
         let freed = &mut std::sync::Arc::make_mut(&mut self.heap).deallocated_allocations;
         for earlier in crate::kernel::eval::names_before_kept_calls(pointer, kept, assumptions) {
-            freed.insert(earlier, bytes.clone());
+            freed.insert(earlier, Some(bytes.clone()));
         }
-        freed.insert(pointer.clone(), bytes.clone());
+        freed.insert(pointer.clone(), Some(bytes.clone()));
         // Statuses recorded under an aliased spelling of this same allocation
         // die with it: keeping them would let loads through that spelling see
         // uninitialized or zeroed-after-free knowledge nobody retired.
@@ -7496,6 +7500,11 @@ impl SymbolicMemory {
         self.heap.deallocated_allocations.keys().next().cloned()
     }
 
+    /// A block passed to a `realloc` whose outcome is undecided, if any.
+    pub(in crate::kernel) fn first_reallocating_block(&self) -> Option<Address> {
+        self.heap.reallocating_blocks.keys().next().cloned()
+    }
+
     pub(in crate::kernel) fn shares_heap_deallocations_with(&self, other: &Self) -> bool {
         self.heap
             .deallocated_allocations
@@ -7542,7 +7551,7 @@ impl SymbolicMemory {
     pub(in crate::kernel) fn blocks_freed_since<'a>(
         &'a self,
         earlier: &'a Self,
-    ) -> impl Iterator<Item = (Address, AllocationSize)> + 'a {
+    ) -> impl Iterator<Item = (Address, Option<AllocationSize>)> + 'a {
         let freed = &self.heap.deallocated_allocations;
         earlier
             .heap
@@ -7582,7 +7591,7 @@ impl SymbolicMemory {
     /// `pointer` also reaches it by ending there, or by a size that is not
     /// constant, if `at_end` is set. A live object can have that address.
     fn heap_allocation_reaching(
-        blocks: &HashedOrdMap<Address, AllocationSize>,
+        blocks: &HashedOrdMap<Address, Option<AllocationSize>>,
         pointer: &Address,
         at_end: bool,
         assumptions: &PureFactContext,
@@ -7596,6 +7605,7 @@ impl SymbolicMemory {
             .entries(blocks)
             .find(|(base, size)| {
                 visited += 1;
+                let bytes = size.as_ref().and_then(AllocationSize::constant_bytes);
                 heap_allocation_may_contain_pointer(base, pointer, assumptions)
                     // The block may start at a place written from `pointer`.
                     || base
@@ -7603,7 +7613,7 @@ impl SymbolicMemory {
                         .and_then(|start| assumptions.indexed_byte_displacement(&start))
                         .is_some_and(|(low, high)| {
                             high <= 0
-                                && size.constant_bytes().map_or(at_end, |size| {
+                                && bytes.map_or(at_end, |size| {
                                     low >= i64::from(!at_end) - i64::from(size)
                                 })
                         })
@@ -7653,7 +7663,7 @@ impl SymbolicMemory {
     /// have.
     fn heap_allocation_equal_to(
         &self,
-        blocks: &HashedOrdMap<Address, AllocationSize>,
+        blocks: &HashedOrdMap<Address, Option<AllocationSize>>,
         pointer: &Address,
         assumptions: &PureFactContext,
         is_live: impl Fn(FreedPlace) -> bool,
@@ -7669,14 +7679,17 @@ impl SymbolicMemory {
                 let bounds = by
                     .as_ref()
                     .and_then(|by| assumptions.indexed_byte_displacement(by));
-                let bytes = size.constant_bytes().map(i64::from);
+                let size = size.as_ref();
+                let bytes = size.and_then(AllocationSize::constant_bytes).map(i64::from);
                 let outside = bounds
                     .is_some_and(|(low, high)| high < 0 || bytes.is_some_and(|size| low > size));
                 let place = FreedPlace {
                     start: bounds == Some((0, 0)),
                     end: match (bounds, bytes) {
                         (Some((low, _)), Some(size)) => low >= size,
-                        _ => by.is_some_and(|by| size.is_displacement(&by, assumptions)),
+                        _ => by.is_some_and(|by| {
+                            size.is_some_and(|size| size.is_displacement(&by, assumptions))
+                        }),
                     },
                 };
                 (!outside && !is_live(place)).then_some(base)
@@ -7709,7 +7722,7 @@ impl SymbolicMemory {
     /// refusals.
     pub(in crate::kernel) fn with_possibly_freed_allocation(
         mut self,
-        (block, bytes): (Address, AllocationSize),
+        (block, bytes): (Address, Option<AllocationSize>),
     ) -> Self {
         if self.heap.deallocated_allocations.contains_key(&block) {
             return self;
@@ -8047,6 +8060,11 @@ impl SymbolicMemory {
         base: Address,
         pending: PendingReallocation,
     ) -> Self {
+        // Registering which block the pending result replaces changes no
+        // memory, like registering the result itself. Without its edge, a
+        // read after it could not look back at earlier writes.
+        let registered = self.heap.pending_allocations.get(&base).cloned();
+        let prior = registered.map(|bytes| (intern_derivation_base(&mut self), bytes));
         let diagnostic_base = self.clone();
         let mut arguments = vec![
             ProgramValue::pointer(base.clone()),
@@ -8060,13 +8078,24 @@ impl SymbolicMemory {
             .any(|(_, cell)| cell.keeps_written_machine_producer());
         let heap = std::sync::Arc::make_mut(&mut self.heap);
         heap.reallocating_blocks
-            .insert(pending.old_pointer.clone(), pending.old_bytes.clone());
-        heap.pending_reallocations.insert(base, pending);
-        self.record_diagnostic_transform(
-            "register pending reallocation",
-            vec![diagnostic_base],
-            arguments,
-        );
+            .insert(pending.old_pointer.clone(), Some(pending.old_bytes.clone()));
+        heap.pending_reallocations.insert(base.clone(), pending);
+        if let Some((prior, bytes)) = prior {
+            record_memory_derivation(
+                &mut self,
+                MemoryDerivation::HeapAllocationPending {
+                    base: prior,
+                    allocation_base: base,
+                    bytes,
+                },
+            );
+        } else {
+            self.record_diagnostic_transform(
+                "register pending reallocation",
+                vec![diagnostic_base],
+                arguments,
+            );
+        }
         self
     }
 
@@ -8205,11 +8234,29 @@ impl SymbolicMemory {
     }
 
     pub(in crate::kernel) fn resolve_pending_heap_allocation(
-        mut self,
+        self,
         base: &Address,
         succeeds: bool,
     ) -> Option<(Self, AllocationSize, Address)> {
+        self.resolve_pending_allocation(base, succeeds)
+            .map(|(memory, bytes, resolved_base, _)| (memory, bytes, resolved_base))
+    }
+
+    /// [`Self::resolve_pending_heap_allocation`], which also takes back what a
+    /// `realloc` registered beside the result. Both belong to the one recorded
+    /// edge, so a read after it can still look back at earlier writes.
+    fn resolve_pending_allocation(
+        mut self,
+        base: &Address,
+        succeeds: bool,
+    ) -> Option<(Self, AllocationSize, Address, Option<PendingReallocation>)> {
         let prior = Some(intern_derivation_base(&mut self));
+        let heap = std::sync::Arc::make_mut(&mut self.heap);
+        let reallocation = heap.pending_reallocations.remove(base);
+        if let Some(reallocation) = &reallocation {
+            heap.reallocating_blocks.remove(&reallocation.old_pointer);
+        }
+        let zeroed_prefix = reallocation.as_ref().and_then(|held| held.zeroed_prefix);
         let bytes = std::sync::Arc::make_mut(&mut self.heap)
             .pending_allocations
             .remove(base)?;
@@ -8239,14 +8286,18 @@ impl SymbolicMemory {
             std::sync::Arc::make_mut(&mut self.heap)
                 .live_allocations
                 .insert(resolved_base.clone(), bytes.clone());
-            if zeroed {
-                std::sync::Arc::make_mut(&mut self.heap)
-                    .zeroed_allocations
-                    .insert(resolved_base.clone());
-            } else {
-                std::sync::Arc::make_mut(&mut self.heap)
-                    .uninitialized_allocations
-                    .insert(resolved_base.clone());
+            let heap = std::sync::Arc::make_mut(&mut self.heap);
+            match zeroed_prefix {
+                Some(prefix) if bytes.constant_bytes() != Some(prefix) => {
+                    heap.zeroed_prefix_allocations
+                        .insert(resolved_base.clone(), prefix);
+                }
+                None if !zeroed => {
+                    heap.uninitialized_allocations.insert(resolved_base.clone());
+                }
+                _ => {
+                    heap.zeroed_allocations.insert(resolved_base.clone());
+                }
             }
             if let Some(prior) = prior {
                 record_memory_derivation(
@@ -8264,7 +8315,7 @@ impl SymbolicMemory {
                 MemoryDerivation::HeapAllocationFailed { base: prior },
             );
         }
-        Some((self, bytes, resolved_base))
+        Some((self, bytes, resolved_base, reallocation))
     }
 
     /// The cells `pending`'s pointer was stored in while its outcome was
@@ -8320,43 +8371,17 @@ impl SymbolicMemory {
         assumptions: &PureFactContext,
         kept: &ResourceContext,
     ) -> Option<(Self, AllocationSize, Address, PendingReallocation)> {
-        let diagnostic_base = self.clone();
-        let heap = std::sync::Arc::make_mut(&mut self.heap);
-        let pending = heap.pending_reallocations.remove(base)?;
-        heap.reallocating_blocks.remove(&pending.old_pointer);
-        self.record_diagnostic_transform(
-            "consume pending reallocation",
-            vec![diagnostic_base.clone()],
-            vec![ProgramValue::pointer(base.clone())],
-        );
-        let (mut memory, bytes, resolved_base) = if succeeds {
-            self = self
-                .free_heap_block_with_owned_frame(&pending.old_pointer, assumptions, kept)
-                .ok()?;
-            self.resolve_pending_heap_allocation(base, true)?
-        } else {
-            self.resolve_pending_heap_allocation(base, false)?
-        };
+        let old_pointer = &self.heap.pending_reallocations.get(base)?.old_pointer;
         if succeeds {
-            if let Some(zeroed_prefix) = pending.zeroed_prefix {
-                std::sync::Arc::make_mut(&mut memory.heap)
-                    .uninitialized_allocations
-                    .remove(&resolved_base);
-                if bytes.constant_bytes() == Some(zeroed_prefix) {
-                    std::sync::Arc::make_mut(&mut memory.heap)
-                        .zeroed_allocations
-                        .insert(resolved_base.clone());
-                } else {
-                    std::sync::Arc::make_mut(&mut memory.heap)
-                        .zeroed_prefix_allocations
-                        .insert(resolved_base.clone(), zeroed_prefix);
-                }
-            }
-            memory.record_diagnostic_transform(
-                "restore reallocation zeroed prefix",
-                vec![diagnostic_base.clone()],
-                vec![ProgramValue::pointer(resolved_base.clone())],
-            );
+            let old_pointer = old_pointer.clone();
+            self = self
+                .free_heap_block_with_owned_frame(&old_pointer, assumptions, kept)
+                .ok()?;
+        }
+        let (mut memory, bytes, resolved_base, pending) =
+            self.resolve_pending_allocation(base, succeeds)?;
+        let pending = pending?;
+        if succeeds {
             for (offset, value) in &pending.copied_cells {
                 memory = memory.store_with_effective_type(
                     resolved_base.with_offset(offset.clone()),
@@ -16186,6 +16211,15 @@ impl ExecutionState {
         }
     }
 
+    /// The value an assignment to the variable `name` left: a local's
+    /// binding, or the cell of a global.
+    pub fn assigned_value(&self, name: &BindingName) -> Option<ExecutionValue> {
+        match self.locals.global_object_pointer(name) {
+            Some(slot) => self.state_at().memory.known_retained_value(slot),
+            None => Some(self.locals.get(name)?.clone().into_value()),
+        }
+    }
+
     pub fn scalar_local_value(&self, name: impl Into<BindingName>) -> Option<ProgramValue> {
         self.retained_scalar_local_value(name)
             .map(ExecutionValue::into_native)
@@ -17465,8 +17499,11 @@ mod local_variable_spelling_tests {
                 locals.remove(&name);
                 locals.restore_binding(&name, binding);
             }
-            let rebuilt =
-                LocalEnvironment::from_parts(locals.bindings.clone(), locals.slots.clone());
+            let rebuilt = LocalEnvironment::from_parts(
+                locals.bindings.clone(),
+                locals.slots.clone(),
+                locals.visible_names.clone(),
+            );
             for block in &blocks {
                 let scanned = locals
                     .object_values()

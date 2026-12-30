@@ -56,7 +56,6 @@ pub(super) struct Catalog {
     declarations: BTreeMap<String, Declaration>,
     pub owners: BTreeMap<Name, IndexedOwner>,
     pub drops: BTreeMap<String, IndexedOwner>,
-    pub no_drop: BTreeSet<Name>,
     pub layouts: BTreeMap<Name, u32>,
     pub handles: BTreeMap<Name, Handle>,
     pub observers: BTreeMap<Name, LoanObserver>,
@@ -200,7 +199,6 @@ impl Catalog {
                         owner,
                     },
                 ),
-                ("no_drop", &[name]) => has(name) && out.no_drop.insert(name),
                 ("forwards", &[name]) => has(name) && out.forwards.insert(name),
                 ("loan", &[name, backing, result @ ("result" | "without_result")]) => {
                     let backing = match backing {
@@ -247,11 +245,6 @@ impl Catalog {
         {
             if !out.owners.contains_key(name) {
                 return Err(format!("unknown indexed owner {name}"));
-            }
-        }
-        for name in &out.no_drop {
-            if out.drops.contains_key(&key(name)) || *name == super::MEM_DROP {
-                return Err(format!("conflicting destruction effects for {name}"));
             }
         }
         for name in out.forwards.iter().chain(out.observers.keys()) {
@@ -331,16 +324,6 @@ mod tests {
         fn C::at::on_expiry<T>(c: &mut C<T>, i: usize, slot: &mut T, before: C<T>) {";
 
     #[test]
-    fn no_drop_names_a_declared_operation_without_a_drop_effect() {
-        let op = "fn C::transfer<T>(x: T) -> T {";
-        let catalog = Catalog::read(&[op], "no_drop C::transfer;").unwrap();
-        assert!(catalog.no_drop.contains("C::transfer"));
-        assert!(Catalog::read(&[op], "no_drop C::missing;").is_err());
-        assert!(Catalog::read(&[op], "no_drop C::transfer; no_drop C::transfer;").is_err());
-        assert!(Catalog::read(&["fn mem::drop<T>(x: T) {"], "no_drop mem::drop;").is_err());
-    }
-
-    #[test]
     fn each_loan_selects_a_matching_expiry() {
         assert!(Catalog::read(&[LOAN], "loan C::at mutable result;").is_ok());
         for invalid in [
@@ -376,15 +359,6 @@ mod tests {
             length click::rust::vec::len element click::rust::vec::get cleanup Vec::drop;"#;
         let drop = "fn Vec::drop<E>(v: Vec<E>) {";
         assert!(Catalog::read(&[drop], model).is_ok());
-        assert!(
-            Catalog::read(
-                &[drop],
-                r#"indexed Vec in "library/rust/vec.click" length click::rust::vec::len
-               element click::rust::vec::get cleanup Vec::drop;
-               no_drop Vec::drop;"#
-            )
-            .is_err()
-        );
         assert!(Catalog::read(&["fn Vec::drop<E>(v: VecDeque<E>) {"], model).is_err());
         assert!(
             Catalog::read(

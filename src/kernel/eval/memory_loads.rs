@@ -6145,7 +6145,8 @@ pub(in crate::kernel) fn recent_values_possibly_read(
 
 /// Those of [`recent_values_possibly_read`] that were surely written to the
 /// cell itself, not to one that may be another element of its array. A later
-/// write to an undecided element may have replaced them.
+/// write to an undecided element may have replaced them. A copy of bytes with no
+/// known value gives the read of its source instead of going on from there.
 pub(in crate::kernel) fn recent_values_written_to(
     cell: &Address,
     point: &ProgramPoint,
@@ -6171,7 +6172,7 @@ fn recent_values(
     )];
     'paths: while let Some((end, memory, mut cell, mut overwritten)) = pending.pop() {
         let mut steps = end.steps_back_from(&memory, STEPS_CHECKED_FOR_A_NEW_BLOCK);
-        for step in steps.by_ref() {
+        while let Some(step) = steps.next() {
             if left == 0 {
                 return found;
             }
@@ -6238,6 +6239,16 @@ fn recent_values(
                         continue 'paths;
                     };
                     if earlier != cell {
+                        // The copy is a read of its source, which the caller
+                        // follows and counts like any other.
+                        if only_to_the_cell && let Some(before) = steps.point_before() {
+                            found.push(ProgramValue::Pointer(Pointer::from_point_read(
+                                before.pointer_read_point(&earlier),
+                                ProgramType::Void.ptr(),
+                                &earlier,
+                            )));
+                            continue 'paths;
+                        }
                         cell = earlier;
                         overwritten.clear();
                     }

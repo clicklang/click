@@ -1429,7 +1429,7 @@ fn walk_execution_state<S: VariableSubstitution + ?Sized>(
                     .collect(),
             )
         }),
-        locals: LocalEnvironment::from_parts(bindings, slots),
+        locals: LocalEnvironment::from_parts(bindings, slots, state.locals.visible_names.clone()),
         aggregate_destination: state.aggregate_destination.as_ref().map(|destination| {
             std::sync::Arc::new(AggregateDestination {
                 pointer: s.pointer(&destination.pointer),
@@ -1507,6 +1507,7 @@ fn walk_execution_statement<S: VariableSubstitution + ?Sized>(
         ProgramStatement::ThrowOpaque(_)
         | ProgramStatement::BuiltinConstantP { .. }
         | ProgramStatement::Skip
+        | ProgramStatement::DeclareStatic { .. }
         | ProgramStatement::EndAutomaticLifetimes { .. }
         | ProgramStatement::Break
         | ProgramStatement::Continue
@@ -7630,7 +7631,9 @@ fn substitute_bitvector_variable_in_memory_contents(
                 .map(|(base, bytes)| {
                     (
                         substitution.pointer(base),
-                        substitution.allocation_size(bytes),
+                        bytes
+                            .as_ref()
+                            .map(|bytes| substitution.allocation_size(bytes)),
                     )
                 })
                 .collect(),
@@ -7741,7 +7744,9 @@ fn substitute_bitvector_variable_in_memory_contents(
                 .map(|(old, bytes)| {
                     (
                         substitution.pointer(old),
-                        substitution.allocation_size(bytes),
+                        bytes
+                            .as_ref()
+                            .map(|bytes| substitution.allocation_size(bytes)),
                     )
                 })
                 .collect(),

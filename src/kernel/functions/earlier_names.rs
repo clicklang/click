@@ -401,7 +401,7 @@ impl ExecutionState {
             .earlier_names_of([block.clone()], assumptions, &[self.resources()])
             .only(|name| !self.resources().holds_byte_at(name, assumptions));
         let names = earlier.names.into_iter();
-        self.note_possibly_freed(names.map(|name| (name, bytes.clone())).collect());
+        self.note_possibly_freed(names.map(|name| (name, Some(bytes.clone()))).collect());
         self.path_link_mut().record_ended(earlier.ended);
     }
 }

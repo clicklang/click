@@ -2182,6 +2182,38 @@ pub(in crate::kernel) fn block_storage_covers(
         })
 }
 
+impl super::SymbolicMemory {
+    /// Whether `proposition` separates two ranges that lie in different
+    /// blocks, once a base known to equal a live local's address is read as
+    /// that local. The range must lie within the local: a pointer one past the
+    /// end of one object can be the address of the next. Where neither base is
+    /// read so, the separation is one a proof can state, and it is not decided.
+    pub fn separates_known_locals(
+        &self,
+        proposition: &super::Proposition,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        let Some((left, right)) = proposition.memory_separation() else {
+            return false;
+        };
+        let in_storage = |range: &MemoryRange| {
+            let storage = assumptions.equality_graph.storage_address(range.base());
+            if storage.base == range.base().base {
+                return Some((storage, false));
+            }
+            (storage.base.is_local_block()
+                && !self.is_ended_local_address(&storage)
+                && block_storage_covers(self, &range.with_base(storage.clone()), assumptions))
+            .then_some((storage, true))
+        };
+        in_storage(left).zip(in_storage(right)).is_some_and(
+            |((left, left_read), (right, right_read))| {
+                (left_read || right_read) && left.blocks_proven_distinct(&right)
+            },
+        )
+    }
+}
+
 impl LocalViewBacking {
     fn check(
         memory: &super::SymbolicMemory,
@@ -2260,8 +2292,8 @@ pub(crate) struct StableViewTransferPlan {
     /// retains its supplier's carrier on only the requested slice; it never
     /// returns the supplier's larger footprint.
     pub(crate) canonical_transferred_ownership: Vec<Option<ResourceFact>>,
-    /// Selected single source for each transferred ownership clause, in the
-    /// same order. Joins and mutex-use transitions have no single source.
+    /// The caller's occurrence each transferred ownership clause was taken out
+    /// of, in the same order. Joins and mutex-use transitions have no single source.
     pub(crate) transferred_ownership_sources: Vec<Option<ResourceOccurrenceId>>,
     pub(crate) stable_views: Vec<PlannedStableView>,
     pub(crate) memory_effects: Vec<MemoryRange>,
@@ -4009,7 +4041,7 @@ pub(crate) fn plan_stable_view_transfer_with_guard_inputs(
         }
         reserved_ownership_supports.push((requirement.fact.clone(), occurrence));
         canonical_transferred_ownership.push(canonical_caller_fact);
-        transferred_ownership_sources.push(Some(occurrence));
+        transferred_ownership_sources.push(Some(origin));
         transferred_ownership.push(requirement.clone());
     }
     if footprint_pending {
@@ -7124,6 +7156,15 @@ impl BorrowLedger {
             Resource::Memory(range.clone()),
             footprint,
         ))
+    }
+
+    /// Whether a write to `range` is apart from all the active borrows protect
+    /// because it writes this function's own automatic object, which did not
+    /// exist when the memory its parameters reach did, and they protect only
+    /// such memory.
+    pub(super) fn writes_own_object_beside_incoming_memory(&self, range: &MemoryRange) -> bool {
+        range.base().base.is_local_block()
+            && self.storage.data.active_footprint.is_incoming_memory()
     }
 
     /// [`Self::memory_access_requirement`] for a call's write. A range the

@@ -2334,17 +2334,6 @@ pub(in crate::surface) fn prove_claims_by_tactics(
     }
     // The contract's own binders name their instances for the whole proof.
     bind_contract_scope_names(&mut recorded_states, function_block);
-    record_current_statement_entry(
-        &frontier,
-        &mut recorded_states,
-        &state,
-        function_block,
-        &function,
-        &arguments,
-        proof_label,
-        0,
-        "proof entry",
-    )?;
     let mut initial = ExecutionProofState::at_entry(
         state,
         frontier,
@@ -2355,6 +2344,19 @@ pub(in crate::surface) fn prove_claims_by_tactics(
     initial.core = opened_entry
         .into_execution_core_with_environment(function_environment)
         .map_err(ClickError::new)?;
+    // Recorded from the proof's own state, so the first statement runs from
+    // the state this names.
+    record_current_statement_entry(
+        &initial.core.frontier,
+        &mut initial.presentation.recorded_states,
+        &initial.core.state,
+        function_block,
+        &function,
+        &arguments,
+        proof_label,
+        0,
+        "proof entry",
+    )?;
     let direct_proof = try_check_function_proof(
         &initial,
         &pure_facts,

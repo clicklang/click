@@ -5164,6 +5164,7 @@ fn c_syntax_models_missing_else_and_empty_statements_as_skip() {
             | syntax::CStatement::Goto { .. }
             | syntax::CStatement::Declare { .. }
             | syntax::CStatement::DeclareStructValue { .. }
+            | syntax::CStatement::DeclareStatic { .. }
             | syntax::CStatement::Assign { .. }
             | syntax::CStatement::Call { .. }
             | syntax::CStatement::CallResult { .. }

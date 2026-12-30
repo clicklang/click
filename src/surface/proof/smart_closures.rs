@@ -3613,23 +3613,28 @@ impl<'a> Proof<'a> {
                     self.anchor_entry_separation_ranges(registry_surface.proposition, requirement);
                 return Ok(Some(RequirementSpelling::from_lowered(self, surface, goal)));
             }
-            let direct_caller =
-                source_backed_direct_caller_requirement(requirement, step, execution, context);
-            let candidate = match &direct_caller {
-                Some((predicate_name, _)) => {
-                    let unfolded = vec![predicate_name.clone()];
-                    unfold_surface_predicates(
-                        context.spec_definitions.predicates,
-                        &registry_surface.proposition,
-                        &unfolded,
-                    )
-                    .map_err(|message| self.step_error(message))?
+            // A projected payload is an executable operand. Its downcast
+            // and temporary have no source spelling. Keep the selected
+            // call and clause above, then raise its instantiated goal in
+            // the caller's scope, where the payload has a binder.
+            if !registry_surface.arguments.iter().any(projects_payload) {
+                let direct_caller =
+                    source_backed_direct_caller_requirement(requirement, step, execution, context);
+                let candidate = match &direct_caller {
+                    Some((predicate_name, _)) => {
+                        let unfolded = vec![predicate_name.clone()];
+                        unfold_surface_predicates(
+                            context.spec_definitions.predicates,
+                            &registry_surface.proposition,
+                            &unfolded,
+                        )
+                        .map_err(|message| self.step_error(message))?
+                    }
+                    None => registry_surface.proposition,
+                };
+                if let Some(spelling) = admit(candidate) {
+                    return Ok(Some(spelling));
                 }
-                None => registry_surface.proposition,
-            };
-
-            if let Some(spelling) = admit(candidate) {
-                return Ok(Some(spelling));
             }
         }
         check_verification_deadline()?;
@@ -4413,6 +4418,12 @@ struct SourceBackedCallSurface {
     arguments: Vec<ProgramExpression>,
     source_proposition: SyntaxProposition,
     proposition: SyntaxProposition,
+}
+
+fn projects_payload(argument: &ProgramExpression) -> bool {
+    crate::instrumentation::record_deterministic_work(1);
+    matches!(argument, ProgramExpression::EnumField { .. })
+        || crate::kernel::program_expression::any_child(argument, projects_payload)
 }
 
 /// Validate the carrier against the current concrete call before any source

@@ -642,6 +642,30 @@ theorem preserve_fold() {
     }
 
     #[test]
+    fn a_rewritten_algebraic_equality_keeps_its_boolean_value() {
+        let source = r#"function p<T>(x: T) -> Bool { true }
+
+theorem reflexive_guard<T>(x: T, y: T) {
+    requires p(y);
+    requires x == y;
+    ensures p(y) == (if x == y { true } else { false }) by {
+        rewrite(x, y);
+        close();
+    }
+}"#;
+        let rows = capture(|| {
+            crate::surface::verify_c_sources(source, &[]).unwrap();
+        });
+        assert!(
+            rows.iter()
+                .any(|row| row.starts_with("same\tgoal\tcondition:BoolEqual\t")
+                    && row.contains("\trewrite\twritten\t")
+                    && row.contains("if y == y")),
+            "{rows:#?}"
+        );
+    }
+
+    #[test]
     fn closed_integer_and_algebraic_conditionals_round_trip() {
         let c = r#"int32 int_if(int32 x) { return x; }
 int32 alg_if(int32 x) { return x; }
@@ -3474,6 +3498,21 @@ pass
             .collect::<Vec<_>>();
         assert!(!widened.is_empty(), "{records:#?}");
         assert!(widened.iter().all(|row| row[0] == "same"), "{widened:#?}");
+    }
+
+    /// A stored parameter read before the first statement is read where the
+    /// statement starts.
+    #[test]
+    fn a_stored_parameter_read_before_the_first_statement_has_a_name() {
+        let lines = round_trips(
+            "a_first_statement_passes_the_address_of_a_parameter.md",
+            include_str!("../../../mdtests/a_first_statement_passes_the_address_of_a_parameter.md"),
+        );
+        assert!(!lines.is_empty());
+        assert!(
+            lines.iter().all(|(result, _)| result == "same"),
+            "{lines:#?}"
+        );
     }
 
     #[test]
@@ -7872,6 +7911,45 @@ void split(struct pr* p) {
             loadable.iter().all(|line| line.starts_with("same\t")),
             "{loadable:#?}"
         );
+    }
+
+    /// A byte element of a member keeps the member's view, though a direct
+    /// cast to a byte pointer views the whole allocation.
+    #[test]
+    fn a_byte_element_of_a_member_array_keeps_the_members_view() {
+        let records = round_trip_records(
+            "member_bytes.md",
+            r#"# Member bytes
+
+```c filename=member_bytes.c
+struct cell { int len; unsigned char data[4]; int tail; };
+void fill(unsigned char *p, unsigned char v);
+int f(struct cell *s, int i) {
+    fill(&s->data[i], 5);
+    return s->data[i];
+}
+```
+
+```click
+verifying "member_bytes.c";
+extern void fill(uint8* p, uint8 v) {
+    owns p[0..1];
+    ensures p[0] == v;
+}
+int32 f(struct cell* s, int32 i) {
+    owns *s;
+    requires 0 <= i and i < 4;
+    ensures result == 5;
+}
+```
+
+```expect
+pass
+```
+"#,
+        );
+        assert!(!records.is_empty());
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
     }
 
     /// A range over a struct's array member is formed through the member,
