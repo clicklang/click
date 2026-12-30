@@ -2153,15 +2153,19 @@ impl TermClasses {
         origin: &crate::kernel::Address,
     ) -> crate::kernel::assumptions::PointerDomain {
         use crate::kernel::assumptions::PointerDomain;
+        self.opaque_bounds_witness(origin)
+            .map_or(PointerDomain::Unknown, PointerDomain::intrinsic)
+    }
+
+    /// The admitted pointer whose bounds the opaque domain `origin` shares.
+    pub(in crate::kernel::equality_graph) fn opaque_bounds_witness(
+        &self,
+        origin: &crate::kernel::Address,
+    ) -> Option<&crate::kernel::Pointer> {
         crate::instrumentation::record_deterministic_work(1);
         let origin = self.read_domains.representative(origin);
-        let Some(node) = self.bounds_origin_nodes.get(&origin) else {
-            return PointerDomain::Unknown;
-        };
-        let Some(witness) = self.bounds_values.get(&self.root(*node)) else {
-            return PointerDomain::Unknown;
-        };
-        PointerDomain::intrinsic(witness)
+        let node = self.bounds_origin_nodes.get(&origin)?;
+        self.bounds_values.get(&self.root(*node))
     }
 
     /// Only a complete pointer-value equality can connect an opaque bounds

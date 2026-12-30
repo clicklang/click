@@ -291,6 +291,16 @@ established while its footprint was evaluated. `EvaluatedMemorySegment` and
 publishes clause facts. Range identity and authority ignore this metadata;
 rebasing and splitting retain it, and substitution maps its variables.
 
+A pointer that keeps no member, such as a byte view, is bounded by its whole
+block. Where the state does not know that block's size, `defined(p + i)` is the
+claim `__click_block_covers_position`, and a range held through the pointer
+records `__click_block_covers_<width>`. Both are indexed by the pointer's object
+and kept apart from subobject facts: a range held through a byte view says
+nothing of the bounds of the pointer it views.
+A block that contains two positions contains those between, once the distance
+fits an object: each claim on the block is compared with the position once.
+This does not hold for a member's own bounds.
+
 Bounds and bytes are separate questions at an access. A holding of the same
 provenance supplies the bytes of an access through an opaque pointer when that
 pointer's own coverage evidence contains them, even if the holding was formed

@@ -755,6 +755,44 @@ fn pointer_fact_source_order_queries_ignore_unrelated_admissions() {
     );
 }
 
+#[test]
+fn block_coverage_queries_ignore_unrelated_admissions() {
+    let observed = [16, 64, 256, 1024].map(|size| {
+        let graph = EqualityGraph::default();
+        let mut target = None;
+        for id in 0..size {
+            let start = Address::symbolic(Variable(9_100_000 + id));
+            let view =
+                crate::kernel::Pointer::new(start.clone(), crate::kernel::ProgramType::Int32.ptr())
+                    .with_root_bounds();
+            let fact = std::sync::Arc::new(crate::kernel::ExecutionPureFact::certified(
+                view.block_coverage_fact(&crate::kernel::test_terms::int32_literal_range(
+                    start.clone(),
+                    0,
+                    1,
+                ))
+                .expect("a byte view covers its held range"),
+            ));
+            graph.adjust_pointer_fact(&fact, true);
+            if id == 0 {
+                target = Some((start, fact));
+            }
+        }
+        let (start, fact) = target.unwrap();
+        let (facts, work) = crate::instrumentation::measure_deterministic_work(|| {
+            // A held byte range is no evidence for a member's own bounds.
+            assert!(graph.subobject_coverage_facts(&start).is_empty());
+            graph.block_coverage_facts(&start)
+        });
+        assert_eq!(facts, vec![fact.proposition().clone()]);
+        work
+    });
+    assert!(
+        observed.iter().all(|work| *work <= observed[0] + 16),
+        "{observed:?}"
+    );
+}
+
 /// A numeric operand keyed at the other signedness of its own width is the
 /// observation of its erased root: the same atom the typed twin keys to,
 /// built without the twin, and the typed reading only when its root is read.

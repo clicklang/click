@@ -21,6 +21,7 @@ fn known_domains_do_not_readmit_unrelated_path_facts() {
                 })
                 .collect::<Vec<_>>()
                 .into();
+            let state = ExecutionState::new();
             let before = crate::kernel::reasoning::path_facts::context_rebuild_entries();
             let (paths, work) = crate::instrumentation::measure_deterministic_work(|| {
                 assert!(
@@ -34,18 +35,11 @@ fn known_domains_do_not_readmit_unrelated_path_facts() {
                         &facts,
                         &[],
                         &context,
-                        &ResourceContext::new()
+                        &state
                     )
                     .is_ok()
                 );
-                subobject_paths(
-                    pointer,
-                    4,
-                    facts,
-                    Vec::new(),
-                    &context,
-                    &ExecutionState::new(),
-                )
+                subobject_paths(pointer, 4, facts, Vec::new(), &context, &state)
             });
             assert_eq!(
                 crate::kernel::reasoning::path_facts::context_rebuild_entries() - before,
@@ -124,6 +118,64 @@ fn member_claims_read_only_their_own_block() {
         assert!(
             samples.iter().all(|work| *work <= samples[0] + 16),
             "bytes={bytes}: {samples:?}"
+        );
+    }
+}
+
+/// Bounds an equality gave are checked against the evidence of their own
+/// object, however many other objects have claims of their own.
+#[test]
+fn bounds_from_an_equality_read_only_their_own_evidence() {
+    for shown in [true, false] {
+        let samples = [8u64, 32, 128, 512].map(|size| {
+            let _session = crate::kernel::VerificationSession::enter();
+            let object = |index: u64| {
+                Pointer::new(
+                    Address::symbolic(Variable(1_014_000 + index)),
+                    ProgramType::Int32.ptr(),
+                )
+            };
+            let member = |object: &Pointer| {
+                object
+                    .clone()
+                    .with_address(object.address().offset_by_bytes(4))
+            };
+            let mut facts = PureFactContext::new();
+            for index in 2..size + 2 {
+                facts =
+                    facts.assume_proposition(member_coverage(&member(&object(index)), 24).unwrap());
+            }
+            let owner = object(0);
+            let value = object(1);
+            let selected = member(&owner);
+            if shown {
+                facts = facts.assume_proposition(member_coverage(&selected, 24).unwrap());
+            }
+            let bounds = SubobjectBounds::constant(selected.address().clone(), 24);
+            facts = facts.assume_condition_field(
+                StoredConditionTerm::reduced_pointer_equal(
+                    &value.clone(),
+                    &selected.with_bounds(Some(bounds)),
+                ),
+                true,
+            );
+            let state = ExecutionState::new();
+            let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+                subobject_formation_guards(
+                    &value,
+                    &value.address().offset_by_bytes(24),
+                    &ExecutionFacts::new(),
+                    &[],
+                    &facts,
+                    &state,
+                )
+            });
+            assert_eq!(result.is_ok(), shown, "size={size}");
+            work
+        });
+        assert!(
+            samples.iter().all(|work| *work <= samples[0] + 16),
+            "shown={shown}: {samples:?}"
         );
     }
 }

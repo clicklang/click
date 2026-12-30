@@ -257,6 +257,11 @@ fn a_member_or_position_claim_reads_its_own_coverage_bucket() {
             (coverage(&p, 6, 10), false),
             (end(8), true),
             (end(9), false),
+            (p.block_position_fact(&p.address().offset_by_bytes(8)), true),
+            (
+                p.block_position_fact(&p.address().offset_by_bytes(9)),
+                false,
+            ),
             (coverage(&opaque(1_090_000), 0, 4), false),
         ]
         .map(|(claim, holds)| {
@@ -281,4 +286,43 @@ fn a_member_or_position_claim_reads_its_own_coverage_bucket() {
             );
         }
     }
+}
+
+/// Every claimed position of one block is compared with the queried position
+/// once, whether or not one of them bounds it.
+#[test]
+fn a_position_between_claims_costs_one_comparison_each() {
+    let index = crate::kernel::test_terms::int32_variable;
+    let p = opaque(997_000).with_root_bounds();
+    let at = |id| crate::kernel::test_terms::offset_by_int32_elements(p.address(), index(id), 1);
+    let known = |facts: PureFactContext, left, right| {
+        facts.assume_condition_field(
+            crate::kernel::test_terms::root_condition::signed_less_equal(left, right),
+            true,
+        )
+    };
+    let mut misses = Vec::new();
+    for claims in [1u64, 4, 16, 64] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut facts = known(PureFactContext::new(), int32_literal(0), index(997_001));
+        for i in 0..claims {
+            facts = facts.assume_proposition(p.block_position_fact(&at(997_100 + i)));
+        }
+        let claim = p.block_position_fact(&at(997_001));
+        let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
+            facts.knows_member_coverage(&claim)
+        });
+        assert!(!found);
+        misses.push(work);
+        let bounded = known(facts, index(997_001), index(997_100 + claims - 1));
+        assert!(bounded.knows_member_coverage(&claim));
+    }
+    let each = misses[1] / 4 + 64;
+    assert!(
+        misses
+            .iter()
+            .zip([1usize, 4, 16, 64])
+            .all(|(work, claims)| *work <= each * claims + 256),
+        "{misses:?}"
+    );
 }

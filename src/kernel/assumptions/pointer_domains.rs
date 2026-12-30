@@ -76,6 +76,11 @@ impl PureFactContext {
         self.equality_graph.opaque_pointer_domain(origin)
     }
 
+    /// The object that the pointer supplying `origin`'s bounds came from.
+    pub(in crate::kernel) fn opaque_bounds_provenance(&self, origin: &Address) -> Option<Address> {
+        self.equality_graph.opaque_bounds_provenance(origin)
+    }
+
     /// Match the held resource's carrier, or check a particular access against
     /// an admitted domain for the required pointer. Supplier coverage and
     /// ownership are checked separately. Callers also accept a holding of the

@@ -977,6 +977,17 @@ impl EqualityGraph {
             .opaque_pointer_domain(origin)
     }
 
+    /// The object a pointer was selected from, whose bounds an equality gave
+    /// to the opaque domain `origin`.
+    pub(in crate::kernel) fn opaque_bounds_provenance(&self, origin: &Address) -> Option<Address> {
+        self.state
+            .lock()
+            .expect("equality graph")
+            .terms
+            .opaque_bounds_witness(origin)
+            .map(|witness| witness.provenance().clone())
+    }
+
     #[cfg(test)]
     pub(in crate::kernel) fn bounds_owner_is_root(&self, origin: &Address) -> bool {
         let mut state = self.state.lock().expect("equality graph");

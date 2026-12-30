@@ -4238,7 +4238,8 @@ fn pointer_offset_by_elements_paths(
     let membership =
         held_range_membership(state, assumptions, &facts, &pointer, &checked, byte_width);
     if !matches!(membership, HeldRangeMembership::Inside) {
-        let Some(bounds) = address_base_bounds(state, &checked, byte_width, assumptions) else {
+        let Some(bounds) = address_base_bounds(state, &checked, byte_width, false, assumptions)
+        else {
             return Vec::new();
         };
         guards.extend(bounds);
@@ -4295,14 +4296,7 @@ fn pointer_offset_by_elements_paths(
     }
 
     // A pointer into a subobject stays in it, one past its end included.
-    match subobject_formation_guards(
-        &value,
-        &checked,
-        &facts,
-        &obligations,
-        assumptions,
-        state.resources(),
-    ) {
+    match subobject_formation_guards(&value, &checked, &facts, &obligations, assumptions, state) {
         Ok(subobject) => guards.extend(subobject),
         Err(()) => {
             owed.push(ExpressionPath {
@@ -4400,17 +4394,10 @@ pub(in crate::kernel) fn pointer_offset_by_bytes_paths(
         }];
     }
     let result = pointer.offset_by_layout(bytes);
-    let Some(mut guards) = address_base_bounds(state, &result, 1, assumptions) else {
+    let Some(mut guards) = address_base_bounds(state, &result, 1, false, assumptions) else {
         return Vec::new();
     };
-    match subobject_formation_guards(
-        &value,
-        &result,
-        &facts,
-        &obligations,
-        assumptions,
-        state.resources(),
-    ) {
+    match subobject_formation_guards(&value, &result, &facts, &obligations, assumptions, state) {
         Ok(subobject) => guards.extend(subobject),
         Err(()) => {
             return vec![ExpressionPath {
@@ -4725,10 +4712,14 @@ fn wide_allocation_element_limit(
     KernelTerm::machine_binary_shared(format, MachineBinaryOp::Divide, [bytes, divisor])
 }
 
+/// The conditions that keep `pointer` in its block, one past the end included.
+/// A `claim`, `defined(p + i)`, states them in bytes where the offset or the
+/// size is not spelled in the block's elements; a C step is not held to those.
 fn address_base_bounds(
     state: &ExecutionState,
     pointer: &Address,
     byte_width: u32,
+    claim: bool,
     assumptions: &PureFactContext,
 ) -> Option<Vec<PointerFormationGuard>> {
     // The block's byte count is read through its size kind: a 32-bit
@@ -4905,6 +4896,7 @@ fn address_base_bounds(
             }],
             // No `int32` size reaches an offset that no `int32` holds.
             Some(_) => vec![never_formed()],
+            None if claim => return byte_block_bounds(pointer, block_size),
             None => Vec::new(),
         });
     };
@@ -4927,6 +4919,39 @@ fn address_base_bounds(
             value: true,
         },
     ])
+}
+
+/// The bound of a symbolic offset in a block of `block_size` bytes, an
+/// `int32`. One index in a block of a symbolic size is compared in `int32`,
+/// after the range of the index in which its byte offset is exact; that is the
+/// form a contract writes. Any other offset is compared exactly.
+fn byte_block_bounds(
+    pointer: &Address,
+    block_size: MachineOperandView<'_>,
+) -> Option<Vec<PointerFormationGuard>> {
+    use crate::kernel::reasoning::offset_atoms_and_constant;
+    let (atoms, shift) = offset_atoms_and_constant(&pointer.offset);
+    if block_size.word32_constant().is_none()
+        && shift >= 0
+        && let [atom] = atoms.as_slice()
+        && let OffsetView::Int32Scaled { byte_width, .. } = atom.view()
+        && byte_width > 0
+        && let Some(mut guards) = scaled_index_position_guards(atom, shift, i64::from(i32::MAX))
+        && let Some(offset) = shared_byte_offset_from_pointer_offset(&pointer.offset)
+    {
+        guards.push(PointerFormationGuard {
+            condition: crate::kernel::assumptions::index_comparison(
+                CompareRelation::LessEqual,
+                offset.operand_view(),
+                block_size,
+            ),
+            value: true,
+        });
+        return Some(guards);
+    }
+    let width = KernelTerm::retained_machine_operand(MachineIntegerType::Int32, block_size);
+    let start = Address::new(pointer.base.clone(), AddressOffset::constant(0));
+    subobject_position_guards(pointer, 0, &SubobjectBounds::new(start, &width))
 }
 
 /// Reuse the written element bounds of an exactly accumulated signed index.
@@ -5422,6 +5447,187 @@ fn held_range_membership(
         }
     }
     survey.membership()
+}
+
+/// Whether `decide` shows that `position` lies in the `count` elements of
+/// `width` bytes at `from`, the end included. An index is compared in its own
+/// type, or over Integers where `count` is symbolic: a product of words may
+/// wrap.
+pub(in crate::kernel) fn byte_position_in_range(
+    position: &Address,
+    from: &Address,
+    (count_format, count): (MachineIntegerType, MachineOperandView<'_>),
+    width: u32,
+    decide: impl Fn(&StoredConditionTerm) -> bool,
+) -> Option<bool> {
+    if let Some(count) = count.word32_constant() {
+        let bytes = i32::try_from(count).ok()?.max(0).cast_unsigned();
+        let bounds = SubobjectBounds::constant(from.clone(), bytes.checked_mul(width)?);
+        return Some(
+            subobject_position_guards(position, 0, &bounds)?
+                .iter()
+                .all(|guard| guard.value && decide(&guard.condition)),
+        );
+    }
+    let (atoms, shift) = offset_added_between(from, position)?;
+    let offset = offset_in_units(&atoms, shift, 1)?;
+    let end = IntegerTerm::multiply(
+        IntegerTerm::from_machine(count_format, count)?,
+        IntegerTerm::constant_i64(i64::from(width)),
+    );
+    Some(offset_within(&offset, &end, decide))
+}
+
+/// The terms `position` adds to those of `from`, and the constant, when both
+/// are spelled from one base.
+fn offset_added_between(from: &Address, position: &Address) -> Option<(Vec<AddressOffset>, i64)> {
+    use crate::kernel::reasoning::offset_atoms_and_constant;
+    if position.base != from.base {
+        return None;
+    }
+    let (mut atoms, shift) = offset_atoms_and_constant(&position.offset);
+    let (start_atoms, start_shift) = offset_atoms_and_constant(&from.offset);
+    for start in &start_atoms {
+        atoms.remove(atoms.binary_search(start).ok()?);
+    }
+    Some((atoms, shift.checked_sub(start_shift)?))
+}
+
+/// The mathematical distance `atoms` and `shift` bytes add up to, counted in
+/// units of `unit` bytes, which must divide each of them.
+fn offset_in_units(atoms: &[AddressOffset], shift: i64, unit: i64) -> Option<IntegerTerm> {
+    let mut offset = IntegerTerm::constant_i64(shift / unit);
+    for atom in atoms {
+        let (index, format, stride) = match atom.view() {
+            OffsetView::Int32Scaled { index, byte_width } => {
+                (index, MachineIntegerType::Int32, byte_width)
+            }
+            OffsetView::Int64Scaled {
+                index,
+                byte_width,
+                unsigned: true,
+            } => (index, MachineIntegerType::UInt64, byte_width),
+            OffsetView::Int64Scaled {
+                index, byte_width, ..
+            } => (index, MachineIntegerType::Int64, byte_width),
+            _ => return None,
+        };
+        let index = IntegerTerm::from_machine(format, index.operand_view())?;
+        let stride = stride / unit;
+        let term = if stride == 1 {
+            index
+        } else {
+            IntegerTerm::multiply(index, IntegerTerm::constant_i64(stride))
+        };
+        offset = if shift == 0 && atoms.len() == 1 {
+            term
+        } else {
+            IntegerTerm::add(offset, term)
+        };
+    }
+    Some(offset)
+}
+
+/// The largest of the element sizes up to 8 bytes that divides every stride
+/// and constant, so indexes compare as the facts state them.
+fn common_offset_unit(parts: [&(Vec<AddressOffset>, i64); 2]) -> i64 {
+    let divides = |unit: i64| {
+        parts.iter().all(|(atoms, shift)| {
+            shift % unit == 0
+                && atoms.iter().all(|atom| match atom.view() {
+                    OffsetView::Int32Scaled { byte_width, .. }
+                    | OffsetView::Int64Scaled { byte_width, .. } => byte_width % unit == 0,
+                    _ => false,
+                })
+        })
+    };
+    [8, 4, 2]
+        .into_iter()
+        .find(|unit| divides(*unit))
+        .unwrap_or(1)
+}
+
+/// `0 <= offset <= end`. A loop's `offset < end`, or its exit's equality, is
+/// the upper bound too.
+fn offset_within(
+    offset: &IntegerTerm,
+    end: &IntegerTerm,
+    decide: impl Fn(&StoredConditionTerm) -> bool,
+) -> bool {
+    use crate::kernel::IntegerComparisonOperator::{Equal, LessEqual, LessThan};
+    decide(&LessEqual.condition(IntegerTerm::constant_i64(0), offset.clone()))
+        && [LessEqual, LessThan, Equal]
+            .iter()
+            .any(|order| decide(&order.condition(offset.clone(), end.clone())))
+}
+
+/// Whether `position` lies between `from` and `to`, two positions of one
+/// block. The distance to `to` must fit an object: only then is it the
+/// distance of the addresses, not one that wrapped.
+pub(in crate::kernel) fn byte_position_between(
+    position: &Address,
+    [from, to]: [&Address; 2],
+    decide: impl Fn(&StoredConditionTerm) -> bool,
+) -> bool {
+    use crate::kernel::IntegerComparisonOperator::LessEqual;
+    let (Some(offset), Some(end)) = (
+        offset_added_between(from, position),
+        offset_added_between(from, to),
+    ) else {
+        return false;
+    };
+    let unit = common_offset_unit([&offset, &end]);
+    let (Some(offset), Some(distance)) = (
+        offset_in_units(&offset.0, offset.1, unit),
+        offset_in_units(&end.0, end.1, unit),
+    ) else {
+        return false;
+    };
+    // The one bound that relates the two positions comes first: a miss
+    // against each claim on a block then costs one comparison.
+    decide(&LessEqual.condition(offset.clone(), distance))
+        && decide(&LessEqual.condition(IntegerTerm::constant_i64(0), offset))
+        && distance_fits_an_object(&end.0, end.1, &decide)
+}
+
+/// Whether a distance is at most `i64::MAX`: each index takes an equal share
+/// of it, by its type or by a known bound.
+fn distance_fits_an_object(
+    atoms: &[AddressOffset],
+    shift: i64,
+    decide: impl Fn(&StoredConditionTerm) -> bool,
+) -> bool {
+    use crate::kernel::IntegerComparisonOperator::LessEqual;
+    let added = i64::try_from(atoms.len().max(1)).unwrap_or(i64::MAX);
+    let share = (i64::MAX - shift.max(0)) / added;
+    atoms.iter().all(|atom| {
+        let (index, format, stride) = match atom.view() {
+            OffsetView::Int32Scaled { byte_width, .. } => {
+                return byte_width.unsigned_abs() <= share.unsigned_abs() >> 31;
+            }
+            OffsetView::Int64Scaled {
+                index,
+                byte_width,
+                unsigned,
+            } => {
+                let format = if unsigned {
+                    MachineIntegerType::UInt64
+                } else {
+                    MachineIntegerType::Int64
+                };
+                (index, format, byte_width)
+            }
+            _ => return false,
+        };
+        if stride <= 0 {
+            return false;
+        }
+        let limit = share / stride;
+        format == MachineIntegerType::Int64 && limit == i64::MAX
+            || IntegerTerm::from_machine(format, index.operand_view()).is_some_and(|index| {
+                decide(&LessEqual.condition(index, IntegerTerm::constant_i64(limit)))
+            })
+    })
 }
 
 fn pointer_index_from_base(
@@ -7779,7 +7985,7 @@ fn subobject_formation_guards(
     facts: &ExecutionFacts,
     obligations: &[ProofObligation],
     assumptions: &PureFactContext,
-    resources: &ResourceContext,
+    state: &ExecutionState,
 ) -> Result<Vec<PointerFormationGuard>, ()> {
     if assumptions.claims_member_coverage() {
         // A definedness claim states the position, whether or not this state
@@ -7817,7 +8023,8 @@ fn subobject_formation_guards(
         {
             return Ok(Vec::new());
         }
-        return resources
+        return state
+            .resources()
             .permits_designated_pointer_position(
                 result,
                 value.address(),
@@ -7827,6 +8034,13 @@ fn subobject_formation_guards(
             .then(Vec::new)
             .ok_or(());
     };
+    if result != value.address()
+        && !assumptions.should_assume_entry_clause_spans()
+        && !crate::kernel::eval::SpecificationAccessScope::is_active()
+        && !selected_bounds_are_shown(value, &bounds, result, 0, context, state)
+    {
+        return Err(());
+    }
     // Address equality establishes position without changing the bounds.
     if subobject_bounds_proven(result, &bounds, 0, facts, obligations, assumptions) {
         return Ok(Vec::new());
@@ -7835,6 +8049,45 @@ fn subobject_formation_guards(
         Some(guards) => Ok(guards),
         None => Err(()),
     }
+}
+
+/// Whether the object holds all of the member `bounds` select, or at least the
+/// `bytes` at `position`. Selecting a member showed it for a pointer that
+/// carries the bounds itself. An equality such as `q == n->z` gives `q` the
+/// bounds of a member that a specification only named, so there the state must
+/// know it: from a claim about `q`, from one about the object the member was
+/// selected from, from memory held, or from the size of a known block.
+fn selected_bounds_are_shown(
+    value: &Pointer,
+    bounds: &SubobjectBounds,
+    position: &Address,
+    bytes: u32,
+    context: &PureFactContext,
+    state: &ExecutionState,
+) -> bool {
+    if value.bounds().is_some() || context.opaque_pointer_covers(value, position, bytes) {
+        return true;
+    }
+    let start = bounds.start();
+    bounds
+        .width_operand()
+        .word32_constant()
+        .is_some_and(|width| {
+            value
+                .bounds_owner()
+                .and_then(|owner| context.opaque_bounds_provenance(owner))
+                .is_some_and(|owner| context.opaque_domain_covers(&owner, &owner, start, width))
+                || state
+                    .resources()
+                    .permits_designated_storage_read(start, None, width, context)
+                || state.memory().access_extent_in_bounds(start, width.into())
+        })
+        || state.resources().permits_designated_pointer_position(
+            position,
+            value.address(),
+            value.access_provenance(),
+            context,
+        )
 }
 
 /// The conditions that hold exactly when the `bytes` bytes at `pointer` lie in
@@ -8006,6 +8259,8 @@ pub(in crate::kernel) fn pointer_position_claims(
     if result == pointer.address() {
         return Some(Vec::new());
     }
+    let pointer = &gnu_void_arithmetic_operand(pointer.clone());
+    let mut shown = Vec::new();
     let guards = match assumptions.pointer_domain(pointer) {
         PointerDomain::Unknown => {
             return Some(pointer.opaque_position_fact(result).into_iter().collect());
@@ -8013,15 +8268,32 @@ pub(in crate::kernel) fn pointer_position_claims(
         PointerDomain::Selected(bounds) => {
             // A block may end inside a member the C program selected from it.
             let mut guards = subobject_position_guards(result, 0, &bounds)?;
-            guards.extend(address_base_bounds(state, result, byte_width, assumptions)?);
+            guards.extend(address_base_bounds(
+                state,
+                result,
+                byte_width,
+                true,
+                assumptions,
+            )?);
+            if !selected_bounds_are_shown(pointer, &bounds, result, 0, assumptions, state) {
+                shown.extend(pointer.opaque_position_fact(result));
+            }
             guards
         }
-        PointerDomain::Root => address_base_bounds(state, result, byte_width, assumptions)?,
+        PointerDomain::Root => {
+            // Without the block's size the claim is stated as such: entry
+            // must not assume less than a caller that knows the size owes.
+            if state.memory().block_allocation_size(&result.base).is_none() {
+                return Some(vec![pointer.block_position_fact(result)]);
+            }
+            address_base_bounds(state, result, byte_width, true, assumptions)?
+        }
     };
     Some(
         guards
             .into_iter()
             .map(|guard| Proposition::condition_is(guard.condition, guard.value))
+            .chain(shown)
             .collect(),
     )
 }
@@ -8061,7 +8333,12 @@ pub(in crate::kernel) fn subobject_paths(
     let path_context = (domain == crate::kernel::assumptions::PointerDomain::Unknown)
         .then(|| assumptions_with_path_context(assumptions, &facts, &obligations));
     let context = path_context.as_ref().unwrap_or(assumptions);
-    if context.pointer_domain(&pointer) == crate::kernel::assumptions::PointerDomain::Unknown
+    let domain = if path_context.is_some() {
+        context.pointer_domain(&pointer)
+    } else {
+        domain
+    };
+    if domain == crate::kernel::assumptions::PointerDomain::Unknown
         && pointer.bounds_owner().is_some()
     {
         if assumptions.claims_member_coverage() {
@@ -8114,9 +8391,29 @@ pub(in crate::kernel) fn subobject_paths(
             }
         }
     }
+    if let crate::kernel::assumptions::PointerDomain::Selected(bounds) = &domain
+        && !selected_bounds_are_shown(&pointer, bounds, pointer.address(), width, context, state)
+        && let Some(required) = member_coverage(&pointer, width)
+    {
+        if assumptions.claims_member_coverage() {
+            obligations.push(ProofObligation::new(required));
+        } else if assumptions.assumes_clause_places() {
+            facts.push(ExecutionPureFact::new(required));
+        } else if assumptions.owes_clause_places()
+            || !(assumptions.should_assume_entry_clause_spans()
+                || crate::kernel::eval::SpecificationAccessScope::is_active())
+        {
+            return vec![ExpressionPath {
+                outcome: ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::SubobjectAccess {
+                    required: Box::new(required),
+                }),
+                facts,
+                obligations,
+            }];
+        }
+    }
     if assumptions.claims_member_coverage()
-        && let crate::kernel::assumptions::PointerDomain::Selected(bounds) =
-            context.pointer_domain(&pointer)
+        && let crate::kernel::assumptions::PointerDomain::Selected(bounds) = &domain
     {
         // Known bounds are claimed as opaque ones are: stated, not decided.
         if !symbolic_field_within_bounds(
@@ -8125,7 +8422,7 @@ pub(in crate::kernel) fn subobject_paths(
             bounds.width_operand(),
             width.into(),
         ) {
-            let Some(guards) = subobject_position_guards(pointer.address(), width, &bounds) else {
+            let Some(guards) = subobject_position_guards(pointer.address(), width, bounds) else {
                 return vec![ExpressionPath {
                     outcome: ExpressionOutcome::RuntimeError(
                         RuntimeError::ElementAddressDefinedness,
@@ -8158,7 +8455,7 @@ pub(in crate::kernel) fn subobject_paths(
     let mut guards = Vec::new();
     let claims = assumptions.claims_member_coverage();
     if (claims || assumptions.owes_clause_places() && !assumptions.assumes_clause_places())
-        && context.pointer_domain(&pointer) != crate::kernel::assumptions::PointerDomain::Unknown
+        && domain != crate::kernel::assumptions::PointerDomain::Unknown
     {
         let Some(bounds) = block_member_guards(state, pointer.address(), width, context) else {
             return vec![ExpressionPath {
@@ -8203,7 +8500,7 @@ fn block_member_guards(
     {
         return Some(Vec::new());
     }
-    address_base_bounds(state, &pointer.offset_by_bytes(width), 1, assumptions)
+    address_base_bounds(state, &pointer.offset_by_bytes(width), 1, true, assumptions)
 }
 
 #[cfg(test)]
@@ -8664,6 +8961,22 @@ mod pointer_domain_tests {
             true,
         );
         let state = ExecutionState::new();
+        // The equality names the bounds. That the object holds them is
+        // separate evidence.
+        let named = pointer_offset_by_bytes_paths(
+            &state,
+            value.clone(),
+            4,
+            ExecutionFacts::new(),
+            Vec::new(),
+            &facts,
+        );
+        assert!(
+            named
+                .iter()
+                .all(|p| !matches!(p.outcome, ExpressionOutcome::Value(_)))
+        );
+        let facts = facts.assume_proposition(member_coverage(&value, 4).unwrap());
         let next = pointer_offset_by_bytes_paths(
             &state,
             value.clone(),

@@ -5273,6 +5273,17 @@ impl PureFactContext {
         if let Some([from, to]) = SubobjectBounds::claimed_position(claim) {
             return self.opaque_domain_covers(origin.address(), from, to, 0);
         }
+        // What the pointer's own bounds contain, its block contains too.
+        if let Some([from, to]) = crate::kernel::primitives::claimed_block_position(claim) {
+            return self.opaque_domain_covers(origin.address(), from, to, 0)
+                || self.coverage_contains(
+                    origin.address(),
+                    &self.equality_graph.block_coverage_facts(origin.address()),
+                    from,
+                    to,
+                    0,
+                );
+        }
         let Some((start, count, 1)) = SubobjectBounds::covered_range(claim) else {
             return false;
         };
@@ -5291,74 +5302,112 @@ impl PureFactContext {
         position: &Address,
         bytes: u32,
     ) -> bool {
-        self.equality_graph
-            .subobject_coverage_facts(origin)
-            .iter()
-            .any(|fact| {
-                let Proposition::Predicate { arguments, .. } = fact else {
-                    return false;
-                };
-                let Some(term_source_0 @ Term::ProgramValue(_)) = arguments.first() else {
-                    return false;
-                };
-                let Some(source) = term_source_0.pointer_value() else {
-                    return false;
-                };
-                if !self.bounds_owners_equal(origin, source.address()) {
-                    return false;
+        self.coverage_contains(
+            origin,
+            &self.equality_graph.subobject_coverage_facts(origin),
+            address,
+            position,
+            bytes,
+        )
+    }
+
+    fn coverage_contains(
+        &self,
+        origin: &Address,
+        facts: &[Proposition],
+        address: &Address,
+        position: &Address,
+        bytes: u32,
+    ) -> bool {
+        facts.iter().any(|fact| {
+            let Proposition::Predicate { arguments, .. } = fact else {
+                return false;
+            };
+            let Some(term_source_0 @ Term::ProgramValue(_)) = arguments.first() else {
+                return false;
+            };
+            let Some(source) = term_source_0.pointer_value() else {
+                return false;
+            };
+            if !self.bounds_owners_equal(origin, source.address()) {
+                return false;
+            }
+            let covered = if let Some([_, to]) = SubobjectBounds::claimed_position(fact) {
+                bytes == 0 && (position == to || self.pointers_known_equal(position, to))
+            } else if let Some([from, to]) = crate::kernel::primitives::claimed_block_position(fact)
+            {
+                // A block that contains two positions contains those between.
+                bytes == 0
+                    && (position == to
+                        || crate::kernel::eval::byte_position_between(
+                            position,
+                            [from, to],
+                            |condition| self.decide(condition) == Some(true),
+                        )
+                        || self.pointers_known_equal(position, to))
+            } else if let Some(range) = SubobjectBounds::covered_wide_range(fact) {
+                // A field of the symbolic object these bounds cover is
+                // inside it, by the layout's rule.
+                if crate::kernel::primitives::symbolic_object_covers_field(
+                    &range,
+                    &MemoryRange::object(position.clone(), crate::kernel::LayoutSize::Bytes(bytes)),
+                ) {
+                    return true;
                 }
-                let covered = if let Some([_, to]) = SubobjectBounds::claimed_position(fact) {
-                    bytes == 0 && (position == to || self.pointers_known_equal(position, to))
-                } else if let Some(range) = SubobjectBounds::covered_wide_range(fact) {
-                    // A field of the symbolic object these bounds cover is
-                    // inside it, by the layout's rule.
-                    if crate::kernel::primitives::symbolic_object_covers_field(
-                        &range,
-                        &MemoryRange::object(
-                            position.clone(),
-                            crate::kernel::LayoutSize::Bytes(bytes),
-                        ),
-                    ) {
-                        return true;
-                    }
-                    let contains = |pointer| {
-                        crate::kernel::primitives::pointer_formation_in_range(
-                            pointer, address, &range, self,
+                let contains = |pointer| {
+                    crate::kernel::primitives::pointer_formation_in_range(
+                        pointer, address, &range, self,
+                    )
+                };
+                contains(position) && (bytes == 0 || contains(&position.offset_by_bytes(bytes)))
+                    || bytes == 0
+                        && crate::kernel::primitives::byte_position_in_wide_range(
+                            position, address, &range, self,
+                        )
+            } else {
+                SubobjectBounds::covered_range(fact).is_some_and(|(from, count, width)| {
+                    let zero = int32_literal_root(0);
+                    let contains = |position: &Address, bytes| {
+                        self.pointer_access_in_range(
+                            position,
+                            bytes,
+                            &from,
+                            RangeBound::View(MachineOperandView::Shared(&zero)),
+                            RangeBound::View(count.operand_view()),
+                            width,
                         )
                     };
-                    contains(position) && (bytes == 0 || contains(&position.offset_by_bytes(bytes)))
-                } else {
-                    SubobjectBounds::covered_range(fact).is_some_and(|(from, count, width)| {
-                        let zero = int32_literal_root(0);
-                        let contains = |position: &Address, bytes| {
-                            self.pointer_access_in_range(
+                    // A byte position in a range of wider elements.
+                    let contains_byte = || {
+                        bytes == 0
+                            && width > 1
+                            && crate::kernel::eval::byte_position_in_range(
                                 position,
-                                bytes,
                                 &from,
-                                RangeBound::View(MachineOperandView::Shared(&zero)),
-                                RangeBound::View(count.operand_view()),
+                                (MachineIntegerType::Int32, count.operand_view()),
                                 width,
-                            )
-                        };
-                        contains(position, bytes)
-                            && (bytes > 0
-                                || contains(address, 0)
-                                || contains(position, 1)
-                                || self.decide_boolean_operand(
-                                    StoredConditionTerm::word32_compare_views(
-                                        MachineIntegerType::Int32,
-                                        CompareRelation::LessThan,
-                                        [MachineOperandView::Shared(&zero), count.operand_view()],
-                                    )
-                                    .producer_view(),
-                                ) == Some(true))
-                    })
-                };
-                if covered {
-                    record_consulted_premises(self, fact);
-                }
-                covered
-            })
+                                |condition| self.decide(condition) == Some(true),
+                            ) == Some(true)
+                    };
+                    (contains(position, bytes) || contains_byte())
+                        && (bytes > 0
+                            || contains(address, 0)
+                            || contains(position, 1)
+                            || self.decide_boolean_operand(
+                                StoredConditionTerm::word32_compare_views(
+                                    MachineIntegerType::Int32,
+                                    CompareRelation::LessThan,
+                                    [MachineOperandView::Shared(&zero), count.operand_view()],
+                                )
+                                .producer_view(),
+                            ) == Some(true))
+                })
+            };
+            if covered {
+                record_consulted_premises(self, fact);
+            }
+            covered
+        })
     }
 
     /// The end `position + length` of an access, where an `int32` holds it.

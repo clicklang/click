@@ -39,7 +39,7 @@ fn permits_at(
         &ExecutionFacts::new(),
         &[],
         facts,
-        resources,
+        &ExecutionState::new().with_resource_context(resources.clone()),
     )
     .is_ok_and(|guards| {
         guards.iter().all(|guard| {
