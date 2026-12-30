@@ -5966,7 +5966,11 @@ fn execute_verified_function_applications_with_suspension(
                 &post_state,
                 &assumptions_with_path_context(&effective_assumptions, &facts, &obligations),
             );
-            post_state.note_possibly_freed(unowned);
+            post_state.note_possibly_freed(with_earlier_names(
+                unowned,
+                caller_state.resources(),
+                &effective_assumptions,
+            ));
         }
         // A fold the call was lent may own another block when it comes back.
         crate::instrumentation::measure_operation(
@@ -5995,7 +5999,11 @@ fn execute_verified_function_applications_with_suspension(
                 let known = with_fold_facts(known, returned, definitions, &post_state);
                 let unshown =
                     blocks_not_shown_held(blocks, returned, definitions, &post_state, None, &known);
-                post_state.note_possibly_freed(at_equal_fields(unshown, lent, &known));
+                post_state.note_possibly_freed(with_earlier_names(
+                    at_equal_fields(unshown, lent, &known),
+                    caller_state.resources(),
+                    &known,
+                ));
             },
         );
         describe_after_marks(
@@ -12949,7 +12957,7 @@ mod given_up_folds;
 pub(in crate::kernel) use given_up_folds::{
     AllocationsByAddress, KeptByLoop, allocations_given_up, at_equal_fields, blocks_by_case,
     blocks_held, blocks_left_unowned, blocks_not_shown_held, blocks_of_folds, describe_after_marks,
-    folds_given_back, owns_only_definite_blocks, with_fold_facts,
+    folds_given_back, owns_only_definite_blocks, with_earlier_names, with_fold_facts,
 };
 mod heap_retirement;
 pub(in crate::kernel) use heap_retirement::{

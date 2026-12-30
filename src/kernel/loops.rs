@@ -1834,11 +1834,9 @@ fn join_loop_exits(
     for (state, facts, obligations, _, _) in &mut exits {
         head.settled_marks.apply(head, state);
         let path = (&*facts, obligations.as_slice());
-        given_up.extend(blocks_given_up_at_exit(
-            head,
-            definitions,
-            state,
-            path,
+        given_up.extend(super::functions::with_earlier_names(
+            blocks_given_up_at_exit(head, definitions, state, path, assumptions),
+            head.entry.resources(),
             assumptions,
         ));
         given_up.extend(state.memory().blocks_freed_since(head.top.memory()));

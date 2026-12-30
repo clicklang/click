@@ -1491,6 +1491,23 @@ fn described_after(
     }
 }
 
+/// `blocks`, each also under the names its start had before the last calls and
+/// loops that kept the cell it was read from. A pointer read back then is to the
+/// same block. The walk back is of a fixed length for each block.
+pub(in crate::kernel) fn with_earlier_names(
+    blocks: Vec<(Address, Option<AllocationSize>)>,
+    held: &ResourceContext,
+    assumptions: &PureFactContext,
+) -> Vec<(Address, Option<AllocationSize>)> {
+    let mut named = Vec::with_capacity(blocks.len());
+    for (start, size) in blocks {
+        let earlier = crate::kernel::eval::names_before_kept_calls(&start, held, assumptions);
+        named.extend(earlier.into_iter().map(|name| (name, size.clone())));
+        named.push((start, size));
+    }
+    named
+}
+
 impl ExecutionState {
     /// Records that `blocks` may have been freed on the way to this state.
     pub(in crate::kernel) fn note_possibly_freed(
