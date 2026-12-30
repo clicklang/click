@@ -3146,6 +3146,7 @@ impl<'a> ResourceReadCollector<'a> {
             | SyntaxTerm::RegionResult(_)
             | SyntaxTerm::RegionAllocation(_)
             | SyntaxTerm::RegionParameter { .. }
+            | SyntaxTerm::RegionResource { .. }
             | SyntaxTerm::ResourceField(_) => {
                 self.decided_by_state();
                 Ok(())

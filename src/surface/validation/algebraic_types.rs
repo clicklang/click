@@ -2426,7 +2426,8 @@ impl AlgebraicValidator<'_> {
             ))),
             SyntaxTerm::RegionResult(_)
             | SyntaxTerm::RegionAllocation(_)
-            | SyntaxTerm::RegionParameter { .. } => Ok(None),
+            | SyntaxTerm::RegionParameter { .. }
+            | SyntaxTerm::RegionResource { .. } => Ok(None),
             SyntaxTerm::Lambda {
                 parameters, body, ..
             } => {
@@ -3653,6 +3654,7 @@ impl GenericValidator<'_> {
             SyntaxTerm::RegionResult(_)
             | SyntaxTerm::RegionAllocation(_)
             | SyntaxTerm::RegionParameter { .. }
+            | SyntaxTerm::RegionResource { .. }
             | SyntaxTerm::MethodCall { .. } => Ok(None),
             SyntaxTerm::Lambda {
                 parameters,

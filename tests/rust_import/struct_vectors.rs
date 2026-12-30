@@ -88,16 +88,26 @@ fn a_dropped_struct_of_a_single_file_gives_up_its_vector() {
 /// A struct's own `Drop` runs before its fields are dropped, and its
 /// contract says nothing of them.
 #[test]
-fn a_destructor_of_a_struct_holding_a_vector_is_refused() {
-    let error = Project::new(
-        "pub struct Log { entries: Vec<u32> }\nimpl Drop for Log { fn drop(&mut self) {} }\npub fn wrapped(v: Vec<u32>) { let log = Log { entries: v }; }",
-    )
-    .refresh()
-    .unwrap_err();
-    assert!(
-        error.contains("destructor of a struct holding a vector"),
-        "{error}"
-    );
+fn a_destructor_of_a_struct_holding_an_indexed_owner_is_refused() {
+    for (ty, owner) in [
+        ("Vec<u32>", "Vec"),
+        (
+            "Option<Result<u32, std::collections::VecDeque<u32>>>",
+            "VecDeque",
+        ),
+    ] {
+        let error = Project::new(&format!(
+            "pub struct Log {{ entries: {ty} }}
+             impl Drop for Log {{ fn drop(&mut self) {{}} }}
+             pub fn wrapped(v: {ty}) {{ let log = Log {{ entries: v }}; }}"
+        ))
+        .refresh()
+        .unwrap_err();
+        assert!(
+            error.contains(&format!("destructor of a struct holding `{owner}`")),
+            "{error}"
+        );
+    }
 }
 
 #[test]

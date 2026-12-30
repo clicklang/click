@@ -201,12 +201,9 @@ impl Elaborator<'_> {
         if let Some(id) = expression.generated_binder() {
             return typing.binding_click_type(&id);
         }
-        // A model field of the view a call's reference parameter binds has
-        // the type its instance's schema declares.
-        if let Some((region, name, accesses)) = region_parameter_read(expression)
-            && let Some(view) =
-                resolve_region_view_read(self.retained_states, region, name, &accesses)
-        {
+        // A model field of an instance a call's region names has the type its
+        // instance's schema declares.
+        if let Some(view) = resolve_region_instance_read(self.retained_states, expression) {
             return view.ok()?.click_type;
         }
 

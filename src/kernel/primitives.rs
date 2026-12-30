@@ -12623,6 +12623,10 @@ pub struct MintLog {
     /// The instance each mint drew its fields for, where they all belong to
     /// one, written by the step that made the mint.
     instances: imbl::HashMap<crate::kernel::model_fields::MintId, InstanceId>,
+    /// The name a called contract gives the resource instance each call mint
+    /// handed back, with that instance: written by the call that made the
+    /// mint. A tactic or lemma application, which runs no call, writes none.
+    handed_back: imbl::HashMap<crate::kernel::model_fields::MintId, (Arc<str>, InstanceId)>,
 }
 
 #[derive(Clone, Debug)]
@@ -12644,6 +12648,15 @@ impl MintLog {
     /// exactly one: one lookup.
     pub fn instance(&self, mint: crate::kernel::model_fields::MintId) -> Option<InstanceId> {
         self.instances.get(&mint).copied()
+    }
+
+    /// The callee contract's name for the resource instance the call mint
+    /// `mint` handed back, with that instance: one lookup.
+    pub fn handed_back(
+        &self,
+        mint: crate::kernel::model_fields::MintId,
+    ) -> Option<&(Arc<str>, InstanceId)> {
+        self.handed_back.get(&mint)
     }
 
     /// What a model-field variable this path minted stands for: one lookup.
@@ -13059,6 +13072,20 @@ impl ExecutionState {
             }
         }
         self.mint_log.record_origins(origins, true);
+    }
+
+    /// Records that the call which made `mint` handed back `identity` as the
+    /// resource its callee's contract names `binder`.
+    pub fn record_handed_back(
+        &mut self,
+        mint: crate::kernel::model_fields::MintId,
+        binder: &str,
+        identity: InstanceId,
+    ) {
+        crate::instrumentation::record_deterministic_work(1);
+        self.mint_log
+            .handed_back
+            .insert(mint, (Arc::from(binder), identity));
     }
 
     /// Stand for a path that went on to `path`: a function-exit frontier
@@ -18317,6 +18344,9 @@ impl ReasoningPolicy {
     pub(super) const READ_BODY_CELLS_FROM_STORAGE: Self = Self(1 << 16);
     /// Evaluate a plain clause as claiming only bytes the state shows written.
     pub(super) const CHECK_WRITTEN_CLAIMS: Self = Self(1 << 17);
+    /// Evaluate the subtraction `defined(b - a)` claims: one fact, however the
+    /// two pointers are written.
+    pub(super) const CLAIM_POINTER_DISTANCE: Self = Self(1 << 18);
 
     pub(super) fn contains(self, choice: Self) -> bool {
         self.0 & choice.0 != 0
