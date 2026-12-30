@@ -6797,9 +6797,9 @@ impl SymbolicMemory {
         }
         let freed = &mut std::sync::Arc::make_mut(&mut self.heap).deallocated_allocations;
         for earlier in crate::kernel::eval::names_before_kept_calls(pointer, kept, assumptions) {
-            freed.insert(earlier, bytes.clone());
+            freed.insert(earlier, Some(bytes.clone()));
         }
-        freed.insert(pointer.clone(), bytes.clone());
+        freed.insert(pointer.clone(), Some(bytes.clone()));
         // Statuses recorded under an aliased spelling of this same allocation
         // die with it: keeping them would let loads through that spelling see
         // uninitialized or zeroed-after-free knowledge nobody retired.
@@ -7547,7 +7547,7 @@ impl SymbolicMemory {
     pub(in crate::kernel) fn blocks_freed_since<'a>(
         &'a self,
         earlier: &'a Self,
-    ) -> impl Iterator<Item = (Address, AllocationSize)> + 'a {
+    ) -> impl Iterator<Item = (Address, Option<AllocationSize>)> + 'a {
         let freed = &self.heap.deallocated_allocations;
         earlier
             .heap
@@ -7587,7 +7587,7 @@ impl SymbolicMemory {
     /// `pointer` also reaches it by ending there, or by a size that is not
     /// constant, if `at_end` is set. A live object can have that address.
     fn heap_allocation_reaching(
-        blocks: &HashedOrdMap<Address, AllocationSize>,
+        blocks: &HashedOrdMap<Address, Option<AllocationSize>>,
         pointer: &Address,
         at_end: bool,
         assumptions: &PureFactContext,
@@ -7601,6 +7601,7 @@ impl SymbolicMemory {
             .entries(blocks)
             .find(|(base, size)| {
                 visited += 1;
+                let bytes = size.as_ref().and_then(AllocationSize::constant_bytes);
                 heap_allocation_may_contain_pointer(base, pointer, assumptions)
                     // The block may start at a place written from `pointer`.
                     || base
@@ -7608,7 +7609,7 @@ impl SymbolicMemory {
                         .and_then(|start| assumptions.indexed_byte_displacement(&start))
                         .is_some_and(|(low, high)| {
                             high <= 0
-                                && size.constant_bytes().map_or(at_end, |size| {
+                                && bytes.map_or(at_end, |size| {
                                     low >= i64::from(!at_end) - i64::from(size)
                                 })
                         })
@@ -7658,7 +7659,7 @@ impl SymbolicMemory {
     /// have.
     fn heap_allocation_equal_to(
         &self,
-        blocks: &HashedOrdMap<Address, AllocationSize>,
+        blocks: &HashedOrdMap<Address, Option<AllocationSize>>,
         pointer: &Address,
         assumptions: &PureFactContext,
         is_live: impl Fn(FreedPlace) -> bool,
@@ -7674,14 +7675,17 @@ impl SymbolicMemory {
                 let bounds = by
                     .as_ref()
                     .and_then(|by| assumptions.indexed_byte_displacement(by));
-                let bytes = size.constant_bytes().map(i64::from);
+                let size = size.as_ref();
+                let bytes = size.and_then(AllocationSize::constant_bytes).map(i64::from);
                 let outside = bounds
                     .is_some_and(|(low, high)| high < 0 || bytes.is_some_and(|size| low > size));
                 let place = FreedPlace {
                     start: bounds == Some((0, 0)),
                     end: match (bounds, bytes) {
                         (Some((low, _)), Some(size)) => low >= size,
-                        _ => by.is_some_and(|by| size.is_displacement(&by, assumptions)),
+                        _ => by.is_some_and(|by| {
+                            size.is_some_and(|size| size.is_displacement(&by, assumptions))
+                        }),
                     },
                 };
                 (!outside && !is_live(place)).then_some(base)
@@ -7709,7 +7713,7 @@ impl SymbolicMemory {
     /// refusals.
     pub(in crate::kernel) fn with_possibly_freed_allocation(
         mut self,
-        (block, bytes): (Address, AllocationSize),
+        (block, bytes): (Address, Option<AllocationSize>),
     ) -> Self {
         if self.heap.deallocated_allocations.contains_key(&block) {
             return self;
@@ -8065,7 +8069,7 @@ impl SymbolicMemory {
             .any(|(_, cell)| cell.keeps_written_machine_producer());
         let heap = std::sync::Arc::make_mut(&mut self.heap);
         heap.reallocating_blocks
-            .insert(pending.old_pointer.clone(), pending.old_bytes.clone());
+            .insert(pending.old_pointer.clone(), Some(pending.old_bytes.clone()));
         heap.pending_reallocations.insert(base.clone(), pending);
         if let Some((prior, bytes)) = prior {
             record_memory_derivation(
