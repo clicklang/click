@@ -1108,6 +1108,7 @@ pub(in crate::surface) fn evaluate_resource_argument_through_kernel(
     contract_environment: ContractEnvironment<'_>,
     state: &ExecutionState,
     result: Option<FixedStateResult<'_>>,
+    definitions: Option<SpecDefinitions<'_>>,
 ) -> Result<crate::kernel::ExecutionValue, ClickError> {
     // Most resource fragments already carry their resolved C spelling.
     // Retain the source expression only where its `program::result` distinction
@@ -1131,7 +1132,7 @@ pub(in crate::surface) fn evaluate_resource_argument_through_kernel(
         state,
         result,
         true,
-        None,
+        definitions,
     )
 }
 
@@ -1175,6 +1176,7 @@ pub(in crate::surface) fn evaluate_expression_with_binding_policy(
                 states.entry_values,
                 states.current_values,
                 result,
+                definitions,
             ),
             StatedForm::ProgramExpression(expression),
         ),

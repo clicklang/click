@@ -2208,6 +2208,7 @@ impl ClauseLowering<'_> {
             self.entry_state,
             self.state,
             self.result,
+            self.parameters.definitions,
         )
         .map_err(|error| error.with_context("could not lower declared resource quantity"))?;
         stored_resource_quantity(quantity)
@@ -2481,6 +2482,7 @@ impl ClauseLowering<'_> {
                             entry_state,
                             state,
                             result,
+                            clause_parameters.definitions,
                         )
                     }
                     .map_err(|error| {
@@ -2695,6 +2697,7 @@ fn evaluate_resource_argument_with_state(
     entry_state: &ExecutionState,
     state: &ExecutionState,
     result: Option<FixedStateResult<'_>>,
+    definitions: Option<SpecDefinitions<'_>>,
 ) -> Result<crate::kernel::ExecutionValue, ClickError> {
     if retained_state == crate::kernel::ResourceStateSource::Entry {
         let (direct, _) =
@@ -2711,10 +2714,10 @@ fn evaluate_resource_argument_with_state(
                     at_exceptional_exit: false,
                     recorded_states: &RecordedStates::new(),
                 },
-                SpecDefinitions::without_structs(
+                definitions.unwrap_or(SpecDefinitions::without_structs(
                     &PredicateEnvironment::new(&[]),
                     &ClickFunctionEnvironment::new(&[]),
-                ),
+                )),
                 &BTreeSet::new(),
             )
             .map_err(ClickError::new)?;
@@ -2727,6 +2730,7 @@ fn evaluate_resource_argument_with_state(
         contract_environment,
         state,
         result,
+        definitions,
     )
 }
 
@@ -2888,6 +2892,19 @@ pub(in crate::surface) fn resource_argument_has_division(argument: &SyntaxTerm) 
         ) || input.any_child(has)
     }
     has(AnalysisInput::Term(argument))
+}
+
+/// Whether a resource argument steps a struct pointer, `bx(a + 1)`. The step
+/// is as wide as the struct, which only the specification lowering knows: the
+/// C evaluator meets such a step already written in bytes.
+pub(in crate::surface) fn resource_argument_steps_a_record(
+    argument: &SyntaxTerm,
+    parameter_type: InterfaceType,
+) -> bool {
+    parameter_type
+        .pointee()
+        .is_some_and(|pointee| pointee.struct_name().is_some())
+        && matches!(argument, SyntaxTerm::Add(..) | SyntaxTerm::Subtract(..))
 }
 
 pub(in crate::surface) fn resource_argument_source(
@@ -3150,6 +3167,7 @@ fn lower_resource_segment_with_values(
             contract_environment,
             state,
             result,
+            None,
         ),
         None => crate::surface::proof::evaluate_resource_fragment_through_kernel(
             expression,
