@@ -1019,6 +1019,9 @@ struct EqualityGraphState {
     /// Freed bases, each after its name, that an equality has put among the
     /// caller's pointers since the last query, which files their places.
     freed_outside: Vec<(Address, Address)>,
+    /// For a class, a pointer that a fact puts it at some displacement from
+    /// without naming the displacement, as `exists k { result == a + k }` does.
+    open_anchors: crate::persistent::PersistentMap<AddressBase, Address>,
     loads: crate::persistent::PersistentMap<AddressBase, LoadApplication>,
     uses: crate::persistent::PersistentMap<
         AddressBase,
@@ -1804,6 +1807,34 @@ impl EqualityGraph {
             .and_then(|offset| offset.to_offset_term())
             .map(|offset| Address::new(block, offset))
             .unwrap_or_else(|| pointer.clone())
+    }
+
+    /// File that a fact puts `placed` in the object of `base`, at a
+    /// displacement it does not name. The first such object of a class stays.
+    pub(in crate::kernel) fn admit_open_place(&self, placed: &AddressBase, base: &Address) {
+        let mut state = self.state.lock().expect("equality graph");
+        let root = state.find(placed).0;
+        let origin = state.find(&base.base).0;
+        let base = match state.open_anchors.get(&origin) {
+            Some(known) => known.clone(),
+            None => base.object_base(),
+        };
+        if root != state.find(&AddressBase::ExternalArgument).0
+            && root != state.find(&base.base).0
+            && !state.open_anchors.contains_key(&root)
+        {
+            state.open_anchors.insert(root, base);
+        }
+    }
+
+    /// A pointer into the object that a fact puts `pointer` in without naming
+    /// the place, as [`Self::admit_open_place`] filed it. One lookup.
+    pub(in crate::kernel) fn open_place(&self, pointer: &Address) -> Option<Address> {
+        let state = self.state.lock().expect("equality graph");
+        state
+            .open_anchors
+            .get(&state.find(&pointer.base).0)
+            .cloned()
     }
 
     /// Re-express one known address in a selected block's coordinates. This
@@ -4214,7 +4245,17 @@ impl EqualityGraphState {
         self.storage_anchors.remove(&moved);
         let freed = self.freed_anchors.get(&moved).cloned();
         self.freed_anchors.remove(&moved);
+        let open = self.open_anchors.get(&moved).cloned();
+        self.open_anchors.remove(&moved);
         let outside = self.find(&AddressBase::ExternalArgument).0;
+        if outside == moved || outside == kept {
+            // The caller's pointers share a class but not one object.
+            self.open_anchors.remove(&kept);
+        } else if let Some(open) = open
+            && !self.open_anchors.contains_key(&kept)
+        {
+            self.open_anchors.insert(kept.clone(), open);
+        }
         if outside == moved || outside == kept {
             self.freed_outside.extend(freed);
             self.freed_outside

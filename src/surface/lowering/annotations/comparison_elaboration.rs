@@ -3990,6 +3990,15 @@ impl Elaborator<'_> {
                 address: boxed_native(address),
             };
         }
+        // A match arm (and a raised Boolean observation) can contain a
+        // predicate member. Keep a forwarded observation opaque, but at
+        // a concrete type observe the selected predicate in this state.
+        if let SyntaxTerm::Call { name, arguments } = &term
+            && let Some(member) = self.definitions.predicates.get(name)
+            && member.body().is_none()
+        {
+            return self.predicate_value(member, arguments, typing);
+        }
         // An application of a Click function that returns a C value, as
         // lowering reads it.
         if let SyntaxTerm::Call { name, arguments } = &term
@@ -5923,6 +5932,63 @@ impl Elaborator<'_> {
         }
     }
 
+    fn opaque_predicate(
+        &self,
+        predicate: &PredicateDefinition,
+        arguments: &CallArguments,
+        typing: &TypingEnvironment<'_>,
+    ) -> SurfaceTerm {
+        match FunctionEntry::new(
+            predicate.opaque_observation(),
+            &self.definitions.functions.datatypes,
+        ) {
+            FunctionEntry::Value(definition) => SurfaceTerm::NativeApply {
+                arguments: self.surface_arguments(
+                    &definition.source,
+                    arguments.values.clone(),
+                    typing,
+                ),
+                definition,
+            },
+            FunctionEntry::Template(_) => SurfaceTerm::Refused {
+                message: format!(
+                    "predicate `{}` needs first-order arguments",
+                    predicate.name()
+                ),
+            },
+        }
+    }
+
+    fn predicate_value(
+        &self,
+        member: &PredicateDefinition,
+        arguments: &CallArguments,
+        typing: &TypingEnvironment<'_>,
+    ) -> SurfaceTerm {
+        let definition = match self.instantiate_predicate_for_call(member, arguments, typing) {
+            Some(Ok(definition)) => definition,
+            Some(Err(message)) => return SurfaceTerm::Refused { message },
+            None => {
+                return SurfaceTerm::Refused {
+                    message: format!("cannot infer the type argument for `{}`", member.name()),
+                };
+            }
+        };
+        if definition.body().is_none() {
+            return self.opaque_predicate(&definition, arguments, typing);
+        }
+        let Some(condition) = self.inlined_predicate(definition, arguments, typing) else {
+            return SurfaceTerm::Refused {
+                message: format!("use `{}` as a proposition", member.name()),
+            };
+        };
+        SurfaceTerm::NativeIf {
+            condition: Box::new(condition),
+            then_branch: Box::new(self.native_surface_term(bool_literal(true), typing)),
+            else_branch: Box::new(self.native_surface_term(bool_literal(false), typing)),
+        }
+    }
+
     /// A user predicate applied to its arguments, as lowering applies it
     /// when every parameter is a C value: an array reference, viewed as
     /// the parameter's own elements when its elements are of the other
@@ -5943,6 +6009,14 @@ impl Elaborator<'_> {
             Ok(definition) => definition,
             Err(message) => return Some(SurfaceProposition::Refused { message }),
         };
+        if definition.body().is_none() {
+            return Some(SurfaceProposition::Comparison {
+                kind: ComparisonKind::Native,
+                left: self.opaque_predicate(&definition, arguments, typing),
+                operator: ComparisonOperator::Equal,
+                right: self.native_surface_term(bool_literal(true), typing),
+            });
+        }
         // A slice carries an address and a count, but no memory version.
         // Elaborate the body at the call so reads through its data pointer
         // acquire their array read points here. A deferred value-only
@@ -6030,7 +6104,7 @@ impl Elaborator<'_> {
             })
             .collect::<Option<Vec<_>>>()?;
         let scope = predicate_scope::PredicateScope::new(definition.parameters());
-        let body = self.elaborate_clause(definition.body(), &TypingEnvironment::in_scope(&scope));
+        let body = self.elaborate_clause(definition.body()?, &TypingEnvironment::in_scope(&scope));
         Some(SurfaceProposition::InlinedPredicate {
             definition: Box::new(definition),
             arguments,
