@@ -581,7 +581,9 @@ impl MutexStorageIndex {
                             mutex,
                             *bytes,
                         )
-                    }));
+                    }))
+                    || (allocation.constant_end().is_none()
+                        && assumptions.proves_stated_range_separation(allocation, mutex, *bytes));
             if disjoint != Some(true) && !stated_separation {
                 return Some(if disjoint == Some(false) {
                     super::RuntimeError::MutexStorageInUse {
@@ -2485,13 +2487,20 @@ impl MutexLedger {
                     super::functions::call_kept_ownership(&kept_owners(), definitions, assumptions)
                         .keeping_cells()
                 });
-            state.memory().clone().with_call_memory_havoc(
-                budget
-                    .allocate_kernel_variable()
-                    .map_err(|_| "protected memory forgetting exceeded its budget")?,
+            super::functions::without_given_written_records(
+                state.memory().clone().with_call_memory_havoc(
+                    budget
+                        .allocate_kernel_variable()
+                        .map_err(|_| "protected memory forgetting exceeded its budget")?,
+                    &ranges,
+                    assumptions,
+                    kept.as_ref(),
+                ),
+                invariant,
                 &ranges,
-                assumptions,
                 kept.as_ref(),
+                definitions,
+                assumptions,
             )
         };
         site.install(state, memory, &ranges, assumptions);

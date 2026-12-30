@@ -28,6 +28,8 @@
 //!
 //! Every other token is kept, with its position.
 
+use super::contract_bindings::{Binding, Syntax, bind};
+use super::contract_types::ContractType;
 use super::cpp_syntax::cpp_path_at;
 use super::rust_trait_objects::{Spanned, error_at, is_ident, matching};
 use super::*;
@@ -39,10 +41,11 @@ struct Block {
     end: usize,
     /// The index after the template parameter list's `>`.
     head_start: usize,
-    /// The index of its clause block's closing brace.
-    clauses_end: usize,
     /// Its template parameters.
     names: Vec<TemplateParameter>,
+    /// A template extent has its source spelling inside template arguments.
+    in_arguments: BTreeSet<usize>,
+    bindings: Vec<Binding>,
     /// Its method's parameters' names, by position, `None` for one the head
     /// does not name.
     parameters: Vec<Option<String>>,
@@ -202,12 +205,39 @@ fn block_at(
     {
         end = matching(source, end + 1).ok_or_else(unterminated)? + 1;
     }
+    let mut in_arguments = BTreeSet::new();
+    if names.iter().any(|parameter| parameter.value) {
+        let mut at = head_start;
+        while at < clauses_end {
+            if matches!(plain[at], Token::Ident(_))
+                && plain[at + 1] == Token::LessThan
+                && let Some((_, end)) =
+                    super::cpp_syntax::template_arguments_at(plain, at + 1, true)
+            {
+                in_arguments.extend(at + 2..end);
+                at = end;
+            } else {
+                at += 1;
+            }
+        }
+    }
+    let types = names
+        .iter()
+        .map(|parameter| parameter.name.clone())
+        .collect::<Vec<_>>();
+    let bindings = bind(
+        &source[head_start..=clauses_end],
+        &types,
+        &parameters,
+        Syntax::Cpp,
+    );
     Ok(Some((
         crate::languages::cpp::names::path_name(&segments),
         Block {
             end,
             head_start,
-            clauses_end,
+            in_arguments,
+            bindings,
             names,
             parameters,
             constant,
@@ -261,8 +291,10 @@ pub(super) fn template_parameters(
     close: usize,
 ) -> Option<Vec<TemplateParameter>> {
     let mut parameters = Vec::<TemplateParameter>::new();
+    let mut seen = BTreeSet::new();
     let mut at = open + 1;
     while at < close {
+        crate::instrumentation::record_deterministic_work(1);
         let word = |offset: usize, word: &str| is_ident(source.get(at + offset), word);
         let (value, kind) = if word(0, "class") || word(0, "typename") || word(0, "size_t") {
             (word(0, "size_t"), 1)
@@ -280,7 +312,7 @@ pub(super) fn template_parameters(
         let Some((Token::Ident(name), _)) = source.get(at) else {
             return None;
         };
-        if parameters.iter().any(|parameter| &parameter.name == name) {
+        if !seen.insert(name) {
             return None;
         }
         parameters.push(TemplateParameter {
@@ -311,110 +343,61 @@ fn instance(
     parameters: &[String],
 ) -> Result<Vec<Spanned>, ClickError> {
     let position = source[start].1.clone();
-    let mut substitution = BTreeMap::new();
-    let mut values = BTreeMap::new();
+    // Resolve each argument once. Extents are values in expressions
+    // and decimal template arguments in the source identity.
+    let mut actual = Vec::with_capacity(arguments.len());
     for (parameter, argument) in block.names.iter().zip(arguments) {
-        if !parameter.value {
-            substitution.insert(&parameter.name, argument);
-            continue;
+        if parameter.value {
+            let value = argument.parse::<u64>().map_err(|_| {
+                error_at(
+                    &position,
+                    format!(
+                        "the instance's argument `{argument}` for `{}` is not an extent",
+                        parameter.name
+                    ),
+                )
+            })?;
+            actual.push((tokenizer::tokenize(argument, None)?.0, Some(value)));
+        } else {
+            actual.push((ContractType::atom(argument.as_str()).tokens()?, None));
         }
-        let value = argument.parse::<u64>().map_err(|_| {
-            error_at(
-                &position,
-                format!(
-                    "the instance's argument `{argument}` for `{}` is not an extent",
-                    parameter.name
-                ),
-            )
-        })?;
-        // Clang prints an extent in a template argument list as a number.
-        let (printed, _) = tokenizer::tokenize(argument, None)?;
-        values.insert(parameter.name.as_str(), (value, printed));
     }
-    // The indices inside a template argument list, `Buf<T, N>`, where a
-    // value is written as Clang prints it.
-    let plain = source[..=block.clauses_end]
+    let renaming = block
+        .parameters
         .iter()
-        .map(|(token, _)| token.clone())
+        .zip(parameters)
+        .map(|(generic, instance)| {
+            (block.parameters.len() == parameters.len()
+                && !instance.is_empty()
+                && generic.as_ref().is_some_and(|name| name != instance))
+            .then_some(instance.as_str())
+        })
         .collect::<Vec<_>>();
-    let mut in_arguments = BTreeSet::new();
-    if !values.is_empty() {
-        for at in block.head_start..block.clauses_end {
-            if matches!(plain[at], Token::Ident(_))
-                && plain[at + 1] == Token::LessThan
-                && let Some((_, end)) =
-                    super::cpp_syntax::template_arguments_at(&plain, at + 1, true)
-            {
-                in_arguments.extend(at + 2..end);
-            }
-        }
-    }
-    // A named instance parameter supplies its spelling. An unnamed external
-    // parameter takes the written contract's name when its head is checked.
-    let renaming = if block.parameters.len() == parameters.len() {
-        block
-            .parameters
-            .iter()
-            .zip(parameters)
-            .filter_map(|(generic, instance)| {
-                generic
-                    .as_ref()
-                    .filter(|generic| !instance.is_empty() && *generic != instance)
-                    .map(|generic| (generic.as_str(), instance.as_str()))
-            })
-            .collect::<BTreeMap<_, _>>()
-    } else {
-        BTreeMap::new()
-    };
-    let mut tokens = vec![(Token::Ident("extern".into()), position.clone())];
+    let reserved = renaming.iter().flatten().copied().collect::<BTreeSet<_>>();
+    let mut tokens = vec![(Token::Ident("extern".into()), position)];
     // A pure virtual method's generic block is already `extern`.
-    let head_start =
-        block.head_start + usize::from(is_ident(source.get(block.head_start), "extern"));
-    for (at, (token, position)) in source
-        .iter()
-        .enumerate()
-        .take(block.clauses_end + 1)
-        .skip(head_start)
-    {
-        // A member or path segment of a parameter's spelling is not the
-        // parameter.
-        let member = matches!(
-            source.get(at.wrapping_sub(1)).map(|(token, _)| token),
-            Some(Token::Dot | Token::Arrow | Token::ColonColon)
-        );
-        match token {
-            Token::Ident(word) if !member && values.contains_key(word.as_str()) => {
-                let (value, printed) = &values[word.as_str()];
-                if in_arguments.contains(&at) {
-                    tokens.extend(
-                        printed
-                            .iter()
-                            .map(|token| (token.clone(), position.clone())),
-                    );
+    let skip = usize::from(is_ident(source.get(block.head_start), "extern"));
+    for (offset, binding) in block.bindings.iter().enumerate().skip(skip) {
+        let at = block.head_start + offset;
+        let (token, position) = &source[at];
+        let token = match *binding {
+            Binding::Type(slot) => {
+                let (printed, extent) = &actual[slot];
+                if let Some(value) = extent
+                    && !block.in_arguments.contains(&at)
+                {
+                    Token::UInt64Number(*value)
                 } else {
-                    tokens.push((Token::UInt64Number(*value), position.clone()));
+                    tokens.extend(printed.iter().cloned().map(|t| (t, position.clone())));
+                    continue;
                 }
             }
-            Token::Ident(word) if substitution.contains_key(word) => {
-                for (index, part) in substitution[word].split("::").enumerate() {
-                    if index > 0 {
-                        tokens.push((Token::ColonColon, position.clone()));
-                    }
-                    for word in part.split_whitespace() {
-                        tokens.push((Token::Ident(word.to_string()), position.clone()));
-                    }
-                }
+            Binding::Value(slot) if let Some(Some(name)) = renaming.get(slot) => {
+                Token::Ident((*name).into())
             }
-            Token::Ident(word) if !member && renaming.contains_key(word.as_str()) => {
-                tokens.push((
-                    Token::Ident(renaming[word.as_str()].into()),
-                    position.clone(),
-                ));
-            }
-            Token::Ident(word)
-                if !member
-                    && renaming.values().any(|name| name == word)
-                    && !renaming.contains_key(word.as_str()) =>
+            Binding::Local
+                if let Token::Ident(word) = token
+                    && reserved.contains(word.as_str()) =>
             {
                 return Err(error_at(
                     position,
@@ -424,8 +407,9 @@ fn instance(
                     ),
                 ));
             }
-            token => tokens.push((token.clone(), position.clone())),
-        }
+            _ => token.clone(),
+        };
+        tokens.push((token, position.clone()));
     }
     Ok(tokens)
 }

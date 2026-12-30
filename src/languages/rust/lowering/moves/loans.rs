@@ -794,7 +794,9 @@ impl<'a> Loans<'a> {
 fn holds_exclusive(cx: &Context<'_>, ty: &Type) -> bool {
     match ty {
         Type::Reference { mutable, .. } => *mutable,
-        Type::Borrowed { constructor, .. } => !matches!(constructor.as_str(), "Iter" | "SliceRef"),
+        Type::Borrowed { constructor, .. } => {
+            crate::languages::rust::standard_library::handle(constructor).is_none_or(|h| h.mutable)
+        }
         Type::Tuple { components } => components.iter().any(|ty| holds_exclusive(cx, ty)),
         Type::Enum { name } => {
             cx.loan_carriers.contains(name.as_str()) && !ty.is_optional_shared_reference()
@@ -865,7 +867,7 @@ fn hidden_loans<'a>(cx: &Context<'_>, written: &'a Type, given: &Type, names: &m
         (Type::Reference { pointee: a, .. }, Type::Reference { pointee: b, .. })
         | (Type::Box { pointee: a }, Type::Box { pointee: b })
         | (Type::Slice { element: a }, Type::Slice { element: b })
-        | (Type::Vec { element: a }, Type::Vec { element: b })
+        | (Type::Collection { element: a, .. }, Type::Collection { element: b, .. })
         | (Type::Borrowed { element: a, .. }, Type::Borrowed { element: b, .. }) => {
             hidden_loans(cx, a, b, names);
         }
@@ -891,7 +893,7 @@ fn mentions(ty: &Type, name: &str) -> bool {
         Type::Reference { pointee: inner, .. }
         | Type::Box { pointee: inner }
         | Type::Slice { element: inner }
-        | Type::Vec { element: inner }
+        | Type::Collection { element: inner, .. }
         | Type::Borrowed { element: inner, .. } => mentions(inner, name),
         Type::Tuple { components } => components.iter().any(|ty| mentions(ty, name)),
         Type::TraitObject => true,

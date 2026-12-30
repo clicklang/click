@@ -62,7 +62,9 @@ fn nested_value_lowering_uses_the_selected_rust_instances() {
             .value_type
             .resource_type_name()
             .unwrap();
-        let vector = carriers[&super::super::names::vec_type_name(&element)];
+        let vector = carriers[&super::super::names::indexed_path(&["Vec"])
+            .unwrap()
+            .instance(&element)];
         assert_eq!(
             vector.primitive_instance().unwrap().arguments(),
             &[carriers[&element].algebraic_type().value_type()]
@@ -247,7 +249,8 @@ fn shared_element_loans_follow_selected_uses() {
     let inputs = vec![
         place(
             "v".into(),
-            shared(Type::Vec {
+            shared(Type::Collection {
+                constructor: "Vec".into(),
                 element: Box::new(Type::U32),
             }),
         ),

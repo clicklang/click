@@ -4,6 +4,65 @@ use crate::kernel::IntegerComparisonOperator as Op;
 use crate::kernel::{LoadKind, ProgramPoint, StoredConditionTerm};
 use crate::kernel::{OffsetTree, OffsetView};
 
+/// Look only at the relation and its two operand roots. In particular, a
+/// failed probe before CloseByFact must not raise or lower the whole goal.
+fn conditional_disequality(goal: &Proposition) -> Option<(Proposition, [Proposition; 2])> {
+    use crate::kernel::{KernelTerm, KernelTermNode as Node};
+    let Proposition::ConditionIs(condition, truth) = goal else {
+        return None;
+    };
+    let comparison = condition.producer_view().root().node();
+    let arguments = match (comparison, *truth) {
+        (
+            Node::BoolCompare {
+                relation: CompareRelation::Equal,
+                arguments,
+                ..
+            }
+            | Node::IntegerCompare {
+                operator: Op::Equal,
+                arguments,
+            }
+            | Node::BoolEqual { arguments },
+            false,
+        )
+        | (
+            Node::IntegerCompare {
+                operator: Op::NotEqual,
+                arguments,
+            },
+            true,
+        ) => arguments,
+        _ => return None,
+    };
+    let (choice, arms) = match (arguments[0].node(), arguments[1].node()) {
+        (Node::If { .. }, Node::If { .. }) => return None,
+        (Node::If { arguments: arms }, _) => (&arguments[0], arms),
+        (_, Node::If { arguments: arms }) => (&arguments[1], arms),
+        _ => return None,
+    };
+    let [guard, yes, no] = arms;
+    let equation = |arm: &KernelTerm| {
+        let sides = [choice.clone(), arm.clone()];
+        let equality = match comparison {
+            Node::BoolCompare { format, .. } => {
+                KernelTerm::boolean_comparison_raw(*format, CompareRelation::Equal, sides)
+            }
+            Node::IntegerCompare { .. } => KernelTerm::integer_comparison(Op::Equal, sides).ok()?,
+            Node::BoolEqual { .. } => KernelTerm::boolean_equal_raw(sides),
+            _ => unreachable!("selected comparison"),
+        };
+        Some(Proposition::condition_is(
+            StoredConditionTerm::from_root(equality)?,
+            true,
+        ))
+    };
+    Some((
+        Proposition::condition_is(StoredConditionTerm::from_root(guard.clone())?, true),
+        [equation(yes)?, equation(no)?],
+    ))
+}
+
 // An implication's premise can simplify to literal true. The kernel
 // permits an explicit equality which lowers to true to be vacuous, but
 // the literal itself gives the planner no endpoints for `rewrite(x, y)».
@@ -558,6 +617,54 @@ fn observed_reordered_indicator_sum(surface: &SyntaxProposition) -> Option<Synta
         operator: ComparisonOperator::Equal,
         right: observe(right),
     })
+}
+
+/// The base of a written element address. Raising can spell one as either
+/// `&p[i]` or `p + i`; the kernel checks the actual displacements.
+fn element_address_base(expression: &SyntaxTerm) -> Option<&ProgramExpression> {
+    match expression {
+        SyntaxTerm::ProgramExpression(ProgramExpression::AddressOf(target))
+            if let ProgramExpression::Index(base, _) = target.as_ref() =>
+        {
+            Some(base)
+        }
+        SyntaxTerm::ProgramExpression(ProgramExpression::Add(base, _)) => Some(base),
+        SyntaxTerm::Add(base, _) if let SyntaxTerm::ProgramExpression(base) = base.as_ref() => {
+            Some(base)
+        }
+        // The address of element zero raises as the base itself.
+        SyntaxTerm::ProgramExpression(base @ ProgramExpression::Variable(_)) => Some(base),
+        _ => None,
+    }
+}
+
+/// The base of the array one element of which a written descriptor names:
+/// `p` for `memory(p[i])` and for `memory((p + i)[0..1])`. The caller has
+/// read from the kernel goal that the range is one element.
+fn element_resource_base(resource: &ResourceSubject) -> Option<SyntaxTerm> {
+    match resource {
+        ResourceSubject::SavedMemory {
+            base, end: None, ..
+        } => Some(base.clone()),
+        ResourceSubject::SavedMemory { base, .. } => range_base(base),
+        ResourceSubject::Memory(segment) => match &segment.surface {
+            ContractSegmentSurface::Range { base, .. } => range_base(base),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn range_base(mut base: &SyntaxTerm) -> Option<SyntaxTerm> {
+    // A generated range casts its address to the pointer type of its elements.
+    while let SyntaxTerm::CUnary {
+        operand,
+        op: CUnaryOp::Cast(_),
+    } = base
+    {
+        base = operand;
+    }
+    element_address_base(base).map(|base| SyntaxTerm::ProgramExpression(base.clone()))
 }
 
 fn is_field_observation(term: &SyntaxTerm) -> bool {
@@ -4059,7 +4166,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                             Some(proof) => Some(proof),
                             None => match crate::surface::proof::ProofSearch::try_element_address_disequality(search_input)? {
                                 Some(proof) => Some(proof),
-                                None => crate::surface::proof::ProofSearch::try_conditional_premises(search_input)?,
+                                None => match crate::surface::proof::ProofSearch::try_element_separation(search_input)? {
+                                    Some(proof) => Some(proof),
+                                    None => crate::surface::proof::ProofSearch::try_conditional_premises(search_input)?,
+                                },
                             },
                         },
                     },
@@ -4250,26 +4360,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_element_address_disequality");
-        /// Raising an element address can spell it as either &p[i] or
-        /// p + i. The kernel checks the actual displacements below.
-        fn element_address_base(expression: &SyntaxTerm) -> Option<&ProgramExpression> {
-            match expression {
-                SyntaxTerm::ProgramExpression(ProgramExpression::AddressOf(target))
-                    if let ProgramExpression::Index(base, _) = target.as_ref() =>
-                {
-                    Some(base)
-                }
-                SyntaxTerm::ProgramExpression(ProgramExpression::Add(base, _)) => Some(base),
-                SyntaxTerm::Add(base, _)
-                    if let SyntaxTerm::ProgramExpression(base) = base.as_ref() =>
-                {
-                    Some(base)
-                }
-                // The address of element zero raises as the base itself.
-                SyntaxTerm::ProgramExpression(base @ ProgramExpression::Variable(_)) => Some(base),
-                _ => None,
-            }
-        }
         let goal_spelling = search_input.goal_spelling();
         let (Some(goal), Some(surface_goal)) = (search_input.goal(), goal_spelling.as_ref()) else {
             return Ok(None);
@@ -4296,6 +4386,70 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         if base != other_base {
             return Ok(None);
         }
+        Self::try_element_law(
+            search_input,
+            "click::separation::distinct_elements",
+            SyntaxTerm::ProgramExpression(base.clone()),
+            (left, right, format),
+        )
+    }
+
+    /// Proves `separate(memory(p[i]), memory(p[j]))` from `i != j` as
+    /// [`Self::try_element_address_disequality`] proves its goal, with
+    /// `apply(click::separation::separate_elements(p, i, j))`. The goal may
+    /// also write an element as the range `(p + i)[0..1]`, as a call that
+    /// borrows it does.
+    pub(in crate::surface::proof) fn try_element_separation(
+        search_input: &Proof<'a>,
+    ) -> Result<Option<Proof<'a>>, ClickError> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("try_element_separation");
+        let goal_spelling = search_input.goal_spelling();
+        let (Some(mut goal), Some(SyntaxProposition::Separate { left, right })) =
+            (search_input.goal(), goal_spelling.as_ref())
+        else {
+            return Ok(None);
+        };
+        // Resource lowering appends formation conditions to the stated fact.
+        while let Proposition::And(stated, _) = goal {
+            goal = stated;
+        }
+        let Some(indices) =
+            crate::kernel::search::store_separation::element_separation_indices(goal)
+        else {
+            return Ok(None);
+        };
+        let (Some(base), Some(other_base)) =
+            (element_resource_base(left), element_resource_base(right))
+        else {
+            return Ok(None);
+        };
+        if base != other_base {
+            return Ok(None);
+        }
+        Self::try_element_law(
+            search_input,
+            "click::separation::separate_elements",
+            base,
+            indices,
+        )
+    }
+
+    /// States that two element indices differ, proved by `close()`, applies
+    /// the law about the elements of `base` they select, and closes the goal
+    /// from its conclusion.
+    fn try_element_law(
+        search_input: &Proof<'a>,
+        law: &str,
+        base: SyntaxTerm,
+        (left, right, format): (
+            crate::kernel::SharedMachineIntegerTerm,
+            crate::kernel::SharedMachineIntegerTerm,
+            crate::kernel::MachineIntegerType,
+        ),
+    ) -> Result<Option<Proof<'a>>, ClickError> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("try_element_law");
         let Some(_scope) = SolveFallbackScope::enter(SolveFallback::ElementAddress) else {
             return Ok(None);
         };
@@ -4312,11 +4466,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         else {
             return Ok(None);
         };
-        let arguments = vec![
-            SyntaxTerm::ProgramExpression(base.clone()),
-            i.clone(),
-            j.clone(),
-        ];
+        let arguments = vec![base, i.clone(), j.clone()];
         let Some(scope) =
             attempt::candidate_outcome(search_input.driver().open_have(indices_differ.clone()))?
         else {
@@ -4331,7 +4481,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         // The application proves what remains: that the elements lie within one
         // 2^64-byte span, unless the index format alone says so.
         let application = TheoremApplication {
-            name: "click::separation::distinct_elements".into(),
+            name: law.into(),
             arguments: separation_index_arguments(arguments).into(),
         };
         let Some(applied) =
@@ -7433,48 +7583,48 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             .flatten()
     }
 
-    /// Split only the written outer conditional. Each arm rewrites through
-    /// its guard and must close using the checked facts at that arm.
+    /// Split the one outer conditional and prove its selected arm equation.
+    /// The split and rewrite use the kernel terms. Only the certificate needs
+    /// spellings for the guard and the two equations.
     fn try_conditional_disequality_cases(input: &Proof<'a>) -> Option<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_conditional_disequality_cases");
-        let goal_spelling = input.goal_spelling();
-        let SyntaxProposition::Comparison {
-            left,
-            operator: ComparisonOperator::NotEqual,
-            right,
-        } = goal_spelling.as_ref()?
-        else {
-            return None;
-        };
-        let guard = match (left, right) {
-            (SyntaxTerm::If { .. }, SyntaxTerm::If { .. }) => return None,
-            (SyntaxTerm::If { condition, .. }, _) | (_, SyntaxTerm::If { condition, .. }) => {
-                condition.as_ref()
-            }
-            _ => return None,
-        };
-        if input.facts().contains(input.goal()?) {
+        let goal = input.goal()?;
+        let (guard, equations) = conditional_disequality(goal)?;
+        if input.facts().contains(goal) {
             return None;
         }
-        let (mut proof, split, ids) = input.split_focused_if(guard.clone()).ok()?;
+        let condition = input.structural_proposition_candidate(&guard)?;
+        let (mut proof, split, ids) = input.split_focused_if_kernel(guard).ok()?;
         let marker = proof.checkpoint();
-        let negation = SyntaxProposition::Not(Box::new(guard.clone()));
-        for (id, guard) in ids.into_iter().zip([guard, &negation]) {
+        for (id, kernel) in ids.into_iter().zip(equations) {
             let arm = proof.focus_branch(id).ok()?;
-            let guard = arm
-                .cite_premise(guard.clone(), "conditional comparison guard")
+            let spelling = arm.structural_proposition_candidate(&kernel)?;
+            let have = arm
+                .driver()
+                .open_have_kernel(kernel.clone(), spelling.clone())
                 .ok()?;
-            let (rewritten, _) = Self::rewrite_conditional_arms_using(&arm, &[guard]).ok()??;
+            let proved = have
+                .driver()
+                .apply_step(ProofStep::CloseByFact)
+                .ok()?
+                .join()
+                .ok()?;
+            if proved.focused_discharged() {
+                proof = proved;
+                continue;
+            }
+            let rewritten = proved
+                .driver()
+                .apply_cited_rewrite(&CitedPremise { kernel, spelling })
+                .ok()?;
             proof = if rewritten.focused_discharged() {
                 rewritten
             } else {
                 rewritten.driver().apply_step(ProofStep::CloseByFact).ok()?
             };
         }
-        proof
-            .join_focused_if(&marker, split, ids, guard.clone())
-            .ok()
+        proof.join_focused_if(&marker, split, ids, condition).ok()
     }
 
     /// Establish the first outcome conditional's written guard when its
@@ -7654,11 +7804,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let Some(spelling) = proof.revealed_equation(kernel) else {
             return Ok(None);
         };
-        // The recorded definition can keep a `match` over a constructor that
-        // its written form lowers to the selected arm. Rewrite by the written
-        // form, so the goal searched from here is the one replay reaches.
-        let step = ProofStep::Rewrite(spelling.clone());
-        attempt::candidate_outcome(proof.driver().apply_step(step))
+        // The immediately preceding reveal supplies the checked equation.
+        attempt::candidate_outcome(proof.driver().apply_cited_rewrite(&CitedPremise {
+            kernel: kernel.clone(),
+            spelling: spelling.clone(),
+        }))
     }
 
     /// Tries the finite set of function applications already present in the
@@ -7915,18 +8065,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 };
                 // A reveal keeps this level's goal as written. Substitute its
                 // equation before the closer checks the selected arm.
-                if let Some(equation) = nested
-                    .body()
-                    .checked_facts()
-                    .last()
-                    .and_then(|fact| nested.body().revealed_equation(fact))
-                    && let Some(rewritten) = attempt::candidate_outcome(
-                        nested
-                            .driver()
-                            .apply_step(ProofStep::Rewrite(equation.clone())),
-                    )?
-                {
-                    nested = rewritten;
+                if let Some(rewritten) = Self::try_rewrite_revealed_equation(nested.body())? {
+                    nested = nested.driver().with_checked_body(rewritten);
                 }
                 if !nested.is_complete() {
                     // `close()` decides a level a constructor states; a
@@ -8023,11 +8163,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             }
             matches!(right, SyntaxTerm::AlgebraicConstructor { .. })
         };
-        let mut constructor_equations: Vec<SyntaxProposition> = introduced_surfaces
-            .iter()
-            .filter(|surface| is_constructor_equation(surface))
-            .cloned()
-            .collect();
+        let mut constructor_equations: Vec<(SyntaxProposition, Option<Proposition>)> =
+            introduced_surfaces
+                .iter()
+                .filter(|surface| is_constructor_equation(surface))
+                .map(|surface| (surface.clone(), None))
+                .collect();
         let mut fact_equations_gathered = false;
         let mut proof = search_input.clone();
         // Each step lowers the whole goal again, and the goal grows with each
@@ -8074,7 +8215,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         )
                 {
                     for equality in equalities.iter().take(CONSTRUCTOR_EVALUATION_FACTS) {
-                        if let Some((_, surface)) =
+                        if let Some((kernel, surface)) =
                             crate::surface::proof::ProofSearch::resolve_solve_premises(
                                 &(proof),
                                 std::slice::from_ref(equality),
@@ -8082,20 +8223,26 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                             )
                             .and_then(|mut spelled| spelled.pop())
                             && is_constructor_equation(&surface)
-                            && !constructor_equations.contains(&surface)
+                            && !constructor_equations.iter().any(|(s, _)| s == &surface)
                         {
-                            constructor_equations.push(surface);
+                            constructor_equations.push((surface, Some(kernel)));
                         }
                     }
                 }
             }
             if next.is_none() {
-                for equation in &constructor_equations {
-                    if let Some(rewritten) = attempt::candidate_outcome(
-                        proof
+                for (equation, kernel) in &constructor_equations {
+                    let result = match kernel {
+                        Some(kernel) => proof.driver().apply_cited_rewrite(&CitedPremise {
+                            kernel: kernel.clone(),
+                            spelling: equation.clone(),
+                        }),
+                        None => proof
                             .driver()
                             .apply_step(ProofStep::Rewrite(equation.clone())),
-                    )? && rewritten.goal() != proof.goal()
+                    };
+                    if let Some(rewritten) = attempt::candidate_outcome(result)?
+                        && rewritten.goal() != proof.goal()
                     {
                         next = Some(rewritten);
                         break;
@@ -9817,11 +9964,19 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 selector,
                 proposition: Box::new(surface_goal.clone()),
             };
-            match crate::surface::proof::ProofSearch::try_fixed_state_fact_transport(
+            // Both lookups use exactly this point on the same immutable input.
+            let Ok(source_fact) =
+                search_input.lower_surface_proposition(&source, "known transport source")
+            else {
+                check_verification_deadline()?;
+                continue;
+            };
+            match Self::fact_transport_candidate_search(
                 search_input,
                 &source,
                 surface_goal,
                 std::iter::once(source.clone()),
+                &source_fact,
             ) {
                 Ok(Some(proof)) if proof.is_complete() => return Ok(Some(proof)),
                 Ok(_) => {}
@@ -9831,7 +9986,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             }
             if let Some(proof) = crate::surface::proof::ProofSearch::try_projected_state_transport(
                 search_input,
-                &source,
+                &source_fact,
                 surface_goal,
             )? {
                 return Ok(Some(proof));
@@ -9851,20 +10006,14 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// the selected conjunct and records the steps for expansion.
     pub(in crate::surface::proof) fn try_projected_state_transport(
         search_input: &Proof<'a>,
-        source: &SyntaxProposition,
+        lowered: &Proposition,
         surface_goal: &SyntaxProposition,
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_projected_state_transport");
-        let Ok(lowered) =
-            search_input.lower_surface_proposition(source, "smart projected transport source")
-        else {
-            check_verification_deadline()?;
-            return Ok(None);
-        };
         let Some(full) = search_input
             .facts()
-            .quantified_conjunct_projection_source(&lowered)
+            .quantified_conjunct_projection_source(lowered)
         else {
             return Ok(None);
         };
@@ -14983,10 +15132,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         // expansion does not need to reconstruct and check a certificate to
         // justify the premise later.
         let mut proof = search_input.clone();
-        for surface in surfaces {
-            let kernel = proof
-                .lower_surface_proposition(surface, "deduce premise")
-                .ok()?;
+        // The scoped citation already contains the resolved proposition.
+        // Materialization adds facts, without changing the binding environment.
+        let citations = cited?;
+        for premise in citations {
+            let surface = &premise.spelling;
+            let kernel = premise.kernel.clone();
             proof = proof.materialize_selected_resource_separation(&kernel)?;
             if !proof.facts().contains_top_level(&kernel)
                 && !normalizes_context_free(&kernel)
@@ -15009,12 +15160,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 .ok()
                 .filter(Proof::is_complete);
         }
-        let premise_pairs = surfaces
+        let premise_pairs = citations
             .iter()
-            .map(|surface| {
-                let kernel = proof
-                    .lower_surface_proposition(surface, "deduce premise")
-                    .ok()?;
+            .map(|premise| {
+                let surface = &premise.spelling;
+                let kernel = premise.kernel.clone();
                 // A listed premise that lowers to a context-free truth needs
                 // no ambient fact authority. Retaining it lets the restricted
                 // derivation erase reflexive field equalities after the

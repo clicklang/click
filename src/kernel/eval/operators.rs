@@ -3553,6 +3553,60 @@ fn apply_pointer_distance_guard(
     apply(facts, obligations)
 }
 
+/// The value of a subtraction whose precondition is being claimed: the
+/// difference of two addresses that are not null, however they are written.
+fn claimed_pointer_difference(
+    left: &Pointer,
+    right: &Pointer,
+    byte_width: u32,
+) -> Option<RetainedInt64> {
+    if [left, right]
+        .iter()
+        .any(|pointer| pointer.address().object_base() == Address::null())
+    {
+        return None;
+    }
+    let distance = symbolic_pointer_difference(left.address(), right.address(), byte_width);
+    RetainedInt64::from_operator_result(distance).ok()
+}
+
+/// Claims `defined(left - right)` as one fact, whatever the operands' origins,
+/// with the conditions that put both in one member array. Two offsets from one
+/// pointer state the same claim as two pointers equal to them, so rewriting
+/// between the two leaves a claim that lowers to itself.
+fn apply_pointer_distance_claim(
+    left: &Pointer,
+    right: &Pointer,
+    value: RetainedInt64,
+    same_array: Vec<StoredConditionTerm>,
+    mut facts: ExecutionFacts,
+    obligations: Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+) -> Vec<ExpressionPath> {
+    if add_path_fact(
+        &mut facts,
+        assumptions,
+        pointer_distance_proposition(left, right),
+    )
+    .is_none()
+    {
+        return Vec::new();
+    }
+    apply_pointer_provenance_guards(
+        same_array,
+        facts,
+        obligations,
+        assumptions,
+        |facts, obligations| {
+            vec![ExpressionPath {
+                outcome: ExpressionOutcome::Value(ProgramValue::Int64(value)),
+                facts,
+                obligations,
+            }]
+        },
+    )
+}
+
 /// The element width a retained distance speaks about, when it is over one
 /// byte. A pointee without a width, such as a structure, states no
 /// divisibility, and its subtraction owes the remainder on its own.
@@ -4000,6 +4054,20 @@ pub(in crate::kernel) fn apply_program_subtract(
                 }
                 SameArray::When(conditions) => Some(conditions),
             };
+            if assumptions.claims_pointer_distance()
+                && !left.address().blocks_proven_distinct(right.address())
+                && let Some(value) = claimed_pointer_difference(&left, &right, byte_width)
+            {
+                return apply_pointer_distance_claim(
+                    &left,
+                    &right,
+                    value,
+                    same_array.unwrap_or_default(),
+                    facts,
+                    obligations,
+                    assumptions,
+                );
+            }
             if has_opaque_distance(&left, &right, byte_width)
                 && !left.address().blocks_proven_distinct(right.address())
             {

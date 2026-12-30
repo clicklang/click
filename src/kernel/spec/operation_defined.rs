@@ -1296,7 +1296,7 @@ fn root(
     checked.integer_bindings = bindings;
     let selection = member_selection(expression);
     let expression = selection.as_ref().unwrap_or(expression);
-    let mut context = definedness_context(assumptions);
+    let mut context = definedness_context(assumptions).claim_pointer_distance();
     if claims_address(expression) || displaced_pointer(expression).is_some() {
         context = context.claim_member_coverage();
     }
