@@ -9352,14 +9352,13 @@ impl SymbolicMemory {
         context: &PureFactContext,
     ) -> Self {
         let base = intern_derivation_base(&mut self);
-        if let Some((mut prepared, lost_knowledge)) =
-            self.prepare_store_cache(destination, bytes, context, None)
-        {
-            if lost_knowledge {
-                prepared.mark_forgotten_from(&base);
-            }
+        if let Some((prepared, _)) = self.prepare_store_cache(destination, bytes, context, None) {
             self = prepared;
         }
+        // The padding changes even where nothing was cached to drop, as at a
+        // loop head. Without the mark the result would be `base` itself, and
+        // the write would be on no history.
+        self.mark_forgotten_from(&base);
         // Without a record, no other name of a local's bytes needs one.
         let names = if destination.base.is_local_block() && !self.has_padded_objects() {
             vec![destination.clone()]
@@ -12900,6 +12899,24 @@ impl ProgramPoint {
 /// freed once a block of the path is.
 const JOINED_VALUES: usize = 64;
 
+/// One of the pointers that a joined value may be.
+#[derive(Clone, Debug)]
+pub(in crate::kernel) struct JoinedPointer {
+    pub(in crate::kernel) pointer: Address,
+    pub(in crate::kernel) held: JoinedWhere,
+}
+
+/// On which of the paths that joined the local held it.
+#[derive(Clone, Debug)]
+pub(in crate::kernel) enum JoinedWhere {
+    /// On several, or nothing is known of the one.
+    Unknown,
+    /// On the one at this place among them.
+    Arm(usize),
+    /// On the one where each of these conditions had this value.
+    When(Arc<[(StoredConditionTerm, bool)]>),
+}
+
 impl ExecutionState {
     /// The read named by a local that holds an abstract or enum value in
     /// memory. The indexed write supplies its version when available. A
@@ -12951,7 +12968,7 @@ impl ExecutionState {
                 },
             });
         }
-        let parts: [(&str, bool); 24] = [
+        let parts = [
             ("memory", self.state_at().memory != other.state_at().memory),
             ("the local variables", self.locals != other.locals),
             (
@@ -12973,6 +12990,10 @@ impl ExecutionState {
             (
                 "the borrow ledger",
                 self.borrow_ledger != other.borrow_ledger,
+            ),
+            (
+                "the shared invariant opening",
+                self.shared_opening != other.shared_opening,
             ),
             (
                 "the borrow participant",
@@ -13091,6 +13112,7 @@ impl ExecutionState {
             && self.body_field_view == other.body_field_view
             && same_or_empty_resources(&self.resources, &other.resources)
             && self.borrow_ledger == other.borrow_ledger
+            && self.shared_opening == other.shared_opening
             && self.borrow_participant == other.borrow_participant
             && self.thread_ledger == other.thread_ledger
             && self.mutex_ledger == other.mutex_ledger
@@ -13239,6 +13261,9 @@ impl ExecutionState {
                 .map(|instance| (instance, field_index));
         }
         let mut identity = self.resource_path_identity(identity, &[])?;
+        if self.is_shared_input(identity) && self.resources.owned_instance(identity).is_some() {
+            return None;
+        }
         let field = field_name?;
         for (index, slot) in children.iter().enumerate() {
             crate::instrumentation::record_deterministic_work(1);
@@ -13309,7 +13334,13 @@ impl ExecutionState {
                     None => return self.body_field_view.as_deref(),
                 }
             }
-            InstanceRef::Instance(identity) => self.bound_instance(identity)?,
+            InstanceRef::Instance(identity) => {
+                let actual = self.bound_instance(identity)?;
+                if self.is_shared_input(actual) {
+                    return None;
+                }
+                actual
+            }
         };
         self.resources
             .owned_instance(actual)
@@ -14876,6 +14907,7 @@ impl ExecutionState {
                 (Some(left), Some(right)) => left.shares_storage_with(right),
                 _ => false,
             }
+            && self.shared_opening == other.shared_opening
             && self.borrow_participant == other.borrow_participant
             && self.borrow_bindings() == other.borrow_bindings()
             && self
@@ -15360,8 +15392,9 @@ impl ExecutionState {
         let may_free = kept.has_owned_allocation_tokens();
         if (may_free || !self.memory().heap_has_no_stale_pointers())
             && let Some(id) = self.program_point().id()
+            && let Some(before) = before.last_reached_point()
         {
-            let kept = Arc::new((before.program_point(), kept.clone(), written));
+            let kept = Arc::new((before, kept.clone(), written));
             self.kept_since.insert(id, kept);
         }
     }
@@ -15403,10 +15436,10 @@ impl ExecutionState {
                 return;
             }
             let unmarked = self.clone();
-            self.note_possibly_freed(held.blocks.clone());
+            self.note_possibly_freed((*held.blocks).clone());
             // The marks write nothing, so what is held covers what it did.
             self.continue_held_since(&unmarked);
-            for value in &held.values {
+            for value in held.values.iter() {
                 self.maybe_freed
                     .insert(value.clone(), crate::kernel::loops::FreedMark::Freed);
             }
@@ -15450,8 +15483,8 @@ impl ExecutionState {
         name: &BindingName,
         arms: &[impl std::borrow::Borrow<Self>],
     ) {
-        let mut held = Vec::new();
-        for arm in arms {
+        let mut held: Vec<JoinedPointer> = Vec::new();
+        for (index, arm) in arms.iter().enumerate() {
             crate::instrumentation::record_deterministic_work(1);
             let Some(pointer) = arm
                 .borrow()
@@ -15462,8 +15495,15 @@ impl ExecutionState {
                 continue;
             };
             let address = pointer.address();
-            if !address.shared().is_null() && !held.contains(address) {
-                held.push(address.clone());
+            if address.shared().is_null() {
+                continue;
+            }
+            match held.iter_mut().find(|other| other.pointer == *address) {
+                Some(other) => other.held = JoinedWhere::Unknown,
+                None => held.push(JoinedPointer {
+                    pointer: address.clone(),
+                    held: JoinedWhere::Arm(index),
+                }),
             }
         }
         if !held.is_empty() {
@@ -15471,16 +15511,79 @@ impl ExecutionState {
         }
     }
 
+    /// Say of the values that the join of the two `arms` made in this state what
+    /// each arm's branch condition was, `conditions`. Visits only the joined
+    /// values that an arm does not have.
+    pub(in crate::kernel) fn note_joined_when(
+        &mut self,
+        arms: [&Self; 2],
+        conditions: [Vec<(StoredConditionTerm, bool)>; 2],
+    ) {
+        let conditions = conditions.map(Arc::<[_]>::from);
+        let joined = self.joined_from.clone();
+        for (block, theirs, ours) in arms[0].joined_from.changed_entries(&joined) {
+            crate::instrumentation::record_deterministic_work(1);
+            let (None, Some(ours)) = (theirs, ours) else {
+                continue;
+            };
+            if arms[1].joined_from.contains_key(block) {
+                continue;
+            }
+            let held = ours.iter().map(|value| {
+                let held = match &value.held {
+                    JoinedWhere::Arm(arm) => match conditions.get(*arm) {
+                        Some(when) if !when.is_empty() => JoinedWhere::When(when.clone()),
+                        _ => JoinedWhere::Unknown,
+                    },
+                    held => held.clone(),
+                };
+                JoinedPointer {
+                    pointer: value.pointer.clone(),
+                    held,
+                }
+            });
+            self.joined_from.insert(block.clone(), held.collect());
+        }
+    }
+
+    /// Record that `result`, what a call returned, is `other`, as its contract
+    /// says: a copy the function handed back is freed when the pointer is.
+    pub(in crate::kernel) fn note_returned_pointer(&mut self, result: &Address, other: &Address) {
+        if result.base == other.base || other.shared().is_null() {
+            return;
+        }
+        let mut held = match self.joined_from.get(&result.base) {
+            Some(held) => held.to_vec(),
+            None => Vec::new(),
+        };
+        held.push(JoinedPointer {
+            pointer: other.clone(),
+            held: JoinedWhere::Unknown,
+        });
+        self.joined_from.insert(result.base.clone(), held.into());
+    }
+
     /// The pointers that the value `block` stands for may be, back through the
     /// joins that made it; `None` past [`JOINED_VALUES`] of them. One lookup for
-    /// each.
-    pub(in crate::kernel) fn values_joined_in(&self, block: &AddressBase) -> Option<Vec<Address>> {
+    /// each. A path is left out if `refuted` says that one of its conditions had
+    /// another value.
+    pub(in crate::kernel) fn values_joined_in(
+        &self,
+        block: &AddressBase,
+        refuted: &dyn Fn(&StoredConditionTerm, bool) -> bool,
+    ) -> Option<Vec<Address>> {
         let mut values: Vec<Address> = Vec::new();
         let mut pending = Vec::from_iter(self.joined_from.get(block));
         let mut seen = BTreeSet::new();
         while let Some(held) = pending.pop() {
             for value in held.iter() {
                 crate::instrumentation::record_deterministic_work(1);
+                if let JoinedWhere::When(when) = &value.held
+                    && when.iter().any(|(condition, had)| refuted(condition, *had))
+                {
+                    continue;
+                }
+                let value = &value.pointer;
                 if !seen.insert(value) {
                     continue;
                 }
@@ -15533,6 +15636,17 @@ impl ExecutionState {
     /// The point this state stands at on its path.
     pub fn program_point(&self) -> super::ProgramPoint {
         super::ProgramPoint::of_state(&self.state_at().memory, &self.state_at().point)
+    }
+
+    /// The point this state stands at, or, inside an atomic region, the one
+    /// the region started from: a store that ends a region is a step from there.
+    /// `None` only for a state with staged steps and no path.
+    fn last_reached_point(&self) -> Option<super::ProgramPoint> {
+        if !self.has_staged_steps() {
+            return Some(self.program_point());
+        }
+        let path = &self.state_at().point;
+        Some(super::ProgramPoint::of_fact(path.memory()?.memory(), path))
     }
 
     /// A fresh state standing at `point`: its memory and its place on the

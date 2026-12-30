@@ -508,24 +508,12 @@ pub(in crate::surface) fn variadic_types()
     Ok(TYPES.get_or_init(|| types))
 }
 
-/// The `let` value parameters of the Click library's declaration of the C
-/// function `name`: `strlen`'s `let n: uint64;` is `n`. A call map in a
-/// program's sidecar names them.
-pub(in crate::surface) fn library_program_function_value_parameters(
-    name: &str,
-) -> Result<Vec<String>, ClickError> {
-    Ok(library_modules()?
-        .iter()
-        .flat_map(|module| module.file.function_blocks())
-        .find(|block| block.is_external() && block.signature().name() == name)
-        .map(|block| {
-            let parameters = block.signature().parameters();
-            parameters[parameters.len() - block.witness_count()..]
-                .iter()
-                .map(|parameter| parameter.name().to_string())
-                .collect()
-        })
-        .unwrap_or_default())
+/// Read the declarations of a selected module before its client is fully
+/// parsed. The parser uses these same binders for local and bundled calls.
+pub(in crate::surface) fn library_module_declarations(
+    identity: &str,
+) -> Result<&'static ClickFile, ClickError> {
+    Ok(&library_modules()?[library_module_index(identity)?].file)
 }
 
 /// The library modules visible to `file`: the implicit modules and the

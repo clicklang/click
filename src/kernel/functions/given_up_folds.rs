@@ -5,6 +5,7 @@
 //! freed. The record only refuses uses of pointers into the block.
 
 use super::*;
+use crate::kernel::WrittenPointerEquality;
 use crate::persistent::PersistentMap;
 
 /// What a matched fold may be: its definition and the arms its model leaves
@@ -464,23 +465,54 @@ impl AllocationsByAddress {
     }
 }
 
-/// The allocations of a fold that has one case and owns no other fold: all the
-/// allocations it owns. `None` for any other fold.
+/// The allocations of a fold that has one case and owns no other resource: all
+/// the allocations it owns. `None` for any other fold.
 fn allocations_of_plain_fold(
     fact: &ResourceFact,
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
     assumptions: &PureFactContext,
 ) -> Option<Vec<(Pointer, AllocationSize)>> {
-    let (name, arguments) = match fact.resource() {
-        Resource::Composite { name, arguments } => (name.as_str(), arguments),
-        Resource::Instance(instance) => (instance.name(), instance.arguments()),
+    let name = match fact.resource() {
+        Resource::Composite { name, .. } => name.as_str(),
+        Resource::Instance(instance) => instance.name(),
         _ => return None,
     };
     let definition = composite_definition(definitions, name)?;
-    if definition.matched.is_some()
-        || definition.condition.is_some()
+    if definition.matched.is_some() || definition.condition.is_some() {
+        return None;
+    }
+    allocations_a_fold_could_own(fact, definitions, state, assumptions)
+}
+
+/// Every allocation a held fold could own, in any case `assumptions` leave
+/// open, read at `state`. `None` if there may be others: it can own another
+/// resource, or an allocation its arguments do not name. The work is the
+/// clauses of its definition, each once.
+fn allocations_a_fold_could_own(
+    fact: &ResourceFact,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Option<Vec<(Pointer, AllocationSize)>> {
+    let (name, arguments, instance) = match fact.resource() {
+        Resource::Composite { name, arguments } => (name.as_str(), arguments, None),
+        Resource::Instance(instance) => (instance.name(), instance.arguments(), Some(instance)),
+        _ => return None,
+    };
+    let definition = composite_definition(definitions, name)?;
+    let arms = instance
+        .and_then(|instance| matched_fold(instance, definitions, assumptions))
+        .map_or_else(
+            || {
+                let matched = definition.matched.iter();
+                matched.flat_map(|matched| &matched.arms).collect()
+            },
+            |(_, arms)| arms,
+        );
+    if definition.payloads.is_some()
         || !definition.children.is_empty()
+        || arms.iter().any(|arm| !arm.children.is_empty())
     {
         return None;
     }
@@ -490,14 +522,39 @@ fn allocations_of_plain_fold(
         .collect();
     let evaluation = at_arguments(definition, &values, state);
     let mut allocations = Vec::new();
-    for clause in &definition.contains {
+    let in_arms = arms.iter().flat_map(|arm| &arm.contains);
+    for clause in definition.contains.iter().chain(in_arms) {
         crate::instrumentation::record_deterministic_work(1);
         match clause.term() {
             ResourceTerm::Memory(_) => {}
-            ResourceTerm::Token { name, .. } if name == ResourceFact::ALLOCATION_RESOURCE_NAME => {
+            ResourceTerm::Token {
+                name, arguments, ..
+            } if name == ResourceFact::ALLOCATION_RESOURCE_NAME => {
                 let mut budget = ExecutionBudget::beside_live_state();
+                // The fold evaluated the clause of the case it is in, so that
+                // `n * 8` has its one defined value there.
+                let mut in_case = assumptions.clone();
+                for argument in arguments {
+                    let paths = crate::kernel::spec::evaluate_resource_child_argument_paths(
+                        &evaluation,
+                        argument,
+                        &in_case,
+                        &BTreeMap::new(),
+                        &BTreeMap::new(),
+                        &mut budget,
+                    )
+                    .ok()?;
+                    let mut defined = paths
+                        .into_iter()
+                        .filter(|path| matches!(path.outcome, ExpressionOutcome::Value(_)));
+                    let (Some(path), None) = (defined.next(), defined.next()) else {
+                        return None;
+                    };
+                    in_case =
+                        assumptions_with_path_context(&in_case, &path.facts, &path.obligations);
+                }
                 let token =
-                    evaluate_function_resource_spec(&evaluation, clause, assumptions, &mut budget)
+                    evaluate_function_resource_spec(&evaluation, clause, &in_case, &mut budget)
                         .ok()?
                         .ok()?;
                 let (pointer, bytes) = token.allocation_size()?;
@@ -773,7 +830,7 @@ pub(in crate::kernel) fn folds_given_back<'a>(
 /// - the facts say that the two are different, as `ensures result != p` does, or
 /// - it is one of those in `taken`, which were given up beside that fold.
 ///
-/// A fold with one case and no fold inside it owns the allocations it names.
+/// A fold with no resource inside it owns only allocations that its cases name.
 /// Any other fold not known to own none could own any block, so the folds are
 /// asked once for all blocks.
 pub(in crate::kernel) fn blocks_left_unowned<'a>(
@@ -806,15 +863,17 @@ pub(in crate::kernel) fn blocks_left_unowned<'a>(
             }
             continue;
         }
+        let mut decided = std::borrow::Cow::Borrowed(assumptions);
         let could_own = match fact.resource() {
             Resource::Composite { name, .. } => may_own(name),
             Resource::Instance(instance) => {
                 may_own(instance.name()) && {
                     // An `ensures` such as `result == 0` may show it empty.
-                    let decided =
-                        instance_arm_model_facts(instance, definitions, state, assumptions)
-                            .into_iter()
-                            .fold(assumptions.clone(), PureFactContext::assume_proposition);
+                    let model = instance_arm_model_facts(instance, definitions, state, assumptions);
+                    for shown in model {
+                        decided =
+                            std::borrow::Cow::Owned(decided.into_owned().assume_proposition(shown));
+                    }
                     matched_fold(instance, definitions, &decided)
                         .is_none_or(|(_, arms)| arms.iter().any(arm_may_own))
                 }
@@ -822,7 +881,7 @@ pub(in crate::kernel) fn blocks_left_unowned<'a>(
             _ => false,
         };
         if could_own {
-            let Some(named) = allocations_of_plain_fold(fact, definitions, state, assumptions)
+            let Some(named) = allocations_a_fold_could_own(fact, definitions, state, &decided)
             else {
                 return Vec::new();
             };
@@ -1408,6 +1467,44 @@ pub(in crate::kernel) fn describe_after_marks(
         restated.push(fact);
     }
     *facts = restated;
+}
+
+/// The pointers that `facts` say `result` is, or may be, as `result == q or
+/// result == 0` does, each beside `result`. One look at each part of a fact.
+pub(in crate::kernel) fn equal_to_result(
+    result: &Address,
+    facts: &ExecutionFacts,
+) -> Vec<(Address, Address)> {
+    let mut equal = Vec::new();
+    let mut parts: Vec<_> = facts.fact_iter().map(|fact| fact.proposition()).collect();
+    while let Some(part) = parts.pop() {
+        crate::instrumentation::record_deterministic_work(1);
+        let condition = match part {
+            Proposition::ConditionIs(condition, true) => condition,
+            Proposition::And(left, right) | Proposition::Or(left, right) => {
+                parts.extend([&**left, &**right]);
+                continue;
+            }
+            Proposition::Implies(_, then) => {
+                parts.push(then);
+                continue;
+            }
+            _ => continue,
+        };
+        let pair = condition.with_written_pointer_equality(|pair| match pair {
+            WrittenPointerEquality::Address(pair) => Some(pair.map(Address::clone)),
+            WrittenPointerEquality::Pointer(pair) => {
+                Some(pair.map(|pointer| pointer.address().clone()))
+            }
+            WrittenPointerEquality::Offset(_) => None,
+        });
+        match pair.flatten() {
+            Some([left, right]) if left == *result => equal.push((left, right)),
+            Some([left, right]) if right == *result => equal.push((right, left)),
+            _ => {}
+        }
+    }
+    equal
 }
 
 /// `proposition` with every resource it describes at `before` described at

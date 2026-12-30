@@ -211,7 +211,11 @@ holds its allocation, under any pointer known to be equal
 
 A symbolic pointer the verifier cannot tie to a freed block keeps its ordinary
 meaning, with one exception below. That includes a pointer returned by a call
-whose contract does not say which block it points into.
+whose contract does not say which block it points into. If an `ensures` names a
+pointer that the result is or may be, as `result == q or result == 0` does, the
+result is freed once that pointer is
+(`mdtests/a_pointer_a_call_may_return_is_not_used_after_its_block_is_freed.md`,
+`mdtests/a_pointer_a_call_may_return_is_used_after_another_block_is_freed.md`).
 
 When a call takes the allocation at `x` and returns one, `ensures result != x`
 says that the block at `x` did not come back, so it counts as freed
@@ -239,9 +243,12 @@ or `ensures result != x` where one of them holds.
 Where branches join, or a loop with several ways out ends, a local that holds a
 different pointer on each path may be any of them. It is freed once one of those
 is, unless this path knows that the two differ
-(`mdtests/a_pointer_one_arm_took_is_used_before_its_block_is_freed.md`). The proof
-does not remember which arm gave which pointer: to use `z` only on the path where
-it is not the freed one, finish that path inside its arm. The arms are followed
+(`mdtests/a_pointer_one_arm_took_is_used_before_its_block_is_freed.md`). A pointer
+that came from an arm whose condition is known to have been false does not count,
+so `if (c) { z = p; }` leaves `z` usable under `if (!c)` after `free(p)`
+(`mdtests/a_pointer_one_arm_took_is_used_where_that_arm_was_not_taken.md`). This
+needs `branch` or a proof `if`, and a condition with one path for each truth
+value, which `c && d` is not. The arms are followed
 back to at most 64 pointers; a local that joins more counts as freed after any
 free. A memory cell that the arms leave different is not covered, which is a known
 unsound gap.
@@ -287,18 +294,21 @@ allocation the caller held beside the resource cannot own it
 (`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_returns_only_its_header.md`).
 Neither can an allocation that the contract says is another one, by
 `ensures result != p` or by naming a block the call took beside the resource,
-whether it is given back on its own or in a resource that has one case and holds
-no other resource
-(`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_returns_another_block.md`,
+whether it is given back on its own or in a resource that holds no other
+resource, whatever its cases
+(`mdtests/a_block_is_not_usable_after_a_call_returns_another_in_a_resource_with_cases.md`,
+`mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_returns_another_block.md`,
 `mdtests/a_pointer_to_a_list_is_not_usable_after_a_call_returns_the_node_it_took.md`,
 `mdtests/a_pointer_to_a_list_stays_usable_while_a_returned_node_may_be_its_first.md`).
 A resource handed over with `moves_in` is not freed
 (`mdtests/a_pointer_to_a_list_stays_usable_after_it_is_moved_into_an_abstract_owner.md`).
 Any other list given back could, and the block is not looked at again if that
 list is freed later. Later nodes are not covered. A list given back at other
-arguments need not hold the first node, so this accepts wrong programs, a known
-unsound gap: after `r = keep(p)`, where `keep` takes one list and gives back
-another, a use of `p` is accepted although the first node may have been freed.
+arguments, or another resource that holds a resource, need not hold the first
+node, so this accepts wrong programs, a known unsound gap: after `r = keep(p)`,
+where `keep` takes one list and gives back another, a use of `p` is accepted
+although the first node may have been freed. The same holds after a loop that
+frees nodes only through such calls.
 
 A resource that a call borrows with `owns`, or takes and gives back at the same
 arguments, may own another block when it comes back. The blocks it could own before
@@ -309,7 +319,8 @@ The same holds after `pthread_join` for what the worker's contract borrows
 (`mdtests/a_pointer_from_a_box_a_joined_worker_owned_may_be_freed.md`).
 To keep using a pointer saved from a cell of the resource, state in the callee's
 contract that the cell is unchanged, as `ensures h.c == old(h.c)` does for a field
-that holds it
+that holds it, or `ensures g.c == old(h.c)` when it consumes the resource as `h` and
+produces it as `g`
 (`mdtests/a_pointer_stays_usable_after_a_call_that_keeps_the_block_in_its_cell.md`).
 The field may be stated by a resource inside it
 (`mdtests/a_pointer_stays_usable_after_a_call_that_keeps_a_block_in_a_nested_resource.md`).

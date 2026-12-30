@@ -1290,8 +1290,10 @@ fn freed_allocation_told_by_folded_owner(
 }
 
 /// Whether one of the pointers that `address`, the unknown value of a join,
-/// stands for is freed by now. A pointer that this path knows to differ from it
-/// does not count. One lookup, and the pointers the joins recorded.
+/// stands for is freed by now. A pointer does not count if this path knows that it
+/// differs from the value, or that it came from an arm not taken. Nor does any if
+/// the value is known to be one that is not freed. One lookup, and the pointers
+/// the joins recorded.
 fn joined_value_may_be_freed(
     state: &ExecutionState,
     address: &Address,
@@ -1301,15 +1303,26 @@ fn joined_value_may_be_freed(
         return false;
     }
     let joined = Address::new(address.base.clone(), AddressOffset::constant(0));
-    let Some(values) = state.values_joined_in(&address.base) else {
+    let decided = |condition: &StoredConditionTerm| {
+        decide_stored_with_facts(assumptions, &ExecutionFacts::new(), condition)
+    };
+    let refuted = |condition: &StoredConditionTerm, had: bool| decided(condition) == Some(!had);
+    let Some(values) = state.values_joined_in(&address.base, &refuted) else {
         return true;
     };
-    values.iter().any(|value| {
-        (state.maybe_freed.contains_key(&value.base)
+    let equal = |value: &Address| {
+        decided(&super::operators::pointer_equality_condition(
+            joined.clone(),
+            value.clone(),
+        ))
+    };
+    let (freed, usable): (Vec<_>, Vec<_>) = values.iter().partition(|value| {
+        state.maybe_freed.contains_key(&value.base)
             || state.memory().is_ended_local_block(&value.base)
-            || freed_allocation_at(state, value, assumptions).is_some())
-            && !known_to_differ(&joined, value, assumptions)
-    })
+            || freed_allocation_at(state, value, assumptions).is_some()
+    });
+    freed.into_iter().any(|value| equal(value) != Some(false))
+        && !usable.into_iter().any(|value| equal(value) == Some(true))
 }
 
 /// The freed allocation that `address` is known to point into, if any.
@@ -1345,12 +1358,6 @@ pub(in crate::kernel) fn freed_allocation_at(
         place = state.read_before_kept(&earlier, &mut member, assumptions);
     }
     None
-}
-
-/// Whether the facts of this path say that the two pointers differ.
-fn known_to_differ(left: &Address, right: &Address, assumptions: &PureFactContext) -> bool {
-    let equal = super::operators::pointer_equality_condition(left.clone(), right.clone());
-    decide_stored_with_facts(assumptions, &ExecutionFacts::new(), &equal) == Some(false)
 }
 
 /// Whether the facts of this path say that `place` is null.
@@ -3127,14 +3134,13 @@ pub(in crate::kernel) fn enum_variant_paths(
     Ok(Ok(paths))
 }
 
-/// `value is variant` as a `bool`, on each path [`enum_variant_paths`]
-/// splits `value` into.
 /// `term is variant` as one `Bool`, without splitting `term` into its
 /// variants: beside a live state a split cannot invent the fields' witnesses
 /// ([`ExecutionBudget::beside_live_state`]). A variant without fields is the
 /// equation with its constructor; when every other variant is without
 /// fields, as `Option::Some` is, it is unequal to each of theirs. `None` for
-/// a type with two variants that carry fields.
+/// a type with two variants that carry fields, whose test is a match
+/// ([`crate::kernel::spec::variant_test_match`]).
 fn enum_is_without_witnesses(term: &AlgebraicTerm, variant: &str) -> Option<StoredConditionTerm> {
     let equals = |name: &str| {
         StoredConditionTerm::algebraic_equal(
@@ -3204,6 +3210,8 @@ fn evaluate_program_slice_component_paths(
     )
 }
 
+/// `value is variant` as a `bool`, on each path [`enum_variant_paths`]
+/// splits `value` into.
 fn evaluate_program_enum_is_paths(
     state: &ExecutionState,
     value: &ProgramExpression,
@@ -3260,10 +3268,20 @@ fn evaluate_program_enum_is_paths(
         };
         if budget.refuses_execution_identities()
             && known_enum_constructor(&term, &facts, assumptions).is_none()
-            && let Some(test) = enum_is_without_witnesses(&term, variant)
+            && let Some(test) = match enum_is_without_witnesses(&term, variant) {
+                Some(test) => Some(ProgramValue::of_stored_bool(test)),
+                None => crate::kernel::spec::variant_test_match(
+                    state,
+                    &term,
+                    variant,
+                    assumptions,
+                    budget,
+                )?
+                .map(ExecutionValue::into_native),
+            }
         {
             paths.push(ExpressionPath {
-                outcome: ExpressionOutcome::Value(ProgramValue::of_stored_bool(test)),
+                outcome: ExpressionOutcome::Value(test),
                 facts,
                 obligations,
             });

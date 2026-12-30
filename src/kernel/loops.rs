@@ -1133,6 +1133,7 @@ fn loop_state_components_match_at_back_edge_inner(
         resources: _,
         borrow_ledger: _,
         borrow_participant: _,
+        shared_opening: _,
         thread_ledger: _,
         mutex_ledger: _,
         preserves_mutex_protocols: _,
@@ -1267,6 +1268,9 @@ fn loop_state_components_match_at_back_edge_inner(
         });
     if object_class_mismatch.is_some() {
         changed.push("pointer object classes");
+    }
+    if top_state.shared_opening.is_some() || next_state.shared_opening.is_some() {
+        changed.push("open shared invariant");
     }
     if top_state.borrow_participant != next_state.borrow_participant {
         changed.push("stable-view borrow participant");
@@ -1889,7 +1893,7 @@ fn join_loop_exits(
         ));
         given_up.extend(state.memory().blocks_freed_since(head.top.memory()));
     }
-    for (state, facts, _, _, context) in &mut exits {
+    for (state, facts, obligations, _, context) in &mut exits {
         if !given_up.is_empty() {
             let exit = state.clone();
             state.note_possibly_freed(
@@ -1901,9 +1905,16 @@ fn join_loop_exits(
             // The marks write nothing, so what is held covers what it did.
             state.continue_held_since(&exit);
         }
-        // The path goes on in the pass around this loop, if there is one.
+        // The path goes on in the pass around this loop, if there is one. What
+        // this exit did not free, a free after the loop may.
+        let held = state.held_before_loop.take();
         state.held_before_loop = head.entry.held_before_loop.clone();
         state.note_blocks_held_before_loop(&head.entry);
+        if held.is_some_and(|held| head.starts_with(&held)) {
+            let around = state.held_before_loop.take();
+            let at_exit = assumptions_with_path_context(assumptions, facts, obligations);
+            state.held_before_loop = overwritten_locals::held_after_loop(head, around, &at_exit);
+        }
         *state = with_equal_pointers_freed(state.clone(), facts, context.as_ref(), assumptions);
     }
     let exit_state = exits.first()?.0.clone();
@@ -4028,6 +4039,7 @@ fn loop_exit_state_difference(
         resource_bindings,
         borrow_ledger,
         borrow_participant,
+        shared_opening,
         // Provenance, like the mint log below.
         opened_resource_views: _,
         held_since: _,
@@ -4121,6 +4133,7 @@ fn loop_exit_state_difference(
     }
     component!(borrow_ledger, "stable-view borrow authority");
     component!(borrow_participant, "stable-view borrow participant");
+    component!(shared_opening, "shared invariant opening");
     if left.borrow_bindings() != right.borrow_bindings() {
         differences.push("stable-view occurrence bindings".to_string());
     }
@@ -6787,8 +6800,13 @@ pub(super) fn prepare_loop_top_state(
     body_state
         .resources()
         .publish_memory_changes_from(&before_views, assumptions);
-    // What the head says of its pointers, for a body whose free may end one.
-    let known_at_head = match overwritten_locals::may_free_a_block(body, &calls) {
+    // What the head says of its pointers. A free in the body, or one after the
+    // loop, may end the block of one.
+    let body_may_free = overwritten_locals::may_free_a_block(body, &calls);
+    let names_blocks = body_may_free
+        || overwritten_locals::forgets_a_pointer(&body_state, body, &escaped)
+        || !resource_specs.is_empty();
+    let known_at_head = match names_blocks {
         true => Some(known_under_invariants(
             &body_state,
             &entry_state,
@@ -6799,7 +6817,7 @@ pub(super) fn prepare_loop_top_state(
         )?),
         false => None,
     };
-    let unfollowed = known_at_head
+    let mut unfollowed = known_at_head
         .as_ref()
         .map(|known| {
             unfollowed_locals(
@@ -6812,6 +6830,9 @@ pub(super) fn prepare_loop_top_state(
             )
         })
         .unwrap_or_default();
+    if !body_may_free {
+        unfollowed.only_after_the_loop();
+    }
     // The exit also keeps each observation attached to its owned instance.
     let mut top_state = attached_top_state;
     let mut body_state = body_state;
@@ -6852,8 +6873,10 @@ pub(super) fn prepare_loop_top_state(
         changed_by_passes: BTreeSet::new(),
     };
     if let Some(known) = &known_at_head {
-        head.body.held_before_loop =
-            overwritten_locals::held_before_loop(&head, definitions, known);
+        let held = overwritten_locals::held_before_loop(&head, definitions, known);
+        head.top.held_before_loop = held.clone();
+        head.guard.held_before_loop = held.clone();
+        head.body.held_before_loop = held;
     }
     Ok(head)
 }

@@ -1,5 +1,6 @@
 use super::*;
 use crate::kernel::RetainedInt64;
+use crate::kernel::primitives::{JoinedPointer, JoinedWhere};
 use crate::kernel::{CompareRelation, SharedAddress, SharedAddressOffset, WrittenPointerEquality};
 
 use num_traits::ToPrimitive;
@@ -1317,6 +1318,23 @@ fn walk_resource_fields<S: VariableSubstitution + ?Sized>(
     }
 }
 
+fn walk_joined<S: VariableSubstitution + ?Sized>(value: &JoinedPointer, s: &S) -> JoinedPointer {
+    let held = match &value.held {
+        JoinedWhere::When(when) => {
+            let mut renamed = Vec::with_capacity(when.len());
+            for (condition, had) in when.iter() {
+                renamed.push((s.condition(condition), *had));
+            }
+            JoinedWhere::When(renamed.into())
+        }
+        held => held.clone(),
+    };
+    JoinedPointer {
+        pointer: s.pointer(&value.pointer),
+        held,
+    }
+}
+
 fn walk_held_before_loop<S: VariableSubstitution + ?Sized>(
     held: &crate::kernel::loops::HeldBeforeLoop,
     s: &S,
@@ -1332,8 +1350,14 @@ fn walk_held_before_loop<S: VariableSubstitution + ?Sized>(
             .blocks
             .iter()
             .map(|(at, bytes)| (s.pointer(at), s.allocation_size(bytes)))
-            .collect(),
-        values: held.values.iter().map(value).collect(),
+            .collect::<Vec<_>>()
+            .into(),
+        values: held
+            .values
+            .iter()
+            .map(value)
+            .collect::<BTreeSet<_>>()
+            .into(),
         outer: held
             .outer
             .as_deref()
@@ -1470,6 +1494,7 @@ fn walk_execution_state<S: VariableSubstitution + ?Sized>(
             .with_borrow_dependency_state(state.resources.borrow_dependency_state()),
         borrow_ledger: state.borrow_ledger.clone(),
         borrow_participant: state.borrow_participant,
+        shared_opening: state.shared_opening,
         opened_resource_views: state.opened_resource_views.clone(),
         held_since: None,
         kept_since: Default::default(),
@@ -1489,8 +1514,8 @@ fn walk_execution_state<S: VariableSubstitution + ?Sized>(
             Default::default(),
             |mut joined, (block, held)| {
                 let whole = Address::new(block.clone(), AddressOffset::constant(0));
-                let held = held.iter().map(|value| s.pointer(value)).collect();
-                joined.insert(s.pointer(&whole).base.clone(), held);
+                let renamed: Vec<_> = held.iter().map(|value| walk_joined(value, s)).collect();
+                joined.insert(s.pointer(&whole).base.clone(), renamed.into());
                 joined
             },
         ),

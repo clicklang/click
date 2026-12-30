@@ -22065,6 +22065,47 @@ fn two_hop_loop_frame_expands_and_cold_replays() {
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: expanding and replaying a nested field rewrite took 2.5s in parallel"]
+fn an_open_childs_entry_value_keeps_its_old_selector_during_expansion() {
+    // The call gives the child a fresh field equal to its entry value.
+    // A rewrite connecting the two must name both, even inside `with`.
+    let sources = [(
+        "sample.c",
+        "int sample(int *p); int f(int *p) { return sample(p); }",
+    )];
+    let source = r#"abstract resource cell(p: int32*) { field value: int32; }
+resource bit(p: int32*) {
+    owns c: cell(p);
+    fact c.value == 0 or c.value == 1;
+}
+verifying "sample.c";
+extern int32 sample(int32* p) {
+    owns c: cell(p);
+    ensures c.value == old(c.value);
+    ensures result == c.value;
+}
+int32 f(int32* p) {
+    owns b: bit(p);
+    ensures result == 0 or result == 1;
+} by {
+    with(b) {
+        let { result: v } = step(sample, { c: b.c });
+        have v == 0 or v == 1;
+    }
+    step();
+    close();
+}
+"#;
+    let claim = crate::surface::claim_labels::claim(source, &sources, "have v == 0 or v == 1;");
+    let expanded = expand_c_claim_source_by_label(source, &sources, &claim)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    assert!(expanded.contains("old(b.c.value)"), "{expanded}");
+    replay_expanded_claim(source, &expanded, &sources, &claim)
+        .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.1s in the parallel gate"]
 fn an_unfold_bound_scalar_field_expands_and_reverifies() {
     // `let { prefix: p } = unfold(before)` names the folded field value that

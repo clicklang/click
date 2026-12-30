@@ -210,6 +210,41 @@ fn a_joined_pointer_is_followed_back_through_its_own_joins_only() {
     );
 }
 
+/// A joined pointer keeps the condition of the arm that gave it. Noting that, at
+/// the join of two arms, visits what the arms do not have, and none of the
+/// `others` joined before them.
+#[test]
+fn noting_the_arm_of_a_joined_pointer_visits_the_new_ones_only() {
+    let measure = |others: u64| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let pointer = |index| Address::symbolic(Variable(1_000 + index));
+        let name = BindingName::from("z");
+        let arm = |held: &Address| {
+            ExecutionState::new().with_local("z", ProgramValue::pointer(held.clone()))
+        };
+        let mut before = ExecutionState::new();
+        for index in 0..others {
+            before.note_joined_value(&pointer(10_000 + index), &name, &[arm(&pointer(1))]);
+        }
+        let joined = pointer(0);
+        let mut state = before.clone();
+        state.note_joined_value(&joined, &name, &[arm(&pointer(1)), arm(&pointer(2))]);
+        let null = crate::kernel::eval::operators::pointer_is_null_condition(pointer(3));
+        let case = |value| vec![(null.clone(), value)];
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            state.note_joined_when([&before, &before], [case(true), case(false)]);
+        });
+        let left = state.values_joined_in(&joined.base, &|_, had| had);
+        assert_eq!(left, Some(vec![pointer(2)]));
+        work
+    };
+    let costs = [16, 256, 4_096].map(measure);
+    assert!(
+        costs.windows(2).all(|pair| pair[1] <= pair[0] + 32),
+        "noting an arm visits the pointers joined before it: {costs:?}"
+    );
+}
+
 /// Asking which locals a pass may find as an earlier one left them reads each
 /// statement and each name once, however deep the loops of the body are nested.
 #[test]
@@ -242,7 +277,14 @@ fn finding_unfollowed_locals_is_linear_in_the_body_and_its_depth() {
         let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
             assert!(may_free_a_block(&body, &calls));
             let known = PureFactContext::new();
-            unfollowed_locals(&head, &body, &BTreeSet::new(), &BTreeMap::new(), &[], &known)
+            unfollowed_locals(
+                &head,
+                &body,
+                &BTreeSet::new(),
+                &BTreeMap::new(),
+                &[],
+                &known,
+            )
         });
         assert_eq!(found.unknown.len() as u64, size);
         work
@@ -270,21 +312,27 @@ fn blocks_held_before_a_loop_are_marked_once_in_a_pass() {
         let start = SymbolicMemory::new()
             .with_heap_allocation_claim(foreign.clone(), four())
             .unwrap();
-        let held_block =
-            |level: u64, index: u64| AddressBase::Symbolic(Variable(1_000 + level * blocks + index));
+        let held_block = |level: u64, index: u64| {
+            AddressBase::Symbolic(Variable(1_000 + level * blocks + index))
+        };
         let mut state = ExecutionState::new().with_memory(start.clone());
         for level in 0..loops {
             let held = (0..blocks).map(|index| (place(held_block(level, index)), four()));
             state.held_before_loop = Some(std::sync::Arc::new(HeldBeforeLoop {
                 start: start.clone(),
-                blocks: held.collect(),
+                blocks: held.collect::<Vec<_>>().into(),
                 values: Default::default(),
                 outer: state.held_before_loop.clone(),
             }));
         }
         let free = |state: &mut ExecutionState, block: &Address| {
             let before = state.clone();
-            let memory = state.memory().clone().free_heap_block(block, &none).ok().unwrap();
+            let memory = state
+                .memory()
+                .clone()
+                .free_heap_block(block, &none)
+                .ok()
+                .unwrap();
             *state = state.clone().with_memory(memory);
             let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
                 state.note_blocks_held_before_loop(&before)
@@ -326,5 +374,54 @@ fn blocks_held_before_a_loop_are_marked_once_in_a_pass() {
     assert!(
         marked.windows(2).all(|pair| pair[1] <= 6 * pair[0]),
         "marking grows faster than the blocks: {marked:?}"
+    );
+}
+
+/// Which pointers a way out shows null costs one question for each, whatever
+/// else is known there.
+#[test]
+fn asking_what_a_way_out_shows_null_is_linear_in_the_pointers() {
+    let measure = |asked: u64, unrelated: u64| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let place = |id| {
+            Address::new(
+                AddressBase::Symbolic(Variable(id)),
+                AddressOffset::constant(0),
+            )
+        };
+        let null = |id| {
+            Proposition::condition_is(
+                crate::kernel::eval::operators::pointer_is_null_condition(place(id)),
+                true,
+            )
+        };
+        let facts = (0..unrelated).fold(PureFactContext::new(), |facts, index| {
+            facts.assume_proposition(null(10_000 + index))
+        });
+        // The first is null.
+        let facts = facts.assume_proposition(null(1));
+        let pointers = (1..=asked)
+            .map(|id| (AddressBase::Symbolic(Variable(id)), place(id)))
+            .collect();
+        let (left, work) = crate::instrumentation::measure_deterministic_work(|| {
+            not_shown_null(&pointers, &facts)
+        });
+        assert_eq!(left.len() as u64, asked - 1);
+        assert!(!left.contains(&AddressBase::Symbolic(Variable(1))));
+        work
+    };
+    let sizes = [2, 4, 8, 16].map(|asked| measure(asked, 4));
+    assert!(
+        sizes.windows(2).all(|pair| pair[1] <= 3 * pair[0]),
+        "asking grows faster than the pointers: {sizes:?}"
+    );
+    assert!(
+        measure(256, 4) <= 2 * sizes[3] + 256,
+        "every pointer of a large loop is asked"
+    );
+    let few = measure(8, 4);
+    assert!(
+        measure(8, 1024) <= few + 64,
+        "asking visits what else is known"
     );
 }
