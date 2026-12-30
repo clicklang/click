@@ -254,8 +254,10 @@ of displaced pointers, as `result + 1 != x + 1` does.
 
 Where branches join, or a loop with several ways out ends, a local that holds a
 different pointer on each path may be any of them. It is freed once one of those
-is, unless this path knows that the two differ
-(`mdtests/a_pointer_one_arm_took_is_used_before_its_block_is_freed.md`). A pointer
+is, unless this path knows that the two differ, as inside `if (z != p)`
+(`mdtests/a_pointer_one_arm_took_is_used_before_its_block_is_freed.md`,
+`mdtests/a_pointer_compared_unequal_to_a_block_is_used_after_that_block_is_freed.md`).
+Inside `if (z == q)`, split the proof with `if z == p { ... } else { ... }`. A pointer
 that came from an arm whose condition is known to have been false does not count,
 so `if (c) { z = p; }` leaves `z` usable under `if (!c)` after `free(p)`
 (`mdtests/a_pointer_one_arm_took_is_used_where_that_arm_was_not_taken.md`). This
@@ -329,6 +331,13 @@ the call count as freed, unless what comes back is known to own them
 `mdtests/a_pointer_is_not_usable_after_a_call_takes_a_holder_and_gives_another_back.md`).
 The same holds after `pthread_join` for what the worker's contract borrows
 (`mdtests/a_pointer_from_a_box_a_joined_worker_owned_may_be_freed.md`).
+It also holds for the resource in a mutex, once another thread or a callee may lock
+it: after the unlock, a `pthread_create` that lends the mutex, or a call that lends it
+(`mdtests/a_pointer_read_under_a_lock_is_not_usable_after_the_unlock.md`,
+`mdtests/a_pointer_is_not_usable_once_a_worker_may_lock_its_box.md`,
+`mdtests/a_pointer_is_not_usable_after_a_call_that_locks_its_box.md`). Lock again and
+read the pointer again
+(`mdtests/a_pointer_read_again_under_the_next_lock_is_usable.md`).
 To keep using a pointer saved from a cell of the resource, state in the callee's
 contract that the cell is unchanged, as `ensures h.c == old(h.c)` does for a field
 that holds it, or `ensures g.c == old(h.c)` when it consumes the resource as `h` and
@@ -379,47 +388,6 @@ them may have freed counts as freed
 `mdtests/a_loop_may_replace_a_block_on_its_way_out.md`,
 `mdtests/a_loop_that_frees_a_list_may_have_two_ways_out.md`).
 
-A pass may end with a block it made itself in a resource that it gives back, in place
-of the one the resource held (`mdtests/a_loop_may_replace_the_block_of_its_owner.md`).
-Where the next pass begins, nothing says which block a local points to that an
-earlier pass left in it, unless the loop's resources or invariants do. Such a local
-counts as freed from the first free in a pass of a block that the pass did not make,
-until it is assigned again. So a pass may do `drop(c); c = make();` and may read `c`
-before the drop
-(`mdtests/a_loop_may_drop_the_block_of_a_pointer_and_make_another.md`), but not a
-copy of the old `c` after it
-(`mdtests/a_pointer_to_the_block_of_an_owner_is_not_read_in_a_pass_after_one_that_replaces_it.md`).
-The local also counts as freed after the loop if a pass may have kept it through such
-a free. To use it after that free, say which block it is: hold the block by name, as
-with `owns second: block(b)`
-(`mdtests/a_loop_may_replace_the_blocks_of_two_pointers.md`), or state an invariant
-such as `held.item == z`. For a local that is null at every pass, `z == 0` is enough.
-
-A pass that leaves the function, or frees a block before it reads a local, may free a
-block that a pointer saved before the loop still names. So at the first free in a
-pass of a block it did not make, every block the loop took counts as freed unless
-the loop's resources and invariants show that they still hold it. Which block was
-freed is not asked: a pass that frees the block of `b` and then uses `z`, saved
-from `a`, needs an invariant such as `a->item == z`
-(`mdtests/a_pointer_saved_before_a_loop_is_used_after_a_pass_frees_another_block.md`,
-`mdtests/a_pointer_saved_before_a_loop_is_not_used_after_a_pass_frees_its_block.md`).
-An invariant that also allows null, such as `z == 0 or held.item == z`, lets a pass
-read `z` before that first free but not after it
-(`mdtests/a_pointer_from_the_pass_before_may_be_read_before_the_owner_replaces_it.md`).
-A pointer that a fact shows null or live, as `z == 0 or z == g` does while the function
-still owns `g`, is usable after the free too
-(`mdtests/a_pointer_an_invariant_shows_null_or_live_is_used_after_a_pass_frees_another_block.md`).
-
-The same holds for a free after the loop: a pointer local that a pass may assign
-counts as freed from the first free of a block that the function held before the
-loop, until it is assigned again
-(`mdtests/a_pointer_a_loop_may_assign_is_not_used_after_a_later_free.md`), unless the
-loop's resources or invariants say which block it is, or that it is null where the
-loop ends
-(`mdtests/a_pointer_a_loop_leaves_null_is_used_after_a_later_free.md`). In
-`while (p) { n = p->next; free(p); p = n; }`, `invariant n == 0 or n == p` says that
-`n` is null after the loop. Only locals are followed so, not cells such as `a[0]`.
-
 A pointer read from a cell is still followed to its block when the cell was
 inside a folded resource that later calls were not given. When `b->p` is freed,
 the values read from it before those calls count as freed too, also past stores
@@ -462,6 +430,12 @@ This does not yet cover:
 - a pointer saved from a cell of a resource that names its block through a witness,
   as `let q: int32* where b->p == q` does, when a call, a loop or a joined worker may
   free the block;
+- a use of a pointer in the pass that frees its block, when the pass then returns
+  from the function and frees the block through another local, one that the loop
+  assigns;
+- a local that a pass copied from a cell for the next pass to use, when a call in
+  the next pass frees the block. Where a pass begins, nothing says which block the
+  local points to;
 - a cell read after a store into the same array, such as `a[i]` after `a[0] = r`;
 - an owned cell read after a loop that neither declares its resources nor states
   the cell's value. `invariant b->p == p` keeps the value, and the use is refused;
@@ -684,7 +658,9 @@ are refused until `q` is compared with null
 So are they on a pointer that a known equality ties to `p`, such as the result of
 a call
 (`mdtests/a_pointer_a_call_returned_cannot_be_compared_while_its_realloc_is_undecided.md`,
-`mdtests/a_pointer_a_call_stored_in_a_field_cannot_be_offset_while_its_realloc_is_undecided.md`).
+`mdtests/a_pointer_a_call_stored_in_a_field_cannot_be_offset_while_its_realloc_is_undecided.md`),
+and on a copy that `memcpy` left in a cell
+(`mdtests/a_byte_copy_of_a_pointer_is_not_compared_while_its_realloc_is_undecided.md`).
 On the path where `q` is null, the block is still alive and `p` keeps its
 ordinary meaning.
 

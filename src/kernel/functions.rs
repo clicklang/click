@@ -6005,11 +6005,27 @@ fn execute_verified_function_applications_with_suspension(
             "verified function rule application",
             "verified call replaced blocks",
             || {
-                let lent = folds_given_back(
+                let mut lent = folds_given_back(
                     transfer.borrowed_inputs.iter().map(|input| &input.fact),
                     transfer.consumed_inputs.iter().map(|input| &input.fact),
                     output_resources.facts(),
                 );
+                // So may the resource in a mutex that the callee may lock.
+                let deposits = |state: &'_ ExecutionState| -> Vec<ResourceFact> {
+                    let uses = transfer
+                        .stable_view_plan
+                        .iter()
+                        .flat_map(|plan| &plan.mutex_uses);
+                    uses.filter_map(|usage| match usage.required_resource().resource() {
+                        Resource::MutexUse(usage) => {
+                            state.mutex_ledger.as_ref()?.deposit(&usage.mutex).cloned()
+                        }
+                        _ => None,
+                    })
+                    .collect()
+                };
+                let (deposited, handed_back) = (deposits(caller_state), deposits(&post_state));
+                lent.extend(&deposited);
                 let blocks = blocks_by_case(
                     lent.iter().copied(),
                     definitions,
@@ -6019,17 +6035,22 @@ fn execute_verified_function_applications_with_suspension(
                 if blocks.is_empty() {
                     return;
                 }
-                let returned = output_resources.facts();
+                let returned = || output_resources.facts().iter().chain(&handed_back);
                 let known =
                     assumptions_with_path_context(&effective_assumptions, &facts, &obligations);
                 let known = with_fold_facts(known, lent.iter().copied(), definitions, &entry_state);
-                let known = with_fold_facts(known, returned, definitions, &post_state);
-                let unshown =
-                    blocks_not_shown_held(blocks, returned, definitions, &post_state, None, &known);
+                let known = with_fold_facts(known, returned(), definitions, &post_state);
+                let unshown = blocks_not_shown_held(
+                    blocks,
+                    returned(),
+                    definitions,
+                    &post_state,
+                    None,
+                    &known,
+                );
                 post_state.note_possibly_freed(at_equal_fields(unshown, lent, &known));
             },
         );
-        post_state.note_blocks_held_before_loop(caller_state);
         describe_after_marks(
             &mut facts,
             &before_bodies,
@@ -13022,9 +13043,9 @@ mod allocation_continuity_tests;
 mod given_up_folds;
 pub(in crate::kernel) use given_up_folds::{
     AllocationsByAddress, KeptByLoop, allocations_given_up, at_equal_fields, blocks_by_case,
-    blocks_held, blocks_left_unowned, blocks_not_shown_held, blocks_of_folds, describe_after_marks,
-    equal_to_result, folds_given_back, owns_only_definite_blocks, pointer_fields,
-    pointers_shown_held, starts_not_held, with_fold_facts,
+    blocks_held, blocks_left_unowned, blocks_not_shown_held, blocks_of_folds,
+    blocks_others_may_free, describe_after_marks, equal_to_result, folds_given_back,
+    owns_only_definite_blocks, pointer_fields, with_fold_facts,
 };
 mod heap_retirement;
 pub(in crate::kernel) use heap_retirement::{

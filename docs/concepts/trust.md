@@ -463,6 +463,10 @@ Some trust comes from the sidecar itself:
   implementation. Click checks its requirements at calls and reports the
   contract with the other [interfaces](#library-interfaces) the proof uses.
   An inline `extern` contract has the same trust semantics during migration.
+  A contract that frees a block must own all of it, as `free` does, by
+  consuming the block's whole memory with its `allocation`, or a resource that
+  owns both. If it owns only part, Click can conclude that the bytes the caller
+  kept are still live and accept later uses of them.
 - A `diverges` contract drops the claim that the function returns, so the
   result is partial correctness. A verified C++ function cannot carry one,
   because a C++ compiler may assume that every loop ends. For C, a Clang build

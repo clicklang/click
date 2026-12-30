@@ -3,11 +3,10 @@ use super::borrows::{
     empty_checked_borrow_evidence_sequence,
 };
 use super::prelude::*;
-pub(super) use overwritten_locals::HeldBeforeLoop;
 pub use overwritten_locals::LocalsLeftFreed;
 pub(super) use overwritten_locals::{FreedMark, local_freed_mark};
 use overwritten_locals::{
-    freed_local_read_next_pass, pointers_overwritten_before_read, settle_marks, unfollowed_locals,
+    freed_local_read_next_pass, pointers_overwritten_before_read, settle_marks,
     with_equal_pointers_freed,
 };
 
@@ -831,7 +830,6 @@ pub(crate) fn loop_state_components_match_at_back_edge(
     loop_state_components_match_at_back_edge_inner(
         top_state,
         next_state,
-        next_state,
         composite_resource_definitions,
         assumptions,
         &[],
@@ -883,7 +881,6 @@ pub fn loop_binder_state_components_match_at_back_edge(
     loop_state_components_match_at_back_edge_inner(
         top,
         &loop_state_with_head_binder_models(next, top, binders),
-        next,
         definitions,
         assumptions,
         &checked,
@@ -1081,47 +1078,9 @@ fn condition_complement(condition: &StoredConditionTerm) -> Option<StoredConditi
     ))
 }
 
-/// Whether the heaps of a pass's start and end differ only in blocks that ended,
-/// and in live ones the pass made and gives back in a resource. The head holds
-/// that resource folded, so it does not know the block either way. The block
-/// the resource held before is one that ended. Whether the block's bytes were
-/// written needs no record at the head: a resource body owns only written ones.
-fn new_blocks_are_given_back(
-    top: &ExecutionState,
-    next: &ExecutionState,
-    definitions: &[CompositeResourceDefinition],
-    assumptions: &PureFactContext,
-) -> bool {
-    if !top
-        .memory()
-        .heap
-        .differs_only_in_live_or_ended(&next.memory().heap)
-    {
-        return false;
-    }
-    let Some(made) = next.memory().live_blocks_made_since(top.memory()) else {
-        return false;
-    };
-    let held = next.resources().facts_added_since(top.resources());
-    let held = held
-        .into_iter()
-        .filter(|fact| fact.allocation_size().is_none())
-        .collect::<Vec<_>>();
-    let known = super::functions::with_fold_facts(
-        assumptions.clone(),
-        held.iter().copied(),
-        definitions,
-        next,
-    );
-    super::functions::starts_not_held(made, held, definitions, next, &known).is_empty()
-}
-
-/// `ended` is the state the pass ended in. `next_state` is the same one with the
-/// fields of the head's binders, which no fact of a body may be read with.
 fn loop_state_components_match_at_back_edge_inner(
     top_state: &ExecutionState,
     next_state: &ExecutionState,
-    ended: &ExecutionState,
     composite_resource_definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
     checked_mutexes: &[Address],
@@ -1163,7 +1122,6 @@ fn loop_state_components_match_at_back_edge_inner(
         kept_since: _,
         maybe_freed: _,
         joined_from: _,
-        held_before_loop: _,
         // Set only while a resource body or one statement is evaluated.
         instance_field_scope: _,
         body_field_view: _,
@@ -1177,17 +1135,10 @@ fn loop_state_components_match_at_back_edge_inner(
         mint_log: _,
     } = next_state;
     let mut changed = Vec::new();
-    let same_lifetimes = top_state
+    if !top_state
         .memory()
         .heap
-        .has_same_allocation_lifetimes_up_to_ended(&next_state.memory().heap);
-    if !(same_lifetimes
-        || new_blocks_are_given_back(
-            top_state,
-            ended,
-            composite_resource_definitions,
-            assumptions,
-        ))
+        .has_same_allocation_lifetimes_up_to_ended(&next_state.memory().heap)
         || !super::functions::new_marks_touch_only_folded_memory(top_state, next_state, assumptions)
     {
         changed.push("heap allocation lifetime");
@@ -1904,15 +1855,6 @@ fn join_loop_exits(
             );
             // The marks write nothing, so what is held covers what it did.
             state.continue_held_since(&exit);
-        }
-        // The path goes on in the pass around this loop, if there is one. What
-        // this exit did not free, a free after the loop may.
-        let held = state.held_before_loop.take();
-        state.held_before_loop = head.entry.held_before_loop.clone();
-        state.note_blocks_held_before_loop(&head.entry);
-        if held.is_some_and(|held| head.starts_with(&held)) {
-            let around = state.held_before_loop.take();
-            state.held_before_loop = overwritten_locals::held_after_loop(head, around);
         }
         *state = with_equal_pointers_freed(state.clone(), facts, context.as_ref(), assumptions);
     }
@@ -4047,7 +3989,6 @@ fn loop_exit_state_difference(
         resource_definitions: _,
         maybe_freed: _,
         joined_from: _,
-        held_before_loop: _,
         thread_ledger,
         mutex_ledger,
         preserves_mutex_protocols,
@@ -5937,8 +5878,6 @@ pub(super) struct LoopHead {
     overwritten: BTreeMap<BindingName, AddressBase>,
     /// The pointer locals the body reads.
     read: BTreeSet<BindingName>,
-    /// Those whose block a pass that frees one may not know, in a body that may.
-    unfollowed: BTreeMap<BindingName, Address>,
     /// What became of these marks once every pass was checked.
     settled_marks: overwritten_locals::SettledMarks,
     /// Some pass that returns to the head frees a block it did not make itself,
@@ -6358,14 +6297,13 @@ pub(super) fn prepare_loop_top_state(
         },
         &moved.assigned,
     )?;
-    let calls = overwritten_locals::CallsThatFree::new(environment, definitions);
     let mut overwritten = BTreeMap::new();
     for name in pointers_overwritten_before_read(
         entry_state,
         body,
         &escaped,
         include_mutable_summaries,
-        &calls,
+        &overwritten_locals::CallsThatFree::new(environment, definitions),
         invariant_checks,
         resource_specs,
         &effect_checks,
@@ -6799,26 +6737,6 @@ pub(super) fn prepare_loop_top_state(
     body_state
         .resources()
         .publish_memory_changes_from(&before_views, assumptions);
-    // What the head says of its pointers. A free in the body, or one after the
-    // loop, may end the block of one.
-    let names_blocks = overwritten_locals::may_free_a_block(body, &calls)
-        || overwritten_locals::forgets_a_pointer(&body_state, body, &escaped)
-        || !resource_specs.is_empty();
-    let known_at_head = match names_blocks {
-        true => Some(known_under_invariants(
-            &body_state,
-            &entry_state,
-            invariant_checks,
-            &iterations,
-            assumptions,
-            budget,
-        )?),
-        false => None,
-    };
-    let unfollowed = known_at_head
-        .as_ref()
-        .map(|known| unfollowed_locals(&body_state, body, &escaped, definitions, known))
-        .unwrap_or_default();
     // The exit also keeps each observation attached to its owned instance.
     let mut top_state = attached_top_state;
     let mut body_state = body_state;
@@ -6841,7 +6759,7 @@ pub(super) fn prepare_loop_top_state(
     }
     let mut guard_state = guard_state;
     guard_state.share_held_since_of(&top_state);
-    let mut head = LoopHead {
+    Ok(LoopHead {
         top: top_state,
         body: body_state,
         guard: guard_state,
@@ -6853,44 +6771,9 @@ pub(super) fn prepare_loop_top_state(
         forgotten: loop_havoc_ranges,
         overwritten,
         read,
-        unfollowed,
         settled_marks: Default::default(),
         passes_free: false,
         changed_by_passes: BTreeSet::new(),
-    };
-    if let Some(known) = &known_at_head {
-        let held = overwritten_locals::held_before_loop(&head, definitions, known);
-        head.top.held_before_loop = held.clone();
-        head.guard.held_before_loop = held.clone();
-        head.body.held_before_loop = held;
-    }
-    Ok(head)
-}
-
-/// `assumptions` with what the invariants say at `head`. Two readings of them
-/// would be two sets of premises, and then none is used. The invariants are
-/// lowered once.
-fn known_under_invariants(
-    head: &ExecutionState,
-    loop_entry_state: &ExecutionState,
-    invariant_checks: &[LoopInvariantCheck],
-    iterations: &IntegerTerm,
-    assumptions: &PureFactContext,
-    budget: &mut ExecutionBudget,
-) -> ExecutionResult<PureFactContext> {
-    let contexts = assume_invariant_checks(
-        head,
-        loop_entry_state,
-        invariant_checks,
-        iterations,
-        assumptions,
-        &[],
-        &[],
-        budget,
-    )?;
-    Ok(match contexts.as_slice() {
-        [(facts, obligations, _)] => assumptions_with_path_context(assumptions, facts, obligations),
-        _ => assumptions.clone(),
     })
 }
 
@@ -9677,6 +9560,9 @@ fn loop_borrow_separation(
     range: &MemoryRange,
     context: &'static str,
 ) -> Option<ProofObligation> {
+    if ledger.writes_own_object_beside_incoming_memory(range) {
+        return None;
+    }
     ledger.memory_access_requirement(range).map(|requirement| {
         ProofObligation::verification_condition(requirement)
             .with_statement_entry_required(true)
@@ -9744,18 +9630,6 @@ fn statement_may_make_a_block(
 /// returns neither an allocation nor a resource that may hold one. A call can
 /// also be checked against a named contract, so none may be declared.
 fn returns_no_block(environment: &ExecutionEnvironment, name: &str) -> bool {
-    passes_no_block(environment, name, false)
-}
-
-/// Whether a call of `name` can free no block its caller had: its contract is
-/// given neither an allocation nor a resource that may hold one.
-fn takes_no_block(environment: &ExecutionEnvironment, name: &str) -> bool {
-    passes_no_block(environment, name, true)
-}
-
-/// Whether the contract of `name` states no block among what a call gives, or
-/// among what it returns.
-fn passes_no_block(environment: &ExecutionEnvironment, name: &str, gives: bool) -> bool {
     environment.declares_no_function_contract()
         && environment
             .get_verified_function_rule(name)
@@ -9767,15 +9641,7 @@ fn passes_no_block(environment: &ExecutionEnvironment, name: &str, gives: bool) 
             })
             .is_some_and(|function| {
                 let interface = function.contract_interface();
-                let clauses = match gives {
-                    true => interface.resource_requires(),
-                    false => interface.resource_ensures(),
-                };
-                !clauses.iter().any(|clause| {
-                    // A view gives up no block.
-                    if gives && clause.is_view() {
-                        return false;
-                    }
+                !interface.resource_ensures().iter().any(|clause| {
                     clause.declared_name() == Some(ResourceFact::ALLOCATION_RESOURCE_NAME)
                         || clause.may_hide_a_block(|family| {
                             interface

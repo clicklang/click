@@ -15372,12 +15372,9 @@ fn a_freeing_loop_records_lists_for_what_it_carries() {
         carried[0] > 0 && carried.windows(2).all(|pair| pair[1] <= 5 * pair[0]),
         "the record grows faster than the lists the loop carries: {carried:?}"
     );
-    // The head also reads the carried list once, for what a pass may free. With
-    // that done, each later reading of any list costs a little less, so the
-    // difference shrinks with the lists kept. It must not grow.
     let kept = [2, 8, 16].map(|size| added(1, size));
     assert!(
-        kept[2] > 0 && kept.windows(2).all(|pair| pair[1] <= pair[0]),
+        kept.iter().all(|work| *work == kept[0]),
         "the record reads what the loop does not carry: {kept:?}"
     );
 }
@@ -16023,6 +16020,75 @@ void f({}) {{
             _ => None,
         })
         .sum()
+}
+
+/// The work of finding the blocks another thread may free once a mutex that
+/// guards `guarded` of them is unlocked, while the caller holds `kept` boxes.
+fn work_of_unlocking(guarded: usize, kept: usize) -> usize {
+    use crate::instrumentation::{VerificationEvent, collect};
+
+    let c = format!(
+        "#include <pthread.h>\nstruct box {{ pthread_mutex_t mu; {} }};\nvoid f(struct box *b{}) {{ pthread_mutex_lock(&b->mu); pthread_mutex_unlock(&b->mu); }}\n",
+        pointers(guarded, " ", |i| format!("int *p{i};")),
+        pointers(kept, "", |i| format!(", int *q{i}")),
+    );
+    let source = format!(
+        r#"target "x86_64-unknown-linux-gnu";
+runtime "modeled-pthread";
+verifying "probe.c";
+resource blk(q: int32*) {{ field v: int32; owns q[0..1]; owns allocation(q, 4); }}
+resource st(b: struct box*) {{
+    field n: int32;
+{}
+}}
+void f(struct box* b{}) {{
+    owns access: mutex_use(&b->mu, st(b));
+{}
+}} by {{
+    let {{ guard: g, state: s }} = step(pthread_mutex_lock, {{ access: access }});
+    step(pthread_mutex_unlock, {{ access: access, guard: g, state: s }});
+    step_until(function.exit);
+    close();
+}}
+"#,
+        pointers(guarded, "\n", |i| format!(
+            "    owns b->p{i}; owns b->p{i}[0..1]; owns allocation(b->p{i}, 4);"
+        )),
+        pointers(kept, "", |i| format!(", int32* q{i}")),
+        pointers(kept, "\n", |i| format!("    owns x{i}: blk(q{i});")),
+    );
+    let (verified, events) = collect(|| verify_c_sources(&source, &[("probe.c", &c)]));
+    verified.unwrap_or_else(|error| panic!("{guarded} guarded, {kept} kept: {}", error.message()));
+    events
+        .iter()
+        .filter_map(|event| match event {
+            VerificationEvent::OperationFinished { name, work, .. }
+                if name == "unlock released blocks" =>
+            {
+                Some(*work)
+            }
+            _ => None,
+        })
+        .sum()
+}
+
+/// Finding the blocks another thread may free after an unlock costs in line
+/// with what the mutex guards, and nothing for what the caller keeps.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: a debug verify per size"]
+fn an_unlock_costs_what_the_mutex_guards() {
+    let guarded = [2, 4, 8, 16].map(|size| work_of_unlocking(size, 0));
+    let [_, first, second, third] = guarded;
+    assert!(
+        first > 0 && third - second <= 3 * (second - first) + 64,
+        "the check grows faster than what the mutex guards: {guarded:?}"
+    );
+    let kept = [2, 4, 8, 16].map(|size| work_of_unlocking(1, size));
+    assert!(
+        kept[0] > 0 && kept[3] <= kept[0] + 64,
+        "the check grows with what the caller keeps: {kept:?}"
+    );
 }
 
 /// Finding the blocks a call may have replaced costs in line with the holders

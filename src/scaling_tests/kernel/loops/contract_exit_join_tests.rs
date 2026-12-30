@@ -44,7 +44,6 @@ fn a_loop_exit_join_visits_only_changed_bindings_and_cells() {
             forgotten: None,
             overwritten: Default::default(),
             read: Default::default(),
-            unfollowed: Default::default(),
             settled_marks: Default::default(),
             passes_free: false,
             changed_by_passes: Default::default(),

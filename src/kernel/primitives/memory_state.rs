@@ -7496,6 +7496,11 @@ impl SymbolicMemory {
         self.heap.deallocated_allocations.keys().next().cloned()
     }
 
+    /// A block passed to a `realloc` whose outcome is undecided, if any.
+    pub(in crate::kernel) fn first_reallocating_block(&self) -> Option<Address> {
+        self.heap.reallocating_blocks.keys().next().cloned()
+    }
+
     pub(in crate::kernel) fn shares_heap_deallocations_with(&self, other: &Self) -> bool {
         self.heap
             .deallocated_allocations
@@ -7526,38 +7531,16 @@ impl SymbolicMemory {
                 .heap
                 .deallocated_allocations
                 .diff(&self.heap.deallocated_allocations)
-                .all(|change| self.made_block_since(change.key(), earlier))
-    }
-
-    /// Whether the block at `start` was made between `earlier` and this state.
-    fn made_block_since(&self, start: &Address, earlier: &Self) -> bool {
-        match start.base {
-            AddressBase::Heap(identity) => !earlier.heap_identity_allocated(identity),
-            _ => {
-                self.heap.made_by_calls.contains(start)
-                    && !earlier.heap.made_by_calls.contains(start)
-            }
-        }
-    }
-
-    /// The live blocks this state has beside those of `earlier`, if it has all
-    /// of those too and made the others since. Visits only what differs.
-    pub(in crate::kernel) fn live_blocks_made_since(
-        &self,
-        earlier: &Self,
-    ) -> Option<Vec<(Address, AllocationSize)>> {
-        earlier
-            .heap
-            .live_allocations
-            .diff(&self.heap.live_allocations)
-            .map(|change| match change {
-                HashedOrdMapChange::Added(start) if self.made_block_since(start, earlier) => {
-                    let bytes = self.heap.live_allocations.get(start)?;
-                    Some((start.clone(), bytes.clone()))
-                }
-                _ => None,
-            })
-            .collect()
+                .all(|change| {
+                    let start = change.key();
+                    match start.base {
+                        AddressBase::Heap(identity) => !earlier.heap_identity_allocated(identity),
+                        _ => {
+                            self.heap.made_by_calls.contains(start)
+                                && !earlier.heap.made_by_calls.contains(start)
+                        }
+                    }
+                })
     }
 
     /// The blocks freed since `earlier`, or that may have been. Visits only these.
@@ -8064,6 +8047,11 @@ impl SymbolicMemory {
         base: Address,
         pending: PendingReallocation,
     ) -> Self {
+        // Registering which block the pending result replaces changes no
+        // memory, like registering the result itself. Without its edge, a
+        // read after it could not look back at earlier writes.
+        let registered = self.heap.pending_allocations.get(&base).cloned();
+        let prior = registered.map(|bytes| (intern_derivation_base(&mut self), bytes));
         let diagnostic_base = self.clone();
         let mut arguments = vec![
             ProgramValue::pointer(base.clone()),
@@ -8078,12 +8066,23 @@ impl SymbolicMemory {
         let heap = std::sync::Arc::make_mut(&mut self.heap);
         heap.reallocating_blocks
             .insert(pending.old_pointer.clone(), pending.old_bytes.clone());
-        heap.pending_reallocations.insert(base, pending);
-        self.record_diagnostic_transform(
-            "register pending reallocation",
-            vec![diagnostic_base],
-            arguments,
-        );
+        heap.pending_reallocations.insert(base.clone(), pending);
+        if let Some((prior, bytes)) = prior {
+            record_memory_derivation(
+                &mut self,
+                MemoryDerivation::HeapAllocationPending {
+                    base: prior,
+                    allocation_base: base,
+                    bytes,
+                },
+            );
+        } else {
+            self.record_diagnostic_transform(
+                "register pending reallocation",
+                vec![diagnostic_base],
+                arguments,
+            );
+        }
         self
     }
 
@@ -8222,11 +8221,29 @@ impl SymbolicMemory {
     }
 
     pub(in crate::kernel) fn resolve_pending_heap_allocation(
-        mut self,
+        self,
         base: &Address,
         succeeds: bool,
     ) -> Option<(Self, AllocationSize, Address)> {
+        self.resolve_pending_allocation(base, succeeds)
+            .map(|(memory, bytes, resolved_base, _)| (memory, bytes, resolved_base))
+    }
+
+    /// [`Self::resolve_pending_heap_allocation`], which also takes back what a
+    /// `realloc` registered beside the result. Both belong to the one recorded
+    /// edge, so a read after it can still look back at earlier writes.
+    fn resolve_pending_allocation(
+        mut self,
+        base: &Address,
+        succeeds: bool,
+    ) -> Option<(Self, AllocationSize, Address, Option<PendingReallocation>)> {
         let prior = Some(intern_derivation_base(&mut self));
+        let heap = std::sync::Arc::make_mut(&mut self.heap);
+        let reallocation = heap.pending_reallocations.remove(base);
+        if let Some(reallocation) = &reallocation {
+            heap.reallocating_blocks.remove(&reallocation.old_pointer);
+        }
+        let zeroed_prefix = reallocation.as_ref().and_then(|held| held.zeroed_prefix);
         let bytes = std::sync::Arc::make_mut(&mut self.heap)
             .pending_allocations
             .remove(base)?;
@@ -8256,14 +8273,18 @@ impl SymbolicMemory {
             std::sync::Arc::make_mut(&mut self.heap)
                 .live_allocations
                 .insert(resolved_base.clone(), bytes.clone());
-            if zeroed {
-                std::sync::Arc::make_mut(&mut self.heap)
-                    .zeroed_allocations
-                    .insert(resolved_base.clone());
-            } else {
-                std::sync::Arc::make_mut(&mut self.heap)
-                    .uninitialized_allocations
-                    .insert(resolved_base.clone());
+            let heap = std::sync::Arc::make_mut(&mut self.heap);
+            match zeroed_prefix {
+                Some(prefix) if bytes.constant_bytes() != Some(prefix) => {
+                    heap.zeroed_prefix_allocations
+                        .insert(resolved_base.clone(), prefix);
+                }
+                None if !zeroed => {
+                    heap.uninitialized_allocations.insert(resolved_base.clone());
+                }
+                _ => {
+                    heap.zeroed_allocations.insert(resolved_base.clone());
+                }
             }
             if let Some(prior) = prior {
                 record_memory_derivation(
@@ -8281,7 +8302,7 @@ impl SymbolicMemory {
                 MemoryDerivation::HeapAllocationFailed { base: prior },
             );
         }
-        Some((self, bytes, resolved_base))
+        Some((self, bytes, resolved_base, reallocation))
     }
 
     /// The cells `pending`'s pointer was stored in while its outcome was
@@ -8337,43 +8358,17 @@ impl SymbolicMemory {
         assumptions: &PureFactContext,
         kept: &ResourceContext,
     ) -> Option<(Self, AllocationSize, Address, PendingReallocation)> {
-        let diagnostic_base = self.clone();
-        let heap = std::sync::Arc::make_mut(&mut self.heap);
-        let pending = heap.pending_reallocations.remove(base)?;
-        heap.reallocating_blocks.remove(&pending.old_pointer);
-        self.record_diagnostic_transform(
-            "consume pending reallocation",
-            vec![diagnostic_base.clone()],
-            vec![ProgramValue::pointer(base.clone())],
-        );
-        let (mut memory, bytes, resolved_base) = if succeeds {
-            self = self
-                .free_heap_block_with_owned_frame(&pending.old_pointer, assumptions, kept)
-                .ok()?;
-            self.resolve_pending_heap_allocation(base, true)?
-        } else {
-            self.resolve_pending_heap_allocation(base, false)?
-        };
+        let old_pointer = &self.heap.pending_reallocations.get(base)?.old_pointer;
         if succeeds {
-            if let Some(zeroed_prefix) = pending.zeroed_prefix {
-                std::sync::Arc::make_mut(&mut memory.heap)
-                    .uninitialized_allocations
-                    .remove(&resolved_base);
-                if bytes.constant_bytes() == Some(zeroed_prefix) {
-                    std::sync::Arc::make_mut(&mut memory.heap)
-                        .zeroed_allocations
-                        .insert(resolved_base.clone());
-                } else {
-                    std::sync::Arc::make_mut(&mut memory.heap)
-                        .zeroed_prefix_allocations
-                        .insert(resolved_base.clone(), zeroed_prefix);
-                }
-            }
-            memory.record_diagnostic_transform(
-                "restore reallocation zeroed prefix",
-                vec![diagnostic_base.clone()],
-                vec![ProgramValue::pointer(resolved_base.clone())],
-            );
+            let old_pointer = old_pointer.clone();
+            self = self
+                .free_heap_block_with_owned_frame(&old_pointer, assumptions, kept)
+                .ok()?;
+        }
+        let (mut memory, bytes, resolved_base, pending) =
+            self.resolve_pending_allocation(base, succeeds)?;
+        let pending = pending?;
+        if succeeds {
             for (offset, value) in &pending.copied_cells {
                 memory = memory.store_with_effective_type(
                     resolved_base.with_offset(offset.clone()),
@@ -15406,7 +15401,6 @@ impl ExecutionState {
         self.kept_since = from.kept_since.clone();
         self.maybe_freed = from.maybe_freed.clone();
         self.joined_from = from.joined_from.clone();
-        self.held_before_loop = from.held_before_loop.clone();
         self.held_since = from.held_since.clone();
     }
 
@@ -15454,7 +15448,6 @@ impl ExecutionState {
         self.kept_since = from.kept_since.clone();
         self.maybe_freed = from.maybe_freed.clone();
         self.joined_from = from.joined_from.clone();
-        self.held_before_loop = from.held_before_loop.clone();
         // The resources come from that path too, with the views it opened.
         self.opened_resource_views = from.opened_resource_views.clone();
         self.held_since = from.held_since.clone();
@@ -15541,40 +15534,10 @@ impl ExecutionState {
             })
     }
 
-    /// Mark the blocks held before a loop, if the step from `before` to this
-    /// state is the first in a pass to free a block that the pass did not make.
-    /// Visits what the step freed, and each block marked once in a pass.
-    pub(in crate::kernel) fn note_blocks_held_before_loop(&mut self, before: &Self) {
-        let earlier = before.memory().clone();
-        while let Some(held) = self.held_before_loop.clone() {
-            let freed_only_its_own = self.memory().shares_heap_deallocations_with(&earlier)
-                || earlier
-                    .heap
-                    .deallocated_allocations
-                    .diff(&self.memory().heap.deallocated_allocations)
-                    .all(|change| self.memory().made_block_since(change.key(), &held.start));
-            if freed_only_its_own {
-                return;
-            }
-            let unmarked = self.clone();
-            self.note_possibly_freed((*held.blocks).clone());
-            // The marks write nothing, so what is held covers what it did.
-            self.continue_held_since(&unmarked);
-            for value in held.values.iter() {
-                self.maybe_freed
-                    .insert(value.clone(), crate::kernel::loops::FreedMark::Freed);
-            }
-            self.held_before_loop = held.outer.clone();
-        }
-    }
-
     /// Take the blocks that `other`, joined with this state, may hold freed.
     /// Visits only what the two do not share.
     pub(in crate::kernel) fn keep_maybe_freed_of(&mut self, other: &Self) {
         use crate::kernel::loops::FreedMark;
-        if self.held_before_loop.is_none() {
-            self.held_before_loop = other.held_before_loop.clone();
-        }
         let own = self.maybe_freed.clone();
         for (block, ours, theirs) in own.changed_entries(&other.maybe_freed) {
             if let Some(theirs) = theirs {
