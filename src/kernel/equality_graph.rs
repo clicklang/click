@@ -1396,6 +1396,15 @@ impl EqualityGraph {
         self.address_class_root(address.0)
     }
 
+    /// The class of the number `pointer` has as an address.
+    pub(in crate::kernel) fn numeric_address_class(&self, pointer: &Address) -> u64 {
+        let mut state = self.state.lock().expect("equality graph");
+        self.register_logical_read_values(&mut state, [pointer]);
+        state.register_pointer_address(pointer);
+        let number = state.terms.numeric_address(pointer);
+        state.terms.scalar_class_root(number)
+    }
+
     /// Register one retained order-bound operand. Candidate discovery
     /// does not manufacture a native pointer or any ownership evidence.
     pub(in crate::kernel) fn register_indexed_address(
