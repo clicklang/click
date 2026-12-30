@@ -16977,14 +16977,18 @@ type BorrowedResourceKey = (
     ResourceAccessMode,
     ResourceQuantity,
     ResourceStateSource,
+    Option<SpecProposition>,
 );
 
+/// A conditional borrow and an unconditional one of the same resource are
+/// two clauses, so the condition is part of the key.
 fn borrowed_resource_key(resource: &ResourceSpec) -> BorrowedResourceKey {
     (
         resource.term().clone(),
         resource.access(),
         resource.quantity().clone(),
         resource.quantity_state_source(),
+        resource.guard().cloned(),
     )
 }
 
