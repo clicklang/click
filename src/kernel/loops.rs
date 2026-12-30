@@ -1863,6 +1863,8 @@ fn join_loop_exits(
                     assumptions,
                 )
             },
+            // The body may have freed a block and got its address back.
+            None,
             assumptions,
         ));
         given_up.extend(state.memory().blocks_freed_since(head.top.memory()));
