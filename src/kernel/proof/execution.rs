@@ -9764,6 +9764,21 @@ impl ExecutionProofCore {
                     return Err("retained statement evidence has a non-statement conclusion".into());
                 }
             };
+        if let Some(opening) = running_state.shared_opening
+            && !matches!(
+                outcome,
+                StatementOutcome::RuntimeError(_) | StatementOutcome::UndefinedBehavior(_)
+            )
+            && (opening.spent()
+                || !matches!(
+                    proved_statement.as_ref(),
+                    ProgramStatement::Call { callee: None, .. }
+                        | ProgramStatement::CallResult { callee: None, .. }
+                )
+                || !matches!(outcome, StatementOutcome::Normal(next) if next.shared_opening.is_some_and(|item| item.spent())))
+        {
+            return Err("a shared opening must execute exactly one direct atomic operation".into());
+        }
         match (&**proved_statement, outcome) {
             (
                 ProgramStatement::Goto {
@@ -11447,15 +11462,28 @@ impl ExecutionProofCore {
         } else {
             crate::kernel::rewrite_resource_instance_selecting_children
         };
-        let result = rewrite_instance(
-            &self.state,
-            instance,
-            definition,
-            function.composite_resource_definitions(),
-            assumptions,
-            false,
-            selected_children.as_deref(),
-        )?;
+        let result = if self.state.is_shared_input(instance.identity()) {
+            if create || selected_children.is_some() {
+                return Err("only the selected shared opening may restore its invariant".into());
+            }
+            crate::kernel::functions::close_shared_instance(
+                &self.state,
+                instance,
+                definition,
+                function.composite_resource_definitions(),
+                assumptions,
+            )?
+        } else {
+            rewrite_instance(
+                &self.state,
+                instance,
+                definition,
+                function.composite_resource_definitions(),
+                assumptions,
+                false,
+                selected_children.as_deref(),
+            )?
+        };
         let after_facts = result
             .semantic_facts
             .iter()
@@ -11686,7 +11714,25 @@ impl ExecutionProofCore {
         let capture = crate::kernel::CheckedLoadEqualityCapture::start_with_call_events(
             &self.checked_call_events,
         );
-        let result = if destroy {
+        let mut opening_budget = None;
+        let result = if before.is_shared_input(instance.identity()) {
+            if destroy || selected_children.is_some() {
+                return Err(InstanceUnfoldError::Construction(
+                    "use `with` for a shared input".into(),
+                ));
+            }
+            let budget = opening_budget.insert(ExecutionBudget::continuing_from(
+                self.kernel_variable_mark(),
+            ));
+            crate::kernel::functions::open_shared_instance(
+                before,
+                instance,
+                definition,
+                function.composite_resource_definitions(),
+                before_facts.assumptions(),
+                budget,
+            )
+        } else if destroy {
             crate::kernel::functions::exchange_member_instance(
                 before,
                 instance,
@@ -11746,6 +11792,9 @@ impl ExecutionProofCore {
             false,
         )
         .map_err(InstanceUnfoldError::Recording)?;
+        if let Some(budget) = opening_budget {
+            self.next_kernel_variable = budget.next_kernel_variable();
+        }
         Ok((result, after_facts))
     }
 
