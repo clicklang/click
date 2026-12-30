@@ -2786,7 +2786,24 @@ impl CompositeResourceDefinition {
                 ProgramExpression::Variable(name) => parameter(name),
                 ProgramExpression::Value(value) => value.value().pointer().is_none(),
                 ProgramExpression::Cast { expression, .. } => direct(expression, parameter),
-                ProgramExpression::PointerOffsetBytes { pointer, .. } => direct(pointer, parameter),
+                ProgramExpression::PointerOffsetBytes { pointer, .. }
+                | ProgramExpression::Subobject { pointer, .. } => direct(pointer, parameter),
+                // An array used as a value is the address of its first element.
+                ProgramExpression::TypedLoad {
+                    pointer,
+                    value_type: ProgramType::Array(..),
+                    ..
+                } => direct(pointer, parameter),
+                // The address of an element or of what a pointer is to reads
+                // neither.
+                ProgramExpression::AddressOf(place) => match &**place {
+                    ProgramExpression::Index(left, right) => {
+                        direct(left, parameter) && direct(right, parameter)
+                    }
+                    ProgramExpression::Load(pointer)
+                    | ProgramExpression::TypedLoad { pointer, .. } => direct(pointer, parameter),
+                    _ => false,
+                },
                 ProgramExpression::Add(left, right)
                 | ProgramExpression::Subtract(left, right)
                 | ProgramExpression::Multiply(left, right) => {
@@ -2802,7 +2819,19 @@ impl CompositeResourceDefinition {
             match expression {
                 ProgramExpression::Variable(name) => parameter(name),
                 ProgramExpression::Cast { expression, .. } => rooted(expression, parameter),
-                ProgramExpression::PointerOffsetBytes { pointer, .. } => rooted(pointer, parameter),
+                ProgramExpression::PointerOffsetBytes { pointer, .. }
+                | ProgramExpression::Subobject { pointer, .. }
+                | ProgramExpression::TypedLoad {
+                    pointer,
+                    value_type: ProgramType::Array(..),
+                    ..
+                } => rooted(pointer, parameter),
+                ProgramExpression::AddressOf(place) => match &**place {
+                    ProgramExpression::Index(pointer, _)
+                    | ProgramExpression::Load(pointer)
+                    | ProgramExpression::TypedLoad { pointer, .. } => rooted(pointer, parameter),
+                    _ => false,
+                },
                 ProgramExpression::Add(left, _) | ProgramExpression::Subtract(left, _) => {
                     rooted(left, parameter)
                 }
