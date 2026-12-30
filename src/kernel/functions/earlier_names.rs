@@ -227,7 +227,7 @@ impl ExecutionState {
         let mut reached = BTreeMap::<_, ShownApart>::new();
         while let Some((earlier, not)) = pending.pop() {
             crate::instrumentation::record_deterministic_work(1);
-            let mut not = match reached.entry(earlier.clone()) {
+            let not = match reached.entry(earlier.clone()) {
                 Entry::Occupied(mut before) => match before.get_mut().meet(&not) {
                     Some(not) => not,
                     None => continue,
@@ -288,12 +288,14 @@ impl ExecutionState {
                     match link.origin_of(instance) {
                         InstanceOrigin::New | InstanceOrigin::Folded => {}
                         InstanceOrigin::Given(given, others) => {
-                            found.extend(given.instances.iter().copied().map(Earlier::In));
-                            found.extend(given.names.iter().cloned().map(Earlier::Block));
-                            if given.unknown {
-                                found.push(Earlier::Anything);
-                            }
-                            not = not.union(others);
+                            // This one hides none of `others`, unless its own
+                            // witness, found above, was shown to be one.
+                            let not = not.clone().union(others);
+                            let instances = given.instances.iter().copied().map(Earlier::In);
+                            let names = given.names.iter().cloned().map(Earlier::Block);
+                            let unknown = given.unknown.then_some(Earlier::Anything);
+                            let given = instances.chain(names).chain(unknown);
+                            pending.extend(given.map(|earlier| (earlier, not.clone())));
                         }
                         InstanceOrigin::Unknown => found.push(Earlier::Anything),
                     }
