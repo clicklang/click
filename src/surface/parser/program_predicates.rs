@@ -1,7 +1,7 @@
 //! Bind a source operation to an ordinary predicate member while the
 //! receiver still has its nominal program type. A logical type alone can
 //! conflate distinct owners (for instance a handle and a borrowed pointer).
-use super::rust_trait_objects::{Spanned, error_at, matching};
+use super::rust_trait_objects::{Spanned, error_at};
 use super::*;
 use crate::instrumentation::record_deterministic_work as work;
 use std::ops::Range;
@@ -94,7 +94,9 @@ impl<'a> Member<'a> {
                 .iter()
                 .position(|(token, _)| self.matches(token))?;
             let call = self.application(source, at, &type_at);
-            at = call.as_ref().map_or(source.len(), |c| c.end);
+            // The value is still ordinary syntax. Visit member calls inside
+            // it too, without rescanning it to count arguments.
+            at += 1;
             Some(call)
         })
     }
@@ -125,26 +127,14 @@ impl<'a> Member<'a> {
         if !matches!(source.get(open), Some((LParen, _))) {
             return Err(invalid());
         }
-        let close = matching(source, open).ok_or_else(invalid)?;
-        let value = &source[open + 1..close];
-        if !super::contract_bindings::single_argument(value) {
-            return Err(invalid());
-        }
-        work(close - at);
-        Ok(Application {
-            start: at,
-            ty,
-            open,
-            end: close + 1,
-        })
+        work(open - at);
+        Ok(Application { start: at, ty })
     }
 }
 
 pub(super) struct Application {
     pub(super) start: usize,
     pub(super) ty: String,
-    pub(super) open: usize,
-    pub(super) end: usize,
 }
 
 #[cfg(test)]

@@ -9,6 +9,9 @@ use crate::surface::validation::AnalysisInput;
 
 #[derive(Clone, Debug, Default)]
 pub(in crate::surface::parser) struct Selections {
+    /// The ordinary predicate declaration. Node IDs are private selection
+    /// keys, never a source of names or type information.
+    pub member: String,
     pub nodes: BTreeMap<String, Selection>,
 }
 
@@ -21,10 +24,7 @@ pub(in crate::surface::parser) struct Variant {
 #[derive(Clone, Debug)]
 pub(in crate::surface::parser) enum Selection {
     Trivial,
-    Parameter {
-        member: String,
-        parameter: String,
-    },
+    Parameter(String),
     Contract {
         operation: String,
         receiver: String,
@@ -77,8 +77,7 @@ impl Selections {
                 resource,
             } = node
             {
-                let member = id.split('#').next().unwrap();
-                let block = signatures.get(operation, member)?;
+                let block = signatures.get(operation, &self.member)?;
                 check_receiver(block, receiver, resource)
                     .map_err(|error| error.at_declaration(operation))?;
                 operations.insert(id.as_str(), block);
@@ -112,7 +111,7 @@ impl Selections {
             work(1);
             let block = operations.get(id).copied();
             let projection = self.nodes[id]
-                .compile(parser, block, &compiled)
+                .compile(parser, &self.member, block, &compiled)
                 .map_err(|error| match block {
                     Some(block) => error.at_declaration(block.signature().name()),
                     None => error,
@@ -127,9 +126,8 @@ impl Selections {
                 }
             }
         }
-        if let Some(id) = waiting.keys().next() {
-            let name = id.split('#').next().unwrap();
-            let mut error = ClickError::new(format!("recursive {name} precondition"));
+        if !waiting.is_empty() {
+            let mut error = ClickError::new(format!("recursive {} precondition", self.member));
             if let Some(block) = waiting.keys().find_map(|id| operations.get(id)) {
                 error = error.at_declaration(block.signature().name());
             }
@@ -201,6 +199,7 @@ impl Selection {
     fn compile(
         &self,
         parser: &Parser,
+        member: &str,
         block: Option<&FunctionBlock>,
         compiled: &Projections,
     ) -> Result<Projection, ClickError> {
@@ -225,12 +224,12 @@ impl Selection {
                     }
                 }
             }
-            Self::Parameter { member, parameter } => {
+            Self::Parameter(parameter) => {
                 let argument = ClickType::Program(InterfaceType::Parameter(
                     crate::kernel::TypeParameterName::intern(parameter),
                 ));
                 parts.push(SyntaxProposition::PredicateCall {
-                    name: member.clone(),
+                    name: member.into(),
                     arguments: CallArguments::typed(Box::new([argument]), vec![value]),
                 });
             }
@@ -297,6 +296,7 @@ impl Selection {
             }
         }
         Ok(Projection {
+            member: member.into(),
             receiver,
             body: (!parts.is_empty()).then(|| conjunction(parts.into_iter())),
         })

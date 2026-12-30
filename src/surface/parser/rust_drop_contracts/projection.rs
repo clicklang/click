@@ -42,7 +42,7 @@ impl Operations<'_> {
                         direct.insert(operation.clone());
                         trivial = false;
                     }
-                    trivial &= !matches!(selected, Selection::Parameter { .. });
+                    trivial &= !matches!(selected, Selection::Parameter(_));
                     active.remove(&id);
                     self.direct.insert(id.clone(), direct);
                     self.selections.nodes.insert(
@@ -86,10 +86,7 @@ impl Operations<'_> {
             } else {
                 match self.ownership.shape(&ty, embedded) {
                     Some(ValueShape::Trivial) => Selection::Trivial,
-                    Some(ValueShape::Parameter) => Selection::Parameter {
-                        member: member.into(),
-                        parameter: ty,
-                    },
+                    Some(ValueShape::Parameter) => Selection::Parameter(ty),
                     Some(ValueShape::Enum { declaration, .. }) => {
                         if declaration.has_drop {
                             return Err(missing(position, &ty));

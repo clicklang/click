@@ -1105,13 +1105,8 @@ mod tests {
     }
 
     #[test]
-    fn readiness_takes_one_type_and_one_value_even_if_trivial() {
-        for call in [
-            "Destruct::ready(x)",
-            "Destruct::ready<u32>()",
-            "Destruct::ready<u32>(x, y)",
-            "Destruct::ready<u32, u32>(x)",
-        ] {
+    fn readiness_selects_one_type_and_preserves_the_value_for_the_parser() {
+        for call in ["Destruct::ready(x)", "Destruct::ready<u32, u32>(x)"] {
             let error = try_expand(&format!("fn f(x: u32, y: u32) {{ requires {call}; }}"), &[])
                 .unwrap_err();
             assert!(

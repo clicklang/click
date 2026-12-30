@@ -532,7 +532,10 @@ declared resource when the function needs direct record access.
 the methods responsible for each child.
 The [selected predicates](../src/surface/parser/program_predicates/selections.rs)
 are constructed in dependency order from the parsed contracts. Callers
-substitute the receiver with the usual capture-avoiding substitution.
+check the typed receiver before applying the usual capture-avoiding
+substitution. The argument can disappear entirely when a guard is
+unconditional, so it gets the same lexical checks as an unevaluated
+operand of `type_of`.
 A deque containing a vector uses `deque::item` to select a row and
 `vec::get` for its elements. Reversing the nesting reverses these
 observations automatically.

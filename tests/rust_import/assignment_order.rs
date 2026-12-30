@@ -16,6 +16,7 @@ fn a_rust_predicate_instance_can_select_another_functions_preconditions() {
          }
 
          fn swap(a: u32, b: u32) -> u32 {
+             requires Destruct::ready<bool>(Destruct::ready<u32>(a));
              requires Release::ready(a);
              ensures result == 7u32;
          } by {
@@ -29,6 +30,28 @@ fn a_rust_predicate_instance_can_select_another_functions_preconditions() {
     fs::write(p.root.join("borrow.click"), &source).unwrap();
     let prepared = p.prepared().unwrap();
     verify_rust_function(&source, &prepared, "swap").unwrap();
+    // A scalar's consuming operation has no value premises. Its typed
+    // argument still has to match, including under a quantifier.
+    for guard in [
+        "Destruct::ready<u32>(false)",
+        "forall (i: u32) { Destruct::ready<bool>(i) }",
+        "Destruct::ready<u32>(missing(a))",
+        "Destruct::ready<u32>(unknown + 1u32)",
+        "Destruct::ready<u32>()",
+        "Destruct::ready<u32>(a, b)",
+    ] {
+        let invalid = source.replace(
+            "requires Release::ready(a);",
+            &format!("requires {guard}; requires Release::ready(a);"),
+        );
+        let error = verify_rust_function(&invalid, &prepared, "swap").unwrap_err();
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Type,
+            "{error}"
+        );
+        assert!(error.report().contains("Destruct::ready"), "{error}");
+    }
     // Only Rust program type parameters have implicit evidence. Click
     // binders in the same sidecar still use ordinary bound inference.
     verify_rust_proof_after(&source, &prepared, "theorem logical<").unwrap();

@@ -111,6 +111,7 @@ pub(in crate::surface) fn conjunction(
 /// uses the same binder-aware traversal as an ordinary predicate reveal.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::surface) struct Projection {
+    pub member: String,
     pub receiver: String,
     pub body: Option<SyntaxProposition>,
 }

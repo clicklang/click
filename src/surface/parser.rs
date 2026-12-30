@@ -11817,7 +11817,15 @@ impl Parser {
             )));
         }
         let mut name = self.expect_reference_name(expected_name)?;
-        let mut types = if self.peek() == Some(&Token::LessThan) {
+        let mut types = if self.program_selections.nodes.contains_key(&name) {
+            // The source adapter selected this operation at a *program*
+            // type. Parse its receiver exactly as in the method signature,
+            // including qualified paths and nested nominal type arguments.
+            self.expect(Token::LessThan)?;
+            let receiver = self.parse_rust_type()?.interface_type;
+            self.expect(Token::GreaterThan)?;
+            vec![ClickType::Program(receiver)].into_boxed_slice()
+        } else if self.peek() == Some(&Token::LessThan) {
             if self.peek_next() == Some(&Token::GreaterThan) {
                 return Err(self.error(format!("empty type argument list for `{name}`")));
             }

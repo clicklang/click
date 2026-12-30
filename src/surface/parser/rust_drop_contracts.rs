@@ -110,7 +110,7 @@ impl DropContracts {
 
     pub(super) fn specialize(
         self,
-        source: Vec<Spanned>,
+        mut source: Vec<Spanned>,
         written: BTreeSet<usize>,
         enums: &EnumInstances,
         types: DropTypes<'_>,
@@ -152,7 +152,10 @@ impl DropContracts {
             methods,
             ownership: Ownership::new(&source, types.records, enums, types.copy.clone()),
             destructors: types.destructors,
-            selections: Selections::default(),
+            selections: Selections {
+                member: member.name().into(),
+                ..Selections::default()
+            },
             requested: Vec::new(),
             direct: BTreeMap::new(),
         };
@@ -197,29 +200,32 @@ impl DropContracts {
                 )?;
             }
         }
-        edits.extend(
-            deferred
-                .into_values()
-                .map(|instance| (instance.tokens.clone(), Vec::new())),
-        );
-        if edits.is_empty() {
+        // Only the member's identity changes. Its receiver, lexical
+        // bindings, source locations and instance offsets all stay intact.
+        for (at, id) in edits {
+            source[at].0 = Token::Ident(id);
+        }
+        if deferred.is_empty() {
             return Ok((source, written, operations.selections));
         }
-        edits.sort_unstable_by_key(|edit| edit.0.start);
-        // Complete the reads first, then move the tokens and transport
-        // the instance positions produced by the generic pass.
+        // Omit unused library contracts and transport the instantiation
+        // offsets past the omitted ranges.
+        let mut unused = deferred
+            .into_values()
+            .map(|instance| instance.tokens.clone())
+            .collect::<Vec<_>>();
+        unused.sort_unstable_by_key(|r| r.start);
         let mut output = Vec::with_capacity(source.len());
         let mut moved = BTreeSet::new();
         let mut tokens = source.into_iter();
         let mut cursor = 0;
-        for (range, guard) in edits {
+        for range in unused {
             moved.extend(
                 written
                     .range(cursor..range.start)
                     .map(|i| output.len() + (i - cursor)),
             );
             output.extend(tokens.by_ref().take(range.start - cursor));
-            output.extend(guard);
             tokens.by_ref().take(range.len()).for_each(drop);
             cursor = range.end;
         }
@@ -227,28 +233,6 @@ impl DropContracts {
         output.extend(tokens);
         Ok((output, moved, operations.selections))
     }
-}
-
-/// A complete `forall (x: T) { ... }` with this one body expression.
-fn enclosing_universal(source: &[Spanned], body: &Range<usize>) -> Option<Range<usize>> {
-    use Token::*;
-    if body.start < 7
-        || !matches!(source.get(body.end), Some((RBrace, _)))
-        || source[body.start - 1].0 != LBrace
-        || source[body.start - 2].0 != RParen
-    {
-        return None;
-    }
-    let mut start = body.start - 3;
-    while matches!(
-        source[start].0,
-        Ident(_) | LessThan | GreaterThan | ShiftRight | ColonColon | Comma
-    ) {
-        start = start.checked_sub(1)?;
-    }
-    let head = start.checked_sub(3)?;
-    matches!(&source[head..=start], [(Ident(word),_), (LParen,_), (Ident(_),_), (Colon,_)] if word == "forall")
-        .then_some(head..body.end + 1)
 }
 
 struct ConsumingMethod {
@@ -299,7 +283,7 @@ impl Operations<'_> {
         range: Range<usize>,
         caller: Option<&String>,
         callbacks: &mut InterfaceCallbacks,
-        edits: &mut Vec<(Range<usize>, Vec<Spanned>)>,
+        edits: &mut Vec<(usize, String)>,
     ) -> Result<(), ClickError> {
         let mut edges = BTreeSet::new();
         for call in self.member.applications(source, range, type_at) {
@@ -316,26 +300,7 @@ impl Operations<'_> {
             }
             let position = &source[call.start].1;
             let id = self.select(&call.ty, position, &mut edges)?;
-            // Replace only the selected name and type. Preserve the actual
-            // argument and the identity of an empty child up to binding, so
-            // a contract can distinguish it from a written implication.
-            let mut replace = call.start..call.open;
-            let mut name = id;
-            if matches!(
-                self.selections.nodes[&name],
-                super::program_predicates::Selection::Trivial
-            ) && let Some(outer) = enclosing_universal(source, &(call.start..call.end))
-            {
-                // With no payload guard a binder for a specialized record
-                // has no logical type or remaining use.
-                replace = outer;
-                while let Some(outer) = enclosing_universal(source, &replace) {
-                    replace = outer;
-                }
-                name = "true".into();
-            }
-            let guard = vec![(Token::Ident(name), position.clone())];
-            edits.push((replace, guard));
+            edits.push((call.start, id));
         }
         if let Some(caller) = caller
             && !edges.is_empty()
@@ -455,10 +420,15 @@ mod tests {
                 .position(|s| is_ident(Some(s), "not"))
                 .unwrap()
                 + 1;
+            let Token::Ident(id) = &output[after_not].0 else {
+                panic!("one predicate call")
+            };
+            // Keep <Pair>(x) even for a guard without prerequisites. Both
+            // selections still need to check the written argument.
+            assert!(is_ident(output.get(after_not + 2), "Pair"));
+            assert!(is_ident(output.get(after_not + 5), "x"));
+            assert_eq!(output[after_not + 7].0, Token::Semicolon);
             if field == flag {
-                let Token::Ident(id) = &output[after_not].0 else {
-                    panic!("one predicate call")
-                };
                 let Some(program_predicates::Selection::Fields { fields, .. }) =
                     selections.nodes.get(id)
                 else {
@@ -469,9 +439,11 @@ mod tests {
                     ["left", "right"]
                 );
                 assert_eq!(fields[0].1, fields[1].1);
-                assert_eq!(output[after_not + 4].0, Token::Semicolon);
             } else {
-                assert!(is_ident(output.get(after_not), "true"));
+                assert!(matches!(
+                    selections.nodes[id],
+                    program_predicates::Selection::Trivial
+                ));
             }
         }
     }
