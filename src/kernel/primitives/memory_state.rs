@@ -16072,6 +16072,15 @@ impl ExecutionState {
         }
     }
 
+    /// The value an assignment to the variable `name` left: a local's
+    /// binding, or the cell of a global.
+    pub fn assigned_value(&self, name: &BindingName) -> Option<ExecutionValue> {
+        match self.locals.global_object_pointer(name) {
+            Some(slot) => self.state_at().memory.known_retained_value(slot),
+            None => Some(self.locals.get(name)?.clone().into_value()),
+        }
+    }
+
     pub fn scalar_local_value(&self, name: impl Into<BindingName>) -> Option<ProgramValue> {
         self.retained_scalar_local_value(name)
             .map(ExecutionValue::into_native)
