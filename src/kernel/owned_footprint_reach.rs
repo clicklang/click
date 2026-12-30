@@ -342,7 +342,7 @@ fn state_free_condition(condition: &super::SpecProposition) -> bool {
     }
 }
 
-/// No part of the footprint may move with the sampled value. Each
+/// No part of the memory footprint may move with the sampled value. Each
 /// opening supplies only that value and the resource's fixed arguments.
 /// The same restriction applies to every share of this definition.
 pub(super) fn supports_shared_input(
@@ -363,8 +363,15 @@ pub(super) fn supports_shared_input(
     let [child] = definition.children.as_slice() else {
         return false;
     };
-    if !definition.contains.is_empty()
-        || !definition.resource_parameters.is_empty()
+    // Only ordinary token quantities may move across this boundary.
+    // The existing footprint checks below require unguarded ownership
+    // and no memory loads in the arguments or coefficients. Opening and
+    // closing use the same quantity algebra as unfold and fold.
+    if !definition.contains.iter().all(|spec| {
+        matches!(spec.term(), super::ResourceTerm::Token { name, .. }
+            if name != super::ResourceFact::ALLOCATION_RESOURCE_NAME
+                && !super::primitives::is_reference_loan_family(name))
+    }) || !definition.resource_parameters.is_empty()
         || !definition.witnesses.is_empty()
         || definition.matched.is_some()
         || definition.payloads.is_some()

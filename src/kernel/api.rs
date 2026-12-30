@@ -2792,6 +2792,7 @@ pub fn program_call_value(
             result_type: None,
             result_aggregate_layout: None,
             result_pointee_constant: false,
+            allocated_object: None,
             dispatch: CallDispatch::Direct,
             callee: None,
         },

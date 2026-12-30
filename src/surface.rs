@@ -818,6 +818,14 @@ const CLICK_LIBRARY_MODULES: &[(&str, &str)] = &[
         include_str!("../library/c/errno.interface.click"),
     ),
     (
+        "library/c/strings.interface.click",
+        include_str!("../library/c/strings.interface.click"),
+    ),
+    (
+        "library/c/locale.interface.click",
+        include_str!("../library/c/locale.interface.click"),
+    ),
+    (
         "library/c/assert.interface.click",
         include_str!("../library/c/assert.interface.click"),
     ),
@@ -4395,6 +4403,8 @@ struct RecordedStates {
     /// The call that produced each algebraic value a call returned, a Rust
     /// enum's: the value is spelled `<region>.result`.
     algebraic_call_results: crate::persistent::PersistentMap<StoredProgramValue, usize>,
+    /// Calls by the floating-point variable they returned, at its width.
+    float_call_results: crate::persistent::PersistentMap<(ProgramType, Variable), usize>,
     /// The call that produced each pointer a call returned, by the
     /// pointer's address: the value is spelled `<region>.result`, which
     /// lowers to the exact returned value.
@@ -4679,6 +4689,7 @@ impl Default for RecordedStates {
             read_event_scalar_names: Default::default(),
             read_event_pointer_names: Default::default(),
             algebraic_call_results: crate::persistent::PersistentMap::default(),
+            float_call_results: crate::persistent::PersistentMap::default(),
             pointer_call_results: crate::persistent::PersistentMap::default(),
             pointer_completions: Default::default(),
             loop_iterations: crate::persistent::PersistentMap::default(),
@@ -5329,6 +5340,11 @@ impl RecordedStates {
         matches!(value.program_type(), ProgramType::Parameter(_)).then(|| value.clone().into())
     }
 
+    fn recorded_float_key(value: &RetainedProgramValue) -> Option<(ProgramType, Variable)> {
+        let variable = value.value().float()?.variable()?;
+        Some((value.program_type(), variable))
+    }
+
     fn record_read_retained_event_values(
         &mut self,
         index: usize,
@@ -5776,6 +5792,11 @@ impl RecordedStates {
                 {
                     self.algebraic_call_results.remove(&key);
                 }
+                if let Some(key) = Self::recorded_float_key(previous)
+                    && self.float_call_results.get(&key) == Some(&index)
+                {
+                    self.float_call_results.remove(&key);
+                }
                 if let Some(pointer) = previous.value().pointer()
                     && self.pointer_call_results.get(pointer.address()) == Some(&index)
                 {
@@ -5803,6 +5824,11 @@ impl RecordedStates {
                     && self.algebraic_call_results.get(&key).is_none()
                 {
                     self.algebraic_call_results.insert(key, index);
+                }
+                if let Some(key) = Self::recorded_float_key(value)
+                    && self.float_call_results.get(&key).is_none()
+                {
+                    self.float_call_results.insert(key, index);
                 }
                 if let Some(pointer) = value.value().pointer()
                     && self.pointer_call_results.get(pointer.address()).is_none()
@@ -6093,6 +6119,20 @@ impl RecordedStates {
         let key = StoredProgramValue::from(ProgramValue::Parameter(Box::new(term.clone())));
         let index = *self.algebraic_call_results.get(&key)?;
         (Self::recorded_algebraic_key(self.call_results.get(&index)?)? == key)
+            .then(|| self.source_call_region(CodeRegionRef::Region(index)))
+    }
+
+    /// The call that returned the floating-point variable `variable` at the
+    /// width of `ty`: one index lookup.
+    fn call_result_naming_float(
+        &self,
+        ty: ProgramType,
+        variable: Variable,
+    ) -> Option<CodeRegionRef> {
+        crate::instrumentation::record_deterministic_work(1);
+        let key = (ty, variable);
+        let index = *self.float_call_results.get(&key)?;
+        (Self::recorded_float_key(self.call_results.get(&index)?)? == key)
             .then(|| self.source_call_region(CodeRegionRef::Region(index)))
     }
 
@@ -12602,6 +12642,18 @@ pub(in crate::surface) struct TheoremRequirementSource {
     bindings: std::sync::Arc<[(String, SyntaxTerm)]>,
 }
 
+/// A tactic can supply syntax to lower, or the presentation of a whole
+/// clause it has already instantiated. Only the latter can open a proof
+/// with the recorded proposition and its own introduction chain.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::surface) enum RequirementSurface {
+    ToLower(SyntaxProposition),
+    Instantiated {
+        syntax: SyntaxProposition,
+        evaluation: Vec<ProofObligation>,
+    },
+}
+
 /// A required kernel verification condition that a checked execution step
 /// could not discharge through its exact routes.
 ///
@@ -12621,10 +12673,7 @@ pub(in crate::surface) struct UnresolvedRequirement {
     pub(in crate::surface) theorem_source: Option<std::sync::Arc<TheoremRequirementSource>>,
     /// The defined successor of a C operation supplied this safety goal.
     pub(in crate::surface) statement_safety: bool,
-    /// The Surface spelling the tactic that owes this requirement gave it
-    /// where it created it, such as a `fold` body fact with the resource's
-    /// arguments substituted. Proofs state the requirement this way.
-    pub(in crate::surface) surface: Option<SyntaxProposition>,
+    pub(in crate::surface) surface: Option<RequirementSurface>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -15644,20 +15693,52 @@ impl ClickError {
     /// carries: the lowered `proposition`, its Surface spelling, and what
     /// owes it.
     pub(in crate::surface) fn with_spelled_requirement(
-        mut self,
+        self,
         proposition: Proposition,
         surface: SyntaxProposition,
         context: String,
     ) -> Self {
+        self.with_tactic_requirement(
+            proposition,
+            Default::default(),
+            Some(RequirementSurface::ToLower(surface)),
+            Some(context),
+        )
+    }
+
+    pub(in crate::surface) fn with_body_requirement(
+        self,
+        clause: &crate::kernel::ResourceBodyClauseRecord,
+        syntax: Option<SyntaxProposition>,
+        context: Option<String>,
+    ) -> Self {
+        self.with_tactic_requirement(
+            clause.proposition.clone(),
+            clause.introductions.clone(),
+            syntax.map(|syntax| RequirementSurface::Instantiated {
+                syntax,
+                evaluation: clause.evaluation.clone(),
+            }),
+            context,
+        )
+    }
+
+    fn with_tactic_requirement(
+        mut self,
+        proposition: Proposition,
+        introductions: crate::kernel::LoweringIntroductions,
+        surface: Option<RequirementSurface>,
+        context: Option<String>,
+    ) -> Self {
         self.unresolved_requirement = Some(std::sync::Arc::new(UnresolvedRequirement {
             proposition,
-            context: Some(context),
-            introductions: Default::default(),
+            context,
+            introductions,
             call_site: None,
             assertion_condition: None,
             theorem_source: None,
             statement_safety: false,
-            surface: Some(surface),
+            surface,
         }));
         self
     }

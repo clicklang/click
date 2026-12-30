@@ -3201,6 +3201,36 @@ impl ProgramPoint {
         &self,
         holds: &dyn Fn(&super::CallKeptRanges) -> bool,
     ) -> Option<Self> {
+        let (before, step) = self.last_step()?;
+        match &*step {
+            MemoryDerivation::LoopHavoc {
+                kept_by_function: Some(kept),
+                ..
+            } if holds(kept) => Some(Self::of_fact(before.memory()?.memory(), &before)),
+            _ => None,
+        }
+    }
+
+    /// The point before this one, when the step here is a store of so many
+    /// bytes at a place that `misses` accepts.
+    pub(in crate::kernel) fn before_store(
+        &self,
+        misses: &dyn Fn(&Address, u32) -> bool,
+    ) -> Option<Self> {
+        let (before, step) = self.last_step()?;
+        match &*step {
+            MemoryDerivation::Store { pointer, value, .. }
+                if misses(pointer, value.value().byte_width()) =>
+            {
+                Some(Self::of_fact(before.memory()?.memory(), &before))
+            }
+            _ => None,
+        }
+    }
+
+    /// The last step to this point that is no observation of a cell, and the
+    /// one point before it.
+    fn last_step(&self) -> Option<(PathLink, Arc<MemoryDerivation>)> {
         let [before] = &*self.path.predecessors() else {
             return None;
         };
@@ -3212,13 +3242,7 @@ impl ProgramPoint {
             crate::instrumentation::record_deterministic_work(1);
             log = log.previous.clone()?;
         }
-        match &*log.step {
-            MemoryDerivation::LoopHavoc {
-                kept_by_function: Some(kept),
-                ..
-            } if holds(kept) => Some(Self::of_fact(before.memory()?.memory(), before)),
-            _ => None,
-        }
+        Some((before.clone(), log.step.clone()))
     }
 
     /// The point on a path a read through this point was made at: the
