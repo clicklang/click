@@ -5004,3 +5004,4 @@ generated in resource bodies. Speed not measured.
 - 02:18 (real, 12-30): #8230 (497): mdtests shard 2/5 cancelled at 15 min: its runner stopped answering while listing tests, before any test started; the same binaries passed in the other shards. Re-run once.
 - 02:19 (real, 12-30): #8224 470 merged. 539 (3a92ede825): all of 17's checks clean; only 23's attack open.
 - 02:19 (real, 12-30): 23 attacked 27's stack cc4ebdf512 + 519 400b07a4e3: ~9,760 programs, 0 false, 0 lost, 144 + 541 gained → I approve both (user's raised bar); 27 merges master, full round, stack first, then 519, printers, 515 rest, C, 501 E. 23 now on 539.
+- 02:20 (real, 12-30): #8240 (430+437) taken out of the queue: conflicts with #8228 (490), which is ahead of it (docs + scaling tests). 7 pushes its resolved merge claude/soundness-07-490-with-430; after #8228 merges I merge master with that resolution, push, auto-merge on.
