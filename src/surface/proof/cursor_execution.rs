@@ -4802,6 +4802,7 @@ pub(super) fn describe_statement_head(statement: &ProgramStatement) -> String {
     match statement {
         ProgramStatement::Seq(statements) => describe_statement_head(statements.first()),
         ProgramStatement::Skip => "skip".to_string(),
+        ProgramStatement::DeclareStatic { .. } => "declare static".to_string(),
         ProgramStatement::Break => "break".to_string(),
         ProgramStatement::Continue => "continue".to_string(),
         ProgramStatement::Goto { target, .. } => format!("goto target({})", target.0),
