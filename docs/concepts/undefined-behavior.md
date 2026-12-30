@@ -295,10 +295,18 @@ known to a proof.
 This does not yet cover:
 
 - a value read from a cell before more than 16 calls, stores, loops and branch
-  joins during which a folded resource held the cell. Older values than that
-  stay usable after the free;
+  joins, counted over all arms, during which a folded resource held the cell.
+  Older values than that stay usable after the free;
 - a cell in a folded resource across a loop that makes a call and does not
-  declare its resources. When the loop declares them, the use is refused;
+  declare its resources, or that declares the resource holding the cell. When
+  the loop declares its resources without that one, the use is refused;
+- a cell held before a store through another folded resource, when that one is
+  folded again at the free;
+- a value read in one arm of an `if`, or read before an `if` when some arm
+  replaced the pointer;
+- a cell that a folded resource owns by a clause naming one element or a field
+  of a nested struct, such as `owns a[0];` or `owns a->b.p;`. With
+  `owns a[0..1];`, `owns *a;` or `owns a->p;` the use is refused;
 - a cell that a folded resource reaches only through memory or through a
   resource inside it, such as `o->in->p` where the box at `o` contains the box
   at `o->in`;

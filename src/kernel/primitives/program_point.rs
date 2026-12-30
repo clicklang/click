@@ -2741,6 +2741,12 @@ impl ProgramPoint {
         self.path.node()
     }
 
+    /// The most steps from the start of its path to this point. Greater than
+    /// that of every point before it.
+    pub(in crate::kernel) fn path_depth(&self) -> u32 {
+        self.path.node().map_or(0, |node| node.depth)
+    }
+
     /// The ends of the arms that rejoin at this point. `None` when it is not a
     /// branch join, or an arm's end is not recorded.
     pub(in crate::kernel) fn arms_joined_here(&self) -> Option<Vec<Self>> {
