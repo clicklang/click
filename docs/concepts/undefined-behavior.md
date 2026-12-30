@@ -596,7 +596,9 @@ are refused until `q` is compared with null
 So are they on a pointer that a known equality ties to `p`, such as the result of
 a call
 (`mdtests/a_pointer_a_call_returned_cannot_be_compared_while_its_realloc_is_undecided.md`,
-`mdtests/a_pointer_a_call_stored_in_a_field_cannot_be_offset_while_its_realloc_is_undecided.md`).
+`mdtests/a_pointer_a_call_stored_in_a_field_cannot_be_offset_while_its_realloc_is_undecided.md`),
+and on a copy that `memcpy` left in a cell
+(`mdtests/a_byte_copy_of_a_pointer_is_not_compared_while_its_realloc_is_undecided.md`).
 On the path where `q` is null, the block is still alive and `p` keeps its
 ordinary meaning.
 

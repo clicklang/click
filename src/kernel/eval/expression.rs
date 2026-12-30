@@ -1238,13 +1238,15 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
     // The freed bases are written addresses; an observation key's inline
     // call block takes its written identity here, as the pointer's export did.
     let address = address.export().expect("retained pointer address");
-    if state.memory().is_in_reallocating_block(&address) {
-        return Some(UndefinedBehavior::ReallocatedPointerUse);
-    }
-    if ended_allocation_at(state, &address, assumptions, |memory, place, is_live| {
-        memory.reallocating_block_equal_to(place, assumptions, is_live)
-    })
-    .is_some()
+    if state.memory().first_reallocating_block().is_some()
+        && ended_through_copies(
+            state,
+            &address,
+            assumptions,
+            &|pointer| known_reallocating_block_at(state, pointer, assumptions),
+            &|| state.memory().first_reallocating_block(),
+        )
+        .is_some()
     {
         return Some(UndefinedBehavior::ReallocatedPointerUse);
     }
@@ -1293,21 +1295,54 @@ fn freed_allocation_told_by_folded_owner(
 /// left them in its cell.
 const COPIES_FOLLOWED: usize = 8;
 
-/// The freed allocation that `address` is known to point into, or that one of
-/// the last writes to the cell it was read from may have left a pointer into, as
-/// a `memcpy` of a freed pointer does. Follows at most [`COPIES_FOLLOWED`]
-/// pointers, each through a fixed number of steps; when there are more, any
-/// freed allocation is the answer unless the pointer is shown live or null.
+/// The freed allocation that `address` is known to point into, or that a copy
+/// left in the cell it was read from does.
 pub(in crate::kernel) fn freed_allocation_at(
     state: &ExecutionState,
     address: &Address,
     assumptions: &PureFactContext,
 ) -> Option<Address> {
-    let freed = known_freed_allocation_at(state, address, assumptions);
-    if freed.is_some() || !matches!(address.base, AddressBase::Load(_)) {
-        return freed;
+    ended_through_copies(
+        state,
+        address,
+        assumptions,
+        &|pointer| known_freed_allocation_at(state, pointer, assumptions),
+        &|| state.memory().first_freed_allocation(),
+    )
+}
+
+/// The block passed to an undecided `realloc` that `address` is known to point
+/// into, if any.
+fn known_reallocating_block_at(
+    state: &ExecutionState,
+    address: &Address,
+    assumptions: &PureFactContext,
+) -> Option<Address> {
+    if state.memory().is_in_reallocating_block(address) {
+        return Some(address.clone());
     }
-    // Asked only once a copy leads to a freed block.
+    ended_allocation_at(state, address, assumptions, |memory, place, is_live| {
+        memory.reallocating_block_equal_to(place, assumptions, is_live)
+    })
+}
+
+/// The block `known` gives for `address`, or for a pointer that one of the last
+/// writes to the cell it was read from may have left there, as a `memcpy` of a
+/// pointer does. Follows at most [`COPIES_FOLLOWED`] pointers, each through a
+/// fixed number of steps; when there are more, `any` block is the answer unless
+/// the pointer is shown live or null.
+fn ended_through_copies(
+    state: &ExecutionState,
+    address: &Address,
+    assumptions: &PureFactContext,
+    known: &dyn Fn(&Address) -> Option<Address>,
+    any: &dyn Fn() -> Option<Address>,
+) -> Option<Address> {
+    let ended = known(address);
+    if ended.is_some() || !matches!(address.base, AddressBase::Load(_)) {
+        return ended;
+    }
+    // Asked only once a copy leads to an ended block.
     let shown = std::cell::OnceCell::new();
     let shown = || {
         *shown.get_or_init(|| super::operators::is_shown_live_or_null(state, address, assumptions))
@@ -1317,15 +1352,15 @@ pub(in crate::kernel) fn freed_allocation_at(
     while let Some(read) = pending.pop() {
         for copied in super::operators::addresses_written_where_read(&read, assumptions) {
             if followed == COPIES_FOLLOWED {
-                // One of the others may be to a freed block.
-                return state.memory().first_freed_allocation().filter(|_| !shown());
+                // One of the others may be to an ended block.
+                return any().filter(|_| !shown());
             }
             followed += 1;
-            if let Some(freed) = known_freed_allocation_at(state, &copied, assumptions)
+            if let Some(ended) = known(&copied)
                 && !shown()
                 && !known_different(address, &copied, assumptions)
             {
-                return Some(freed);
+                return Some(ended);
             }
             pending.push(copied);
         }

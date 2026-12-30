@@ -7493,6 +7493,11 @@ impl SymbolicMemory {
         self.heap.deallocated_allocations.keys().next().cloned()
     }
 
+    /// A block passed to a `realloc` whose outcome is undecided, if any.
+    pub(in crate::kernel) fn first_reallocating_block(&self) -> Option<Address> {
+        self.heap.reallocating_blocks.keys().next().cloned()
+    }
+
     pub(in crate::kernel) fn shares_heap_deallocations_with(&self, other: &Self) -> bool {
         self.heap
             .deallocated_allocations
