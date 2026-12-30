@@ -9059,8 +9059,8 @@ does not say that the two texts match ignoring ASCII case.
 ## `click::c::locale`
 
 `library/c/locale.interface.click` covers the locale objects of the modeled
-`<locale.h>`. No contract installs a locale: the header leaves out `uselocale`
-and `setlocale`.
+`<locale.h>`. The header leaves out `uselocale`: no contract can state a locale
+that belongs to the calling thread.
 
 ### `locale::locale_object`, `locale::locale_or_null` and `locale::base_after`
 
@@ -9110,6 +9110,22 @@ each arm. `duplocale` does not accept `LC_GLOBAL_LOCALE`.
 
 **Verified use:** `mdtests/a_locale_object_is_duplicated_and_freed.md`.
 `mdtests/a_locale_object_is_not_freed_twice.md` refuses a second free.
+
+### `setlocale`
+
+```click
+int8* setlocale(int32 category, const uint8* name) {
+    let n: uint64;
+    if name != 0 {
+        views string::cstr_at(name, n);
+    }
+}
+```
+
+A null name asks for the current one and needs no string. The contract gives no
+access to the string the result points to, which a later call may change.
+
+**Verified use:** `mdtests/setlocale_takes_a_name_or_null.md`.
 
 ## `click::c::stdatomic`
 

@@ -560,18 +560,27 @@ fn integer_division_synthesis_refuses_shared_dag_expansion_within_its_budget() {
     }
 }
 
+/// A local's result is read from its binding, a global's from its cell.
 #[test]
 fn allocation_result_names_use_one_index_as_recorded_history_grows() {
+    allocation_result_names_use_one_index("void f() { int32* p;");
+    allocation_result_names_use_one_index("int32* p; void f() {");
+}
+
+fn allocation_result_names_use_one_index(opening: &str) {
     let mut samples = Vec::new();
     let mut insertion_samples = Vec::new();
     for count in [4usize, 16, 64, 128] {
-        let source = format!(
-            "void f() {{ int32* p; {} }}",
-            "p = malloc(4);".repeat(count)
-        );
+        let source = format!("{opening} {} }}", "p = malloc(4);".repeat(count));
         let function = crate::languages::c::syntax::parse_function(&source).unwrap();
         let layout =
             crate::surface::lowering::SourceExecutionLayout::for_function(&function).unwrap();
+        let entry = crate::kernel::initialize_program_function_globals(
+            &ExecutionState::new(),
+            &function.to_kernel_function(),
+        );
+        // A local's declaration is the body's first statement.
+        let first = usize::from(entry.locals().global_object_pointer("p").is_none());
         let mut retained_states = RecordedStates::new().with_source_layout(layout.clone());
         let mut last = Address::null();
         let mut last_region = 0;
@@ -582,23 +591,33 @@ fn allocation_result_names_use_one_index_as_recorded_history_grows() {
                 AddressOffset::constant(0),
             );
             last_region = layout
-                .source_path_region(&[SourcePathStep::Statement(n + 1)], ProgramPointKind::Exit)
+                .source_path_region(
+                    &[SourcePathStep::Statement(first + n)],
+                    ProgramPointKind::Exit,
+                )
                 .unwrap();
+            let value = ProgramValue::typed_pointer(last.clone(), ProgramType::Int32.ptr());
+            let state = match entry.locals().global_object_pointer("p") {
+                Some(slot) => entry
+                    .clone()
+                    .with_memory(entry.memory().clone().store(slot.clone(), value)),
+                None => entry.clone().with_local(
+                    crate::kernel::BindingName::Local(crate::kernel::LocalBindingId::new(
+                        crate::kernel::LocalFunctionId::new(None, "f".into()),
+                        false,
+                        0,
+                        Some("p".into()),
+                    )),
+                    value,
+                ),
+            };
             let (_, work) = crate::persistent::measure_persistent_work(|| {
                 retained_states.insert(
                     ProgramPointRef {
                         region: CodeRegionRef::Region(last_region),
                         kind: ProgramPointKind::Exit,
                     },
-                    ExecutionState::new().with_local(
-                        crate::kernel::BindingName::Local(crate::kernel::LocalBindingId::new(
-                            crate::kernel::LocalFunctionId::new(None, "f".into()),
-                            false,
-                            0,
-                            Some("p".into()),
-                        )),
-                        ProgramValue::typed_pointer(last.clone(), ProgramType::Int32.ptr()),
-                    ),
+                    state,
                 )
             });
             insertion_work += work;

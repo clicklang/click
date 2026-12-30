@@ -108,6 +108,67 @@ fn literal_conditional_computation_skips_the_dormant_arm() {
     }
 }
 
+/// A cast Boolean is read from its literal guard and the arm that selects.
+/// A dormant arm is not walked, and a guard that is not literal decides nothing.
+#[test]
+fn literal_boolean_cast_computation_skips_what_it_does_not_select() {
+    let _session = VerificationSession::enter();
+    let byte = |value| KernelTerm::written_machine_literal(MachineIntegerType::UInt8, value);
+    let equal = |format, operands: [&KernelTerm; 2]| {
+        StoredConditionTerm::written_machine_comparison(
+            format,
+            CompareRelation::Equal,
+            operands.map(MachineOperandView::Shared),
+        )
+    };
+    let test = |value| equal(MachineIntegerType::UInt8, [&byte(1), &byte(value)]).kernel_operand();
+    let one = KernelTerm::int32_literal(1);
+    let mut chain = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(991011));
+    let mut depth = 0;
+    let mut baselines = [None; 2];
+    for size in [16, 64, 256] {
+        for _ in depth..size {
+            chain = KernelTerm::machine_binary_shared(
+                MachineIntegerType::Int32,
+                MachineBinaryOp::Add,
+                [chain, one.clone()],
+            );
+        }
+        depth = size;
+        let symbolic = equal(MachineIntegerType::Int32, [&chain, &one]).kernel_operand();
+        let literal = KernelTerm::boolean_literal;
+        for (guard, truth) in [
+            (
+                KernelTerm::boolean_if([test(0), symbolic.clone(), literal(true)]),
+                Some(true),
+            ),
+            (
+                KernelTerm::boolean_if([test(1), literal(false), symbolic.clone()]),
+                Some(false),
+            ),
+            (
+                KernelTerm::boolean_if([symbolic.clone(), literal(false), literal(true)]),
+                None,
+            ),
+            (symbolic, None),
+        ] {
+            for (index, format) in [MachineIntegerType::Int32, MachineIntegerType::Int64]
+                .into_iter()
+                .enumerate()
+            {
+                let cast = KernelTerm::boolean_cast(format, guard.clone());
+                let claim = equal(format, [&cast, &KernelTerm::machine_word(format, 1)]);
+                let (value, work) =
+                    crate::instrumentation::measure_deterministic_work(|| condition_value(&claim));
+                assert_eq!(value, truth);
+                if truth.is_some() {
+                    assert_eq!(work, *baselines[index].get_or_insert(work), "{size}");
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn selected_constructor_payload_check_scales_with_written_fields() {
     let types = [
