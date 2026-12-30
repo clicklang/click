@@ -8766,9 +8766,12 @@ fn prepare_verified_function_call<'a>(
         let storage = effective_assumptions
             .equality_graph
             .storage_address(range.base());
-        entry_state
-            .memory()
-            .is_read_only_block(&storage.base)
+        // All parameters are places in one block, so one that equals a constant
+        // relates each other to it too, at an unknown distance. No caller can
+        // supply an owner that lies in a constant.
+        let beside_a_parameter = range.base().base == AddressBase::ExternalArgument
+            && !matches!(storage.offset.view(), OffsetView::Constant(_));
+        (!beside_a_parameter && entry_state.memory().is_read_only_block(&storage.base))
             .then_some(storage)
     }) {
         return Ok(Err(FunctionPath::new(
