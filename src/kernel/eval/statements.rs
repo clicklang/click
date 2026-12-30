@@ -3728,7 +3728,13 @@ fn execute_program_realloc_result_paths(
                 let holds = |size: StoredConditionTerm| {
                     effective_assumptions.decide_boolean_operand(size.producer_view()) == Some(true)
                 };
-                if holds(new_bytes.at_least(end)) && holds(old_bytes.contains_at_least(end)) {
+                let in_old_block = match old_bytes.kind() {
+                    AllocationSizeKind::UInt64 => {
+                        uint64_size_at_least(old_bytes.byte_operand(), u64::from(end))
+                    }
+                    AllocationSizeKind::Int32 => old_bytes.contains_at_least(end),
+                };
+                if holds(new_bytes.at_least(end)) && holds(in_old_block) {
                     copied_cells.push((offset, value));
                 } else {
                     // The initialized cell reaches into the truncated tail, or

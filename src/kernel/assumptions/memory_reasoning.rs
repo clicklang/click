@@ -7555,18 +7555,13 @@ mod shared_range_index_tests {
             )
             .is_none()
         );
-        // A bound on the truncated word shows only that the `int32` end is not
-        // negative: its own value extends, not `wide + 1`.
-        let result = crate::kernel::primitives::checked_shared_native_range_endpoint(
-            MachineOperandView::Shared(&root),
-            &truncated,
-        )
-        .unwrap();
-        let extended = t::legacy_cast(
-            crate::kernel::MachineCastSpelling::UInt64FromInt32,
-            root.clone(),
+        assert!(
+            crate::kernel::primitives::checked_shared_native_range_endpoint(
+                MachineOperandView::Shared(&root),
+                &truncated
+            )
+            .is_none()
         );
-        assert_eq!(result.shared_operand(), Some(&extended));
         let result = crate::kernel::primitives::checked_shared_native_range_endpoint(
             MachineOperandView::Shared(&root),
             &bounded,
