@@ -4526,8 +4526,18 @@ fn pointer_offset_by_elements_paths(
                     unreachable!("a contained pointer owes no formation guard")
                 }
                 HeldRangeMembership::Undecided(range_guards) => {
+                    // A bound the facts decide is only stated, not owed: proving
+                    // it again would need a chain the search may not find.
+                    let undecided = range_guards
+                        .iter()
+                        .filter(|guard| {
+                            decide_stored_with_facts(assumptions, &facts, &guard.condition)
+                                != Some(guard.value)
+                        })
+                        .cloned()
+                        .collect();
                     let Some(refused) = owed_guard_paths(
-                        range_guards.clone(),
+                        undecided,
                         &facts,
                         &obligations,
                         assumptions,

@@ -167,15 +167,34 @@ fn exact(
     let kept = |view: MachineOperandView<'_>| {
         let (source, destination, operand) = conversion(view, format)?;
         let (from, to) = limits(source)?;
+        // A narrowing to one word is stored as unsigned and can be read as
+        // signed. A value within both formats is the same in either.
+        if destination.bits() != format.bits() {
+            return None;
+        }
+        let written = limits(destination)?;
+        let (least, greatest) = (least.max(written.0), greatest.min(written.1));
         let index = Scaled {
             index: operand.retain(source),
             format: source,
             coefficient: 1,
         };
-        (destination == format
-            && (from >= least || holds(&index, -least))
-            && (to <= greatest || holds(&negated(&index), greatest)))
-        .then(|| exact(operand, source, decide))
+        // The operand taken apart is the same value, and its index can have
+        // the bound the operand as a whole has not: `z` in `(long)(z * 4)`.
+        let value = exact(operand, source, decide);
+        let bounded = |sign: i128, limit: i128| {
+            let signed = |scaled: &Scaled| Scaled {
+                coefficient: sign * scaled.coefficient,
+                ..scaled.clone()
+            };
+            holds(&signed(&index), limit)
+                || match &value {
+                    (None, constant) => sign * constant + limit >= 0,
+                    (Some(inner), constant) => holds(&signed(inner), sign * constant + limit),
+                }
+        };
+        ((from >= least || bounded(1, -least)) && (to <= greatest || bounded(-1, greatest)))
+            .then_some(value)
     };
     // Taking the sum apart below drops a conversion between the formats of one
     // width. Read `z as int64`, and the `0 - (z as int64)` of a step back, first.
