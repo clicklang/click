@@ -1901,3 +1901,63 @@ fn a_call_forgets_writes_in_what_it_consumes_without_visiting_others() {
         assert!(work(size, 0) <= one * size as usize, "{size}");
     }
 }
+
+/// A pass that ends without some records the loop head has looks each one up
+/// once, and reads the bodies of what the head holds folded once for all of
+/// them. A pass that lost none reads no body.
+#[test]
+fn a_back_edge_reads_folded_bodies_once_for_the_records_a_pass_lost() {
+    let definitions = [CompositeResourceDefinition::new(
+        "cell",
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
+        None,
+        false,
+        vec![ResourceSpec::owned_memory(MemorySegment::new(
+            crate::kernel::program_expression::variable("p"),
+            crate::kernel::program_expression::int32_literal(0),
+            crate::kernel::program_expression::int32_literal(1),
+        ))],
+        vec![],
+    )];
+    let work = |lost: u64, owners: u64| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let assumptions = PureFactContext::new();
+        let object = |index| parameter_address(4_000_000 + index);
+        let held = (0..owners).map(|index| {
+            ResourceFact::own(Resource::Composite {
+                name: "cell".into(),
+                arguments: vec![crate::kernel::test_terms::int32_pointer(object(index)).into()]
+                    .into(),
+            })
+        });
+        let end = ExecutionState::new()
+            .with_resource_context(ResourceContext::new().unchecked_with_facts(held));
+        let mut memory = end.memory().clone();
+        for index in 0..lost {
+            memory = memory.with_initialized_object(&object(index), 4);
+        }
+        let head = end.clone().with_memory(memory);
+        let (kept, work) = crate::instrumentation::measure_deterministic_work(|| {
+            super::call_initialization::loop_body_keeps_written_records(
+                &head,
+                &end,
+                &definitions,
+                &assumptions,
+            )
+        });
+        assert_eq!(kept, lost <= owners);
+        work
+    };
+    assert_eq!(work(0, 8), work(0, 512));
+    for samples in [
+        [8, 32, 128].map(|owners| work(1, owners)),
+        [8, 32, 128].map(|both| work(both, both)),
+    ] {
+        for pair in samples.windows(2) {
+            assert!(pair[1] > pair[0] && pair[1] <= pair[0] * 5, "{samples:?}");
+        }
+    }
+    // One more lost record costs its own lookup, not another reading.
+    let [one, many] = [1, 128].map(|lost| work(lost, 128));
+    assert!(many <= one * 3, "{one} {many}");
+}

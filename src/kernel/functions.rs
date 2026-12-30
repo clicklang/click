@@ -9921,6 +9921,22 @@ pub(super) fn checked_owned_memory_ranges(
     OwnedFootprintDerivation::new(definitions, state, assumptions).derive(fact)
 }
 
+/// The ranges `fact` holds by plain clauses at `state` whatever the facts leave
+/// open: nothing of a body whose guard or arm they do not decide, of an
+/// `uninitialized(...)` clause, or of memory no clause names.
+pub(super) fn certainly_held_ranges(
+    fact: &ResourceFact,
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Vec<MemoryRange> {
+    let mut derivation = OwnedFootprintDerivation::new(definitions, state, assumptions);
+    derivation.only_certain = true;
+    let mut ranges = derivation.derive(fact).unwrap_or_default();
+    ranges.retain(|range| !range.is_unnamed_footprint());
+    ranges
+}
+
 /// Project storage dependencies once at an independent contract entry. The
 /// ordinary definition walk handles folded instances, children and match arms;
 /// unknown dependencies conservatively reserve an unnamed footprint.
@@ -11206,6 +11222,9 @@ struct OwnedFootprintDerivation<'a> {
     mutex_storage_bytes: Option<u32>,
     /// Project only held guards, not live/use authority, for abstract calls.
     mutex_guard_only: bool,
+    /// Leave out what may not be held or not be written, where a footprint
+    /// counts it: see [`certainly_held_ranges`].
+    only_certain: bool,
     definitions: &'a [CompositeResourceDefinition],
     state: &'a ExecutionState,
     assumptions: &'a PureFactContext,
@@ -11245,6 +11264,7 @@ impl<'a> OwnedFootprintDerivation<'a> {
             keeps_held_memory: false,
             mutex_storage_bytes: None,
             mutex_guard_only: false,
+            only_certain: false,
             evaluation_assumptions: assumptions
                 .clone()
                 .allow_symbolic_contract_loads()
@@ -11403,7 +11423,7 @@ impl<'a> OwnedFootprintDerivation<'a> {
                 }
             }
             Resource::Iterated(iterated) => {
-                if self.mutex_storage_bytes.is_none() {
+                if self.mutex_storage_bytes.is_none() && !self.only_certain {
                     self.ranges
                         .push(canonical_memory_range(iterated.spanning_range()));
                 }
@@ -11578,7 +11598,11 @@ impl<'a> OwnedFootprintDerivation<'a> {
             );
             return;
         };
-        for (arm, constructor) in self.footprint_arms(definition, matched, arguments, fields) {
+        let arms = self.footprint_arms(definition, matched, arguments, fields);
+        if self.only_certain && arms.iter().any(|(_, constructor)| constructor.is_none()) {
+            return;
+        }
+        for (arm, constructor) in arms {
             let mut arm_evaluation = evaluation.clone();
             if let Some(constructor) = &constructor {
                 for ((name, binding_type), value) in
@@ -11671,12 +11695,13 @@ impl<'a> OwnedFootprintDerivation<'a> {
         let mut budget = ExecutionBudget::beside_live_state();
         // An undecided guard counts the body as active: the footprint is an
         // upper bound, and a body that is not active owns nothing extra.
-        if let Some(false) = evaluate_composite_resource_body_condition(
+        let active = evaluate_composite_resource_body_condition(
             definition,
             &evaluation,
             &self.evaluation_assumptions,
             &mut budget,
-        ) {
+        );
+        if !active.unwrap_or(!self.only_certain) {
             return;
         }
         for spec in contains {
@@ -11712,7 +11737,10 @@ impl<'a> OwnedFootprintDerivation<'a> {
                 &fact,
                 &self.evaluation_assumptions,
             );
-            if fact.is_own() {
+            let unsure = spec.guard().is_some()
+                || (spec.term().memory_segment()).is_some_and(MemorySegment::is_uninitialized)
+                || !fact.has_proven_positive_quantity(&self.evaluation_assumptions);
+            if fact.is_own() && !(self.only_certain && unsure) {
                 self.pending.push(OwnedFootprintTask::Fact(fact));
             }
         }

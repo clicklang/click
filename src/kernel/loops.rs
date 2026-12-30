@@ -7956,13 +7956,16 @@ pub(super) fn unabstracted_loop_write(
         }
     }
     // The head forgets values, never that their bytes were initialized.
-    if !crate::kernel::functions::loop_body_keeps_written_records(&head.body, state, assumptions)
-        || crate::kernel::functions::loop_body_loses_written_padding(
-            &head.body,
-            state.memory(),
-            assumptions,
-        )
-    {
+    if !crate::kernel::functions::loop_body_keeps_written_records(
+        &head.body,
+        state,
+        definitions,
+        assumptions,
+    ) || crate::kernel::functions::loop_body_loses_written_padding(
+        &head.body,
+        state.memory(),
+        assumptions,
+    ) {
         return Some(
             "the loop body leaves memory uninitialized that was initialized at the loop head"
                 .to_owned(),
