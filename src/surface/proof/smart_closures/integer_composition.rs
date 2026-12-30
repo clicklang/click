@@ -232,7 +232,11 @@ fn comparison_spelling(a: SyntaxTerm, op: Op, b: SyntaxTerm) -> SyntaxPropositio
 /// them. Only the driver's resulting ordinary proof uses surface steps.
 enum Step {
     Have(Box<CitedPremise>, Vec<Step>),
-    Apply(TheoremApplication, Vec<CitedPremise>),
+    Apply {
+        law: &'static str,
+        arguments: Vec<Operand>,
+        premises: Vec<CitedPremise>,
+    },
     Close,
     Both([Option<Arc<SyntaxProposition>>; 2]),
 }
@@ -241,18 +245,16 @@ fn have(claim: Comparison, body: Vec<Step>) -> Step {
     Step::Have(Box::new(claim.cited()), body)
 }
 
-fn integer_application(name: &str, arguments: Vec<Operand>, premises: Vec<Comparison>) -> Step {
-    Step::Apply(
-        TheoremApplication {
-            name: format!("click::integer::{name}"),
-            arguments: arguments
-                .into_iter()
-                .map(|argument| argument.surface)
-                .collect::<Vec<_>>()
-                .into(),
-        },
-        premises.into_iter().map(Comparison::cited).collect(),
-    )
+fn integer_application(
+    law: &'static str,
+    arguments: Vec<Operand>,
+    premises: Vec<Comparison>,
+) -> Step {
+    Step::Apply {
+        law,
+        arguments,
+        premises: premises.into_iter().map(Comparison::cited).collect(),
+    }
 }
 
 fn computational_fact(claim: Comparison) -> Step {
@@ -1320,6 +1322,197 @@ pub(super) fn observed_argument(expression: &SyntaxTerm) -> Option<SyntaxTerm> {
     }
 }
 
+/// An observation of a signed arithmetic operation needs the exact same
+/// result bounds as C evaluation. A name that holds a previous result has
+/// no such requirement. Check that the operation itself occurs in the
+/// argument before attaching its domain to this spelling.
+pub(super) fn observed_domain(
+    value: &crate::kernel::SharedMachineIntegerTerm,
+    surface: &SyntaxTerm,
+) -> Option<CitedPremise> {
+    use crate::kernel::MachineBinaryOp as Binary;
+    let expression = observed_argument(surface)?;
+    let operand = crate::kernel::MachineOperandView::Shared(value.written_producer());
+    if let Some(domain) = CitedPremise::read_domain(operand, value.ty(), &expression) {
+        return Some(domain);
+    }
+    let format = value.ty();
+    if !crate::kernel::machine_integer::representation::files_definedness(format) {
+        return None;
+    }
+    let (_, operation, [left, right]) = operand.binary()?;
+    let mut root = &expression;
+    loop {
+        match root {
+            SyntaxTerm::Old(inner)
+            | SyntaxTerm::At {
+                expression: inner, ..
+            }
+            | SyntaxTerm::MachineContext(_, inner) => root = inner,
+            SyntaxTerm::CUnary {
+                operand,
+                op: CUnaryOp::Cast(cast),
+            } if crate::kernel::MachineIntegerType::from_program_type(cast.target_type)
+                == Some(format) =>
+            {
+                root = operand
+            }
+            SyntaxTerm::Add(..) | SyntaxTerm::ProgramExpression(ProgramExpression::Add(..))
+                if operation == Binary::Add =>
+            {
+                break;
+            }
+            SyntaxTerm::Subtract(..)
+            | SyntaxTerm::ProgramExpression(ProgramExpression::Subtract(..))
+                if operation == Binary::Subtract =>
+            {
+                break;
+            }
+            SyntaxTerm::Multiply(..)
+            | SyntaxTerm::ProgramExpression(ProgramExpression::Multiply(..))
+                if operation == Binary::Multiply =>
+            {
+                break;
+            }
+            _ => return None,
+        }
+    }
+    Some(CitedPremise {
+        kernel: Proposition::signed_arithmetic_domain_views(format, operation, left, right),
+        spelling: SyntaxProposition::Defined { expression },
+    })
+}
+
+/// Follow the actual theorem arguments, with their spellings alongside.
+/// Only a partial operation contributes a domain. In particular, an
+/// Integer sum or product cannot overflow. The theorem checker remains
+/// responsible for every argument, including opaque calls and reads.
+fn argument_domains(steps: &[Step]) -> Result<Vec<CitedPremise>, ClickError> {
+    let mut pending = steps.iter().rev().collect::<Vec<_>>();
+    let mut operands = Vec::new();
+    while let Some(step) = pending.pop() {
+        match step {
+            Step::Apply { arguments, .. } => {
+                operands.extend(
+                    arguments
+                        .iter()
+                        .map(|argument| (argument.term.clone(), &argument.surface)),
+                );
+            }
+            Step::Have(_, body) => pending.extend(body.iter().rev()),
+            Step::Close | Step::Both(_) => {}
+        }
+    }
+    operand_domains(operands)
+}
+
+/// Read obligations for the stated comparison and its selected premises.
+/// The scope has already interpreted the target at the current program point.
+pub(super) fn read_domains(
+    goal: &Proposition,
+    target: &SyntaxProposition,
+    premises: &[CitedPremise],
+) -> Result<Vec<CitedPremise>, ClickError> {
+    let mut operands = Vec::new();
+    for (kernel, spelling) in std::iter::once((goal, target)).chain(
+        premises
+            .iter()
+            .map(|premise| (&premise.kernel, &premise.spelling)),
+    ) {
+        let Some(reading) = reading(kernel) else {
+            continue;
+        };
+        let SyntaxProposition::Comparison {
+            left,
+            operator,
+            right,
+        } = spelling
+        else {
+            continue;
+        };
+        let (left, right) = if matches!(
+            operator,
+            ComparisonOperator::GreaterEqual | ComparisonOperator::GreaterThan
+        ) {
+            (right, left)
+        } else {
+            (left, right)
+        };
+        operands.extend([(reading.left, left), (reading.right, right)]);
+    }
+    let mut domains = operand_domains(operands)?;
+    domains.retain(|domain| matches!(domain.kernel, Proposition::MemoryReadDefined { .. }));
+    Ok(domains)
+}
+
+fn operand_domains(
+    mut operands: Vec<(SharedIntegerTerm, &SyntaxTerm)>,
+) -> Result<Vec<CitedPremise>, ClickError> {
+    use KernelIntegerOperator as Arithmetic;
+    let mut domains = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    operands.reverse();
+    while let Some((term, surface)) = operands.pop() {
+        check_verification_deadline()?;
+        crate::instrumentation::record_deterministic_work(1);
+        let domain = match (term.node(), surface) {
+            (IntegerNode::Machine(value), _) => observed_domain(&value, surface),
+            (_, SyntaxTerm::IntegerContext(body)) => {
+                operands.push((term.clone(), body));
+                None
+            }
+            (IntegerNode::Negate(child), SyntaxTerm::Negate(body)) => {
+                operands.push((child, body));
+                None
+            }
+            (IntegerNode::Binary(Arithmetic::Add, a, b), SyntaxTerm::Add(left, right))
+            | (
+                IntegerNode::Binary(Arithmetic::Subtract, a, b),
+                SyntaxTerm::Subtract(left, right),
+            )
+            | (
+                IntegerNode::Binary(Arithmetic::Multiply, a, b),
+                SyntaxTerm::Multiply(left, right),
+            ) => {
+                operands.extend([(b, right.as_ref()), (a, left.as_ref())]);
+                None
+            }
+            (
+                IntegerNode::Binary(
+                    Arithmetic::TruncatingQuotient | Arithmetic::TruncatingRemainder,
+                    a,
+                    b,
+                ),
+                SyntaxTerm::Call { name, arguments },
+            ) if matches!(
+                name.as_str(),
+                "truncating_quotient" | "truncating_remainder"
+            ) && arguments.len() == 2 =>
+            {
+                operands.extend([(b.clone(), &arguments[1]), (a, &arguments[0])]);
+                Some(
+                    Comparison {
+                        left: Operand {
+                            term: b,
+                            surface: arguments[1].clone(),
+                        },
+                        operator: Op::NotEqual,
+                        right: zero(),
+                    }
+                    .cited(),
+                )
+            }
+            _ => None,
+        };
+        if let Some(domain) = domain
+            && seen.insert(domain.kernel.clone())
+        {
+            domains.push(domain);
+        }
+    }
+    Ok(domains)
+}
+
 fn run_scope<'a>(
     proof: &Proof<'a>,
     step: Step,
@@ -1354,7 +1547,19 @@ fn run_scope<'a>(
             }
             scope.join()
         }
-        Step::Apply(application, mut premises) => {
+        Step::Apply {
+            law,
+            arguments,
+            mut premises,
+        } => {
+            let application = TheoremApplication {
+                name: format!("click::integer::{law}"),
+                arguments: arguments
+                    .into_iter()
+                    .map(|arg| arg.surface)
+                    .collect::<Vec<_>>()
+                    .into(),
+            };
             for domain in domains {
                 if !premises
                     .iter()
@@ -1534,33 +1739,24 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 (term, endpoint.clone(), excluded, endpoint)
             };
             let impossible = compare(c.clone(), false, d.clone()).cited();
-            let substitution = TheoremApplication {
-                name: "click::integer::le_substitute".into(),
-                arguments: vec![
-                    a.surface.clone(),
-                    b.surface.clone(),
-                    c.surface.clone(),
-                    d.surface.clone(),
-                ]
-                .into(),
+            let substitution = Step::Apply {
+                law: "le_substitute",
+                arguments: vec![a.clone(), b.clone(), c.clone(), d.clone()],
+                premises: vec![
+                    CitedPremise {
+                        kernel: premise.clone(),
+                        spelling: surface.clone(),
+                    },
+                    compare(c, true, a).cited(),
+                    compare(d, true, b).cited(),
+                ],
             };
-            let evidence = [
-                CitedPremise {
-                    kernel: premise.clone(),
-                    spelling: surface.clone(),
-                },
-                compare(c, true, a).cited(),
-                compare(d, true, b).cited(),
-            ];
             let (proof, split, ids) = input.split_focused_if_kernel(equality.kernel.clone())?;
             let marker = proof.checkpoint();
             let equal_arm = proof.focus_branch(ids[0])?;
             let refuted = run_scope(
                 &equal_arm,
-                Step::Have(
-                    Box::new(impossible.clone()),
-                    vec![Step::Apply(substitution, evidence.into())],
-                ),
+                Step::Have(Box::new(impossible.clone()), vec![substitution]),
                 &[],
             )?;
             let equal_done = Self::close_refuted_fact(
@@ -1630,7 +1826,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         }
         let mut uses_negated_goal = false;
         let mut used = BTreeSet::new();
-        let mut used_premises = BTreeSet::new();
         let mut pending = vec![plan.conclusion];
         while let Some(index) = pending.pop() {
             if !used.insert(index) {
@@ -1640,8 +1835,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 return Ok(None);
             };
             match node {
-                IntegerArithmeticNode::Premise { index, .. } => {
-                    used_premises.insert(*index);
+                IntegerArithmeticNode::Premise { index, .. }
+                | IntegerArithmeticNode::ExcludedTypeBound { index, .. } => {
                     if pairs.get(*index).is_none() {
                         return Ok(None);
                     }
@@ -1657,11 +1852,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 IntegerArithmeticNode::StrictFromDisequal {
                     bound, disequal, ..
                 } => {
+                    if pairs.get(*disequal).is_none() {
+                        return Ok(None);
+                    }
                     pending.push(*bound);
-                    used_premises.insert(*disequal);
-                }
-                IntegerArithmeticNode::ExcludedTypeBound { index, .. } => {
-                    used_premises.insert(*index);
                 }
                 IntegerArithmeticNode::NegatedGoal { .. } => uses_negated_goal = true,
 
@@ -2114,100 +2308,12 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 None
             }
         };
-        // The theorem's arguments can contain partial native operations.
-        // Cite their already established domains explicitly, so the simple
-        // using checker sees the same argument evidence during replay.
-        let written = written_integer_observations(
-            std::iter::once(surface_goal).chain(
-                pairs
-                    .iter()
-                    .enumerate()
-                    .filter(|(index, _)| used_premises.contains(index))
-                    .map(|(_, (_, surface))| surface),
-            ),
-        );
-        let mut domain_candidates = Vec::new();
-        for expression in &written {
-            if let Some(expression) = observed_argument(expression) {
-                domain_candidates.push(SyntaxProposition::Defined { expression });
-            }
-        }
-        // Partial mathematical operations and native arguments of opaque
-        // Integer calls keep their evaluation obligations when used as law
-        // arguments. Collect those obligations from the same written terms.
-        let mut terms = Vec::new();
-        collect_signed_surface_proposition_terms(surface_goal, &mut terms);
-        for index in &used_premises {
-            collect_signed_surface_proposition_terms(&pairs[*index].1, &mut terms);
-        }
-        for term in terms {
-            match term {
-                SyntaxTerm::Call { name, arguments }
-                    if matches!(
-                        name.as_str(),
-                        "truncating_quotient" | "truncating_remainder"
-                    ) && arguments.len() == 2 =>
-                {
-                    domain_candidates.push(SyntaxProposition::Comparison {
-                        left: arguments[1].clone(),
-                        operator: ComparisonOperator::NotEqual,
-                        right: SyntaxTerm::IntegerLiteral("0".into()),
-                    });
-                }
-                SyntaxTerm::Add(_, _)
-                | SyntaxTerm::Subtract(_, _)
-                | SyntaxTerm::Multiply(_, _)
-                | SyntaxTerm::Divide(_, _)
-                | SyntaxTerm::Remainder(_, _)
-                | SyntaxTerm::ShiftLeft(_, _)
-                | SyntaxTerm::ShiftRight(_, _)
-                | SyntaxTerm::BitwiseAnd(_, _)
-                | SyntaxTerm::CUnary { .. }
-                | SyntaxTerm::MemoryLoad { .. }
-                | SyntaxTerm::ProgramExpression(
-                    ProgramExpression::Add(..)
-                    | ProgramExpression::Subtract(..)
-                    | ProgramExpression::Multiply(..)
-                    | ProgramExpression::Divide(..)
-                    | ProgramExpression::Remainder(..)
-                    | ProgramExpression::ShiftLeft(..)
-                    | ProgramExpression::ShiftRight(..)
-                    | ProgramExpression::BitwiseAnd(..)
-                    | ProgramExpression::Cast { .. },
-                ) => {
-                    domain_candidates.push(SyntaxProposition::Defined {
-                        expression: term.clone(),
-                    });
-                }
-                _ => {}
-            }
-        }
+        // A theorem still checks its arguments against explicit evidence.
+        // Supply only domains of arguments used by the emitted laws.
         let mut prepared = proof.clone();
         let mut domains = Vec::new();
         let mut domain_proofs = Vec::new();
-        let mut considered_domains = std::collections::HashSet::new();
-        // Spellings of one domain, such as `defined(hi - 1)`, its cast
-        // `defined((hi - 1) as int32)`, or `old(...)` in a pure proof, lower
-        // to the same fact. Once one spelling establishes it, cite that one
-        // and skip the rest. A spelling that declined leaves the fact open.
-        let mut established_kernels = std::collections::HashSet::new();
-        for domain in domain_candidates {
-            if !considered_domains.insert(domain.clone()) {
-                continue;
-            }
-            // Synthetic observations of an Integer are not native domains.
-            let Ok(kernel) =
-                prepared.lower_cited_surface_proposition(&domain, "Integer argument domain")
-            else {
-                continue;
-            };
-            if established_kernels.contains(&kernel) {
-                continue;
-            }
-            let domain = CitedPremise {
-                kernel,
-                spelling: domain,
-            };
+        for domain in argument_domains(&steps)? {
             let kernel = &domain.kernel;
             // A compound operand can owe its own domain. Keep its parent
             // only when the ordinary direct check establishes it.
@@ -2255,7 +2361,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             } else {
                 continue;
             }
-            established_kernels.insert(kernel.clone());
             domains.push(domain);
         }
         let apply = |mut result: Proof<'a>, steps: Vec<Step>| -> Result<Proof<'a>, ClickError> {
@@ -2318,6 +2423,125 @@ mod tests {
     use super::*;
     use crate::kernel::{IntegerTerm, SpecIntegerExpression};
     use crate::surface::proof::pure_theorems::PureTheoremContext;
+
+    #[test]
+    fn domains_belong_to_partial_operations_in_the_law_arguments() {
+        use crate::kernel::{MachineBinaryOp, MachineIntegerType, test_terms};
+        let left = test_terms::int32_variable(1);
+        let right = test_terms::int32_variable(2);
+        let sum = test_terms::int32_add(left.clone(), right.clone());
+        let format = MachineIntegerType::Int32;
+        let term = IntegerTerm::from_machine(format, (&sum).into())
+            .unwrap()
+            .into();
+        let observe = |expression| SyntaxTerm::Call {
+            name: "to_integer".into(),
+            arguments: vec![expression].into(),
+        };
+        let name = |name: &str| SyntaxTerm::Binding(name.into());
+        let value = Operand {
+            term,
+            surface: observe(name("sum")),
+        };
+        // Reading a name that holds a sum does not compute that sum again.
+        let alias = integer_application("le_of_eq", vec![value.clone(), value.clone()], vec![]);
+        assert!(argument_domains(&[alias]).unwrap().is_empty());
+        let expression = SyntaxTerm::Add(Box::new(name("a")), Box::new(name("b")));
+        let operation = Operand {
+            term: value.term,
+            surface: observe(expression.clone()),
+        };
+        let total = add(operation.clone(), literal(&BigInt::one()));
+        let step = integer_application(
+            "add_le",
+            vec![operation.clone(), total.clone(), operation, total],
+            vec![],
+        );
+        let domains = argument_domains(&[step]).unwrap();
+        assert_eq!(domains.len(), 1);
+        assert_eq!(
+            domains[0].kernel,
+            Proposition::signed_arithmetic_domain_views(
+                format,
+                MachineBinaryOp::Add,
+                (&left).into(),
+                (&right).into()
+            )
+        );
+        assert_eq!(
+            domains[0].spelling,
+            SyntaxProposition::Defined { expression }
+        );
+    }
+
+    #[test]
+    fn read_domain_keeps_the_selected_point_and_cell_type() {
+        use crate::kernel::{
+            Address, LoadKind, ProgramPoint, SymbolicMemory, intern_memory, test_terms,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = ProgramPoint::at(&intern_memory(SymbolicMemory::new()));
+        let pointer = Address::symbolic(Variable(71_231));
+        let format = MachineIntegerType::UInt64;
+        let read =
+            test_terms::machine_read(format, point.clone(), pointer.clone(), LoadKind::Bits64);
+        let operand = MachineOperandView::Shared(&read);
+        let name = SyntaxTerm::Binding("p".into());
+        assert!(CitedPremise::read_domain(operand, format, &name).is_none());
+        let expression = SyntaxTerm::Old(Box::new(SyntaxTerm::CUnary {
+            op: CUnaryOp::Load,
+            operand: Box::new(name),
+        }));
+        let domain = CitedPremise::read_domain(operand, format, &expression).unwrap();
+        assert_eq!(
+            domain.kernel,
+            Proposition::MemoryReadDefined {
+                at: point.id(),
+                memory: point.seen_memory().as_ref().clone(),
+                point: point.path_link().clone(),
+                pointer,
+                value_type: crate::kernel::ProgramType::UInt64,
+            }
+        );
+        assert_eq!(domain.spelling, SyntaxProposition::Defined { expression });
+    }
+
+    #[test]
+    fn quotient_and_remainder_share_the_nonzero_divisor() {
+        let x: SharedIntegerTerm = IntegerTerm::Variable(Variable(1)).into();
+        let y: SharedIntegerTerm = IntegerTerm::Variable(Variable(2)).into();
+        let call = |name: &str, term: IntegerTerm| Operand {
+            term: term.into(),
+            surface: SyntaxTerm::Call {
+                name: name.into(),
+                arguments: vec![
+                    SyntaxTerm::Binding("x".into()),
+                    SyntaxTerm::Binding("y".into()),
+                ]
+                .into(),
+            },
+        };
+        let step = integer_application(
+            "le_of_eq",
+            vec![
+                call(
+                    "truncating_quotient",
+                    IntegerTerm::TruncatingQuotient(x.clone(), y.clone()),
+                ),
+                call(
+                    "truncating_remainder",
+                    IntegerTerm::TruncatingRemainder(x, y.clone()),
+                ),
+            ],
+            vec![],
+        );
+        let domains = argument_domains(&[step]).unwrap();
+        assert_eq!(domains.len(), 1);
+        assert_eq!(
+            domains[0].kernel,
+            Proposition::condition_is(Op::NotEqual.written(y, zero().term), true)
+        );
+    }
 
     pub(super) fn shared_plan(
         depth: usize,
@@ -2427,15 +2651,22 @@ mod tests {
             nodes,
             conclusion: depth,
         };
-        let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            crate::surface::proof::ProofSearch::apply_integer_composition(
-                &root,
-                &plan,
-                &[(premise, surface)],
-                &surface_goal,
-                &[],
-            )
-        });
+        let ((result, work), lowerings) =
+            crate::surface::proof::surface_lowering::count_lowerings(|| {
+                crate::instrumentation::measure_deterministic_work(|| {
+                    crate::surface::proof::ProofSearch::apply_integer_composition(
+                        &root,
+                        &plan,
+                        &[(premise, surface)],
+                        &surface_goal,
+                        &[],
+                    )
+                })
+            });
+        assert_eq!(
+            lowerings, 0,
+            "Integer proof construction receives typed inputs"
+        );
         let result = result
             .unwrap_or_else(|error| panic!("{}", error.message()))
             .expect("the shared plan is supported");
@@ -2556,15 +2787,22 @@ mod tests {
             conclusion: nodes.len() - 1,
             nodes,
         };
-        let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            crate::surface::proof::ProofSearch::apply_integer_composition(
-                &root,
-                &plan,
-                &pairs,
-                &surface_goal,
-                &[],
-            )
-        });
+        let ((result, work), lowerings) =
+            crate::surface::proof::surface_lowering::count_lowerings(|| {
+                crate::instrumentation::measure_deterministic_work(|| {
+                    crate::surface::proof::ProofSearch::apply_integer_composition(
+                        &root,
+                        &plan,
+                        &pairs,
+                        &surface_goal,
+                        &[],
+                    )
+                })
+            });
+        assert_eq!(
+            lowerings, 0,
+            "Integer proof construction receives typed inputs"
+        );
         let result = result
             .unwrap_or_else(|error| panic!("{links} links: {}", error.message()))
             .unwrap_or_else(|| panic!("{links} links: the chain plan is supported"));

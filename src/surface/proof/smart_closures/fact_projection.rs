@@ -43,6 +43,24 @@ pub(in crate::surface::proof) enum SelectedFact<'p> {
     Surface(&'p SyntaxProposition),
 }
 
+impl<'p> SelectedFact<'p> {
+    /// Interpret a new spelling once. A fact already selected in this
+    /// scope keeps both its exact proposition and the text for expansion.
+    pub(super) fn open<'a>(
+        self,
+        proof: &Proof<'a>,
+    ) -> Result<(ProofScope<'a>, &'p SyntaxProposition), ClickError> {
+        let driver = proof.driver();
+        match self {
+            Self::Kernel(kernel, spelling) => Ok((
+                driver.open_have_kernel(kernel.clone(), spelling.clone())?,
+                spelling,
+            )),
+            Self::Surface(spelling) => Ok((driver.open_have(spelling.clone())?, spelling)),
+        }
+    }
+}
+
 impl<'p> From<&'p SyntaxProposition> for SelectedFact<'p> {
     fn from(spelling: &'p SyntaxProposition) -> Self {
         Self::Surface(spelling)
@@ -64,17 +82,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         // All attempts start from the same immutable scope. In particular
         // the implication and disjunction queries use its exact kernel goal,
         // including any program-point selection made while opening it.
-        let driver = search_input.driver();
-        let (scope, surface) = match target {
-            SelectedFact::Kernel(kernel, spelling) => (
-                driver.open_have_kernel(kernel.clone(), spelling.clone())?,
-                spelling,
-            ),
-            SelectedFact::Surface(surface) => (
-                super::super::without_implicit_solve(|| driver.open_have(surface.clone()))?,
-                surface,
-            ),
-        };
+        let (scope, surface) = super::super::without_implicit_solve(|| target.open(search_input))?;
         let publish = |body: Vec<ProofTactic>| -> Result<Option<Proof<'a>>, ClickError> {
             // A candidate never nests a solve: neither for the selected
             // fact's own lowering requirements, which must already be

@@ -3370,24 +3370,16 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             // Native theorem arguments establish their operands' domains where
             // they are actually applied.
             if !conversion
-                && let Some(expression) = integer_composition::observed_argument(&spelled_observed)
+                && let Some(domain) =
+                    integer_composition::observed_domain(&machine, &spelled_observed)
+                && !integer_composition::domain_has_compound_operand(&domain.spelling)
+                && crate::kernel::machine_integer::definedness::range_domain_query(&domain.kernel)
+                    .is_some()
             {
-                let domain = SyntaxProposition::Defined { expression };
-                // Over total operands this is precisely the range pair. Keep
-                // its native spelling available to subsequent theorem arguments.
-                // An operand that is itself an operation or a read owes its own
-                // domain, which is established only when an argument requires it.
-                if !integer_composition::domain_has_compound_operand(&domain)
-                    && proof
-                        .lower_cited_surface_proposition(&domain, "native argument domain")
-                        .is_ok_and(|kernel| {
-                            crate::kernel::machine_integer::definedness::range_domain_query(&kernel)
-                                .is_some()
-                        })
-                {
-                    let scope = proof.driver().open_have(domain)?;
-                    proof = scope.driver().apply_step(ProofStep::CloseByFact)?.join()?;
-                }
+                let scope = proof
+                    .driver()
+                    .open_have_kernel(domain.kernel, domain.spelling)?;
+                proof = scope.driver().apply_step(ProofStep::CloseByFact)?.join()?;
             }
             let identity_surface = identity.clone();
             let scope = proof.driver().open_have(identity.clone())?;
@@ -6804,9 +6796,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     }
                 });
                 if let Some(width) = signed_width {
-                    if let Some(proof) =
-                        Self::try_signed_definedness_bounds(search_input, width, surfaces)?
-                    {
+                    if let Some(proof) = Self::try_signed_definedness_bounds(
+                        search_input,
+                        width,
+                        CitedPremise::pairs(kernels, surfaces),
+                    )? {
                         return Ok(Some(proof));
                     }
                 } else if let Some(proof) =
@@ -15396,7 +15390,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             });
             if let Some(width) = signed_width {
                 if let Ok(Some(closed)) =
-                    Self::try_signed_definedness_bounds(&proof, width, surfaces.to_vec())
+                    Self::try_signed_definedness_bounds(&proof, width, citations.to_vec())
                 {
                     return Some(closed);
                 }

@@ -977,6 +977,94 @@ impl<'a> Proof<'a> {
 }
 
 impl CitedPremise {
+    /// An endpoint of a type or arithmetic range. Keep the same native
+    /// comparison representation that an explicit observation would use.
+    pub(in crate::surface::proof) fn integer_bound(
+        value: &crate::kernel::SharedIntegerTerm,
+        spelling: SyntaxTerm,
+        bound: BigInt,
+        upper: bool,
+    ) -> Self {
+        let literal = surface_signed_integer_literal(&bound);
+        let endpoint = crate::kernel::IntegerTerm::constant(bound).into();
+        let (left, right, a, b) = if upper {
+            (spelling, literal, value.clone(), endpoint)
+        } else {
+            (literal, spelling, endpoint, value.clone())
+        };
+        let (condition, truth) =
+            crate::kernel::machine_integer::comparison::retained_integer_comparison(
+                crate::kernel::IntegerComparisonOperator::LessEqual,
+                a,
+                b,
+            );
+        Self {
+            kernel: Proposition::condition_is(condition, truth),
+            spelling: SyntaxProposition::Comparison {
+                left,
+                operator: ComparisonOperator::LessEqual,
+                right,
+            },
+        }
+    }
+
+    /// A read owes the domain of its written cell, even when a different
+    /// expression for the value has been selected for arithmetic. Conversely,
+    /// reading a local holding a loaded value does not load the cell anew.
+    pub(in crate::surface::proof) fn read_domain(
+        operand: MachineOperandView<'_>,
+        format: MachineIntegerType,
+        expression: &SyntaxTerm,
+    ) -> Option<Self> {
+        let (point, pointer, kind) = operand.written_read_point()?;
+        let mut root = expression;
+        while let SyntaxTerm::Old(inner)
+        | SyntaxTerm::At {
+            expression: inner, ..
+        }
+        | SyntaxTerm::MachineContext(_, inner) = root
+        {
+            root = inner;
+        }
+        let value_type = match root {
+            SyntaxTerm::CUnary {
+                op: CUnaryOp::TypedLoad(load),
+                ..
+            } => load.value_type,
+            SyntaxTerm::ProgramExpression(ProgramExpression::TypedLoad { value_type, .. }) => {
+                *value_type
+            }
+            SyntaxTerm::MemoryLoad { .. }
+            | SyntaxTerm::Field { .. }
+            | SyntaxTerm::Index(..)
+            | SyntaxTerm::ArrayIndex { .. }
+            | SyntaxTerm::CUnary {
+                op: CUnaryOp::Load, ..
+            }
+            | SyntaxTerm::ProgramExpression(ProgramExpression::Load(_)) => {
+                // Signed and unsigned 64-bit reads share the same load kind.
+                // A promotion may instead observe a narrower cell.
+                if crate::kernel::LoadKind::of_type(format.program_type()) == Some(kind) {
+                    format.program_type()
+                } else {
+                    kind.scalar_read_type()?
+                }
+            }
+            _ => return None,
+        };
+        Some(Self {
+            kernel: Proposition::MemoryReadDefined {
+                at: point.id(),
+                memory: point.seen_memory().as_ref().clone(),
+                point: point.path_link().clone(),
+                pointer,
+                value_type,
+            },
+            spelling: SyntaxProposition::Defined {
+                expression: expression.clone(),
+            },
+        })
+    }
     pub(in crate::surface::proof) fn pairs(
         kernels: Vec<Proposition>,
         spellings: Vec<SyntaxProposition>,
@@ -2932,45 +3020,9 @@ impl<'a> Proof<'a> {
                 }
             };
             let (min, max) = crate::kernel::machine_integer::range::observation_range(&machine);
-            let bound = if upper {
-                SyntaxProposition::Comparison {
-                    left: spelling,
-                    operator: ComparisonOperator::LessEqual,
-                    right: surface_signed_integer_literal(&max),
-                }
-            } else {
-                SyntaxProposition::Comparison {
-                    left: surface_signed_integer_literal(&min),
-                    operator: ComparisonOperator::LessEqual,
-                    right: spelling,
-                }
-            };
-            let (left, right) = if upper {
-                (
-                    value.clone(),
-                    crate::kernel::IntegerTerm::constant(max).into(),
-                )
-            } else {
-                (
-                    crate::kernel::IntegerTerm::constant(min).into(),
-                    value.clone(),
-                )
-            };
-            let (condition, truth) =
-                crate::kernel::machine_integer::comparison::retained_integer_comparison(
-                    crate::kernel::IntegerComparisonOperator::LessEqual,
-                    left,
-                    right,
-                );
-            ranges.push((
-                BoundSource::TypeRange,
-                value.clone(),
-                upper,
-                CitedPremise {
-                    kernel: Proposition::condition_is(condition, truth),
-                    spelling: bound,
-                },
-            ));
+            let bound =
+                CitedPremise::integer_bound(value, spelling, if upper { max } else { min }, upper);
+            ranges.push((BoundSource::TypeRange, value.clone(), upper, bound));
         }
         Ok(ranges)
     }
@@ -6479,6 +6531,7 @@ pub(in crate::surface::proof) fn store_separation_fact_known(
 
 mod division;
 mod fact_projection;
+pub(super) use fact_projection::SelectedFact;
 mod machine_bridges;
 mod multiplication;
 
