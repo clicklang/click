@@ -52,6 +52,7 @@ how far it is trusted:
 | [`click::c::assert`](#clickcassert) | C declaration or call of `__builtin_abort` | C library interface |
 | [`click::c::errno`](#clickcerrno) | C declaration or call of `__errno_location` | C library interface |
 | [`click::c::math`](#clickcmath) | C declaration or call of a modeled math function | C library interface |
+| [`click::c::stdatomic`](#clickcstdatomic) | direct C with the projected `<stdatomic.h>` | C library interface |
 | [`click::c::string`](#clickcstring) | `import click::c::string;`, or when the C declares or calls a modeled string function | C library interface and specification |
 | [`click::cpp::vector_state`](#c-standard-library-interfaces) | `import click::cpp::vector_state;` | specification |
 | [C++ standard library interfaces](#c-standard-library-interfaces), `library/cpp/` (not a module) | when a C++ import calls one of its functions | C++ library interface |
@@ -9012,6 +9013,45 @@ The contract gives no access permission or identity guarantee across calls.
 Verification of reads, writes, and library calls that set `errno` needs a
 model of the calling thread's cell and its effects.
 
+## `click::c::stdatomic`
+
+The [x86-64 Linux C projection](../language/c.md#atomic-exchange) supplies
+one C11 generic operation for `atomic_int` in direct C. The verification
+summary reports the assumed C library contract.
+
+### `atomic_cell`
+
+```click
+abstract resource atomic_cell(p: void*) {
+    field value: int32;
+    owns (p as (uint8*))[0..4];
+}
+```
+
+An instance represents a live, correctly aligned and initialized
+`atomic_int`. The model field holds its value. A proof cannot construct
+the abstract instance from four bytes. A caller supplies it as an input,
+possibly inside an ordinary resource.
+
+### `atomic_exchange`
+
+```click
+int32 atomic_exchange(union __click_atomic_int* object, int32 desired) {
+    owns c: atomic_cell(object);
+    atomic c;
+    ensures result == old(c.value);
+    ensures c.value == desired;
+}
+```
+
+The projected tag is the C typedef `atomic_int` in the caller.
+The `atomic c;` clause designates the named input whose transition is
+indivisible. Only a bundled library interface can declare it. The
+operation returns the previous value and stores `desired` with the
+default sequentially consistent ordering. It accepts any `int32` value.
+The [shared bit](../language/index.md#sharing-an-invariant) restricts
+the acceptable values in the caller's resource.
+
 ## `click::c::math`
 
 `library/c/math.interface.click` covers the binary32 and binary64 hosted
@@ -12571,7 +12611,9 @@ of a value of a type parameter (`mem::drop<T>`) or of such a generic struct
 which is dropped before `Box::drop` frees the box (`mem::drop<T>(*b)`, then
 `Box::drop<T>(b)`). A box in a box is dropped by Rust's box drop again, not
 by this call. At an instance it is the type's drop glue, which consumes the
-same resource.
+same resource. When the glue invokes user code, the generic function's
+instance also requires the [destructor conditions](../rust.md#generic-destructor-effects)
+for the inputs it can drop.
 
 **Kind:** Rust core model. Each declaration is an explicit verification assumption, reported as `Rust core`.
 
@@ -12593,6 +12635,8 @@ supplies two initialized writable places of the same supported type.
 The call exchanges their values without a copy bound or a destructor call.
 The contract needs only the slots. Resources for the values stay with
 the caller, who can use the equalities to recover them at the new places.
+The interface declares `no_drop mem::swap` so a generic caller can
+exchange values that do not yet meet their destructor's preconditions.
 
 **Kind:** Rust core model. Each declaration is an explicit verification assumption, reported as `Rust core`.
 

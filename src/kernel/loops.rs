@@ -1092,6 +1092,7 @@ fn loop_state_components_match_at_back_edge_inner(
         resources: _,
         borrow_ledger: _,
         borrow_participant: _,
+        shared_opening: _,
         thread_ledger: _,
         mutex_ledger: _,
         preserves_mutex_protocols: _,
@@ -1217,6 +1218,9 @@ fn loop_state_components_match_at_back_edge_inner(
         });
     if object_class_mismatch.is_some() {
         changed.push("pointer object classes");
+    }
+    if top_state.shared_opening.is_some() || next_state.shared_opening.is_some() {
+        changed.push("open shared invariant");
     }
     if top_state.borrow_participant != next_state.borrow_participant {
         changed.push("stable-view borrow participant");
@@ -3971,6 +3975,7 @@ fn loop_exit_state_difference(
         resource_bindings,
         borrow_ledger,
         borrow_participant,
+        shared_opening,
         // Provenance, like the mint log below.
         opened_resource_views: _,
         held_since: _,
@@ -4062,6 +4067,7 @@ fn loop_exit_state_difference(
     }
     component!(borrow_ledger, "stable-view borrow authority");
     component!(borrow_participant, "stable-view borrow participant");
+    component!(shared_opening, "shared invariant opening");
     if left.borrow_bindings() != right.borrow_bindings() {
         differences.push("stable-view occurrence bindings".to_string());
     }

@@ -9330,14 +9330,13 @@ impl SymbolicMemory {
         context: &PureFactContext,
     ) -> Self {
         let base = intern_derivation_base(&mut self);
-        if let Some((mut prepared, lost_knowledge)) =
-            self.prepare_store_cache(destination, bytes, context, None)
-        {
-            if lost_knowledge {
-                prepared.mark_forgotten_from(&base);
-            }
+        if let Some((prepared, _)) = self.prepare_store_cache(destination, bytes, context, None) {
             self = prepared;
         }
+        // The padding changes even where nothing was cached to drop, as at a
+        // loop head. Without the mark the result would be `base` itself, and
+        // the write would be on no history.
+        self.mark_forgotten_from(&base);
         // Without a record, no other name of a local's bytes needs one.
         let names = if destination.base.is_local_block() && !self.has_padded_objects() {
             vec![destination.clone()]
@@ -12925,7 +12924,7 @@ impl ExecutionState {
                 },
             });
         }
-        let parts: [(&str, bool); 24] = [
+        let parts = [
             ("memory", self.state_at().memory != other.state_at().memory),
             ("the local variables", self.locals != other.locals),
             (
@@ -12947,6 +12946,10 @@ impl ExecutionState {
             (
                 "the borrow ledger",
                 self.borrow_ledger != other.borrow_ledger,
+            ),
+            (
+                "the shared invariant opening",
+                self.shared_opening != other.shared_opening,
             ),
             (
                 "the borrow participant",
@@ -13065,6 +13068,7 @@ impl ExecutionState {
             && self.body_field_view == other.body_field_view
             && same_or_empty_resources(&self.resources, &other.resources)
             && self.borrow_ledger == other.borrow_ledger
+            && self.shared_opening == other.shared_opening
             && self.borrow_participant == other.borrow_participant
             && self.thread_ledger == other.thread_ledger
             && self.mutex_ledger == other.mutex_ledger
@@ -13213,6 +13217,9 @@ impl ExecutionState {
                 .map(|instance| (instance, field_index));
         }
         let mut identity = self.resource_path_identity(identity, &[])?;
+        if self.is_shared_input(identity) && self.resources.owned_instance(identity).is_some() {
+            return None;
+        }
         let field = field_name?;
         for (index, slot) in children.iter().enumerate() {
             crate::instrumentation::record_deterministic_work(1);
@@ -13283,7 +13290,13 @@ impl ExecutionState {
                     None => return self.body_field_view.as_deref(),
                 }
             }
-            InstanceRef::Instance(identity) => self.bound_instance(identity)?,
+            InstanceRef::Instance(identity) => {
+                let actual = self.bound_instance(identity)?;
+                if self.is_shared_input(actual) {
+                    return None;
+                }
+                actual
+            }
         };
         self.resources
             .owned_instance(actual)
@@ -14850,6 +14863,7 @@ impl ExecutionState {
                 (Some(left), Some(right)) => left.shares_storage_with(right),
                 _ => false,
             }
+            && self.shared_opening == other.shared_opening
             && self.borrow_participant == other.borrow_participant
             && self.borrow_bindings() == other.borrow_bindings()
             && self

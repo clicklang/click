@@ -11120,6 +11120,11 @@ pub struct CallRequirementSource {
     pub site: std::sync::Arc<CallRequirementSite>,
     pub requirement_ordinal: usize,
     pub source_requirement_ordinal: Option<usize>,
+    /// A single instantiated source clause, under this many separate
+    /// prerequisite checks. Its body and introductions belong to the clause.
+    /// A check emitted while evaluating it shares the source ordinal, but
+    /// has no clause body of its own. Neither does one path of a split.
+    pub source_clause_guards: Option<usize>,
     /// The checked resource clause that requires a symbolic range's bytes
     /// to be initialized at the call.
     pub initialization_clause: Option<usize>,
@@ -11147,6 +11152,7 @@ impl CallRequirementSource {
             site,
             requirement_ordinal,
             source_requirement_ordinal,
+            source_clause_guards: None,
             initialization_clause: None,
             source_load_state,
             // Generated requirements and contracts without a source registry
@@ -12364,6 +12370,8 @@ pub struct ExecutionState {
     /// beside the immutable ledger lets nested candidate calls reuse the
     /// caller's participant when lending a view.
     pub(super) borrow_participant: Option<super::borrows::BorrowParticipantId>,
+    /// A proof-only opening. Only its checked atomic call can spend it.
+    pub(super) shared_opening: Option<super::functions::SharedOpening>,
     /// The views that came out of an owned resource this path opened.
     pub(super) opened_resource_views: OpenedResourceViews,
     /// Since when the resources held here have covered what they cover now.
@@ -12501,6 +12509,7 @@ impl ExecutionState {
             resources,
             borrow_ledger,
             borrow_participant,
+            shared_opening,
             opened_resource_views,
             // The function's own, the same on all its paths.
             resource_definitions: _,
@@ -12537,7 +12546,7 @@ impl ExecutionState {
                 at,
                 resources,
                 borrow_ledger,
-                borrow_participant,
+                (borrow_participant, shared_opening),
                 opened_resource_views,
                 resources.borrow_dependencies.live_identity(),
             ),
@@ -15574,6 +15583,17 @@ impl ResourceViewSource {
     }
 }
 
+/// How a contract can use one named, borrowed instance. An atomic input
+/// is owned for one indivisible library operation. A shared input lends
+/// the right to open the invariant at such an operation.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub enum InstanceAccess {
+    #[default]
+    Exclusive,
+    Shared,
+    Atomic,
+}
+
 /// What establishes preservation of the transferred allocations and bytes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum IntactTransfer {
@@ -15601,6 +15621,7 @@ pub struct ResourceSpec {
     /// An intact transfer changes custody without changing the memory
     /// or retiring the allocations the resource covers.
     pub(in crate::kernel) intact_transfer: Option<IntactTransfer>,
+    instance_access: InstanceAccess,
     state_source: ResourceStateSource,
     /// A pre-state proposition controlling a conditional resource effect.
     /// `None` is the ordinary unconditional clause.
@@ -15757,6 +15778,7 @@ impl ResourceSpec {
             quantity_state_source: ResourceStateSource::Current,
             role,
             intact_transfer: None,
+            instance_access: InstanceAccess::Exclusive,
             state_source,
             guard: None,
             view_iteration: None,
@@ -16081,6 +16103,36 @@ impl ResourceSpec {
 
     pub fn quantity_state_source(&self) -> ResourceStateSource {
         self.quantity_state_source
+    }
+
+    pub fn instance_access(&self) -> InstanceAccess {
+        self.instance_access
+    }
+
+    /// Select the input mode once when linking the contract, including
+    /// assumed contracts that have no separately checked body.
+    pub fn with_instance_access(
+        mut self,
+        access: InstanceAccess,
+        definitions: &PreparedCompositeResourceDefinitions,
+    ) -> Result<Self, &'static str> {
+        if !self.is_instance() || self.role != ResourceTransferRole::Borrow || self.is_view() {
+            return Err("atomic and shared inputs require a named borrowed instance");
+        }
+        if access == InstanceAccess::Shared
+            && !self.contained_definition_name().is_some_and(|name| {
+                super::owned_footprint_reach::supports_shared_input(
+                    name,
+                    &definitions.definitions(),
+                )
+            })
+        {
+            return Err(
+                "`shares` requires one opaque cell at a fixed address and a pure invariant over its value and the resource arguments",
+            );
+        }
+        self.instance_access = access;
+        Ok(self)
     }
 
     pub fn role(&self) -> ResourceTransferRole {
@@ -16456,6 +16508,7 @@ impl PartialEq for ResourceSpec {
             && self.quantity_state_source == other.quantity_state_source
             && self.role == other.role
             && self.intact_transfer == other.intact_transfer
+            && self.instance_access == other.instance_access
             && self.state_source == other.state_source
             && self.guard == other.guard
             && self.view_iteration == other.view_iteration
@@ -16476,6 +16529,7 @@ impl Hash for ResourceSpec {
         self.quantity_state_source.hash(state);
         self.role.hash(state);
         self.intact_transfer.hash(state);
+        self.instance_access.hash(state);
         self.state_source.hash(state);
         self.guard.hash(state);
         self.view_iteration.hash(state);
@@ -16493,7 +16547,7 @@ impl Ord for ResourceSpec {
             self.access,
             &self.quantity,
             self.quantity_state_source,
-            (self.role, self.intact_transfer),
+            (self.role, self.intact_transfer, self.instance_access),
             self.state_source,
             &self.guard,
             &self.view_iteration,
@@ -16507,7 +16561,7 @@ impl Ord for ResourceSpec {
                 other.access,
                 &other.quantity,
                 other.quantity_state_source,
-                (other.role, other.intact_transfer),
+                (other.role, other.intact_transfer, other.instance_access),
                 other.state_source,
                 &other.guard,
                 &other.view_iteration,

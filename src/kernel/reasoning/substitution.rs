@@ -1446,6 +1446,7 @@ fn walk_execution_state<S: VariableSubstitution + ?Sized>(
             .with_borrow_dependency_state(state.resources.borrow_dependency_state()),
         borrow_ledger: state.borrow_ledger.clone(),
         borrow_participant: state.borrow_participant,
+        shared_opening: state.shared_opening,
         opened_resource_views: state.opened_resource_views.clone(),
         held_since: None,
         kept_since: Default::default(),
