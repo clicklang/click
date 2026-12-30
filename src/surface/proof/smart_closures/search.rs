@@ -1,6 +1,7 @@
 //! Select proofs from kernel propositions. Raise the terms a certificate needs.
 use super::*;
 use crate::kernel::IntegerComparisonOperator as Op;
+use crate::kernel::search::copied_values::GoalRead;
 use crate::kernel::{LoadKind, ProgramPoint, StoredConditionTerm};
 use crate::kernel::{OffsetTree, OffsetView};
 
@@ -4130,7 +4131,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                                 Some(proof) => Some(proof),
                                 None => match crate::surface::proof::ProofSearch::try_element_separation(search_input)? {
                                     Some(proof) => Some(proof),
-                                    None => crate::surface::proof::ProofSearch::try_conditional_premises(search_input)?,
+                                    None => match crate::surface::proof::ProofSearch::try_copied_value(search_input)? {
+                                        Some(proof) => Some(proof),
+                                        None => crate::surface::proof::ProofSearch::try_conditional_premises(search_input)?,
+                                    },
                                 },
                             },
                         },
@@ -4452,6 +4456,248 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(None);
         };
         Self::try_direct_logical_closure(&applied)
+    }
+
+    /// Proves a goal about one copied value from its source: that the value is
+    /// defined, or a comparison one side of which reads it. Selects the known
+    /// fact `representation(d, 0, n) == representation(s, 0, n)` whose `d`
+    /// side holds the value (`copied_values::copied_value`), states the goal
+    /// for the source value, proved by `close()`, narrows the fact to the
+    /// value's own bytes with `bytes::representation_part`, and applies the
+    /// decode law of the value's type at both places.
+    ///
+    /// The steps are the ones an author writes, spelled from the fact, and
+    /// expansion writes them. The fact's origin does not matter. One fact is
+    /// tried; a source that is itself a copy nests one round for each
+    /// equality followed. Integers and typed pointers at a constant place
+    /// have a decode law; other values and places stay explicit.
+    pub(in crate::surface::proof) fn try_copied_value(
+        search_input: &Proof<'a>,
+    ) -> Result<Option<Proof<'a>>, ClickError> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("try_copied_value");
+        use crate::surface::proof::surface_synthesis;
+        /// The point a written term reads, when it names one, and what it
+        /// reads there.
+        fn point_read(term: &SyntaxTerm) -> (Option<ProgramPointSelector>, &SyntaxTerm) {
+            match term {
+                SyntaxTerm::At {
+                    selector,
+                    expression,
+                } => (Some(selector.clone()), expression),
+                SyntaxTerm::Old(expression) => {
+                    let entry = ProgramPointRef {
+                        region: CodeRegionRef::Function,
+                        kind: ProgramPointKind::Entry,
+                    };
+                    (Some(ProgramPointSelector::ProgramPoint(entry)), expression)
+                }
+                term => (None, term),
+            }
+        }
+        /// The byte array and the end of a written snapshot from index zero,
+        /// with the point that reads it, written on the snapshot or its array.
+        fn snapshot(term: &SyntaxTerm) -> Option<(Option<ProgramPointSelector>, [&SyntaxTerm; 2])> {
+            let (outer, term) = point_read(term);
+            let SyntaxTerm::Call { name, arguments } = term else {
+                return None;
+            };
+            let [array, _, end] = &**arguments else {
+                return None;
+            };
+            let (inner, array) = point_read(array);
+            (name == crate::kernel::REPRESENTATION_FUNCTION_NAME
+                && (outer.is_none() || inner.is_none()))
+            .then_some((outer.or(inner), [array, end]))
+        }
+        fn read_at(selector: &Option<ProgramPointSelector>, term: SyntaxTerm) -> SyntaxTerm {
+            match selector {
+                Some(selector) => SyntaxTerm::At {
+                    selector: selector.clone(),
+                    expression: Box::new(term),
+                },
+                None => term,
+            }
+        }
+        let Some(goal) = search_input.goal() else {
+            return Ok(None);
+        };
+        let used = FollowedCopyScope::followed();
+        let select = |read: &GoalRead| {
+            crate::kernel::search::copied_values::copied_value(
+                search_input.facts().assumptions(),
+                read,
+                &used,
+            )
+        };
+        // The side of a comparison that reads the copied value, or none for a
+        // definedness goal.
+        let (side, copied) = if let Some(read) = GoalRead::of_definedness(goal) {
+            (None, select(&read))
+        } else if let (Some((format, _, _, true)), Some(reads)) = (
+            goal.machine_comparison_operands(),
+            goal_comparison_reads(search_input),
+        ) {
+            if reads.iter().all(Option::is_none) {
+                return Ok(None);
+            }
+            let goal_spelling = search_input.goal_spelling();
+            let written = match &goal_spelling {
+                Some(SyntaxProposition::Comparison { left, right, .. }) => Some([left, right]),
+                _ => None,
+            };
+            let mut found = (None, None);
+            for (side, read) in reads.into_iter().enumerate() {
+                let Some(read) = read else {
+                    continue;
+                };
+                let value_type = if format.bits() == 64 {
+                    // The goal's word has no signedness. The written read says
+                    // how its cell is declared.
+                    written
+                        .as_ref()
+                        .and_then(|written| surface_synthesis::spelled_read_type(written[side]))
+                } else {
+                    read.kind.scalar_read_type()
+                };
+                let Some(value_type) = value_type else {
+                    continue;
+                };
+                let copied = select(&GoalRead {
+                    point: read.point,
+                    address: read.address,
+                    value_type,
+                });
+                if copied.is_some() {
+                    found = (Some(side), copied);
+                    break;
+                }
+            }
+            found
+        } else {
+            return Ok(None);
+        };
+        let Some(copied) = copied else {
+            return Ok(None);
+        };
+        check_verification_deadline()?;
+        let law = match copied.value_type {
+            ProgramType::Number(crate::kernel::NumericType::Integer(format))
+                if format.is_signed() =>
+            {
+                "click::bytes::decode_signed"
+            }
+            ProgramType::Number(crate::kernel::NumericType::Integer(_)) => {
+                "click::bytes::decode_unsigned"
+            }
+            pointer if pointer.pointee().is_some() => "click::bytes::decode_pointer",
+            _ => return Ok(None),
+        };
+        let Some(SyntaxProposition::Comparison { left, right, .. }) =
+            search_input.structural_proposition_candidate(&copied.equality)
+        else {
+            return Ok(None);
+        };
+        let [copy, source] = if copied.copy_is_left {
+            [&left, &right]
+        } else {
+            [&right, &left]
+        };
+        let (Some((copy_point, [copy, bytes])), Some((source_point, [source, _]))) =
+            (snapshot(copy), snapshot(source))
+        else {
+            return Ok(None);
+        };
+        let count = |bytes| {
+            SyntaxTerm::ProgramExpression(crate::kernel::program_expression::uint64_literal(bytes))
+        };
+        let place = |bytes: &SyntaxTerm| {
+            surface_synthesis::synthesize_value_in_bytes(
+                bytes.clone(),
+                copied.offset,
+                copied.value_type,
+            )
+        };
+        let (Some((copy_address, _)), Some((source_address, source_value))) =
+            (place(copy), place(source))
+        else {
+            return Ok(None);
+        };
+        let _scope = FollowedCopyScope::enter(copied.equality.clone());
+        // The goal for the source comes first: without it the laws say nothing.
+        let of_source = match side {
+            None => {
+                let defined = SyntaxProposition::Defined {
+                    expression: source_value,
+                };
+                match &source_point {
+                    Some(selector) => SyntaxProposition::At {
+                        selector: selector.clone(),
+                        proposition: Box::new(defined),
+                    },
+                    None => defined,
+                }
+            }
+            Some(side) => {
+                let Some(SyntaxProposition::Comparison {
+                    operator,
+                    mut left,
+                    mut right,
+                }) = search_input.goal_spelling()
+                else {
+                    return Ok(None);
+                };
+                *[&mut left, &mut right][side] = read_at(&source_point, source_value);
+                SyntaxProposition::Comparison {
+                    operator,
+                    left,
+                    right,
+                }
+            }
+        };
+        let Some(scope) = attempt::candidate_outcome(search_input.driver().open_have(of_source))?
+        else {
+            return Ok(None);
+        };
+        let Some(closed) = scope.driver().try_solve_closure()? else {
+            return Ok(None);
+        };
+        let Some(mut proof) = attempt::candidate_outcome(closed.join())? else {
+            return Ok(None);
+        };
+        let width = u64::from(copied.value_type.byte_width());
+        let whole = copied.offset == 0
+            && matches!(bytes, SyntaxTerm::ProgramExpression(end) if *end
+                == crate::kernel::program_expression::uint64_literal(width));
+        let mut applications = Vec::new();
+        if !whole {
+            applications.push(TheoremApplication {
+                name: "click::bytes::representation_part".into(),
+                arguments: vec![
+                    read_at(&copy_point, copy.clone()),
+                    read_at(&source_point, source.clone()),
+                    bytes.clone(),
+                    count(copied.offset),
+                    count(width),
+                ]
+                .into(),
+            });
+        }
+        for (point, address) in [(&source_point, source_address), (&copy_point, copy_address)] {
+            applications.push(TheoremApplication {
+                name: law.into(),
+                arguments: vec![read_at(point, address)].into(),
+            });
+        }
+        for application in &applications {
+            let Some(applied) =
+                attempt::candidate_outcome(proof.driver().apply_theorem_application(application))?
+            else {
+                return Ok(None);
+            };
+            proof = applied;
+        }
+        Self::try_solve_closure(&proof)
     }
 
     /// A goal that reads stored cells, proved over the values stored there:

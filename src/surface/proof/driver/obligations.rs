@@ -606,7 +606,9 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 return Ok(stepped);
             }
         }
-        probe.as_ref().map_err(Clone::clone)?;
+        probe
+            .as_ref()
+            .map_err(|error| refusal_of_failed_preparation(error, &recorded))?;
         if recorded.recorded.is_empty() {
             if probe.as_ref().is_ok_and(|candidate| {
                 candidate.execution().is_some_and(|execution| {
@@ -644,7 +646,9 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             };
         }
         let (probe, refusals, recorded) = if let Some((probe, recorded)) = written {
-            probe.as_ref().map_err(Clone::clone)?;
+            probe
+                .as_ref()
+                .map_err(|error| refusal_of_failed_preparation(error, &recorded))?;
             (probe, recorded.refusals, recorded.recorded)
         } else {
             (probe, bare_refusals.clone(), bare_recorded.clone())
@@ -1676,6 +1680,27 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         )?;
         Ok((proof, boundary))
     }
+}
+
+/// The refusal of a step whose preparation failed outright. A read of bytes not
+/// shown initialized comes first: the preparation went on with an unknown
+/// value, and what then failed may only follow from that.
+fn refusal_of_failed_preparation(
+    error: &ClickError,
+    recorded: &super::super::execution_planning::OpenObligationProbe,
+) -> ClickError {
+    recorded
+        .recorded
+        .iter()
+        .zip(&recorded.refusals)
+        .find(|(requirement, _)| {
+            matches!(
+                requirement.proposition,
+                Proposition::MemoryReadDefined { .. }
+            )
+        })
+        .map_or(error, |(_, refusal)| refusal)
+        .clone()
 }
 
 fn unproved_step_requirement(

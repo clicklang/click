@@ -364,6 +364,8 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_disjunctive_s
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_disjunctive_syllogism_closure	try_selected_disjunction_cases	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_element_address_disequality	try_element_law	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_element_separation	try_element_law	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_copied_value	driver	3
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_copied_value	try_solve_closure	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_element_law	driver	3
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_element_law	try_solve_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_element_law	try_direct_logical_closure	1
@@ -554,6 +556,7 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_strategies	try_direct_structural_closure_under_binders	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_strategies	try_disequality_by_refuted_equality	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_strategies	try_element_address_disequality	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_strategies	try_copied_value	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_strategies	try_element_separation	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_strategies	try_entry_existential_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_strategies	try_bounded_arithmetic_closure	1

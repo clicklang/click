@@ -9543,8 +9543,9 @@ The `representation` postcondition says that the destination holds the source's
 bytes, pointer origins included, and that each was written where the source's was. To
 [read a copied value](../../internals/byte-representation.md#reading-what-a-copy-left),
 apply [`bytes::decode_signed`](#bytesdecode_signed) or its unsigned or pointer
-counterpart to the source before the call and to the destination after it. For a
-range of bytes, apply [`bytes::copied_bytes`](#bytescopied_bytes). Nothing here is
+counterpart to the source before the call and to the destination after it.
+[`close()`](../tactics/index.md) applies them itself for one value at a constant
+position. For a range of bytes, apply [`bytes::copied_bytes`](#bytescopied_bytes). Nothing here is
 special to `memcpy`:
 [any function](https://github.com/clicklang/click/blob/master/mdtests/any_function_can_copy_bytes_like_memcpy.md)
 with such a contract gives its caller the same. A project can also verify the

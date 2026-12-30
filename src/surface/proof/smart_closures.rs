@@ -3879,6 +3879,34 @@ impl Drop for SolveFallbackScope {
     }
 }
 
+thread_local! {
+    static FOLLOWED_COPIES: std::cell::RefCell<Vec<Proposition>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The copy equality whose source value the search is proving the goal for. A copy of a
+/// copy nests once for each equality, and no equality is followed twice.
+struct FollowedCopyScope;
+
+impl FollowedCopyScope {
+    fn enter(equality: Proposition) -> Self {
+        FOLLOWED_COPIES.with(|copies| copies.borrow_mut().push(equality));
+        Self
+    }
+
+    fn followed() -> Vec<Proposition> {
+        FOLLOWED_COPIES.with(|copies| copies.borrow().clone())
+    }
+}
+
+impl Drop for FollowedCopyScope {
+    fn drop(&mut self) {
+        FOLLOWED_COPIES.with(|copies| {
+            copies.borrow_mut().pop();
+        });
+    }
+}
+
 /// Whether the search is trying to close a goal it rewrote by an equality.
 pub(in crate::surface::proof) fn closing_rewritten_goal() -> bool {
     SolveFallbackScope::active(SolveFallback::ConnectedFacts)

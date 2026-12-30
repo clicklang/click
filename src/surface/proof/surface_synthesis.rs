@@ -12588,6 +12588,14 @@ fn spelled_load_type(expression: &SyntaxTerm) -> Option<ProgramType> {
     }
 }
 
+/// The type a raised read reads its cell at, wherever it reads.
+pub(super) fn spelled_read_type(expression: &SyntaxTerm) -> Option<ProgramType> {
+    match expression {
+        SyntaxTerm::At { expression, .. } => spelled_read_type(expression),
+        expression => spelled_load_type(expression),
+    }
+}
+
 /// The pointee type of a pointer place's declaration, when `address` is a
 /// bare parameter or local: `*pp` with `int32 **pp` reads an `int32 *`.
 /// A local shadows a parameter of the same name, as in C, so the state's
@@ -14867,6 +14875,27 @@ fn synthesize_memory_load(operand: SyntaxTerm, value_type: ProgramType) -> Synta
         volatile: false,
         pointee_constant: false,
     }
+}
+
+/// The address `offset` bytes into the byte array `bytes`, as the address of a
+/// `value_type`, and the value read there.
+pub(super) fn synthesize_value_in_bytes(
+    bytes: SyntaxTerm,
+    offset: u64,
+    value_type: ProgramType,
+) -> Option<(SyntaxTerm, SyntaxTerm)> {
+    let place = if offset == 0 {
+        bytes
+    } else {
+        SyntaxTerm::Add(
+            Box::new(bytes),
+            Box::new(SyntaxTerm::ProgramExpression(
+                crate::kernel::program_expression::uint64_literal(offset),
+            )),
+        )
+    };
+    let address = synthesize_observation_operand(place, value_type.ptr())?;
+    Some((address.clone(), synthesize_memory_load(address, value_type)))
 }
 
 /// A guarded claim can retain a logical read through its null return value.

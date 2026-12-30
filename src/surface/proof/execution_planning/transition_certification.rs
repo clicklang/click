@@ -30,7 +30,13 @@ fn missing_prerequisite_error(
     obligation: &ProofObligation,
 ) -> ClickError {
     let error = ClickError::new(message).with_proof_refusal(crate::surface::ProofRefusal::Tactic);
-    if obligation.is_assumable() {
+    // An evaluation continues past an uninitialized read by assuming it was
+    // initialized. The program still owes that, and a proof can state it.
+    let owes_initialization = matches!(
+        obligation.proposition(),
+        Proposition::MemoryReadDefined { .. }
+    );
+    if obligation.is_assumable() && !owes_initialization {
         error
     } else {
         error.with_unresolved_requirement(obligation)
