@@ -7497,6 +7497,37 @@ pass
         );
     }
 
+    /// What a call returned, what an allocation left in a global, and a stored
+    /// parameter read before the first statement each have a name.
+    #[test]
+    fn call_results_and_entry_reads_have_names() {
+        for (name, text) in [
+            (
+                "a_float_call_result_is_named_by_its_call.md",
+                include_str!("../../../mdtests/a_float_call_result_is_named_by_its_call.md"),
+            ),
+            (
+                "an_allocation_stored_in_a_global_is_named_by_its_statement.md",
+                include_str!(
+                    "../../../mdtests/an_allocation_stored_in_a_global_is_named_by_its_statement.md"
+                ),
+            ),
+            (
+                "a_first_statement_passes_the_address_of_a_parameter.md",
+                include_str!(
+                    "../../../mdtests/a_first_statement_passes_the_address_of_a_parameter.md"
+                ),
+            ),
+        ] {
+            let lines = round_trips(name, text);
+            assert!(!lines.is_empty(), "{name}");
+            assert!(
+                lines.iter().all(|(result, _)| result == "same"),
+                "{name}: {lines:#?}"
+            );
+        }
+    }
+
     /// An Integer comparison over a C conditional raises with machine
     /// operands, `(if old(n[0]) == 0 { 0 } else { 1 }) == 1`: lowering keeps
     /// that comparison Integer, as the fact is. Explicit `to_integer`
