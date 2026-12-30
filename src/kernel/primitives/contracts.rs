@@ -3170,9 +3170,34 @@ impl CompositeResourceDefinition {
         self.may_own_allocation || self.owns_an_abstract_resource
     }
 
-    /// Whether the body itself hides a pointer, and an instance can own a block.
+    /// Whether the body itself hides a pointer, and an instance can own a block
+    /// that is not at a place the body says without that pointer, as
+    /// `allocation(b->p, 4)` does.
     pub(crate) fn hides_its_own_block(&self) -> bool {
-        self.may_own_allocation && !self.witnesses.is_empty()
+        let at_a_said_place = |spec: &ResourceSpec| match spec.term() {
+            ResourceTerm::Memory(_) => true,
+            ResourceTerm::Token {
+                name, arguments, ..
+            } if name == ResourceFact::ALLOCATION_RESOURCE_NAME => {
+                arguments.iter().all(|argument| {
+                    let SpecExpression::ProgramExpression(argument) = argument else {
+                        return false;
+                    };
+                    let mut names = std::collections::BTreeSet::new();
+                    crate::kernel::termination::collect_program_expression_variables(
+                        argument, &mut names,
+                    );
+                    (self.witnesses.iter()).all(|witness| !names.contains(witness.binding_name()))
+                })
+            }
+            _ => false,
+        };
+        self.may_own_allocation
+            && !self.witnesses.is_empty()
+            && !(self.matched.is_none()
+                && self.payloads.is_none()
+                && self.children.is_empty()
+                && self.contains.iter().all(at_a_said_place))
     }
 
     pub fn is_thread_confined(&self) -> bool {

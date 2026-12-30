@@ -77,6 +77,7 @@ fn an_unchecked_range_body_still_has_to_open_at_the_heap_check() {
             &empty,
             false,
             output,
+            &BTreeMap::new(),
             interface,
             &PureFactContext::new(),
             &state,
