@@ -18385,10 +18385,13 @@ fn range_over_supplier(
 ) -> Option<MemoryRange> {
     let displacement = range.base().offset_from_base(&range.base().object_base())?;
     let offset = AddressOffset::add(start.offset.clone(), displacement);
+    // Whether its bytes are written is what the call says of them, not what
+    // the caller held before it.
     Some(
         range
             .with_base(start.with_offset(offset))
-            .with_carrier_of(supplier),
+            .with_carrier_of(supplier)
+            .claimed_written(matches!(range.written, WrittenPart::All)),
     )
 }
 
