@@ -3190,7 +3190,7 @@ impl<'a> TermRewrite<'a> {
         }
         let ((result, refused), charge) = crate::instrumentation::MemoCharge::compute([], || {
             let mut rewrite = Self::for_arithmetic_comparison();
-            let result = rewrite.proposition(proposition);
+            let result = rewrite.rewrite_proposition(proposition);
             (result, rewrite.refusal().is_some())
         });
         if refused || crate::instrumentation::deadline_exceeded_with_work(0) {
@@ -4015,7 +4015,7 @@ impl<'a> TermRewrite<'a> {
         let empty = HashMap::new();
         let mut walker = TermRewrite::for_conditions(&empty);
         walker.collected_conditions = Some(Vec::new());
-        walker.proposition(proposition);
+        walker.rewrite_proposition(proposition);
         walker.collected_conditions.take().unwrap()
     }
 
@@ -4342,7 +4342,7 @@ impl<'a> TermRewrite<'a> {
         let mut carriers = self.new_carrier_variables();
         collect_integer_substitution_variables_with_carriers(proposition, &mut carriers);
         self.reserve_source_variables(carriers);
-        if self.refusal().is_some() {
+        if self.refusal_status().is_some() {
             return exhausted_proposition();
         }
         // Reserve logical binders too, including unused binders: a fresh name
@@ -4350,7 +4350,7 @@ impl<'a> TermRewrite<'a> {
         let mut pending = vec![proposition];
         while let Some(proposition) = pending.pop() {
             self.visit();
-            if self.refusal().is_some() {
+            if self.refusal_status().is_some() {
                 return exhausted_proposition();
             }
             match proposition {
@@ -4423,7 +4423,7 @@ impl<'a> TermRewrite<'a> {
                     body: Box::new(body),
                 }
             }
-            _ => self.proposition(proposition),
+            _ => self.rewrite_proposition(proposition),
         }
     }
 
@@ -4453,7 +4453,16 @@ impl<'a> TermRewrite<'a> {
         (binder, body)
     }
 
-    pub(crate) fn proposition(&mut self, proposition: &Proposition) -> Proposition {
+    /// The rewritten proposition, or why there is none.
+    pub(crate) fn proposition(
+        &mut self,
+        proposition: &Proposition,
+    ) -> Result<Proposition, RewriteRefusal> {
+        let rewritten = self.rewrite_proposition(proposition);
+        self.refusal().map_or(Ok(rewritten), Err)
+    }
+
+    fn rewrite_proposition(&mut self, proposition: &Proposition) -> Proposition {
         if self.checked_work_exhausted() {
             return exhausted_proposition();
         }
@@ -4484,12 +4493,11 @@ impl<'a> TermRewrite<'a> {
             }
             // An algebraic equation is its equality condition, decided by
             // the cited conditions as that condition is.
-            Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) => {
-                self.proposition(&Proposition::ConditionIs(
+            Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) => self
+                .rewrite_proposition(&Proposition::ConditionIs(
                     StoredConditionTerm::algebraic_equation(left, right),
                     true,
-                ))
-            }
+                )),
             Proposition::Equal(a, b) => {
                 self.reserve_terms_variables_once(&[a, b]);
                 if self.checked_work_exhausted() {
@@ -4765,7 +4773,7 @@ impl<'a> TermRewrite<'a> {
                 }
             }
             Proposition::Not(p) => {
-                let body = self.proposition(p);
+                let body = self.rewrite_proposition(p);
                 if self.checked_work_exhausted() {
                     exhausted_proposition()
                 } else {
@@ -4775,17 +4783,17 @@ impl<'a> TermRewrite<'a> {
             // Comparison introduces no substitution or fresh variable, so it
             // preserves binder scopes while visiting each connective once.
             Proposition::And(left, right) if self.comparison_arithmetic => Proposition::And(
-                Box::new(self.proposition(left)),
-                Box::new(self.proposition(right)),
+                Box::new(self.rewrite_proposition(left)),
+                Box::new(self.rewrite_proposition(right)),
             ),
             Proposition::Or(left, right) if self.comparison_arithmetic => Proposition::Or(
-                Box::new(self.proposition(left)),
-                Box::new(self.proposition(right)),
+                Box::new(self.rewrite_proposition(left)),
+                Box::new(self.rewrite_proposition(right)),
             ),
             Proposition::Implies(left, right) if self.comparison_arithmetic => {
                 Proposition::Implies(
-                    Box::new(self.proposition(left)),
-                    Box::new(self.proposition(right)),
+                    Box::new(self.rewrite_proposition(left)),
+                    Box::new(self.rewrite_proposition(right)),
                 )
             }
             Proposition::ForAll {
@@ -4797,7 +4805,7 @@ impl<'a> TermRewrite<'a> {
                 name: name.clone(),
                 var: *var,
                 sort: sort.clone(),
-                body: Box::new(self.proposition(body)),
+                body: Box::new(self.rewrite_proposition(body)),
             },
             Proposition::Exists {
                 name,
@@ -4808,7 +4816,7 @@ impl<'a> TermRewrite<'a> {
                 name: name.clone(),
                 var: *var,
                 sort: sort.clone(),
-                body: Box::new(self.proposition(body)),
+                body: Box::new(self.rewrite_proposition(body)),
             },
             // A predicate's truth depends only on its arguments' values, so
             // replacing an argument by an equal one is congruence, as in a
@@ -5706,13 +5714,10 @@ impl<'a> TermRewrite<'a> {
             ProgramValue::Bool(word) => {
                 let MachineOperandView::Shared(root) = word.operand_view();
                 match self.shared_machine_operand(root) {
-                    Some(rewritten) if rewritten != *root && self.refusal().is_none() => {
+                    Some(rewritten) if rewritten != *root && self.refusal_status().is_none() => {
                         ProgramValue::Bool(word.rewritten(rewritten))
                     }
-                    _ => {
-                        let _ = self.refusal();
-                        v.clone()
-                    }
+                    _ => v.clone(),
                 }
             }
             value @ (ProgramValue::Int8(_)
@@ -5915,13 +5920,10 @@ impl<'a> TermRewrite<'a> {
                 let count =
                     v.element_count()
                         .and_then(|root| match self.shared_machine_operand(root) {
-                            Some(count) if &count != root && self.refusal().is_none() => {
+                            Some(count) if &count != root && self.refusal_status().is_none() => {
                                 Some(count)
                             }
-                            _ => {
-                                let _ = self.refusal();
-                                None
-                            }
+                            _ => None,
                         });
                 let fields = v.map_address_fields(|address| self.pointer(address));
                 let mapped = match count {
@@ -11434,7 +11436,7 @@ mod tests {
                     truth,
                 );
                 let Proposition::ConditionIs(result, polarity) =
-                    TermRewrite::empty().proposition(&goal)
+                    TermRewrite::empty().rewrite_proposition(&goal)
                 else {
                     panic!("expected a condition claim")
                 };
@@ -11456,7 +11458,8 @@ mod tests {
         for truth in [false, true] {
             let goal = Proposition::condition_is(source.clone(), truth);
             let mut rewrite = TermRewrite::for_pointer_exact(&from, &to);
-            let Proposition::ConditionIs(result, polarity) = rewrite.proposition(&goal) else {
+            let Proposition::ConditionIs(result, polarity) = rewrite.rewrite_proposition(&goal)
+            else {
                 panic!("expected the rewritten address equality");
             };
             assert!(rewrite.changed);
@@ -11495,7 +11498,8 @@ mod tests {
                 StoredConditionTerm::from_root(source.clone()).unwrap(),
                 false,
             );
-            let Proposition::ConditionIs(result, false) = TermRewrite::empty().proposition(&goal)
+            let Proposition::ConditionIs(result, false) =
+                TermRewrite::empty().rewrite_proposition(&goal)
             else {
                 panic!("expected the rewritten negative claim");
             };
@@ -11562,7 +11566,8 @@ mod tests {
                 for polarity in [true, false] {
                     let goal = Proposition::condition_is(condition.clone(), polarity);
                     let Proposition::ConditionIs(result, truth) =
-                        TermRewrite::for_decided_guards(&facts, &logical).proposition(&goal)
+                        TermRewrite::for_decided_guards(&facts, &logical)
+                            .rewrite_proposition(&goal)
                     else {
                         panic!("expected a condition claim");
                     };
@@ -11603,7 +11608,7 @@ mod tests {
             Proposition::condition_is(StoredConditionTerm::from_root(root.clone()).unwrap(), false);
         assert_eq!(
             TermRewrite::for_decided_guards(&native_facts, &facts)
-                .proposition(&goal)
+                .rewrite_proposition(&goal)
                 .literal_condition(),
             Some((true, false))
         );
@@ -11963,7 +11968,7 @@ mod tests {
         for polarity in [false, true] {
             let goal = Proposition::condition_is(condition.clone(), polarity);
             let mut rewrite = TermRewrite::for_pointer_value_exact(&from, &to);
-            let Proposition::ConditionIs(result, truth) = rewrite.proposition(&goal) else {
+            let Proposition::ConditionIs(result, truth) = rewrite.rewrite_proposition(&goal) else {
                 panic!("expected a pointer equality")
             };
             assert!(rewrite.changed);
@@ -11978,7 +11983,7 @@ mod tests {
         let facts = HashMap::from([(written.clone(), false)]);
         let goal = Proposition::condition_is(condition, true);
         assert_eq!(
-            TermRewrite::for_conditions(&facts).proposition(&goal),
+            TermRewrite::for_conditions(&facts).rewrite_proposition(&goal),
             Proposition::condition_is(StoredConditionTerm::constant(false), true)
         );
     }
@@ -14662,6 +14667,42 @@ mod tests {
         let _placeholder = rewrite.term(&Term::Integer(fold.into()));
     }
 
+    /// A negated condition over the placeholder `false` would hold for free.
+    #[test]
+    fn a_refused_proposition_rewrite_returns_no_proposition() {
+        let index = Variable(3_104_100);
+        let source = crate::kernel::test_terms::int32_add(
+            machine_variable_root(index),
+            crate::kernel::test_terms::int32_literal(1),
+        );
+        let fold = IntegerTerm::range_fold(
+            crate::kernel::IntegerRangeFoldIndex::Int32 {
+                start: crate::kernel::test_terms::int32_fold_endpoint(0),
+                end: crate::kernel::test_terms::int32_fold_endpoint(1),
+            },
+            IntegerTerm::constant_i64(0),
+            Variable(3_104_102),
+            index,
+            IntegerTerm::Machine(
+                crate::kernel::SharedMachineIntegerTerm::from_shared(
+                    MachineIntegerType::Int32,
+                    source.clone(),
+                )
+                .unwrap(),
+            ),
+        );
+        let replacement = crate::kernel::test_terms::int32_variable(3_104_101);
+        let unequal = Proposition::condition_is(
+            crate::kernel::IntegerComparisonOperator::Equal
+                .written(fold.into(), IntegerTerm::constant_i64(2).into()),
+            false,
+        );
+        assert_eq!(
+            TermRewrite::for_bits(&source, &replacement).proposition(&unequal),
+            Err(RewriteRefusal::UnsupportedScope)
+        );
+    }
+
     #[test]
     fn composite_machine_source_is_rejected_under_program_binder() {
         let source_variable = Variable(3_103_000);
@@ -15508,7 +15549,7 @@ mod comparison_read_batch_tests {
                 );
                 // Ordinary rewriting retains the machine comparison syntax.
                 let mut structural = TermRewrite::for_bits(&read, &three);
-                let result = structural.proposition(&input);
+                let result = structural.rewrite_proposition(&input);
                 assert!(structural.refusal().is_none());
                 assert!(matches!(
                     result.machine_comparison_kind(),
@@ -16118,7 +16159,7 @@ fn checked_word_rewrite_preserves_the_memory_loadable_point_and_width_operand() 
         base: result_base,
         bytes,
         wide,
-    } = rewrite.proposition(&goal)
+    } = rewrite.rewrite_proposition(&goal)
     else {
         panic!("expected loadable goal")
     };

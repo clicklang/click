@@ -674,17 +674,17 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         let proved = if proof.facts().contains(bounds) {
             proof.clone()
         } else {
-            self.prove_application_obligation(
-                written.clone(),
-                Some(bounds.as_ref().clone()),
-                !super::execution_statements::implicit_solve_disabled(),
-                |_| {
-                    proof.step_error(format!(
-                        "unproved witness range: `{}`",
-                        crate::surface::printing::source_click_proposition(&written)
-                    ))
-                },
-            )?
+            self.open_have_kernel(bounds.as_ref().clone(), written.clone())?
+                .driver()
+                .prove_application_obligation(
+                    !super::execution_statements::implicit_solve_disabled(),
+                    |_| {
+                        proof.step_error(format!(
+                            "unproved witness range: `{}`",
+                            crate::surface::printing::source_click_proposition(&written)
+                        ))
+                    },
+                )?
         };
         let branch = proved.refined_proposition(
             proved.refined_branch_state(proved.facts().clone()),

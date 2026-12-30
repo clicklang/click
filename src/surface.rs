@@ -15638,6 +15638,29 @@ impl ClickError {
             Default::default(),
             Some(RequirementSurface::ToLower(surface)),
             Some(context),
+            None,
+        )
+    }
+
+    /// The application already lowered this premise, including its binders.
+    /// Its evaluation conditions precede it in the application's obligations.
+    pub(in crate::surface) fn with_theorem_requirement(
+        self,
+        proposition: Proposition,
+        introductions: crate::kernel::LoweringIntroductions,
+        syntax: SyntaxProposition,
+        context: String,
+        source: TheoremRequirementSource,
+    ) -> Self {
+        self.with_tactic_requirement(
+            proposition,
+            introductions,
+            Some(RequirementSurface::Instantiated {
+                syntax,
+                evaluation: Vec::new(),
+            }),
+            Some(context),
+            Some(source),
         )
     }
 
@@ -15655,6 +15678,7 @@ impl ClickError {
                 evaluation: clause.evaluation.clone(),
             }),
             context,
+            None,
         )
     }
 
@@ -15664,6 +15688,7 @@ impl ClickError {
         introductions: crate::kernel::LoweringIntroductions,
         surface: Option<RequirementSurface>,
         context: Option<String>,
+        theorem_source: Option<TheoremRequirementSource>,
     ) -> Self {
         self.unresolved_requirement = Some(std::sync::Arc::new(UnresolvedRequirement {
             proposition,
@@ -15671,22 +15696,10 @@ impl ClickError {
             introductions,
             call_site: None,
             assertion_condition: None,
-            theorem_source: None,
+            theorem_source: theorem_source.map(std::sync::Arc::new),
             statement_safety: false,
             surface,
         }));
-        self
-    }
-
-    pub(in crate::surface) fn with_theorem_requirement_source(
-        mut self,
-        source: TheoremRequirementSource,
-    ) -> Self {
-        let requirement = self
-            .unresolved_requirement
-            .as_mut()
-            .expect("attached theorem premise");
-        std::sync::Arc::make_mut(requirement).theorem_source = Some(std::sync::Arc::new(source));
         self
     }
 

@@ -66,7 +66,7 @@ fn cited_graph_decides_stored_pointer_equations_at_either_polarity() {
                 (&direct, &positive, &empty, Some(false)),
             ] {
                 let result = TermRewrite::for_cited_conditions_with_graph(map, selected, ambient)
-                    .proposition(&goal);
+                    .rewrite_proposition(&goal);
                 assert_eq!(
                     result.literal_condition(),
                     decision.map(|value| (value, truth))
@@ -93,7 +93,7 @@ fn stored_offset_equality_keeps_written_sums_and_uses_graph_evidence() {
     for truth in [false, true] {
         let goal = Proposition::condition_is(source.clone(), truth);
         let mut rewrite = TermRewrite::for_pointer_offset_exact(&a, &b);
-        let Proposition::ConditionIs(result, polarity) = rewrite.proposition(&goal) else {
+        let Proposition::ConditionIs(result, polarity) = rewrite.rewrite_proposition(&goal) else {
             panic!("expected an offset equality");
         };
         assert!(rewrite.changed);
@@ -105,7 +105,7 @@ fn stored_offset_equality_keeps_written_sums_and_uses_graph_evidence() {
         assert!(!result.root().unwrap().has_cached_native_argument());
         assert_eq!(
             TermRewrite::for_conditions_with_graph(&conditions, &graph)
-                .proposition(&goal)
+                .rewrite_proposition(&goal)
                 .literal_condition(),
             Some((true, truth))
         );
@@ -142,7 +142,7 @@ fn stored_pointer_words_supply_order_guards_and_graph_operands() {
     let conditions = HashMap::new();
     let mut graph = EqualityGraph::default();
     let Proposition::ConditionIs(symbolic, false) =
-        TermRewrite::for_conditions_with_graph(&conditions, &graph).proposition(&goal)
+        TermRewrite::for_conditions_with_graph(&conditions, &graph).rewrite_proposition(&goal)
     else {
         panic!("expected the original truth polarity");
     };
@@ -159,7 +159,7 @@ fn stored_pointer_words_supply_order_guards_and_graph_operands() {
     graph.add_uint64_equality(&a, &b);
     assert_eq!(
         TermRewrite::for_conditions_with_graph(&conditions, &graph)
-            .proposition(&goal)
+            .rewrite_proposition(&goal)
             .literal_condition(),
         Some((true, false))
     );
@@ -291,7 +291,7 @@ fn check_binder_bodies(scalar: bool) {
                 machine_match
             );
             assert_eq!(rewrite.integer(&integer_match), integer_match);
-            assert_eq!(rewrite.proposition(&quantified), quantified);
+            assert_eq!(rewrite.rewrite_proposition(&quantified), quantified);
             assert_eq!(rewrite.refusal(), None);
         }
     }
@@ -331,7 +331,7 @@ fn int32_graph_conditions_do_not_cross_sorts_or_admit_disequality() {
         ),
     ] {
         let proposition = Proposition::condition_is(condition, true);
-        assert_eq!(rewrite.proposition(&proposition), proposition);
+        assert_eq!(rewrite.rewrite_proposition(&proposition), proposition);
     }
 }
 
@@ -395,7 +395,7 @@ fn exact_bool_replacement_matches_stored_pointer_equalities_in_written_order() {
                     reversed.operand_view(),
                     BooleanOperandView::Shared(&replacement),
                 );
-                assert_eq!(rewrite.proposition(&goal), goal);
+                assert_eq!(rewrite.rewrite_proposition(&goal), goal);
                 assert!(!rewrite.changed);
                 assert!(!root.has_cached_native_argument());
             }
@@ -419,7 +419,7 @@ fn rewriting_a_bool_claim_keeps_the_lowerings_truth_polarity() {
             BooleanOperandView::Shared(&from),
             BooleanOperandView::Shared(&replacement),
         )
-        .proposition(&claim);
+        .rewrite_proposition(&claim);
         assert_eq!(
             rewritten,
             Proposition::condition_is(
@@ -449,7 +449,7 @@ fn exact_equation_rewrites_shared_calls_and_preserves_both_polarities() {
                 BooleanOperandView::Shared(&before),
                 BooleanOperandView::Shared(&replacement),
             )
-            .proposition(&Proposition::condition_is(
+            .rewrite_proposition(&Proposition::condition_is(
                 StoredConditionTerm::from_root(root.clone()).unwrap(),
                 truth,
             ))
@@ -468,7 +468,7 @@ fn exact_equation_rewrites_shared_calls_and_preserves_both_polarities() {
             BooleanOperandView::Shared(&replacement),
         );
         assert_eq!(
-            from_flag.proposition(&Proposition::condition_is(written, truth)),
+            from_flag.rewrite_proposition(&Proposition::condition_is(written, truth)),
             Proposition::condition_is(
                 StoredConditionTerm::from_root(after.clone()).unwrap(),
                 !truth
@@ -506,7 +506,7 @@ fn algebraic_substitution_reaches_call_arguments_inside_boolean_equations() {
     let expected = equation(&call(&to));
     for polarity in [false, true] {
         let rewritten = TermRewrite::new(&from, &to)
-            .proposition(&Proposition::condition_is(subject.clone(), polarity));
+            .rewrite_proposition(&Proposition::condition_is(subject.clone(), polarity));
         assert_eq!(
             rewritten,
             Proposition::condition_is(expected.clone(), polarity)
@@ -527,7 +527,8 @@ fn collected_call_guard_uses_its_decided_value_for_either_polarity() {
     for truth in [false, true] {
         let native = HashMap::new();
         let logical = HashMap::from([(guard.clone(), truth)]);
-        let reduced = TermRewrite::for_decided_guards(&native, &logical).proposition(&proposition);
+        let reduced =
+            TermRewrite::for_decided_guards(&native, &logical).rewrite_proposition(&proposition);
         assert_eq!(
             reduced,
             Proposition::condition_is(StoredConditionTerm::constant(truth), true)

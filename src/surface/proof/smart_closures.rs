@@ -3392,8 +3392,8 @@ impl<'a> Proof<'a> {
             use crate::surface::RequirementSurface;
             let (surface, goal) = match source {
                 RequirementSurface::Instantiated { syntax, evaluation } => {
-                    // The body was evaluated where the fold was prepared.
-                    // Earlier entries may now justify a later entry's domain.
+                    // Theorem preparation records evaluation guards separately.
+                    // A fold carries them here so earlier entries can justify them.
                     if !evaluation.is_empty() {
                         let view = self.premise_fixed_state_view().ok_or_else(|| {
                             self.step_error("a resource body requires a fixed state")
@@ -6206,6 +6206,18 @@ impl<'p, 'a> RequirementSpelling<'p, 'a> {
             surface,
             lowered,
         }
+    }
+
+    /// Open a generated `have` on the proof that selected this spelling.
+    /// Only a literal or provisional goal still needs the driver's lowering.
+    pub(in crate::surface::proof) fn open_observed(
+        self,
+        requirement: &UnresolvedRequirement,
+    ) -> (SyntaxProposition, Result<ProofScope<'a>, ClickError>) {
+        let proof = self.proof;
+        let (surface, selected) = self.open_if_lowered(requirement, HaveForm::Observed);
+        let scope = selected.unwrap_or_else(|| proof.driver().open_have(surface.clone()));
+        (surface, scope)
     }
 
     /// Open the selected goal on the proof that lowered it. Leave literals

@@ -331,7 +331,7 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
     let lower = |proposition: &SyntaxProposition| {
         if let Some((bindings, locals, types, pre, post)) = &callback_scope {
             let instantiated = substitute_click_proposition(proposition, bindings)?;
-            return lower_fixed_state_proposition_through_kernel_with(
+            return lower_fixed_state_proposition_through_kernel_with_introductions(
                 &instantiated,
                 lowering_assumptions,
                 ContractEnvironment::new(locals, context.array_refs)
@@ -346,7 +346,7 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
                 },
             );
         }
-        lower_fixed_state_proposition_through_kernel_with(
+        lower_fixed_state_proposition_through_kernel_with_introductions(
             proposition,
             lowering_assumptions,
             ContractEnvironment::new(&values, &array_refs)
@@ -438,7 +438,7 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
             .collect()
     });
     for (requirement_index, requirement) in requirements.iter().enumerate() {
-        let lowered = lower(requirement).map_err(|error| {
+        let (lowered, introductions) = lower(requirement).map_err(|error| {
             theorem_application_error(
                 claim_label,
                 path_index,
@@ -473,16 +473,17 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
                 substitute_click_proposition(&written, substitutions).map_err(ClickError::new)?;
             crate::surface::proof::execution_planning::refuse_or_record_open_obligation(
                 ClickError::new("theorem application has a premise obligation")
-                    .with_spelled_requirement(
+                    .with_theorem_requirement(
                         lowered.clone(),
+                        introductions,
                         surface,
                         format!("theorem `{}` premise", theorem.name()),
-                    )
-                    .with_theorem_requirement_source(TheoremRequirementSource {
-                        index: requirement_index,
-                        clause: requirement.clone(),
-                        bindings: bindings.clone(),
-                    }),
+                        TheoremRequirementSource {
+                            index: requirement_index,
+                            clause: requirement.clone(),
+                            bindings: bindings.clone(),
+                        },
+                    ),
             )?;
             for guard in crate::kernel::stated_loadable_span_guards(&lowered) {
                 crate::surface::proof::execution_planning::refuse_or_record_open_obligation(
@@ -594,7 +595,7 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
         // A callback body, however, was unknown to the proof. Check the
         // instantiated clause with the ordinary evaluation obligations.
         let conclusion = if callback_scope.is_some() {
-            lower(conclusion)
+            lower(conclusion).map(|(proposition, _)| proposition)
         } else {
             lower_fixed_state_proposition_retaining_requirements(
                 conclusion,
