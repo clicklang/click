@@ -2417,7 +2417,10 @@ comparison, and a generic contract's `*mut T` reads `*mut Box<u32>` at
 `T = Box<u32>`. A raised conjunction of the direct parts' comparison and the
 cells' equality prints as the `a == b` it lowers like.
 A reference, a raw pointer, a field and a call result declare no such type,
-and `==` on them compares what they are. `Box::new`'s `*result == x` at
+and `==` on them compares what they are. Nor does an enum value or a payload
+bound in a `match`: `==` on an `Option<Box<u32>>` compares the variant and the
+box's address, not the number in the box, so to say the contents are kept,
+write `*b` in the `Option::Some(b)` arm. `Box::new`'s `*result == x` at
 `T = Box<u32>` therefore keeps the inner `u32`: the fixture's `wrap`, `boxed`
 at `Box<u32>`, proves `*result == b`, and `unwrap_nested` proves
 `result == old(*b)`, the inner box with its value. A generic function's
@@ -2786,7 +2789,9 @@ constructs `Result<u32, ParseError>::Err(ParseError::TooBig(x))`, a `match`
 arm `Result::Err(e)` binds `e` as a `ParseError`, and a Rust `match` on
 `Err(ParseError::Empty)` tests the error as it tests any enum local.
 An `Option` can also hold a crate enum. Single-file units use the local
-enum name. Crate units use its [qualified path](#enums-and-match).
+enum name. Crate units use its [qualified path](#enums-and-match), also as a
+type argument: `Option<t::Bit>::Some(t::Bit::Zero)`
+([example](https://github.com/clicklang/click/blob/master/design/charon-trial/crate-enum-payloads/slot.click)).
 [`design/charon-trial/result-errors`](https://github.com/clicklang/click/blob/master/design/charon-trial/result-errors/errors.click)
 verifies `check`, which returns either `ParseError` variant, `forwarded`,
 whose `?` returns whichever it met, `doubled`, `describe`, a nested

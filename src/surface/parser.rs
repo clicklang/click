@@ -4187,6 +4187,16 @@ impl Parser {
                     "algebraic datatype fields must be C scalar, data-pointer, or algebraic values",
                 ));
             }
+            // A crate enum's path reads as its program type. A field holds
+            // the logical value instead, as the imported schema has it.
+            if let Some(field) =
+                AlgebraicTypeApplication::of_enum_interface_type(parsed.interface_type)
+                    .map(ClickType::Algebraic)
+                    .as_ref()
+                    .and_then(Self::pattern_type)
+            {
+                return Ok(field);
+            }
             // Imported Rust enum fields have the same carrier as the
             // program declaration. Nominal pointer classes come from
             // InterfaceType::algebraic_value_type. Adding a C declaration
@@ -16865,21 +16875,7 @@ impl Parser {
         // struct's end), so ownership covers trailing alignment padding:
         // padding belongs to the object and no one else can own it.
         let slot_end_bytes = match (usage, field.offset().bytes()) {
-            // A fixed-prefix field of a symbolic layout ends its slot at the
-            // next field at a number, else at its own bytes: the fields
-            // after it are at terms.
-            (FieldUse::Resource, Some(offset)) => layout
-                .fields()
-                .values()
-                .filter_map(|other| other.offset().bytes())
-                .filter(|other| *other > offset)
-                .min()
-                .unwrap_or_else(|| {
-                    layout
-                        .size()
-                        .bytes()
-                        .unwrap_or_else(|| offset + field.extent().bytes().unwrap_or(0))
-                }),
+            (FieldUse::Resource, Some(_)) => layout.field_slot_end(field).unwrap_or(0),
             _ => 0,
         };
         Ok(ResolvedField {

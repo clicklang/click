@@ -3053,14 +3053,13 @@ pub(in crate::kernel) fn enum_variant_paths(
     Ok(Ok(paths))
 }
 
-/// `value is variant` as a `bool`, on each path [`enum_variant_paths`]
-/// splits `value` into.
 /// `term is variant` as one `Bool`, without splitting `term` into its
 /// variants: beside a live state a split cannot invent the fields' witnesses
 /// ([`ExecutionBudget::beside_live_state`]). A variant without fields is the
 /// equation with its constructor; when every other variant is without
 /// fields, as `Option::Some` is, it is unequal to each of theirs. `None` for
-/// a type with two variants that carry fields.
+/// a type with two variants that carry fields, whose test is a match
+/// ([`crate::kernel::spec::variant_test_match`]).
 fn enum_is_without_witnesses(term: &AlgebraicTerm, variant: &str) -> Option<StoredConditionTerm> {
     let equals = |name: &str| {
         StoredConditionTerm::algebraic_equal(
@@ -3130,6 +3129,8 @@ fn evaluate_program_slice_component_paths(
     )
 }
 
+/// `value is variant` as a `bool`, on each path [`enum_variant_paths`]
+/// splits `value` into.
 fn evaluate_program_enum_is_paths(
     state: &ExecutionState,
     value: &ProgramExpression,
@@ -3186,10 +3187,20 @@ fn evaluate_program_enum_is_paths(
         };
         if budget.refuses_execution_identities()
             && known_enum_constructor(&term, &facts, assumptions).is_none()
-            && let Some(test) = enum_is_without_witnesses(&term, variant)
+            && let Some(test) = match enum_is_without_witnesses(&term, variant) {
+                Some(test) => Some(ProgramValue::of_stored_bool(test)),
+                None => crate::kernel::spec::variant_test_match(
+                    state,
+                    &term,
+                    variant,
+                    assumptions,
+                    budget,
+                )?
+                .map(ExecutionValue::into_native),
+            }
         {
             paths.push(ExpressionPath {
-                outcome: ExpressionOutcome::Value(ProgramValue::of_stored_bool(test)),
+                outcome: ExpressionOutcome::Value(test),
                 facts,
                 obligations,
             });
