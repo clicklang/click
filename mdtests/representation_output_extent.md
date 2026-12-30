@@ -18,5 +18,5 @@ void wipe(uint8* d, const uint8* s) {
 ```
 
 ```expect
-fail: representation copy with a possibly uninitialized source
+fail: the function produces `d[1u64..2u64]` as initialized memory, but has not initialized every byte of it
 ```

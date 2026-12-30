@@ -24,11 +24,51 @@ int f(int **a) {
 ```
 
 ```click
+import click::bytes;
+
 verifying "t.c";
 
 int32 f(int32** a) {
     owns a[0..9];
     ensures 0 == 0;
+} by {
+    step(); step();
+    branch {
+        true => { step(); close(); }
+        false => {}
+    }
+    apply(bytes::decode_pointer(&m));
+    have defined((&m)[0]) by { close(); }
+    step();
+    apply(bytes::decode_pointer(&a[0]));
+    have defined(a[0]) by { close(); }
+    step();
+    apply(bytes::decode_pointer(&a[1]));
+    have defined(a[1]) by { close(); }
+    step();
+    apply(bytes::decode_pointer(&a[2]));
+    have defined(a[2]) by { close(); }
+    step();
+    apply(bytes::decode_pointer(&a[3]));
+    have defined(a[3]) by { close(); }
+    step();
+    apply(bytes::decode_pointer(&a[4]));
+    have defined(a[4]) by { close(); }
+    step();
+    apply(bytes::decode_pointer(&a[5]));
+    have defined(a[5]) by { close(); }
+    step();
+    apply(bytes::decode_pointer(&a[6]));
+    have defined(a[6]) by { close(); }
+    step();
+    apply(bytes::decode_pointer(&a[7]));
+    have defined(a[7]) by { close(); }
+    step();
+    apply(bytes::decode_pointer(&a[8]));
+    have defined(a[8]) by { close(); }
+    step();
+    step_until(function.exit);
+    close();
 }
 ```
 

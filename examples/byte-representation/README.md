@@ -36,7 +36,7 @@ claim `result == 18 or result == 0` from `f`'s guarantee.
 | --- | --- |
 | Target | The default target, `x86_64-unknown-linux-gnu` in `userspace` mode: x86-64 Linux, LP64, eight-bit bytes, little-endian. There is no `target` override and no separate compiler import record; big-endian targets are out of scope. |
 | Layout | `struct record` is `sizeof == 16`, `tag` at offset 0, `target` at offset 8, with four padding bytes at offsets 4 to 7. Click computes this layout from the struct declaration; nothing in the proof names an offset. |
-| Copy primitive | `memcpy` as the standard-library declaration `void *memcpy(void *dest, const void *src, unsigned long n)`. Click binds its checked standard-library contract to that exact declaration, not to the spelling, and the call carries the kernel's representation-copy effect. It is a trusted specification of the client's view of `memcpy`, not a proof of libc, and each sidecar that relies on it reports `assumptions: ... -> C library: memcpy`. |
+| Copy primitive | `memcpy` as the standard-library declaration `void *memcpy(void *dest, const void *src, unsigned long n)`. Click binds its checked standard-library contract to that exact declaration, not to the spelling, and the call gives the caller its postconditions and nothing else. It is a trusted specification of the client's view of `memcpy`, not a proof of libc, and each sidecar that relies on it reports `assumptions: ... -> C library: memcpy`. |
 | Buffer bound | The buffer is `malloc(16)`, a literal fixed with the source; both copy lengths are `sizeof(struct record)`, so the round trip also relies on `16 == sizeof(struct record)` under this layout. |
 
 The `(unsigned char *)(void *)` casts carry an object pointer through a
@@ -45,13 +45,12 @@ byte-pointer cast is refused by the frontend.
 
 ## What the copy does and does not establish
 
-The representation-copy effect plants each source cell whose complete
-representation lies inside the copied range at the mapped destination offset.
-Integer cells keep their values, and pointer cells keep their allocation
-identity. Padding bytes carry no typed cell, so nothing is claimed about them,
-and whole-struct byte equality is never proved. A partial cell, a symbolic
-length, an unaligned destination, or an untyped source establishes nothing
-typed. The durable semantics are in
+`memcpy`'s contract says that the destination's bytes are the source's. The proofs
+apply `bytes::decode_unsigned` and `bytes::decode_pointer` to read `tag` and `target`
+from them: the integer keeps its value and the pointer its allocation identity.
+Nothing is claimed about the padding bytes, and whole-struct byte equality is never
+proved. A field the copy covers in part, or a source not shown written, gives
+nothing. The durable semantics are in
 [Byte representation](../../docs/internals/byte-representation.md).
 
 The negatives live in `mdtests/byte_representation_*.md`: out-of-bounds,

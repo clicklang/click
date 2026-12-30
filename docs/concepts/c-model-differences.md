@@ -64,7 +64,7 @@ store through the copied pointer was visible through `q` in this probe.
 | Compare `a + 1 == b` with external arrays | True for this placement (§6.5.9p6). Placement is unspecified. | True | True | Refuses to decide adjacency of distinct complete objects. |
 | Compare pointer representations with `memcmp` | Compares unsigned characters (§7.24.4.1). | Equal | Equal | Individual pointer bytes are opaque. Address equality grants no bounds. |
 | Store through `a + 1` after the bytes matched (mode 0) | Undefined (§6.5.6p8). | Returned 1, stored 2 | Returned 1, stored 2 | Refuses the one-past store. |
-| Copy `q` into `p` with `memcpy` (mode 1) | Copies the object representation (§6.2.6.1p4, §7.24.2.1). | 2 | 2 | Preserves complete pointer cells for supported copies. |
+| Copy `q` into `p` with `memcpy` (mode 1) | Copies the object representation (§6.2.6.1p4, §7.24.2.1). | 2 | 2 | Preserves the pointer; the proof applies `bytes::decode_pointer`. |
 | Copy each `unsigned char` directly (mode 2) | Character access and representation copying are supported (§6.5p6–7, §6.2.6.1p4). | 2 | 2 | Verifies the initialized byte loop. A numeric read of a pointer byte still fails. |
 | Copy with `s[i] ^ 0` (mode 3) | Preserves the number (§6.5.11). C11 gives no explicit provenance rule for XOR. | 2 | 2 | No representation proof for XOR. |
 | Skip stores where bytes already match (mode 4) | Equal final byte values alone do not specify how to combine pointer origins. | 2 | 2 | No representation proof for a skipped store. |
@@ -93,10 +93,11 @@ two bytes copied from different pointers can both be zero. Treating them as
 unequal because their origins differ would give the wrong answer for a
 numeric comparison.
 
-The `representation` postcondition supplies a separate
-[copy effect](../internals/byte-representation.md#the-representation-copy-effect). It transfers complete typed cells and
-tracks initialization separately. This also handles padding that has no
-readable byte value. A copied pointer still needs a live target and access
+The `representation` postcondition states more: the two ranges hold
+[the same bytes](../internals/byte-representation.md#snapshots-and-copies),
+pointer origins included, and each was written where the other was. The laws in
+`click::bytes` read a typed value back from it. This also covers padding that has
+no readable byte value. A copied pointer still needs a live target and access
 permission under the [memory model](memory-model.md).
 
 ### Reproduce the observations

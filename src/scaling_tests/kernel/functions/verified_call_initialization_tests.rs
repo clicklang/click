@@ -124,6 +124,7 @@ fn returning_a_global_is_linear_in_the_unwritten_objects() {
         let (meets, work) = crate::instrumentation::measure_deterministic_work(|| {
             super::unwritten_overlap::returned_range_may_meet_unwritten_object_elsewhere(
                 &memory,
+                &Default::default(),
                 [&ResourceContext::new(), &owners],
                 &range,
                 &assumptions,
@@ -1547,54 +1548,6 @@ fn a_rewritten_loss_is_asked_about_once_per_value() {
     );
 }
 
-/// Asking whether a copy refills what a call lost looks up its destination and
-/// steps once over each value of its source, whatever else was lost beside it.
-#[test]
-fn a_copy_over_lost_bytes_visits_only_its_own_source() {
-    let work = |lost: u32, values: u32| {
-        let _session = crate::kernel::VerificationSession::enter();
-        let (source, destination) = (parameter_address(990_000), parameter_address(990_001));
-        let mut memory = SymbolicMemory::new();
-        for index in 0..lost {
-            let object = parameter_address(1_000_000 + u64::from(index));
-            memory = memory.with_dropped_object(object, 4, dropped_bytes(4));
-        }
-        let size = values * 4;
-        memory = memory.with_dropped_object(destination.clone(), size, dropped_bytes(size));
-        for index in 0..values {
-            let value = ProgramValue::int32_literal(index);
-            memory = memory.store(source.offset_by_bytes(index * 4), value);
-        }
-        let state = ExecutionState::new().with_memory(memory);
-        let assumptions = PureFactContext::new();
-        let refills = |bytes: u32| {
-            lost_object_a_copy_refills(
-                state.memory(),
-                &state.memory_point(),
-                &destination,
-                &source,
-                Some(i64::from(bytes)),
-                &assumptions,
-            )
-        };
-        assert_eq!(refills(size - 1), None);
-        let (lost, work) = crate::instrumentation::measure_deterministic_work(|| refills(size));
-        assert_eq!(lost, Some((destination, size)));
-        work
-    };
-    let beside = [8, 32, 128, 512].map(|lost| work(lost, 4));
-    assert!(
-        beside.iter().all(|&work| work <= beside[0] * 2),
-        "{beside:?}"
-    );
-    let values = [32, 64, 128, 256].map(|values| work(8, values));
-    assert!(values[1] > values[0], "{values:?}");
-    assert!(
-        values[3] - values[2] <= (values[1] - values[0]) * 6,
-        "{values:?}"
-    );
-}
-
 /// A loop's clause takes the claims the head makes of its bytes, from the
 /// clauses beside it and no others.
 #[test]
@@ -1772,49 +1725,5 @@ fn a_fold_of_a_held_clause_ignores_equal_pointers() {
         });
         assert_eq!(samples[0], samples[1], "{samples:?}");
         assert_eq!(samples[1], samples[2], "{samples:?}");
-    }
-}
-
-/// Finding what a copy's destination still holds written walks the unwritten
-/// objects of that destination once, and no others.
-#[test]
-fn a_partly_lost_destination_is_found_in_one_walk_of_its_own_objects() {
-    let parameter = |identity: u64| {
-        Address::new(
-            AddressBase::ExternalArgument,
-            crate::kernel::test_terms::scale_int32_root(
-                crate::kernel::test_terms::int32_var(Variable(identity)),
-                4,
-            ),
-        )
-    };
-    let destination = parameter(939_000);
-    let measure = |lost: u32, elsewhere: u64, length: u32| {
-        let _session = crate::kernel::VerificationSession::enter();
-        let mut memory = SymbolicMemory::new();
-        for index in 0..lost {
-            memory = memory.with_uninitialized_object(destination.offset_by_bytes(4 * index), 4);
-        }
-        for index in 0..elsewhere {
-            memory = memory.with_uninitialized_object(parameter(940_000 + index), 4);
-        }
-        let held = crate::kernel::test_terms::int32_literal_range(destination.clone(), 0, length);
-        let facts = PureFactContext::new();
-        crate::instrumentation::measure_deterministic_work(|| {
-            unwritten_overlap::is_written_in_part(&memory, &held, &facts)
-        })
-    };
-    for extra in [0, 1] {
-        let own = [16, 64, 256].map(|lost| {
-            let (written, work) = measure(lost, 0, lost + extra);
-            assert_eq!(written, extra == 1);
-            work
-        });
-        assert!(own[1] <= own[0] * 5 && own[2] <= own[1] * 5, "{own:?}");
-        let others = [16, 64, 256].map(|count| measure(16, count, 16 + extra).1);
-        assert!(
-            others.iter().all(|work| *work <= others[0] + 8),
-            "{others:?}"
-        );
     }
 }
