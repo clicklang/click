@@ -6651,27 +6651,7 @@ impl Parser {
                         {
                             return Err(self.error("`shares` requires a C function contract"));
                         }
-                        let resource =
-                            self.parse_declared_resource_call_with_access(ResourceAccessMode::Own)?;
-                        let ResourceClause::Declared { name: family, .. } = &resource else {
-                            return Err(self.error("`shares` requires one declared resource"));
-                        };
-                        self.expect_ident_spelling("as")?;
-                        let name = self.expect_resource_binder("shared input name")?;
-                        if self.names.resource_bindings.contains_key(&name)
-                            || self.names.contains(NameKind::ContractBinding, &name)
-                        {
-                            return Err(
-                                self.error(format!("duplicate resource instance binding `{name}`"))
-                            );
-                        }
-                        let identity = self.fresh_resource_identity(Some(family));
-                        let id = identity.instance().ok_or_else(|| {
-                            self.error("`shares` requires a named resource instance")
-                        })?;
-                        self.contract_access
-                            .insert(id, crate::kernel::InstanceAccess::Shared);
-                        self.bind_named_resource(name, family.clone(), identity, resource)
+                        self.parse_shared_resource_binding(false)?
                     } else {
                         if self.value_binder_follows(false) {
                             return Err(self.value_binder_refusal(false));
@@ -9923,6 +9903,7 @@ impl Parser {
             name.to_string(),
             ResourceClause::Named {
                 binding: ResourceInstanceBinding {
+                    shared: false,
                     unnamed: false,
                     name: name.to_string(),
                     identity,
@@ -10139,6 +10120,54 @@ impl Parser {
         resource
     }
 
+    /// A function introduces the loan. A loop carries that same binder
+    /// and cannot introduce a loan by selecting a similarly shaped owner.
+    fn parse_shared_resource_binding(
+        &mut self,
+        in_loop: bool,
+    ) -> Result<ResourceClause, ClickError> {
+        let resource = self.parse_declared_resource_call_with_access(ResourceAccessMode::Own)?;
+        let ResourceClause::Declared { name: family, .. } = &resource else {
+            return Err(self.error("`shares` requires one declared resource"));
+        };
+        self.expect_ident_spelling("as")?;
+        let name = self.expect_resource_binder("shared input name")?;
+        if in_loop {
+            let Some(ResourceClause::Named { binding, .. }) =
+                self.names.resource_targets.get(&name)
+            else {
+                return Err(self.error(format!(
+                    "loop `shares` requires an enclosing shared input `{name}`"
+                )));
+            };
+            if !binding.shared
+                || !self
+                    .names
+                    .resource_bindings
+                    .get(&name)
+                    .is_some_and(|(id, held)| *id == binding.identity && held == family)
+            {
+                return Err(self.error(format!("loop `shares` must carry the enclosing shared input `{name}` of family `{family}`")));
+            }
+            return Ok(ResourceClause::Named {
+                binding: binding.clone(),
+                resource: Box::new(resource),
+            });
+        }
+        if self.names.resource_bindings.contains_key(&name)
+            || self.names.contains(NameKind::ContractBinding, &name)
+        {
+            return Err(self.error(format!("duplicate resource instance binding `{name}`")));
+        }
+        let identity = self.fresh_resource_identity(Some(family));
+        let id = identity
+            .instance()
+            .ok_or_else(|| self.error("`shares` requires a named resource instance"))?;
+        self.contract_access
+            .insert(id, crate::kernel::InstanceAccess::Shared);
+        Ok(self.bind_named_resource(name, family.clone(), identity, resource))
+    }
+
     fn parse_owned_resource_binding(&mut self) -> Result<ResourceClause, ClickError> {
         self.parse_owned_resource_binding_allowing_rebinding(false)
     }
@@ -10244,6 +10273,10 @@ impl Parser {
             .bind_instance(name.clone(), (identity, resource_name));
         let target = ResourceClause::Named {
             binding: ResourceInstanceBinding {
+                shared: identity
+                    .instance()
+                    .and_then(|id| self.contract_access.get(&id))
+                    == Some(&crate::kernel::InstanceAccess::Shared),
                 unnamed: false,
                 name: name.clone(),
                 identity,
@@ -10309,6 +10342,7 @@ impl Parser {
         let name = crate::surface::printing::format_resource_call(&target);
         let named = ResourceClause::Named {
             binding: ResourceInstanceBinding {
+                shared: false,
                 unnamed: true,
                 name,
                 identity: crate::kernel::ResourceBinder::Instance(identity),
@@ -12384,6 +12418,7 @@ impl Parser {
                     name.clone(),
                     ResourceClause::Named {
                         binding: ResourceInstanceBinding {
+                            shared: false,
                             unnamed: false,
                             name: name.clone(),
                             identity,
@@ -12825,6 +12860,7 @@ impl Parser {
         }
         self.expect(Token::RParen)?;
         let binding = ResourceInstanceBinding {
+            shared: false,
             unnamed,
             name: name.clone(),
             identity,
@@ -13517,9 +13553,14 @@ impl Parser {
                     }
                     continue;
                 }
-                if self.peek_ident() == Some("owns") {
+                if let Some(keyword @ ("owns" | "shares")) = self.peek_ident() {
+                    let shared = keyword == "shares";
                     self.position += 1;
-                    let resource = self.parse_loop_resource_binding()?;
+                    let resource = if shared {
+                        self.parse_shared_resource_binding(true)?
+                    } else {
+                        self.parse_loop_resource_binding()?
+                    };
                     self.expect(Token::Semicolon)?;
                     if let ResourceClause::Named { binding, .. } = &resource
                         && resources.iter().any(|existing| {

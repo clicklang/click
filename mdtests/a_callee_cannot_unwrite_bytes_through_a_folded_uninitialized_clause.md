@@ -1,9 +1,8 @@
 # A callee cannot unwrite bytes through a folded `uninitialized` clause
 
 `top` writes `a`, lends it folded in a resource that claims nothing about its
-bytes, and reads it back. That read relies on no callee leaving unwritten bytes
-where its caller wrote, so `junk`, which copies an indeterminate local into the
-storage, is refused.
+bytes, and reads it back. `junk` copies an indeterminate local into the storage,
+which its contract allows, so the read is refused.
 
 ```c filename=a_callee_cannot_unwrite_bytes_through_a_folded_uninitialized_clause.c
 #include <string.h>
@@ -21,5 +20,5 @@ int32 top() { ensures result == result; } by { step(); step(); fold(Raw(&a)); st
 ```
 
 ```expect
-fail: representation copy with a possibly uninitialized source
+fail: read of uninitialized storage
 ```

@@ -18,7 +18,8 @@ import click::bytes;
 verifying "c.c";
 void copy_c(char* dst, const char* src) {
     views src[0..4];
-    owns dst[0..4];
+    consumes uninitialized(dst[0..4]);
+    produces uninitialized(dst[0..4]);
     ensures bytes::equal(dst, 0u64, src, 0u64, 4u64) by {
         step();
         step();

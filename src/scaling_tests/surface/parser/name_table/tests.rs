@@ -3,6 +3,7 @@ use super::*;
 fn target(name: &str, identity: u64, argument: u32) -> ResourceClause {
     ResourceClause::Named {
         binding: ResourceInstanceBinding {
+            shared: false,
             unnamed: false,
             name: name.into(),
             identity: crate::kernel::ResourceBinder::Instance(InstanceId::from_variable(Variable(

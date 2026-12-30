@@ -2687,6 +2687,8 @@ pub struct IteratedResourceClause {
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct ResourceInstanceBinding {
+    /// A shared declaration reuses its input loan at a loop head.
+    shared: bool,
     unnamed: bool,
     /// The spelling of a lexical binder or, for an unnamed instance, its
     /// resource application for presentation.
@@ -5709,6 +5711,20 @@ impl RecordedStates {
         }
         for (selector, scope) in &points.scopes {
             self.scope_at.insert(selector.clone(), scope.clone());
+            // A loop pass records the call's input, but replaying its points
+            // does not run the call binder map again. Restore the name for
+            // the sample that determined the quantity transferred at exit.
+            if let ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                kind: ProgramPointKind::Entry,
+                ..
+            }) = selector
+                && let Some((child, mint)) = self
+                    .get(selector)
+                    .and_then(ExecutionState::shared_opening_sample)
+                && scope.name_of(child).is_some()
+            {
+                self.proof_mint_points.insert(mint, selector.clone());
+            }
         }
         for (index, value) in &points.call_results {
             self.record_call(*index, Some(value.clone()));
