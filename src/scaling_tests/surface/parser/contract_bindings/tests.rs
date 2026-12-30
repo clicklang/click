@@ -20,7 +20,7 @@ fn type_and_value_slots_are_indexed_once_per_signature() {
         let source = tokens.into_iter().zip(positions).collect::<Vec<_>>();
         let (bindings, work) =
             measure_deterministic_work(|| bind(&source, &types, &values, Syntax::Rust));
-        for (i, slots) in bindings.chunks_exact(12).enumerate() {
+        for (i, slots) in bindings.as_chunks::<12>().0.iter().enumerate() {
             assert_eq!(slots[0], Binding::Value(i));
             assert_eq!(slots[2], Binding::Type(i));
             assert_eq!(slots[4], Binding::Value(i));
