@@ -472,6 +472,35 @@ impl PureFactContext {
                 .is_some_and(|(source, kind)| *kind == value_type && evidence_at(source))
     }
 
+    /// Whether a fact says that the pointer stored at `pointer` may be read,
+    /// whatever its type: one lookup under each name such a fact is kept by.
+    pub(in crate::kernel) fn has_pointer_read_defined_evidence(
+        &self,
+        memory: &SymbolicMemory,
+        point: &crate::kernel::program_point::PathLink,
+        pointer: &Address,
+    ) -> bool {
+        if self.defined_pointer_types.is_empty() {
+            return false;
+        }
+        let kept_as = |name: &Address| {
+            crate::instrumentation::record_deterministic_work(1);
+            self.defined_pointer_types
+                .get(&crate::kernel::api::canonicalize_pointer_loads(name))
+                .copied()
+        };
+        kept_as(pointer)
+            .or_else(|| kept_as(&self.equality_graph.storage_address(pointer)))
+            .or_else(|| {
+                let coordinate = self.equality_graph.canonical_pointer(pointer)?;
+                let offset = coordinate.offset.to_offset_term()?;
+                kept_as(&Address::new(coordinate.representative, offset))
+            })
+            .is_some_and(|value_type| {
+                self.has_memory_read_defined_evidence(memory, point, pointer, value_type)
+            })
+    }
+
     /// Whether a live cell cached at `pointer` holds a value of `value_type`.
     pub(in crate::kernel) fn holds_written_cell(
         &self,

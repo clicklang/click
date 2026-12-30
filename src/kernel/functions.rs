@@ -3714,34 +3714,61 @@ struct FunctionContractApplication<'a> {
     aggregate_result: Option<&'a AggregateResultLayout>,
 }
 
-fn representation_copy_arguments(
-    values: &[ProgramValue],
-    effect: RepresentationCopyEffect,
-) -> Option<(&Address, &Address, &ProgramValue)> {
-    let ProgramValue::Pointer(destination) = values.get(effect.destination_argument)? else {
-        return None;
-    };
-    let ProgramValue::Pointer(source) = values.get(effect.source_argument)? else {
-        return None;
-    };
-    Some((
-        destination.address(),
-        source.address(),
-        values.get(effect.bytes_argument)?,
-    ))
+/// The copies a contract's postconditions state, where the arguments place
+/// them. A comparison of copied pointers looks through them for the values it
+/// may meet, so a range that cannot be placed is left out.
+fn stated_copies(
+    entry: &ExecutionState,
+    interface: &FunctionContractInterface,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Arc<[CopiedBytes]>> {
+    let mut placed = Vec::new();
+    for copy in &interface.stated_copies {
+        let mut value = |expression: &SpecExpression| -> ExecutionResult<Option<ProgramValue>> {
+            let paths = crate::kernel::spec::evaluate_spec_expression_paths_with_bindings(
+                entry,
+                expression,
+                assumptions,
+                &BTreeMap::new(),
+                budget,
+            )?;
+            // An expression with several values places nothing.
+            let path = <[_; 1]>::try_from(paths).ok();
+            Ok(path.map(|[path]| path.value.into_native()))
+        };
+        let mut start = |range: &CopiedRange| -> ExecutionResult<Option<(Address, i64)>> {
+            let (Some(ProgramValue::Pointer(pointer)), Some(start)) =
+                (value(&range.pointer)?, value(&range.start)?)
+            else {
+                return Ok(None);
+            };
+            Ok(constant_byte_count(&start).map(|start| (pointer.address().clone(), start)))
+        };
+        let (Some((destination, to)), Some((source, from))) =
+            (start(&copy.destination)?, start(&copy.source)?)
+        else {
+            continue;
+        };
+        let end = value(&copy.source.end)?
+            .as_ref()
+            .and_then(constant_byte_count);
+        let at = |base: Address, start| {
+            base.with_offset(AddressOffset::add(
+                base.offset.clone(),
+                AddressOffset::constant(start),
+            ))
+        };
+        placed.push(CopiedBytes::new(
+            at(destination, to),
+            at(source, from),
+            end.map(|end| end.saturating_sub(from)),
+        ));
+    }
+    Ok(placed.into())
 }
 
-/// The bytes a call under `effect` copies.
-fn copied_bytes(values: &[ProgramValue], effect: RepresentationCopyEffect) -> Option<CopiedBytes> {
-    let (destination, source, bytes) = representation_copy_arguments(values, effect)?;
-    Some(CopiedBytes::new(
-        destination.clone(),
-        source.clone(),
-        constant_representation_copy_count(bytes),
-    ))
-}
-
-fn constant_representation_copy_count(bytes: &ProgramValue) -> Option<i64> {
+fn constant_byte_count(bytes: &ProgramValue) -> Option<i64> {
     match bytes {
         ProgramValue::UInt64(_) => {
             let (_, word) = bytes.written_integer_operand()?;
@@ -4365,7 +4392,6 @@ fn execute_verified_function_applications_with_suspension(
         let initialization = match call_initialization::borrowed_outputs(
             &entry_state,
             application.interface,
-            &argument_values,
             &transfer.borrowed_inputs,
             environment,
             &effective_assumptions,
@@ -4463,11 +4489,7 @@ fn execute_verified_function_applications_with_suspension(
                 handed_over.as_ref(),
                 &taken_statics,
                 resource_bound,
-                application
-                    .interface
-                    .representation_copy
-                    .and_then(|effect| copied_bytes(argument_values.native_values()?, effect))
-                    .map(Arc::new),
+                stated_copies(&entry_state, interface, &effective_assumptions, budget)?,
             );
             // Writes there say nothing once the call returns bytes unwritten.
             if returns_unwritten_bytes(interface) {
@@ -5634,19 +5656,7 @@ fn execute_verified_function_applications_with_suspension(
             ));
             continue;
         }
-        // Heap storage takes the type of what is copied into it, which a
-        // copy of bytes does not say: each byte is defined, and no more.
-        let (copied_to_heap, copied): (Vec<_>, Vec<_>) = call_initialization::copied_range_written(
-            caller_state,
-            interface,
-            argument_values.native_values(),
-            &transfer.borrowed_inputs,
-            &effective_assumptions,
-        )
-        .into_iter()
-        .partition(|range| matches!(range.start_pointer().base, AddressBase::Heap(_)));
-        let copied = copied.into_iter().next();
-        for range in symbolic_initialized_bytes.iter().chain(&copied_to_heap) {
+        for range in &symbolic_initialized_bytes {
             let fact = crate::kernel::api::contract_certification::input_initialization::initialized_scalar_range_fact(
                 &post_state,
                 range,
@@ -5678,14 +5688,6 @@ fn execute_verified_function_applications_with_suspension(
             .filter_map(as_held)
             .collect::<Vec<_>>();
         returned_written.extend(held_written);
-        // Copied bytes give a typed name no value of its type.
-        if let Some(copied) = copied {
-            let held = as_held(&copied);
-            if held.as_ref().is_none_or(|held| held.element_width() == 1) {
-                returned_written.extend(held);
-                returned_written.push(copied);
-            }
-        }
         let claiming_produced = |resources: &ResourceContext| {
             produced
                 .iter()
@@ -9971,7 +9973,7 @@ fn forget_produced_memory(
             None,
             &[],
             None,
-            None,
+            Arc::new([]),
         )
     };
     // Memory whose place is read from memory the call hands back is at another
@@ -10002,7 +10004,7 @@ fn forget_produced_memory(
         None,
         &[],
         None,
-        None,
+        Arc::new([]),
     );
     // A record passed by value is an object of the caller's, and a contract
     // reads its fields as they were passed.
@@ -27901,8 +27903,6 @@ mod unwritten_overlap;
 #[cfg(test)]
 mod verified_call_initialization_tests;
 pub(super) use call_initialization::bind_raw_outputs;
-#[cfg(test)]
-use call_initialization::lost_object_a_copy_refills;
 pub(in crate::kernel) use call_initialization::opened_padding;
 pub use call_initialization::{
     borrowed_range_keeps_initialization, held_range_is_written, range_is_stated_defined,

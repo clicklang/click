@@ -67,14 +67,6 @@ fn a_write_counts_until_the_clause_is_opened_again() {
     memory.write_padding(&start, 8);
     assert!(!meets(&memory, &start, 8));
     assert!(meets(&memory, &start.offset_by_bytes(9), 1));
-    memory.forget_written_padding(&start.offset_by_bytes(2), 1);
-    assert_eq!(
-        memory.unwritten_padding_in(&start, 8),
-        Some(vec![(1, 3)]),
-        "a gap is listed whole when any byte of it is unwritten"
-    );
-    assert!(!meets(&memory, &start.offset_by_bytes(3), 1));
-    assert!(meets(&memory, &start.offset_by_bytes(2), 1));
     memory.write_padding(&start, 8);
     let memory = memory.with_object_padding(&start, None, &record());
     assert!(meets(&memory, &start.offset_by_bytes(1), 1));

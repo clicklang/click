@@ -6878,7 +6878,8 @@ impl AggregateLayout {
 /// execute (or even inspect) the concrete body.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct FunctionContractInterface {
-    pub(super) representation_copy: Option<RepresentationCopyEffect>,
+    /// The copies its postconditions state, compiled from them.
+    pub(super) stated_copies: Vec<StatedCopy>,
     pub(crate) object_type_requirements: ObjectTypeRequirements,
     pub(crate) return_object_type_guarantee: Option<crate::kernel::effective_type::CAccessClass>,
     pub(crate) return_type: ProgramType,
@@ -7934,53 +7935,26 @@ impl Ord for FunctionContract {
     }
 }
 
-/// An unconditional equality between a final and an entry byte range.
-/// Constructed only after matching the final range to a borrowed raw output,
-/// and the entry range to the parameters.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub struct RepresentationCopyEffect {
-    pub(super) destination_input: usize,
-    pub(super) source: RepresentationCopySource,
-    /// Argument position of the destination byte pointer (`uint8[]`).
-    pub destination_argument: usize,
-    /// Argument position of the source byte pointer (`uint8[]`).
-    pub source_argument: usize,
-    /// Argument position of the runtime byte count (`uint64` in the library contract).
-    pub bytes_argument: usize,
+/// A postcondition `representation(d[a..b]) == old(representation(s[x..y]))`:
+/// the call leaves in one range the bytes another held at entry.
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub(super) struct StatedCopy {
+    pub(super) destination: CopiedRange,
+    pub(super) source: CopiedRange,
 }
 
-/// What the clauses of a representation copy say of its source.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub enum RepresentationCopySource {
-    /// A plain view, checked by the ordinary initialization obligation.
-    Initialized,
-    /// The raw view at this input, whose bytes may be unwritten.
-    RawView(usize),
-    /// Raw views of parts of it alone. The destination may cover the rest, as
-    /// where the ranges of a `memmove` overlap.
-    RawInParts,
+/// One side of a [`StatedCopy`], as the clause writes it.
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub(super) struct CopiedRange {
+    pub(super) pointer: SpecExpression,
+    pub(super) start: SpecExpression,
+    pub(super) end: SpecExpression,
 }
 
 /// Initialization changes to borrowed storage in a call. Ordinary typed
 /// borrows retain initialization. Raw output has no such guarantee.
 pub(super) enum CallInitialization {
-    Copy(RepresentationCopyRange),
-    /// A copy whose source bytes are all written initializes this span.
-    Written {
-        destination: Address,
-        bytes: u32,
-    },
-    /// A copy whose source bytes are all written fills what an earlier call lost
-    /// at this address of borrowed memory.
-    Rewritten(Address),
     Forget(Vec<(Address, u32)>),
-    /// A copy initializes this span but for the bytes of its source's padding
-    /// nothing wrote, given as offsets and lengths.
-    WrittenBut {
-        destination: Address,
-        bytes: u32,
-        unwritten: Vec<(u32, u32)>,
-    },
     /// The callee returns padded objects, whose padding it may have changed.
     Padding {
         objects: Vec<(Address, Option<u32>, ObjectPadding)>,
@@ -7988,21 +7962,13 @@ pub(super) enum CallInitialization {
     },
 }
 
-/// The bytes a call copied, by the contract it was applied under.
+/// The bytes a call copied, by a postcondition of its contract.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CopiedBytes {
     pub(super) destination: Address,
     pub(super) source: Address,
     /// `None` when the count is not a constant.
     pub(super) bytes: Option<i64>,
-}
-
-/// An exact byte span of a checked representation copy whose source may
-/// contain unwritten bytes.
-pub(super) struct RepresentationCopyRange {
-    pub(super) destination: Address,
-    pub(super) source: Address,
-    pub(super) bytes: u32,
 }
 
 /// A contract supplied for a C function whose implementation is outside the
@@ -11348,9 +11314,9 @@ pub enum MemoryDerivation {
         /// consumes `list(child)`. The call's write footprint is its
         /// `mutable_ranges`, inside this resource.
         resource_bound: Option<std::sync::Arc<Resource>>,
-        /// The bytes the call copied, when its contract says that a range it
-        /// wrote holds what another held before.
-        copied: Option<std::sync::Arc<CopiedBytes>>,
+        /// The copies its contract states: a range it wrote holds what
+        /// another held before.
+        copied: std::sync::Arc<[CopiedBytes]>,
     },
     /// `base` with a run of seeded cells added: exactly the stores, in
     /// element order, of each slot the run held live when it was seeded
@@ -18643,6 +18609,9 @@ pub struct PureFactContext {
     /// propositions retained as sources for explicit proof construction.
     pub(super) memory_read_defined_facts:
         crate::persistent::PersistentMap<(Address, ProgramType), DefinedReadFacts>,
+    /// The pointer type of the last such fact at an address. A question about
+    /// bytes names no type, and there is no list of pointer types to try.
+    pub(super) defined_pointer_types: crate::persistent::PersistentMap<Address, ProgramType>,
     pub(super) memory_loadable_facts: crate::persistent::PersistentMap<
         AddressBase,
         crate::persistent::PersistentSet<Proposition>,

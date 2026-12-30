@@ -6119,18 +6119,23 @@ pub(in crate::kernel) fn recent_values_possibly_read(
                     {
                         continue;
                     }
-                    let Some(copied) = copied else {
-                        if mutable_ranges
+                    if copied.is_empty()
+                        && mutable_ranges
                             .iter()
                             .any(|range| assumptions.kept_range_holds_access(range, &cell, bytes))
-                        {
-                            continue 'paths;
+                    {
+                        continue 'paths;
+                    }
+                    // Whatever no stated copy covers is as it was.
+                    let mut earlier = Some(cell.clone());
+                    for copied in copied.iter() {
+                        let (held, before) = copied.values_reaching(&cell, bytes, base.memory());
+                        found.extend(held);
+                        if before.as_ref() != Some(&cell) {
+                            earlier = before;
+                            break;
                         }
-                        // The rest of the cell is as it was.
-                        continue;
-                    };
-                    let (held, earlier) = copied.values_reaching(&cell, bytes, base.memory());
-                    found.extend(held);
+                    }
                     let Some(earlier) = earlier else {
                         continue 'paths;
                     };

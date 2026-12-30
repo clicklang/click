@@ -2771,7 +2771,7 @@ fn values_a_copied_integer_may_have_are_looked_for_in_bounded_work() {
                 None,
                 &[],
                 None,
-                Some(std::sync::Arc::new(copied)),
+                std::sync::Arc::new([copied]),
             );
             state = state.with_memory(next);
         }
