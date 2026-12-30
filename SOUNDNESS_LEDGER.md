@@ -5111,3 +5111,4 @@ generated in resource bodies. Speed not measured.
 - 06:54 (real, 12-30): nightly test mixed_width_owned_entry_work_is_independent_of_segment_length also fails without 531 (3: on 395bfc7c8d): came in between 446's branch and 1ef05907f9; 3 units once, no growth; for the full nightly at the end. 3: 549, #7710 audits, 548(b), 559, 558.
 - 06:59 (real, 12-30): **521 = 365af7d618 (12)**: 0 correct lost, 13 wrong lock programs refused; read; PR opened. 518: ~25 lines built, wide count running; 1 checked-in test hit (its extern contract is impossible for any body). 26's 138238e62d: 42 losses back, but 35 NEW correct ones refused → 26.
 - 06:59 (real, 12-30): merged #8259 544+printers (31st tonight). #8263 554 queued, #8262 542 queued. 521 = PR #8265. 558: an explicit cast dropping volatile stays a stated limit (decided by me).
+- 07:00 (real, 12-30): merged #8262 542 (32nd tonight). 543 next (20).
