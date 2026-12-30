@@ -388,11 +388,18 @@ the values read from it before those calls count as freed too, also past stores
 to other memory the function owns
 (`mdtests/a_pointer_read_before_calls_that_kept_its_box_folded_is_freed_through_the_box.md`,
 `mdtests/a_pointer_read_before_calls_that_kept_its_box_folded_outlives_another_box.md`).
-This only refuses uses: that `b->p` kept its value across the call is not
-known to a proof. After an `if`, a value `b->p` had on one path counts as freed
-on both. Where one arm replaced `b->p` and the old pointer is used only under
-the same condition, split the proof on the condition before the first of the two
-`if`s, with `if c != 0 { ... } else { ... }`
+The resource may own the cell by any clause that places it from the resource's
+parameters: `owns b->p;`, `owns a[1];`, `owns a->in.p;` or the member array
+`owns a->w[0..4];`
+(`mdtests/a_pointer_read_from_an_element_of_a_folded_box_is_freed_through_it.md`,
+`mdtests/a_pointer_read_from_a_nested_field_of_a_folded_box_is_freed_through_it.md`,
+`mdtests/a_pointer_read_from_a_member_array_of_a_folded_box_is_freed_through_it.md`,
+`mdtests/a_folded_clause_of_one_element_or_field_keeps_older_pointers_usable.md`).
+This only refuses uses, and tells a proof nothing more about `b->p`. After an
+`if`, a value `b->p` had on one path counts as freed on both. Where one arm
+replaced `b->p` and the old pointer is used only under the same condition, split
+the proof on the condition before the first of the two `if`s, with `if c != 0 {
+... } else { ... }`
 (`mdtests/a_pointer_read_before_an_arm_replaced_it_in_a_folded_box_is_used_there.md`,
 `mdtests/a_pointer_read_before_an_arm_replaced_it_in_a_folded_box_is_freed_on_the_other_path.md`).
 
@@ -410,9 +417,6 @@ This does not yet cover:
 - a value read from a cell of a folded resource before another block was freed;
 - a pointer that moved from the cell of one folded resource to the cell of
   another between two calls, and is freed through the second;
-- a cell that a folded resource owns by a clause naming one element or a field
-  of a nested struct, such as `owns a[0];` or `owns a->b.p;`. With
-  `owns a[0..1];`, `owns *a;` or `owns a->p;` the use is refused;
 - a cell that a folded resource reaches only through memory or through a
   resource inside it, such as `o->in->p` where the box at `o` contains the box
   at `o->in`;
