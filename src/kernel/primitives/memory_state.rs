@@ -15256,8 +15256,9 @@ impl ExecutionState {
         let may_free = kept.has_owned_allocation_tokens();
         if (may_free || !self.memory().heap_has_no_stale_pointers())
             && let Some(id) = self.program_point().id()
+            && let Some(before) = before.last_reached_point()
         {
-            let kept = Arc::new((before.program_point(), kept.clone(), written));
+            let kept = Arc::new((before, kept.clone(), written));
             self.kept_since.insert(id, kept);
         }
     }
@@ -15333,6 +15334,17 @@ impl ExecutionState {
     /// The point this state stands at on its path.
     pub fn program_point(&self) -> super::ProgramPoint {
         super::ProgramPoint::of_state(&self.state_at().memory, &self.state_at().point)
+    }
+
+    /// The point this state stands at, or, inside an atomic region, the one
+    /// the region started from: a store that ends a region is a step from there.
+    /// `None` only for a state with staged steps and no path.
+    fn last_reached_point(&self) -> Option<super::ProgramPoint> {
+        if !self.has_staged_steps() {
+            return Some(self.program_point());
+        }
+        let path = &self.state_at().point;
+        Some(super::ProgramPoint::of_fact(path.memory()?.memory(), path))
     }
 
     /// A fresh state standing at `point`: its memory and its place on the

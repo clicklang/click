@@ -3049,6 +3049,74 @@ fn a_budget_beside_a_live_state_refuses_an_execution_identity() {
     );
 }
 
+/// `value is A` beside a live state, where two variants carry fields: a match
+/// over its own binders, which names no payload the state could already hold.
+#[test]
+fn a_variant_test_beside_a_live_state_names_no_payload() {
+    use crate::kernel::spec::variant_test_match;
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let word = || vec![AlgebraicValueType::Program(ProgramType::Int32)];
+    let variants: Arc<[AlgebraicVariantType]> = [("A", word()), ("B", word()), ("C", vec![])]
+        .map(|(name, fields)| AlgebraicVariantType {
+            name: name.into(),
+            fields,
+        })
+        .into();
+    let algebraic_type = AlgebraicType::test_definition(
+        AlgebraicValueType::application("Payloads".into(), vec![]),
+        variants,
+    );
+    let state = ExecutionState::new();
+    let assumptions = PureFactContext::new();
+    let unknown = AlgebraicTerm {
+        algebraic_type: algebraic_type.clone(),
+        node: AlgebraicTermNode::Variable(Variable(991_528)),
+    };
+    let paths = evaluate_program_expression_paths(
+        &state,
+        &ProgramExpression::EnumIs {
+            value: Box::new(ProgramExpression::value(ProgramValue::Parameter(Box::new(
+                unknown,
+            )))),
+            variant: "A".into(),
+        },
+        &assumptions,
+        &mut ExecutionBudget::beside_live_state(),
+    )
+    .expect("the test asks for no execution identity");
+    let [path] = paths.as_slice() else {
+        panic!("one undecided truth value, not a split: {paths:?}");
+    };
+    assert!(matches!(path.outcome, ExpressionOutcome::Value(_)));
+    assert!(path.facts.is_empty() && path.obligations.is_empty());
+
+    // The match is the variant's own test at each constructor.
+    for (actual, fields) in [("A", 1), ("B", 1), ("C", 0)] {
+        let value = AlgebraicTerm {
+            algebraic_type: algebraic_type.clone(),
+            node: AlgebraicTermNode::Constructor {
+                variant: actual.into(),
+                fields: vec![AlgebraicValue::Program(int32(7)); fields],
+            },
+        };
+        let test = variant_test_match(
+            &state,
+            &value,
+            "A",
+            &assumptions,
+            &mut ExecutionBudget::beside_live_state(),
+        )
+        .unwrap()
+        .expect("a match has one value")
+        .into_native();
+        let ProgramValue::Bool(word) = &test else {
+            panic!("a variant test is a bool: {test:?}");
+        };
+        assert_eq!(word.bool_constant_value(), Some(actual == "A"), "{actual}");
+    }
+}
+
 /// Spec fold binders have their own origin, so none equals an identity any
 /// other producer that can contribute free variables to a fold body mints.
 #[test]

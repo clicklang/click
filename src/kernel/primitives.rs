@@ -2417,6 +2417,17 @@ impl Pointer {
         self.shared().retained_nonaddress_metadata()
     }
 
+    /// Whether this pointer is a constant number of bytes past the start of
+    /// its own bounds. A pointer without bounds has no such distance to vary.
+    pub fn is_constant_distance_into_bounds(&self) -> bool {
+        self.bounds().is_none_or(|bounds| {
+            let (address, start) = (self.address(), bounds.start());
+            address.base == start.base
+                && cell_store::offset_stem_and_constant(&address.offset).0
+                    == cell_store::offset_stem_and_constant(&start.offset).0
+        })
+    }
+
     pub fn bounds(&self) -> Option<&SubobjectBounds> {
         self.array_object().bounds()
     }
@@ -18344,6 +18355,9 @@ impl ReasoningPolicy {
     pub(super) const READ_BODY_CELLS_FROM_STORAGE: Self = Self(1 << 16);
     /// Evaluate a plain clause as claiming only bytes the state shows written.
     pub(super) const CHECK_WRITTEN_CLAIMS: Self = Self(1 << 17);
+    /// Evaluate the subtraction `defined(b - a)` claims: one fact, however the
+    /// two pointers are written.
+    pub(super) const CLAIM_POINTER_DISTANCE: Self = Self(1 << 18);
 
     pub(super) fn contains(self, choice: Self) -> bool {
         self.0 & choice.0 != 0

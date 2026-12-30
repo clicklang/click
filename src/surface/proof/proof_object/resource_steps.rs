@@ -1918,11 +1918,6 @@ impl<'a> Proof<'a> {
                 )
             })
             .collect::<Vec<_>>();
-        let select_arms = match definition.return_type() {
-            ClickType::Algebraic(_) => true,
-            ClickType::Program(ty) => ty.to_kernel_type() == ProgramType::Int32,
-            _ => false,
-        };
         // A read through an argument at a recorded state must stay at that
         // state. Writing the argument in the parameter's place keeps it for
         // an element read alone.
@@ -1948,7 +1943,6 @@ impl<'a> Proof<'a> {
             definition_body,
             definition.return_type(),
             &arguments,
-            select_arms,
             spec_definitions.functions,
         )
         .map_err(|message| {
@@ -3777,15 +3771,15 @@ mod search;
 /// A pure function's body at `arguments`, each bound to a generated name
 /// by a `let` at its parameter's type, around the body with its parameters
 /// renamed to those names. An array parameter's argument is written in its
-/// place instead, since an array is read at the state its argument names. With `select_arms`, a `match` whose scrutinee
-/// is a known constructor, written or bound, takes its arm, and that arm's
-/// fields are bound the same way at the variant's field types. Generated
-/// names cannot capture a name an argument reads.
+/// place instead, since an array is read at the state its argument names.
+/// Select known constructor arms here just as in `select_known_unfold_body`.
+/// A cited equation and its written rewrite must expose the same arm for
+/// every result sort. Bind its fields at the variant's declared field types
+/// with fresh names so no argument is captured.
 fn bound_function_body(
     body: &SyntaxTerm,
     return_type: &ClickType,
     arguments: &[(&FunctionParameter, SyntaxTerm)],
-    select_arms: bool,
     functions: &ClickFunctionEnvironment,
 ) -> Result<SyntaxTerm, String> {
     let mut lets = Vec::with_capacity(arguments.len());
@@ -3815,9 +3809,6 @@ fn bound_function_body(
         ),
     )?;
     while let SyntaxTerm::AlgebraicMatch { scrutinee, arms } = &selected {
-        if !select_arms {
-            break;
-        }
         crate::instrumentation::record_deterministic_work(1);
         let known = lets
             .iter()
