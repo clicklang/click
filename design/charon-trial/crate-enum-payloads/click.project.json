@@ -1,0 +1,31 @@
+{
+  "units": {
+    "crate_enum_payloads": {
+      "language": "rust",
+      "sources": {
+        "slot.rs": {}
+      },
+      "crate": {
+        "name": "crate_enum_payloads",
+        "edition": "2021",
+        "features": [],
+        "roots": [
+          "crate_enum_payloads::wrap",
+          "crate_enum_payloads::clear",
+          "crate_enum_payloads::checked",
+          "crate_enum_payloads::twice",
+          "crate_enum_payloads::plain",
+          "crate_enum_payloads::nested",
+          "crate_enum_payloads::fill",
+          "crate_enum_payloads::tagged",
+          "crate_enum_payloads::keep",
+          "crate_enum_payloads::empty",
+          "crate_enum_payloads::finish"
+        ],
+        "files": [
+          "slot.rs"
+        ]
+      }
+    }
+  }
+}

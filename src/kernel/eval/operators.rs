@@ -3452,6 +3452,35 @@ fn common_origin_distance_guards<'a>(
     Some(guards)
 }
 
+/// The fact `defined(left - right)` for two pointers into one array whose
+/// written offsets alone put them farther apart than `ptrdiff_t` holds. The
+/// subtraction then has no value, and the fact is its false precondition.
+/// Pointers known to be null or in different arrays have another reason to
+/// have none, which the fact does not say.
+pub(in crate::kernel) fn out_of_range_distance_proposition(
+    left: &Pointer,
+    right: &Pointer,
+) -> Option<Proposition> {
+    if left.program_type() != right.program_type()
+        || left.is_null()
+        || right.is_null()
+        || !matches!(
+            pointer_subtraction_same_array(left, right),
+            SameArray::Holds
+        )
+    {
+        return None;
+    }
+    let (a, b) = pointer_difference_offsets(left.address(), right.address())?;
+    common_origin_distance_guards(a, b)?
+        .iter()
+        .any(|guard| {
+            PureFactContext::decide_intrinsic_operand(guard.condition.producer_view())
+                == Some(!guard.value)
+        })
+        .then(|| pointer_distance_proposition(left, right))
+}
+
 /// Whether C's subtraction precondition for this pair is the retained fact
 /// `defined(left - right)`. Two pointers of one origin state it through their
 /// explicit offsets instead, when those are whole elements as written.
@@ -3522,6 +3551,60 @@ fn apply_pointer_distance_guard(
     }
     keep_consequences(&mut facts);
     apply(facts, obligations)
+}
+
+/// The value of a subtraction whose precondition is being claimed: the
+/// difference of two addresses that are not null, however they are written.
+fn claimed_pointer_difference(
+    left: &Pointer,
+    right: &Pointer,
+    byte_width: u32,
+) -> Option<RetainedInt64> {
+    if [left, right]
+        .iter()
+        .any(|pointer| pointer.address().object_base() == Address::null())
+    {
+        return None;
+    }
+    let distance = symbolic_pointer_difference(left.address(), right.address(), byte_width);
+    RetainedInt64::from_operator_result(distance).ok()
+}
+
+/// Claims `defined(left - right)` as one fact, whatever the operands' origins,
+/// with the conditions that put both in one member array. Two offsets from one
+/// pointer state the same claim as two pointers equal to them, so rewriting
+/// between the two leaves a claim that lowers to itself.
+fn apply_pointer_distance_claim(
+    left: &Pointer,
+    right: &Pointer,
+    value: RetainedInt64,
+    same_array: Vec<StoredConditionTerm>,
+    mut facts: ExecutionFacts,
+    obligations: Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+) -> Vec<ExpressionPath> {
+    if add_path_fact(
+        &mut facts,
+        assumptions,
+        pointer_distance_proposition(left, right),
+    )
+    .is_none()
+    {
+        return Vec::new();
+    }
+    apply_pointer_provenance_guards(
+        same_array,
+        facts,
+        obligations,
+        assumptions,
+        |facts, obligations| {
+            vec![ExpressionPath {
+                outcome: ExpressionOutcome::Value(ProgramValue::Int64(value)),
+                facts,
+                obligations,
+            }]
+        },
+    )
 }
 
 /// The element width a retained distance speaks about, when it is over one
@@ -3971,6 +4054,20 @@ pub(in crate::kernel) fn apply_program_subtract(
                 }
                 SameArray::When(conditions) => Some(conditions),
             };
+            if assumptions.claims_pointer_distance()
+                && !left.address().blocks_proven_distinct(right.address())
+                && let Some(value) = claimed_pointer_difference(&left, &right, byte_width)
+            {
+                return apply_pointer_distance_claim(
+                    &left,
+                    &right,
+                    value,
+                    same_array.unwrap_or_default(),
+                    facts,
+                    obligations,
+                    assumptions,
+                );
+            }
             if has_opaque_distance(&left, &right, byte_width)
                 && !left.address().blocks_proven_distinct(right.address())
             {

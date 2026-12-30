@@ -245,6 +245,7 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "as",
     "assumption",
     "at",
+    "atomic",
     "auto",
     "back_edge",
     "both",
@@ -343,6 +344,7 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "shadowed",
     "float32_from_bits",
     "float64_from_bits",
+    "shares",
     "sizeof",
     "solve",
     "sorry",
@@ -497,18 +499,14 @@ fn library_module_path(identity: &str) -> String {
 
 /// The primitive types the Click library declares with `type`, like
 /// `uint32` is to the kernel: each has no definition, only the library's
-/// bodyless functions over it and the axioms relating them. Only a library
-/// module declares one, and only one listed here.
-pub(crate) const LIBRARY_PRIMITIVE_TYPES: &[&str] = &[
-    "Vec",
-    "SliceRef",
-    "SliceMut",
-    "Iter",
-    "IterMut",
-    "type",
-    "any",
-    "Representation",
-];
+/// bodyless functions over it and the axioms relating them. The Rust
+/// interface catalog supplies its own owners and borrowed handles.
+fn is_library_primitive(name: &str) -> bool {
+    use crate::languages::rust::standard_library::{handle_owner, indexed_owner};
+    matches!(name, "type" | "any" | "Representation")
+        || indexed_owner(name).is_some()
+        || handle_owner(name).is_some()
+}
 
 /// The name a loop's invariants and proof read its pass count by: the number
 /// of passes the loop has completed.
@@ -812,6 +810,10 @@ const CLICK_LIBRARY_MODULES: &[(&str, &str)] = &[
         include_str!("../library/c/string.interface.click"),
     ),
     (
+        "library/c/stdatomic.interface.click",
+        include_str!("../library/c/stdatomic.interface.click"),
+    ),
+    (
         "library/c/errno.interface.click",
         include_str!("../library/c/errno.interface.click"),
     ),
@@ -882,6 +884,10 @@ const CLICK_LIBRARY_MODULES: &[(&str, &str)] = &[
     (
         "library/rust/result.click",
         include_str!("../library/rust/result.click"),
+    ),
+    (
+        "library/rust/deque.click",
+        include_str!("../library/rust/deque.click"),
     ),
     (
         "library/rust/vec.click",
@@ -2016,6 +2022,8 @@ pub struct FunctionBlock {
     /// Source clauses that transfer a resource intact. Indices precede
     /// expansion, as for the diagnostic positions.
     moves_in: BTreeSet<usize>,
+    /// Identity survives clause expansion, calls and the implicit return.
+    instance_access: BTreeMap<crate::kernel::InstanceId, crate::kernel::InstanceAccess>,
     moves_out: BTreeMap<usize, crate::kernel::IntactTransfer>,
     /// Bounded read-only families, instantiated when the contract is called.
     iterated_views: Vec<IteratedView>,
@@ -6440,7 +6448,9 @@ impl RecordedStates {
         introduced: &crate::kernel::IntroducedAt,
     ) -> Option<(ProgramPointSelector, &ExecutionState)> {
         let mint = introduced.mint_id?;
-        if introduced.minted_by.proof_step_callee().is_some() {
+        if introduced.minted_by.proof_step_callee().is_some()
+            || introduced.minted_by == crate::kernel::model_fields::ModelMint::SharedOpening
+        {
             let selector = self.proof_mint_points.get(&mint)?;
             let state = self.get(selector)?;
             return holds_mint(state, identity, mint).then(|| (selector.clone(), state));
@@ -6485,14 +6495,27 @@ impl RecordedStates {
             if self.scope_binder_at(&selector, identity).is_none() {
                 continue;
             }
-            if let Some(instance) = self
+            let Some(instance) = self
                 .get(&selector)
                 .and_then(|state| state.resource_instance_at_path(identity, &[]))
-                .filter(|instance| instance.introduction().is_none())
-                .cloned()
-            {
-                self.proof_resource_points
-                    .insert(instance, selector.clone());
+            else {
+                continue;
+            };
+            match instance.introduction() {
+                // This opening supplied the call's pre-state. Its result
+                // and the invariant both refer to this very sample.
+                Some(crate::kernel::IntroducedAt {
+                    minted_by: crate::kernel::model_fields::ModelMint::SharedOpening,
+                    mint_id: Some(mint),
+                    ..
+                }) => {
+                    self.proof_mint_points.insert(*mint, selector.clone());
+                }
+                None => {
+                    self.proof_resource_points
+                        .insert(instance.clone(), selector.clone());
+                }
+                Some(_) => {}
             }
         }
     }

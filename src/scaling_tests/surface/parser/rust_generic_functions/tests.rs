@@ -23,7 +23,7 @@ fn loan_contracts_are_indexed_once_and_instantiated_for_the_matching_heads() {
                     } else {
                         LoanInput::Observed {
                             receiver: 0,
-                            observer: LoanObserver::VEC_LEN,
+                            observer: LoanObserver::named("Vec::len").unwrap(),
                         }
                     }],
                     backing: LoanBacking::Shared,
@@ -58,15 +58,18 @@ fn loan_contracts_are_indexed_once_and_instantiated_for_the_matching_heads() {
             _ => None,
         });
         assert!(indices.eq((0..n as u64).step_by(2)));
-        let (mut projection, _) = tokenizer::tokenize("model::size(old(*backing))", None).unwrap();
-        *projection.iter_mut().find(|t| **t == Token::Star).unwrap() = Token::RustLoanRead;
-        assert_eq!(
-            written
-                .windows(projection.len())
-                .filter(|w| *w == projection)
-                .count(),
-            n / 2
-        );
+        let observed = written.iter().filter_map(|token| match token {
+            Token::RustLoanInput(input) => Some(input),
+            _ => None,
+        });
+        assert_eq!(observed.clone().count(), n / 2);
+        for binding in observed {
+            assert_eq!(binding.parameters.as_ref(), &["backing"]);
+            assert_eq!(
+                binding.projections[&LoanObserver::named("Vec::len").unwrap()],
+                "model::size"
+            );
+        }
         assert!(
             work >= len && work <= 4 * (len + written.len()),
             "n={n}, work={work}"
@@ -94,14 +97,14 @@ fn writing_an_instance_does_not_revisit_the_generic_proof() {
             instance(&source, 0, &block, &["u32".into()], &["x".into()])
         });
         assert!(work > 0);
-        let sample = (written.unwrap().0.len(), work);
+        let sample = (written.unwrap().len(), work);
         assert_eq!(sample, *baseline.get_or_insert(sample));
     }
 }
 
 #[test]
 fn collection_cleanup_indexes_the_impl_heads_and_only_copies_the_guard() {
-    use crate::languages::rust::names::{path_name, push_type_argument, vec_type_name};
+    use crate::languages::rust::names::{indexed_path, path_name, push_type_argument};
     let cleanup = path_name(&["guard", "Cleanup"]);
     for n in [16, 64, 256] {
         // A library instance can precede its implementation. Its copied
@@ -110,8 +113,7 @@ fn collection_cleanup_indexes_the_impl_heads_and_only_copies_the_guard() {
         // among n unrelated rules, independent of the declaration order.
         let input = format!(
             "fn Vec::drop<T>(v: Vec<T>) {{
-                consumes Vec<T>(v);
-                requires forall (i: usize) {{ i < len(v) implies drop_ready<T>(get(v, i)) }};
+                drops Vec<T>(v);
             }}
             impl<T> Destruct for guard::Cleanup<T> {{
                 fn drop_glue(self) {{
@@ -127,7 +129,10 @@ fn collection_cleanup_indexes_the_impl_heads_and_only_copies_the_guard() {
             let parameter = format!("U{i}");
             let mut element = cleanup.clone();
             push_type_argument(&mut element, &parameter);
-            instances.insert(vec![vec_type_name(&element)], vec!["v".into()]);
+            instances.insert(
+                vec![indexed_path(&["Vec"]).unwrap().instance(&element)],
+                vec!["v".into()],
+            );
             instances.insert(vec![element.clone()], vec!["v".into()]);
             elements.push(element);
             implementations.insert(vec![parameter]);
@@ -147,6 +152,7 @@ fn collection_cleanup_indexes_the_impl_heads_and_only_copies_the_guard() {
                 &functions,
                 &methods,
                 &BTreeMap::new(),
+                &BTreeMap::new(),
                 &mut callbacks,
             )
         });
@@ -155,7 +161,10 @@ fn collection_cleanup_indexes_the_impl_heads_and_only_copies_the_guard() {
             let mut caller = path_name(&["Vec", "drop"]);
             let mut outer = caller.clone();
             push_type_argument(&mut caller, &element);
-            push_type_argument(&mut outer, &vec_type_name(&element));
+            push_type_argument(
+                &mut outer,
+                &indexed_path(&["Vec"]).unwrap().instance(&element),
+            );
             let callee = RustDestructor::Glue(element).contract_name();
             assert_eq!(callbacks[&caller], BTreeSet::from([callee]));
             assert_eq!(callbacks[&outer], BTreeSet::from([caller]));
@@ -168,7 +177,7 @@ fn collection_cleanup_indexes_the_impl_heads_and_only_copies_the_guard() {
                 .filter(|t| matches!(t, Token::Ident(word) if word == name))
                 .count()
         };
-        assert_eq!(count("drop_ready"), 0);
+        assert_eq!(count("drops"), 0);
         assert_eq!(count("Pending"), 3 * n + 1);
         assert_eq!(count("forall"), 3 * n);
         assert_eq!(count("step"), n);
@@ -205,7 +214,8 @@ fn nested_element_cleanup_visits_shared_unguarded_payloads_once() {
                 let mut child = Type::Enum { name: element };
                 if nested_vectors {
                     instances.insert(vec![child.resource_type_name().unwrap()], vec!["v".into()]);
-                    child = Type::Vec {
+                    child = Type::Collection {
+                        constructor: "Vec".into(),
                         element: Box::new(child),
                     };
                 }
@@ -235,8 +245,7 @@ fn nested_element_cleanup_visits_shared_unguarded_payloads_once() {
             };
             let input = format!(
                 "fn Vec::drop<T>(v: Vec<T>) {{
-                    consumes Vec<T>(v);
-                    requires forall (i: usize) {{ i < len(v) implies drop_ready<T>(get(v, i)) }};
+                    drops Vec<T>(v);
                  }}
                  impl Destruct for Flag {{ fn drop_glue(self) {{ {clause} }} }}"
             );
@@ -253,6 +262,7 @@ fn nested_element_cleanup_visits_shared_unguarded_payloads_once() {
                     &functions,
                     &BTreeMap::new(),
                     &enums,
+                    &BTreeMap::new(),
                     &mut callbacks,
                 )
             });

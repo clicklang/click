@@ -5502,6 +5502,24 @@ where
     union
 }
 
+/// What every arm's set holds, visiting only what an arm holds that the first
+/// does not, or the reverse.
+fn intersection_of_arm_sets<'a, K>(
+    first: &HashedOrdSet<K>,
+    others: impl Iterator<Item = &'a HashedOrdSet<K>>,
+) -> HashedOrdSet<K>
+where
+    K: Ord + Clone + std::hash::Hash + 'a,
+{
+    let mut intersection = first.clone();
+    for other in others {
+        for key in first.symmetric_difference(other) {
+            intersection.remove(key);
+        }
+    }
+    intersection
+}
+
 /// The widest typed overlay recorded at each address, so that the borrow
 /// question above covers every byte the cell can be read as.
 fn union_overlay_widths(memory: &SymbolicMemory) -> BTreeMap<Address, u32> {
@@ -7464,6 +7482,59 @@ impl SymbolicMemory {
             .ptr_eq(&other.heap.deallocated_allocations)
     }
 
+    /// Records the starts of blocks a call returned that was given none.
+    pub(in crate::kernel) fn with_blocks_made_by_a_call(mut self, starts: Vec<Address>) -> Self {
+        if starts.is_empty() {
+            return self;
+        }
+        let prior = intern_derivation_base(&mut self);
+        std::sync::Arc::make_mut(&mut self.heap)
+            .made_by_calls
+            .extend(starts);
+        record_memory_derivation(
+            &mut self,
+            MemoryDerivation::ContractAllocationClaimsChanged { base: prior },
+        );
+        self
+    }
+
+    /// Whether every block freed since `earlier`, or that may have been, was
+    /// also made since. Visits only the blocks freed since.
+    pub(in crate::kernel) fn frees_only_blocks_made_since(&self, earlier: &Self) -> bool {
+        self.shares_heap_deallocations_with(earlier)
+            || earlier
+                .heap
+                .deallocated_allocations
+                .diff(&self.heap.deallocated_allocations)
+                .all(|change| {
+                    let start = change.key();
+                    match start.base {
+                        AddressBase::Heap(identity) => !earlier.heap_identity_allocated(identity),
+                        _ => {
+                            self.heap.made_by_calls.contains(start)
+                                && !earlier.heap.made_by_calls.contains(start)
+                        }
+                    }
+                })
+    }
+
+    /// The blocks freed since `earlier`, or that may have been. Visits only these.
+    pub(in crate::kernel) fn blocks_freed_since<'a>(
+        &'a self,
+        earlier: &'a Self,
+    ) -> impl Iterator<Item = (Address, AllocationSize)> + 'a {
+        let freed = &self.heap.deallocated_allocations;
+        earlier
+            .heap
+            .deallocated_allocations
+            .diff(freed)
+            .filter_map(|change| {
+                crate::instrumentation::record_deterministic_work(1);
+                let block = change.key();
+                Some((block.clone(), freed.get(block)?.clone()))
+            })
+    }
+
     #[cfg(test)]
     pub(in crate::kernel) fn take_heap_containment_checks() -> usize {
         HEAP_CONTAINMENT_CHECKS.with(|checks| checks.replace(0))
@@ -8548,6 +8619,10 @@ impl SymbolicMemory {
                 .iter()
                 .map(|memory| &memory.heap.returned_allocations),
         );
+        let made_by_calls = intersection_of_arm_sets(
+            &first.heap.made_by_calls,
+            others.iter().map(|memory| &memory.heap.made_by_calls),
+        );
         let possibly_returned_arguments = union_of_arm_sets(
             &first.heap.possibly_returned_arguments,
             others
@@ -8815,6 +8890,7 @@ impl SymbolicMemory {
             pending_reallocations,
             reallocating_blocks,
             returned_allocations,
+            made_by_calls,
             possibly_returned_arguments,
             effective_types,
             sealed_allocations,
@@ -9254,14 +9330,13 @@ impl SymbolicMemory {
         context: &PureFactContext,
     ) -> Self {
         let base = intern_derivation_base(&mut self);
-        if let Some((mut prepared, lost_knowledge)) =
-            self.prepare_store_cache(destination, bytes, context, None)
-        {
-            if lost_knowledge {
-                prepared.mark_forgotten_from(&base);
-            }
+        if let Some((prepared, _)) = self.prepare_store_cache(destination, bytes, context, None) {
             self = prepared;
         }
+        // The padding changes even where nothing was cached to drop, as at a
+        // loop head. Without the mark the result would be `base` itself, and
+        // the write would be on no history.
+        self.mark_forgotten_from(&base);
         // Without a record, no other name of a local's bytes needs one.
         let names = if destination.base.is_local_block() && !self.has_padded_objects() {
             vec![destination.clone()]
@@ -12849,7 +12924,7 @@ impl ExecutionState {
                 },
             });
         }
-        let parts: [(&str, bool); 24] = [
+        let parts = [
             ("memory", self.state_at().memory != other.state_at().memory),
             ("the local variables", self.locals != other.locals),
             (
@@ -12871,6 +12946,10 @@ impl ExecutionState {
             (
                 "the borrow ledger",
                 self.borrow_ledger != other.borrow_ledger,
+            ),
+            (
+                "the shared invariant opening",
+                self.shared_opening != other.shared_opening,
             ),
             (
                 "the borrow participant",
@@ -12989,6 +13068,7 @@ impl ExecutionState {
             && self.body_field_view == other.body_field_view
             && same_or_empty_resources(&self.resources, &other.resources)
             && self.borrow_ledger == other.borrow_ledger
+            && self.shared_opening == other.shared_opening
             && self.borrow_participant == other.borrow_participant
             && self.thread_ledger == other.thread_ledger
             && self.mutex_ledger == other.mutex_ledger
@@ -13137,6 +13217,9 @@ impl ExecutionState {
                 .map(|instance| (instance, field_index));
         }
         let mut identity = self.resource_path_identity(identity, &[])?;
+        if self.is_shared_input(identity) && self.resources.owned_instance(identity).is_some() {
+            return None;
+        }
         let field = field_name?;
         for (index, slot) in children.iter().enumerate() {
             crate::instrumentation::record_deterministic_work(1);
@@ -13207,7 +13290,13 @@ impl ExecutionState {
                     None => return self.body_field_view.as_deref(),
                 }
             }
-            InstanceRef::Instance(identity) => self.bound_instance(identity)?,
+            InstanceRef::Instance(identity) => {
+                let actual = self.bound_instance(identity)?;
+                if self.is_shared_input(actual) {
+                    return None;
+                }
+                actual
+            }
         };
         self.resources
             .owned_instance(actual)
@@ -14774,6 +14863,7 @@ impl ExecutionState {
                 (Some(left), Some(right)) => left.shares_storage_with(right),
                 _ => false,
             }
+            && self.shared_opening == other.shared_opening
             && self.borrow_participant == other.borrow_participant
             && self.borrow_bindings() == other.borrow_bindings()
             && self
@@ -15254,8 +15344,9 @@ impl ExecutionState {
         let may_free = kept.has_owned_allocation_tokens();
         if (may_free || !self.memory().heap_has_no_stale_pointers())
             && let Some(id) = self.program_point().id()
+            && let Some(before) = before.last_reached_point()
         {
-            let kept = Arc::new((before.program_point(), kept.clone(), written));
+            let kept = Arc::new((before, kept.clone(), written));
             self.kept_since.insert(id, kept);
         }
     }
@@ -15331,6 +15422,17 @@ impl ExecutionState {
     /// The point this state stands at on its path.
     pub fn program_point(&self) -> super::ProgramPoint {
         super::ProgramPoint::of_state(&self.state_at().memory, &self.state_at().point)
+    }
+
+    /// The point this state stands at, or, inside an atomic region, the one
+    /// the region started from: a store that ends a region is a step from there.
+    /// `None` only for a state with staged steps and no path.
+    fn last_reached_point(&self) -> Option<super::ProgramPoint> {
+        if !self.has_staged_steps() {
+            return Some(self.program_point());
+        }
+        let path = &self.state_at().point;
+        Some(super::ProgramPoint::of_fact(path.memory()?.memory(), path))
     }
 
     /// A fresh state standing at `point`: its memory and its place on the

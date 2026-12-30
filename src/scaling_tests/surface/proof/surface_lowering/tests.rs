@@ -145,3 +145,77 @@ int32 caller(int32 a, int32 spare) {{
         }
     }
 }
+
+/// These calls need two introductions per requirement. Neither choosing
+/// the proof nor indexing its antecedent needs a second lowering. The one
+/// authored `have` in the tactic body still goes through the ordinary checker.
+#[cfg(not(feature = "fast-gate"))]
+#[test]
+#[ignore = "nightly: 7.1s with parallel local builds at the first size"]
+fn implicit_tactic_requirements_use_the_instantiated_goals() {
+    let c = [("call.c", "int caller(int a) { return a; }")];
+    for count in [1, 2, 4] {
+        let clauses = (0..count)
+            .map(|i| format!("    requires forall (k: int32) {{ k < {i} implies k < {i} }};\n"))
+            .collect::<String>();
+        let source = format!(
+            r#"verifying "call.c";
+tactic checked(x: int32) {{
+{clauses}    ensures x == x;
+}} by {{ have x == x by close(); }}
+int32 caller(int32 a) {{
+    ensures result == a;
+}} by {{
+    checked(a);
+    step();
+    close();
+}}"#
+        );
+        FRONTIER_LOWERINGS.set(0);
+        crate::surface::verify_c_sources(&source, &c)
+            .map_err(|error| error.report())
+            .unwrap();
+        assert_eq!(FRONTIER_LOWERINGS.get(), 1, "{count} instantiated clauses");
+    }
+}
+
+/// The conditional disequality strategy must leave other calls to exact closure.
+/// The implicit premise was already lowered when it was selected.
+#[cfg(not(feature = "fast-gate"))]
+#[test]
+#[ignore = "nightly: 12.9s with parallel local builds"]
+fn one_frontier_lowering_per_implicit_requirement() {
+    let c = "int32 caller(int32 a, int32 spare) { return callee(a); }";
+    let clauses = |name: &str, count: usize| {
+        (1..=count)
+            .map(|i| format!("    requires {name} != -{i};\n"))
+            .collect::<String>()
+    };
+    for (count, spare) in [(1, 1), (2, 4), (4, 1), (4, 16)] {
+        let source = format!(
+            r#"verifying "call.c";
+extern int32 callee(int32 x) {{
+{}    ensures result == x;
+}}
+int32 caller(int32 a, int32 spare) {{
+{}{}    ensures result == a;
+}} by {{
+    step();
+    step();
+    close();
+}}"#,
+            clauses("x", count),
+            clauses("spare", spare),
+            clauses("a", count)
+        );
+        FRONTIER_LOWERINGS.set(0);
+        crate::surface::verify_c_sources(&source, &[("call.c", c)])
+            .map_err(|error| error.report())
+            .unwrap();
+        assert_eq!(
+            FRONTIER_LOWERINGS.get(),
+            count,
+            "{count} entries, {spare} unrelated premises"
+        );
+    }
+}
