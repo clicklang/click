@@ -228,7 +228,13 @@ says that the block at `x` did not come back, so it counts as freed
 (`mdtests/a_pointer_is_not_usable_after_a_call_returns_another_block.md`,
 `mdtests/a_pointer_stays_usable_beside_a_call_that_returns_another_block.md`),
 unless the call also gives back a resource that names `x` and may hold the block
-(`mdtests/a_pointer_stays_usable_while_a_named_resource_may_keep_its_block.md`).
+(`mdtests/a_pointer_stays_usable_while_a_named_resource_may_keep_its_block.md`,
+`mdtests/a_block_stays_usable_when_the_resource_that_names_it_may_hold_it.md`,
+`mdtests/a_block_stays_usable_when_the_resource_that_names_it_owns_it.md`). It may
+not when the contract gives the case it is in and that case owns nothing, or when
+the only blocks it owns are others
+(`mdtests/a_block_is_not_usable_when_the_resource_that_names_it_is_in_an_empty_case.md`,
+`mdtests/a_block_is_not_usable_when_the_resource_that_names_it_owns_another.md`).
 A call that takes the blocks at `x` and `y` and says that the one it gives back
 is `y` has not given back the one at `x`
 (`mdtests/a_block_is_not_usable_after_a_call_stores_the_other_one_it_took.md`,
@@ -418,6 +424,11 @@ one that a borrowed resource owned before the call, or that a resource owns unde
 The resource may have fields
 (`mdtests/a_pointer_read_before_a_call_that_kept_its_box_with_a_field_is_not_usable_after_the_free.md`,
 `mdtests/a_pointer_read_before_a_call_that_kept_its_box_with_a_field_outlives_another_box.md`).
+A call that takes the resource and promises `ensures b->p == old(b->p)` keeps the
+older pointers to the block as well, with any stores or other such calls between
+(`mdtests/a_pointer_read_before_a_store_and_a_call_that_promises_it_is_not_usable_after_the_free.md`,
+`mdtests/a_pointer_read_before_stores_and_calls_that_promise_it_is_not_usable_after_the_free.md`,
+`mdtests/a_pointer_read_before_calls_that_promise_it_outlives_another_box.md`).
 This only refuses uses, and tells a proof nothing more about `b->p`. After an
 `if`, a value `b->p` had on one path counts as freed on both. Where one arm
 replaced `b->p` and the old pointer is used only under the same condition, split
