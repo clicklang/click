@@ -13079,7 +13079,7 @@ fn apply_verified_heap_allocation_delta(
         &mutex_state.without_open_members(preserved_caller_resources, assumptions);
     // A resource the call gives back that names a block it took, such as an
     // abstract `held(p)`, may hold that block. Only what the call gives back is
-    // read, and only for a block it says it did not return.
+    // read, and only for a block it does not say it returned.
     let may_be_kept_inside = |block: &Pointer| {
         output_resources.facts().iter().any(|fact| {
             crate::instrumentation::record_deterministic_work(1);
@@ -13543,7 +13543,8 @@ fn apply_verified_heap_allocation_delta(
                 continue;
             }
         }
-        continuity_is_undecided = continuity_is_undecided || may_be_folded(&base, bytes);
+        let may_be_folded = may_be_folded(&base, bytes);
+        continuity_is_undecided = continuity_is_undecided || may_be_folded;
         // Both retirement outcomes give up the input allocation's identity.
         // A retained caller resource must be separate from its entire extent.
         let stale = |lent: &ResourceContext, assumptions: &PureFactContext| {
@@ -13612,6 +13613,11 @@ fn apply_verified_heap_allocation_delta(
                     &allocation_assumptions,
                     &preserved,
                 );
+            // No fact says that a returned block is this one, so a pointer to
+            // it is not used, unless what the call returns may hold it.
+            if !may_be_folded && !may_be_kept_inside(pointer) {
+                memory = memory.with_possibly_freed_allocation((base, Some(bytes.clone())));
+            }
             continue;
         }
         if memory.live_heap_block_size(&base).is_none() {
