@@ -5077,3 +5077,4 @@ generated in resource bodies. Speed not measured.
 - 05:02 (real, 12-30): 519 = 71c1df4b0c ready (541 gained, 0 lost, 0 false), read, merged 2d9f314bfe in p-519, Clippy, then PR.
 - 05:05 (real, 12-30): 519 PR opened, auto-merge on.
 - 05:08 (real, 12-30): #8255 = 519 opened. 554 fixed: e92870cd7d (claude/soundness-03-const-local-through-an-equal-pointer), ~25 lines, with **row 557** (3): a view of a const local counted as permanent → a thread could read it after its block ended. 23 attacks after 498. 549: gate caught 3 lost tests, rule narrowed to loop heads, new head, gate again. 531 waits for audits.
+- 05:08 (real, 12-30): 549 head = dd24943037.
