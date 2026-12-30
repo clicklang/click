@@ -10013,6 +10013,50 @@ fold(node0(p));
     }
 }
 
+/// Deciding whether a conditional borrow applies, and finding it again when the
+/// call returns, costs the same beside any number of unrelated owners and of
+/// facts about the borrowed pointer.
+#[test]
+fn a_conditional_borrow_costs_a_constant_over_an_unconditional_one() {
+    let call_work = |clause: &str, size: usize| {
+        let parameters = (0..size)
+            .map(|i| format!(", int32* q{i}"))
+            .collect::<String>();
+        let context = (0..size)
+            .map(|i| format!("    owns q{i}[0..1];\n    requires p != q{i};\n"))
+            .collect::<String>();
+        let c = format!("void put(int32* p); void caller(int32* p{parameters}) {{ put(p); }}");
+        let click = format!(
+            "verifying \"put.c\";\n\
+             extern void put(int32* p) {{ {clause} }}\n\
+             void caller(int32* p{parameters}) {{\n\
+             requires p != 0;\n    owns p[0..1];\n{context}\
+             ensures true;\n}} by {{ step(); step(); close(); }}\n"
+        );
+        let (result, samples) = crate::instrumentation::collect_tactic_work(|| {
+            verify_c_sources(&click, &[("put.c", &c)])
+        });
+        result.unwrap_or_else(|error| panic!("{size}: {}", error.message()));
+        samples
+            .iter()
+            .filter(|sample| sample.tactic.tactic_name == "step")
+            .map(|sample| sample.work)
+            .sum::<usize>()
+    };
+    let added = [4usize, 16, 64].map(|size| {
+        let conditional = call_work("if p != 0 { owns p[0..1]; }", size);
+        let unconditional = call_work("owns p[0..1];", size);
+        assert!(unconditional > 0);
+        conditional as isize - unconditional as isize
+    });
+    // 64 units at 4 to 128 owners, but for 65 at 32, on 2026-12-30: the shape
+    // of an index can move a lookup by a unit.
+    assert!(
+        added.iter().all(|work| work.abs_diff(added[0]) <= 2),
+        "the condition's cost grew with the caller's context: {added:?}"
+    );
+}
+
 /// Guarded preparation visits one body; the complete rewrite also pays the
 /// existing linear validation cost for surrounding owners.
 ///
@@ -15960,6 +16004,75 @@ void f({}) {{
             _ => None,
         })
         .sum()
+}
+
+/// The work of finding the blocks another thread may free once a mutex that
+/// guards `guarded` of them is unlocked, while the caller holds `kept` boxes.
+fn work_of_unlocking(guarded: usize, kept: usize) -> usize {
+    use crate::instrumentation::{VerificationEvent, collect};
+
+    let c = format!(
+        "#include <pthread.h>\nstruct box {{ pthread_mutex_t mu; {} }};\nvoid f(struct box *b{}) {{ pthread_mutex_lock(&b->mu); pthread_mutex_unlock(&b->mu); }}\n",
+        pointers(guarded, " ", |i| format!("int *p{i};")),
+        pointers(kept, "", |i| format!(", int *q{i}")),
+    );
+    let source = format!(
+        r#"target "x86_64-unknown-linux-gnu";
+runtime "modeled-pthread";
+verifying "probe.c";
+resource blk(q: int32*) {{ field v: int32; owns q[0..1]; owns allocation(q, 4); }}
+resource st(b: struct box*) {{
+    field n: int32;
+{}
+}}
+void f(struct box* b{}) {{
+    owns access: mutex_use(&b->mu, st(b));
+{}
+}} by {{
+    let {{ guard: g, state: s }} = step(pthread_mutex_lock, {{ access: access }});
+    step(pthread_mutex_unlock, {{ access: access, guard: g, state: s }});
+    step_until(function.exit);
+    close();
+}}
+"#,
+        pointers(guarded, "\n", |i| format!(
+            "    owns b->p{i}; owns b->p{i}[0..1]; owns allocation(b->p{i}, 4);"
+        )),
+        pointers(kept, "", |i| format!(", int32* q{i}")),
+        pointers(kept, "\n", |i| format!("    owns x{i}: blk(q{i});")),
+    );
+    let (verified, events) = collect(|| verify_c_sources(&source, &[("probe.c", &c)]));
+    verified.unwrap_or_else(|error| panic!("{guarded} guarded, {kept} kept: {}", error.message()));
+    events
+        .iter()
+        .filter_map(|event| match event {
+            VerificationEvent::OperationFinished { name, work, .. }
+                if name == "unlock released blocks" =>
+            {
+                Some(*work)
+            }
+            _ => None,
+        })
+        .sum()
+}
+
+/// Finding the blocks another thread may free after an unlock costs in line
+/// with what the mutex guards, and nothing for what the caller keeps.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: a debug verify per size"]
+fn an_unlock_costs_what_the_mutex_guards() {
+    let guarded = [2, 4, 8, 16].map(|size| work_of_unlocking(size, 0));
+    let [_, first, second, third] = guarded;
+    assert!(
+        first > 0 && third - second <= 3 * (second - first) + 64,
+        "the check grows faster than what the mutex guards: {guarded:?}"
+    );
+    let kept = [2, 4, 8, 16].map(|size| work_of_unlocking(1, size));
+    assert!(
+        kept[0] > 0 && kept[3] <= kept[0] + 64,
+        "the check grows with what the caller keeps: {kept:?}"
+    );
 }
 
 /// Finding the blocks a call may have replaced costs in line with the holders
