@@ -1369,6 +1369,98 @@ fn padding_under_clause_is_written(
     )
 }
 
+/// `resources` without the claims that the bytes a call left unwritten in a
+/// local or heap block are written, and whether no clause can still make one.
+/// A claim lasts while its clause holds the bytes, so a copy of unwritten ones
+/// has to end it.
+pub(super) fn without_claims_a_call_ended(
+    mut resources: ResourceContext,
+    initialization: Option<&CallInitialization>,
+    assumptions: &PureFactContext,
+) -> (ResourceContext, bool) {
+    let mut ended = true;
+    let mut end = |start: &Address, gaps: &dyn Fn(i64) -> Vec<(i64, i64)>| {
+        ended &= end_claims_over(&mut resources, start, gaps, assumptions);
+    };
+    let mut change = initialization;
+    while let Some(initialization) = change.take() {
+        match initialization {
+            CallInitialization::Forget(spans) => {
+                for (start, bytes) in spans {
+                    end(start, &|at| vec![(at, at + i64::from(*bytes))]);
+                }
+            }
+            CallInitialization::WrittenBut {
+                destination,
+                unwritten,
+                ..
+            } if !unwritten.is_empty() => end(destination, &|at| {
+                let spans = unwritten.iter().map(|&(offset, length)| {
+                    let gap = at + i64::from(offset);
+                    (gap, gap + i64::from(length))
+                });
+                spans.collect()
+            }),
+            CallInitialization::Padding { objects, rest } => {
+                for (start, count, padding) in objects {
+                    end(start, &|at| padding.gaps_from(at, *count));
+                }
+                change = rest.as_deref();
+            }
+            _ => {}
+        }
+    }
+    (resources, ended)
+}
+
+/// Ends the claims that the bytes in `gaps`, asked at the offset of `start`,
+/// are written, where `start` is in a local or heap block. False where a clause
+/// may still claim one.
+fn end_claims_over(
+    resources: &mut ResourceContext,
+    start: &Address,
+    gaps: impl Fn(i64) -> Vec<(i64, i64)>,
+    assumptions: &PureFactContext,
+) -> bool {
+    if !start.base.is_local_block() && !matches!(start.base, AddressBase::Heap(_)) {
+        return true;
+    }
+    // An index may put them anywhere in the block.
+    let gaps = start
+        .offset
+        .as_const()
+        .map_or_else(|| vec![(i64::MIN, i64::MAX)], gaps);
+    resources.end_claims_in_block(start, &gaps, assumptions)
+}
+
+/// `state`, where a struct assignment left the padding of the object at
+/// `start` unwritten, with no clause claiming it written.
+pub(in crate::kernel) fn without_claims_an_assignment_ended(
+    state: ExecutionState,
+    start: &Address,
+    layout: &AggregateLayout,
+    assumptions: &PureFactContext,
+) -> ExecutionState {
+    let gaps = super::padding_gaps(layout);
+    if gaps.is_empty() {
+        return state;
+    }
+    let mut resources = state.resources().clone();
+    let gaps_from = |at| {
+        let spans = gaps.iter().map(|&(gap, length)| {
+            let gap = at + i64::from(gap);
+            (gap, gap + i64::from(length))
+        });
+        spans.collect()
+    };
+    let ended = end_claims_over(&mut resources, start, gaps_from, assumptions);
+    let state = state.with_resource_context(resources);
+    match ended {
+        true => state,
+        false => state.with_same_bytes(SymbolicMemory::distrusting_written_claims),
+    }
+}
+
 /// Whether what the state holds shows every byte of `range` written: the
 /// written part of the clause named from the same base covers it, up to one
 /// more element at its end that this function wrote itself, as a push does. A

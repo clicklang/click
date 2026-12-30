@@ -24,6 +24,25 @@ pub struct ObjectPadding {
 }
 
 impl ObjectPadding {
+    /// The gaps of `count` objects from `start` on, as spans. Those of more
+    /// objects than are worth telling apart, or of an unknown number, are one.
+    pub(in crate::kernel) fn gaps_from(&self, start: i64, count: Option<u32>) -> Vec<(i64, i64)> {
+        const OBJECT_LIMIT: u32 = 4;
+        let (stride, first) = (i64::from(self.stride), start + i64::from(self.gaps[0].0));
+        match count {
+            Some(count) if count <= OBJECT_LIMIT => (0..i64::from(count))
+                .flat_map(|object| {
+                    self.gaps.iter().map(move |&(gap, length)| {
+                        let gap = start + object * stride + i64::from(gap);
+                        (gap, gap + i64::from(length))
+                    })
+                })
+                .collect(),
+            Some(count) => vec![(first, start + i64::from(count) * stride)],
+            None => vec![(first, i64::MAX)],
+        }
+    }
+
     /// The gaps `runs`, the bytes that hold values, leave in `stride` bytes.
     /// `None` when they leave none.
     pub fn outside_runs(stride: u32, runs: impl IntoIterator<Item = (u32, u32)>) -> Option<Self> {
