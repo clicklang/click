@@ -1,5 +1,6 @@
 use super::*;
 use crate::kernel::program_expression::variable;
+use crate::kernel::proof::PureFactStore;
 
 /// One pointer local per unit, assigned under both arms of its own `if` and
 /// freed under one: each walk costs what each `if` changes, not what came
@@ -309,4 +310,48 @@ fn what_each_arm_freed_is_kept_without_a_visit_to_what_came_before() {
             "the cost grows with what came before the arms: {grown:?}"
         );
     }
+}
+
+/// Where arms join, a pointer that only one arm's facts tie to a freed block counts
+/// as freed. Finding it reads what the arm added to the facts, not the ones before.
+#[test]
+fn pointers_only_an_arm_knows_freed_cost_what_the_arm_added() {
+    let measure = |before: u64, added: u64| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let pointer = |index| Address::symbolic(Variable(1_000 + index));
+        let equal = |left, right| {
+            let condition = crate::kernel::eval::operators::pointer_equality_condition(
+                pointer(left),
+                pointer(right),
+            );
+            Proposition::ConditionIs(condition, true)
+        };
+        let root = (0..before).fold(PureFactStore::default(), |facts, index| {
+            facts.with_fact(equal(100_000 + 2 * index, 100_001 + 2 * index))
+        });
+        let facts = (0..added).fold(root.clone(), |facts, index| {
+            facts.with_fact(equal(10_000 + 2 * index, 10_001 + 2 * index))
+        });
+        let facts = facts.with_fact(equal(1, 2));
+        let start = ExecutionState::new();
+        let mut arm = start.clone();
+        arm.note_possibly_freed(vec![(pointer(2), Some(AllocationSize::int32(4)))]);
+        let (known, work) = crate::instrumentation::measure_deterministic_work(|| {
+            pointers_only_an_arm_knows_freed(&start, &arm, &facts, &root)
+        });
+        assert_eq!(known, vec![(pointer(1), Some(AllocationSize::int32(4)))]);
+        let kept = pointers_only_an_arm_knows_freed(&start, &start, &facts, &root);
+        assert!(kept.is_empty(), "an arm that freed nothing is not read");
+        work
+    };
+    let costs = [16, 128, 1_024].map(|before| measure(before, 1));
+    assert!(
+        costs.windows(2).all(|pair| pair[1] <= pair[0] + 64),
+        "the cost grows with the facts before the arm: {costs:?}"
+    );
+    let costs = [32, 128, 512].map(|added| measure(1, added));
+    assert!(
+        costs.windows(2).all(|pair| pair[1] <= 5 * pair[0]),
+        "the cost is not linear in what the arm added: {costs:?}"
+    );
 }

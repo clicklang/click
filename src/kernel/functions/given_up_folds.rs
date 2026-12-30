@@ -1492,27 +1492,11 @@ pub(in crate::kernel) fn blocks_others_may_free(
                     let given = std::iter::once(released);
                     held_with_given(before.resources(), given, definitions, before, assumptions)
                 },
+                Some(after.resources()),
                 &known,
             )
         },
     )
-}
-
-/// The pointers among the fields of `fold`.
-pub(in crate::kernel) fn pointer_fields(fold: &ResourceFact) -> impl Iterator<Item = &Pointer> {
-    let fields = match fold.resource() {
-        Resource::Instance(instance) => Some(instance.fields().iter()),
-        _ => None,
-    };
-    fields
-        .into_iter()
-        .flatten()
-        .filter_map(|field| match field {
-            crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(pointer)) => {
-                Some(pointer)
-            }
-            _ => None,
-        })
 }
 
 /// `lost` with each block also at the pointer fields of `folds` that
@@ -1534,8 +1518,18 @@ pub(in crate::kernel) fn at_equal_fields<'a>(
     };
     let mut fields = Vec::new();
     for fact in folds {
-        for pointer in pointer_fields(fact) {
-            fields.push((register(pointer.address()), pointer.address().clone()));
+        if let Resource::Instance(instance) = fact.resource() {
+            for (value, _) in instance
+                .fields()
+                .iter()
+                .zip(instance.schema().fields().iter())
+            {
+                if let crate::kernel::ResourceFieldValue::Program(ProgramValue::Pointer(pointer)) =
+                    value
+                {
+                    fields.push((register(pointer.address()), pointer.address().clone()));
+                }
+            }
         }
     }
     let blocks: Vec<_> = lost
@@ -1708,11 +1702,14 @@ fn described_after(
 /// resources given up state, and those its start had before the last calls,
 /// stores and loops that kept the cell it was read from. A pointer known by
 /// either is to the same block. `opened` is what the function held when it gave
-/// the blocks up, asked for once. The walk back is of a fixed length for each
-/// block, and the stated names are one lookup.
+/// the blocks up, asked for once. A name is left out where `kept`, which the
+/// function owned all along beside what it gave up, owns the address. The walk
+/// back is of a fixed length for each block, and the rest is one lookup for each
+/// name.
 pub(in crate::kernel) fn with_other_names(
     blocks: Vec<(Address, Option<AllocationSize>)>,
     opened: impl FnOnce() -> HeldWithGiven,
+    kept: Option<&ResourceContext>,
     assumptions: &PureFactContext,
 ) -> Vec<(Address, Option<AllocationSize>)> {
     if blocks.is_empty() {
@@ -1736,6 +1733,12 @@ pub(in crate::kernel) fn with_other_names(
                         assumptions,
                     ));
                 }
+                names.retain(|name| {
+                    kept.and_then(|kept| {
+                        kept.owned_memory_member_covering_access(name, 1, assumptions)
+                    })
+                    .is_none()
+                });
                 named.extend(names.into_iter().map(|name| (name, size.clone())));
                 named.push((start, size));
             }

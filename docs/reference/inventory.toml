@@ -3060,6 +3060,10 @@ id = "library.theorem.bytes::representation_join"
 path = "reference/library/index.md#bytesrepresentation_join"
 
 [[item]]
+id = "library.function.bytes::written"
+path = "reference/library/index.md#byteswritten"
+
+[[item]]
 id = "library.function.bytes::decode"
 path = "reference/library/index.md#bytesdecode"
 
@@ -3080,8 +3084,40 @@ id = "library.theorem.bytes::decode_pointer"
 path = "reference/library/index.md#bytesdecode_pointer"
 
 [[item]]
+id = "library.theorem.bytes::defined_signed"
+path = "reference/library/index.md#bytesdefined_signed"
+
+[[item]]
+id = "library.theorem.bytes::defined_unsigned"
+path = "reference/library/index.md#bytesdefined_unsigned"
+
+[[item]]
+id = "library.theorem.bytes::defined_pointer"
+path = "reference/library/index.md#bytesdefined_pointer"
+
+[[item]]
+id = "library.theorem.bytes::uint32_little_endian"
+path = "reference/library/index.md#bytesuint32_little_endian"
+
+[[item]]
 id = "library.theorem.bytes::representation_byte"
 path = "reference/library/index.md#bytesrepresentation_byte"
+
+[[item]]
+id = "library.theorem.bytes::representation_part"
+path = "reference/library/index.md#bytesrepresentation_part"
+
+[[item]]
+id = "library.theorem.bytes::written_part"
+path = "reference/library/index.md#byteswritten_part"
+
+[[item]]
+id = "library.theorem.bytes::copied_byte"
+path = "reference/library/index.md#bytescopied_byte"
+
+[[item]]
+id = "library.theorem.bytes::copied_bytes"
+path = "reference/library/index.md#bytescopied_bytes"
 
 [[item]]
 id = "library.theorem.bytes::same_content_length"
@@ -7256,6 +7292,18 @@ path = "reference/library/index.md#integeruint32_shift_left_exact"
 [[item]]
 id = "library.theorem.integer::uint64_shift_left_exact"
 path = "reference/library/index.md#integeruint64_shift_left_exact"
+
+[[item]]
+id = "library.theorem.integer::pointer_add_add"
+path = "reference/library/index.md#integerpointer_add_add"
+
+[[item]]
+id = "library.theorem.integer::pointer_add_int32"
+path = "reference/library/index.md#integerpointer_add_int32"
+
+[[item]]
+id = "library.theorem.integer::pointer_add_bytes"
+path = "reference/library/index.md#integerpointer_add_bytes"
 
 [[item]]
 id = "library.theorem.integer::uint64_large_is_negative"

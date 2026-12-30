@@ -25,7 +25,8 @@ postcondition for byte clients.
 ```text
 extern uint8* memcpy(uint8 destination[], const uint8 source[], uint64 bytes) {
     views uninitialized(source[0..bytes]);
-    owns uninitialized(destination[0..bytes]);
+    consumes uninitialized(destination[0..bytes]);
+    produces uninitialized(destination[0..bytes]);
     ensures result == destination;
     ensures representation(destination[0..bytes]) == old(representation(source[0..bytes]));
     ensures bytes::equal(destination, 0u64, old(source), 0u64, bytes);
@@ -34,8 +35,8 @@ extern uint8* memcpy(uint8 destination[], const uint8 source[], uint64 bytes) {
 
 The caller lends the source from a view or ownership. Its raw view
 allows transferring bytes, including unwritten padding. A C read still
-requires initialization. The destination is owned, and the `owns` and `views` clauses
-of one contract are disjoint, so an overlapping copy is refused when the call
+requires initialization. The call takes the destination and gives it back, and
+what a contract takes and what it views are disjoint, so an overlapping copy is refused when the call
 lends its ranges (`mdtests/byte_representation_overlapping_copy_rejected.md`).
 
 The contract is a trusted specification of the client's view of `memcpy`,
@@ -64,7 +65,7 @@ things stay separate:
   object resource a successful `malloc` produces, or a function's implicit
   access to its own locals, checked independently of the three facts above.
 
-## The representation-copy effect
+## Snapshots and copies
 
 `Representation` is an opaque logical type. The primitive
 `representation(p, lo, hi)`, also written `representation(p[lo..hi])`,
@@ -78,48 +79,89 @@ exactly as it uses any other fact. See
 [a pair of calls](https://github.com/clicklang/click/blob/master/mdtests/representation_chain.md)
 and [the no-op control](https://github.com/clicklang/click/blob/master/mdtests/representation_noop.md).
 
-The memory model can use certain postconditions to transfer typed cells.
-`FunctionContractInterface::representation_transfer` indexes a direct
-equality between a final and an entry snapshot in either order. It matches
-distinct byte pointer parameters and a common `uint64` count parameter to
-a single borrowed `owns uninitialized` destination, and the source to its
-exact view if there is one. A contract with raw views but none of the whole
-source, as [`memmove`](../reference/library/index.md#memmove) has, transfers
-too: the equality describes the source at entry, so the ranges may overlap.
-All inputs for this transfer must be unconditional borrowed memory.
-An equality outside this subset is still a usable proposition.
-The index supplies no evidence for the postcondition. The verifier must
-prove it, or report the contract as an assumption for an external function.
+The equality is a fact like any other. No rule recognizes `memcpy`, or the
+shape of its contract: [any function](https://github.com/clicklang/click/blob/master/mdtests/any_function_can_copy_bytes_like_memcpy.md)
+with these clauses gives its caller the same facts, and a proof uses them the
+same way.
+
+### Reading what a copy left
+
+A snapshot records, for each byte, the fragment of a stored value it holds and
+whether it was written. The laws in `click::bytes` read both from it:
+
+- `decode_signed`, `decode_unsigned` and `decode_pointer` say that the typed
+  value at an address is `bytes::decode<T>` of the bytes there, and that it is
+  `defined` exactly when `bytes::written<T>` holds of them.
+- `defined_signed` and `defined_unsigned` say that an integer is `defined`
+  exactly when each of its bytes is. `defined_pointer` has one direction only:
+  a written pointer has written bytes, and written bytes do not make a pointer.
+- `representation_part` takes the bytes of a member or element out of a
+  larger copy.
+- `copied_byte` and `copied_bytes` say that bytes copied from written ones are
+  written.
+
+To read a copied `int`, apply the law to the source before the call and to the
+destination after it, and state that each is `defined`:
+
+```text
+apply(bytes::decode_signed(&x));
+have defined((&x)[0]) by { close(); }
+step();
+apply(bytes::decode_signed(&y));
+have defined((&y)[0]) by { close(); }
+```
+
+The two snapshots are equal, so the values are, and so is what was written.
+`close()` does not apply these laws; the proof names them. The scalar, struct,
+byte range and borrowed cases are in
+[the regression for any function](https://github.com/clicklang/click/blob/master/mdtests/any_function_can_copy_bytes_like_memcpy.md),
+and [the members of a struct](https://github.com/clicklang/click/blob/master/mdtests/decode_reads_the_members_of_a_copied_struct.md)
+have their own.
+
+What the laws do not give stays refused:
+
+- a member the copy [covers in part](https://github.com/clicklang/click/blob/master/mdtests/byte_representation_partial_copy_frontier.md)
+  or [not at all](https://github.com/clicklang/click/blob/master/mdtests/byte_representation_incomplete_copy_rejected.md);
+- [padding](https://github.com/clicklang/click/blob/master/mdtests/a_padding_byte_copied_by_any_function_is_not_shown_written.md)
+  the source never had written, which a view of the struct does
+  [not promise](https://github.com/clicklang/click/blob/master/mdtests/memcpy_of_a_viewed_struct_does_not_initialize_its_padding.md);
+- a source [never written](https://github.com/clicklang/click/blob/master/mdtests/an_unwritten_source_copied_by_any_function_is_not_read.md);
+- a bit-field in a byte whose other bits were
+  [never written](https://github.com/clicklang/click/blob/master/mdtests/c_bit_field_memcpy_partial.md), since a snapshot has one
+  record for each byte. Assigning the struct copies the written bits;
+- a floating-point value, for which there is no law. A `_Bool` has none either:
+  a proof shows that its byte is written and is
+  [0 or 1](https://github.com/clicklang/click/blob/master/mdtests/a_bool_read_after_a_copy_of_a_good_byte.md).
 
 ### Unwritten bytes
 
-An output borrow declared `owns uninitialized` can initialize memory.
-A contract that also borrows a `views uninitialized` source can move
-unwritten bytes over written ones. The contract's resource summary
-indexes each such output. At proof entry the verifier binds these
-permissions to the exact ranges. An unwritten-object marker may extend
-beyond its input range, so the marker alone cannot permit a copy into
-[an adjacent initialized region](https://github.com/clicklang/click/blob/master/mdtests/representation_output_extent.md).
+A call that takes and returns `uninitialized(d[0..n])` promises nothing about
+whether the bytes are written, so the caller holds them unwritten. Only a fact
+shows otherwise: a store, `ensures defined(...)`, or the laws above. A
+[weaker summary](https://github.com/clicklang/click/blob/master/mdtests/representation_weakened_output.md) with no equality leaves
+the caller nothing to use.
 
-A whole-range equality carries initialization from the selected source.
-When a local destination has a known span and every source byte was written
-or is `defined`, the call records that span as initialized, even if the
-destination was unwritten. Values stay unknown unless a cell moves
-([regression](https://github.com/clicklang/click/blob/master/mdtests/memcpy_of_viewed_bytes_initializes_an_unwritten_local.md)).
-A viewed struct is not evidence for
-[its padding](https://github.com/clicklang/click/blob/master/mdtests/memcpy_of_a_viewed_struct_does_not_initialize_its_padding.md).
-A heap destination has no declared type, so copied bytes alone do not make
-it readable there.
-If the source is an ordinary view the caller must meet the ordinary
-initialization obligation. For a raw view the call can replace the
-destination's initialization with the source's initialized runs and cells,
-including holes. When a [weaker summary](https://github.com/clicklang/click/blob/master/mdtests/representation_weakened_output.md)
-gives no correspondence, the caller loses prior initialization evidence
-on the raw output. The callee can still specify `defined` bytes.
+A contract with `owns uninitialized(d[0..n])` promises instead that written bytes
+stay written, unless it also borrows a `views uninitialized` source. Then it may
+have copied unwritten bytes over them, and the caller holds that output
+unwritten too. At proof entry the verifier binds this permission to the exact
+output ranges, so it does not reach
+[an initialized region beside one](https://github.com/clicklang/click/blob/master/mdtests/representation_output_extent.md).
 
-For a symbolic range the model can keep an exact output unwritten if
-there are no prior writes to invalidate. When the source may have holes
-and neither a concrete update nor that rule applies, the call is refused.
+A function that borrows a range as written has to return it written. A fact that
+the bytes are `defined` shows that at the exit, for a range of any length.
+
+### Copies a contract states
+
+One step does look at the equalities in a contract. A comparison of two
+pointers has to refuse a pointer whose block was freed, also when it was copied
+into the cell it is read from. `compile_stated_copies` in
+`src/kernel/primitives/contracts.rs` lists each postcondition that equates a
+current snapshot with an entry one, for any function. Where the arguments place
+both at constant offsets, the search for the values a pointer may hold goes on
+at the source
+([regression](https://github.com/clicklang/click/blob/master/mdtests/a_pointer_copied_by_any_function_is_not_compared_after_the_free.md)).
+It can only refuse a comparison. It gives no value, and shows nothing written.
 
 ### Handwritten byte loops
 
@@ -141,67 +183,26 @@ A numeric calculation, even XOR with zero, has no such rule. The
 [C model differences](../concepts/c-model-differences.md) describe the
 limits of this choice.
 
-### Typed observations after a call
+### The contract's own checks
 
-After the call invalidates the destination range,
-`transfer_representation_copy_cells` in `src/kernel/functions.rs` copies
-the known, complete source cells to their corresponding destination offsets.
-Verification, expansion, replay, profiling and audit use this call transition.
-Integer cells keep symbolic or concrete values. Pointer cells keep their
-pointee type, bounds and allocation identity. An addressed pointer parameter
-has its own slot, so reading that slot and reading the pointed-to object
-use distinct permissions (`mdtests/memcpy_record_pointer_parameter.md`).
-
-C11 6.5p6 also specifies the effective type of storage with no declared
-type after a representation copy. Click records the copied values, including
-their types, but the copy does not populate the heap's separate effective-type
-index. A known cell can still rule out an incompatible typed load. See
-[Reinterpretation stays refused](#reinterpretation-stays-refused) and
-`design/effective-types.md` for the limits of that check.
-
-Where the transfer finds no cell, as when the caller only views the source or a
-wrapper made the copy, a proof can apply `bytes::decode_signed`,
-`bytes::decode_unsigned` or `bytes::decode_pointer`
-([regression](https://github.com/clicklang/click/blob/master/mdtests/decode_reads_a_copied_value.md)).
-Each states that a typed read is a function of the snapshot, so equal snapshots
-give equal values. The struct case also needs `bytes::representation_slice` and
-`bytes::representation_shift`
-([regression](https://github.com/clicklang/click/blob/master/mdtests/decode_reads_the_members_of_a_copied_struct.md)).
-
-The copy effect supplies typed observations beyond numeric `bytes::equal`.
-A comparison alone cannot transfer pointer bounds (see
-[C model differences](../concepts/c-model-differences.md)).
-The transfer skips a cell in four cases. The destination then
-keeps its post-havoc state, which has no cell there:
-
-1. **Split cell.** A cell the copied range does not completely cover.
-   `mdtests/byte_representation_partial_copy_frontier.md` splits a scalar;
-   `mdtests/byte_representation_incomplete_copy_rejected.md` omits a
-   trailing field, whose read is then refused as uninitialized.
-   `mdtests/memcpy_partial_record_pointer_parameter.md` copies three bytes of
-   a pointer into an unwritten slot and the later dereference is refused.
-2. **Symbolic range.** A source offset, destination offset, or length that
-   is not a constant, because the offset mapping would not be exact.
-3. **Unaligned destination.** A mapped offset that is not a multiple of the
-   cell's width, because a typed observation there would not be a defined
-   load.
-4. **Untyped source.** A source with no cells has nothing to plant, so a raw
-   byte copy establishes nothing typed
-   (`mdtests/byte_representation_untyped_source_frontier.md`).
-
-The contract's own checks come first. An out-of-bounds copy
+An out-of-bounds copy
 (`mdtests/byte_representation_out_of_bounds_copy_rejected.md`) fails its
 preconditions, and an overlapping one
 (`mdtests/byte_representation_overlapping_copy_rejected.md`) cannot lend
-its source as a view while lending the overlapping destination as owned. A destination held only by a `views` clause
+its source as a view while giving up the overlapping destination. A destination
+held only by a `views` clause
 (`mdtests/byte_representation_readonly_copy_rejected.md`) or lent to a live
 reader (`mdtests/byte_representation_borrowed_destination_rejected.md`, a
 modeled-pthread worker viewing heap bytes, with the after-join control
 `mdtests/byte_representation_borrowed_destination_after_join.md`) fails
-`owns uninitialized(destination[0..bytes])`. A borrow escrows the owner's write authority, as
-described in [Stable views](stable-views.md). A `static const` destination
-never reaches the call: the C frontend refuses discarding its `const`
+`consumes uninitialized(destination[0..bytes])`. A borrow escrows the owner's write
+authority, as described in [Stable views](stable-views.md). A `static const`
+destination never reaches the call: the C frontend refuses discarding its `const`
 qualification (`mdtests/byte_representation_const_destination_rejected.md`).
+
+C11 6.5p6 also gives storage with no declared type the effective type of what
+was copied into it. The call does not record one, so it does not rule out a
+later access at another type. See `design/effective-types.md`.
 
 ## The byte view of integer cells
 
@@ -303,8 +304,8 @@ walks the alias class or changes a lowered term from facts.
 Memory keeps one description of any byte. A one-byte store either rewrites
 the containing integer cell or forgets it. Every C store first removes the
 cells that may overlap the written range (`without_possible_aliasing_cells`)
-and then records one cell. A representation copy plants cells only inside a
-destination range the external contract has just havocked. No path leaves a
+and then records one cell. A call forgets the cells of the range it was given
+and plants none. No path leaves a
 typed cell and a byte cell describing the same storage with different
 values, and no byte write can leave an old scalar value provable.
 
@@ -353,16 +354,18 @@ symbolic C-string indices, and independently checked expansion are covered by
 
 ## Reinterpretation stays refused
 
-A copy moves cells without converting them. A typed load accepts only a cell
-of its own value kind, so:
+A typed read of copied bytes is `defined` only as the laws show it, and
+`bytes::written<T>` at one type gives nothing at another:
 
-- integer bytes copied onto a pointer field are not a pointer, and the pointer
-  load is refused (`mdtests/byte_representation_integer_bytes_as_pointer_refused.md`);
-- pointer bytes copied onto an integer field are not an integer, and the
-  integer load is refused (`mdtests/byte_representation_pointer_bytes_as_integer_refused.md`).
+- integer bytes copied onto a pointer field are not a pointer: nothing shows
+  the field `defined`, so its load is refused
+  (`mdtests/byte_representation_integer_bytes_as_pointer_refused.md`);
+- pointer bytes copied onto an integer field are written, since the pointer's
+  bytes are, so the integer may be read. Nothing says which number they make
+  (`mdtests/byte_representation_pointer_bytes_as_integer_refused.md`).
 
 No pointer origin is guessed from an integer, and no address is invented for a
-pointer. Both refusals are bounded local checks at the load.
+pointer.
 
 ## Allocation identity versus authority and lifetime
 
@@ -388,11 +391,11 @@ A copied pointer keeps its allocation identity, and nothing else:
 
 ## Padding
 
-Padding bytes have no cell, so a representation copy never plants anything
-there and a byte read of a copied padding byte is refused as uninitialized
+Padding nobody stored to is unwritten, and a copy says it is as it was in the
+source, so a byte read of a copied padding byte is refused as uninitialized
 (`mdtests/byte_representation_padding_byte_unobservable.md`). Padding under a
-clause such as `views *s` starts unwritten, and a copy carries it as it is:
-into another object's padding, or a local or heap block with a known span
+clause such as `views *s` starts unwritten, and a copy of it over written bytes
+leaves them unwritten
 (`mdtests/memcpy_carries_unwritten_padding_into_a_written_buffer.md`).
 A copy into bytes the caller gets back initialized is refused
 (`mdtests/memcpy_of_a_viewed_struct_does_not_fill_a_byte_buffer.md`). C11 leaves
@@ -402,19 +405,14 @@ whole-struct byte equality.
 
 ## Bounded lookup and scaling
 
-The copied source cells are found with one range query over the copied
-block and span (`representation_copy_cell_moves`), and the byte view's
-containing cell with a query over the at most seven constant offsets below
-the access (`containing_integer_cell`). Neither scans memory, other blocks,
-or old states. Each planted cell pays the ordinary `SymbolicMemory::store` cost.
-The regressions measure deterministic work at four or more sizes, under the
-[efficiency contract](verification-efficiency.md):
+Applying a law builds one read and one snapshot from its arguments, and reads
+no other cell or fact. The copies a contract states are indexed once, when the
+contract is built, and placed at a call by evaluating their own bounds. The byte
+view's containing cell is found with a query over the at most seven constant
+offsets below the access (`containing_integer_cell`). None of these scans memory,
+other blocks, or old states. The regressions measure deterministic work at four
+or more sizes, under the [efficiency contract](verification-efficiency.md):
 
-- `src/scaling_tests/kernel/tests/representation_copy_tests.rs`:
-  `representation_copy_lookup_work_is_linear_in_the_copied_span` (4 to 64
-  cells) and
-  `fixed_representation_copy_lookup_work_is_independent_of_unrelated_memory`
-  (8 to 512 unrelated cells, constant work);
 - `src/scaling_tests/kernel/tests/byte_view_tests.rs`:
   `containing_cell_lookup_work_is_independent_of_unrelated_cells` and
   `declared_word_read_representation_ignores_unrelated_memory`;
@@ -439,5 +437,6 @@ The regressions measure deterministic work at four or more sizes, under the
   installed little-endian order, and there is no target matrix.
 - Byte-layout reallocation: `realloc` copies initialized cells between
   blocks, but no rule changes a block's layout through its bytes.
-- Copies with symbolic offsets or lengths planting typed cells and
-  reconstructing a pointer from separate byte stores.
+- Reconstructing a pointer from separate byte stores.
+- Laws for floating-point values, bit-fields in partly written bytes
+  and whole struct values in a snapshot.

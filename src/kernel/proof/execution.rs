@@ -3648,11 +3648,13 @@ fn matched_value_premise_instances(
         ) {
             continue;
         }
-        let instance = crate::kernel::reasoning::substitute_algebraic_variable_in_proposition(
+        let Ok(instance) = crate::kernel::reasoning::substitute_algebraic_variable_in_proposition(
             &premise,
             variable,
             constructor,
-        );
+        ) else {
+            continue;
+        };
         if instance != premise && !instances.contains(&instance) {
             // A premise whose consequent the arm's constructor makes an
             // equation of two constructors says what that equation decides.
@@ -4395,7 +4397,8 @@ impl CheckedProofCaseJoin {
             constructed_state
                 .note_joined_when(arm_cores.map(|arm| arm.reached_state()), [case(0), case(1)]);
         }
-        constructed_state.note_joined_paths(&arm_cores.map(|arm| arm.reached_state()));
+        let known = known_freed_in_arms(&start_state, arm_cores, arm_facts, root_facts);
+        constructed_state.note_joined_arms(&start_state, known);
         let joined_state = &constructed_state;
         let conditional_heap_frees = conditional_heap_frees(
             &start_state,
@@ -5265,7 +5268,8 @@ impl CheckedExecutionBranch {
         )?;
         constructed_state
             .note_joined_when(arms.map(|arm| arm.reached_state()), split.arm_conditions());
-        constructed_state.note_joined_paths(&arms.map(|arm| arm.reached_state()));
+        let known = known_freed_in_arms(&split.state, arms, arm_facts, root_facts);
+        constructed_state.note_joined_arms(&split.state, known);
         let joined_state = &constructed_state;
         let (checked_arms, position) =
             parent.continuing_branch_arms(function, &split, arms, arm_theorems, arm_facts)?;
@@ -5400,6 +5404,26 @@ fn arm_effect_deltas_are_exact(
         arm.effect_facts
             .suffix_since(&parent.effect_facts)
             .is_some_and(|expected| expected.iter().eq(supplied.fact_iter()))
+    })
+}
+
+/// The state each arm reached, with the pointers that only its facts show freed.
+#[allow(clippy::type_complexity)]
+fn known_freed_in_arms<'a>(
+    start: &ExecutionState,
+    arms: [&'a ExecutionProofCore; 2],
+    facts: [&PureFactStore; 2],
+    root: &PureFactStore,
+) -> [(
+    &'a ExecutionState,
+    Vec<(Address, Option<crate::kernel::AllocationSize>)>,
+); 2] {
+    [0, 1].map(|index| {
+        let arm = arms[index].reached_state();
+        let facts = facts[index];
+        let pointers =
+            crate::kernel::loops::pointers_only_an_arm_knows_freed(start, arm, facts, root);
+        (arm, pointers)
     })
 }
 

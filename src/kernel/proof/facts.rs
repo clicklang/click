@@ -1557,15 +1557,23 @@ impl PureFactStore {
         let Proposition::ResourceSeparate { left, right } = goal else {
             return self.clone();
         };
+        if self.contains(goal) {
+            return self.clone();
+        }
         let described = state.description();
-        if !self.contains(goal)
-            && state.separates_held_members(&self.assumptions, |resources| {
-                self.assumptions.proves_held_resources_separate(
-                    resources,
-                    &left.held_in(&described),
-                    &right.held_in(&described),
-                )
-            })
+        // What the facts prove by themselves keeps those facts as its reason.
+        let living = || {
+            goal.memory_separation().is_some_and(|(left, right)| {
+                state.separates_living_objects(left, right, &self.assumptions)
+            }) && !self.assumptions.proves_atomic_memory_or_resource(goal)
+        };
+        if state.separates_held_members(&self.assumptions, |resources| {
+            self.assumptions.proves_held_resources_separate(
+                resources,
+                &left.held_in(&described),
+                &right.held_in(&described),
+            )
+        }) || living()
         {
             self.with_fact(goal.clone())
         } else {
@@ -1742,12 +1750,16 @@ impl PureFactStore {
                                 term,
                                 &constructor,
                             );
-                        instance = match &instance {
+                        let rewritten = match &instance {
                             Proposition::Equal(left, right) => {
-                                Proposition::Equal(rewrite.term(left), rewrite.term(right))
+                                let sides =
+                                    Proposition::Equal(rewrite.term(left), rewrite.term(right));
+                                rewrite.refusal().map_or(Ok(sides), Err)
                             }
                             leaf => rewrite.proposition(leaf),
                         };
+                        // Without a rewritten form the fact stays as it is.
+                        instance = rewritten.unwrap_or(instance);
                     }
                 }
             }
@@ -1769,7 +1781,8 @@ impl PureFactStore {
                             &instance,
                             variable,
                             &constructor,
-                        );
+                        )
+                        .unwrap_or(instance);
                 }
             }
             if instance != *fact && !instances.contains(&instance) {
