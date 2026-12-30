@@ -13212,9 +13212,24 @@ fn synthesize_spelled_point_read(
     // declared type, object or function pointer, and that read must lower to
     // this load.
     let selects_at = |state: &ExecutionState, ty: ProgramType| {
-        state
-            .program_point()
+        let point = state.program_point();
+        point
             .ordinary_typed_version(pointer, ty)
+            .or_else(|| {
+                // As in parameter_cell_load, a value without an indexed
+                // store is read at the version of the complete object.
+                // LoadKind::of_type only describes scalar and pointer cells.
+                let ProgramType::Parameter(parameter) = ty else {
+                    return None;
+                };
+                // An explicit exact read can share a point with the
+                // whole-object version. Keep it exact when a plain
+                // load could return a stored value instead.
+                if version.is_exact_read() && !version.is_cell_version() {
+                    return None;
+                }
+                point.point_for_read(pointer, crate::kernel::LoadKind::Algebraic(parameter))
+            })
             .as_ref()
             == Some(version)
     };
@@ -13316,6 +13331,11 @@ fn synthesize_spelled_point_read(
     };
     let selects_version = |state: &ExecutionState| {
         let point = state.program_point();
+        // A whole-object version can be selected at a later state. Only
+        // an explicit exact read needs the point that named it.
+        if matches!(value_type, ProgramType::Parameter(_)) {
+            return selects_at(state, value_type) || exact_names(state);
+        }
         if pointer_place {
             return exact_names(state)
                 || place(state)
