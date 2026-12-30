@@ -11,7 +11,9 @@ contents. It cannot by itself establish `defined(p[i])`, even for an index
 proved inside the range.
 
 Use `defined(p[k])` to claim that the typed read is valid at that point.
-This checks bounds, lifetime, and initialization. A value equality does not
+This checks the storage's bounds, lifetime, and initialization, not whether `p`
+may reach that address: C also refuses a read outside the member or array `p`
+was formed from. A value equality does not
 prove validity: even `p[k] == 7` cannot initialize fresh heap memory. An
 explicit validity claim under an existential belongs to that same witness.
 `at(point, defined(p[k]))` concerns the named point and does not by itself

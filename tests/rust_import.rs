@@ -12743,6 +12743,8 @@ mod extern_functions;
 mod function_pointers;
 #[path = "rust_import/generic_layouts.rs"]
 mod generic_layouts;
+#[path = "rust_import/generic_methods.rs"]
+mod generic_methods;
 #[path = "rust_import/generic_traits.rs"]
 mod generic_traits;
 #[path = "rust_import/impl_fn.rs"]
