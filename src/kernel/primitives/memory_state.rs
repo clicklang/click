@@ -1937,25 +1937,27 @@ pub(crate) fn resource_context_has_symbolic_range_read(
 }
 
 impl LocalEnvironment {
-    /// The innermost live declaration spelled `source`, when a local is
-    /// one: a local that hides a parameter of that spelling. One lookup.
+    /// The innermost declaration of the body spelled `source`: a local, or a
+    /// static that hides another object of that spelling. One lookup.
+    pub fn visible_declaration(&self, source: &str) -> Option<&BindingName> {
+        crate::instrumentation::record_deterministic_work(1);
+        (self.visible_names.get(source)?.last()).map(|(_, binding)| binding)
+    }
+
+    /// [`Self::visible_declaration`], when it is a local.
     pub fn visible_local_declaration(
         &self,
         source: &str,
     ) -> Option<&crate::kernel::LocalBindingId> {
-        crate::instrumentation::record_deterministic_work(1);
-        match self.visible_names.get(source)?.last()? {
-            (_, BindingName::Local(id)) => Some(id),
-            _ => None,
-        }
+        self.visible_declaration(source)?.local_id()
     }
 
-    /// Whether a local declared in the body has taken the name `source` over,
-    /// so the parameter of that spelling is not what it names here. The local
-    /// need not hold a value yet. One lookup.
+    /// Whether an object declared in the body has taken the name `source`
+    /// over, so the parameter of that spelling is not what it names here. A
+    /// local need not hold a value yet. One lookup.
     pub fn hides_parameter(&self, source: &str) -> bool {
-        self.visible_local_declaration(source)
-            .is_some_and(|local| !local.is_parameter())
+        (self.visible_declaration(source))
+            .is_some_and(|binding| !binding.local_id().is_some_and(|id| id.is_parameter()))
     }
 
     pub fn resolve_binding(&self, name: &BindingName) -> BindingName {
@@ -2005,29 +2007,34 @@ impl LocalEnvironment {
         };
         (self.resolve_binding(&BindingName::from(source)) == *name).then_some(source)
     }
-    fn index_source_binding(&mut self, name: &BindingName) {
-        let BindingName::Local(id) = name else {
-            return;
-        };
-        let Some(source) = id.spelling() else {
+    /// The source spelling of a declaration in the body, and its place
+    /// among the declarations of that spelling: by scope, a parameter first.
+    fn source_scope(name: &BindingName) -> Option<(&str, (u32, bool, u32))> {
+        match name {
+            BindingName::Local(id) => Some((
+                id.spelling()?,
+                (id.scope_depth(), !id.is_parameter(), id.ordinal()),
+            )),
+            BindingName::Static(id) => {
+                Some((id.spelling(), (id.scope_depth(), true, id.ordinal())))
+            }
+            _ => None,
+        }
+    }
+    pub(in crate::kernel) fn index_source_binding(&mut self, name: &BindingName) {
+        let Some((source, place)) = Self::source_scope(name) else {
             return;
         };
         let mut entries = self.visible_names.get(source).cloned().unwrap_or_default();
-        entries.insert(
-            (id.scope_depth(), !id.is_parameter(), id.ordinal()),
-            name.clone(),
-        );
+        entries.insert(place, name.clone());
         self.visible_names.insert(source.to_owned(), entries);
     }
     /// The declaration of `name` is running, so every scope nested in its own
-    /// has ended. A bare block runs no statement at its end, so a local it
-    /// declared under the same source name can still be visible; it is not
-    /// from here on.
+    /// has ended, and so has every other scope at its depth. A bare block runs
+    /// no statement at its end, so an object it declared under the same source
+    /// name can still be visible; it is not from here on.
     pub(in crate::kernel) fn hide_ended_scopes_at_declaration(&mut self, name: &BindingName) {
-        let BindingName::Local(id) = name else {
-            return;
-        };
-        let Some(source) = id.spelling() else {
+        let Some((source, (depth, ..))) = Self::source_scope(name) else {
             return;
         };
         let Some(entries) = self.visible_names.get(source) else {
@@ -2036,29 +2043,22 @@ impl LocalEnvironment {
         let ended = entries
             .iter()
             .rev()
-            .map(|(_, binding)| binding)
-            .take_while(|binding| {
-                binding
-                    .local_id()
-                    .is_some_and(|local| local.scope_depth() > id.scope_depth())
-            })
-            .cloned()
+            .take_while(|((scope, body, _), _)| *scope > depth || *scope == depth && *body)
+            .map(|(_, binding)| binding.clone())
+            .filter(|binding| binding != name)
             .collect::<Vec<_>>();
         for binding in &ended {
             self.unindex_source_binding(binding);
         }
     }
-    fn unindex_source_binding(&mut self, name: &BindingName) {
-        let BindingName::Local(id) = name else {
-            return;
-        };
-        let Some(source) = id.spelling() else {
+    pub(in crate::kernel) fn unindex_source_binding(&mut self, name: &BindingName) {
+        let Some((source, place)) = Self::source_scope(name) else {
             return;
         };
         let Some(mut entries) = self.visible_names.get(source).cloned() else {
             return;
         };
-        entries.remove(&(id.scope_depth(), !id.is_parameter(), id.ordinal()));
+        entries.remove(&place);
         if entries.is_empty() {
             self.visible_names.remove(&source.to_owned());
         } else {
@@ -3543,6 +3543,7 @@ impl LocalEnvironment {
     pub(in crate::kernel) fn from_parts(
         bindings: crate::persistent::PersistentMap<BindingName, LocalBinding>,
         slots: crate::persistent::PersistentMap<Address, BindingName>,
+        visible_names: VisibleNames,
     ) -> Self {
         let held_terms = bindings
             .iter()
@@ -3568,7 +3569,7 @@ impl LocalEnvironment {
             .keys()
             .filter_map(|slot| Some((automatic_slot_key(slot)?, ())))
             .collect();
-        let mut result = Self {
+        Self {
             bindings,
             slots,
             automatic_slots,
@@ -3576,19 +3577,16 @@ impl LocalEnvironment {
             pointer_objects_by_block,
             pointer_objects_by_address,
             byte_origins: Default::default(),
-            visible_names: Default::default(),
-        };
-        for (name, _) in result.bindings.clone().iter() {
-            result.index_source_binding(name);
+            visible_names,
         }
-        result
     }
 
     pub(in crate::kernel) fn insert_binding(&mut self, name: BindingName, binding: LocalBinding) {
         if !self.byte_origins.is_empty() {
             self.byte_origins.remove(&name);
         }
-        if !self.bindings.contains_key(&name) {
+        // A static is bound from the program's start, not from its declaration.
+        if name.local_id().is_some() && !self.bindings.contains_key(&name) {
             self.index_source_binding(&name);
         }
         let slot = binding.slot().clone();
@@ -17330,8 +17328,11 @@ mod local_variable_spelling_tests {
                 locals.remove(&name);
                 locals.restore_binding(&name, binding);
             }
-            let rebuilt =
-                LocalEnvironment::from_parts(locals.bindings.clone(), locals.slots.clone());
+            let rebuilt = LocalEnvironment::from_parts(
+                locals.bindings.clone(),
+                locals.slots.clone(),
+                locals.visible_names.clone(),
+            );
             for block in &blocks {
                 let scanned = locals
                     .object_values()

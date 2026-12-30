@@ -49,6 +49,7 @@ pub(super) fn summarize(function: &ProgramFunction, summary: &mut AddressTakenSu
             ProgramStatement::ThrowOpaque(_)
             | ProgramStatement::BuiltinConstantP { .. }
             | ProgramStatement::Skip
+            | ProgramStatement::DeclareStatic { .. }
             | ProgramStatement::Break
             | ProgramStatement::Continue
             | ProgramStatement::Goto { .. }
