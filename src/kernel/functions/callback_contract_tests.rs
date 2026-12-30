@@ -1605,9 +1605,81 @@ fn selected_contract_and_requirement_ordinals_stay_with_their_call() {
     assert_eq!(sources[1].requirement_ordinal, 1);
     assert_eq!(sources[0].source_requirement_ordinal, None);
     assert_eq!(sources[1].source_requirement_ordinal, Some(1));
+    assert_eq!(sources[0].source_clause_guards, None);
+    assert_eq!(sources[1].source_clause_guards, Some(0));
     assert!(!sources[0].source_requirement_is_state_independent);
     assert!(!sources[1].source_requirement_is_state_independent);
     assert!(std::sync::Arc::ptr_eq(&sources[0].site, &sources[1].site));
+}
+
+#[test]
+fn call_prerequisites_share_the_clause_ordinal_but_do_not_state_its_body() {
+    use crate::kernel::program_expression::{typed_pointer_value, variable};
+    let _session = crate::kernel::VerificationSession::enter();
+    // A logical load alone creates no safety check. Division by the
+    // loaded value owes a nonzero denominator before the equality.
+    let divisor = SpecIntegerExpression::FromMachine(Box::new(SpecExpression::MemoryLoad {
+        point: SpecPoint::Current,
+        pointer: Box::new(SpecExpression::ProgramExpression(variable("p"))),
+        value_type: ProgramType::Int32,
+        exact: false,
+    }));
+    let integer = |n| SpecIntegerExpression::Term(IntegerTerm::constant_i64(n).into());
+    let function = program_function(
+        ProgramType::Void,
+        "read_cell",
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
+        ProgramStatement::Skip,
+    )
+    .with_contract(
+        vec![SpecProposition::IntegerComparison {
+            left: SpecIntegerExpression::TruncatingQuotient(
+                Box::new(integer(7)),
+                Box::new(divisor),
+            ),
+            operator: IntegerComparisonOperator::Equal,
+            right: integer(1),
+        }],
+        vec![],
+        vec![],
+        vec![],
+        true,
+    )
+    .with_contract_requirement_sources(vec![Some(0)]);
+    let contract = FunctionContract::new("ReadCell", function).unwrap();
+    let paths = execute_description_contracts_paths(
+        &ExecutionState::new().with_population_creation_tracking(),
+        &[&contract],
+        &[typed_pointer_value(
+            Address::symbolic(Variable(902)),
+            ProgramType::Int32.ptr(),
+        )],
+        &PureFactContext::new().retaining_required_obligations(),
+        &ExecutionEnvironment::new(),
+        &mut ExecutionBudget::default(),
+    )
+    .unwrap();
+    let conditions = paths[0]
+        .obligations
+        .iter()
+        .filter_map(|obligation| Some((obligation, obligation.call_requirement_site()?)))
+        .collect::<Vec<_>>();
+    let ((clause, source), checks) = conditions.split_last().unwrap();
+    assert!(!checks.is_empty());
+    assert_eq!(source.source_requirement_ordinal, Some(0));
+    assert_eq!(source.source_clause_guards, Some(checks.len()));
+    let mut body = clause.proposition();
+    for (check, origin) in checks {
+        assert!(std::sync::Arc::ptr_eq(&origin.site, &source.site));
+        assert_eq!(origin.source_requirement_ordinal, Some(0));
+        assert_eq!(origin.source_clause_guards, None);
+        let Proposition::Implies(guard, next) = body else {
+            panic!("missing prerequisite guard");
+        };
+        assert_eq!(guard.as_ref(), check.proposition());
+        body = next;
+    }
+    assert!(!matches!(body, Proposition::Implies(..)));
 }
 
 #[test]

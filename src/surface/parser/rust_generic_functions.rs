@@ -412,10 +412,13 @@ pub(super) fn expand_generic_functions(
     instances: &BTreeMap<String, Instances>,
     impl_instances: &BTreeMap<ImplKey, ImplInstances>,
     enums: &crate::languages::rust::EnumInstances,
+    generic_drops: &crate::languages::rust::schema::GenericDrops,
     callbacks: &mut InterfaceCallbacks,
 ) -> Result<(Vec<Token>, Vec<SourcePosition>, BTreeSet<usize>), ClickError> {
+    use crate::languages::rust::names;
     let mut written = BTreeSet::new();
     let mut drops = super::rust_drop_contracts::DropContracts::default();
+    let mut pending = generic_drops.keys().collect::<BTreeSet<_>>();
     let source: Vec<Spanned> = tokens.into_iter().zip(positions).collect();
     let mut output = Vec::with_capacity(source.len());
     let mut depth = 0i32;
@@ -445,14 +448,30 @@ pub(super) fn expand_generic_functions(
                     // After its `extern`.
                     written.insert(output.len() + 1);
                     let specialized = instance(&source, index, &block, arguments, parameters)?;
+                    let closing = output.len() + specialized.len() - 1;
                     if let Some(owner) = cleanup {
                         drops.register(
                             owner,
                             &arguments[0],
                             parameters,
-                            output.len() + specialized.len() - 1,
+                            closing,
                             &source[index].1,
                         )?;
+                    } else if !library && !pending.is_empty() {
+                        let mut caller = name.clone();
+                        for argument in arguments {
+                            names::push_type_argument(&mut caller, argument);
+                        }
+                        if pending.remove(&caller) {
+                            let inputs = &generic_drops[&caller];
+                            drops.register_inputs(
+                                caller,
+                                inputs,
+                                parameters,
+                                closing,
+                                &source[index].1,
+                            )?;
+                        }
                     }
                     output.extend(specialized);
                 }
@@ -493,6 +512,14 @@ pub(super) fn expand_generic_functions(
         }
         output.push(source[index].clone());
         index += 1;
+    }
+    // A generic alias without an expanded contract cannot carry a guard.
+    if let Some(caller) = pending.first() {
+        return Err(ClickError::new(format!(
+            "missing generic contract for destructor effects of `{}`",
+            names::display_rust_names(caller)
+        ))
+        .with_proof_refusal(crate::surface::ProofRefusal::Contract));
     }
     let (output, written) = drops.specialize(output, written, enums, callbacks)?;
     let (tokens, positions) = output.into_iter().unzip();
@@ -988,6 +1015,7 @@ mod tests {
             &map,
             &BTreeMap::new(),
             &BTreeMap::new(),
+            &BTreeMap::new(),
             &mut InterfaceCallbacks::new(),
         )?;
         Ok(tokens
@@ -1183,6 +1211,7 @@ mod tests {
             positions,
             &BTreeMap::new(),
             &instances,
+            &BTreeMap::new(),
             &BTreeMap::new(),
             &mut InterfaceCallbacks::new(),
         )

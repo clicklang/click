@@ -4103,28 +4103,72 @@ pub(in crate::kernel) fn one_variant_field_match(
     if index >= variant.fields.len() {
         return Ok(None);
     }
+    let arm = variant_arm(variant, |bindings| {
+        SpecExpression::ProgramExpression(ProgramExpression::Variable(bindings[index].clone()))
+    });
+    evaluate_algebraic_match(state, term, vec![arm], assumptions, budget)
+}
+
+/// `term is variant` for a value whose constructor is not known, as the match
+/// `match term { variant(..) => true, other(..) => false, .. }`. The payloads
+/// are the match's own binders, so beside a live state no name is invented for
+/// them ([`ExecutionBudget::beside_live_state`]).
+pub(in crate::kernel) fn variant_test_match(
+    state: &ExecutionState,
+    term: &AlgebraicTerm,
+    variant: &str,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Option<SpecValue>> {
+    let arms = term
+        .algebraic_type
+        .variants()
+        .iter()
+        .map(|schema| {
+            variant_arm(schema, |_| {
+                SpecExpression::value(ProgramValue::bool_constant(schema.name == variant))
+            })
+        })
+        .collect();
+    evaluate_algebraic_match(state, term, arms, assumptions, budget)
+}
+
+/// The arm `variant(_0, .., _n) => body`.
+fn variant_arm(
+    variant: &AlgebraicVariantType,
+    body: impl FnOnce(&[BindingName]) -> SpecExpression,
+) -> SpecAlgebraicMatchArm {
     let bindings = (0..variant.fields.len())
         .map(|component| BindingName::from(format!("_{component}")))
         .collect::<Vec<_>>();
-    let projection = SpecExpression::AlgebraicMatch {
+    SpecAlgebraicMatchArm {
+        variant: variant.name.clone(),
+        body: body(&bindings),
+        bindings,
+        binding_types: variant.fields.clone(),
+    }
+}
+
+/// The match on `term` as one value, `None` when it has none on the path.
+fn evaluate_algebraic_match(
+    state: &ExecutionState,
+    term: &AlgebraicTerm,
+    arms: Vec<SpecAlgebraicMatchArm>,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Option<SpecValue>> {
+    let matched = SpecExpression::AlgebraicMatch {
         scrutinee: Box::new(SpecAlgebraicExpression {
             algebraic_type: term.algebraic_type.clone(),
             node: SpecAlgebraicExpressionNode::ProgramValue(Box::new(SpecExpression::value(
                 ProgramValue::Parameter(Box::new(term.clone())),
             ))),
         }),
-        arms: vec![SpecAlgebraicMatchArm {
-            variant: variant.name.clone(),
-            body: SpecExpression::ProgramExpression(ProgramExpression::Variable(
-                bindings[index].clone(),
-            )),
-            bindings,
-            binding_types: variant.fields.clone(),
-        }],
+        arms,
     };
     let mut paths = evaluate_spec_expression_paths_with_bindings(
         state,
-        &projection,
+        &matched,
         assumptions,
         &BTreeMap::new(),
         budget,

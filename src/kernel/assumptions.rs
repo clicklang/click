@@ -4719,6 +4719,13 @@ impl PureFactContext {
         self.equality_graph.address_class(address)
     }
 
+    /// The class of the number `pointer` has as an address. Pointers that only a
+    /// comparison in the program found equal share it.
+    pub(in crate::kernel) fn numeric_address_class(&self, pointer: &Address) -> u64 {
+        crate::instrumentation::record_deterministic_work(1);
+        self.equality_graph.numeric_address_class(pointer)
+    }
+
     /// Files the padded objects `state` holds under their names in this
     /// context, as a lookup of one does. What a lookup files in a clone is lost
     /// with it, so a context kept from step to step asks for it itself.
@@ -7051,6 +7058,18 @@ impl PureFactContext {
     /// bounds cover the member, the fact an entry requirement assumes.
     pub(crate) fn claim_member_coverage(self) -> Self {
         self.with_reasoning_policy(ReasoningPolicy::CLAIM_MEMBER_COVERAGE)
+    }
+
+    /// Evaluate the subtraction `defined(b - a)` claims. The claim is that one
+    /// fact however the two pointers are written, so it raises as written; a
+    /// subtraction a program performs owes bounds on offsets from one origin.
+    pub(in crate::kernel) fn claim_pointer_distance(self) -> Self {
+        self.with_reasoning_policy(ReasoningPolicy::CLAIM_POINTER_DISTANCE)
+    }
+
+    pub(in crate::kernel) fn claims_pointer_distance(&self) -> bool {
+        self.reasoning_policy
+            .contains(ReasoningPolicy::CLAIM_POINTER_DISTANCE)
     }
 
     pub(in crate::kernel) fn assume_clause_places(self) -> Self {

@@ -2729,12 +2729,14 @@ mod expansion_tests;
 mod fold_body_tests;
 mod imported_contract_tests;
 mod loop_tests;
+mod member_padding_tests;
 mod project_tests;
 mod rust_literals;
 mod rust_slice_functions;
 #[path = "../scaling_tests/surface/tests/scaling_tests.rs"]
 mod scaling_tests;
 mod shared_entry_reads;
+mod shared_inputs;
 mod spelling_invariance_tests;
 #[path = "../scaling_tests/surface/tests/step_shape_scaling_tests.rs"]
 mod step_shape_scaling_tests;
@@ -2742,6 +2744,7 @@ mod struct_member_values;
 mod surface_syntax;
 mod tactic_call_syntax;
 mod tactic_tests;
+mod wide_member_index_tests;
 mod width_uniformity;
 
 #[test]

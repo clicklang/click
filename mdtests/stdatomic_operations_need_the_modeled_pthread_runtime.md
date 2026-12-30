@@ -1,6 +1,6 @@
-# C11 atomic operations need the modeled-pthread runtime
+# One-shot publication needs the modeled-pthread runtime
 
-Click's `<stdatomic.h>` projection declares the atomic operations for every
+Click's `<stdatomic.h>` projection declares the publication operations for every
 user-space target, but only the modeled-pthread runtime gives them meaning.
 Without it, a proof that reaches one is refused by name rather than as an
 undefined function.
@@ -26,5 +26,5 @@ void publish(struct channel *channel) {
 ```
 
 ```expect
-fail: `atomic_store_explicit` is declared by Click's `<stdatomic.h>` projection, but only the modeled-pthread thread runtime models C11 atomic operations
+fail: `atomic_store_explicit` is declared by Click's `<stdatomic.h>` projection, but one-shot publication requires the modeled-pthread runtime
 ```

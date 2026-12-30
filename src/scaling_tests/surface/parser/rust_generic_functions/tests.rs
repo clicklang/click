@@ -152,6 +152,7 @@ fn collection_cleanup_indexes_the_impl_heads_and_only_copies_the_guard() {
                 &functions,
                 &methods,
                 &BTreeMap::new(),
+                &BTreeMap::new(),
                 &mut callbacks,
             )
         });
@@ -261,6 +262,7 @@ fn nested_element_cleanup_visits_shared_unguarded_payloads_once() {
                     &functions,
                     &BTreeMap::new(),
                     &enums,
+                    &BTreeMap::new(),
                     &mut callbacks,
                 )
             });
