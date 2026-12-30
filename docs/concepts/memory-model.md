@@ -378,8 +378,11 @@ parameter, or memory it owns or views. The separation of a live object from a
 freed block or an ended local is refused
 (`mdtests/a_separation_from_a_freed_block_is_refused.md`), as is that of bytes
 outside a view that may be empty
-(`mdtests/a_possibly_empty_view_does_not_make_its_pointer_live.md`). State it while both
-are alive (`mdtests/a_separation_of_living_objects_outlives_them.md`). A local
+(`mdtests/a_possibly_empty_view_does_not_make_its_pointer_live.md`). State it
+while both are alive
+(`mdtests/a_separation_of_living_objects_outlives_them.md`), and for an
+element of a viewed range at a symbolic index, state the whole range first
+(`mdtests/an_indexed_element_is_separated_through_the_whole_range.md`). A local
 whose address the function never takes is separate from every other object at
 any point.
 
