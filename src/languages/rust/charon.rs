@@ -859,11 +859,7 @@ impl Adapter<'_> {
                     .get(&id)
                     .ok_or_else(|| self.unmodeled_call(callee))?
                     .clone();
-                for ty in types.iter().flatten() {
-                    if let Some(spelling) = ty.resource_type_name() {
-                        super::names::push_type_argument(&mut name, &spelling);
-                    }
-                }
+                push_type_arguments(&mut name, types.iter());
                 name
             }
         };
@@ -901,7 +897,9 @@ impl Adapter<'_> {
 
     /// The importer name of the function at `name`, with the `impl` type of
     /// a generic struct's method at `arguments`, `<impl Cell<i32>>::get`, or
-    /// at its own parameters when there are none, `<impl Cell<T>>::get`.
+    /// at its own parameters when there are none, `<impl Cell<T>>::get`. The
+    /// arguments after the block's are the method's own, which end the name:
+    /// `<impl Cell<i32>>::put<u8>` is not `<impl Cell<i32>>::put<u64>`.
     fn qualified_function_name_at(
         &self,
         name: &a::Name,
@@ -914,6 +912,7 @@ impl Adapter<'_> {
             return Err(unsupported("qualified function crate identity"));
         }
         let mut encoded = super::names::qualified_name([]);
+        let mut block_parameters = 0;
         for part in &name.name {
             match part {
                 a::PathElem::Ident(n, d) if d.is_zero() => {
@@ -953,13 +952,28 @@ impl Adapter<'_> {
                         super::names::push_type_argument(&mut record, &spelling);
                     }
                     super::names::push_impl_type(&mut encoded, &record);
+                    block_parameters = binder.params.types.iter().count();
                 }
                 _ => return Err(unsupported("qualified function path component")),
             }
         }
+        push_type_arguments(
+            &mut encoded,
+            arguments.unwrap_or_default().iter().skip(block_parameters),
+        );
         Ok(encoded)
     }
 }
+
+/// Ends an instance's name with its type arguments. A callable parameter,
+/// `F: Fn(i32) -> i32`, is not one: it has no type resource, and a call of
+/// the instance passes the function itself.
+fn push_type_arguments<'a>(name: &mut String, types: impl Iterator<Item = &'a Option<Type>>) {
+    for spelling in types.flatten().filter_map(Type::resource_type_name) {
+        super::names::push_type_argument(name, &spelling);
+    }
+}
+
 fn local_trait_method(
     f: &a::FunDecl,
     imp: &a::TraitImpl,
