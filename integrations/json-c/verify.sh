@@ -86,7 +86,6 @@ case $2 in
     tokener-utf8)
         source_file=json_tokener.c
         source_options='{"projection": "dependency-closure", "functions": ["json_tokener_validate_utf8"]}'
-        native_headers=1
         ;;
     tokener-accessors)
         source_file=json_tokener.c

@@ -84,12 +84,15 @@ pub(super) struct Library {
 
 // The catalog uses the same types and qualifiers as an imported signature.
 // Initialize it once, after the interned pointer constructors are available.
-static LIBRARIES: LazyLock<[Library; 5]> = LazyLock::new(|| {
+static LIBRARIES: LazyLock<[Library; 7]> = LazyLock::new(|| {
     use InterfaceType::{Float32, Float64, Int32, UInt64, Void};
     use allocator::{CALLOC, FREE, MALLOC, REALLOC};
     let arg = |ty| CallbackParameter::new(ty, false);
     let read_only = |ty: InterfaceType| CallbackParameter::new(ty.ptr(), true);
     let size_t = UInt64(LongRank::Long);
+    let char = InterfaceType::Char(PlainChar::Signed);
+    // `locale_t`, by the tag its header gives it.
+    let locale = InterfaceType::struct_type("__locale_struct").ptr();
     [
         Library {
             header: "string.h",
@@ -133,6 +136,40 @@ static LIBRARIES: LazyLock<[Library; 5]> = LazyLock::new(|| {
                     "size_t strlen(const char *s)",
                     size_t,
                     vec![read_only(InterfaceType::Char(PlainChar::Signed))],
+                ),
+            ],
+        },
+        Library {
+            header: "strings.h",
+            module: Some("library/c/strings.interface.click"),
+            functions: vec![function(
+                "strncasecmp",
+                "int strncasecmp(const char *s1, const char *s2, size_t n)",
+                Int32,
+                vec![read_only(char), read_only(char), arg(size_t)],
+            )],
+        },
+        Library {
+            header: "locale.h",
+            module: Some("library/c/locale.interface.click"),
+            functions: vec![
+                function(
+                    "newlocale",
+                    "struct __locale_struct *newlocale(int category_mask, const char *name, struct __locale_struct *base)",
+                    locale,
+                    vec![arg(Int32), read_only(char), arg(locale)],
+                ),
+                function(
+                    "duplocale",
+                    "struct __locale_struct *duplocale(struct __locale_struct *locale)",
+                    locale,
+                    vec![arg(locale)],
+                ),
+                function(
+                    "freelocale",
+                    "void freelocale(struct __locale_struct *locale)",
+                    Void,
+                    vec![arg(locale)],
                 ),
             ],
         },
@@ -227,9 +264,8 @@ pub(super) fn implies(header: &CFunctionHeader, attribute: &str) -> bool {
     declared(header).is_some_and(|(_, function)| {
         function.compatible(header)
             && match function.name {
-                "memcpy" | "memmove" | "memset" | "memcmp" | "strcmp" | "strlen" => {
-                    attribute == "nonnull"
-                }
+                "memcpy" | "memmove" | "memset" | "memcmp" | "strcmp" | "strlen"
+                | "strncasecmp" => attribute == "nonnull",
                 "fabs" | "fabsf" | "__errno_location" => attribute == "const",
                 "__builtin_abort" => attribute == "noreturn",
                 _ => false,

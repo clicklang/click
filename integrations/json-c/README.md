@@ -267,9 +267,9 @@ integrations/json-c/verify.sh json-c tokener-utf8
 integrations/json-c/verify.sh json-c tokener-accessors
 ```
 
-Because `json_tokener.c` includes `<locale.h>` and `<strings.h>`, these proofs
-import `json_tokener.c` with GCC's native `-isystem` headers (following the
-same pattern as `integrations/cjson/verify.sh`).
+The first proof imports `json_tokener.c` with Click's modeled system headers.
+The second uses GCC's native `-isystem` headers, as
+`integrations/cjson/verify.sh` does.
 
 - [UTF-8 validator](tokener-utf8.click) verifies `json_tokener_validate_utf8`
   with no external assumptions: when `*nBytes == 0`, ASCII bytes (`< 0x80`)

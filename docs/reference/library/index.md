@@ -51,8 +51,10 @@ how far it is trusted:
 | [Formatted output contracts](#formatted-output-contracts) | C calls to `fprintf`, `printf` or `snprintf` | C library interface |
 | [`click::c::assert`](#clickcassert) | C declaration or call of `__builtin_abort` | C library interface |
 | [`click::c::errno`](#clickcerrno) | C declaration or call of `__errno_location` | C library interface |
+| [`click::c::locale`](#clickclocale) | `import click::c::locale;`, or when the C declares or calls a modeled locale function | C library interface |
 | [`click::c::math`](#clickcmath) | C declaration or call of a modeled math function | C library interface |
 | [`click::c::string`](#clickcstring) | `import click::c::string;`, or when the C declares or calls a modeled string function | C library interface and specification |
+| [`click::c::strings`](#clickcstrings) | `import click::c::strings;`, or when the C declares or calls `strncasecmp` | C library interface |
 | [`click::cpp::vector_state`](#c-standard-library-interfaces) | `import click::cpp::vector_state;` | specification |
 | [C++ standard library interfaces](#c-standard-library-interfaces), `library/cpp/` (not a module) | when a C++ import calls one of its functions | C++ library interface |
 | [`click::rust::i8` ... `click::rust::usize`](#clickrusti8-through-clickrustusize) | `import click::rust::u32;`; named by path in Rust core-method contracts | specification |
@@ -9011,6 +9013,102 @@ The glibc accessor `int *__errno_location(void)` returns a nonnull address.
 The contract gives no access permission or identity guarantee across calls.
 Verification of reads, writes, and library calls that set `errno` needs a
 model of the calling thread's cell and its effects.
+
+## `click::c::strings`
+
+`library/c/strings.interface.click` covers the modeled `<strings.h>`.
+
+### `strings::bounded_at`
+
+```click
+resource bounded_at(p: const uint8*, max: uint64, len: uint64) {
+    owns p[0u64..len];
+    fact len <= max;
+    fact len == max or 0u64 < len;
+    fact forall (k: uint64) {
+        k < len and to_integer(k) + 1 == to_integer(len) and len < max implies p[k] == '\0'
+    };
+}
+```
+
+The bytes a comparison of at most `max` bytes may read: `max` of them, or those
+through a terminator before that.
+
+### `strncasecmp`
+
+```click
+int32 strncasecmp(const uint8* left, const uint8* right, uint64 n) {
+    let a: uint64;
+    let b: uint64;
+    requires left != 0;
+    requires right != 0;
+    views bounded_at(left, n, a);
+    views bounded_at(right, n, b);
+    ensures bytes::same_content(left, a, right, b) implies result == 0;
+}
+```
+
+Neither pointer may be null, even when `n` is zero. Equal text compares equal in
+every locale. Which other letters do depends on the locale, so a zero result
+does not say that the two texts match ignoring ASCII case.
+
+**Verified use:** `mdtests/strncasecmp_of_equal_text_is_zero.md`.
+`mdtests/strncasecmp_requires_readable_bytes.md` checks the required views.
+
+## `click::c::locale`
+
+`library/c/locale.interface.click` covers the locale objects of the modeled
+`<locale.h>`. No contract installs a locale: the header leaves out `uselocale`
+and `setlocale`.
+
+### `locale::locale_object`, `locale::locale_or_null` and `locale::base_after`
+
+```click
+abstract resource locale_object(l: struct __locale_struct *);
+
+// A locale object, or nothing for the null locale.
+resource locale_or_null(l: struct __locale_struct *) {
+    if l != 0 {
+        owns locale_object(l);
+    }
+}
+
+// What `newlocale` leaves of `base`: all of it, if it returned null.
+resource base_after(base: struct __locale_struct *, made: struct __locale_struct *) {
+    if made == 0 {
+        owns locale_or_null(base);
+    }
+}
+```
+
+`locale_object` is a locale the program must free or pass on.
+
+### `newlocale`, `duplocale` and `freelocale`
+
+```click
+struct __locale_struct *newlocale(int32 category_mask, const uint8* name, struct __locale_struct *base) {
+    let n: uint64;
+    views string::cstr_at(name, n);
+    consumes locale_or_null(base);
+    produces locale_or_null(result);
+    produces base_after(base, result);
+}
+
+struct __locale_struct *duplocale(struct __locale_struct *l) {
+    views locale_object(l);
+    produces locale_or_null(result);
+}
+
+void freelocale(struct __locale_struct *l) {
+    consumes locale_object(l);
+}
+```
+
+After a `newlocale` call, test the result and unfold both returned resources in
+each arm. `duplocale` does not accept `LC_GLOBAL_LOCALE`.
+
+**Verified use:** `mdtests/a_locale_object_is_duplicated_and_freed.md`.
+`mdtests/a_locale_object_is_not_freed_twice.md` refuses a second free.
 
 ## `click::c::math`
 

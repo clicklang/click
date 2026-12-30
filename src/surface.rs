@@ -812,6 +812,14 @@ const CLICK_LIBRARY_MODULES: &[(&str, &str)] = &[
         include_str!("../library/c/errno.interface.click"),
     ),
     (
+        "library/c/strings.interface.click",
+        include_str!("../library/c/strings.interface.click"),
+    ),
+    (
+        "library/c/locale.interface.click",
+        include_str!("../library/c/locale.interface.click"),
+    ),
+    (
         "library/c/assert.interface.click",
         include_str!("../library/c/assert.interface.click"),
     ),
