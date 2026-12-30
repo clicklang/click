@@ -8602,7 +8602,7 @@ fn charon_composable_drop_checks_the_active_payload_and_every_live_element() {
             "fn composable_drop::batch<",
             "fn drop_glue(self) {",
             "fn drop_glue(self) { consumes composable_drop::Cleanup<T>(self);",
-            "collection element cleanup requires",
+            "consuming cleanup requires",
         ),
     ] {
         let invalid = source.replacen(before, after, 1);
@@ -9708,118 +9708,6 @@ fn charon_owned_generics_move_what_a_value_owns() {
             && !output.contains("panicked"),
         "dropping a `Wrap<T>` consumes `T(w.value)`: {output}"
     );
-}
-
-// Generic code drops an abstract `T` by `mem::drop<T>`, whose contract says
-// nothing about memory, so a caller cannot instantiate `T` at a struct whose
-// drop runs the crate's own code: `discard(Guard { slot })` sets `*slot` to
-// 42, and `*slot == 5` was accepted. The same drop written where its contract
-// is seen, `drop(g)`, proves 42 and not 5.
-#[test]
-#[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: live Charon extraction of refused generic instances"]
-fn charon_generic_code_refuses_types_whose_drop_runs_crate_code() {
-    const GUARD: &str = "pub struct Guard<'a> { slot: &'a mut i32 }
-        impl Drop for Guard<'_> { fn drop(&mut self) { *self.slot = 42; } }
-        pub struct Held { cell: Box<u32> }
-        pub fn discard<T>(x: T) { let _ = x; }
-        pub fn set<T>(r: &mut T, x: T) { *r = x; }
-        pub struct Wrap<T> { value: T }
-        pub enum Cleanup<T> { First(Box<T>), Last(Box<T>) }
-        impl<T> Drop for Cleanup<T> { fn drop(&mut self) {} }
-        pub enum Envelope<U> { First(Cleanup<U>), Other }
-    ";
-    let project = |body: &str| {
-        let p = Project::isolated(&format!("{GUARD}{body}"));
-        fs::write(
-            p.project_file(),
-            r#"{"units": {"guarded": {"language": "rust", "sources": {"borrow.rs": {}},
-                "crate": {"name": "guarded", "edition": "2021", "features": [],
-                    "roots": ["guarded::caller"], "files": ["borrow.rs"]}}}}"#,
-        )
-        .unwrap();
-        p
-    };
-    for (body, instance) in [
-        (
-            "pub fn caller(slot: &mut i32) { *slot = 5; discard(Guard { slot }); }",
-            "`Guard`",
-        ),
-        (
-            "pub fn caller(slot: &mut i32) { *slot = 5; discard(Box::new(Guard { slot })); }",
-            "`Box<Guard",
-        ),
-        (
-            "pub fn caller(slot: &mut i32, other: &mut i32) {
-                *slot = 5;
-                let mut g = Guard { slot };
-                set(&mut g, Guard { slot: other });
-            }",
-            "`Guard`",
-        ),
-        (
-            "pub fn caller(slot: &mut i32) { *slot = 5; let w = Wrap { value: Guard { slot } }; }",
-            "`Guard`",
-        ),
-        (
-            "pub fn caller(x: u32) { discard(Held { cell: Box::new(x) }); }",
-            "`Held`",
-        ),
-        (
-            "pub fn caller<T>(x: Cleanup<T>) { discard(x); }",
-            "`Cleanup<T>`",
-        ),
-        // The unused default could be dropped within this library call.
-        (
-            "pub fn caller<T>(x: Option<Cleanup<T>>, y: Cleanup<T>) -> Cleanup<T> {
-                x.unwrap_or(y)
-            }",
-            "`Cleanup<T>`",
-        ),
-        (
-            "pub fn caller<T>(xs: Vec<Cleanup<T>>) { discard(xs); }",
-            "`Vec<Cleanup<T>",
-        ),
-        // A checked collection drop does not make an opaque drop<T>
-        // aware of the preconditions on a nested payload.
-        (
-            "pub fn caller<T>(xs: Vec<Option<Cleanup<T>>>) { discard(xs); }",
-            "`Vec<Option<Cleanup<T>",
-        ),
-        (
-            "pub fn caller<T>(xs: Vec<Option<Vec<Cleanup<T>>>>) { discard(xs); }",
-            "`Vec<Option<Vec<Cleanup<T>",
-        ),
-        (
-            "pub fn caller<T>(xs: Vec<Envelope<T>>) { discard(xs); }",
-            "`Vec<Envelope<T>",
-        ),
-    ] {
-        let error = project(body).refresh().unwrap_err();
-        assert!(
-            error.contains(&format!("type parameter instantiated at {instance}")),
-            "{body}: {error}"
-        );
-    }
-
-    let p =
-        project("pub fn caller(slot: &mut i32) { *slot = 5; let g = Guard { slot }; drop(g); }");
-    p.refresh().unwrap();
-    let sidecar = |value: &str| {
-        format!(
-            "verifying \"borrow.rs\";
-            impl Drop for guarded::Guard {{ fn drop(&mut self) {{
-                requires separate(memory(*self), memory(self.slot[0..1]));
-                owns self.slot; owns *self.slot;
-                ensures self.slot == old(self.slot); ensures *self.slot == 42;
-            }} }}
-            fn guarded::caller(slot: &mut i32) {{ ensures *slot == {value}; }}"
-        )
-    };
-    let prepared = p.prepared().unwrap();
-    ProgramVerificationSession::new_program_prepared(&sidecar("42"), &prepared)
-        .unwrap_or_else(|error| panic!("{error:?}"));
-    assert!(ProgramVerificationSession::new_program_prepared(&sidecar("5"), &prepared).is_err());
 }
 
 const BORROWED_BOX_SIDECAR: &str =
@@ -12731,6 +12619,8 @@ mod capturing_closures;
 mod closures;
 #[path = "rust_import/core_methods.rs"]
 mod core_methods;
+#[path = "rust_import/destructor_effects.rs"]
+mod destructor_effects;
 #[path = "rust_import/early_exits.rs"]
 mod early_exits;
 #[path = "rust_import/enumerate.rs"]

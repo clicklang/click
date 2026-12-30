@@ -7,6 +7,10 @@ indexed Vec in "library/rust/vec.click" length click::rust::vec::len element cli
 layout Vec global 3 words;
 indexed VecDeque in "library/rust/deque.click" length click::rust::deque::count element click::rust::deque::item cleanup VecDeque::drop;
 
+// The operation can move its type arguments without invoking their
+// destructors. Its contract still describes all reads and writes.
+no_drop mem::swap;
+
 // A total, read-only projection of the entry value.
 observer Vec::len;
 observer VecDeque::len;

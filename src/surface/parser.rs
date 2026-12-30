@@ -612,6 +612,8 @@ pub(in crate::surface) struct ProgramLayouts {
     /// its parameters' names as a head writes them: it has the generic
     /// function's contract at those types.
     pub(in crate::surface) rust_generic_instances: Vec<GenericInstance>,
+    pub(in crate::surface) rust_generic_drops:
+        std::sync::Arc<crate::languages::rust::schema::GenericDrops>,
     /// Concrete types whose compiler-provided destructor uses a generic contract.
     pub(in crate::surface) rust_destructor_instances:
         Vec<crate::languages::rust::names::RustDestructor>,
@@ -2596,6 +2598,7 @@ impl Parser {
                 &function_instances,
                 &impl_instances,
                 &layouts.rust_enums,
+                &layouts.rust_generic_drops,
                 &mut parser.interface_callbacks,
             )?;
             // A generic resource is written out at each type argument list

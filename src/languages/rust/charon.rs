@@ -14,6 +14,7 @@ mod core_methods;
 mod drop_types;
 mod enum_values;
 mod enumerate;
+mod generic_drops;
 #[cfg(test)]
 mod option_take_tests;
 mod option_try;
@@ -703,9 +704,16 @@ pub(super) fn expiry_declaration(
     )
 }
 
+// All deferred instances in one body share the caller's binders.
+type ParameterScope = std::rc::Rc<[Option<Type>]>;
+
 impl Adapter<'_> {
-    fn with_callable_parameters<R>(&self, types: Vec<Option<Type>>, read: impl FnOnce() -> R) -> R {
-        let previous = self.callable_parameters.replace(types);
+    fn with_callable_parameters<R>(
+        &self,
+        types: impl Into<ParameterScope>,
+        read: impl FnOnce() -> R,
+    ) -> R {
+        let previous = self.callable_parameters.replace(types.into());
         let spellings = self.parameter_spellings.take();
         let result = read();
         self.parameter_spellings.replace(spellings);
@@ -756,7 +764,7 @@ impl Adapter<'_> {
         &self,
         callee_parameters: &[Option<Type>],
         pointer: &a::FnPtr,
-    ) -> Result<Option<Vec<Option<Type>>>, String> {
+    ) -> Result<Option<generic_drops::Instantiation>, String> {
         if !callee_parameters
             .iter()
             .any(|parameter| matches!(parameter, Some(Type::Parameter { .. })))
@@ -766,12 +774,17 @@ impl Adapter<'_> {
         if pointer.generics.types.len() != callee_parameters.len() {
             return Err(unsupported("generic call of a different arity"));
         }
-        callee_parameters
+        let mut checked = BTreeSet::new();
+        let types = callee_parameters
             .iter()
             .zip(pointer.generics.types.iter())
-            .map(|(parameter, argument)| match parameter {
+            .enumerate()
+            .map(|(slot, (parameter, argument))| match parameter {
                 Some(Type::Parameter { .. }) => {
-                    let ty = self.type_argument(argument)?;
+                    if self.drop_runs_crate_code(argument) {
+                        checked.insert(slot);
+                    }
+                    let ty = self.ty(argument)?;
                     if ty.resource_type_name().is_none() {
                         return Err(unsupported(
                             "generic call at a type without a resource spelling",
@@ -781,8 +794,8 @@ impl Adapter<'_> {
                 }
                 other => Ok(other.clone()),
             })
-            .collect::<Result<Vec<_>, _>>()
-            .map(Some)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Some(generic_drops::Instantiation { types, checked }))
     }
 
     /// A generic callee's parameter and result types with its type
@@ -792,7 +805,7 @@ impl Adapter<'_> {
         callee: &a::FunDecl,
         types: &[Option<Type>],
     ) -> Result<(Vec<Type>, Type), String> {
-        self.with_callable_parameters(types.to_vec(), || {
+        self.with_callable_parameters(types, || {
             let inputs = self.parameter_types(callee.signature.inputs.iter())?;
             Ok((inputs, self.ty(&callee.signature.output)?))
         })
@@ -837,7 +850,7 @@ impl Adapter<'_> {
                     .trait_impls
                     .get(impl_ref.id)
                     .ok_or_else(|| unsupported("missing trait implementation"))?;
-                let (name, _) = self.with_callable_parameters(types.to_vec(), || {
+                let (name, _) = self.with_callable_parameters(types, || {
                     self.trait_impl_method_names(callee, imp, trait_ref.id, *item_id)
                 })?;
                 name
@@ -1086,7 +1099,7 @@ struct Adapter<'a> {
     closure_captures: BTreeMap<a::TypeDeclId, Vec<closures::Capture>>,
     /// The callable type of each type parameter of the function being
     /// adapted, `F: Fn(i32) -> i32`, by its index; `None` for one that is not.
-    callable_parameters: std::cell::RefCell<Vec<Option<Type>>>,
+    callable_parameters: std::cell::RefCell<ParameterScope>,
     /// How the recorded instances spell those types, while the fields of a
     /// generic struct's instance are read.
     parameter_spellings: std::cell::RefCell<Vec<Option<String>>>,
@@ -1105,6 +1118,8 @@ struct Adapter<'a> {
     /// generic function and the type each of its type parameters takes.
     generic_instances:
         std::cell::RefCell<BTreeMap<GenericInstanceTarget, (a::FunDeclId, Vec<Option<Type>>)>>,
+    /// Discharge these once all the selected generic bodies are known.
+    drop_requests: std::cell::RefCell<BTreeMap<String, generic_drops::Request>>,
     /// Each crate trait instance's type arguments after `Self`, as they were
     /// when it was named.
     instance_types: std::cell::RefCell<BTreeMap<String, Vec<Type>>>,
@@ -1408,7 +1423,7 @@ impl Adapter<'_> {
             // elements' variant fields and nested sequences.
             // Other elements obey the ordinary abstract drop restrictions.
             a::TyKind::Adt(_) if let Some((owner, element)) = self.indexed_type(t) => {
-                let element = self.collection_element(element)?;
+                let element = self.composable_type(element)?;
                 if !element.is_scalar()
                     && !element.is_algebraic_value()
                     && !matches!(element, Type::Parameter { .. } | Type::Box { .. })
@@ -1916,10 +1931,9 @@ impl Adapter<'_> {
             _ => out::ValueDrop::Nothing,
         })
     }
-    /// The type `ty` as an argument for an abstract type parameter. Generic
-    /// code drops such a value by `mem::drop<T>`, whose contract consumes
-    /// `T(x)` and states no other effect, so a type whose drop runs a crate
-    /// `Drop` or record glue is refused: a caller would not see it.
+    /// A type argument where only abstract destruction is available.
+    /// The contract of `mem::drop<T>` consumes `T(x)` and states no other
+    /// effect. Sites that can account for user code use composable_type.
     fn type_argument(&self, ty: &a::Ty) -> Result<Type, String> {
         if self.drop_runs_crate_code(ty) {
             return Err(unsupported(&format!(
@@ -3667,19 +3681,20 @@ impl BodyAdapter<'_, '_> {
                     // compared with them.
                     let callee_parameters =
                         self.adapter.callable_type_parameters(&callee.generics)?;
-                    // A call of a generic function at scalar types calls its
-                    // instance there, whose types are the call's.
+                    // Use the same instantiation for types and destruction.
                     let instantiation = self.adapter.call_instantiation(&callee_parameters, ptr)?;
-                    let callee_inputs = match &instantiation {
-                        Some(types) => self.adapter.signature_types_at(callee, types)?.0,
-                        None => self.adapter.callee_signature_types(callee)?,
-                    };
-                    let callee_output = match &instantiation {
-                        Some(types) => self.adapter.signature_types_at(callee, types)?.1,
-                        None if self.adapter.crate_mode => {
-                            self.adapter.ty(&callee.signature.output)?
+                    let (callee_inputs, callee_output) = match &instantiation {
+                        Some(instance) => {
+                            self.adapter.signature_types_at(callee, &instance.types)?
                         }
-                        None => Type::Unit,
+                        None => (
+                            self.adapter.callee_signature_types(callee)?,
+                            if self.adapter.crate_mode {
+                                self.adapter.ty(&callee.signature.output)?
+                            } else {
+                                Type::Unit
+                            },
+                        ),
                     };
                     if self.adapter.crate_mode
                         && (call.args.len() != callee_inputs.len()
@@ -3801,8 +3816,13 @@ impl BodyAdapter<'_, '_> {
                             });
                         }
                     }
-                    let function = match &instantiation {
-                        Some(types) => self.adapter.generic_instance(id, callee, types)?,
+                    let function = match instantiation {
+                        Some(instance) => {
+                            let name =
+                                self.adapter.generic_instance(id, callee, &instance.types)?;
+                            instance.request(self, &name, id, call, t.span);
+                            name
+                        }
                         None => self
                             .adapter
                             .functions
@@ -4001,12 +4021,13 @@ pub(super) fn decode_with_interfaces(
         closure_calls: BTreeMap::new(),
         user_iterator_nexts: BTreeSet::new(),
         closure_captures: BTreeMap::new(),
-        callable_parameters: std::cell::RefCell::new(Vec::new()),
+        callable_parameters: std::cell::RefCell::default(),
         parameter_spellings: std::cell::RefCell::default(),
         copy_parameters: std::cell::RefCell::new(BTreeSet::new()),
         trait_impl_methods: BTreeMap::new(),
         trait_instances: std::cell::RefCell::default(),
         generic_instances: std::cell::RefCell::default(),
+        drop_requests: std::cell::RefCell::default(),
         instance_types: std::cell::RefCell::default(),
         generic_records: BTreeMap::new(),
         record_instances: std::cell::RefCell::default(),
@@ -4488,6 +4509,7 @@ pub(super) fn decode_with_interfaces(
         .collect::<BTreeSet<_>>();
     // Each source file parsed once, for its functions' statements as written.
     let mut parsed_files = BTreeMap::<usize, Option<syn::File>>::new();
+    let mut effects = generic_drops::Index::default();
     for (id, name) in &adapter.functions {
         if function_indices
             .insert(name.as_str(), functions.len())
@@ -4509,7 +4531,7 @@ pub(super) fn decode_with_interfaces(
         }
         // An `impl Fn` parameter's type is the callable its bound names.
         *adapter.callable_parameters.borrow_mut() =
-            adapter.callable_type_parameters(&f.generics)?;
+            adapter.callable_type_parameters(&f.generics)?.into();
         *adapter.copy_parameters.borrow_mut() = adapter.copy_type_parameters(&f.generics);
         // Preserve the compiler signature but never adapt the CFG of a
         // function covered by a project interface.
@@ -4912,6 +4934,9 @@ pub(super) fn decode_with_interfaces(
                 terminator,
             });
         }
+        if !f.generics.types.is_empty() && matches!(f.src, a::FunSource::Normal) {
+            effects.record(&adapter, *id, body, &blocks);
+        }
         ranges::check_inclusive_indices(&blocks)?;
         let object_bindings = traits::wrap_object_coercions(&mut blocks, coercions)?;
         protocol::split_next_branches(&mut blocks)?;
@@ -5045,6 +5070,7 @@ pub(super) fn decode_with_interfaces(
         });
     }
     adapter.scalar_iteration = false;
+    let generic_drops = effects.instantiate(&adapter, source)?;
     // Each crate trait's methods are external functions, whose contracts are
     // the interfaces. A call through the trait reaches whichever
     // implementation the value has, so every one must be imported, to be
@@ -5157,7 +5183,7 @@ pub(super) fn decode_with_interfaces(
                 continue;
             }
             let declarations = adapter.fields(id)?;
-            let instance = arguments.into_iter().map(Some).collect();
+            let instance = arguments.into_iter().map(Some).collect::<ParameterScope>();
             let concrete = spellings.iter().all(Option::is_some);
             let field_types = adapter.with_callable_parameters(instance, || {
                 adapter.parameter_spellings.replace(spellings);
@@ -5230,6 +5256,7 @@ pub(super) fn decode_with_interfaces(
         records,
         enums,
         enum_templates,
+        generic_drops,
         value_layouts: adapter
             .value_layouts
             .into_inner()
