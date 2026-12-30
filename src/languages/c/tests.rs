@@ -15647,22 +15647,19 @@ fn call_result_postfix_lvalue_statements_are_supported() {
         error.message()
     );
 
-    let error = parse_tu(
+    // The cast types the allocation. A write through its unchecked result is
+    // refused by verification, in
+    // `mdtests/a_write_through_an_unchecked_allocation_call_is_refused.md`.
+    parse_tu(
         r#"
         struct box { int value; };
         void *malloc(unsigned long);
-        void bad(void) {
+        void store(void) {
             ((struct box *)malloc(4))->value = 1;
         }
         "#,
     )
-    .map(|_| ())
-    .expect_err("allocator call in postfix lvalue must remain rejected");
-    assert!(
-        error.message().contains("statement form"),
-        "expected statement-form allocator refusal, got: {}",
-        error.message()
-    );
+    .expect("a cast allocator call in a postfix lvalue should parse and lower");
 }
 
 #[test]
