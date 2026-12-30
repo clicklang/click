@@ -8872,6 +8872,16 @@ impl ResourceContext {
             .filter(move |name: &&str| last.replace(*name) != Some(*name))
     }
 
+    /// The families of the owned resources with fields here, in name order.
+    pub(in crate::kernel) fn owned_instance_families(&self) -> impl Iterator<Item = &str> {
+        self.storage
+            .index
+            .instance_shapes
+            .keys()
+            .map(|(name, _)| name.as_str())
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+    }
+
     /// Whether an owned resource, folded or abstract, may own a block that only
     /// its body names, or that a call moved into it. `folded`
     /// answers for a defined family; each family costs one question.

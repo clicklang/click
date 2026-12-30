@@ -15468,7 +15468,7 @@ void f(int32* e{boxes}{}) {{
         .iter()
         .filter_map(|event| match event {
             VerificationEvent::OperationFinished { name, work, .. }
-                if name == "earlier names of given up blocks" =>
+                if name == "other names of given up blocks" =>
             {
                 Some(*work)
             }
