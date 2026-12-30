@@ -2828,6 +2828,61 @@ fn a_read_of_too_many_copies_counts_as_freed() {
     assert!(works[5] <= works[2] + 64, "{works:?}");
 }
 
+/// The same for a pointer that calls copied by bytes from cell to cell. Each
+/// copy is followed as a read of its source, so a long chain does not run out
+/// of steps before it runs out of copies.
+#[test]
+fn a_read_of_too_many_byte_copies_counts_as_freed() {
+    let works = [1u64, 8, 9, 16, 64, 256].map(|copies| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let facts = PureFactContext::new();
+        let block = Address::symbolic(Variable(998_100));
+        let cell = |index: u64| {
+            Address::new(
+                crate::kernel::primitives::AddressBase::ExternalArgument,
+                crate::kernel::AddressOffset::constant((index * 8) as i64),
+            )
+        };
+        let mut state = ExecutionState::new().with_memory(
+            SymbolicMemory::new()
+                .with_heap_allocation_claim(block.clone(), AllocationSize::int32(4))
+                .unwrap()
+                .free_heap_block(&block, &facts)
+                .unwrap(),
+        );
+        for index in 0..copies {
+            let copied =
+                crate::kernel::primitives::CopiedBytes::new(cell(index + 1), cell(index), Some(8));
+            let next = state.memory().clone().with_bounded_call_memory_havoc(
+                Variable(998_200 + index),
+                &[MemoryRange::of_access(
+                    &cell(index + 1),
+                    crate::kernel::primitives::AccessExtent::Bytes(8),
+                )],
+                &facts,
+                None,
+                None,
+                None,
+                &[],
+                None,
+                Some(std::sync::Arc::new(copied)),
+            );
+            state = state.with_memory(next);
+        }
+        let held = Pointer::from_point_read(
+            state.program_point().for_exact_read(),
+            ProgramType::Int32.ptr(),
+            &cell(copies),
+        );
+        let (freed, work) = crate::instrumentation::measure_deterministic_work(|| {
+            crate::kernel::eval::freed_allocation_at(&state, held.address(), &facts)
+        });
+        assert_eq!(freed, (copies > 8).then_some(block), "copies={copies}");
+        work
+    });
+    assert!(works[5] <= works[2] + 64, "{works:?}");
+}
+
 /// While a `realloc` is undecided, a read of a cell that holds a copied pointer
 /// is followed to the old block. How many other cells were written, before the
 /// copy or between it and the read, doesn't change the work.
