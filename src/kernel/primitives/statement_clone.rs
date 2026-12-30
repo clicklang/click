@@ -179,6 +179,7 @@ impl ProgramStatement {
                 result_type,
                 result_aggregate_layout,
                 result_pointee_constant,
+                allocated_object,
                 dispatch,
                 callee,
                 ..
@@ -190,6 +191,7 @@ impl ProgramStatement {
                 result_type: *result_type,
                 result_aggregate_layout: result_aggregate_layout.clone(),
                 result_pointee_constant: *result_pointee_constant,
+                allocated_object: allocated_object.clone(),
                 dispatch: *dispatch,
                 callee: callee.clone(),
             },

@@ -43,10 +43,6 @@ fn charge_seq_spine(statements: &ProgramStatementSequence) {
     charge_termination_work(statements.len() - 2);
 }
 
-/// The one library call the execution model implements itself instead of
-/// looking up a function; see `c_statement_calls`.
-const MODELED_REALLOC: &str = "realloc";
-
 fn error(message: impl Into<String>) -> TerminationError {
     TerminationError {
         message: message.into(),
@@ -6375,11 +6371,11 @@ mod local_descent_tests {
         }
     }
 
-    /// `realloc` is modeled by execution itself, so it is no node of the call
-    /// graph and needs no assumption to return.
+    /// The allocators are modeled by execution itself, so they are no nodes
+    /// of the call graph and need no assumption to return.
     #[test]
-    fn the_modeled_realloc_returns_without_being_assumed() {
-        let rules = [rule("grows", &["realloc"], 0)];
+    fn a_modeled_allocator_returns_without_being_assumed() {
+        let rules = [rule("grows", &["malloc", "calloc", "realloc"], 0)];
         let plan = program_termination_height_plan(&rules, &[]);
         let verdicts = check(&rules, &[], &plan, &[]).expect("the plan checks");
         assert_eq!(terminating(&verdicts), BTreeSet::from(["grows"]));

@@ -143,8 +143,7 @@ close the two address-equality rows.
 
 Delivered:
 - `CExpression::Subobject { pointer, width }`, emitted by the C frontend for
-  struct members and by C++ member-address lowering. Union members are not
-  narrowed.
+  struct and union members and by C++ member-address lowering.
 - Memory lvalues carry the bounds, so `&*q` and `&q[i]` keep it.
 - Formation and access are checked against the bounds
   (`pointer arithmetic left the pointed-to object`,

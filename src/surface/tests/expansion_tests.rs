@@ -22065,6 +22065,47 @@ fn two_hop_loop_frame_expands_and_cold_replays() {
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: expanding and replaying a nested field rewrite took 2.5s in parallel"]
+fn an_open_childs_entry_value_keeps_its_old_selector_during_expansion() {
+    // The call gives the child a fresh field equal to its entry value.
+    // A rewrite connecting the two must name both, even inside `with`.
+    let sources = [(
+        "sample.c",
+        "int sample(int *p); int f(int *p) { return sample(p); }",
+    )];
+    let source = r#"abstract resource cell(p: int32*) { field value: int32; }
+resource bit(p: int32*) {
+    owns c: cell(p);
+    fact c.value == 0 or c.value == 1;
+}
+verifying "sample.c";
+extern int32 sample(int32* p) {
+    owns c: cell(p);
+    ensures c.value == old(c.value);
+    ensures result == c.value;
+}
+int32 f(int32* p) {
+    owns b: bit(p);
+    ensures result == 0 or result == 1;
+} by {
+    with(b) {
+        let { result: v } = step(sample, { c: b.c });
+        have v == 0 or v == 1;
+    }
+    step();
+    close();
+}
+"#;
+    let claim = crate::surface::claim_labels::claim(source, &sources, "have v == 0 or v == 1;");
+    let expanded = expand_c_claim_source_by_label(source, &sources, &claim)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    assert!(expanded.contains("old(b.c.value)"), "{expanded}");
+    replay_expanded_claim(source, &expanded, &sources, &claim)
+        .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.1s in the parallel gate"]
 fn an_unfold_bound_scalar_field_expands_and_reverifies() {
     // `let { prefix: p } = unfold(before)` names the folded field value that
@@ -28574,6 +28615,74 @@ void make(int32 x) { requires x > 0; produces positive(x); } by {
             || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
         )
         .unwrap();
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: expands a named fold and rechecks its three entries"]
+fn named_fold_spells_the_predicate_its_definition_and_a_shadowed_binder() {
+    let sources = [("make.c", "void make(int32 x) {}")];
+    let source = r#"
+verifying "make.c";
+predicate positive(y: int32) { y > 0 }
+resource token(n: int32) {
+    field value: int32;
+    fact positive(value);
+    fact forall (x: int32) { x == value implies value == x };
+}
+void make(int32 x) {
+    requires positive(x);
+    requires x > 0;
+    produces p: token(x);
+} by {
+    let p = fold(token(x), { value: x });
+    step_until(function.exit);
+    close();
+}
+"#;
+    let expanded = expand_function_proof_source(source, &sources, "make")
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    let entries = expanded
+        .lines()
+        .filter(|line| line.trim_start().starts_with("requires ") && line.contains(" by "))
+        .collect::<Vec<_>>();
+    assert_eq!(entries.len(), 3, "{expanded}");
+    assert!(entries[0].contains("positive("), "{expanded}");
+    assert!(entries[1].contains("> 0 by"), "{expanded}");
+    assert!(entries[2].contains("forall ("), "{expanded}");
+    crate::surface::proof::without_implicit_solve(|| verify_c_sources(&expanded, &sources))
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: verifies a composite fold under three divisor assumptions"]
+fn composite_fold_checks_the_domain_even_for_a_reflexive_body_fact() {
+    let sources = [("make.c", "void make(int32 x) {}")];
+    let source = r#"
+verifying "make.c";
+resource quotient(n: int32) {
+    fact truncating_quotient(7, to_integer(n)) == truncating_quotient(7, to_integer(n));
+}
+void make(int32 x) {
+    requires x != 0;
+    produces quotient(x);
+} by {
+    fold(quotient(x));
+    step_until(function.exit);
+    close();
+}
+"#;
+    let expanded = expand_function_proof_source(source, &sources, "make")
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    crate::surface::proof::without_implicit_solve(|| verify_c_sources(&expanded, &sources))
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    for premise in ["", "requires x == 0;"] {
+        let invalid = source.replace("requires x != 0;", premise);
+        let error = verify_c_sources(&invalid, &sources).unwrap_err().report();
+        assert!(error.contains("truncating_quotient"), "{error}");
+        assert!(!error.contains("internal error"), "{error}");
     }
 }
 

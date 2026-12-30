@@ -79,7 +79,10 @@ fn type_resource_work(impls: usize, methods: usize) -> (usize, usize) {
             BTreeSet::new(),
             &layouts,
             &enums,
+            &BTreeMap::new(),
             BTreeSet::new(),
+            &BTreeSet::new(),
+            &mut BTreeSet::new(),
         )
         .unwrap()
     });
@@ -114,7 +117,7 @@ fn type_resources_are_written_in_one_pass_over_the_sidecar() {
 /// The work of writing out what `uses` functions dropping a struct with a
 /// vector consume, beside `unrelated` other structs with a vector.
 fn struct_vector_work(uses: usize, unrelated: usize) -> usize {
-    let vector = names::vec_type_name("u32");
+    let vector = names::indexed_path(&["Vec"]).unwrap().instance("u32");
     let value_type = crate::kernel::TypeParameterName::intern("vec");
     let layout = || {
         RecordLayout::from_explicit_fields(
@@ -143,7 +146,10 @@ fn struct_vector_work(uses: usize, unrelated: usize) -> usize {
             BTreeSet::new(),
             &layouts,
             &BTreeMap::new(),
+            &BTreeMap::new(),
             BTreeSet::new(),
+            &BTreeSet::new(),
+            &mut BTreeSet::new(),
         )
         .unwrap()
     });
@@ -158,6 +164,9 @@ fn struct_vector_work(uses: usize, unrelated: usize) -> usize {
 
 #[test]
 fn a_struct_that_owns_a_vector_costs_its_own_fields_at_each_use() {
+    // Bind the bundled declarations once, before measuring any sidecar.
+    // Otherwise only the first sample pays for loading the library.
+    assert!(super::super::rust_reference_authority::declares_type_resource("Vec"));
     let uses = [16, 32, 64, 128].map(|uses| struct_vector_work(uses, 0));
     for pair in uses.windows(2) {
         assert!(0 < pair[0] && pair[1] <= 2 * pair[0] + 16, "{uses:?}");

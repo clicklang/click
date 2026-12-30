@@ -5,6 +5,9 @@ declaration in the `library/` modules a checked use. The documentation
 inventory separately checks that the source registry and library reference
 remain complete.
 
+The [shared bit](shared_atomic_exchange.md) calls `atomic_exchange`
+with the `atomic_cell` held by its invariant.
+
 The [native range fixture](int_range_native.md) and the
 [Direction instance](bound_direction.md) use the range operations and laws.
 The native instances in [the library](../library/int_range.click) bind the
@@ -269,6 +272,14 @@ and [`variable_arguments_are_promoted.md`](variable_arguments_are_promoted.md).
 [`variadic_malformed_pairs.md`](variadic_malformed_pairs.md) checks
 `stdarg::payload_matches` and `stdarg::well_typed`.
 
+`strncasecmp` and its `bounded_at` views are verified in
+[`strncasecmp_of_equal_text_is_zero.md`](strncasecmp_of_equal_text_is_zero.md).
+`newlocale`, `duplocale`, `freelocale`, `locale_object`, `locale_or_null` and
+`base_after` are verified in
+[`a_locale_object_is_duplicated_and_freed.md`](a_locale_object_is_duplicated_and_freed.md).
+`setlocale` is verified in
+[`setlocale_takes_a_name_or_null.md`](setlocale_takes_a_name_or_null.md).
+
 The borrowed C-string resource `cstr_at` is verified in
 [`cstr_at_view_passes_through_a_call.md`](cstr_at_view_passes_through_a_call.md),
 [`cstr_at_opens_and_lends_a_prefix_to_a_copy.md`](cstr_at_opens_and_lends_a_prefix_to_a_copy.md),
@@ -425,6 +436,7 @@ import click::rust::u16;
 import click::rust::u32;
 import click::rust::u64;
 import click::rust::usize;
+import click::rust::deque;
 import click::rust::vec;
 import click::rust::slice;
 import click::rust::str;
@@ -2441,6 +2453,10 @@ theorem use_separation_empty(A: Resource) {
         apply(separation::separate_emp(A));
         apply(separation::separate_symm(separation::emp, A));
     }
+}
+theorem use_deque(q: VecDeque<uint32>, i: uint64) {
+    requires i < deque::count(q);
+    ensures deque::item(q, i) == deque::item(q, i);
 }
 theorem use_borrowed_ranges(s: SliceRef<uint32>, m: SliceMut<uint32>, r: Iter<uint32>, w: IterMut<uint32>) {
     ensures vec::len(vec::read_elements(s)) == vec::len(vec::read_elements(s));

@@ -7752,14 +7752,20 @@ fn charon_scalar_boxes_hold_their_value() {
         let expected = claims::named_in_failure(&invalid, &prepared, expected);
         assert!(rendered.contains(&expected), "{rendered}");
     }
-    // `unbox` frees the box it is given: it must consume the box's type
-    // resource, `Box<u64>(b)`.
-    let kept = SCALAR_BOX_SIDECAR.replacen("    consumes Box<u64>(b);\n", "", 1);
-    assert_ne!(kept, SCALAR_BOX_SIDECAR);
-    assert!(
-        ProgramVerificationSession::new_program_prepared(&kept, &prepared).is_err(),
-        "a free of a box the callee does not own must be refused"
-    );
+    // `unbox` frees the box it is given. A box passed by value is consumed
+    // with no clause written, and a contract that keeps it is refused.
+    let clause = "    consumes Box<u64>(b);\n";
+    assert_eq!(SCALAR_BOX_SIDECAR.matches(clause).count(), 1);
+    let derived = SCALAR_BOX_SIDECAR.replacen(clause, "", 1);
+    ProgramVerificationSession::new_program_prepared(&derived, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    let kept = SCALAR_BOX_SIDECAR.replacen(clause, "    owns Box<u64>(b);\n", 1);
+    let error = ProgramVerificationSession::new_program_prepared(&kept, &prepared)
+        .err()
+        .expect("a caller cannot keep a box the callee frees");
+    let report = error.report();
+    let expected = claims::named_in_failure(&kept, &prepared, "owns Box<u64>(b);");
+    assert!(report.contains(&expected), "{report}");
 }
 
 const ZERO_SIZED_BOX_SIDECAR: &str =
@@ -7816,6 +7822,12 @@ fn charon_generic_boxes_verify_once_for_every_type() {
     let prepared = p.prepared().unwrap();
     ProgramVerificationSession::new_program_prepared(GENERIC_BOX_SIDECAR, &prepared)
         .unwrap_or_else(|error| panic!("{error:?}"));
+    // A box passed by value is consumed with no clause written.
+    let clause = "    consumes Box<T>(b);\n";
+    assert_eq!(GENERIC_BOX_SIDECAR.matches(clause).count(), 1);
+    let derived = GENERIC_BOX_SIDECAR.replacen(clause, "", 1);
+    ProgramVerificationSession::new_program_prepared(&derived, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
     for (before, after, expected) in [
         // `sizeof(T)` may be 0.
         (
@@ -7823,11 +7835,11 @@ fn charon_generic_boxes_verify_once_for_every_type() {
             "    ensures result != 0;\n    ensures sizeof(T) > 0;\n",
             "ensures sizeof(T) > 0;",
         ),
-        // A box the callee does not own is not its to free.
+        // A caller cannot keep a box the callee frees.
         (
             "    consumes Box<T>(b);\n",
-            "",
-            "ensures result == old(*b);",
+            "    owns Box<T>(b);\n",
+            "owns Box<T>(b);",
         ),
         (
             "fn generic_boxes::round_trip(x: u32) -> u32 {\n    ensures result == x;",
@@ -8239,6 +8251,106 @@ fn charon_declared_enum_fields_compose_at_their_actual_arguments() {
 }
 
 #[test]
+fn charon_crate_enum_payloads_are_written_with_their_type() {
+    let source = include_str!("../design/charon-trial/crate-enum-payloads/slot.click");
+    let p = Project::from_fixture("design/charon-trial/crate-enum-payloads");
+    let prepared = prepared_sidecar(&p.root.join("slot.click")).unwrap();
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+    // Each claim is well typed and false: the proof refuses it, not the type.
+    let module = "crate_enum_payloads";
+    for (before, after) in [
+        (
+            "Bit>::Some(b);",
+            "Bit>::Some(crate_enum_payloads::Bit::One);",
+        ),
+        ("result != Option", "result == Option"),
+        ("*slot == Option", "*slot != Option"),
+        ("Err(7u32)", "Err(8u32)"),
+        (
+            "Some(Option<crate_enum_payloads::Bit>::Some(b))",
+            "Some(Option<crate_enum_payloads::Bit>::None)",
+        ),
+        ("Cell::Plain(b)", "Cell::Spare(b)"),
+        (
+            "Cell::Nested(s)",
+            "Cell::Nested(crate_enum_payloads::Slot<u32>::Free)",
+        ),
+        ("Bit>::Full(b)", "Bit>::Free"),
+        (
+            "Tagged(bit, tag)",
+            "Tagged(crate_enum_payloads::Bit::Zero, tag)",
+        ),
+        ("Vec<u32>>::Some(v)", "Vec<u32>>::None"),
+        (
+            "result == crate_enum_payloads::Cell::Empty",
+            "result != crate_enum_payloads::Cell::Empty",
+        ),
+        ("(job != crate_enum_payloads::Job::Pending)", "true"),
+    ] {
+        assert_eq!(source.matches(before).count(), 1, "{before}");
+        let at = source.find(before).unwrap();
+        let start = source[..at].rfind(&format!("fn {module}::")).unwrap();
+        let head = &source[start..start + source[start..].find('(').unwrap() + 1];
+        // Drop the written proof, so that only the clause can fail.
+        let invalid = source.replacen(before, after, 1).replacen(
+            "    have result == Option::Some(b);\n    close();\n",
+            "",
+            1,
+        );
+        let report = verify_rust_proof_after(&invalid, &prepared, head)
+            .expect_err(after)
+            .report();
+        // Dropping the vector asks for what the last clause no longer says.
+        let refusal = if after == "true" {
+            "precondition clause"
+        } else {
+            "unclosed goal"
+        };
+        assert!(report.contains(refusal), "{after}: {report}");
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: search-free replay of crate enum payloads"]
+fn charon_crate_enum_payload_proofs_expand_and_replay() {
+    let source = include_str!("../design/charon-trial/crate-enum-payloads/slot.click");
+    replay_rust_functions(
+        "crate-enum-payloads",
+        source,
+        &[
+            "wrap", "clear", "checked", "twice", "plain", "nested", "fill", "tagged", "keep",
+            "empty", "finish",
+        ],
+    );
+    // A `have` prints the payload type that its author left out.
+    let p = Project::from_fixture("design/charon-trial/crate-enum-payloads");
+    let line = 1 + source
+        .lines()
+        .position(|line| line.contains("have result == Option::Some(b);"))
+        .unwrap();
+    let sidecar = p.root.join("slot.click");
+    let click = |arguments: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_click"))
+            .args(arguments)
+            .output()
+            .unwrap();
+        let report = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{report}");
+    };
+    let site = format!("{}:{line}", sidecar.display());
+    click(&["expand", "--in-place", &site]);
+    let expanded = fs::read_to_string(&sidecar).unwrap();
+    assert!(
+        !expanded.contains("have result == Option::Some(b);"),
+        "{expanded}"
+    );
+    click(&["verify", sidecar.to_str().unwrap()]);
+    check_rust_round_trip("design/charon-trial/crate-enum-payloads", "slot.click");
+}
+
+#[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: live Charon extraction of a recursive enum"]
 fn charon_refuses_recursive_enum_payloads() {
@@ -8602,7 +8714,7 @@ fn charon_composable_drop_checks_the_active_payload_and_every_live_element() {
             "fn composable_drop::batch<",
             "fn drop_glue(self) {",
             "fn drop_glue(self) { consumes composable_drop::Cleanup<T>(self);",
-            "collection element cleanup requires",
+            "consuming cleanup requires",
         ),
     ] {
         let invalid = source.replacen(before, after, 1);
@@ -8719,7 +8831,200 @@ fn charon_collection_drop_cannot_hide_recursive_cleanup() {
     }
 }
 
+const INDEXED_OWNERS: &str = include_str!("../design/charon-trial/indexed-owners/items.click");
+
+#[test]
+fn charon_indexed_owners_keep_their_layout_and_expiry_receiver() {
+    use click::languages::rust::{names::display_rust_names, schema::Type};
+
+    let p = Project::from_fixture("design/charon-trial/indexed-owners");
+    fs::write(p.root.join("borrow.click"), INDEXED_OWNERS).unwrap();
+    let prepared = p.prepared().unwrap();
+    let export = prepared.export();
+    let method = |name: &str| {
+        export
+            .functions
+            .iter()
+            .find(|f| display_rust_names(&f.name) == name)
+            .unwrap_or_else(|| panic!("missing {name}"))
+    };
+    let receiver = |name: &str| {
+        let Type::Reference {
+            mutable: true,
+            pointee,
+        } = &method(name).parameters[0].value_type
+        else {
+            panic!("{name} needs a mutable receiver");
+        };
+        pointee.as_ref()
+    };
+    let deque = receiver("VecDeque::pop_front<T>");
+    let vector = receiver("Vec::push<T>");
+    assert_ne!(deque, vector);
+    // This capture supplies neither generic size. Only one library
+    // declaration guarantees a fixed layout across all element types.
+    let known = |ty: &Type| export.value_layouts.iter().any(|l| &l.value_type == ty);
+    assert!(known(vector));
+    assert!(!known(deque));
+    let expiry = "VecDeque::index_mut::on_expiry<T>";
+    assert_eq!(receiver(expiry), deque);
+    assert_eq!(&method(expiry).parameters.last().unwrap().value_type, deque);
+}
+
+#[test]
 #[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: cross-collection resource transfers, returned loans and nested cleanup"]
+fn charon_indexed_owners_compose_without_sharing_authority() {
+    let source = INDEXED_OWNERS;
+    let prepared = replay_rust_functions(
+        "indexed-owners",
+        source,
+        &[
+            "pass",
+            "relay",
+            "cycle",
+            "back_round_trip",
+            "move_front",
+            "middle",
+            "middle_mut",
+            "occupied",
+            "take_middle",
+            "rows",
+            "columns",
+        ],
+    );
+    for (function, before, after, expected) in [
+        // The callee can transfer a deque once, even through a plain T.
+        (
+            "relay",
+            "ensures result == q;",
+            "produces VecDeque<Option<Box<T>>>(result); produces VecDeque<Option<Box<T>>>(result); ensures result == q;",
+            "must return",
+        ),
+        (
+            "move_front",
+            "requires 0u64 < q.len();",
+            "owns *q; consumes VecDeque<T>(*q); produces Vec<T>(*q); requires 0u64 < q.len();",
+            "expects Vec<T>, got VecDeque<T>",
+        ),
+        (
+            "middle",
+            "requires 0u64 < q.len();",
+            "",
+            "unproved obligation",
+        ),
+        // A returned mutable loan keeps the backing until expiry.
+        (
+            "middle_mut",
+            "requires 0u64 < q.len();",
+            "owns *q; owns VecDeque<T>(*q); produces *result; produces T(*result); requires 0u64 < q.len();",
+            "missing resource fact `owns VecDeque<T>",
+        ),
+        (
+            "take_middle",
+            "q[old(q.len()) / 2u64]",
+            "q[0u64]",
+            "unclosed goal: click::rust::deque::item(*q, 0u64)",
+        ),
+        // Each order needs the consuming guard on the innermost live slot.
+        (
+            "rows",
+            "vec::get(row, k) != indexed_owners::Cleanup<T>::Pending",
+            "true",
+            "precondition clause 2 of `VecDeque::drop",
+        ),
+        (
+            "columns",
+            "deque::item(column, k) != indexed_owners::Cleanup<T>::Pending",
+            "true",
+            "precondition clause 2 of `Vec::drop",
+        ),
+    ] {
+        let head = format!("fn indexed_owners::{function}<");
+        let at = source.find(&head).unwrap();
+        let invalid = format!(
+            "{}{}",
+            &source[..at],
+            source[at..].replacen(before, after, 1)
+        );
+        assert_ne!(source, invalid);
+        let error = verify_rust_proof_after(&invalid, &prepared, &head)
+            .expect_err("the malformed transfer must be refused")
+            .report();
+        let error = click::languages::rust::names::display_rust_names(&error);
+        assert!(error.contains(expected), "{function}: {error}");
+        if matches!(function, "rows" | "columns") {
+            assert!(
+                error.contains("::Pending")
+                    && error.contains("vec::get")
+                    && error.contains("deque::item"),
+                "{function}: {error}"
+            );
+        }
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: mixed-owner assumption chains and round-trip audit"]
+fn charon_indexed_owners_report_nested_callbacks_and_replay_their_guards() {
+    let directory = "design/charon-trial/indexed-owners";
+    let p = Project::from_fixture(directory);
+    let output = Command::new(env!("CARGO_BIN_EXE_click"))
+        .args(["verify", "--locked"])
+        .arg(p.root.join("items.click"))
+        .output()
+        .unwrap();
+    let report = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{report}");
+    for (function, methods) in [
+        (
+            "rows",
+            &["VecDeque::drop<", "Vec::drop<", "Box::drop<T>"][..],
+        ),
+        (
+            "columns",
+            &["VecDeque::drop<", "Vec::drop<", "Box::drop<T>"][..],
+        ),
+        (
+            "move_front",
+            &["VecDeque::pop_front<T>", "Vec::push<T>"][..],
+        ),
+        (
+            "take_middle",
+            &["VecDeque::len<", "VecDeque::index_mut::on_expiry<"][..],
+        ),
+    ] {
+        let prefix = format!("assumptions: indexed_owners::{function} ->");
+        let line = report
+            .lines()
+            .find(|line| line.starts_with(&prefix))
+            .unwrap_or_else(|| panic!("no assumptions for {function}: {report}"));
+        for method in methods {
+            assert!(line.contains(method), "{line}");
+        }
+    }
+    let records = check_rust_round_trip(directory, "items.click");
+    // Audit records abbreviate long binders. Require both nested
+    // quantifiers and the correct outer observation in each direction.
+    // The mutations above exercise the guard inside the innermost arm.
+    for (function, length, item) in [
+        ("rows", "deque::count", "deque::item"),
+        ("columns", "vec::len", "vec::get"),
+    ] {
+        let scope = format!("(in indexed_owners::{function})");
+        assert!(
+            records.lines().any(|line| {
+                line.contains(&scope)
+                    && line.contains("forall/implies/forall/")
+                    && line.contains(length)
+                    && line.contains(item)
+            }),
+            "{function} has no audited nested cleanup"
+        );
+    }
+}
+
 const OWNED_VARIANTS: &str = include_str!("../design/charon-trial/owned-variants/slot.click");
 
 #[test]
@@ -9441,7 +9746,19 @@ fn charon_owned_generics_move_what_a_value_owns() {
     );
     let consumed = "    consumes Box<T>(b);\n";
     assert!(OWNED_GENERICS_SIDECAR.contains(consumed));
-    let (verified, output) = verify(&OWNED_GENERICS_SIDECAR.replacen(consumed, "", 1));
+    // The signature supplies the same resources in the generic definition
+    // and every specialization, including the box of a box.
+    let inferred = OWNED_GENERICS_SIDECAR
+        .replace(consumed, "")
+        .replace(produced, "");
+    let (verified, output) = verify(&inferred);
+    assert!(
+        verified,
+        "implicit ownership should match explicit ownership: {output}"
+    );
+    // A written view replaces the default transfer, so it cannot free.
+    let (verified, output) =
+        verify(&OWNED_GENERICS_SIDECAR.replacen(consumed, "    views Box<T>(b);\n", 1));
     assert!(
         !verified && output.contains("owned_generics::unboxed"),
         "`unboxed` cannot move out of and free a box it does not own: {output}"
@@ -9503,118 +9820,6 @@ fn charon_owned_generics_move_what_a_value_owns() {
             && !output.contains("panicked"),
         "dropping a `Wrap<T>` consumes `T(w.value)`: {output}"
     );
-}
-
-// Generic code drops an abstract `T` by `mem::drop<T>`, whose contract says
-// nothing about memory, so a caller cannot instantiate `T` at a struct whose
-// drop runs the crate's own code: `discard(Guard { slot })` sets `*slot` to
-// 42, and `*slot == 5` was accepted. The same drop written where its contract
-// is seen, `drop(g)`, proves 42 and not 5.
-#[test]
-#[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: live Charon extraction of refused generic instances"]
-fn charon_generic_code_refuses_types_whose_drop_runs_crate_code() {
-    const GUARD: &str = "pub struct Guard<'a> { slot: &'a mut i32 }
-        impl Drop for Guard<'_> { fn drop(&mut self) { *self.slot = 42; } }
-        pub struct Held { cell: Box<u32> }
-        pub fn discard<T>(x: T) { let _ = x; }
-        pub fn set<T>(r: &mut T, x: T) { *r = x; }
-        pub struct Wrap<T> { value: T }
-        pub enum Cleanup<T> { First(Box<T>), Last(Box<T>) }
-        impl<T> Drop for Cleanup<T> { fn drop(&mut self) {} }
-        pub enum Envelope<U> { First(Cleanup<U>), Other }
-    ";
-    let project = |body: &str| {
-        let p = Project::isolated(&format!("{GUARD}{body}"));
-        fs::write(
-            p.project_file(),
-            r#"{"units": {"guarded": {"language": "rust", "sources": {"borrow.rs": {}},
-                "crate": {"name": "guarded", "edition": "2021", "features": [],
-                    "roots": ["guarded::caller"], "files": ["borrow.rs"]}}}}"#,
-        )
-        .unwrap();
-        p
-    };
-    for (body, instance) in [
-        (
-            "pub fn caller(slot: &mut i32) { *slot = 5; discard(Guard { slot }); }",
-            "`Guard`",
-        ),
-        (
-            "pub fn caller(slot: &mut i32) { *slot = 5; discard(Box::new(Guard { slot })); }",
-            "`Box<Guard",
-        ),
-        (
-            "pub fn caller(slot: &mut i32, other: &mut i32) {
-                *slot = 5;
-                let mut g = Guard { slot };
-                set(&mut g, Guard { slot: other });
-            }",
-            "`Guard`",
-        ),
-        (
-            "pub fn caller(slot: &mut i32) { *slot = 5; let w = Wrap { value: Guard { slot } }; }",
-            "`Guard`",
-        ),
-        (
-            "pub fn caller(x: u32) { discard(Held { cell: Box::new(x) }); }",
-            "`Held`",
-        ),
-        (
-            "pub fn caller<T>(x: Cleanup<T>) { discard(x); }",
-            "`Cleanup<T>`",
-        ),
-        // The unused default could be dropped within this library call.
-        (
-            "pub fn caller<T>(x: Option<Cleanup<T>>, y: Cleanup<T>) -> Cleanup<T> {
-                x.unwrap_or(y)
-            }",
-            "`Cleanup<T>`",
-        ),
-        (
-            "pub fn caller<T>(xs: Vec<Cleanup<T>>) { discard(xs); }",
-            "`Vec<Cleanup<T>",
-        ),
-        // A checked collection drop does not make an opaque drop<T>
-        // aware of the preconditions on a nested payload.
-        (
-            "pub fn caller<T>(xs: Vec<Option<Cleanup<T>>>) { discard(xs); }",
-            "`Vec<Option<Cleanup<T>",
-        ),
-        (
-            "pub fn caller<T>(xs: Vec<Option<Vec<Cleanup<T>>>>) { discard(xs); }",
-            "`Vec<Option<Vec<Cleanup<T>",
-        ),
-        (
-            "pub fn caller<T>(xs: Vec<Envelope<T>>) { discard(xs); }",
-            "`Vec<Envelope<T>",
-        ),
-    ] {
-        let error = project(body).refresh().unwrap_err();
-        assert!(
-            error.contains(&format!("type parameter instantiated at {instance}")),
-            "{body}: {error}"
-        );
-    }
-
-    let p =
-        project("pub fn caller(slot: &mut i32) { *slot = 5; let g = Guard { slot }; drop(g); }");
-    p.refresh().unwrap();
-    let sidecar = |value: &str| {
-        format!(
-            "verifying \"borrow.rs\";
-            impl Drop for guarded::Guard {{ fn drop(&mut self) {{
-                requires separate(memory(*self), memory(self.slot[0..1]));
-                owns self.slot; owns *self.slot;
-                ensures self.slot == old(self.slot); ensures *self.slot == 42;
-            }} }}
-            fn guarded::caller(slot: &mut i32) {{ ensures *slot == {value}; }}"
-        )
-    };
-    let prepared = p.prepared().unwrap();
-    ProgramVerificationSession::new_program_prepared(&sidecar("42"), &prepared)
-        .unwrap_or_else(|error| panic!("{error:?}"));
-    assert!(ProgramVerificationSession::new_program_prepared(&sidecar("5"), &prepared).is_err());
 }
 
 const BORROWED_BOX_SIDECAR: &str =
@@ -12526,6 +12731,8 @@ mod capturing_closures;
 mod closures;
 #[path = "rust_import/core_methods.rs"]
 mod core_methods;
+#[path = "rust_import/destructor_effects.rs"]
+mod destructor_effects;
 #[path = "rust_import/early_exits.rs"]
 mod early_exits;
 #[path = "rust_import/enumerate.rs"]
@@ -12538,6 +12745,8 @@ mod extern_functions;
 mod function_pointers;
 #[path = "rust_import/generic_layouts.rs"]
 mod generic_layouts;
+#[path = "rust_import/generic_methods.rs"]
+mod generic_methods;
 #[path = "rust_import/generic_traits.rs"]
 mod generic_traits;
 #[path = "rust_import/impl_fn.rs"]

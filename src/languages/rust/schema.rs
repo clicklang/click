@@ -23,12 +23,18 @@ pub struct RustExport {
     /// parameter identity even when two actual arguments coincide.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub enum_templates: BTreeMap<String, EnumTemplate>,
+    /// Whole entry values whose destruction needs a checked contract at
+    /// this generic instance. The inner key is the argument position.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub generic_drops: GenericDrops,
     /// The layout of each datatype value the functions and structs hold. A
     /// capture made before layouts were recorded has none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub value_layouts: Vec<ValueLayout>,
     pub functions: Vec<Function>,
 }
+
+pub type GenericDrops = BTreeMap<String, BTreeMap<usize, String>>;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -113,9 +119,10 @@ pub enum Type {
     Box {
         pointee: Box<Type>,
     },
-    /// A logical sequence with its source element type retained for
-    /// instantiation of the library's ownership contracts.
-    Vec {
+    /// An opaque indexed owner. Retain its constructor even when two
+    /// owners have the same element type and logical observations.
+    Collection {
+        constructor: String,
         element: Box<Type>,
     },
     /// What a reference to a type parameter bound by a crate trait, `&T`
@@ -190,11 +197,10 @@ impl Type {
             Self::Borrowed {
                 constructor,
                 element,
-            } => match constructor.as_str() {
-                "SliceRef" => Some((element, false)),
-                "SliceMut" => Some((element, true)),
-                _ => None,
-            },
+            } => {
+                let handle = super::standard_library::handle(constructor)?;
+                handle.range.then_some((element, handle.mutable))
+            }
             _ => None,
         }
     }
@@ -335,16 +341,20 @@ impl Type {
                 super::names::push_type_argument(&mut name, &pointee.resource_type_name()?);
                 Some(name)
             }
-            Self::Vec { element } => {
-                Some(super::names::vec_type_name(&element.resource_type_name()?))
-            }
+            Self::Collection {
+                constructor,
+                element,
+            } => Some(
+                super::names::indexed_path(&[constructor])?
+                    .instance(&element.resource_type_name()?),
+            ),
             scalar => scalar.scalar_name().map(str::to_owned),
         }
     }
 
     /// An imported value carried by one datatype in a program slot.
     pub fn is_algebraic_value(&self) -> bool {
-        matches!(self, Type::Enum { .. } | Type::Vec { .. })
+        matches!(self, Type::Enum { .. } | Type::Collection { .. })
     }
 
     /// An integer or `bool`: what a scalar parameter, result or field is.

@@ -4151,6 +4151,22 @@ fn a_reassigned_model_field_raises_where_it_was_minted() {
     assert_every_record_round_trips(&lines);
 }
 
+/// What a returned resource holds is described after the call has marked the
+/// blocks that may have been freed: the state before the marks has no name.
+#[test]
+fn what_a_returned_resource_holds_raises_after_blocks_are_marked_freed() {
+    let lines = mdtest_audit_lines(
+        "mdtests/consecutive_reallocating_calls_keep_the_returned_allocation_readable.md",
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.starts_with("same\t") && line.contains("contains(boxed(box), ")),
+        "the returned body's facts are audited: {lines:#?}"
+    );
+    assert_every_record_round_trips(&lines);
+}
+
 #[test]
 fn indexed_reads_through_pointer_calls_round_trip() {
     let lines = mdtest_audit_lines("mdtests/enumerate_defined_through_pointer_call.md");

@@ -51,13 +51,17 @@ how far it is trusted:
 | [Formatted output contracts](#formatted-output-contracts) | C calls to `fprintf`, `printf` or `snprintf` | C library interface |
 | [`click::c::assert`](#clickcassert) | C declaration or call of `__builtin_abort` | C library interface |
 | [`click::c::errno`](#clickcerrno) | C declaration or call of `__errno_location` | C library interface |
+| [`click::c::locale`](#clickclocale) | `import click::c::locale;`, or when the C declares or calls a modeled locale function | C library interface |
 | [`click::c::math`](#clickcmath) | C declaration or call of a modeled math function | C library interface |
+| [`click::c::stdatomic`](#clickcstdatomic) | direct C with the projected `<stdatomic.h>` | C library interface |
 | [`click::c::string`](#clickcstring) | `import click::c::string;`, or when the C declares or calls a modeled string function | C library interface and specification |
+| [`click::c::strings`](#clickcstrings) | `import click::c::strings;`, or when the C declares or calls `strncasecmp` | C library interface |
 | [`click::cpp::vector_state`](#c-standard-library-interfaces) | `import click::cpp::vector_state;` | specification |
 | [C++ standard library interfaces](#c-standard-library-interfaces), `library/cpp/` (not a module) | when a C++ import calls one of its functions | C++ library interface |
 | [`click::rust::i8` ... `click::rust::usize`](#clickrusti8-through-clickrustusize) | `import click::rust::u32;`; named by path in Rust core-method contracts | specification |
 | [`click::rust::option`](#clickrustoption) | `import click::rust::option;` | specification |
 | [`click::rust::result`](#clickrustresult) | `import click::rust::result;` | specification |
+| [`click::rust::deque`](#clickrustdeque) | `import click::rust::deque;` | specification |
 | [`click::rust::vec`](#clickrustvec) | `import click::rust::vec;` | specification, with trusted axioms |
 | [`click::rust::slice`](#clickrustslice) | `import click::rust::slice;` | specification |
 | [`click::rust::str`](#clickruststr) | `import click::rust::str;`, or with a Rust sidecar's `&str` value | specification |
@@ -9011,6 +9015,157 @@ The contract gives no access permission or identity guarantee across calls.
 Verification of reads, writes, and library calls that set `errno` needs a
 model of the calling thread's cell and its effects.
 
+## `click::c::strings`
+
+`library/c/strings.interface.click` covers the modeled `<strings.h>`.
+
+### `strings::bounded_at`
+
+```click
+resource bounded_at(p: const uint8*, max: uint64, len: uint64) {
+    owns p[0u64..len];
+    fact len <= max;
+    fact len == max or 0u64 < len;
+    fact forall (k: uint64) {
+        k < len and to_integer(k) + 1 == to_integer(len) and len < max implies p[k] == '\0'
+    };
+}
+```
+
+The bytes a comparison of at most `max` bytes may read: `max` of them, or those
+through a terminator before that.
+
+### `strncasecmp`
+
+```click
+int32 strncasecmp(const uint8* left, const uint8* right, uint64 n) {
+    let a: uint64;
+    let b: uint64;
+    requires left != 0;
+    requires right != 0;
+    views bounded_at(left, n, a);
+    views bounded_at(right, n, b);
+    ensures bytes::same_content(left, a, right, b) implies result == 0;
+}
+```
+
+Neither pointer may be null, even when `n` is zero. Equal text compares equal in
+every locale. Which other letters do depends on the locale, so a zero result
+does not say that the two texts match ignoring ASCII case.
+
+**Verified use:** `mdtests/strncasecmp_of_equal_text_is_zero.md`.
+`mdtests/strncasecmp_requires_readable_bytes.md` checks the required views.
+
+## `click::c::locale`
+
+`library/c/locale.interface.click` covers the locale objects of the modeled
+`<locale.h>`. The header leaves out `uselocale`: no contract can state a locale
+that belongs to the calling thread.
+
+### `locale::locale_object`, `locale::locale_or_null` and `locale::base_after`
+
+```click
+abstract resource locale_object(l: struct __locale_struct *);
+
+// A locale object, or nothing for the null locale.
+resource locale_or_null(l: struct __locale_struct *) {
+    if l != 0 {
+        owns locale_object(l);
+    }
+}
+
+// What `newlocale` leaves of `base`: all of it, if it returned null.
+resource base_after(base: struct __locale_struct *, made: struct __locale_struct *) {
+    if made == 0 {
+        owns locale_or_null(base);
+    }
+}
+```
+
+`locale_object` is a locale the program must free or pass on.
+
+### `newlocale`, `duplocale` and `freelocale`
+
+```click
+struct __locale_struct *newlocale(int32 category_mask, const uint8* name, struct __locale_struct *base) {
+    let n: uint64;
+    views string::cstr_at(name, n);
+    consumes locale_or_null(base);
+    produces locale_or_null(result);
+    produces base_after(base, result);
+}
+
+struct __locale_struct *duplocale(struct __locale_struct *l) {
+    views locale_object(l);
+    produces locale_or_null(result);
+}
+
+void freelocale(struct __locale_struct *l) {
+    consumes locale_object(l);
+}
+```
+
+After a `newlocale` call, test the result and unfold both returned resources in
+each arm. `duplocale` does not accept `LC_GLOBAL_LOCALE`.
+
+**Verified use:** `mdtests/a_locale_object_is_duplicated_and_freed.md`.
+`mdtests/a_locale_object_is_not_freed_twice.md` refuses a second free.
+
+### `setlocale`
+
+```click
+int8* setlocale(int32 category, const uint8* name) {
+    let n: uint64;
+    if name != 0 {
+        views string::cstr_at(name, n);
+    }
+}
+```
+
+A null name asks for the current one and needs no string. The contract gives no
+access to the string the result points to, which a later call may change.
+
+**Verified use:** `mdtests/setlocale_takes_a_name_or_null.md`.
+
+## `click::c::stdatomic`
+
+The [x86-64 Linux C projection](../language/c.md#atomic-exchange) supplies
+one C11 generic operation for `atomic_int` in direct C. The verification
+summary reports the assumed C library contract.
+
+### `atomic_cell`
+
+```click
+abstract resource atomic_cell(p: void*) {
+    field value: int32;
+    owns (p as (uint8*))[0..4];
+}
+```
+
+An instance represents a live, correctly aligned and initialized
+`atomic_int`. The model field holds its value. A proof cannot construct
+the abstract instance from four bytes. A caller supplies it as an input,
+possibly inside an ordinary resource.
+
+### `atomic_exchange`
+
+```click
+int32 atomic_exchange(union __click_atomic_int* object, int32 desired) {
+    owns c: atomic_cell(object);
+    atomic c;
+    ensures result == old(c.value);
+    ensures c.value == desired;
+}
+```
+
+The projected tag is the C typedef `atomic_int` in the caller.
+The `atomic c;` clause designates the named input whose transition is
+indivisible. Only a bundled library interface can declare it. The
+operation returns the previous value and stores `desired` with the
+default sequentially consistent ordering. It accepts any `int32` value.
+The [shared bit](../language/index.md#sharing-an-invariant) restricts
+the acceptable values in the caller's resource.
+
 ## `click::c::math`
 
 `library/c/math.interface.click` covers the binary32 and binary64 hosted
@@ -11288,6 +11443,25 @@ import it with `import click::rust::result::{unwrap_or};`.
 
 **Verified use:** [`result-values/results.click`](https://github.com/clicklang/click/blob/master/design/charon-trial/result-values/results.click).
 
+## `click::rust::deque`
+
+The primitive type `VecDeque<T>` records the elements in order from the
+front to the back. `deque::count` counts live elements. `deque::item`
+observes a logical position starting at zero. Its value outside that
+range is unspecified. The [method contracts](#vecdequet-methods)
+relate these observations across operations. There is no extensionality
+axiom and the model gives no access to the underlying buffer.
+
+```click
+type VecDeque<T>;
+
+function count<T>(v: VecDeque<T>) -> uint64;
+
+function item<T>(v: VecDeque<T>, i: uint64) -> T;
+```
+
+**Verified use:** [Deque slots](https://github.com/clicklang/click/blob/master/design/charon-trial/indexed-owners/items.click).
+
 ## `click::rust::vec`
 
 Source: `library/rust/vec.click`, `import click::rust::vec;`.
@@ -11656,8 +11830,9 @@ any whitespace between two non-whitespace bytes.
 
 ## Rust core interfaces
 
-The Rust importer appends `library/rust/core.interface.click` or
-`library/rust/index.interface.click` when an import calls one of its methods,
+The Rust importer appends `library/rust/core.interface.click`,
+`library/rust/borrowed.interface.click` or `library/rust/index.interface.click`
+when an import calls one of its methods,
 and writes each generic `extern fn` block out at each element type a call
 names, `Vec::push<u32>`. A block no call names is dropped. The integer
 core-method contracts are in [Rust integer methods](#rust-integer-methods).
@@ -12207,6 +12382,128 @@ fn SliceMut::split_at_mut::end_half<T>(v: &mut Vec<T>, slot: SliceMut<T>) {
 [returning descendants](https://github.com/clicklang/click/blob/master/design/charon-trial/deep-splits/ranges.rs)
 and [Rust import tests](https://github.com/clicklang/click/blob/master/tests/rust_import.rs).
 
+### `VecDeque<T>` methods
+
+`VecDeque<T>` owns its storage and each live element's resource.
+The [logical model](#clickrustdeque) uses front-relative indices even
+when the physical buffer wraps. A push needs room for one more element.
+A pop returns `None` for an empty deque and moves the removed element's
+resource into the result otherwise. The two index methods reuse
+`element_view` and `element_loan` from the [indexing interface](#vect-methods).
+Both require an in-bounds index. Expiry of the exclusive loan restores
+the deque with the final contents of that slot and preserves every
+other element. Cleanup recursively checks the remaining elements.
+
+```click
+type VecDeque<T> {
+    abstract;
+}
+
+fn VecDeque::drop<T>(v: VecDeque<T>) {
+    drops VecDeque<T>(v);
+}
+
+fn VecDeque::new<T>() -> VecDeque<T> {
+    produces VecDeque<T>(result);
+    ensures click::rust::deque::count(result) == 0u64;
+}
+
+fn VecDeque::len<T>(v: &VecDeque<T>) -> usize {
+    views *v;
+    views VecDeque<T>(*v);
+    ensures result == click::rust::deque::count(old(*v));
+}
+
+// Moving at the front shifts the logical indices of the retained items.
+fn VecDeque::push_front<T>(v: &mut VecDeque<T>, x: T) {
+    owns *v;
+    consumes VecDeque<T>(*v);
+    moves_in T(x);
+    produces VecDeque<T>(*v);
+    requires click::rust::deque::count(*v) < 18446744073709551615u64;
+    ensures click::rust::deque::count(*v) == click::rust::deque::count(old(*v)) + 1;
+    ensures click::rust::deque::item(*v, 0u64) == x;
+    ensures forall (k: usize) { k < click::rust::deque::count(old(*v)) implies click::rust::deque::item(*v, k + 1) == click::rust::deque::item(old(*v), k) };
+}
+
+fn VecDeque::pop_front<T>(v: &mut VecDeque<T>) -> Option<T> {
+    owns *v;
+    consumes VecDeque<T>(*v);
+    produces VecDeque<T>(*v);
+    moves_out Option<T>(result);
+    ensures click::rust::deque::count(old(*v)) == 0u64 implies *v == old(*v);
+    ensures click::rust::deque::count(old(*v)) == 0u64 implies result == Option<T>::None;
+    ensures 0u64 < click::rust::deque::count(old(*v)) implies click::rust::deque::count(*v) == click::rust::deque::count(old(*v)) - 1;
+    ensures 0u64 < click::rust::deque::count(old(*v)) implies result == Option<T>::Some(click::rust::deque::item(old(*v), 0u64));
+    ensures forall (k: usize) { k < click::rust::deque::count(*v) implies click::rust::deque::item(*v, k) == click::rust::deque::item(old(*v), k + 1) };
+}
+
+// Moving at the back preserves the logical indices of the retained items.
+fn VecDeque::push_back<T>(v: &mut VecDeque<T>, x: T) {
+    owns *v;
+    consumes VecDeque<T>(*v);
+    moves_in T(x);
+    produces VecDeque<T>(*v);
+    requires click::rust::deque::count(*v) < 18446744073709551615u64;
+    ensures click::rust::deque::count(*v) == click::rust::deque::count(old(*v)) + 1;
+    ensures click::rust::deque::item(*v, click::rust::deque::count(old(*v))) == x;
+    ensures forall (k: usize) { k < click::rust::deque::count(old(*v)) implies click::rust::deque::item(*v, k) == click::rust::deque::item(old(*v), k) };
+}
+
+fn VecDeque::pop_back<T>(v: &mut VecDeque<T>) -> Option<T> {
+    owns *v;
+    consumes VecDeque<T>(*v);
+    produces VecDeque<T>(*v);
+    moves_out Option<T>(result);
+    ensures click::rust::deque::count(old(*v)) == 0u64 implies *v == old(*v);
+    ensures click::rust::deque::count(old(*v)) == 0u64 implies result == Option<T>::None;
+    ensures 0u64 < click::rust::deque::count(old(*v)) implies click::rust::deque::count(*v) == click::rust::deque::count(old(*v)) - 1;
+    ensures 0u64 < click::rust::deque::count(old(*v)) implies result == Option<T>::Some(click::rust::deque::item(old(*v), click::rust::deque::count(*v)));
+    ensures forall (k: usize) { k < click::rust::deque::count(*v) implies click::rust::deque::item(*v, k) == click::rust::deque::item(old(*v), k) };
+}
+
+fn VecDeque::index<T>(v: &VecDeque<T>, i: usize) -> &T {
+    views *v;
+    views VecDeque<T>(*v) as backing;
+    requires i < click::rust::deque::count(*v);
+    projects element_view<VecDeque<T>, T>(result, old(*v)) from backing;
+    ensures *result == click::rust::deque::item(old(*v), i);
+}
+
+fn VecDeque::index::on_expiry<T>(v: &VecDeque<T>, i: usize, slot: &T) {
+    views *v;
+    consumes element_view<VecDeque<T>, T>(slot, *v);
+}
+
+fn VecDeque::index_mut<T>(v: &mut VecDeque<T>, i: usize) -> &mut T {
+    owns *v;
+    consumes VecDeque<T>(*v);
+    requires i < click::rust::deque::count(*v);
+    produces element_loan<VecDeque<T>, T>(v, i, result, old(*v));
+    produces *result;
+    moves_out T(*result);
+    ensures *v == old(*v);
+    ensures *result == click::rust::deque::item(old(*v), i);
+}
+
+// Return the final value and its resources to the same slot. Here old
+// names the state immediately before the loan ends.
+fn VecDeque::index_mut::on_expiry<T>(v: &mut VecDeque<T>, i: usize, slot: &mut T, before: VecDeque<T>) {
+    consumes element_loan<VecDeque<T>, T>(v, i, slot, before);
+    consumes *slot;
+    moves_in T(*slot);
+    owns *v;
+    produces VecDeque<T>(*v);
+    ensures click::rust::deque::count(*v) == click::rust::deque::count(before);
+    ensures click::rust::deque::item(*v, i) == old(*slot);
+    ensures forall (k: usize) { k < click::rust::deque::count(*v) and k != i implies click::rust::deque::item(*v, k) == click::rust::deque::item(before, k) };
+}
+```
+
+**Verified use:** [Deque operations and nested cleanup](https://github.com/clicklang/click/blob/master/design/charon-trial/indexed-owners/items.rs),
+[proofs](https://github.com/clicklang/click/blob/master/design/charon-trial/indexed-owners/items.click)
+and [Rust import tests](https://github.com/clicklang/click/blob/master/tests/rust_import.rs).
+
 ### `Vec<T>` methods
 
 ```click
@@ -12214,8 +12511,7 @@ type Vec<T> {
     abstract;
 }
 fn Vec::drop<T>(v: Vec<T>) {
-    consumes Vec<T>(v);
-    requires forall (i: usize) { i < click::rust::vec::len(v) implies drop_ready<T>(click::rust::vec::get(v, i)) };
+    drops Vec<T>(v);
 }
 
 fn Vec::new<T>() -> Vec<T> {
@@ -12315,8 +12611,10 @@ caller. Popping an empty vector returns `None`. Removing an element at
 its resource, leaves the earlier elements in place and shifts every later
 element left by one.
 
-Drop consumes the vector and its remaining elements. The library
-template asks for `drop_ready<T>(x)` at every initialized position.
+The library clause `drops Vec<T>(v)` consumes the owner and requires
+each initialized element `x` to be ready for destruction. The
+[indexed owner declaration](../../concepts/library-interfaces.md)
+specifies which positions are live and how to read them.
 At an enum with a [custom destructor](../rust.md#dropping-owned-elements)
 this expands to the value preconditions of `Destruct::drop_glue` at `x`.
 For a surrounding enum it matches the active variant and requires
@@ -12427,7 +12725,9 @@ of a value of a type parameter (`mem::drop<T>`) or of such a generic struct
 which is dropped before `Box::drop` frees the box (`mem::drop<T>(*b)`, then
 `Box::drop<T>(b)`). A box in a box is dropped by Rust's box drop again, not
 by this call. At an instance it is the type's drop glue, which consumes the
-same resource.
+same resource. When the glue invokes user code, the generic function's
+instance also requires the [destructor conditions](../rust.md#generic-destructor-effects)
+for the inputs it can drop.
 
 **Kind:** Rust core model. Each declaration is an explicit verification assumption, reported as `Rust core`.
 
@@ -12449,6 +12749,8 @@ supplies two initialized writable places of the same supported type.
 The call exchanges their values without a copy bound or a destructor call.
 The contract needs only the slots. Resources for the values stay with
 the caller, who can use the equalities to recover them at the new places.
+The interface declares `no_drop mem::swap` so a generic caller can
+exchange values that do not yet meet their destructor's preconditions.
 
 **Kind:** Rust core model. Each declaration is an explicit verification assumption, reported as `Rust core`.
 

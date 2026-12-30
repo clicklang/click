@@ -30,13 +30,19 @@ use super::super::schema::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+/// These values can move as whole operands, including into an explicit
+/// drop. A record has addressable storage and uses the record move path.
+fn owner_operand(ty: &Type) -> bool {
+    matches!(ty, Type::Box { .. } | Type::Parameter { .. }) || ty.is_algebraic_value()
+}
+
 /// Select scalar expression results with one producer and reads along one
 /// straight-line fragment, or one producer per arm of a two-way branch
 /// followed by reads in its continuation. The final reader ends the result. A slot read
 /// through its address, written by another operation, or live across a
 /// control-flow edge where other paths can enter still needs storage.
-/// A thin reference can be a direct call's saved receiver. A box or an
-/// enum can also be retained for an assignment or a field drop.
+/// A thin reference can be a direct call's saved receiver. A whole
+/// owner can also be retained for an assignment or a drop.
 /// A scalar no one reads, as `let _ = a / b` writes, has no final reader: its
 /// producers evaluate it for its checks.
 pub(in crate::languages::rust) fn scalar_expression_operands(
@@ -183,7 +189,7 @@ pub(in crate::languages::rust) fn scalar_expression_operands(
                 return None;
             }
             let producers = definitions.get(name)?.as_slice();
-            let owner = matches!(local.value_type, Type::Box { .. }) || local.value_type.is_algebraic_value();
+            let owner = owner_operand(&local.value_type);
             if crosses_fragment.contains(name) {
                 return None;
             }
@@ -2419,7 +2425,7 @@ fn returned_directly(value_type: &super::super::schema::Type) -> bool {
             | Type::Usize
             | Type::Bool
             | Type::Enum { .. }
-            | Type::Vec { .. }
+            | Type::Collection { .. }
     )
 }
 
@@ -3765,7 +3771,7 @@ pub(super) fn call_steps(
         // An owner returned directly into an expression can be read
         // before its implicit drop, as in *f(). Capture the result once
         // in the single-entry continuation. Drop is its last use.
-        if (matches!(ty, Type::Box { .. }) || ty.is_algebraic_value())
+        if owner_operand(ty)
             && !through_pointer
             && temporaries.contains(&destination)
             && assigned.get(&destination) == Some(&1)
@@ -3812,10 +3818,11 @@ pub(super) fn call_steps(
         let Some(&(1, reader)) = reads.get(&destination) else {
             continue;
         };
-        // A slice result is one wide value (`design/rust-slice-values.md`,
-        // step 3c), retained to the immediate continuation as a box is.
-        let boxed = matches!(ty, Type::Box { .. }) || ty.is_wide_reference();
-        if !(ty.is_scalar() || matches!(ty, Type::Enum { .. }) || boxed)
+        // Keep an opaque owner or wide slice result only through its
+        // immediate continuation. A generic call can pass a whole T
+        // directly to the next one, as in discard(pass(x)).
+        let immediate = !(ty.is_scalar() || matches!(ty, Type::Enum { .. }));
+        if (immediate && !owner_operand(ty) && !ty.is_wide_reference())
             || (through_pointer && (!ty.is_scalar() || reader != target))
             || target == index
             || predecessors.get(target) != Some(&1)
@@ -3824,10 +3831,8 @@ pub(super) fn call_steps(
         }
         // In `[f(), g()]` the first result is read after the second call.
         // Each edge in this continuation must be forward and single-entry.
-        // Box and slice results are retained only to the
-        // immediate continuation.
         if reader != target
-            && (boxed
+            && (immediate
                 || !(index < target
                     && target < reader
                     && predecessors.get(reader) == Some(&1)
@@ -4253,15 +4258,18 @@ fn tested_then_read(
     }
 }
 
-/// Recover the written Vec receiver of a compiler-selected slice call.
+/// Recover the source receiver of a compiler-selected slice call.
 /// Keep receiver evaluation before argument evaluation, including when
 /// an argument calls an observer. Return the splits of existing handles.
-pub(super) fn vector_receivers(
+pub(super) fn slice_receivers(
     locals: &mut Vec<Place>,
     blocks: &mut [MirBlock],
     temporaries: &BTreeSet<MirLocalId>,
     methods: &BTreeMap<String, super::out::Function>,
 ) -> Result<Vec<usize>, String> {
+    use super::super::standard_library::{
+        is_conversion, is_split, mutable_receiver, receiver_conversion,
+    };
     let core = |term: &T| {
         let T::Call {
             function: MirCallee::Direct(name),
@@ -4278,13 +4286,10 @@ pub(super) fn vector_receivers(
     for (id, block) in blocks.iter().enumerate() {
         crate::instrumentation::record_deterministic_work(1);
         match core(&block.terminator) {
-            Some("Vec::split_at" | "Vec::get" | "Vec::first" | "Vec::last") => {
-                calls.insert(id, "Vec::deref");
+            Some(method) if let Some(via) = receiver_conversion(method) => {
+                calls.insert(id, via);
             }
-            Some("Vec::split_at_mut" | "Vec::get_mut" | "Vec::first_mut" | "Vec::last_mut") => {
-                calls.insert(id, "Vec::deref_mut");
-            }
-            Some("Vec::deref" | "Vec::deref_mut") => {
+            Some(method) if is_conversion(method) => {
                 if let Some(dest) = call_destination(&block.terminator) {
                     conversions.insert(dest.clone());
                 }
@@ -4292,7 +4297,7 @@ pub(super) fn vector_receivers(
                     function: MirCallee::Direct(name),
                     ..
                 } = &block.terminator
-                    && super::vec_methods::native_receiver(&methods[name])
+                    && super::indexed_methods::native_receiver(&methods[name])
                 {
                     native.insert(id);
                 }
@@ -4310,7 +4315,7 @@ pub(super) fn vector_receivers(
         if let T::Call { arguments, .. } = &mut blocks[id].terminator
             && let Some(E::Borrow { place, value_type }) = arguments.first()
             && let Some((_, mutable)) = value_type.as_slice_ref()
-            && mutable == (expected == "Vec::deref_mut")
+            && mutable == mutable_receiver(expected)
             && let E::Local { name } = place.as_ref()
         {
             arguments[0] = E::Local { name: name.clone() };
@@ -4388,10 +4393,7 @@ pub(super) fn vector_receivers(
         };
         if copied.is_none()
             && !receiver.is_some_and(|r| conversions.contains(r))
-            && matches!(
-                core(&blocks[id].terminator),
-                Some("Vec::split_at" | "Vec::split_at_mut")
-            )
+            && core(&blocks[id].terminator).is_some_and(is_split)
         {
             nested.push(id);
             continue;
@@ -4454,7 +4456,7 @@ pub(super) fn vector_receivers(
                 arguments[0] = value;
                 removed.insert(local);
             } else {
-                // Save the vector pointer where the conversion ran. A
+                // Save the owner pointer where the conversion ran. A
                 // later argument must never cause it to be re-evaluated.
                 let [parameter] = methods[name].parameters.as_slice() else {
                     return Err(refused());
@@ -6563,7 +6565,8 @@ mod tests {
         check_reborrow(Type::Record {
             name: "Slot".into(),
         });
-        check_reborrow(Type::Vec {
+        check_reborrow(Type::Collection {
+            constructor: "Vec".into(),
             element: Box::new(Type::U32),
         });
     }

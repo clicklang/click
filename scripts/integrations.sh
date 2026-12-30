@@ -7,7 +7,12 @@
 # Each PROOF is one `verify.sh` run: `cjson`, `json-c-version`,
 # `json-c-array-list`, `json-c-array-index`, `json-c-array-delete-tail`,
 # `json-c-array-delete-invalid`, `json-c-string-length`, `json-c-string-data`,
-# or `json-c-string-getter`.
+# `json-c-string-getter`, `json-c-printbuf`, `json-c-printbuf-new`,
+# `json-c-printbuf-append`, `json-c-encode-null`,
+# `json-c-encode-boolean`, `json-c-encode-string-plain`,
+# `json-c-encode-string-escapes`, `json-c-object-types`,
+# `json-c-object-boolean-set`, `json-c-object-refcount`,
+# `json-c-tokener-utf8`, `json-c-tokener-accessors`, or `json-c-tokener-reset`.
 # With none, all of them run.
 # The upstream repositories are fetched at their pinned commits into
 # `$CLICK_INTEGRATION_CACHE` (default `~/.cache/click/integrations`), which
@@ -33,6 +38,19 @@ proofs=(
     "json-c-string-length|json-c|https://github.com/json-c/json-c.git|05180c1fa385eb39274cf0a17223da1b82832773|json-c/verify.sh string-length"
     "json-c-string-data|json-c|https://github.com/json-c/json-c.git|05180c1fa385eb39274cf0a17223da1b82832773|json-c/verify.sh string-data"
     "json-c-string-getter|json-c|https://github.com/json-c/json-c.git|05180c1fa385eb39274cf0a17223da1b82832773|json-c/verify.sh string-getter"
+    "json-c-printbuf|json-c|https://github.com/json-c/json-c.git|05180c1fa385eb39274cf0a17223da1b82832773|json-c/verify.sh printbuf"
+    "json-c-printbuf-new|json-c|https://github.com/json-c/json-c.git|05180c1fa385eb39274cf0a17223da1b82832773|json-c/verify.sh printbuf-new"
+    "json-c-printbuf-append|json-c|https://github.com/json-c/json-c.git|05180c1fa385eb39274cf0a17223da1b82832773|json-c/verify.sh printbuf-append"
+    "json-c-encode-null|json-c|https://github.com/json-c/json-c.git|05180c1fa385eb39274cf0a17223da1b82832773|json-c/verify.sh encode-null"
+    "json-c-encode-boolean|json-c|https://github.com/json-c/json-c.git|05180c1fa385eb39274cf0a17223da1b82832773|json-c/verify.sh encode-boolean"
+    "json-c-encode-string-plain|json-c|https://github.com/json-c/json-c.git|05180c1fa385eb39274cf0a17223da1b82832773|json-c/verify.sh encode-string-plain"
+    "json-c-encode-string-escapes|json-c|https://github.com/json-c/json-c.git|05180c1fa385eb39274cf0a17223da1b82832773|json-c/verify.sh encode-string-escapes"
+    "json-c-object-types|json-c|https://github.com/json-c/json-c.git|05180c1fa385eb39274cf0a17223da1b82832773|json-c/verify.sh object-types"
+    "json-c-object-boolean-set|json-c|https://github.com/json-c/json-c.git|05180c1fa385eb39274cf0a17223da1b82832773|json-c/verify.sh object-boolean-set"
+    "json-c-object-refcount|json-c|https://github.com/json-c/json-c.git|05180c1fa385eb39274cf0a17223da1b82832773|json-c/verify.sh object-refcount"
+    "json-c-tokener-utf8|json-c|https://github.com/json-c/json-c.git|05180c1fa385eb39274cf0a17223da1b82832773|json-c/verify.sh tokener-utf8"
+    "json-c-tokener-accessors|json-c|https://github.com/json-c/json-c.git|05180c1fa385eb39274cf0a17223da1b82832773|json-c/verify.sh tokener-accessors"
+    "json-c-tokener-reset|json-c|https://github.com/json-c/json-c.git|05180c1fa385eb39274cf0a17223da1b82832773|json-c/verify.sh tokener-reset"
 )
 
 selected=("$@")
