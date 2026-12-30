@@ -234,8 +234,9 @@ fn noting_the_arm_of_a_joined_pointer_visits_the_new_ones_only() {
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             state.note_joined_when([&before, &before], [case(true), case(false)]);
         });
-        let left = state.values_joined_in(&joined.base, &|_, had| had);
-        assert_eq!(left, Some(vec![pointer(2)]));
+        let left = state.values_joined_in(&joined.base, &|_, had| had).unwrap();
+        let left: Vec<_> = left.into_iter().map(|value| value.pointer).collect();
+        assert_eq!(left, vec![pointer(2)]);
         work
     };
     let costs = [16, 256, 4_096].map(measure);
@@ -243,4 +244,69 @@ fn noting_the_arm_of_a_joined_pointer_visits_the_new_ones_only() {
         costs.windows(2).all(|pair| pair[1] <= pair[0] + 32),
         "noting an arm visits the pointers joined before it: {costs:?}"
     );
+}
+
+/// Where two arms join, a joined pointer keeps what each arm had freed. Noting that
+/// visits none of the `others` joined before, and a use visits none of the blocks
+/// freed `before` the arms.
+#[test]
+fn what_each_arm_freed_is_kept_without_a_visit_to_what_came_before() {
+    let measure = |others: u64, before: u64| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let none = PureFactContext::new();
+        let block = |index| Address::new(AddressBase::Heap(index), AddressOffset::constant(0));
+        let pointer = |index| Address::symbolic(Variable(1_000 + index));
+        let name = BindingName::from("z");
+        let mut start = ExecutionState::new();
+        for index in 0..others {
+            let arm = ExecutionState::new().with_local("z", ProgramValue::pointer(pointer(1)));
+            start.note_joined_value(&pointer(10_000 + index), &name, &[arm]);
+        }
+        let size = || Some(AllocationSize::int32(4));
+        start.note_possibly_freed(
+            (0..before)
+                .map(|index| (block(100_000 + index), size()))
+                .collect(),
+        );
+        // The first use after a free indexes what is freed, for all later ones.
+        let other = ProgramValue::pointer(pointer(7));
+        assert!(crate::kernel::eval::freed_pointer_use(&start, &other, &none).is_none());
+        let kept = start
+            .clone()
+            .with_local("z", ProgramValue::pointer(block(1)));
+        let mut replaced = start
+            .clone()
+            .with_local("z", ProgramValue::pointer(block(2)));
+        replaced.note_possibly_freed(vec![(block(1), size())]);
+        let arms = [&kept, &replaced];
+        let mut state = replaced.clone();
+        state.note_joined_value(&pointer(0), &name, &arms);
+        let ((), noted) = crate::instrumentation::measure_deterministic_work(|| {
+            state.note_joined_paths(&arms);
+        });
+        let joined = ProgramValue::pointer(pointer(0));
+        let ask = |state: &ExecutionState| {
+            crate::kernel::eval::freed_pointer_use(state, &joined, &none).is_some()
+        };
+        let (freed, used) = crate::instrumentation::measure_deterministic_work(|| ask(&state));
+        assert!(!freed, "only the other arm freed the block");
+        let mut again = state.clone();
+        again.note_possibly_freed(vec![(block(1), size())]);
+        assert!(ask(&again), "the block may be freed after the join");
+        let mut unknown = state.clone();
+        unknown.note_possibly_freed(vec![(pointer(5), size())]);
+        assert!(ask(&unknown), "the freed block may be the one an arm had");
+        [noted, used]
+    };
+    for grown in [
+        [16, 256, 4_096].map(|others| measure(others, 1)),
+        [16, 256, 4_096].map(|before| measure(1, before)),
+    ] {
+        assert!(
+            grown
+                .windows(2)
+                .all(|pair| (0..2).all(|cost| pair[1][cost] <= pair[0][cost] + 64)),
+            "the cost grows with what came before the arms: {grown:?}"
+        );
+    }
 }

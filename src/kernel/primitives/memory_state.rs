@@ -1937,25 +1937,27 @@ pub(crate) fn resource_context_has_symbolic_range_read(
 }
 
 impl LocalEnvironment {
-    /// The innermost live declaration spelled `source`, when a local is
-    /// one: a local that hides a parameter of that spelling. One lookup.
+    /// The innermost declaration of the body spelled `source`: a local, or a
+    /// static that hides another object of that spelling. One lookup.
+    pub fn visible_declaration(&self, source: &str) -> Option<&BindingName> {
+        crate::instrumentation::record_deterministic_work(1);
+        (self.visible_names.get(source)?.last()).map(|(_, binding)| binding)
+    }
+
+    /// [`Self::visible_declaration`], when it is a local.
     pub fn visible_local_declaration(
         &self,
         source: &str,
     ) -> Option<&crate::kernel::LocalBindingId> {
-        crate::instrumentation::record_deterministic_work(1);
-        match self.visible_names.get(source)?.last()? {
-            (_, BindingName::Local(id)) => Some(id),
-            _ => None,
-        }
+        self.visible_declaration(source)?.local_id()
     }
 
-    /// Whether a local declared in the body has taken the name `source` over,
-    /// so the parameter of that spelling is not what it names here. The local
-    /// need not hold a value yet. One lookup.
+    /// Whether an object declared in the body has taken the name `source`
+    /// over, so the parameter of that spelling is not what it names here. A
+    /// local need not hold a value yet. One lookup.
     pub fn hides_parameter(&self, source: &str) -> bool {
-        self.visible_local_declaration(source)
-            .is_some_and(|local| !local.is_parameter())
+        (self.visible_declaration(source))
+            .is_some_and(|binding| !binding.local_id().is_some_and(|id| id.is_parameter()))
     }
 
     pub fn resolve_binding(&self, name: &BindingName) -> BindingName {
@@ -2005,29 +2007,34 @@ impl LocalEnvironment {
         };
         (self.resolve_binding(&BindingName::from(source)) == *name).then_some(source)
     }
-    fn index_source_binding(&mut self, name: &BindingName) {
-        let BindingName::Local(id) = name else {
-            return;
-        };
-        let Some(source) = id.spelling() else {
+    /// The source spelling of a declaration in the body, and its place
+    /// among the declarations of that spelling: by scope, a parameter first.
+    fn source_scope(name: &BindingName) -> Option<(&str, (u32, bool, u32))> {
+        match name {
+            BindingName::Local(id) => Some((
+                id.spelling()?,
+                (id.scope_depth(), !id.is_parameter(), id.ordinal()),
+            )),
+            BindingName::Static(id) => {
+                Some((id.spelling(), (id.scope_depth(), true, id.ordinal())))
+            }
+            _ => None,
+        }
+    }
+    pub(in crate::kernel) fn index_source_binding(&mut self, name: &BindingName) {
+        let Some((source, place)) = Self::source_scope(name) else {
             return;
         };
         let mut entries = self.visible_names.get(source).cloned().unwrap_or_default();
-        entries.insert(
-            (id.scope_depth(), !id.is_parameter(), id.ordinal()),
-            name.clone(),
-        );
+        entries.insert(place, name.clone());
         self.visible_names.insert(source.to_owned(), entries);
     }
     /// The declaration of `name` is running, so every scope nested in its own
-    /// has ended. A bare block runs no statement at its end, so a local it
-    /// declared under the same source name can still be visible; it is not
-    /// from here on.
+    /// has ended, and so has every other scope at its depth. A bare block runs
+    /// no statement at its end, so an object it declared under the same source
+    /// name can still be visible; it is not from here on.
     pub(in crate::kernel) fn hide_ended_scopes_at_declaration(&mut self, name: &BindingName) {
-        let BindingName::Local(id) = name else {
-            return;
-        };
-        let Some(source) = id.spelling() else {
+        let Some((source, (depth, ..))) = Self::source_scope(name) else {
             return;
         };
         let Some(entries) = self.visible_names.get(source) else {
@@ -2036,29 +2043,22 @@ impl LocalEnvironment {
         let ended = entries
             .iter()
             .rev()
-            .map(|(_, binding)| binding)
-            .take_while(|binding| {
-                binding
-                    .local_id()
-                    .is_some_and(|local| local.scope_depth() > id.scope_depth())
-            })
-            .cloned()
+            .take_while(|((scope, body, _), _)| *scope > depth || *scope == depth && *body)
+            .map(|(_, binding)| binding.clone())
+            .filter(|binding| binding != name)
             .collect::<Vec<_>>();
         for binding in &ended {
             self.unindex_source_binding(binding);
         }
     }
-    fn unindex_source_binding(&mut self, name: &BindingName) {
-        let BindingName::Local(id) = name else {
-            return;
-        };
-        let Some(source) = id.spelling() else {
+    pub(in crate::kernel) fn unindex_source_binding(&mut self, name: &BindingName) {
+        let Some((source, place)) = Self::source_scope(name) else {
             return;
         };
         let Some(mut entries) = self.visible_names.get(source).cloned() else {
             return;
         };
-        entries.remove(&(id.scope_depth(), !id.is_parameter(), id.ordinal()));
+        entries.remove(&place);
         if entries.is_empty() {
             self.visible_names.remove(&source.to_owned());
         } else {
@@ -3543,6 +3543,7 @@ impl LocalEnvironment {
     pub(in crate::kernel) fn from_parts(
         bindings: crate::persistent::PersistentMap<BindingName, LocalBinding>,
         slots: crate::persistent::PersistentMap<Address, BindingName>,
+        visible_names: VisibleNames,
     ) -> Self {
         let held_terms = bindings
             .iter()
@@ -3568,7 +3569,7 @@ impl LocalEnvironment {
             .keys()
             .filter_map(|slot| Some((automatic_slot_key(slot)?, ())))
             .collect();
-        let mut result = Self {
+        Self {
             bindings,
             slots,
             automatic_slots,
@@ -3576,19 +3577,16 @@ impl LocalEnvironment {
             pointer_objects_by_block,
             pointer_objects_by_address,
             byte_origins: Default::default(),
-            visible_names: Default::default(),
-        };
-        for (name, _) in result.bindings.clone().iter() {
-            result.index_source_binding(name);
+            visible_names,
         }
-        result
     }
 
     pub(in crate::kernel) fn insert_binding(&mut self, name: BindingName, binding: LocalBinding) {
         if !self.byte_origins.is_empty() {
             self.byte_origins.remove(&name);
         }
-        if !self.bindings.contains_key(&name) {
+        // A static is bound from the program's start, not from its declaration.
+        if name.local_id().is_some() && !self.bindings.contains_key(&name) {
             self.index_source_binding(&name);
         }
         let slot = binding.slot().clone();
@@ -4610,6 +4608,9 @@ impl CallKeptRanges {
         let folded = self
             .ranges
             .owned_composite_families()
+            .chain(self.ranges.owned_instance_families())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
             .filter_map(|name| {
                 definitions
                     .binary_search_by(|definition| definition.name().cmp(name))
@@ -4618,6 +4619,19 @@ impl CallKeptRanges {
             })
             .collect::<Vec<_>>();
         self.kept_folded = (!folded.is_empty()).then(|| folded.into());
+        self
+    }
+
+    /// Also records how to open the resources with fields that a call left to
+    /// its caller, for [`Self::folded_clause_holds`] alone.
+    pub(in crate::kernel) fn opening_instances_of(
+        mut self,
+        residual: &ResourceContext,
+        definitions: &std::sync::Arc<[CompositeResourceDefinition]>,
+    ) -> Self {
+        if residual.has_owned_instances_with_pointer_arguments() {
+            self.kept_folded = Some(definitions.clone());
+        }
         self
     }
 
@@ -4710,8 +4724,11 @@ impl CallKeptRanges {
         let residual = self.residual.as_ref().unwrap_or(&self.ranges);
         let _placing = PlacingKeptRange::enter();
         let holds = |fact: &ResourceFact| {
-            let Resource::Composite { name, .. } = fact.resource() else {
-                return false;
+            // The fields of an instance place none of the clauses read here.
+            let (name, arguments) = match fact.resource() {
+                Resource::Composite { name, arguments } => (name.as_str(), arguments),
+                Resource::Instance(instance) => (instance.name(), instance.arguments()),
+                _ => return false,
             };
             let Some(part) = definitions
                 .binary_search_by(|definition| definition.name().cmp(name))
@@ -4720,8 +4737,12 @@ impl CallKeptRanges {
             else {
                 return false;
             };
+            let fact = ResourceFact::own(Resource::Composite {
+                name: name.to_owned(),
+                arguments: arguments.clone(),
+            });
             crate::kernel::functions::argument_direct_composite_ranges(
-                fact,
+                &fact,
                 std::slice::from_ref(&part),
             )
             .iter()
@@ -4732,6 +4753,14 @@ impl CallKeptRanges {
             .iter()
             .filter_map(|base| residual.unique_owned_composite_with_pointer_argument(base))
             .any(holds)
+            || bases
+                .iter()
+                .filter_map(|base| {
+                    let mut owners = residual.owned_instances_with_pointer_argument(base);
+                    let (_, owner) = owners.next()?;
+                    owners.next().is_none().then_some(owner)
+                })
+                .any(holds)
             || bases
                 .iter()
                 .map(|base| &base.base)
@@ -6160,6 +6189,12 @@ impl SymbolicMemory {
         }
     }
 
+    /// Whether a clause left everything from `pointer` on unwritten, to an end
+    /// that is not a constant.
+    pub(in crate::kernel) fn is_unwritten_to_an_unknown_end(&self, pointer: &Address) -> bool {
+        self.heap.uninitialized_objects.get(pointer) == Some(&Self::UNBOUNDED_UNWRITTEN_SPAN)
+    }
+
     /// Empties the marker at `pointer`: every byte it stood for was written.
     /// No stored value changes, so every load reads what it read before. The
     /// empty marker stays, so that writes and dropped cells go on being
@@ -6737,18 +6772,23 @@ impl SymbolicMemory {
         assumptions: &PureFactContext,
         kept: &ResourceContext,
     ) -> Result<Self, InvalidFree> {
-        self.free_heap_block_and_owned_pointer_frames(pointer, assumptions, kept)
+        let names = crate::kernel::eval::names_before_kept_calls(pointer, kept, assumptions);
+        self.free_heap_block_and_owned_pointer_frames(pointer, assumptions, kept, names)
             .map(|(memory, _)| memory)
     }
 
     /// The retained pointer cells whose frames need the checked ownership
     /// context, collected by the free's own retention decision. The executor
     /// names their two reads and publishes their equalities beside the free.
+    /// `other_names` are addresses the caller shows to be this block's, though
+    /// `assumptions` need not say so, such as `names_before_kept_calls`. They
+    /// are freed with it.
     pub(in crate::kernel) fn free_heap_block_and_owned_pointer_frames(
         mut self,
         pointer: &Address,
         assumptions: &PureFactContext,
         kept: &ResourceContext,
+        other_names: Vec<Address>,
     ) -> Result<(Self, Vec<(Address, ProgramType)>), InvalidFree> {
         // An aliased spelling of this allocation (a contract-returned pointer
         // proven equal to it, e.g. `ensures result == p`) is one address too.
@@ -6796,10 +6836,10 @@ impl SymbolicMemory {
             std::sync::Arc::make_mut(&mut self.blocks).remove(aliased);
         }
         let freed = &mut std::sync::Arc::make_mut(&mut self.heap).deallocated_allocations;
-        for earlier in crate::kernel::eval::names_before_kept_calls(pointer, kept, assumptions) {
-            freed.insert(earlier, bytes.clone());
+        for name in other_names {
+            freed.insert(name, Some(bytes.clone()));
         }
-        freed.insert(pointer.clone(), bytes.clone());
+        freed.insert(pointer.clone(), Some(bytes.clone()));
         // Statuses recorded under an aliased spelling of this same allocation
         // die with it: keeping them would let loads through that spelling see
         // uninitialized or zeroed-after-free knowledge nobody retired.
@@ -7491,6 +7531,12 @@ impl SymbolicMemory {
                 if holds(&AddressBase::Heap(variable.0)))
     }
 
+    /// Whether the block that starts at `block` is recorded as freed, or as one
+    /// that may be.
+    pub(in crate::kernel) fn is_marked_freed(&self, block: &Address) -> bool {
+        self.heap.deallocated_allocations.contains_key(block)
+    }
+
     /// A freed allocation, if there is any.
     pub(in crate::kernel) fn first_freed_allocation(&self) -> Option<Address> {
         self.heap.deallocated_allocations.keys().next().cloned()
@@ -7547,7 +7593,7 @@ impl SymbolicMemory {
     pub(in crate::kernel) fn blocks_freed_since<'a>(
         &'a self,
         earlier: &'a Self,
-    ) -> impl Iterator<Item = (Address, AllocationSize)> + 'a {
+    ) -> impl Iterator<Item = (Address, Option<AllocationSize>)> + 'a {
         let freed = &self.heap.deallocated_allocations;
         earlier
             .heap
@@ -7587,7 +7633,7 @@ impl SymbolicMemory {
     /// `pointer` also reaches it by ending there, or by a size that is not
     /// constant, if `at_end` is set. A live object can have that address.
     fn heap_allocation_reaching(
-        blocks: &HashedOrdMap<Address, AllocationSize>,
+        blocks: &HashedOrdMap<Address, Option<AllocationSize>>,
         pointer: &Address,
         at_end: bool,
         assumptions: &PureFactContext,
@@ -7601,6 +7647,7 @@ impl SymbolicMemory {
             .entries(blocks)
             .find(|(base, size)| {
                 visited += 1;
+                let bytes = size.as_ref().and_then(AllocationSize::constant_bytes);
                 heap_allocation_may_contain_pointer(base, pointer, assumptions)
                     // The block may start at a place written from `pointer`.
                     || base
@@ -7608,7 +7655,7 @@ impl SymbolicMemory {
                         .and_then(|start| assumptions.indexed_byte_displacement(&start))
                         .is_some_and(|(low, high)| {
                             high <= 0
-                                && size.constant_bytes().map_or(at_end, |size| {
+                                && bytes.map_or(at_end, |size| {
                                     low >= i64::from(!at_end) - i64::from(size)
                                 })
                         })
@@ -7658,7 +7705,7 @@ impl SymbolicMemory {
     /// have.
     fn heap_allocation_equal_to(
         &self,
-        blocks: &HashedOrdMap<Address, AllocationSize>,
+        blocks: &HashedOrdMap<Address, Option<AllocationSize>>,
         pointer: &Address,
         assumptions: &PureFactContext,
         is_live: impl Fn(FreedPlace) -> bool,
@@ -7674,14 +7721,17 @@ impl SymbolicMemory {
                 let bounds = by
                     .as_ref()
                     .and_then(|by| assumptions.indexed_byte_displacement(by));
-                let bytes = size.constant_bytes().map(i64::from);
+                let size = size.as_ref();
+                let bytes = size.and_then(AllocationSize::constant_bytes).map(i64::from);
                 let outside = bounds
                     .is_some_and(|(low, high)| high < 0 || bytes.is_some_and(|size| low > size));
                 let place = FreedPlace {
                     start: bounds == Some((0, 0)),
                     end: match (bounds, bytes) {
                         (Some((low, _)), Some(size)) => low >= size,
-                        _ => by.is_some_and(|by| size.is_displacement(&by, assumptions)),
+                        _ => by.is_some_and(|by| {
+                            size.is_some_and(|size| size.is_displacement(&by, assumptions))
+                        }),
                     },
                 };
                 (!outside && !is_live(place)).then_some(base)
@@ -7709,7 +7759,7 @@ impl SymbolicMemory {
     /// refusals.
     pub(in crate::kernel) fn with_possibly_freed_allocation(
         mut self,
-        (block, bytes): (Address, AllocationSize),
+        (block, bytes): (Address, Option<AllocationSize>),
     ) -> Self {
         if self.heap.deallocated_allocations.contains_key(&block) {
             return self;
@@ -8065,7 +8115,7 @@ impl SymbolicMemory {
             .any(|(_, cell)| cell.keeps_written_machine_producer());
         let heap = std::sync::Arc::make_mut(&mut self.heap);
         heap.reallocating_blocks
-            .insert(pending.old_pointer.clone(), pending.old_bytes.clone());
+            .insert(pending.old_pointer.clone(), Some(pending.old_bytes.clone()));
         heap.pending_reallocations.insert(base.clone(), pending);
         if let Some((prior, bytes)) = prior {
             record_memory_derivation(
@@ -12533,6 +12583,10 @@ impl SymbolicMemory {
         forgotten.ended_addressable_local_blocks.insert(base);
     }
 
+    pub(in crate::kernel) fn has_ended_local(&self) -> bool {
+        !self.forgotten.ended_local_blocks.is_empty()
+    }
+
     pub(in crate::kernel) fn is_ended_local_block(&self, block: &AddressBase) -> bool {
         self.forgotten.ended_local_blocks.contains(block)
     }
@@ -13020,6 +13074,32 @@ const JOINED_VALUES: usize = 64;
 pub(in crate::kernel) struct JoinedPointer {
     pub(in crate::kernel) pointer: Address,
     pub(in crate::kernel) held: JoinedWhere,
+    /// The places, among the paths that joined, of those that held it.
+    pub(in crate::kernel) paths: Vec<usize>,
+}
+
+/// What each path that led to a join had freed. A pointer that one path held is as
+/// usable as it was at the end of that path until a block is freed whose name may
+/// stand for another pointer, as one read from a cell that the join left unknown.
+#[derive(Clone, Debug)]
+pub(in crate::kernel) struct JoinedPaths {
+    /// The state the join made.
+    joined: super::SharedMemory,
+    paths: Vec<JoinedPath>,
+}
+
+#[derive(Clone, Debug)]
+pub(in crate::kernel) struct JoinedPath {
+    memory: super::SharedMemory,
+    maybe_freed: PersistentMap<AddressBase, crate::kernel::loops::FreedMark>,
+    joined_paths: PersistentMap<AddressBase, Arc<JoinedPaths>>,
+}
+
+/// A pointer that a joined value may be, and what the path that held it had
+/// freed, with what was freed since; `None` if that is not known.
+pub(in crate::kernel) struct JoinedCandidate {
+    pub(in crate::kernel) pointer: Address,
+    path: Option<Arc<JoinedPath>>,
 }
 
 /// On which of the paths that joined the local held it.
@@ -13032,6 +13112,28 @@ pub(in crate::kernel) enum JoinedWhere {
     /// On the one where each of these conditions had this value.
     When(Arc<[(StoredConditionTerm, bool)]>),
 }
+
+impl JoinedPaths {
+    /// The path at `index`, with the blocks `since` freed after it.
+    fn path_since(
+        &self,
+        index: usize,
+        since: &[(Address, Option<AllocationSize>)],
+    ) -> Option<Arc<JoinedPath>> {
+        let mut path = self.paths.get(index)?.clone();
+        if !since.is_empty() {
+            let mut memory = path.memory.memory().clone();
+            for block in since {
+                memory = memory.with_possibly_freed_allocation(block.clone());
+            }
+            path.memory = super::intern_memory_ref(&memory);
+        }
+        Some(Arc::new(path))
+    }
+}
+
+/// The most frees since a join that are kept apart from those before it.
+const FREES_SINCE_JOIN: usize = 64;
 
 impl ExecutionState {
     /// The read named by a local that holds an abstract or enum value in
@@ -15401,6 +15503,7 @@ impl ExecutionState {
         self.kept_since = from.kept_since.clone();
         self.maybe_freed = from.maybe_freed.clone();
         self.joined_from = from.joined_from.clone();
+        self.joined_paths = from.joined_paths.clone();
         self.held_since = from.held_since.clone();
     }
 
@@ -15448,6 +15551,7 @@ impl ExecutionState {
         self.kept_since = from.kept_since.clone();
         self.maybe_freed = from.maybe_freed.clone();
         self.joined_from = from.joined_from.clone();
+        self.joined_paths = from.joined_paths.clone();
         // The resources come from that path too, with the views it opened.
         self.opened_resource_views = from.opened_resource_views.clone();
         self.held_since = from.held_since.clone();
@@ -15556,6 +15660,60 @@ impl ExecutionState {
                 self.joined_from.insert(block.clone(), theirs.clone());
             }
         }
+        // One of the two may have freed something since the join.
+        let own = self.joined_paths.clone();
+        for (block, ours, _) in own.changed_entries(&other.joined_paths) {
+            if ours.is_some() {
+                self.joined_paths.remove(block);
+            }
+        }
+    }
+
+    /// Record what each of `arms` had freed for the values that their join made in
+    /// this state. Visits only the joined values that the first does not have.
+    pub(in crate::kernel) fn note_joined_paths(&mut self, arms: &[impl std::borrow::Borrow<Self>]) {
+        let Some(first) = arms.first() else {
+            return;
+        };
+        let joined = self.joined_from.clone();
+        let made: Vec<_> = first
+            .borrow()
+            .joined_from
+            .changed_entries(&joined)
+            .filter(|(block, theirs, _)| {
+                crate::instrumentation::record_deterministic_work(1);
+                let known = |arm: &Self| arm.joined_from.contains_key(block);
+                theirs.is_none() && !arms[1..].iter().any(|arm| known(arm.borrow()))
+            })
+            .map(|(block, ..)| block.clone())
+            .collect();
+        if made.is_empty() {
+            return;
+        }
+        let paths = arms.iter().map(|arm| {
+            let arm = arm.borrow();
+            JoinedPath {
+                memory: super::intern_memory_ref(arm.memory()),
+                maybe_freed: arm.maybe_freed.clone(),
+                joined_paths: arm.joined_paths.clone(),
+            }
+        });
+        let record = Arc::new(JoinedPaths {
+            paths: paths.collect(),
+            joined: super::intern_memory_ref(self.memory()),
+        });
+        for block in made {
+            self.joined_paths.insert(block, record.clone());
+        }
+    }
+
+    /// This state with only what `candidate`'s path had freed, and what was freed since.
+    pub(in crate::kernel) fn as_on_path_of(&self, candidate: &JoinedCandidate) -> Option<Self> {
+        let path = candidate.path.as_ref()?;
+        let mut state = self.clone();
+        state.install_memory(path.memory.memory().clone());
+        state.maybe_freed = path.maybe_freed.clone();
+        Some(state)
     }
 
     /// Record that `joined`, the unknown value a local gets where the paths of
@@ -15583,10 +15741,14 @@ impl ExecutionState {
                 continue;
             }
             match held.iter_mut().find(|other| other.pointer == *address) {
-                Some(other) => other.held = JoinedWhere::Unknown,
+                Some(other) => {
+                    other.held = JoinedWhere::Unknown;
+                    other.paths.push(index);
+                }
                 None => held.push(JoinedPointer {
                     pointer: address.clone(),
                     held: JoinedWhere::Arm(index),
+                    paths: vec![index],
                 }),
             }
         }
@@ -15624,6 +15786,7 @@ impl ExecutionState {
                 JoinedPointer {
                     pointer: value.pointer.clone(),
                     held,
+                    paths: value.paths.clone(),
                 }
             });
             self.joined_from.insert(block.clone(), held.collect());
@@ -15643,40 +15806,83 @@ impl ExecutionState {
         held.push(JoinedPointer {
             pointer: other.clone(),
             held: JoinedWhere::Unknown,
+            paths: Vec::new(),
         });
         self.joined_from.insert(result.base.clone(), held.into());
     }
 
     /// The pointers that the value `block` stands for may be, back through the
-    /// joins that made it; `None` past [`JOINED_VALUES`] of them. One lookup for
+    /// joins that made it; `None` past [`JOINED_VALUES`] of them. Two lookups for
     /// each. A path is left out if `refuted` says that one of its conditions had
     /// another value.
     pub(in crate::kernel) fn values_joined_in(
         &self,
         block: &AddressBase,
         refuted: &dyn Fn(&StoredConditionTerm, bool) -> bool,
-    ) -> Option<Vec<Address>> {
-        let mut values: Vec<Address> = Vec::new();
-        let mut pending = Vec::from_iter(self.joined_from.get(block));
+    ) -> Option<Vec<JoinedCandidate>> {
+        let mut values = Vec::new();
+        let mut pending: Vec<(AddressBase, Option<Arc<JoinedPath>>)> = vec![(block.clone(), None)];
+        let mut followed: Vec<Arc<JoinedPath>> = Vec::new();
         let mut seen = BTreeSet::new();
-        while let Some(held) = pending.pop() {
-            for value in held.iter() {
+        while let Some((block, path)) = pending.pop() {
+            let (memory, joined_paths) = match &path {
+                Some(path) => (path.memory.memory(), &path.joined_paths),
+                None => (self.memory(), &self.joined_paths),
+            };
+            let before = joined_paths.get(&block).and_then(|before| {
+                let mut since = Vec::new();
+                for freed in memory.blocks_freed_since(before.joined.memory()) {
+                    let named = matches!(freed.0.base, AddressBase::Heap(_));
+                    if !named || since.len() == FREES_SINCE_JOIN {
+                        return None;
+                    }
+                    since.push(freed);
+                }
+                Some((before, since))
+            });
+            let mut paths: BTreeMap<usize, Option<Arc<JoinedPath>>> = BTreeMap::new();
+            for value in self
+                .joined_from
+                .get(&block)
+                .into_iter()
+                .flat_map(|held| held.iter())
+            {
                 crate::instrumentation::record_deterministic_work(1);
                 if let JoinedWhere::When(when) = &value.held
                     && when.iter().any(|(condition, had)| refuted(condition, *had))
                 {
                     continue;
                 }
-                let value = &value.pointer;
-                if !seen.insert(value) {
-                    continue;
-                }
-                if seen.len() > JOINED_VALUES {
-                    return None;
-                }
-                match self.joined_from.get(&value.base) {
-                    Some(inner) => pending.push(inner),
-                    None => values.push(value.clone()),
+                let on: Vec<_> = match &before {
+                    Some((before, since)) if !value.paths.is_empty() => {
+                        let on = value.paths.iter().map(|index| {
+                            let path = paths.entry(*index);
+                            path.or_insert_with(|| before.path_since(*index, since))
+                                .clone()
+                        });
+                        on.collect()
+                    }
+                    _ => vec![path.clone()],
+                };
+                for path in on {
+                    if let Some(path) = &path {
+                        // Kept, so that no other path gets its address.
+                        followed.push(path.clone());
+                    }
+                    if !seen.insert((&value.pointer, path.as_ref().map(Arc::as_ptr))) {
+                        continue;
+                    }
+                    if seen.len() > JOINED_VALUES {
+                        return None;
+                    }
+                    if self.joined_from.contains_key(&value.pointer.base) {
+                        pending.push((value.pointer.base.clone(), path));
+                    } else {
+                        values.push(JoinedCandidate {
+                            pointer: value.pointer.clone(),
+                            path,
+                        });
+                    }
                 }
             }
         }
@@ -16225,6 +16431,15 @@ impl ExecutionState {
                 .or_else(|| Some(value.clone().into_value())),
             LocalBinding::Object { slot, .. } => self.state_at().memory.known_retained_value(slot),
             _ => None,
+        }
+    }
+
+    /// The value an assignment to the variable `name` left: a local's
+    /// binding, or the cell of a global.
+    pub fn assigned_value(&self, name: &BindingName) -> Option<ExecutionValue> {
+        match self.locals.global_object_pointer(name) {
+            Some(slot) => self.state_at().memory.known_retained_value(slot),
+            None => Some(self.locals.get(name)?.clone().into_value()),
         }
     }
 
@@ -17507,8 +17722,11 @@ mod local_variable_spelling_tests {
                 locals.remove(&name);
                 locals.restore_binding(&name, binding);
             }
-            let rebuilt =
-                LocalEnvironment::from_parts(locals.bindings.clone(), locals.slots.clone());
+            let rebuilt = LocalEnvironment::from_parts(
+                locals.bindings.clone(),
+                locals.slots.clone(),
+                locals.visible_names.clone(),
+            );
             for block in &blocks {
                 let scanned = locals
                     .object_values()

@@ -1008,9 +1008,9 @@ struct EqualityGraphState {
     storage_anchors: crate::persistent::PersistentMap<AddressBase, Option<AddressBase>>,
     /// The freed allocations filed in `freed_anchors` and in the address
     /// classes, as the last memory that asked recorded them.
-    filed_freed: crate::kernel::primitives::HashedOrdMap<Address, AllocationSize>,
+    filed_freed: crate::kernel::primitives::HashedOrdMap<Address, Option<AllocationSize>>,
     /// The same for blocks passed to a `realloc` whose outcome is undecided.
-    filed_reallocating: crate::kernel::primitives::HashedOrdMap<Address, AllocationSize>,
+    filed_reallocating: crate::kernel::primitives::HashedOrdMap<Address, Option<AllocationSize>>,
     /// One freed allocation base per affine class, after the name of its start
     /// that is in the class, but for the class of the caller's pointers. Those
     /// share one block however far apart they are, so a block freed among them
@@ -1660,8 +1660,8 @@ impl EqualityGraph {
     /// carry the entries from here on.
     pub(in crate::kernel) fn file_freed(
         &self,
-        freed: &crate::kernel::primitives::HashedOrdMap<Address, AllocationSize>,
-        reallocating: &crate::kernel::primitives::HashedOrdMap<Address, AllocationSize>,
+        freed: &crate::kernel::primitives::HashedOrdMap<Address, Option<AllocationSize>>,
+        reallocating: &crate::kernel::primitives::HashedOrdMap<Address, Option<AllocationSize>>,
     ) {
         let mut state = self.state.lock().expect("equality graph");
         if !state.filed_reallocating.ptr_eq(reallocating) {
@@ -1677,8 +1677,8 @@ impl EqualityGraph {
     fn file_blocks(
         &self,
         state: &mut EqualityGraphState,
-        filed: &crate::kernel::primitives::HashedOrdMap<Address, AllocationSize>,
-        blocks: &crate::kernel::primitives::HashedOrdMap<Address, AllocationSize>,
+        filed: &crate::kernel::primitives::HashedOrdMap<Address, Option<AllocationSize>>,
+        blocks: &crate::kernel::primitives::HashedOrdMap<Address, Option<AllocationSize>>,
     ) {
         for change in filed.diff(blocks) {
             let base = change.key();

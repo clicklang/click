@@ -592,7 +592,7 @@ pub(super) fn execute_branch_step_from_frontier_position(
     let checked_call_events = execution.core.checked_call_events();
     let _checked_call_event_scope = CheckedCallEventScope::start(&checked_call_events);
 
-    let state: &mut ExecutionState = &mut execution.core.state;
+    let state = &mut execution.core.state;
 
     let statement_index = execution.core.frontier.next_statement_index;
     let _site_scope = crate::surface::diagnostics::StatementSiteScope::enter(
@@ -988,7 +988,7 @@ fn execute_concrete_loop_head_step(
 
 pub(super) fn next_top_level_statement_from_frontier_position(
     view: ExecutionView<'_>,
-    state: &ExecutionState,
+    state: &crate::kernel::proof::SharedValue<ExecutionState>,
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
     claim_label: &str,
@@ -1002,11 +1002,13 @@ pub(super) fn next_top_level_statement_from_frontier_position(
                     view.frontier.execution_start_state.clone().ok_or_else(|| {
                         ClickError::new("checked entry member change lost its caller state")
                     })?,
-                    state.clone(),
+                    ExecutionState::clone(state),
                 )
             } else {
-                let execution_start_state = state.clone();
-                let current_state = program_function_entry_state(&execution_start_state, function, arguments)
+                let execution_start_state = ExecutionState::clone(state);
+                let current_state = view
+                    .frontier
+                    .entered_state(state, function, arguments)
                     .ok_or_else(|| {
                         ClickError::new(format!(
                             "`{claim_label}` tactic {tactic_index}: `{tactic_name}` could not bind function arguments"
@@ -1039,7 +1041,12 @@ pub(super) fn next_top_level_statement_from_frontier_position(
                         "`{claim_label}` tactic {tactic_index}: `{tactic_name}` failed: {message}"
                     ))
                 })?;
-            Ok((execution_start_state, state.clone(), statement, remaining))
+            Ok((
+                execution_start_state,
+                ExecutionState::clone(state),
+                statement,
+                remaining,
+            ))
         }
         FrontierPosition::FunctionExit { .. } => Err(ClickError::new(format!(
             "`{claim_label}` tactic {tactic_index}: `{tactic_name}` cannot run after execution already reached function exit"
@@ -2356,7 +2363,7 @@ fn execute_step_from_frontier_position_selecting_path(
     }) {
         enter_try_starting_with_region(execution, proof_context, tactic_name)?;
     }
-    let state: &mut ExecutionState = &mut execution.core.state;
+    let state = &mut execution.core.state;
 
     let mut statement_index = execution.core.frontier.next_statement_index;
     let _site_scope = crate::surface::diagnostics::StatementSiteScope::enter(
@@ -4346,7 +4353,7 @@ fn record_completed_continuation_exits(frontier: &mut ExecutionFrontier) {
 pub(super) fn record_current_statement_entry(
     frontier: &ExecutionFrontier,
     recorded_states: &mut RecordedStates,
-    state: &ExecutionState,
+    state: &crate::kernel::proof::SharedValue<ExecutionState>,
     function_block: &FunctionBlock,
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
@@ -4355,14 +4362,15 @@ pub(super) fn record_current_statement_entry(
     tactic_name: &str,
 ) -> Result<(), ClickError> {
     let current_state = match &frontier.position {
-        FrontierPosition::FunctionEntry if frontier.entry_member_prefix => state.clone(),
-        FrontierPosition::FunctionEntry => program_function_entry_state(state, function, arguments)
+        FrontierPosition::FunctionEntry if frontier.entry_member_prefix => ExecutionState::clone(state),
+        FrontierPosition::FunctionEntry => frontier
+            .entered_state(state, function, arguments)
             .ok_or_else(|| {
                 ClickError::new(format!(
                     "`{claim_label}` tactic {tactic_index}: `{tactic_name}` could not bind function arguments"
                 ))
             })?,
-        FrontierPosition::StatementEntry { .. } => state.clone(),
+        FrontierPosition::StatementEntry { .. } => ExecutionState::clone(state),
         FrontierPosition::FunctionExit { .. } | FrontierPosition::RegionBoundary => {
             return Ok(())
         }
@@ -4794,6 +4802,7 @@ pub(super) fn describe_statement_head(statement: &ProgramStatement) -> String {
     match statement {
         ProgramStatement::Seq(statements) => describe_statement_head(statements.first()),
         ProgramStatement::Skip => "skip".to_string(),
+        ProgramStatement::DeclareStatic { .. } => "declare static".to_string(),
         ProgramStatement::Break => "break".to_string(),
         ProgramStatement::Continue => "continue".to_string(),
         ProgramStatement::Goto { target, .. } => format!("goto target({})", target.0),

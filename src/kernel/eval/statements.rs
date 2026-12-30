@@ -4113,11 +4113,14 @@ fn execute_program_heap_free_paths(
             ));
             continue;
         }
+        let earlier_names =
+            names_before_kept_calls(pointer.address(), &resources, &effective_assumptions);
         let (memory, pointer_frames) = working_memory
             .free_heap_block_and_owned_pointer_frames(
                 pointer.address(),
                 &effective_assumptions,
                 &resources,
+                earlier_names,
             )
             .expect("validated live heap base should free");
         // The freed memory is the next state; its reads are made at its point.
@@ -4414,6 +4417,36 @@ fn own_local_address_return(
     (returned, state)
 }
 
+/// Whether a `return` hands back a pointer the facts equate with one into the
+/// function's own local, or into one that has ended. GCC may return null for it
+/// as in [`own_local_address_return`], so the equality the facts state does not
+/// hold of the result. A pointer the caller passed in is the caller's, whatever
+/// address it has. Facts only refuse here; the value stays as written.
+fn returns_known_own_local(
+    state: &ExecutionState,
+    value: &ExecutionValue,
+    facts: &ExecutionFacts,
+    obligations: &[ProofObligation],
+    assumptions: &PureFactContext,
+) -> bool {
+    let Some(pointer) = value
+        .pointer()
+        .filter(|pointer| pointer.program_type().is_thin_pointer() && !state.returns_record)
+    else {
+        return false;
+    };
+    let address = pointer.address();
+    let assumptions = assumptions_with_path_context(assumptions, facts, obligations);
+    let place = assumptions.equality_graph.storage_address(address);
+    let block = &place.base;
+    *block != address.base
+        && block.is_local_block()
+        && (state.locals().has_slot_in_block(block) || state.memory().is_ended_local_block(block))
+        && assumptions
+            .pointer_in_block(address, &AddressBase::ExternalArgument)
+            .is_none()
+}
+
 fn execute_program_return_expression_paths(
     state: &ExecutionState,
     expression: &ProgramExpression,
@@ -4500,6 +4533,9 @@ fn execute_program_return_expression_paths(
                     ))
                 } else if state.memory().has_pending_heap_allocation() {
                     StatementOutcome::RuntimeError(RuntimeError::UnresolvedAllocationOutcome)
+                } else if returns_known_own_local(state, &value, &facts, &obligations, assumptions)
+                {
+                    StatementOutcome::UndefinedBehavior(UndefinedBehavior::EndedLocalPointerUse)
                 } else {
                     let (value, state) = own_local_address_return(state, value.into());
                     StatementOutcome::Return {
@@ -4595,6 +4631,7 @@ fn collect_scope_declared_names(statement: &ProgramStatement, names: &mut Vec<Bi
         ProgramStatement::Declare { name, .. } | ProgramStatement::DeclareAggregate { name, .. } => {
             names.push(name.binding().clone());
         }
+        ProgramStatement::DeclareStatic { names: declared } => names.extend(declared.iter().cloned()),
         ProgramStatement::Seq(statements) => {
             for statement in statements.iter() {
                 collect_scope_declared_names(statement, names);
@@ -4680,6 +4717,11 @@ fn stage_scope_automatic_lifetimes(
     let mut retired = false;
     for name in declared {
         crate::instrumentation::record_deterministic_work(1);
+        // A static object outlives the scope; only its name ends with it.
+        if matches!(name, BindingName::Static(_)) {
+            state.locals.unindex_source_binding(name);
+            continue;
+        }
         let Some(slot) = state.locals.slot(name).cloned() else {
             continue;
         };
@@ -5187,6 +5229,7 @@ fn is_annotated_loop(statement: &ProgramStatement) -> bool {
 fn verification_operation_name(statement: &ProgramStatement) -> &'static str {
     match statement {
         ProgramStatement::Skip => "verification statement: skip",
+        ProgramStatement::DeclareStatic { .. } => "verification statement: declare static",
         ProgramStatement::Break => "verification statement: break",
         ProgramStatement::LoopTest { .. } => "verification statement: loop test",
         ProgramStatement::Continue => "verification statement: continue",
@@ -5336,7 +5379,9 @@ fn execute_execution_statement_leaf_paths(
                 return Ok(paths);
             }
             ProgramStatement::TypedStore { .. } if pending.has_local_handle_slot(state) => {}
-            ProgramStatement::Skip | ProgramStatement::Seq(_) => {}
+            ProgramStatement::Skip
+            | ProgramStatement::DeclareStatic { .. }
+            | ProgramStatement::Seq(_) => {}
             ProgramStatement::If { condition, .. }
                 if super::super::functions::program_expression_is_state_independent(condition) => {}
             _ => {
@@ -5364,6 +5409,19 @@ fn execute_execution_statement_leaf_paths(
             Vec::new().into(),
             Vec::new(),
         )],
+        ProgramStatement::DeclareStatic { names } => {
+            let mut state = state.clone();
+            for name in names {
+                crate::instrumentation::record_deterministic_work(1);
+                state.locals.hide_ended_scopes_at_declaration(name);
+                state.locals.index_source_binding(name);
+            }
+            vec![StatementExecutionPath::new(
+                StatementOutcome::Normal(Box::new(state)),
+                Vec::new().into(),
+                Vec::new(),
+            )]
+        }
         ProgramStatement::Break => vec![StatementExecutionPath::new(
             StatementOutcome::Break(Box::new(state.clone())),
             Vec::new().into(),

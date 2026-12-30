@@ -894,6 +894,10 @@ const CLICK_LIBRARY_MODULES: &[(&str, &str)] = &[
         include_str!("../library/rust/result.click"),
     ),
     (
+        "library/rust/destruct.click",
+        include_str!("../library/rust/destruct.click"),
+    ),
+    (
         "library/rust/deque.click",
         include_str!("../library/rust/deque.click"),
     ),
@@ -2009,6 +2013,9 @@ pub struct FunctionBlock {
     local_object_names: std::sync::Arc<BTreeSet<String>>,
     signature: FunctionSignature,
     external: bool,
+    /// An instance generated from a generic contract. Substitution may
+    /// erase every transfer when the type argument owns no resources.
+    generated_instance: bool,
     /// Internal source grouping for an `executes` theorem's call and return.
     /// The kernel still checks the complete ordinary statement sequence.
     one_call_proof: bool,
@@ -6252,8 +6259,8 @@ impl RecordedStates {
         let state = self
             .get(&ProgramPointSelector::ProgramPoint(point))
             .ok_or("`.allocation` names an allocation this proof has not executed yet")?;
-        let result_value = state.locals().get(&local);
-        let Some(result) = result_value.and_then(|value| value.pointer()) else {
+        let result_value = state.assigned_value(&local);
+        let Some(result) = result_value.as_ref().and_then(|value| value.pointer()) else {
             return Err("allocation result was not recorded at its exit".to_string());
         };
         state
@@ -7288,10 +7295,10 @@ impl RecordedStates {
             return;
         };
         let result = |state: &ExecutionState| {
-            let value = state.locals().get(local)?.pointer()?;
+            let value = state.assigned_value(local)?;
             state
                 .memory()
-                .fresh_allocation_identity(value)
+                .fresh_allocation_identity(value.pointer()?)
                 .map(|value| value.address().clone())
         };
         let region = CodeRegionRef::Region(*index);
@@ -7517,10 +7524,8 @@ impl RecordedStates {
                             .map(|value| RetainedProgramValue::from(value.clone().into_value())),
                         None => {
                             let local = layout.call_result_local(*index)?;
-                            if let Some(value) = state.locals().get(local) {
-                                return Some(RetainedProgramValue::from(
-                                    value.clone().into_value(),
-                                ));
+                            if let Some(value) = state.assigned_value(local) {
+                                return Some(RetainedProgramValue::from(value));
                             }
                             local.local_id().filter(|id| id.is_temporary())?;
                             let address = state.locals().aggregate_object_pointer(local)?;
@@ -13344,6 +13349,7 @@ impl FunctionBlock {
             ));
         }
         let mut alias = self.external_contract_as(name);
+        alias.generated_instance = true;
         for (parameter, interface_type) in
             alias.signature.parameters.iter_mut().zip(parameter_types)
         {

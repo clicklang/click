@@ -1122,6 +1122,7 @@ fn loop_state_components_match_at_back_edge_inner(
         kept_since: _,
         maybe_freed: _,
         joined_from: _,
+        joined_paths: _,
         // Set only while a resource body or one statement is evaluated.
         instance_field_scope: _,
         body_field_view: _,
@@ -1205,7 +1206,14 @@ fn loop_state_components_match_at_back_edge_inner(
         .find_map(|(name, value)| {
             let head = program_value_object_class(value)?;
             let next = next_state.locals().get(name);
-            let back_edge = next.map(program_value_object_class);
+            // The address of a declared object has the class it was declared
+            // with, though the pointer value does not carry it.
+            let back_edge = next.map(|value| {
+                program_value_object_class(value).or_else(|| {
+                    let pointer = value.pointer()?;
+                    next_state.memory().declared_class(pointer.address())
+                })
+            });
             if back_edge == Some(Some(head.clone()))
                 || next
                     .and_then(|value| value.pointer())
@@ -1730,7 +1738,7 @@ fn blocks_given_up_at_exit(
     exit: &ExecutionState,
     (facts, obligations): (&ExecutionFacts, &[ProofObligation]),
     assumptions: &PureFactContext,
-) -> Vec<(Address, AllocationSize)> {
+) -> Vec<(Address, Option<AllocationSize>)> {
     if !head.passes_free
         && exit
             .memory()
@@ -1767,7 +1775,7 @@ fn blocks_not_held_since_entry(
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
     assumptions: &PureFactContext,
-) -> Vec<(Address, AllocationSize)> {
+) -> Vec<(Address, Option<AllocationSize>)> {
     let blocks = super::functions::blocks_by_case(
         given.iter().copied(),
         definitions,
@@ -1832,17 +1840,38 @@ fn join_loop_exits(
     let mut exits = exits;
     // What one exit may have freed, the common successor may have.
     let mut given_up = BTreeMap::new();
-    for (state, facts, obligations, _, _) in &mut exits {
+    // Each exit with only what it may have freed itself.
+    let mut own = Vec::new();
+    let several = exits.len() > 1;
+    for (state, facts, obligations, _, context) in &mut exits {
         head.settled_marks.apply(head, state);
         let path = (&*facts, obligations.as_slice());
-        given_up.extend(blocks_given_up_at_exit(
-            head,
-            definitions,
-            state,
-            path,
+        let gone = super::functions::with_other_names(
+            blocks_given_up_at_exit(head, definitions, state, path, assumptions),
+            || {
+                let entered = head.entry.resources();
+                super::functions::held_with_given(
+                    entered,
+                    entered.facts_added_since(state.resources()).into_iter(),
+                    definitions,
+                    &head.entry,
+                    assumptions,
+                )
+            },
             assumptions,
-        ));
+        );
+        given_up.extend(gone.iter().cloned());
         given_up.extend(state.memory().blocks_freed_since(head.top.memory()));
+        if several {
+            let mut exit = state.clone();
+            exit.note_possibly_freed(gone);
+            own.push(with_equal_pointers_freed(
+                exit,
+                facts,
+                context.as_ref(),
+                assumptions,
+            ));
+        }
     }
     for (state, facts, _, _, context) in &mut exits {
         if !given_up.is_empty() {
@@ -1902,6 +1931,7 @@ fn join_loop_exits(
     if mismatch.is_none() {
         exit_state.join_loop_exit_program_points(&states);
         exit_state = exit_state.with_claims_every_arm_makes(&states);
+        exit_state.note_joined_paths(&own);
     }
     let source_exits = exits
         .iter()
@@ -3989,6 +4019,7 @@ fn loop_exit_state_difference(
         resource_definitions: _,
         maybe_freed: _,
         joined_from: _,
+        joined_paths: _,
         thread_ledger,
         mutex_ledger,
         preserves_mutex_protocols,
@@ -6297,6 +6328,9 @@ pub(super) fn prepare_loop_top_state(
         },
         &moved.assigned,
     )?;
+    if statement_may_call_or_free(body) {
+        top_state.joined_paths = Default::default();
+    }
     let mut overwritten = BTreeMap::new();
     for name in pointers_overwritten_before_read(
         entry_state,
@@ -9597,6 +9631,17 @@ fn loop_may_hold_a_block(
     })
 }
 
+/// Whether running `statement` can free a block, itself or in some call.
+fn statement_may_call_or_free(statement: &ProgramStatement) -> bool {
+    match statement {
+        ProgramStatement::CallConstruct { .. }
+        | ProgramStatement::Call { .. }
+        | ProgramStatement::CallResult { .. }
+        | ProgramStatement::HeapFree { .. } => true,
+        _ => any_statement_child(statement, statement_may_call_or_free),
+    }
+}
+
 /// Whether running `statement` can produce an allocation: it allocates, or calls
 /// a function not known to return none.
 fn statement_may_make_a_block(
@@ -9729,6 +9774,7 @@ pub(super) fn statement_may_write_memory(
         | ProgramStatement::CreateClosure { .. }
         | ProgramStatement::BuiltinConstantP { .. }
         | ProgramStatement::Skip
+        | ProgramStatement::DeclareStatic { .. }
         | ProgramStatement::Break
         | ProgramStatement::Continue
         | ProgramStatement::Goto { .. }
@@ -9817,7 +9863,12 @@ pub(super) fn collect_loop_modified_locals(
 ) {
     match statement {
         ProgramStatement::EndAutomaticLifetimes { names: retired, .. } => {
-            names.extend(retired.iter().cloned())
+            // The scope of a static ends without changing the object.
+            names.extend(
+                (retired.iter())
+                    .filter(|name| !matches!(name, BindingName::Static(_)))
+                    .cloned(),
+            )
         }
         ProgramStatement::Update {
             target: ProgramExpression::Variable(name),
@@ -10120,6 +10171,7 @@ pub(super) fn visit_direct_expressions<'a>(
         | ProgramStatement::ThrowOpaque(_)
         | ProgramStatement::BuiltinConstantP { .. }
         | ProgramStatement::Skip
+        | ProgramStatement::DeclareStatic { .. }
         | ProgramStatement::Break
         | ProgramStatement::Continue
         | ProgramStatement::Goto { .. }
