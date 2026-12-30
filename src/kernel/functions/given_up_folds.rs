@@ -86,6 +86,17 @@ pub(in crate::kernel) struct FoldBlock<'a> {
     case: FoldCase<'a>,
 }
 
+impl FoldBlock<'_> {
+    /// A block that is known to have been owned, whatever held it.
+    pub(in crate::kernel) fn owned(pointer: Pointer, bytes: AllocationSize) -> Self {
+        Self {
+            pointer,
+            bytes: Some(bytes),
+            case: FoldCase::of_fold(0, "", &ResourceArguments::default()),
+        }
+    }
+}
+
 /// The way through the bodies of a fold to a block, and what is not known to
 /// hold on it.
 #[derive(Clone)]
