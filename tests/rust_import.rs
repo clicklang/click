@@ -8672,8 +8672,8 @@ fn charon_composable_drop_checks_the_active_payload_and_every_live_element() {
         ),
         (
             "fn composable_drop::optional_batch<",
-            "x != composable_drop::Cleanup<U>::Pending",
-            "true",
+            "Option::Some(x) => (x != composable_drop::Cleanup<U>::Pending",
+            "Option::Some(x) => (true",
             "precondition clause",
         ),
         // A present row has its own length and an independent index.
@@ -8718,9 +8718,10 @@ fn charon_composable_drop_checks_the_active_payload_and_every_live_element() {
         ),
     ] {
         let invalid = source.replacen(before, after, 1);
-        assert_ne!(invalid, source);
-        let error = verify_rust_proof_after(&invalid, &prepared, function)
-            .expect_err("a consumer needs the whole element cleanup proof");
+        assert_ne!(invalid, source, "{function}: could not find {before}");
+        let Err(error) = verify_rust_proof_after(&invalid, &prepared, function) else {
+            panic!("{function}: verified after replacing {before} with {after}");
+        };
         let report = error.report();
         assert!(report.contains(expected), "{function}: {report}");
     }
