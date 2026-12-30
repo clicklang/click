@@ -5,7 +5,7 @@
 //! clause against it before lowering (`design/typed-surface.md`).
 
 use super::*;
-use declarations::Declarations;
+use declarations::{Declarations, ReadPoint};
 use typing_environment::{PointInputs, TypeScope};
 
 #[derive(Clone)]
@@ -29,6 +29,8 @@ pub(super) struct DeclaredScope<'a> {
     /// The program point an enclosing `at` reads, whose recorded state
     /// declares its locals.
     pub(super) point: Option<ProgramPointSelector>,
+    /// Whether an enclosing `old` reads the function's entry instead.
+    pub(super) entry: bool,
     /// The state the clause's current names are read in, where the proof
     /// that states it has one: an execution proof's frontier state.
     pub(super) current_state: Option<&'a ExecutionState>,
@@ -52,6 +54,7 @@ impl<'a> DeclaredScope<'a> {
             contract_exception_type: TypeScope::contract_exception_type(context),
             retained_states,
             point: None,
+            entry: false,
             current_state: None,
         }
     }
@@ -62,9 +65,10 @@ impl DeclaredScope<'_> {
     /// proof recorded at the point an enclosing `at` reads, or outside any
     /// `at` the proof's current state.
     fn point_state(&self) -> Option<&ExecutionState> {
-        match self.point.as_ref() {
-            Some(point) => self.retained_states?.get(point),
-            None => self.current_state,
+        match self.read_point() {
+            ReadPoint::Current(state) | ReadPoint::Recorded(state) | ReadPoint::Entry(state) => {
+                state
+            }
         }
     }
 
@@ -108,7 +112,10 @@ impl DeclaredScope<'_> {
         let crate::surface::binders::BinderKeyRef::Written(spelling) = name.binder_key()? else {
             return None;
         };
-        Some(self.declarations.source_binding(spelling.into()))
+        Some(
+            self.declarations
+                .source_binding(spelling.into(), self.read_point()),
+        )
     }
 
     /// The declared C type of `name`, as written: an array keeps its array
@@ -116,7 +123,7 @@ impl DeclaredScope<'_> {
     fn declared_type(&self, name: &dyn crate::surface::binders::BinderKey) -> Option<ProgramType> {
         let resolved = self.c_name(name)?;
         self.declarations
-            .c_variable_type(resolved.clone())
+            .c_variable_type(resolved.clone(), self.read_point())
             .or_else(|| self.point_local_type(resolved.named()?))
     }
 }
@@ -232,14 +239,18 @@ impl TypeScope for DeclaredScope<'_> {
         // local of the recorded state an enclosing `at` reads.
         let Some(declared) = self
             .declarations
-            .c_variable_type(resolved.clone())
+            .c_variable_type(resolved.clone(), self.read_point())
             .or_else(|| self.point_local_type(resolved.named()?))
         else {
             // A Click binder with no C declaration, such as the index of a
             // range fold lowered from its Syntax form, has the type its
             // value carries, as a generated binder does.
             return match resolved.named() {
-                Some(spelling) if !self.declarations.declares_c_object(spelling) => {
+                Some(spelling)
+                    if !self
+                        .declarations
+                        .declares_c_object(spelling, self.read_point()) =>
+                {
                     self.values.get(name)?.click_type()
                 }
                 _ => None,
@@ -262,14 +273,19 @@ impl TypeScope for DeclaredScope<'_> {
                 .pointer()
                 .map(|pointer| pointer.program_type());
         }
-        let name = self.declarations.source_binding(name.clone());
+        let name = self
+            .declarations
+            .source_binding(name.clone(), self.read_point());
         // A name with no C declaration of its own steps as its value does:
         // a theorem's parameter by the pointer it is bound to, and a
         // parameter or `result` a function's contract spells by what the
         // function declares, its struct or its declared type's pointee.
         binding_pointer_type(
             &name,
-            || self.declarations.c_variable_type(name.clone()),
+            || {
+                self.declarations
+                    .c_variable_type(name.clone(), self.read_point())
+            },
             || {
                 if let Some(pointer) = name
                     .metadata_name()
@@ -280,7 +296,7 @@ impl TypeScope for DeclaredScope<'_> {
                 }
                 let ty = self
                     .declarations
-                    .c_variable_type(name.clone())
+                    .c_variable_type(name.clone(), self.read_point())
                     .filter(|ty| ty.is_thin_pointer())?;
                 Some(ty)
             },
@@ -304,7 +320,10 @@ impl TypeScope for DeclaredScope<'_> {
         }
     }
     fn at_entry(&self, _: &PointInputs<'_>) -> Result<Box<dyn TypeScope + '_>, String> {
-        Ok(Box::new(self.clone()))
+        Ok(Box::new(DeclaredScope {
+            entry: true,
+            ..self.clone()
+        }))
     }
     fn at_point(
         &self,
@@ -313,6 +332,7 @@ impl TypeScope for DeclaredScope<'_> {
     ) -> Result<Option<Box<dyn TypeScope + '_>>, String> {
         Ok(Some(Box::new(DeclaredScope {
             point: Some(selector.clone()),
+            entry: false,
             ..self.clone()
         })))
     }
@@ -373,6 +393,22 @@ impl TypeScope for DeclaredScope<'_> {
     /// `selector`, as the lowering context's point environment reads it.
     fn call_result_point(&self) -> Option<&ProgramPointSelector> {
         self.point.as_ref()
+    }
+    fn read_point(&self) -> ReadPoint<'_> {
+        match self.point.as_ref() {
+            _ if self.entry => ReadPoint::Entry(None),
+            Some(point) => {
+                let recorded = self.retained_states.and_then(|states| states.get(point));
+                match point {
+                    ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                        region: crate::surface::CodeRegionRef::Function,
+                        kind: ProgramPointKind::Entry,
+                    }) => ReadPoint::Entry(recorded),
+                    _ => ReadPoint::Recorded(recorded),
+                }
+            }
+            None => ReadPoint::Current(self.current_state),
+        }
     }
     fn contract_result_in_scope(&self) -> bool {
         self.contract_result_in_scope

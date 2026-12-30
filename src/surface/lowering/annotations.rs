@@ -3192,6 +3192,7 @@ pub(in crate::surface) fn elaborate_proof_resource_range_types(
         contract_exception_type: None,
         retained_states,
         point: None,
+        entry: false,
         current_state,
     };
     let elaborator = Elaborator {

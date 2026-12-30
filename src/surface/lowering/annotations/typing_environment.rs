@@ -11,6 +11,7 @@
 //! A binder shadows an outer name of the same spelling, as lowering's own
 //! scoping removes the outer entry when it binds one.
 use super::*;
+use declarations::ReadPoint;
 
 /// What elaboration may ask about the names bound outside the proposition it
 /// elaborates: their types, and the two facts about the clause's position
@@ -95,6 +96,10 @@ pub(super) trait TypeScope {
         selector: &ProgramPointSelector,
         inputs: &PointInputs<'_>,
     ) -> Result<Option<Box<dyn TypeScope + '_>>, String>;
+    /// The state this scope reads C names in; see `ReadPoint`.
+    fn read_point(&self) -> ReadPoint<'_> {
+        ReadPoint::Current(None)
+    }
     /// The call whose result `result` and region results name here.
     fn call_result_point(&self) -> Option<&ProgramPointSelector>;
     /// Whether bare `result` names the contract's return value here.
@@ -227,6 +232,13 @@ impl TypeScope for SpecElaborationContext {
                 _ => None,
             },
         )
+    }
+    fn read_point(&self) -> ReadPoint<'_> {
+        match self.reference_state.as_ref() {
+            Some(state) => ReadPoint::Recorded(Some(state)),
+            None if self.at_function_entry && !self.function_contract => ReadPoint::Entry(None),
+            None => ReadPoint::Current(None),
+        }
     }
     fn at_entry(&self, inputs: &PointInputs<'_>) -> Result<Box<dyn TypeScope + '_>, String> {
         Ok(Box::new(self.old_state(
@@ -629,6 +641,11 @@ impl<'a> TypingEnvironment<'a> {
         inputs: &PointInputs<'_>,
     ) -> Result<Option<Box<dyn TypeScope + '_>>, String> {
         self.outer.at_point(selector, inputs)
+    }
+
+    /// The state the outer scope reads C names in.
+    pub(super) fn read_point(&self) -> ReadPoint<'_> {
+        self.outer.read_point()
     }
 
     pub(super) fn aggregate_local_type(&self, name: &str) -> Option<ProgramType> {
