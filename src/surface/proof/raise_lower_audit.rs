@@ -8019,6 +8019,24 @@ theorem leaf_depth(left: Tree) {
         }
     }
 
+    /// Rewriting both pointers onto one base writes a distance no `ptrdiff_t`
+    /// holds. The goal is false, and still lowers back to itself.
+    #[test]
+    fn a_literal_distance_past_the_limit_round_trips() {
+        let records = round_trip_records(
+            "pointers_in_one_allocation_can_be_too_far_apart_to_subtract.md",
+            include_str!(
+                "../../../mdtests/pointers_in_one_allocation_can_be_too_far_apart_to_subtract.md"
+            ),
+        );
+        let raised = "defined(((p + 5000000000000000000u64) - (p + -5000000000000000000i64)))";
+        assert!(
+            records.iter().any(|row| row[7].contains(raised)),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
     /// Opening a resource with a hidden pointer leaves its block's coverage
     /// under a quantifier. That is kernel authority, so no view presents it.
     #[test]

@@ -612,6 +612,8 @@ pub(in crate::surface) struct ProgramLayouts {
     /// its parameters' names as a head writes them: it has the generic
     /// function's contract at those types.
     pub(in crate::surface) rust_generic_instances: Vec<GenericInstance>,
+    pub(in crate::surface) rust_generic_drops:
+        std::sync::Arc<crate::languages::rust::schema::GenericDrops>,
     /// Concrete types whose compiler-provided destructor uses a generic contract.
     pub(in crate::surface) rust_destructor_instances:
         Vec<crate::languages::rust::names::RustDestructor>,
@@ -1014,6 +1016,9 @@ pub(super) struct ObjectModels {
     cpp: BTreeMap<String, object_model::ObjectModel>,
     rust: BTreeMap<String, object_model::ObjectModel>,
     scopes: BTreeMap<String, std::sync::Arc<names::ReferenceScope>>,
+    /// The type resources written out, `Box<u64>`, which an importing
+    /// module uses in place of its own.
+    pub(super) type_resources: BTreeSet<String>,
 }
 
 impl ObjectModels {
@@ -1050,6 +1055,8 @@ impl ObjectModels {
                 .or_insert_with(|| model.clone());
         }
         self.scopes.extend(models.scopes.clone());
+        self.type_resources
+            .extend(models.type_resources.iter().cloned());
     }
 }
 
@@ -2596,6 +2603,7 @@ impl Parser {
                 &function_instances,
                 &impl_instances,
                 &layouts.rust_enums,
+                &layouts.rust_generic_drops,
                 &mut parser.interface_callbacks,
             )?;
             // A generic resource is written out at each type argument list
@@ -2619,6 +2627,8 @@ impl Parser {
                 &layouts.rust_enums,
                 &parser.rust_enum_types,
                 copy,
+                &imported_models.type_resources,
+                &mut parser.object_models.type_resources,
             )?;
             parser.matching_parentheses = validate_parenthesis_nesting(&tokens, &positions)?;
             parser.tokens = tokens;
@@ -2876,6 +2886,7 @@ impl Parser {
                 cpp: cpp_models,
                 rust: rust_models,
                 scopes: BTreeMap::new(),
+                type_resources: BTreeSet::new(),
             },
             record_spellings: BTreeMap::new(),
             c_typedefs: BTreeMap::new(),
@@ -4186,6 +4197,16 @@ impl Parser {
                 return Err(self.error(
                     "algebraic datatype fields must be C scalar, data-pointer, or algebraic values",
                 ));
+            }
+            // A crate enum's path reads as its program type. A field holds
+            // the logical value instead, as the imported schema has it.
+            if let Some(field) =
+                AlgebraicTypeApplication::of_enum_interface_type(parsed.interface_type)
+                    .map(ClickType::Algebraic)
+                    .as_ref()
+                    .and_then(Self::pattern_type)
+            {
+                return Ok(field);
             }
             // Imported Rust enum fields have the same carrier as the
             // program declaration. Nominal pointer classes come from
@@ -15146,7 +15167,7 @@ impl Parser {
                 let field = self.resolve_union_field_metadata(base_union_name, &field_name)?;
                 dereferences_pointer = field.interface_type.is_thin_pointer();
                 field_type = field.value_type();
-                let pointer = self.union_member_pointer(base, &field);
+                let pointer = self.member_field_pointer(base, &field);
                 let field_memory_pointer = field_has_direct_memory_place(&field);
                 scalar_field = field_memory_pointer
                     && matches!(
@@ -16865,21 +16886,7 @@ impl Parser {
         // struct's end), so ownership covers trailing alignment padding:
         // padding belongs to the object and no one else can own it.
         let slot_end_bytes = match (usage, field.offset().bytes()) {
-            // A fixed-prefix field of a symbolic layout ends its slot at the
-            // next field at a number, else at its own bytes: the fields
-            // after it are at terms.
-            (FieldUse::Resource, Some(offset)) => layout
-                .fields()
-                .values()
-                .filter_map(|other| other.offset().bytes())
-                .filter(|other| *other > offset)
-                .min()
-                .unwrap_or_else(|| {
-                    layout
-                        .size()
-                        .bytes()
-                        .unwrap_or_else(|| offset + field.extent().bytes().unwrap_or(0))
-                }),
+            (FieldUse::Resource, Some(_)) => layout.field_slot_end(field).unwrap_or(0),
             _ => 0,
         };
         Ok(ResolvedField {
@@ -17033,18 +17040,6 @@ impl Parser {
         ProgramExpression::Subobject {
             pointer: Box::new(pointer),
             width: field.byte_width,
-        }
-    }
-
-    fn union_member_pointer(
-        &self,
-        base: ProgramExpression,
-        field: &ResolvedField,
-    ) -> ProgramExpression {
-        if field.is_flat_array() {
-            self.member_field_pointer(base, field)
-        } else {
-            crate::kernel::program_expression::pointer_offset_bytes(base, field.offset)
         }
     }
 
@@ -18364,7 +18359,7 @@ impl Parser {
                     {
                         let field =
                             self.resolve_union_field_metadata(base_union_name, &field_name)?;
-                        let pointer = self.union_member_pointer(base, &field);
+                        let pointer = self.member_field_pointer(base, &field);
                         place_type = Some(field.interface_type);
                         struct_array_element_width = None;
                         struct_array_type = None;

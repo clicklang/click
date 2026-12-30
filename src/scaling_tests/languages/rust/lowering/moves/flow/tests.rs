@@ -17,6 +17,7 @@ fn flow_export(f: Function) -> RustExport {
         records: vec![],
         enums: vec![],
         enum_templates: Default::default(),
+        generic_drops: Default::default(),
         value_layouts: vec![],
         functions: vec![f],
     }
