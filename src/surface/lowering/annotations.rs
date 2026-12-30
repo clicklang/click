@@ -3842,9 +3842,12 @@ fn reachable_predicate_bodies<'p>(
             continue;
         };
         let mut called = BTreeSet::new();
-        crate::surface::validation::collect_called_predicates(definition.body(), &mut called);
+        let Some(body) = definition.body() else {
+            continue;
+        };
+        crate::surface::validation::collect_called_predicates(body, &mut called);
         queue.extend(called);
-        reached.push((definition.name(), definition.body()));
+        reached.push((definition.name(), body));
     }
     reached
 }
@@ -5939,11 +5942,13 @@ impl AnnotationLowerer<'_> {
         arguments: &[crate::surface::SurfaceArgument],
         environment: &SpecElaborationContext,
     ) -> Result<SpecProposition, String> {
-        if self.unfolding_predicates.is_some() {
+        if self.unfolding_predicates.is_some()
+            && let Some(body) = definition.body()
+        {
             let scope = predicate_scope::PredicateScope::new(definition.parameters());
             let body = self
                 .elaborator()
-                .elaborate_clause(definition.body(), &TypingEnvironment::in_scope(&scope));
+                .elaborate_clause(body, &TypingEnvironment::in_scope(&scope));
             return self.lower_inlined_predicate(definition, arguments, &body, environment);
         }
         let whole_state = self
@@ -6078,7 +6083,7 @@ impl AnnotationLowerer<'_> {
         #[cfg(debug_assertions)]
         crate::instrumentation::uncharged_debug_check(|| {
             let here = self.elaborator().elaborate_clause(
-                definition.body(),
+                definition.body().expect("inlined predicate definition"),
                 &TypingEnvironment::of(&predicate_environment),
             );
             assert!(

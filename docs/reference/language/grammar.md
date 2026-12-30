@@ -495,7 +495,7 @@ A proof of a type equality cannot supply a bound. See
 [`bound_forwarding.md`](https://github.com/clicklang/click/blob/master/mdtests/bound_forwarding.md) for a
 complete example and [generic calls](#generic-calls) for argument inference.
 
-A bound can declare pure operations, for example
+A bound can declare pure functions, for example
 `bound Label<T> { function value(x: T) -> Integer; }`.
 Write `instance Label<Direction> { function value = displacement; }`.
 Give each operation exactly one ordinary function definition with the
@@ -510,6 +510,34 @@ parameter. At a concrete type it is the chosen definition, so `reveal`
 opens that definition. See
 [`bound_operations.md`](https://github.com/clicklang/click/blob/master/mdtests/bound_operations.md).
 
+A bound can also declare predicates. Functions and predicates can occur
+in either order before the laws. They share the same member names.
+
+<!-- verified-example: mdtests/bound_predicate_requires.md -->
+```click
+bound Access<T> { predicate permitted(x: T); }
+instance Access<int32*> { predicate permitted = requires(read); }
+```
+
+Use `Access::permitted(p)` or `Access::permitted<int32*>(p)` as a
+proposition. The predicate stays opaque under `T: Access`. Each instance
+supplies a predicate with the substituted signature. A named definition
+such as `predicate permitted = positive;` observes memory at the point
+of the call, just like `positive(p)`. A concrete `reveal` opens that
+definition. The same rules apply in a predicate's `if` guard or `match`
+arm. As with other predicates, a pure function cannot call a predicate
+member. See [forwarding](https://github.com/clicklang/click/blob/master/mdtests/bound_predicate_members.md)
+and [a write through a pointer](https://github.com/clicklang/click/blob/master/mdtests/bound_predicate_observes_memory.md).
+Pure Click code can also [import and implement `Destruct<T>`](https://github.com/clicklang/click/blob/master/mdtests/bound_predicate_destruct.md).
+Rust supplies the instances for its own program types.
+
+`requires(read)` binds the predicate to the conjunction of the declared
+propositional preconditions of `read`, or `true` if there are none.
+The parameters come from the contract. Its ownership and memory
+requirements remain separate obligations of the call. Neither the
+implementation nor its postconditions supply facts to the predicate.
+See [the contract of `read`](https://github.com/clicklang/click/blob/master/mdtests/bound_predicate_requires.md).
+
 ### Bound laws
 
 See the [checked order](https://github.com/clicklang/click/blob/master/examples/ordered-keys/order.click) for a complete declaration,
@@ -521,7 +549,9 @@ A law is a conditional theorem schema. After the operations, declare the
 required propositions with ordinary pure theorem parameters, `requires`
 and `ensures`. Use short names for the bound's own operations, including
 nullary operations. The bound supplies their type argument. Give each law
-an existing proof in each instance.
+an existing proof in each instance. A law may use the bound's predicates.
+The implementation of each predicate it uses must be independent of
+memory, including through helper calls.
 
 ```text
 bound Shared<T> {

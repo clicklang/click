@@ -48,12 +48,18 @@ pub(in crate::surface) fn unfold_selected_predicates_in_proposition(
         }
 
         SyntaxProposition::PredicateCall { name, arguments } if selected(name) => {
-            if !active.insert(name.clone()) {
-                return Err(format!("recursive unfold of predicate `{name}`"));
-            }
             let definition = predicate_environment
                 .get(name)
                 .ok_or_else(|| format!("unknown predicate `{name}`"))?;
+            // A caller and callee may both state the same opaque member.
+            // It is already the complete requirement in that case. An
+            // explicit reveal still requires a body in the checker.
+            if definition.body().is_none() {
+                return Ok(proposition.clone());
+            }
+            if !active.insert(name.clone()) {
+                return Err(format!("recursive unfold of predicate `{name}`"));
+            }
             let unfolded = instantiate_click_predicate_definition(definition, arguments)?;
             let unfolded = if recursive {
                 unfold_selected_predicates_in_proposition(
@@ -286,7 +292,10 @@ pub(in crate::surface) fn instantiate_click_predicate_definition(
             )
         })
         .collect::<BTreeMap<_, _>>();
-    substitute_click_proposition(definition.body(), &substitutions)
+    let body = definition
+        .body()
+        .ok_or_else(|| format!("predicate `{}` is abstract", definition.name()))?;
+    substitute_click_proposition(body, &substitutions)
 }
 
 /// Substitutes into a proposition. A `&BTreeMap` of value substitutions

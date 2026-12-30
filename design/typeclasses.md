@@ -69,10 +69,13 @@ and `intn`. Other bounds, including `IntRange`, admit user instances.
 
 ## Declaring a bound
 
-Start with one logical type parameter per bound. Its operations are total
-specification functions of their inputs. A member cannot read ambient
-memory or consume a resource. Pass a snapshot of the relevant values
-when modeling a stateful call.
+Start with one logical type parameter per bound. A function member is a
+total specification function of its inputs, independent of memory.
+A predicate member denotes a proposition at the caller's observation
+point. Its implementation can be a named predicate or the propositional
+preconditions of a program operation. Neither kind of member can transfer
+resources. A program call needs the permissions in its own contract.
+Predicates used by laws must be independent of memory in each instance.
 
 A law has a theorem's typed parameters, requirements and conclusions.
 The implementer proves it. A client can cite it under the bound. A

@@ -4,6 +4,7 @@ use super::*;
 use crate::kernel::AlgebraicValueType;
 
 mod laws;
+mod preconditions;
 pub(super) use laws::{check_proofs, validate_laws};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -11,6 +12,9 @@ pub(super) struct Bound {
     pub parameter: String,
     pub parents: TypeBound,
     pub functions: BTreeSet<String>,
+    /// The Boolean view of each opaque predicate, keyed by its slot.
+    /// This shares its name and signature with the proposition declaration.
+    pub predicates: BTreeMap<String, std::sync::Arc<FunctionEntry>>,
     pub laws: BTreeSet<String>,
 }
 
@@ -18,6 +22,7 @@ pub(super) struct Bound {
 pub(super) struct Instance {
     pub ty: ClickType,
     pub functions: BTreeMap<String, String>,
+    pub predicates: BTreeMap<String, String>,
     pub laws: BTreeMap<String, String>,
     /// The last local proof obligation in declaration order.
     pub sealed_after: Option<usize>,
@@ -64,6 +69,12 @@ pub(super) struct ResourceUse {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(super) struct Catalog {
     pub resources: ResourceBounds,
+    /// Bounds that the source language supplies at an abstract program
+    /// parameter. This evidence never applies to a logical type parameter.
+    pub program_bounds: TypeBound,
+    /// Program declarations can follow the instance which names them.
+    /// Consumed when this module's contracts are linked.
+    pub preconditions: BTreeMap<String, String>,
     /// The immutable prelude is shared across linked modules.
     standard: Option<std::sync::Arc<Catalog>>,
     proof_order: BTreeMap<String, usize>,
@@ -103,6 +114,7 @@ impl Catalog {
         self.standard.is_none()
             && self.declarations.is_empty()
             && self.instances.is_empty()
+            && self.program_bounds.is_empty()
             && self.resources.scopes.is_empty()
     }
 
@@ -114,6 +126,14 @@ impl Catalog {
         self.declarations
             .get(name)
             .or_else(|| self.standard.as_ref()?.declarations.get(name))
+    }
+
+    pub fn observation(&self, name: &str) -> Option<&FunctionEntry> {
+        let (owner, member) = name.split_once("::")?;
+        self.declaration(owner)?
+            .predicates
+            .get(member)
+            .map(AsRef::as_ref)
     }
 
     pub fn declare(&mut self, name: String, bound: Bound) -> Result<(), ClickError> {
@@ -153,6 +173,8 @@ impl Catalog {
         if self.standard.is_none() {
             self.standard = source.standard.clone();
         }
+        self.program_bounds
+            .extend(source.program_bounds.iter().cloned());
         for (name, bound) in &source.declarations {
             self.declare(name.clone(), bound.clone())?;
         }
@@ -178,11 +200,21 @@ impl Catalog {
     }
 
     pub fn instance(&self, name: &str, ty: &ClickType) -> Result<&Instance, String> {
+        self.visible_instance(name, ty, None)
+    }
+
+    fn visible_instance<'a>(
+        &'a self,
+        name: &str,
+        ty: &ClickType,
+        imports: Option<&'a Self>,
+    ) -> Result<&'a Instance, String> {
         instrumentation::record_deterministic_work(1);
         let key = lowering::click_type_to_algebraic_value_type(ty)?;
         self.instances
             .get(name)
             .and_then(|table| table.get(&key))
+            .or_else(|| imports?.instances.get(name)?.get(&key))
             .or_else(|| self.standard.as_ref()?.instances.get(name)?.get(&key))
             .ok_or_else(|| {
                 format!(
@@ -200,6 +232,7 @@ pub(super) fn resolve(
     imports: Option<&ClickFile>,
     library: Option<&std::sync::Arc<Catalog>>,
 ) -> Result<(), ClickError> {
+    preconditions::resolve(file, imports)?;
     if let Some(library) = library {
         for name in file.bounds.declarations.keys() {
             if library.declarations.contains_key(name) {
@@ -295,6 +328,11 @@ pub(super) fn check_parents(
         .map(|ty| ty.name())
         .collect::<BTreeSet<_>>();
     for (name, table) in &local.bounds.instances {
+        if file.bounds.program_bounds.contains(name) {
+            return Err(declaration_error(format!(
+                "the source language supplies instances of `{name}`"
+            )));
+        }
         let declaration = file
             .bounds
             .declaration(name)
@@ -321,37 +359,229 @@ pub(super) fn check_parents(
     Ok(())
 }
 
-// Dispatch the operation before building the kernel call. The lexical
-// signature and the chosen definition have already been checked together.
-// A rigid argument keeps the qualified, opaque generic operation.
+#[derive(Clone, Copy)]
+enum Operation {
+    Function,
+    Predicate,
+}
+
+impl Catalog {
+    /// A declaration selects a slot. A concrete type selects its checked
+    /// binding. A forwarded parameter keeps the opaque member signature.
+    fn select<'a, 'ty>(
+        &'a self,
+        kind: Operation,
+        name: &str,
+        argument: impl FnOnce(&str) -> Option<&'ty ClickType>,
+        imports: Option<&'a Self>,
+    ) -> Result<Option<&'a str>, String> {
+        let Some((owner, slot)) = name.split_once("::") else {
+            return Ok(None);
+        };
+        let Some(bound) = self
+            .declaration(owner)
+            .or_else(|| imports?.declaration(owner))
+        else {
+            return Ok(None);
+        };
+        let declared = match kind {
+            Operation::Function => bound.functions.contains(slot),
+            Operation::Predicate => bound.predicates.contains_key(slot),
+        };
+        if !declared {
+            return Ok(None);
+        }
+        let ty = argument(&bound.parameter)
+            .ok_or_else(|| format!("missing type argument for `{name}`"))?;
+        if native_width(owner, slot) || generics::forwarded_parameter(ty).is_some() {
+            return Ok(None);
+        }
+        let instance = self.visible_instance(owner, ty, imports)?;
+        let bindings = match kind {
+            Operation::Function => &instance.functions,
+            Operation::Predicate => &instance.predicates,
+        };
+        let target = bindings
+            .get(slot)
+            .ok_or_else(|| format!("missing operation `{name}`"))?;
+        Ok(Some(target))
+    }
+
+    pub fn predicate_binding<'a>(
+        &'a self,
+        imports: Option<&'a Self>,
+        name: &str,
+        substitution: &generics::TypeSubstitution,
+    ) -> Result<Option<&'a str>, String> {
+        self.select(Operation::Predicate, name, |p| substitution.get(p), imports)
+    }
+
+    /// A Boolean call retains its slot for lowering. Dependency checks
+    /// still follow just the selected definition at a concrete receiver.
+    pub fn predicate_dependency<'a>(
+        &'a self,
+        name: &'a str,
+        arguments: &CallArguments,
+    ) -> Result<&'a str, ClickError> {
+        let [ty] = arguments.types.as_ref() else {
+            return Ok(name);
+        };
+        Ok(self
+            .select(Operation::Predicate, name, |_| Some(ty), None)
+            .map_err(declaration_error)?
+            .unwrap_or(name))
+    }
+
+    pub fn has_predicate_instances(&self) -> bool {
+        self.instances
+            .values()
+            .flat_map(|table| table.values())
+            .any(|instance| !instance.predicates.is_empty())
+    }
+
+    /// Declaration checking only. Add the edges from an abstract predicate
+    /// to its implementations, including those in imported modules.
+    pub fn predicate_targets<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a str> {
+        name.split_once("::")
+            .into_iter()
+            .flat_map(|(owner, member)| {
+                self.instances
+                    .get(owner)
+                    .into_iter()
+                    .flat_map(|table| table.values())
+                    .filter_map(move |i| i.predicates.get(member).map(String::as_str))
+            })
+    }
+}
+
 pub(super) fn select_function(
     env: &ClickFunctionEnvironment,
     member: &ClickFunctionDefinition,
     substitution: &generics::TypeSubstitution,
 ) -> Result<ClickFunctionDefinition, String> {
-    if let Some((owner, slot)) = member.name().split_once("::")
-        && let Some(bound) = env.bounds.declaration(owner)
-        && bound.functions.contains(slot)
-    {
-        let ty = substitution
-            .get(&bound.parameter)
-            .ok_or_else(|| format!("missing type argument for `{owner}::{slot}`"))?;
-        if !native_width(owner, slot) && generics::forwarded_parameter(ty).is_none() {
-            let instance = env.bounds.instance(owner, ty)?;
-            let name = instance
-                .functions
-                .get(slot)
-                .ok_or_else(|| format!("missing operation `{owner}::{slot}`"))?;
-            if name == "to_integer" {
-                return generics::instantiate_function(member, substitution);
-            }
-            return env
-                .get(name)
-                .cloned()
-                .ok_or_else(|| format!("unknown operation `{name}`"));
+    if env.bounds.observation(member.name()).is_some() {
+        // Only a forwarded predicate has an uninterpreted truth value.
+        // A concrete application must go through its selected predicate,
+        // including any memory observation in that definition.
+        if env
+            .bounds
+            .predicate_binding(None, member.name(), substitution)?
+            .is_some()
+        {
+            return Err(format!(
+                "use the concrete predicate `{}` as a proposition",
+                member.name()
+            ));
         }
+    } else if let Some(name) = env.bounds.select(
+        Operation::Function,
+        member.name(),
+        |p| substitution.get(p),
+        None,
+    )? && name != "to_integer"
+    {
+        return env
+            .get(name)
+            .cloned()
+            .ok_or_else(|| format!("unknown operation `{name}`"));
     }
     generics::instantiate_function(member, substitution)
+}
+
+impl PredicateDefinition {
+    /// At an abstract type the truth value is an uninterpreted observation.
+    /// Reuse the value-call representation for all first-order argument
+    /// sorts, including mathematical integers and algebraic values.
+    pub(super) fn opaque_observation(&self) -> ClickFunctionDefinition {
+        debug_assert!(self.body().is_none());
+        ClickFunctionDefinition {
+            name: self.name.clone(),
+            type_parameters: self.type_parameters.clone(),
+            type_bounds: self.type_bounds.clone(),
+            parameters: self.parameters.clone(),
+            return_type: ClickType::Program(InterfaceType::Bool),
+            return_object_class: None,
+            decreases: None,
+            body: None,
+        }
+    }
+}
+
+pub(super) fn select_predicate(
+    env: SpecDefinitions<'_>,
+    member: &PredicateDefinition,
+    substitution: &generics::TypeSubstitution,
+) -> Result<PredicateDefinition, String> {
+    if let Some(name) = env
+        .functions
+        .bounds
+        .predicate_binding(None, member.name(), substitution)?
+    {
+        return env
+            .predicates
+            .get(name)
+            .cloned()
+            .ok_or_else(|| format!("unknown predicate `{name}`"));
+    }
+    generics::instantiate_predicate(member, substitution)
+}
+
+fn parameter_types(parameters: &[FunctionParameter]) -> impl Iterator<Item = ClickType> + '_ {
+    parameters.iter().map(|p| {
+        let mut ty = p.click_type().clone();
+        generics::normalize_argument(&mut ty);
+        ty
+    })
+}
+
+pub(super) fn validate_predicates(
+    file: &ClickFile,
+    local: &ClickFile,
+    definitions: &BTreeMap<&str, &PredicateDefinition>,
+) -> Result<(), ClickError> {
+    for (owner, table) in &local.bounds.instances {
+        let bound = file.bounds.declaration(owner).expect("checked bound");
+        for instance in table.values() {
+            for slot in instance.predicates.keys() {
+                if !bound.predicates.contains_key(slot) {
+                    return Err(declaration_error(format!(
+                        "unknown predicate member `{owner}::{slot}`"
+                    )));
+                }
+            }
+            for slot in bound.predicates.keys() {
+                let member = format!("{owner}::{slot}");
+                let ty = &instance.ty;
+                let name = instance.predicates.get(slot).ok_or_else(|| {
+                    declaration_error(format!(
+                        "missing predicate `{member}` for `{}`",
+                        validation::describe_click_type(ty)
+                    ))
+                })?;
+                let actual = definitions.get(name.as_str()).ok_or_else(|| {
+                    declaration_error(format!("unknown predicate `{name}` for `{member}`"))
+                })?;
+                let args =
+                    generics::TypeSubstitution::from([(bound.parameter.clone(), ty.clone())]);
+                let signature = definitions.get(member.as_str()).ok_or_else(|| {
+                    declaration_error(format!("unknown predicate member `{member}`"))
+                })?;
+                let expected =
+                    generics::instantiate_predicate(signature, &args).map_err(declaration_error)?;
+                if actual.body().is_none()
+                    || !actual.type_parameters().is_empty()
+                    || !parameter_types(actual.parameters())
+                        .eq(parameter_types(expected.parameters()))
+                {
+                    return Err(declaration_error(format!(
+                        "`{name}` must define the signature of `{member}` at `{}`",
+                        validation::describe_click_type(ty)
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn validate_functions(
@@ -714,6 +944,139 @@ mod tests {
              instance Tag<Local> { function id = same; law same = proof; }",
         )
         .unwrap();
+    }
+
+    #[test]
+    fn a_library_bound_only_qualifies_names_where_visible() {
+        parser::parse("spec enum Destruct { Good, Bad }
+            theorem probe(x: Destruct) { requires x == Destruct::Good; ensures x != Destruct::Bad; }").unwrap();
+        let error = parser::parse(
+            "import click::rust::destruct;
+            theorem probe<T: Destruct>(x: T) { requires Destruct::missing<T>(x); ensures true; }",
+        )
+        .unwrap_err();
+        assert!(
+            error
+                .message()
+                .contains("unknown generic predicate `Destruct::missing`"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn predicate_members_select_in_the_callers_module() {
+        let interface = "bound Label<T> { predicate valid(value: T); }
+             predicate accepted<T: Label>(x: T) { Label::valid<T>(x) }";
+        let entry = "spec enum Tag { A, B }
+             predicate marked(x: Tag) { x == Tag::A }
+             instance Label<Tag> { predicate valid = marked; }
+             theorem test(x: Tag) {
+                requires accepted(x);
+                ensures Label::valid(x) by { reveal(accepted(x)); close(); }
+             }";
+        project(interface, entry).unwrap();
+        let recursive = entry.replace("x == Tag::A", "not accepted(x)");
+        let error = project(interface, &recursive).unwrap_err();
+        assert!(error.message().contains("recursive predicate"), "{error}");
+    }
+
+    #[test]
+    fn contract_projections_follow_only_the_selected_instance() {
+        let source = "bound Release<T> { predicate ok(x: T); }
+            instance Release<int32> { predicate ok = requires(first); }
+            instance Release<uint32> { predicate ok = requires(other); }
+            extern void first(int32 t) { requires Release::ok<uint32>(7u32); ensures true; }
+            extern void other(uint32 u) { requires u > 0; ensures true; }";
+        for suffix in ["", " == true"] {
+            let source = source.replace("(7u32)", &format!("(7u32){suffix}"));
+            parser::parse(&source).unwrap();
+            let cycle = source.replace("u > 0", "not Release::ok<int32>(42)");
+            let error = parser::parse(&cycle).unwrap_err();
+            assert!(error.message().contains("recursive predicate"), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_predicate_in_a_law_must_not_read_through_its_argument() {
+        let source = "bound Release<T> {
+                predicate allowed(value: T);
+                law accept(x: T) { ensures allowed(x); }
+            }
+            predicate checked(p: int32*) { *p > 0 }
+            predicate positive(p: int32*) { checked(p) }
+            theorem bad(p: int32*) { ensures positive(p); }
+            instance Release<int32*> { predicate allowed = positive; law accept = bad; }";
+        for condition in ["allowed(x)", "allowed(x) == true"] {
+            let error = parser::parse(&source.replace("allowed(x)", condition)).unwrap_err();
+            assert!(error.message().contains("`checked` can read it"), "{error}");
+        }
+    }
+
+    #[test]
+    fn reject_unavailable_or_mistyped_predicate_members() {
+        let declaration = "bound Release<T> { predicate allowed(value: T); }
+            predicate positive(x: int32) { x > 0 }";
+        for (client, expected) in [
+            ("instance Release<int32> {}", "missing predicate"),
+            (
+                "instance Release<int32> { predicate other = positive; }",
+                "unknown predicate member",
+            ),
+            (
+                "instance Release<int32> { predicate allowed = unknown; }",
+                "unknown predicate",
+            ),
+            (
+                "instance Release<uint32> { predicate allowed = positive; }",
+                "must define the signature",
+            ),
+            (
+                "instance Release<int32> { predicate allowed = requires(unknown); }",
+                "unknown contract",
+            ),
+            (
+                "predicate test<T>(x: T) { Release::allowed<T>(x) }",
+                "T: Release",
+            ),
+            (
+                "predicate test(x: int32) { Release::allowed(x) }",
+                "no instance",
+            ),
+            (
+                "predicate negative(x: int32) { Release::allowed(x) == false }
+                 instance Release<int32> { predicate allowed = negative; }",
+                "recursive predicate",
+            ),
+            (
+                "predicate negative(x: int32) { not test(x) }
+                 function test<T: Release>(x: T) -> Bool { Release::allowed(x) }
+                 instance Release<int32> { predicate allowed = negative; }",
+                "cannot call predicate",
+            ),
+            (
+                "bound Double<T> { predicate valid(x: T); function valid(x: T) -> Bool; }",
+                "duplicate operation",
+            ),
+            (
+                "bound Double<T> { function valid(x: T) -> Bool; predicate valid(x: T); }",
+                "duplicate operation",
+            ),
+            (
+                "bound Double<T> { predicate valid(x: T); law valid() { ensures true; } }",
+                "duplicate member",
+            ),
+            (
+                "instance Release<int32> { predicate allowed = positive; predicate allowed = positive; }",
+                "duplicate binding",
+            ),
+            (
+                "instance Release<int32> { predicate allowed = positive; } instance Release<int32> { predicate allowed = positive; }",
+                "conflicting instances",
+            ),
+        ] {
+            let error = parser::parse(&format!("{declaration} {client}")).unwrap_err();
+            assert!(error.message().contains(expected), "{client}: {error}");
+        }
     }
 
     #[test]

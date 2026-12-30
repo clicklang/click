@@ -997,6 +997,7 @@ mod tests {
                     parameters.iter().map(|p| p.to_string()).collect(),
                 );
         }
+        let (tokens, positions) = rust_drop_contracts::qualify_calls(tokens, positions);
         let (tokens, _, _) = expand_generic_functions(
             tokens,
             positions,

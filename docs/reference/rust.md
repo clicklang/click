@@ -3632,8 +3632,11 @@ requires `Destruct::ready<T>(x)`. Possessing the resource alone proves
 nothing about readiness. The [contract for `discard<T>`](https://github.com/clicklang/click/blob/master/design/charon-trial/destructor-effects/values.click)
 states both `consumes T(x);` and `requires Destruct::ready<T>(x);`.
 
-`Destruct::ready<T>(x)` is an opaque Boolean operation in this proof.
-Use an explicit type argument. Callers receive exactly the declared
+`ready` is a [predicate member](language/grammar.md#declared-bounds) of
+the library's [`Destruct<T>` bound](https://github.com/clicklang/click/blob/master/library/rust/destruct.click).
+Rust supplies this bound implicitly for a program type parameter. Its
+predicate is opaque in the generic proof. Use an explicit type argument
+to select the nominal Rust owner. Callers receive exactly the declared
 contract specialized at the supplied types. A scalar or `Copy` type
 needs no readiness proof. For a known owner the operation expands to
 the value preconditions of its consuming contract, including those of

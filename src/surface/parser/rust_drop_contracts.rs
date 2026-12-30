@@ -1,5 +1,5 @@
 //! Instantiate the domain of Rust's consuming operation. At a type
-//! parameter it is an opaque pure function. At a known type the selected
+//! parameter it is an opaque predicate member. At a known type the selected
 //! destructor's *contract* supplies the requirements and call edges.
 //! Neither the MIR nor the proof of a callee is an input to specialization.
 
@@ -22,17 +22,17 @@ use std::borrow::Cow;
 use std::cell::{Cell, OnceCell};
 use std::ops::Range;
 
-pub(super) const MODULE: &str = "library/rust/destruct.click";
-const ABSTRACT: &str = "click::rust::destruct::ready";
+use super::program_predicates::Member;
 
-pub(super) fn uses_abstract_operation(tokens: &[Token]) -> bool {
-    tokens
-        .iter()
-        .any(|t| matches!(t, Token::Ident(n) if n == ABSTRACT))
+pub(super) fn consuming_predicate() -> Result<Member<'static>, ClickError> {
+    let (module, name) = standard_library::precondition_predicate("Destruct::drop_glue")
+        .ok_or_else(|| ClickError::new("missing precondition binding for Rust drop glue"))?;
+    Member::library(module, name)
 }
 
 #[derive(Clone, Copy)]
 pub(super) struct DropTypes<'a> {
+    pub member: Member<'a>,
     pub destructors: &'a crate::languages::rust::Destructors,
     pub records: &'a BTreeMap<String, RecordLayout>,
     pub copy: &'a BTreeSet<String>,
@@ -47,6 +47,7 @@ impl Default for DropTypes<'_> {
         };
         static RECORDS: BTreeMap<String, RecordLayout> = BTreeMap::new();
         Self {
+            member: consuming_predicate().unwrap(),
             destructors: &EMPTY,
             records: &RECORDS,
             copy: &EMPTY.records,
@@ -109,10 +110,8 @@ impl DropContracts {
         types: DropTypes<'_>,
         callbacks: &mut InterfaceCallbacks,
     ) -> Result<(Vec<Spanned>, BTreeSet<usize>), ClickError> {
-        if !source
-            .iter()
-            .any(|(t, _)| matches!(t, Token::Ident(word) if word == "ready" || word == ABSTRACT))
-        {
+        let member = types.member;
+        if !member.used_in(&source) {
             return Ok((source, written));
         }
         let mut methods = BTreeMap::new();
@@ -145,6 +144,7 @@ impl DropContracts {
             }
         }
         let operations = Operations {
+            member,
             methods,
             ownership: Ownership::new(&source, types.records, enums, types.copy.clone()),
             destructors: types.destructors,
@@ -216,55 +216,6 @@ impl DropContracts {
         moved.extend(written.range(cursor..).map(|i| output.len() + (i - cursor)));
         output.extend(tokens);
         Ok((output, moved))
-    }
-}
-
-struct Operation<'a> {
-    ty: String,
-    value: &'a [Spanned],
-    end: usize,
-}
-
-impl<'a> Operation<'a> {
-    fn at(source: &'a [Spanned], at: usize) -> Result<Option<Self>, ClickError> {
-        use Token::*;
-        let generics = match &source[at..] {
-            [(Ident(path), _), (ColonColon, _), (Ident(name), _), ..]
-                if path == "Destruct"
-                    && name == "ready"
-                    && (at == 0 || source[at - 1].0 != ColonColon) =>
-            {
-                at + 3
-            }
-            [(Ident(name), _), ..] if name == ABSTRACT => at + 1,
-            _ => return Ok(None),
-        };
-        let invalid = || error_at(&source[at].1, "expected Destruct::ready<T>(value)");
-        if !matches!(source.get(generics), Some((LessThan, _))) {
-            return Err(invalid());
-        }
-        let mut open = generics + 1;
-        let mut pending = 0;
-        let ty = type_at(source, &mut open, &mut pending).ok_or_else(invalid)?;
-        if pending == 0 && matches!(source.get(open), Some((GreaterThan, _))) {
-            open += 1;
-        } else if pending != 1 {
-            return Err(invalid());
-        }
-        if !matches!(source.get(open), Some((LParen, _))) {
-            return Err(invalid());
-        }
-        let close = matching(source, open).ok_or_else(invalid)?;
-        let value = &source[open + 1..close];
-        if !super::contract_bindings::single_argument(value) {
-            return Err(invalid());
-        }
-        work(close - at);
-        Ok(Some(Self {
-            ty,
-            value,
-            end: close + 1,
-        }))
     }
 }
 
@@ -420,6 +371,7 @@ impl ConsumingMethod<'_> {
 }
 
 struct Operations<'a> {
+    member: Member<'a>,
     methods: BTreeMap<String, ConsumingMethod<'a>>,
     ownership: Ownership<'a>,
     destructors: &'a crate::languages::rust::Destructors,
@@ -434,14 +386,10 @@ impl Operations<'_> {
         callbacks: &mut InterfaceCallbacks,
         edits: &mut Vec<(Range<usize>, Vec<Spanned>)>,
     ) -> Result<(), ClickError> {
-        let mut cursor = range.start;
         let mut edges = BTreeSet::new();
-        while cursor < range.end {
-            let Some(call) = Operation::at(&source[..range.end], cursor)? else {
-                cursor += 1;
-                continue;
-            };
-            let mut projection = Projection::new(&source[cursor].1, call.value);
+        for call in self.member.applications(source, range, type_at) {
+            let call = call?;
+            let mut projection = Projection::new(&source[call.start].1, call.value);
             let mut guard = Vec::new();
             self.write(
                 &call.ty,
@@ -450,7 +398,7 @@ impl Operations<'_> {
                 &mut edges,
                 &mut guard,
             )?;
-            let mut replace = cursor..call.end;
+            let mut replace = call.start..call.end;
             if guard.is_empty() {
                 guard.push(projection.word("true"));
                 // A concrete receiver may leave no condition. A universal
@@ -460,7 +408,6 @@ impl Operations<'_> {
                     replace = outer;
                 }
             }
-            cursor = replace.end;
             edits.push((replace, guard));
         }
         if let Some(caller) = caller
@@ -473,9 +420,63 @@ impl Operations<'_> {
 }
 
 #[cfg(test)]
+pub(super) fn qualify_calls(
+    tokens: Vec<Token>,
+    positions: Vec<SourcePosition>,
+) -> (Vec<Token>, Vec<SourcePosition>) {
+    let member = consuming_predicate().unwrap();
+    bound_items::qualify(tokens, positions, |owner| owner == member.owner())
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::languages::interface::InterfaceType;
+
+    #[test]
+    fn a_source_operation_implements_the_registered_predicate() {
+        let library = parser::parse("bound Release<A> { predicate permitted(item: A); }").unwrap();
+        let member = Member::resolve(&library, "test.click", "Release::permitted").unwrap();
+        let (tokens, positions) = tokenizer::tokenize(
+            "impl Destruct for Flag {
+                fn drop_glue(self) { requires self != Flag::Pending; }
+            }
+            fn release(x: Flag) { requires Release::permitted<Flag>(x); }",
+            None,
+        )
+        .unwrap();
+        let (tokens, positions) =
+            bound_items::qualify(tokens, positions, |owner| owner == member.owner());
+        let source = tokens.into_iter().zip(positions).collect::<Vec<_>>();
+        let drops = DropContracts {
+            implementations: vec![0],
+            ..Default::default()
+        };
+        let (output, _) = drops
+            .specialize(
+                source,
+                BTreeSet::new(),
+                &EnumInstances::new(),
+                DropTypes {
+                    member,
+                    ..Default::default()
+                },
+                &mut InterfaceCallbacks::new(),
+            )
+            .unwrap();
+        assert_eq!(
+            output
+                .iter()
+                .filter(|s| is_ident(Some(s), "Pending"))
+                .count(),
+            2
+        );
+        assert!(
+            !output
+                .iter()
+                .any(|s| is_ident(Some(s), "Release::permitted"))
+        );
+    }
 
     #[test]
     fn a_record_contributes_one_grouped_predicate() {
@@ -487,6 +488,7 @@ mod tests {
             None,
         )
         .unwrap();
+        let (tokens, positions) = rust_drop_contracts::qualify_calls(tokens, positions);
         let source = tokens.into_iter().zip(positions).collect::<Vec<_>>();
         let flag = InterfaceType::Parameter(crate::kernel::TypeParameterName::intern("Flag"));
         for (ty, field) in [("Flag", flag), ("u32", InterfaceType::UInt32)] {
