@@ -2980,7 +2980,6 @@ impl CompositeResourceDefinition {
     pub(in crate::kernel) fn argument_direct_part(&self) -> Option<Self> {
         if self.matched.is_some()
             || self.payloads.is_some()
-            || self.instance_schema.is_some()
             || self.sealed
             || self.owns_population_authority()
         {
