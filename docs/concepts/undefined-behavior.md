@@ -130,8 +130,15 @@ return q == p;
 
 A pointer counts as freed when its own block holds an allocation base the
 path has deallocated by the current point: the exact base, or an offset into it.
-Copies count too, so a pointer restored through a byte-representation copy
-is refused in the same way.
+Copies count too: a pointer restored through a byte-representation copy is
+refused in the same way
+(`mdtests/a_copy_of_a_freed_pointer_is_not_compared_with_null.md`). When a recent
+store or copy surely wrote such a pointer to a cell, and a later store to an
+undecided element may have replaced it, the cell counts as still holding it,
+unless the facts show that the pointer read is another one, null, or to a live
+object. A store of a freed pointer to an element that only may be the one read
+does not count, nor does a byte copy made before a `realloc` in between: those
+uses are not yet refused.
 
 A call that takes a resource and does not return its block frees the block,
 whether the resource owns it directly, beside a `field`
@@ -351,8 +358,40 @@ them may have freed counts as freed
 `mdtests/a_loop_may_replace_a_block_on_its_way_out.md`,
 `mdtests/a_loop_that_frees_a_list_may_have_two_ways_out.md`).
 
+A pointer read from a cell is still followed to its block when the cell was
+inside a folded resource that later calls were not given. When `b->p` is freed,
+the values read from it before those calls count as freed too, also past stores
+to other memory the function owns
+(`mdtests/a_pointer_read_before_calls_that_kept_its_box_folded_is_freed_through_the_box.md`,
+`mdtests/a_pointer_read_before_calls_that_kept_its_box_folded_outlives_another_box.md`).
+This only refuses uses: that `b->p` kept its value across the call is not
+known to a proof. After an `if`, a value `b->p` had on one path counts as freed
+on both. Where one arm replaced `b->p` and the old pointer is used only under
+the same condition, split the proof on the condition before the first of the two
+`if`s, with `if c != 0 { ... } else { ... }`
+(`mdtests/a_pointer_read_before_an_arm_replaced_it_in_a_folded_box_is_used_there.md`,
+`mdtests/a_pointer_read_before_an_arm_replaced_it_in_a_folded_box_is_freed_on_the_other_path.md`).
+
 This does not yet cover:
 
+- a value read from a cell before more than 16 calls, stores, loops and branch
+  joins, counted over all arms, during which a folded resource held the cell.
+  Older values than that stay usable after the free;
+- a cell in a folded resource across a loop that makes a call and does not
+  declare its resources, or that declares the resource holding the cell. When
+  the loop declares its resources without that one, the use is refused;
+- a cell held before a store through another folded resource, when that one is
+  folded again at the free;
+- a value read in only one arm of an `if` and used after it;
+- a value read from a cell of a folded resource before another block was freed;
+- a pointer that moved from the cell of one folded resource to the cell of
+  another between two calls, and is freed through the second;
+- a cell that a folded resource owns by a clause naming one element or a field
+  of a nested struct, such as `owns a[0];` or `owns a->b.p;`. With
+  `owns a[0..1];`, `owns *a;` or `owns a->p;` the use is refused;
+- a cell that a folded resource reaches only through memory or through a
+  resource inside it, such as `o->in->p` where the box at `o` contains the box
+  at `o->in`;
 - a pointer known only as the field of a resource, such as `s` after
   `ensures result == h.q`, when the call may free its block and the caller does not
   know in which case of a `match`, or under what `if`, the resource was, or the
