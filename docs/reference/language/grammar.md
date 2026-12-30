@@ -572,7 +572,10 @@ Each function, predicate and law witness takes the instance parameters
 in the same order. Names may differ. Its signature must match after
 substitution, and its bounds must follow from the instance premises.
 Bind a generic predicate to a named definition. The `requires(f)` form
-projects a selected program contract at a concrete receiver.
+projects a selected program contract at a concrete receiver. A
+[C example](https://github.com/clicklang/click/blob/master/mdtests/bound_conditional_contract.md)
+combines both forms to check the value behind a present pointer.
+The caller supplies the memory permission separately.
 
 ### Bound laws
 

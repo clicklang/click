@@ -9682,10 +9682,10 @@ fn verify_and_replay_rust_contract_at(
     .unwrap_or_else(|error| panic!("{error}"));
 }
 
-// The source contains both duplicate<T: Copy> and discard<T>. Neither
-// the other function nor a concrete owner may borrow duplicate's evidence.
 #[test]
-fn charon_resource_bounds_are_local_to_the_binder() {
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: two prepared sidecars, 5.9s with resource checks"]
+fn charon_predicates_use_copy_evidence_only_from_their_own_binder() {
     let project = Project::from_fixture("design/charon-trial/owned-generics");
     fs::write(project.root.join("borrow.click"), OWNED_GENERICS_SIDECAR).unwrap();
     let prepared = project.prepared().unwrap();
@@ -9711,6 +9711,15 @@ fn charon_resource_bounds_are_local_to_the_binder() {
         .err()
         .expect("discard has no Copy bound");
     assert!(error.report().contains("T: Copy"), "{error}");
+}
+
+// The source contains both duplicate<T: Copy> and discard<T>. Neither
+// the other function nor a concrete owner may borrow duplicate's evidence.
+#[test]
+fn charon_resource_bounds_are_local_to_the_binder() {
+    let project = Project::from_fixture("design/charon-trial/owned-generics");
+    fs::write(project.root.join("borrow.click"), OWNED_GENERICS_SIDECAR).unwrap();
+    let prepared = project.prepared().unwrap();
     for (bound, argument) in [
         ("Copy", "T"),
         ("TrivialDrop", "T"),
