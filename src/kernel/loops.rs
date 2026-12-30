@@ -6208,8 +6208,9 @@ pub(super) fn prepare_loop_top_state(
             assumptions,
         );
     }
-    let may_leave_a_block = statement_may_make_a_block(body, environment)
-        && loop_may_hold_a_block(entry_state, resource_specs, definitions);
+    let effects = BodyEffects::of(body, environment);
+    let may_leave_a_block =
+        effects.makes_a_block && loop_may_hold_a_block(entry_state, resource_specs, definitions);
     let kept = kept_across_loop(entry_state, loop_havoc_ranges.as_deref(), withheld.as_ref()).map(
         |kept| match may_leave_a_block {
             true => kept.opening_folded(definitions),
@@ -6566,7 +6567,7 @@ pub(super) fn prepare_loop_top_state(
     let held = top_state.resources().clone();
     // The head stands for every pass, so padding a pass may leave unwritten is
     // not known written here, whatever the function wrote before the loop.
-    if statement_may_leave_padding(body, &|name| may_lose_padding(environment, name)) {
+    if effects.loses_padding {
         // A pass that loses the padding of a struct it holds open is refused
         // where it ends. One it folded shows nothing there.
         top_state = super::functions::with_folded_padding_unwritten(
@@ -6577,8 +6578,7 @@ pub(super) fn prepare_loop_top_state(
         );
         let known = top_state.clone();
         let pass = PassPadding::of(body, top_state.clone(), environment, assumptions, budget)?;
-        if statement_may_leave_padding(body, &|name| may_handle_a_padded_struct(environment, name))
-        {
+        if effects.handles_a_padded_struct {
             top_state = with_declared_padding_unwritten(
                 top_state,
                 &head_state,
@@ -9570,93 +9570,104 @@ fn loop_may_hold_a_block(
     })
 }
 
-/// Whether running `statement` can produce an allocation: it allocates, or calls
-/// a function not known to return none.
-fn statement_may_make_a_block(
-    statement: &ProgramStatement,
-    environment: Option<&ExecutionEnvironment>,
-) -> bool {
-    match statement {
-        ProgramStatement::Call {
-            function_name,
-            callee: None,
-            dispatch: crate::kernel::CallDispatch::Direct,
-            ..
-        }
-        | ProgramStatement::CallResult {
-            function_name,
-            callee: None,
-            dispatch: crate::kernel::CallDispatch::Direct,
-            ..
-        } => !environment.is_some_and(|environment| returns_no_block(environment, function_name)),
-        ProgramStatement::CallConstruct { .. }
-        | ProgramStatement::Call { .. }
-        | ProgramStatement::CallResult { .. }
-        | ProgramStatement::HeapAllocate { .. } => true,
-        _ => any_statement_child(statement, |child| {
-            statement_may_make_a_block(child, environment)
-        }),
-    }
+/// What running a loop's body may do that its head must allow for.
+#[derive(Clone, Copy, Default)]
+struct BodyEffects {
+    /// Produce an allocation: it allocates, or calls a function not known to
+    /// return none.
+    makes_a_block: bool,
+    /// Leave padding unwritten that was written before: it copies a whole
+    /// struct, or calls a function that may.
+    loses_padding: bool,
+    /// The same by a copy of a whole struct, or a call whose contract names one.
+    handles_a_padded_struct: bool,
 }
 
-/// Whether running `statement` can leave the padding of a struct unwritten
-/// that was written before: it copies a whole struct, or calls a function that
-/// `callee_may`. A call through a pointer may. Every statement is listed, so
-/// that a new one is placed here.
-fn statement_may_leave_padding(
-    statement: &ProgramStatement,
-    callee_may: &impl Fn(&str) -> bool,
-) -> bool {
-    crate::instrumentation::record_deterministic_work(1);
-    match statement {
-        ProgramStatement::Call {
-            function_name,
-            callee: None,
-            dispatch: crate::kernel::CallDispatch::Direct,
-            ..
+impl BodyEffects {
+    const ALL: Self = Self {
+        makes_a_block: true,
+        loses_padding: true,
+        handles_a_padded_struct: true,
+    };
+
+    fn of(statement: &ProgramStatement, environment: Option<&ExecutionEnvironment>) -> Self {
+        let mut effects = Self::default();
+        effects.add(statement, environment);
+        effects
+    }
+
+    fn all(self) -> bool {
+        self.makes_a_block && self.loses_padding && self.handles_a_padded_struct
+    }
+
+    /// Adds what `statement` may do. A call through a pointer may do anything.
+    /// Every statement is listed, so that a new one is placed here.
+    fn add(&mut self, statement: &ProgramStatement, environment: Option<&ExecutionEnvironment>) {
+        match statement {
+            ProgramStatement::Call {
+                function_name,
+                callee: None,
+                dispatch: crate::kernel::CallDispatch::Direct,
+                ..
+            }
+            | ProgramStatement::CallResult {
+                function_name,
+                callee: None,
+                dispatch: crate::kernel::CallDispatch::Direct,
+                ..
+            } => {
+                crate::instrumentation::record_deterministic_work(1);
+                self.makes_a_block = self.makes_a_block
+                    || !environment.is_some_and(|known| returns_no_block(known, function_name));
+                self.handles_a_padded_struct = self.handles_a_padded_struct
+                    || may_handle_a_padded_struct(environment, function_name);
+                self.loses_padding = self.loses_padding
+                    || self.handles_a_padded_struct
+                    || may_return_unwritten_bytes(environment, function_name);
+            }
+            ProgramStatement::CallConstruct { .. }
+            | ProgramStatement::Call { .. }
+            | ProgramStatement::CallResult { .. } => *self = Self::ALL,
+            ProgramStatement::CopyAggregate { .. } => {
+                self.loses_padding = true;
+                self.handles_a_padded_struct = true;
+            }
+            ProgramStatement::HeapAllocate { .. } => self.makes_a_block = true,
+            ProgramStatement::Seq(_)
+            | ProgramStatement::If { .. }
+            | ProgramStatement::Switch { .. }
+            | ProgramStatement::Loop { .. }
+            | ProgramStatement::TryCatchInt32 { .. }
+            | ProgramStatement::UnwindCleanup { .. } => {
+                any_statement_child(statement, |child| {
+                    self.add(child, environment);
+                    self.all()
+                });
+            }
+            // Each writes scalars, a new object or an ended one, or nothing.
+            ProgramStatement::Skip
+            | ProgramStatement::Break
+            | ProgramStatement::Continue
+            | ProgramStatement::Goto { .. }
+            | ProgramStatement::Declare { .. }
+            | ProgramStatement::DeclareAggregate { .. }
+            | ProgramStatement::InitializeScalarArray { .. }
+            | ProgramStatement::Assign { .. }
+            | ProgramStatement::BuiltinConstantP { .. }
+            | ProgramStatement::CreateClosure { .. }
+            | ProgramStatement::StepValue { .. }
+            | ProgramStatement::HeapFree { .. }
+            | ProgramStatement::AssertSeparate { .. }
+            | ProgramStatement::Assert { .. }
+            | ProgramStatement::Return(_)
+            | ProgramStatement::Throw(_)
+            | ProgramStatement::ThrowOpaque(_)
+            | ProgramStatement::Store { .. }
+            | ProgramStatement::TypedStore { .. }
+            | ProgramStatement::Update { .. }
+            | ProgramStatement::LoopTest { .. }
+            | ProgramStatement::EndAutomaticLifetimes { .. } => {}
         }
-        | ProgramStatement::CallResult {
-            function_name,
-            callee: None,
-            dispatch: crate::kernel::CallDispatch::Direct,
-            ..
-        } => callee_may(function_name),
-        ProgramStatement::CallConstruct { .. }
-        | ProgramStatement::Call { .. }
-        | ProgramStatement::CallResult { .. }
-        | ProgramStatement::CopyAggregate { .. } => true,
-        ProgramStatement::Seq(_)
-        | ProgramStatement::If { .. }
-        | ProgramStatement::Switch { .. }
-        | ProgramStatement::Loop { .. }
-        | ProgramStatement::TryCatchInt32 { .. }
-        | ProgramStatement::UnwindCleanup { .. } => any_statement_child(statement, |child| {
-            statement_may_leave_padding(child, callee_may)
-        }),
-        // Each writes scalars, a new object or an ended one, or nothing.
-        ProgramStatement::Skip
-        | ProgramStatement::Break
-        | ProgramStatement::Continue
-        | ProgramStatement::Goto { .. }
-        | ProgramStatement::Declare { .. }
-        | ProgramStatement::DeclareAggregate { .. }
-        | ProgramStatement::InitializeScalarArray { .. }
-        | ProgramStatement::Assign { .. }
-        | ProgramStatement::BuiltinConstantP { .. }
-        | ProgramStatement::CreateClosure { .. }
-        | ProgramStatement::StepValue { .. }
-        | ProgramStatement::HeapAllocate { .. }
-        | ProgramStatement::HeapFree { .. }
-        | ProgramStatement::AssertSeparate { .. }
-        | ProgramStatement::Assert { .. }
-        | ProgramStatement::Return(_)
-        | ProgramStatement::Throw(_)
-        | ProgramStatement::ThrowOpaque(_)
-        | ProgramStatement::Store { .. }
-        | ProgramStatement::TypedStore { .. }
-        | ProgramStatement::Update { .. }
-        | ProgramStatement::LoopTest { .. }
-        | ProgramStatement::EndAutomaticLifetimes { .. } => false,
     }
 }
 
@@ -9684,6 +9695,9 @@ struct PassPadding<'a> {
     /// The bytes it stores on every path since it last lost any.
     written_last: Vec<(Address, u32)>,
     losses: usize,
+    /// Pointers it sets by an index the head does not know is in range. Each
+    /// has in `names` the pointer the index is added to.
+    indexed: BTreeSet<BindingName>,
 }
 
 impl<'a> PassPadding<'a> {
@@ -9700,6 +9714,7 @@ impl<'a> PassPadding<'a> {
             assigned: Vec::new(),
             written_last: Vec::new(),
             losses: 0,
+            indexed: BTreeSet::new(),
         };
         collect_pass_padding(body, &mut pass, assumptions, budget)?;
         Ok(pass)
@@ -9710,7 +9725,12 @@ impl<'a> PassPadding<'a> {
         self.written_last.clear();
     }
 
-    fn name(&mut self, name: BindingName, pointer: Pointer) {
+    fn name(&mut self, name: BindingName, (pointer, indexed): (Pointer, bool)) {
+        if indexed {
+            self.indexed.insert(name.clone());
+        } else {
+            self.indexed.remove(&name);
+        }
         let pointer = ProgramValue::Pointer(pointer);
         self.names = self.names.clone().with_local(name, pointer);
     }
@@ -9739,10 +9759,16 @@ fn collect_pass_padding(
     // A pointer into an array of structs, and whether an index sets which one
     // it is. The head does not know that the index is in range, so the pointer
     // it is added to stands for all of them.
-    let mut struct_at = |names: &ExecutionState, mut expression: &ProgramExpression| {
+    let mut struct_at = |pass: &PassPadding<'_>, mut expression: &ProgramExpression| {
         let mut indexed = false;
         loop {
-            if let Some(pointer) = pointer_at(names, expression)? {
+            if let Some(pointer) = pointer_at(&pass.names, expression)? {
+                while let ProgramExpression::Cast { expression: of, .. } = expression {
+                    expression = of;
+                }
+                if let ProgramExpression::Variable(name) = expression {
+                    indexed |= pass.indexed.contains(name);
+                }
                 return Ok(Some((pointer, indexed)));
             }
             expression = match expression {
@@ -9759,7 +9785,7 @@ fn collect_pass_padding(
         ProgramStatement::CopyAggregate { .. } => {
             if let Some((target, padding)) = padded_struct_copy(statement) {
                 pass.lose();
-                if let Some((target, indexed)) = struct_at(&pass.names, target)? {
+                if let Some((target, indexed)) = struct_at(pass, target)? {
                     let memory = pass.names.memory();
                     let object =
                         memory.assigned_struct_in_own_block(target.address(), indexed, padding);
@@ -9771,11 +9797,11 @@ fn collect_pass_padding(
         | ProgramStatement::CallResult { .. }
         | ProgramStatement::CallConstruct { .. } => {
             let environment = pass.environment;
-            if statement_may_leave_padding(statement, &|name| may_lose_padding(environment, name)) {
+            if BodyEffects::of(statement, environment).loses_padding {
                 pass.lose();
                 if let Some(copy) = byte_copy(statement, environment)
-                    && let Some((target, indexed)) = struct_at(&pass.names, copy.target)?
-                    && let Some((source, _)) = struct_at(&pass.names, copy.source)?
+                    && let Some((target, indexed)) = struct_at(pass, copy.target)?
+                    && let Some((source, _)) = struct_at(pass, copy.source)?
                 {
                     let paths = evaluate_program_expression_paths(
                         &pass.names,
@@ -9808,7 +9834,7 @@ fn collect_pass_padding(
                 _ => crate::kernel::eval::program_expression_pointee_type(&pass.names, pointer),
             };
             if let Some(stored) = stored.filter(|stored| !stored.is_aggregate())
-                && let Some(pointer) = pointer_at(&pass.names, pointer)?
+                && let Some((pointer, false)) = struct_at(pass, pointer)?
             {
                 let bytes = (pointer.address().clone(), stored.byte_width());
                 pass.written_last.push(bytes);
@@ -9820,7 +9846,7 @@ fn collect_pass_padding(
             initializer: Some(value),
             ..
         } if program_type.pointee_type().is_some() => {
-            if let Some(pointer) = pointer_at(&pass.names, value)? {
+            if let Some(pointer) = struct_at(pass, value)? {
                 let name = name.binding().clone();
                 pass.name(name, pointer);
             }
@@ -9834,7 +9860,7 @@ fn collect_pass_padding(
                 .locals()
                 .get(name)
                 .is_none_or(|value| value.pointer().is_some());
-            if may_point && let Some(pointer) = pointer_at(&pass.names, expression)? {
+            if may_point && let Some(pointer) = struct_at(pass, expression)? {
                 pass.name(name.clone(), pointer);
             }
         }
@@ -9917,11 +9943,6 @@ fn contract_of<'a>(
             .map(|rule| &rule.function)
     })?;
     Some(function.contract_interface())
-}
-
-/// Whether a call of `name` may leave padding unwritten that was written.
-fn may_lose_padding(environment: Option<&ExecutionEnvironment>, name: &str) -> bool {
-    may_handle_a_padded_struct(environment, name) || may_return_unwritten_bytes(environment, name)
 }
 
 /// Whether `clause` names a resource whose body `may`. An abstract one may.

@@ -39,11 +39,7 @@ fn asking_whether_a_loop_loses_padding_is_linear_in_its_body() {
         };
         let ask = |body: &ProgramStatement| {
             crate::instrumentation::measure_deterministic_work(|| {
-                let may = |name: &str| {
-                    may_handle_a_padded_struct(Some(&environment), name)
-                        || may_return_unwritten_bytes(Some(&environment), name)
-                };
-                statement_may_leave_padding(body, &may)
+                BodyEffects::of(body, Some(&environment)).loses_padding
             })
         };
         let (known, work) = ask(&body(ProgramStatement::Skip));
