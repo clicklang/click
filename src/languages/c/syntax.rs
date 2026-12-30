@@ -17051,13 +17051,12 @@ impl Parser {
         }
     }
 
-    /// The modeled memory functions describe their native `void *` arguments
-    /// as byte ranges. Retag an object pointer for that contract after the
-    /// native call's qualifier checks. This is an implicit conversion: it
-    /// retains the argument's provenance, subobject bounds and qualifiers.
-    /// Ordinary functions, indirect calls and internal-linkage names keep
-    /// their own declared interfaces.
-    fn adapt_library_memory_argument(
+    /// Passing an object pointer to a `void *` parameter converts it, as an
+    /// explicit cast to `void *` does (C11 6.3.2.3p1, 6.5.2.2p7), whichever
+    /// function is called. Runs after the call's qualifier checks and keeps
+    /// the argument's provenance, subobject bounds and qualifiers. A character
+    /// pointer already views its bytes, and keeps its type.
+    fn convert_to_void_pointer_parameter(
         &self,
         function_name: Option<&str>,
         index: usize,
@@ -17068,28 +17067,29 @@ impl Parser {
         if self.variable_types.contains_key(&self.resolve_name(name)) {
             return;
         }
-        let Some(header) = self.function_declarations.get(name) else {
+        let Some(parameter) = self
+            .function_declarations
+            .get(name)
+            .and_then(|header| header.parameters.get(index))
+        else {
             return;
         };
-        let Some((library, function)) = standard_library::declared(header) else {
-            return;
-        };
-        if library.module.is_none() || !function.compatible(header) {
-            return;
-        }
-        let Some(parameter) = header.parameters.get(index) else {
-            return;
-        };
-        if parameter.interface_type != InterfaceType::Void.ptr()
+        let void_pointer = InterfaceType::Void.ptr();
+        if parameter.interface_type != void_pointer
             || !self
                 .source_expression_type(expression)
-                .is_some_and(|ty| decay_to_pointer(ty).is_object_pointer())
+                .map(decay_to_pointer)
+                .is_some_and(|ty| {
+                    ty.is_object_pointer()
+                        && ty != void_pointer
+                        && !ty.to_kernel_type().is_character_pointer()
+                })
         {
             return;
         }
         *expression = CExpression::Cast {
             expression: Box::new(std::mem::replace(expression, CExpression::Void)),
-            interface_type: InterfaceType::UInt8.ptr(),
+            interface_type: void_pointer,
             struct_size: None,
             pointee_volatile: false,
             pointee_constant: parameter.pointee_is_constant(),
@@ -17288,7 +17288,7 @@ impl Parser {
             {
                 return Err(self.error_here("`free` requires a pointer, not an aggregate value"));
             }
-            self.adapt_library_memory_argument(function_name, argument_index, &mut expression);
+            self.convert_to_void_pointer_parameter(function_name, argument_index, &mut expression);
             arguments.push(expression);
             match self.peek() {
                 Some(Token::Comma) => {

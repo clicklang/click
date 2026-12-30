@@ -4482,6 +4482,48 @@ fn with_written_byte_view(argument: &ProgramExpression) -> ProgramExpression {
     written
 }
 
+/// `argument` as the call binds it to a parameter of type `parameter`. A
+/// contract may state a C `void *` parameter over the type its callee converts
+/// it to; the call retypes the pointer to that type and keeps its bounds.
+fn at_the_contract_parameter_type(
+    argument: &ProgramExpression,
+    parameter: Option<ProgramType>,
+) -> std::borrow::Cow<'_, ProgramExpression> {
+    use std::borrow::Cow;
+    let void_pointer = ProgramType::Void.ptr();
+    let Some(parameter) = parameter.filter(|ty| ty.is_object_pointer() && *ty != void_pointer)
+    else {
+        return Cow::Borrowed(argument);
+    };
+    let converted = |expression: &ProgramExpression| {
+        crate::kernel::program_expression::c_source_integer_conversion(
+            crate::kernel::program_expression::cast(expression.clone(), parameter),
+        )
+    };
+    match argument {
+        ProgramExpression::Cast {
+            expression,
+            target_type,
+            ..
+        } if *target_type == void_pointer && points_to_a_typed_object(expression) => {
+            Cow::Owned(converted(expression))
+        }
+        argument
+            if crate::surface::validation::infer_program_expression_type(
+                argument,
+                &BinderMap::default(),
+            )
+            .is_some_and(|ty| ty.to_kernel_type() == void_pointer) =>
+        {
+            Cow::Owned(converted(&crate::kernel::program_expression::cast(
+                argument.clone(),
+                ProgramType::Opaque.ptr(),
+            )))
+        }
+        argument => Cow::Borrowed(argument),
+    }
+}
+
 /// `argument` for a clause that reads the argument's own bounds. C's implicit
 /// conversion of an object pointer to a byte parameter keeps those bounds,
 /// but written out, `a as (uint8 *)` forms the byte view of the whole
@@ -4893,6 +4935,7 @@ fn source_backed_call_requirement_surface(
         .zip(site.source_arguments.iter())
         .enumerate()
         .map(|(index, ((parameter, parameter_type), argument))| {
+            let argument = &*at_the_contract_parameter_type(argument, *parameter_type);
             // An identity cast of a caller parameter is that parameter: the
             // surface names it as the caller's own requirement does, with the
             // C-string bridge elaborated as its explicit byte view.
