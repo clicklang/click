@@ -3390,7 +3390,9 @@ writes through a copied data pointer can. Direct whole-struct lvalue loads and
 copies are supported for copyable structs: `dst = *src`, `*dst = *src`, and
 embedded aggregate assignments such as `dst->inner = src->inner` run as one
 step that copies every typed leaf and leaves the destination's padding
-unspecified (`mdtests/a_struct_assignment_leaves_its_padding_unspecified.md`).
+unspecified (`mdtests/a_struct_assignment_leaves_its_padding_unspecified.md`),
+in a loop too
+(`mdtests/a_struct_assignment_in_a_loop_does_not_keep_its_targets_padding.md`).
 It may write the padding, so the writer must own it with the fields:
 `owns *p` does, and an array field's clause leaves out the padding after it
 (`mdtests/a_struct_assignment_needs_its_targets_padding.md`).
