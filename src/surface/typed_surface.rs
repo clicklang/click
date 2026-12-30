@@ -1891,6 +1891,23 @@ fn refines_term<'a>(
                 value_type: context_value_type,
             },
         ) if value_type == context_value_type => pair(pointer, context_pointer),
+        // A substituted pointer expression may have lost its pointee
+        // type in the lowering environment. The declared signature can
+        // still resolve the same variable load to a typed dereference.
+        (
+            T::Dereference {
+                pointer,
+                value_type,
+            },
+            T::Program {
+                expression: super::ProgramExpression::Load(operand),
+            },
+        ) => {
+            return matches!((pointer.as_ref(), operand.as_ref()),
+                (T::Name { name, ty: LeafType::Program(ty) },
+                 super::ProgramExpression::Variable(crate::kernel::BindingName::Named(other)))
+                    if name == other && ty.pointee_type() == Some(*value_type));
+        }
         (
             T::PointerOffsetBytes { pointer, bytes },
             T::PointerOffsetBytes {

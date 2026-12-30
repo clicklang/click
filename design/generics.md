@@ -143,10 +143,22 @@ at assignment and scope exit. Specialize the public contract with actual
 types and arguments at the call site. The proof and body stay with the
 definition.
 
-In Click and C a generic operation can be a bound member in a callback
-contract. In Rust the compiler selects the operation. At an abstract
-type the library's `mem::drop<T>` consumes `T(x)` and requires a pure
-operation `Destruct::ready<T>(x)`. The proof needs both. For example,
+Declare a precondition as a predicate member of a bound. Like a
+function member it has a typed signature, stays opaque at an abstract
+type and selects a definition at a concrete type. The instance can name
+a predicate or project a program contract's value requirements with
+[`requires(f)`](../mdtests/bound_predicate_requires.md). This works even
+when the caller has no access to the body of `f`.
+
+In Rust the compiler selects the consuming operation before a nominal
+owner and a borrowed pointer can acquire the same logical representation.
+The [library](../library/rust/destruct.click) declares the bound
+`Destruct<T>` and its predicate `ready(value: T)`. The [effect declaration](../library/rust/effects.interface.click)
+binds this member to `requires(Destruct::drop_glue)`. A [pure Click
+client](../mdtests/bound_predicate_destruct.md) can import the same
+declaration and supply an instance for its own datatype. At an abstract Rust type
+the library's `mem::drop<T>` consumes `T(x)` and requires
+`Destruct::ready<T>(x)`. The proof needs both.
 
 ```click
 fn destructor_effects::discard<T>(x: T) {

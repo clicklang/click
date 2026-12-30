@@ -67,6 +67,21 @@ impl DeclarationTable {
         Ok(())
     }
 
+    /// Predicate members may also appear as Boolean observations at a
+    /// forwarded parameter. They still have a single declaration and kind.
+    pub(super) fn declare_predicate(
+        &mut self,
+        predicate: &PredicateDefinition,
+    ) -> Result<(), ClickError> {
+        let name = predicate.name();
+        let arity = predicate.parameters().len();
+        self.declare(DeclarationKind::Predicate, name, arity)?;
+        if predicate.body().is_none() {
+            self.functions.insert(name.to_owned(), arity);
+        }
+        Ok(())
+    }
+
     /// The declared names of `kind`, each with its arity.
     pub(in crate::surface) fn arities(&self, kind: DeclarationKind) -> &BTreeMap<String, usize> {
         match kind {

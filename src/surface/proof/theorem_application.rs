@@ -191,7 +191,7 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
     lowering_assumptions: &PureFactContext,
     context: &TheoremApplicationContext<'_>,
     spec_definitions: SpecDefinitions<'_>,
-) -> Result<(Vec<Proposition>, Option<Box<TheoremDefinition>>), ClickError> {
+) -> Result<Vec<Proposition>, ClickError> {
     let evidence_context = std::cell::OnceCell::new();
     let evidence_assumptions =
         || evidence_context.get_or_init(|| assumptions_from_propositions(available));
@@ -209,8 +209,7 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
             },
             context,
             spec_definitions,
-        )
-        .map(|facts| (facts, None));
+        );
     }
     if application.name == "population_member_count_zero" {
         return instantiate_population_member_count_zero(
@@ -222,8 +221,7 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
             lowering_assumptions,
             context,
             spec_definitions,
-        )
-        .map(|facts| (facts, None));
+        );
     }
     let theorem = theorem_environment.get(&application.name).ok_or_else(|| {
         theorem_application_error(
@@ -237,7 +235,6 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
             ),
         )
     })?;
-    let generic = !theorem.type_parameters().is_empty();
     let theorem = instantiate_generic_theorem_application_definition(
         theorem,
         application,
@@ -629,7 +626,7 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
         })?;
         conclusions.push(conclusion);
     }
-    Ok((conclusions, generic.then(|| Box::new(theorem))))
+    Ok(conclusions)
 }
 
 /// The refusal for a theorem requirement the application cannot discharge.
