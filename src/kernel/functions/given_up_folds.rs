@@ -530,21 +530,7 @@ fn bind_stated_witnesses(
         if evaluation.locals.get(witness.binding_name()).is_some() {
             return false;
         }
-        let Ok(paths) = crate::kernel::spec::evaluate_resource_child_argument_paths(
-            evaluation,
-            value,
-            assumptions,
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            &mut ExecutionBudget::beside_live_state(),
-        ) else {
-            return true;
-        };
-        let mut values = paths.into_iter().filter_map(|path| match path.outcome {
-            ExpressionOutcome::Value(value) => Some(value.native().into_owned()),
-            _ => None,
-        });
-        let (Some(value), None) = (values.next(), values.next()) else {
+        let Some(value) = clause_argument(evaluation, value, assumptions) else {
             return true;
         };
         evaluation.locals.set_typed(
