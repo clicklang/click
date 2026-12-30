@@ -3,6 +3,94 @@ use crate::kernel::test_terms::*;
 use crate::kernel::{CompareRelation, MachineIntegerType, VerificationSession};
 
 #[test]
+fn checked_range_bodies_do_not_exempt_other_occurrences_from_heap_inspection() {
+    let _session = VerificationSession::enter();
+    let base = external_pointer(7_001);
+    let cell = ResourceFact::own_composite("cell".into(), vec![int32_pointer(base.clone())]);
+    let checked = |fact: &ResourceFact| fact == &cell;
+    let inputs = ResourceContext::new().unchecked_with_fact(cell.clone());
+    let function = program_function(
+        ProgramType::Void,
+        "probe",
+        vec![],
+        program_return(program_void_value()),
+    );
+    let inspect = |context: &ResourceContext| {
+        AllocationCheck::for_resources(context, function.contract_interface(), checked)
+    };
+    assert_eq!(inspect(&inputs), AllocationCheck::Done);
+    let other =
+        ResourceFact::own_composite("cell".into(), vec![int32_pointer(external_pointer(7_002))]);
+    assert_eq!(
+        inspect(&inputs.clone().unchecked_with_fact(other)),
+        AllocationCheck::General
+    );
+    let token = ResourceFact::own_allocation(base, 4);
+    assert_eq!(
+        inspect(&inputs.clone().unchecked_with_fact(token.clone())),
+        AllocationCheck::General
+    );
+    assert_eq!(
+        inspect(&inputs.with_cached_supported_expansion(&cell, vec![token])),
+        AllocationCheck::General
+    );
+}
+
+#[test]
+fn an_unchecked_range_body_still_has_to_open_at_the_heap_check() {
+    use crate::kernel::program_expression::{int32_literal, variable};
+
+    let _session = VerificationSession::enter();
+    let function = program_function(
+        ProgramType::Void,
+        "reader",
+        vec![],
+        program_return(program_void_value()),
+    )
+    .with_composite_resource_definitions(vec![CompositeResourceDefinition::new(
+        "cell",
+        vec![program_parameter("p", ProgramType::Int32.ptr())],
+        None,
+        false,
+        vec![ResourceSpec::owned_memory(MemorySegment::new(
+            variable("p"),
+            int32_literal(0),
+            int32_literal(1),
+        ))],
+        vec![],
+    )]);
+    // The family cannot own an allocation. This occurrence is missing p.
+    let folded = ResourceContext::new()
+        .unchecked_with_fact(ResourceFact::own_composite("cell".into(), vec![]));
+    let interface = function.contract_interface();
+    assert_eq!(
+        AllocationCheck::for_resources(&folded, interface, |_| false),
+        AllocationCheck::OpenRanges
+    );
+    let state = ExecutionState::new();
+    let empty = ResourceContext::new();
+    for (input, output, side) in [(&folded, &empty, "input"), (&empty, &folded, "output")] {
+        let result = apply_verified_heap_allocation_delta(
+            &state,
+            input,
+            &[],
+            &empty,
+            false,
+            output,
+            interface,
+            &PureFactContext::new(),
+            &state,
+            &state,
+        );
+        assert!(matches!(
+            result,
+            Err(VerifiedAllocationDeltaError::Runtime(RuntimeError::FunctionContract(reason)))
+                if reason == format!("could not inspect {side} allocation effects at call")
+        ));
+    }
+}
+
+#[test]
 fn a_move_is_an_interface_promise_not_a_body_proof() {
     let owner = ResourceSpec::composite(ResourceAccessMode::Own, "owner".into(), vec![], vec![]);
     let moved = owner.clone().with_intact_transfer().unwrap();

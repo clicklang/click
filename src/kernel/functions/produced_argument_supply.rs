@@ -37,7 +37,7 @@ pub(super) fn prepare_produced_argument_supply(
     // established their subobject bounds, just as an opened resource body's
     // clauses carry the bounds its fold established. Reads still need the
     // section's actual cell authority; this does not relax call requirements.
-    let output_assumptions = assumptions.clone().assume_entry_clause_spans();
+    let output_assumptions = reading_returned_clauses(assumptions).assume_entry_clause_spans();
     let checked = evaluate_resource_clauses_in_section(
         entry,
         evaluation,
@@ -51,9 +51,18 @@ pub(super) fn prepare_produced_argument_supply(
     let mut prepared = vec![None; interface.resource_ensures().len()];
     let mut views = Vec::new();
     for checked in checked {
-        let index = positions[checked
+        let clause = checked
             .section_index
-            .expect("section retains clause indexes")];
+            .expect("section retains clause indexes");
+        // The callee returns a plain output written, whatever the caller
+        // knew of the bytes it gave.
+        *evaluation = call_initialization::with_evaluated_body_clause(
+            evaluation.clone(),
+            &clauses[clause],
+            &checked.fact,
+            assumptions,
+        );
+        let index = positions[clause];
         if let Some(view) = checked.fact.core_with_assumptions(assumptions) {
             views.push(view);
         }
