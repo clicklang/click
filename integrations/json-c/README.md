@@ -209,4 +209,60 @@ against an `extern` `printbuf_memappend` contract:
   verbatim payload bytes in `pb->buf[init_bpos + 1..init_bpos + 1 + n]`, and
   the trailing NUL byte.
 
+## Encoding escaped string characters
+
+```sh
+integrations/json-c/verify.sh json-c encode-string-escapes
+```
+
+The [escaped-character proof](encode-string-escapes.click) verifies
+`json_escape_str` on single-byte inputs satisfying `simple_escape_byte`
+(`\b`, `\n`, `\r`, `\t`, `\f`, `"`, `\`, and `/`) against an `extern`
+`printbuf_memappend` contract:
+
+- For `'/'` with `JSON_C_TO_STRING_NOSLASHESCAPE` (`flags & 16 != 0`), it
+  appends `'/'` unescaped (`pb->bpos == old(pb->bpos) + 1`), preserves the
+  prefix, and NUL-terminates.
+- For all other named escapes (and `'/'` without `NOSLASHESCAPE`), it appends
+  the two-byte escape sequence (`\b`, `\n`, `\r`, `\t`, `\f`, `\"`, `\\`, `\/`),
+  advances `pb->bpos` by `2`, preserves the prefix, and NUL-terminates.
+
+## Object type queries
+
+```sh
+integrations/json-c/verify.sh json-c object-types
+```
+
+Two sidecars share a capture of `json_object.c` rooted at
+`json_object_is_type` and `json_object_get_type`:
+
+- [Non-null](object-types.click) proves that `json_object_get_type` returns
+  `jso->o_type` and `json_object_is_type` returns `1` iff `jso->o_type == type`.
+- [Null](object-types-null.click) proves that `json_object_get_type(NULL)`
+  returns `json_type_null` (`0`) and `json_object_is_type(NULL, type)` returns
+  `1` iff `type == json_type_null`.
+
+## JSON tokener (decoder)
+
+```sh
+integrations/json-c/verify.sh json-c tokener-utf8
+integrations/json-c/verify.sh json-c tokener-accessors
+```
+
+Because `json_tokener.c` includes `<locale.h>` and `<strings.h>`, these proofs
+import `json_tokener.c` with GCC's native `-isystem` headers (following the
+same pattern as `integrations/cjson/verify.sh`).
+
+- [UTF-8 validator](tokener-utf8.click) verifies `json_tokener_validate_utf8`
+  with no external assumptions: when `*nBytes == 0`, ASCII bytes (`< 0x80`)
+  return `1` with `*nBytes == 0`, valid 2/3/4-byte UTF-8 lead bytes return `1`
+  and set `*nBytes` to `1`/`2`/`3`, and invalid lead bytes return `0` without
+  changing `*nBytes`; when `*nBytes > 0`, continuation bytes (`0x80..0xBF`)
+  return `1` and decrement `*nBytes`, while non-continuation bytes return `0`
+  without changing `*nBytes`.
+- [Tokener accessors](tokener-accessors.click) verifies `json_tokener_get_error`
+  (returns `tok->err`), `json_tokener_set_flags` (stores `tok->flags`), and
+  `json_tokener_reset` on `tok == NULL` (returns without calling
+  `json_object_put`, whose `extern` contract requires `false`).
+
 [release]: https://github.com/json-c/json-c/tree/05180c1fa385eb39274cf0a17223da1b82832773
