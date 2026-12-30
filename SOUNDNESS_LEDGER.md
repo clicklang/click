@@ -5196,3 +5196,4 @@ generated in resource bodies. Speed not measured.
 - 17:45 (real, 12-30): **USER: yes to all six** (330 range rule; loop refusal text; 444; 537; 579; `fold` message), each merged once its checks pass on newest master. Told 1, 23, 29, 3, 20. 585 merged (#8299).
 - 18:00 (real, 12-30): 582 PR opened (0ca0d08934 + master 953374e019); 23: 597 → 59 of 656 wrong, 0 of 1,651 lost. 23's order: 96964decb4, 3589cdf66c, 444, loop text.
 - 18:14 (real, 12-30): 580 PR opened (3f0a570af6 + master 953374e019); 17 goes on with 533.
+- 18:25 (real, 12-30): 96964decb4 (20) not ready: internal error for a static matrix hiding a global of another shape; 0 false. 579 = cf082e5921 (3), round running; f2d16a92ad merged = 151c293c7d local. 23's order: 3589cdf66c, 579, 444, loop text.
