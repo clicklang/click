@@ -158,6 +158,12 @@ static LIBRARIES: LazyLock<[Library; 8]> = LazyLock::new(|| {
             module: Some("library/c/locale.interface.click"),
             functions: vec![
                 function(
+                    "setlocale",
+                    "char *setlocale(int category, const char *name)",
+                    char.ptr(),
+                    vec![arg(Int32), read_only(char)],
+                ),
+                function(
                     "newlocale",
                     "struct __locale_struct *newlocale(int category_mask, const char *name, struct __locale_struct *base)",
                     locale,

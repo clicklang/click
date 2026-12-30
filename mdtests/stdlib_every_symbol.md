@@ -277,6 +277,8 @@ and [`variable_arguments_are_promoted.md`](variable_arguments_are_promoted.md).
 `newlocale`, `duplocale`, `freelocale`, `locale_object`, `locale_or_null` and
 `base_after` are verified in
 [`a_locale_object_is_duplicated_and_freed.md`](a_locale_object_is_duplicated_and_freed.md).
+`setlocale` is verified in
+[`setlocale_takes_a_name_or_null.md`](setlocale_takes_a_name_or_null.md).
 
 The borrowed C-string resource `cstr_at` is verified in
 [`cstr_at_view_passes_through_a_call.md`](cstr_at_view_passes_through_a_call.md),
