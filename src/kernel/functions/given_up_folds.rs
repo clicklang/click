@@ -1338,7 +1338,7 @@ pub(in crate::kernel) fn blocks_others_may_free(
     (again, after): (&ResourceFact, &ExecutionState),
     definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
-) -> Vec<(Address, AllocationSize)> {
+) -> Vec<(Address, Option<AllocationSize>)> {
     crate::instrumentation::measure_operation(
         "pthread_mutex_unlock",
         "mutex transition",
