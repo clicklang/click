@@ -4141,7 +4141,7 @@ fn c_call_lowering_diagnostics_preserve_original_call_positions() {
     for (source, expected_message, expected_position) in [
         (
             "int32 caller() {\n    return malloc(1);\n}\n",
-            "allocation and deallocation builtins must be used in statement form",
+            "the type of this allocation is unknown; assign the result of `malloc` to a pointer, or cast it to its pointer type",
             crate::source::SourcePosition::new(2, 12),
         ),
         (
@@ -4282,7 +4282,7 @@ fn imported_call_lowering_diagnostics_use_original_header_line() {
     };
     assert_eq!(
         error.message(),
-        "allocation and deallocation builtins must be used in statement form"
+        "the type of this allocation is unknown; assign the result of `malloc` to a pointer, or cast it to its pointer type"
     );
     assert!(error.to_string().starts_with("include/alloc.h:1:"));
 }
@@ -5164,6 +5164,7 @@ fn c_syntax_models_missing_else_and_empty_statements_as_skip() {
             | syntax::CStatement::Goto { .. }
             | syntax::CStatement::Declare { .. }
             | syntax::CStatement::DeclareStructValue { .. }
+            | syntax::CStatement::DeclareStatic { .. }
             | syntax::CStatement::Assign { .. }
             | syntax::CStatement::Call { .. }
             | syntax::CStatement::CallResult { .. }
@@ -15647,22 +15648,19 @@ fn call_result_postfix_lvalue_statements_are_supported() {
         error.message()
     );
 
-    let error = parse_tu(
+    // The cast types the allocation. A write through its unchecked result is
+    // refused by verification, in
+    // `mdtests/a_write_through_an_unchecked_allocation_call_is_refused.md`.
+    parse_tu(
         r#"
         struct box { int value; };
         void *malloc(unsigned long);
-        void bad(void) {
+        void store(void) {
             ((struct box *)malloc(4))->value = 1;
         }
         "#,
     )
-    .map(|_| ())
-    .expect_err("allocator call in postfix lvalue must remain rejected");
-    assert!(
-        error.message().contains("statement form"),
-        "expected statement-form allocator refusal, got: {}",
-        error.message()
-    );
+    .expect("a cast allocator call in a postfix lvalue should parse and lower");
 }
 
 #[test]

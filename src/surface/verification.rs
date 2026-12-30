@@ -4602,6 +4602,7 @@ fn c_statement_calls_recording(
             syntax::CStatement::EndAggregateLifetimes { .. }
             | syntax::CStatement::FillArrayTail { .. }
             | syntax::CStatement::Skip
+            | syntax::CStatement::DeclareStatic { .. }
             | syntax::CStatement::Break
             | syntax::CStatement::Continue
             | syntax::CStatement::Goto { .. }
@@ -4650,6 +4651,7 @@ fn c_statement_calls_recording(
         match statement {
             syntax::CStatement::EndAggregateLifetimes { .. }
             | syntax::CStatement::Skip
+            | syntax::CStatement::DeclareStatic { .. }
             | syntax::CStatement::Break
             | syntax::CStatement::Continue => {}
             syntax::CStatement::BuiltinConstantP { .. } => {
@@ -8339,7 +8341,8 @@ fn resource_clause_to_resource_spec_with_metadata(
                             lower(inner, result_type)?
                         }
                         (_, Some(Contract(lower) | Body(lower)))
-                            if resource_argument_has_division(inner) =>
+                            if resource_argument_has_division(inner)
+                                || resource_argument_steps_a_record(inner, *ty) =>
                         {
                             lower(inner, result_type)?
                         }

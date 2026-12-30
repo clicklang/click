@@ -2792,6 +2792,7 @@ pub fn program_call_value(
             result_type: None,
             result_aggregate_layout: None,
             result_pointee_constant: false,
+            allocated_object: None,
             dispatch: CallDispatch::Direct,
             callee: None,
         },
@@ -3074,6 +3075,11 @@ pub fn program_copy_aggregate(
         source,
         layout,
     }
+}
+
+/// The declaration of static objects, which gives their names a meaning.
+pub fn program_declare_static(names: Vec<BindingName>) -> ProgramStatement {
+    ProgramStatement::DeclareStatic { names }
 }
 
 /// Retire automatic storage at a source-language lifetime boundary. Frontends
@@ -3491,6 +3497,7 @@ pub fn try_for_each_statement_child<'a, E>(
         | ProgramStatement::CreateClosure { .. }
         | ProgramStatement::BuiltinConstantP { .. }
         | ProgramStatement::Skip
+        | ProgramStatement::DeclareStatic { .. }
         | ProgramStatement::EndAutomaticLifetimes { .. }
         | ProgramStatement::Break
         | ProgramStatement::Continue

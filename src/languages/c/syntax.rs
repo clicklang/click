@@ -2363,6 +2363,11 @@ pub enum CStatement {
         steps: Vec<u32>,
         site: CSite,
     },
+    /// A `static` declaration, by the objects it declares.
+    DeclareStatic {
+        names: Vec<BindingName>,
+        site: CSite,
+    },
     Skip,
     Break,
     Continue,
@@ -2428,6 +2433,9 @@ pub enum CStatement {
         result_type: Option<InterfaceType>,
         result_aggregate_layout: Option<RecordLayout>,
         result_pointee_constant: bool,
+        /// The object a `malloc` or `calloc` here makes a block for, as in
+        /// `HeapAllocate`.
+        allocated_object: Option<(crate::kernel::effective_type::CAccessClass, u32, u32)>,
         /// The function pointer the call goes through, when it is not a call
         /// of a named function; `function_name` then describes it as written.
         callee: Option<CCallee>,
@@ -3856,12 +3864,22 @@ impl InterfaceType {
     }
 }
 
+/// Whether `expression` is a call of a modeled allocator.
+fn is_allocation(expression: &CExpression) -> bool {
+    matches!(
+        expression,
+        CExpression::Call { function_name, .. }
+            if function_name != allocator::FREE && allocator::named(function_name).is_some()
+    )
+}
+
 impl CStatement {
     /// Where this statement was written, for a statement kind that records
     /// it; see [`CSite`].
     pub fn site(&self) -> Option<&CSite> {
         match self {
             Self::EndAggregateLifetimes { site, .. }
+            | Self::DeclareStatic { site, .. }
             | Self::Declare { site, .. }
             | Self::StepValue { site, .. }
             | Self::DeclareStructValue { site, .. }
@@ -3899,6 +3917,7 @@ impl CStatement {
         match self {
             Self::EndAggregateLifetimes { site, .. } => Some(site),
             Self::Declare { site, .. }
+            | Self::DeclareStatic { site, .. }
             | Self::StepValue { site, .. }
             | Self::DeclareStructValue { site, .. }
             | Self::Assign { site, .. }
@@ -4030,6 +4049,9 @@ impl CStatement {
                     steps: steps.clone(),
                 }
             }
+            Self::DeclareStatic { names, .. } => {
+                crate::kernel::program_declare_static(names.clone())
+            }
             Self::Skip => crate::kernel::program_skip(),
             Self::Break => crate::kernel::program_break(),
             Self::Continue => crate::kernel::program_continue(),
@@ -4107,6 +4129,7 @@ impl CStatement {
                 result_type,
                 result_aggregate_layout,
                 result_pointee_constant,
+                allocated_object,
                 callee,
                 ..
             } => crate::kernel::ProgramStatement::CallResult {
@@ -4124,6 +4147,7 @@ impl CStatement {
                     .as_ref()
                     .map(RecordLayout::to_kernel_aggregate_layout),
                 result_pointee_constant: *result_pointee_constant,
+                allocated_object: allocated_object.clone(),
                 dispatch: crate::kernel::CallDispatch::Direct,
                 callee: callee.as_ref().map(CCallee::to_kernel),
             },
@@ -5093,6 +5117,7 @@ fn validate_function_returns(
         | CStatement::FillArrayTail { .. }
         | CStatement::BuiltinConstantP { .. }
         | CStatement::Skip
+        | CStatement::DeclareStatic { .. }
         | CStatement::Break
         | CStatement::Continue
         | CStatement::Goto { .. }
@@ -5669,6 +5694,7 @@ fn statement_contains_control_transfer(statement: &CStatement) -> bool {
         | CStatement::FillArrayTail { .. }
         | CStatement::BuiltinConstantP { .. }
         | CStatement::Skip
+        | CStatement::DeclareStatic { .. }
         | CStatement::Declare { .. }
         | CStatement::DeclareStructValue { .. }
         | CStatement::Assign { .. }
@@ -7782,10 +7808,17 @@ impl Parser {
         self.compound_literal_declarations.push(Default::default());
     }
 
-    /// The automatic objects the innermost scope declared that something can
-    /// still reach after it: aggregates, whose names convert to their address,
-    /// scalars whose address was taken, and any object whose name hides a
-    /// global or an outer local. Left bound, that object would answer for the
+    /// Whether the name declared here means another object outside its scope.
+    fn hides_an_object(&self, binding: &ScopeBinding) -> bool {
+        binding.previous_visible.is_some()
+            || (binding.source_name.as_deref())
+                .is_some_and(|source| self.is_file_scope_object(source))
+    }
+
+    /// The objects the innermost scope declared that something can still
+    /// reach after it: automatic aggregates, whose names convert to their
+    /// address, automatic scalars whose address was taken, and any object
+    /// whose name hides a global or an outer local. Left bound, that object would answer for the
     /// one its name hid.
     fn scope_objects_reachable_after_it(&self) -> Vec<BindingName> {
         self.scopes
@@ -7796,18 +7829,14 @@ impl Parser {
             .filter(|binding| {
                 crate::instrumentation::record_deterministic_work(1);
                 let name = &binding.kernel_name;
-                name.local_id().is_some()
-                    && (binding.previous_visible.is_some()
-                        || binding
-                            .source_name
-                            .as_deref()
-                            .is_some_and(|source| self.is_file_scope_object(source))
-                        || self.address_taken_variables.contains(name)
-                        || self.local_bit_fields.contains_key(name)
-                        || self
-                            .variable_types
-                            .get(name)
-                            .is_none_or(|ty| !(ty.is_c_arithmetic() || ty.is_pointer())))
+                self.hides_an_object(binding)
+                    || name.local_id().is_some()
+                        && (self.address_taken_variables.contains(name)
+                            || self.local_bit_fields.contains_key(name)
+                            || self
+                                .variable_types
+                                .get(name)
+                                .is_none_or(|ty| !(ty.is_c_arithmetic() || ty.is_pointer())))
             })
             .map(|binding| binding.kernel_name.clone())
             .collect()
@@ -8804,7 +8833,7 @@ impl Parser {
         let kernel_name = match storage {
             LocalStorage::Automatic => self.new_automatic_binding(Some(name.to_owned())),
             LocalStorage::Static => {
-                let kernel_name: BindingName = StaticBindingId::new(
+                let kernel_name: BindingName = StaticBindingId::new_in_scope(
                     StaticBindingOwner::Function(
                         self.binding_function
                             .clone()
@@ -8812,6 +8841,7 @@ impl Parser {
                     ),
                     self.next_static_binding,
                     name.to_owned(),
+                    self.scopes.len() as u32,
                 )
                 .into();
                 self.next_static_binding = self.next_static_binding.saturating_add(1);
@@ -12084,7 +12114,10 @@ impl Parser {
                             .iter()
                             .rev()
                             .flat_map(|scope| scope.iter().rev())
-                            .filter(|binding| binding.kernel_name.local_id().is_some())
+                            .filter(|binding| {
+                                binding.kernel_name.local_id().is_some()
+                                    || self.hides_an_object(binding)
+                            })
                             .map(|binding| binding.kernel_name.clone())
                             .collect(),
                         position,
@@ -12875,9 +12908,11 @@ impl Parser {
             None
         };
 
+        let mut names = Vec::new();
         loop {
             let source_name = self.expect_ident("static local name")?;
             let kernel_name = self.declare_static_name(&source_name)?;
+            names.push(kernel_name.clone());
             if let Some(layout) = &aggregate_struct {
                 let struct_name = declared_struct_tag(layout);
                 if self.peek() == Some(&Token::LBracket) {
@@ -13091,10 +13126,12 @@ impl Parser {
         }
         self.expect(Token::Semicolon)?;
 
-        // Static storage is materialized at function entry. Keeping a no-op in
-        // the statement tree preserves the source declaration's position
-        // without reinitializing the object on every invocation.
-        Ok(CStatement::Skip)
+        // Static storage is materialized at function entry, so the declaration
+        // initializes nothing here. It gives the names their meaning.
+        Ok(CStatement::DeclareStatic {
+            names,
+            site: CSite::NONE,
+        })
     }
 
     fn parse_static_array_initializer(
@@ -13709,6 +13746,7 @@ impl Parser {
             result_type: Some(InterfaceType::struct_type(&struct_name)),
             result_aggregate_layout: Some(layout),
             result_pointee_constant: false,
+            allocated_object: None,
             site: CSite::NONE,
             callee: None,
         });
@@ -13741,52 +13779,7 @@ impl Parser {
         {
             return Err(self.error_here("cannot discard const qualification from a call result"));
         }
-        if function_name == allocator::REALLOC {
-            if arguments.len() != 2 {
-                return Err(self.error_here(format!(
-                    "`realloc` expects two arguments, got {}",
-                    arguments.len()
-                )));
-            }
-            let (prefix, arguments) = self.lower_call_arguments(arguments)?;
-            let interface_type = self.variable_types.get(&target).copied();
-            let call = self.next_call_result;
-            self.next_call_result = self
-                .next_call_result
-                .checked_add(1)
-                .expect("too many calls");
-            return Ok(prepend_statements(
-                prefix,
-                CStatement::Seq(
-                    Box::new(CStatement::CallResult {
-                        aggregate_layout: None,
-                        call,
-                        function_name: function_name.clone(),
-                        arguments,
-                        result_type: interface_type,
-                        result_aggregate_layout: None,
-                        result_pointee_constant: false,
-                        callee: None,
-                        site: CSite::NONE,
-                    }),
-                    Box::new(CStatement::Assign {
-                        name: (target.clone()),
-                        expression: CExpression::StepResult {
-                            step: call,
-                            origin: crate::kernel::StepOrigin::Call(function_name),
-                            interface_type,
-                            pointee_constant: false,
-                        },
-                        prior_result: None,
-                        site: CSite::NONE,
-                    }),
-                ),
-            ));
-        }
-        if !matches!(
-            function_name.as_str(),
-            allocator::MALLOC | allocator::CALLOC
-        ) {
+        if allocator::named(&function_name).is_none() {
             if self.function_declaration_for_call(&function_name).is_some() {
                 let call = CExpression::Call {
                     function_name: function_name.clone(),
@@ -13849,19 +13842,124 @@ impl Parser {
                 site: CSite::NONE,
             });
         }
+        self.allocation_statement(target, function_name, arguments)
+    }
+
+    /// `target = allocator(arguments)`, for a call of a modeled allocator.
+    fn allocation_statement(
+        &mut self,
+        target: BindingName,
+        function_name: String,
+        arguments: Vec<CExpression>,
+    ) -> Result<CStatement, CSyntaxError> {
+        let target_type = self.variable_types.get(&target).copied();
+        self.check_allocation_arguments(target_type, &function_name, &arguments)?;
+        if function_name == allocator::REALLOC {
+            let (prefix, expression) =
+                self.allocation_result(target_type, function_name, arguments, false)?;
+            return Ok(prepend_statements(
+                prefix,
+                CStatement::Assign {
+                    name: target,
+                    expression,
+                    prior_result: None,
+                    site: CSite::NONE,
+                },
+            ));
+        }
+        let object_type = self.allocated_object(target_type);
         let zeroed = function_name == allocator::CALLOC;
-        let bytes = if zeroed {
-            let [count, element_size] = arguments.as_slice() else {
-                return Err(self.error_here(format!(
-                    "`calloc` expects two byte-count arguments, got {}",
-                    arguments.len()
-                )));
-            };
-            if let Some(target_struct) = self
-                .variable_types
-                .get(&target)
-                .and_then(|ty| ty.pointee()?.struct_name())
-            {
+        let bytes = arguments
+            .into_iter()
+            .reduce(|count, size| CExpression::Multiply(Box::new(count), Box::new(size)))
+            .expect("an allocation has a size");
+        Ok(CStatement::HeapAllocate {
+            target,
+            bytes,
+            zeroed,
+            object_type,
+            site: CSite::NONE,
+        })
+    }
+
+    /// An allocator call as a step whose result the rest of its statement
+    /// reads at `result_type`.
+    fn allocation_result(
+        &mut self,
+        result_type: Option<InterfaceType>,
+        function_name: String,
+        arguments: Vec<CExpression>,
+        pointee_constant: bool,
+    ) -> Result<(Vec<CStatement>, CExpression), CSyntaxError> {
+        self.check_allocation_arguments(result_type, &function_name, &arguments)?;
+        let allocated_object = (function_name != allocator::REALLOC)
+            .then(|| self.allocated_object(result_type))
+            .flatten();
+        let (mut prefix, arguments) = self.lower_call_arguments(arguments)?;
+        let call = self.next_call_result;
+        self.next_call_result = self
+            .next_call_result
+            .checked_add(1)
+            .expect("too many calls");
+        prefix.push(CStatement::CallResult {
+            aggregate_layout: None,
+            call,
+            function_name: function_name.clone(),
+            arguments,
+            result_type,
+            result_aggregate_layout: None,
+            result_pointee_constant: pointee_constant,
+            allocated_object,
+            callee: None,
+            site: CSite::NONE,
+        });
+        Ok((
+            prefix,
+            CExpression::StepResult {
+                step: call,
+                origin: crate::kernel::StepOrigin::Call(function_name),
+                interface_type: result_type,
+                pointee_constant,
+            },
+        ))
+    }
+
+    /// The object a block for `target`'s pointee holds: its access class,
+    /// size and alignment, where it is a record with a class.
+    fn allocated_object(
+        &self,
+        target: Option<InterfaceType>,
+    ) -> Option<(crate::kernel::effective_type::CAccessClass, u32, u32)> {
+        let layout = self.structs.get(target?.pointee()?.struct_name()?)?;
+        Some((
+            crate::kernel::effective_type::CAccessClass::Struct(layout.class.clone()?),
+            layout.size_bytes(),
+            layout.alignment_bytes,
+        ))
+    }
+
+    /// Checks an allocator call's argument count, and that `calloc`'s element
+    /// size is that of the pointer's target.
+    fn check_allocation_arguments(
+        &self,
+        target: Option<InterfaceType>,
+        function_name: &str,
+        arguments: &[CExpression],
+    ) -> Result<(), CSyntaxError> {
+        let (expected, described) = match function_name {
+            allocator::REALLOC => (2, "two arguments"),
+            allocator::CALLOC => (2, "two byte-count arguments"),
+            _ => (1, "one byte-count argument"),
+        };
+        if arguments.len() != expected {
+            return Err(self.error_here(format!(
+                "`{function_name}` expects {described}, got {}",
+                arguments.len()
+            )));
+        }
+        if function_name == allocator::CALLOC {
+            let element_size = &arguments[1];
+            if let Some(target_struct) = target.and_then(|ty| ty.pointee()?.struct_name()) {
                 let matches_target = match element_size {
                     CExpression::SizeOfStruct { name, .. } => name == target_struct,
                     CExpression::SizeOfType { interface_type, .. } => {
@@ -13875,7 +13973,7 @@ impl Parser {
                     )));
                 }
             } else {
-                let matches_target_element = match self.variable_types.get(&target).copied() {
+                let matches_target_element = match target {
                     Some(InterfaceType::Pointer(interned!(InterfaceType::Char(_)))) => matches!(
                         element_size,
                         CExpression::Int32Literal(1)
@@ -13893,10 +13991,7 @@ impl Parser {
                             }
                     ),
                     Some(InterfaceType::Pointer(t)) if t.get().is_c_arithmetic() => {
-                        let target_element = self
-                            .variable_types
-                            .get(&target)
-                            .copied()
+                        let target_element = target
                             .and_then(InterfaceType::pointee_type)
                             .expect("data pointer target has a pointee type");
                         matches!(
@@ -13934,38 +14029,8 @@ impl Parser {
                     ));
                 }
             }
-            CExpression::Multiply(Box::new(count.clone()), Box::new(element_size.clone()))
-        } else {
-            let [bytes] = arguments.as_slice() else {
-                return Err(self.error_here(format!(
-                    "`malloc` expects one byte-count argument, got {}",
-                    arguments.len()
-                )));
-            };
-            bytes.clone()
-        };
-        let object_type = self
-            .variable_types
-            .get(&target)
-            .and_then(|ty| ty.pointee())
-            .and_then(InterfaceType::struct_name)
-            .and_then(|tag| self.structs.get(tag))
-            .and_then(|layout| {
-                layout.class.clone().map(|class| {
-                    (
-                        crate::kernel::effective_type::CAccessClass::Struct(class),
-                        layout.size_bytes(),
-                        layout.alignment_bytes,
-                    )
-                })
-            });
-        Ok(CStatement::HeapAllocate {
-            target: (target),
-            bytes,
-            zeroed,
-            object_type,
-            site: CSite::NONE,
-        })
+        }
+        Ok(())
     }
 
     fn parse_expression(&mut self) -> Result<CExpression, CSyntaxError> {
@@ -14299,6 +14364,7 @@ impl Parser {
                 | CStatement::FillArrayTail { .. }
                 | CStatement::BuiltinConstantP { .. }
                 | CStatement::Skip
+                | CStatement::DeclareStatic { .. }
                 | CStatement::Break
                 | CStatement::Continue
                 | CStatement::Goto { .. }
@@ -14616,6 +14682,7 @@ impl Parser {
             | CStatement::FillArrayTail { .. }
             | CStatement::BuiltinConstantP { .. }
             | CStatement::Skip
+            | CStatement::DeclareStatic { .. }
             | CStatement::Break
             | CStatement::Continue
             | CStatement::Goto { .. }
@@ -14729,6 +14796,19 @@ impl Parser {
             } => {
                 let expression = self.convert_struct_array_decay(&name, expression);
                 let checks = self.reject_unsequenced_target_update(&name, &expression)?;
+                let expression = match self.allocation_for(&name, expression) {
+                    Ok((function_name, arguments)) if prior_result.is_none() => {
+                        let mut allocation =
+                            self.allocation_statement(name, function_name, arguments)?;
+                        if let CStatement::HeapAllocate { site: written, .. } = &mut allocation {
+                            *written = site;
+                        }
+                        let allocation = self.lower_statement_calls(allocation)?;
+                        return Ok(prepend_statements(checks, allocation));
+                    }
+                    Ok(_) => unreachable!("an allocation leaves no prior value"),
+                    Err(expression) => expression,
+                };
                 let (mut prefix, expression) = self.lower_expression_calls(expression)?;
                 prefix.extend(checks);
                 Ok(prepend_statements(
@@ -14824,6 +14904,7 @@ impl Parser {
                 ))
             }
             CStatement::Return(expression, site) => {
+                let expression = Self::typed_allocation(expression, Some(self.current_return_type));
                 let (prefix, expression) = self.lower_expression_calls(expression)?;
                 Ok(prepend_statements(
                     prefix,
@@ -15303,6 +15384,7 @@ impl Parser {
         value: CExpression,
         stored_type: Option<InterfaceType>,
     ) -> Result<(Vec<CStatement>, CExpression, CExpression), CSyntaxError> {
+        let value = Self::typed_allocation(value, stored_type);
         if self.independent_member_assignment(&destination, &value) {
             let (prefix, value) = self.lower_expression_calls(value)?;
             return Ok((prefix, destination, value));
@@ -15965,6 +16047,53 @@ impl Parser {
         Ok(())
     }
 
+    /// The allocation `value` is, called at the type of local `name`: a bare
+    /// allocator call, or one cast to that type. Otherwise `value` itself.
+    fn allocation_for(
+        &self,
+        name: &BindingName,
+        value: CExpression,
+    ) -> Result<(String, Vec<CExpression>), CExpression> {
+        let call = match value {
+            CExpression::Cast {
+                expression,
+                interface_type,
+                ..
+            } if is_allocation(&expression)
+                && self.variable_types.get(name) == Some(&interface_type) =>
+            {
+                *expression
+            }
+            value if is_allocation(&value) => value,
+            value => return Err(value),
+        };
+        match call {
+            CExpression::Call {
+                function_name,
+                arguments,
+                ..
+            } => Ok((function_name, arguments)),
+            _ => unreachable!("an allocation is a call"),
+        }
+    }
+
+    /// Gives an uncast allocation the pointer type it is converted to.
+    fn typed_allocation(value: CExpression, target: Option<InterfaceType>) -> CExpression {
+        match target {
+            Some(interface_type) if interface_type.is_object_pointer() && is_allocation(&value) => {
+                CExpression::Cast {
+                    expression: Box::new(value),
+                    interface_type,
+                    struct_size: None,
+                    pointee_volatile: false,
+                    pointee_constant: false,
+                    explicit_qualification: false,
+                }
+            }
+            _ => value,
+        }
+    }
+
     fn lower_expression_calls(
         &mut self,
         expression: CExpression,
@@ -16021,6 +16150,16 @@ impl Parser {
             } => {
                 let value = self.convert_struct_array_decay(&name, *value);
                 let checks = self.reject_unsequenced_target_update(&name, &value)?;
+                let value = match self.allocation_for(&name, value) {
+                    Ok((function_name, arguments)) => {
+                        let allocation =
+                            self.allocation_statement(name.clone(), function_name, arguments)?;
+                        let mut steps = checks;
+                        steps.push(self.lower_statement_calls(allocation)?);
+                        return Ok((steps, CExpression::Variable(name)));
+                    }
+                    Err(value) => value,
+                };
                 let (mut prefix, value) = self.lower_expression_calls(value)?;
                 prefix.extend(checks);
                 // The assignment is a step of its own; the expression's value
@@ -16100,10 +16239,17 @@ impl Parser {
                 arguments,
                 position,
             } => {
+                if function_name == allocator::FREE {
+                    return Err(
+                        self.error_at_position(position, "`free` must be a statement of its own")
+                    );
+                }
                 if allocator::named(&function_name).is_some() {
                     return Err(self.error_at_position(
                         position,
-                        "allocation and deallocation builtins must be used in statement form",
+                        format!(
+                            "the type of this allocation is unknown; assign the result of `{function_name}` to a pointer, or cast it to its pointer type"
+                        ),
                     ));
                 }
                 let (mut prefix, arguments) = self.lower_call_arguments(arguments)?;
@@ -16126,6 +16272,7 @@ impl Parser {
                         arguments,
                         result_type: None,
                         result_pointee_constant: false,
+                        allocated_object: None,
                         result_aggregate_layout: Some(layout.clone()),
                         aggregate_layout: Some(layout),
                         callee: None,
@@ -16168,6 +16315,7 @@ impl Parser {
                     result_type: interface_type,
                     result_aggregate_layout: None,
                     result_pointee_constant: pointee_constant,
+                    allocated_object: None,
                     site: CSite::NONE,
                     callee: None,
                 });
@@ -16188,6 +16336,28 @@ impl Parser {
                 arguments,
                 position,
             } => self.lower_function_pointer_call(*function, signature, arguments, position),
+            // The cast gives the allocation the type C code reads it at.
+            CExpression::Cast {
+                expression,
+                interface_type,
+                pointee_constant,
+                ..
+            } if interface_type.is_object_pointer() && is_allocation(&expression) => {
+                let CExpression::Call {
+                    function_name,
+                    arguments,
+                    ..
+                } = *expression
+                else {
+                    unreachable!("an allocation is a call");
+                };
+                self.allocation_result(
+                    Some(interface_type),
+                    function_name,
+                    arguments,
+                    pointee_constant,
+                )
+            }
             CExpression::Cast {
                 expression,
                 interface_type,
@@ -16697,6 +16867,7 @@ impl Parser {
             result_type: Some(interface_type),
             result_aggregate_layout: None,
             result_pointee_constant: pointee_constant,
+            allocated_object: None,
             callee: Some(CCallee {
                 pointer: function,
                 signature,
