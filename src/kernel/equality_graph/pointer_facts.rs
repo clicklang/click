@@ -151,11 +151,17 @@ impl EqualityGraph {
             .find_map(|(position, argument)| Some((position, argument.pointer_value()?)))?;
         // Every coverage fact of one opaque bounds owner shares a bucket, whatever
         // its element width, so a lookup by bounds finds them all.
-        if name.starts_with(crate::kernel::SUBOBJECT_COVERS_PREDICATE_PREFIX) {
+        if let Some(prefix) = [
+            crate::kernel::SUBOBJECT_COVERS_PREDICATE_PREFIX,
+            crate::kernel::BLOCK_COVERS_PREDICATE_PREFIX,
+        ]
+        .into_iter()
+        .find(|prefix| name.starts_with(prefix))
+        {
             return Some((
                 pointer.address().clone(),
                 terms::PointerFactKey::PredicateShape(
-                    crate::kernel::SUBOBJECT_COVERS_PREDICATE_PREFIX.to_string(),
+                    prefix.to_string(),
                     arguments.len(),
                     position,
                     pointer.program_type(),
@@ -316,12 +322,24 @@ impl EqualityGraph {
         &self,
         start: &Address,
     ) -> Vec<crate::kernel::Proposition> {
-        use crate::kernel::{Pointer, ProgramType, SUBOBJECT_COVERS_PREDICATE_PREFIX};
+        self.coverage_facts(start, crate::kernel::SUBOBJECT_COVERS_PREDICATE_PREFIX)
+    }
+
+    /// The facts that the block of `start` covers a range or a position.
+    pub(in crate::kernel) fn block_coverage_facts(
+        &self,
+        start: &Address,
+    ) -> Vec<crate::kernel::Proposition> {
+        self.coverage_facts(start, crate::kernel::BLOCK_COVERS_PREDICATE_PREFIX)
+    }
+
+    fn coverage_facts(&self, start: &Address, prefix: &str) -> Vec<crate::kernel::Proposition> {
+        use crate::kernel::{Pointer, ProgramType};
         [3, 4]
             .into_iter()
             .flat_map(|arity| {
                 let key = terms::PointerFactKey::PredicateShape(
-                    SUBOBJECT_COVERS_PREDICATE_PREFIX.to_string(),
+                    prefix.to_string(),
                     arity,
                     0,
                     Pointer::new(start.clone(), ProgramType::Void.ptr()).program_type(),
