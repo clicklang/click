@@ -193,37 +193,40 @@ pub(super) fn check_requirements(
     catalog: &bounds::Catalog,
     allowed: &TypeBounds,
 ) -> Result<(), String> {
-    // Diagnose a native argument at its written bound before reporting
-    // a derived parent, such as IntRange.
-    for family in ["uintn", "intn"] {
-        if required.contains(family) {
-            check_native(ty, Some(allowed), family)?;
-        }
-    }
-    for name in required {
-        crate::instrumentation::record_deterministic_work(1);
-        match name.as_str() {
-            "Packable" => check_packable(ty, datatypes, allowed)?,
-            "uintn" | "intn" => {}
+    check_visible_requirements(required, ty, || Ok(datatypes), catalog, None, allowed)
+}
+
+/// During declaration expansion imported instances are still in their
+/// defining catalog. Use the same evidence check before replacing a member
+/// by its implementation as after linking the modules.
+pub(super) fn check_visible_requirements<'d>(
+    required: &TypeBound,
+    ty: &ClickType,
+    datatypes: impl Fn() -> Result<&'d crate::kernel::DatatypeDeclarations, String>,
+    catalog: &bounds::Catalog,
+    imports: Option<&bounds::Catalog>,
+    allowed: &TypeBounds,
+) -> Result<(), String> {
+    bounds::visit_requirements(required, ty, &mut |name, ty| {
+        match name {
+            "Packable" => check_packable(ty, datatypes()?, allowed)?,
+            "uintn" | "intn" => check_native(ty, Some(allowed), name)?,
             _ => {
                 if let Some(p) = forwarded_parameter(ty) {
-                    if matches!(ty, ClickType::Program(InterfaceType::Parameter(_)))
-                        && catalog.program_bounds.contains(name)
-                    {
-                        continue;
-                    }
-                    if !allowed.get(p).is_some_and(|set| set.contains(name)) {
+                    let supplied = matches!(ty, ClickType::Program(InterfaceType::Parameter(_)))
+                        && catalog.program_bounds.contains(name);
+                    if !supplied && !allowed.get(p).is_some_and(|set| set.contains(name)) {
                         return Err(format!(
                             "type parameter `{p}` requires the bound `{p}: {name}`"
                         ));
                     }
                 } else {
-                    catalog.instance(name, ty)?;
+                    return catalog.visible_instance(name, ty, imports).map(Some);
                 }
             }
         }
-    }
-    Ok(())
+        Ok(None)
+    })
 }
 
 // Concrete callback and resource arguments can also enter at a proof

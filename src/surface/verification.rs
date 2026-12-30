@@ -725,6 +725,7 @@ pub(in crate::surface) fn verify_standard_library_range(
         library,
         SpecDefinitions::without_structs(&predicate_environment, &click_function_environment),
         &independent,
+        validation::reject_predicate_cycles(predicate_definitions.iter(), &library.bounds)?,
         library.theorem_definitions().iter(),
     )?;
     let function_source_registry = Arc::new(FunctionSourceRegistry::from_function_blocks(

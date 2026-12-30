@@ -162,6 +162,7 @@ struct Declarations {
     bounds: Arc<bounds::Catalog>,
     imports: Option<Arc<bounds::Catalog>>,
     datatypes: BTreeMap<String, AlgebraicTypeDefinition>,
+    packability: std::sync::OnceLock<Result<crate::kernel::DatatypeDeclarations, String>>,
     variants: BTreeMap<(String, String), usize>,
     functions: BTreeMap<String, Signature>,
     predicates: BTreeMap<String, Signature>,
@@ -254,6 +255,7 @@ impl ConstructorTypes {
                 bounds: Default::default(),
                 imports: None,
                 datatypes,
+                packability: Default::default(),
                 variants,
                 functions,
                 methods,
@@ -318,8 +320,39 @@ impl ConstructorTypes {
                     .predicate_binding(self.declarations.imports.as_deref(), &name, &substitution)
                     .map_err(ClickError::new)?
             {
-                name = target.to_owned();
-                arguments.types = Box::default();
+                // The implementation can be *less* constrained than its
+                // instance. Discharge the latter's premises before erasing
+                // the slot, including in a reveal or a resource footprint.
+                let declarations = &self.declarations;
+                for (p, ty) in target.instance.type_parameters.iter().zip(target.arguments) {
+                    if let Some(required) = target.instance.type_bounds.get(p) {
+                        generics::check_visible_requirements(
+                            required,
+                            ty,
+                            || {
+                                declarations
+                                    .packability
+                                    .get_or_init(|| {
+                                        datatype_declarations::compile(
+                                            &declarations
+                                                .datatypes
+                                                .values()
+                                                .cloned()
+                                                .collect::<Vec<_>>(),
+                                        )
+                                    })
+                                    .as_ref()
+                                    .map_err(Clone::clone)
+                            },
+                            &declarations.bounds,
+                            declarations.imports.as_deref(),
+                            &self.variables.borrow().type_bounds,
+                        )
+                        .map_err(ClickError::new)?;
+                    }
+                }
+                name = target.name.to_owned();
+                arguments.types = target.arguments.into();
             }
         }
         Ok(SyntaxProposition::PredicateCall { name, arguments })

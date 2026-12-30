@@ -50,6 +50,7 @@ fn machine_context_resolves_only_the_selected_calls_and_restores_shadowed_types(
         let mut types = ConstructorTypes::new([], [], [], []);
         let functions = &mut Arc::get_mut(&mut types.declarations).unwrap().functions;
         let signature = || Signature {
+            forwards_members: false,
             type_parameters: vec!["T".into()],
             parameters: vec![ClickType::Parameter("T".into())],
             result: Some(ClickType::Parameter("T".into())),
@@ -116,6 +117,7 @@ fn deferred_arithmetic_uses_only_the_selected_arguments_and_lexical_types() {
         let functions = &mut Arc::get_mut(&mut types.declarations).unwrap().functions;
         let parameter = ClickType::Parameter("T".into());
         let signature = |arity| Signature {
+            forwards_members: false,
             type_parameters: vec!["T".into()],
             parameters: vec![parameter.clone(); arity],
             result: Some(parameter.clone()),

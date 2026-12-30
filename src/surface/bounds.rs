@@ -4,6 +4,9 @@ use super::*;
 use crate::kernel::AlgebraicValueType;
 
 mod dependencies;
+mod instances;
+pub(super) use instances::visit as visit_requirements;
+use instances::{Implementation, InstanceTable};
 mod laws;
 pub(super) use dependencies::Dependencies;
 mod preconditions;
@@ -22,6 +25,10 @@ pub(super) struct Bound {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct Instance {
+    /// Empty for exact instances. Otherwise the slots of the receiver
+    /// constructor, also the positional arguments of each implementation.
+    pub type_parameters: Vec<String>,
+    pub type_bounds: TypeBounds,
     pub ty: ClickType,
     pub functions: BTreeMap<String, String>,
     pub predicates: BTreeMap<String, String>,
@@ -81,7 +88,7 @@ pub(super) struct Catalog {
     standard: Option<std::sync::Arc<Catalog>>,
     proof_order: BTreeMap<String, usize>,
     pub declarations: BTreeMap<String, Bound>,
-    pub instances: BTreeMap<String, BTreeMap<AlgebraicValueType, Instance>>,
+    pub instances: BTreeMap<String, InstanceTable>,
 }
 
 /// A malformed bound or instance declaration is a type error in the source.
@@ -149,26 +156,10 @@ impl Catalog {
 
     pub fn insert(&mut self, name: String, mut instance: Instance) -> Result<(), ClickError> {
         generics::normalize_argument(&mut instance.ty);
-        let key = lowering::click_type_to_algebraic_value_type(&instance.ty)
-            .map_err(declaration_error)?;
-        instrumentation::record_deterministic_work(1);
-        let table = self.instances.entry(name.clone()).or_default();
-        match table.entry(key) {
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(instance);
-                Ok(())
-            }
-            std::collections::btree_map::Entry::Occupied(previous) => {
-                let locations = match (&previous.get().at.0, &instance.at.0) {
-                    (Some(first), Some(second)) => format!(" at {first} and {second}"),
-                    _ => String::new(),
-                };
-                Err(declaration_error(format!(
-                    "conflicting instances of `{name}<{}>`{locations}",
-                    validation::describe_click_type(&instance.ty)
-                )))
-            }
-        }
+        self.instances
+            .entry(name.clone())
+            .or_default()
+            .insert(&name, instance)
     }
 
     pub fn import(&mut self, source: &Self) -> Result<(), ClickError> {
@@ -201,29 +192,37 @@ impl Catalog {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn instance(&self, name: &str, ty: &ClickType) -> Result<&Instance, String> {
         self.visible_instance(name, ty, None)
     }
 
-    fn visible_instance<'a>(
+    pub(super) fn visible_instance<'a>(
         &'a self,
         name: &str,
         ty: &ClickType,
         imports: Option<&'a Self>,
     ) -> Result<&'a Instance, String> {
         instrumentation::record_deterministic_work(1);
-        let key = lowering::click_type_to_algebraic_value_type(ty)?;
-        self.instances
-            .get(name)
-            .and_then(|table| table.get(&key))
-            .or_else(|| imports?.instances.get(name)?.get(&key))
-            .or_else(|| self.standard.as_ref()?.instances.get(name)?.get(&key))
-            .ok_or_else(|| {
-                format!(
-                    "type `{}` has no instance of `{name}`",
-                    validation::describe_click_type(ty)
-                )
-            })
+        let tables = [Some(self), imports, self.standard.as_deref()]
+            .map(|catalog| catalog?.instances.get(name));
+        // Try the constructor first, before converting an open argument
+        // to a concrete value type. Coherence forbids simultaneous hits.
+        if let Some(instance) = tables.iter().flatten().find_map(|table| table.family(ty)) {
+            return Ok(instance);
+        }
+        let missing = || {
+            format!(
+                "type `{}` has no instance of `{name}`",
+                validation::describe_click_type(ty)
+            )
+        };
+        let key = lowering::click_type_to_algebraic_value_type(ty).map_err(|_| missing())?;
+        tables
+            .iter()
+            .flatten()
+            .find_map(|table| table.exact(&key))
+            .ok_or_else(missing)
     }
 }
 
@@ -246,7 +245,9 @@ pub(super) fn resolve(
         std::sync::Arc::make_mut(&mut file.bounds).standard = Some(library.clone());
     }
     laws::prepare(file);
-    let mut resources = std::mem::take(&mut std::sync::Arc::make_mut(&mut file.bounds).resources);
+    let catalog = std::sync::Arc::make_mut(&mut file.bounds);
+    let mut resources = std::mem::take(&mut catalog.resources);
+    let mut instances = std::mem::take(&mut catalog.instances);
     let visible = |name: &str| {
         file.bounds
             .declaration(name)
@@ -277,6 +278,12 @@ pub(super) fn resolve(
                 .map(|t| &mut t.type_bounds),
         )
         .chain(resources.scopes.values_mut())
+        .chain(
+            instances
+                .values_mut()
+                .flat_map(|t| t.values_mut())
+                .map(|i| &mut i.type_bounds),
+        )
         .flat_map(|bounds| bounds.values_mut())
     {
         let mut parents = TypeBound::new();
@@ -295,7 +302,9 @@ pub(super) fn resolve(
             }
         }
     }
-    std::sync::Arc::make_mut(&mut file.bounds).resources = resources;
+    let catalog = std::sync::Arc::make_mut(&mut file.bounds);
+    catalog.resources = resources;
+    catalog.instances = instances;
     Ok(())
 }
 
@@ -353,7 +362,7 @@ pub(super) fn check_parents(
                 ty,
                 datatypes,
                 &file.bounds,
-                &NO_TYPE_BOUNDS,
+                &instance.type_bounds,
             )
             .map_err(declaration_error)?;
         }
@@ -367,6 +376,15 @@ enum Operation {
     Predicate,
 }
 
+impl Operation {
+    fn declared(self, bound: &Bound, slot: &str) -> bool {
+        match self {
+            Self::Function => bound.functions.contains(slot),
+            Self::Predicate => bound.predicates.contains_key(slot),
+        }
+    }
+}
+
 impl Catalog {
     /// A declaration selects a slot. A concrete type selects its checked
     /// binding. A forwarded parameter keeps the opaque member signature.
@@ -376,7 +394,7 @@ impl Catalog {
         name: &str,
         argument: impl FnOnce(&str) -> Option<&'ty ClickType>,
         imports: Option<&'a Self>,
-    ) -> Result<Option<&'a str>, String> {
+    ) -> Result<Option<Implementation<'a, 'ty>>, String> {
         let Some((owner, slot)) = name.split_once("::") else {
             return Ok(None);
         };
@@ -386,11 +404,7 @@ impl Catalog {
         else {
             return Ok(None);
         };
-        let declared = match kind {
-            Operation::Function => bound.functions.contains(slot),
-            Operation::Predicate => bound.predicates.contains_key(slot),
-        };
-        if !declared {
+        if !kind.declared(bound, slot) {
             return Ok(None);
         }
         let ty = argument(&bound.parameter)
@@ -406,32 +420,29 @@ impl Catalog {
         let target = bindings
             .get(slot)
             .ok_or_else(|| format!("missing operation `{name}`"))?;
-        Ok(Some(target))
+        Ok(Some(Implementation {
+            instance,
+            name: target,
+            arguments: instance.arguments(ty)?,
+        }))
     }
 
-    pub fn predicate_binding<'a>(
+    pub fn predicate_binding<'a, 'ty>(
         &'a self,
         imports: Option<&'a Self>,
         name: &str,
-        substitution: &generics::TypeSubstitution,
-    ) -> Result<Option<&'a str>, String> {
+        substitution: &'ty generics::TypeSubstitution,
+    ) -> Result<Option<Implementation<'a, 'ty>>, String> {
         self.select(Operation::Predicate, name, |p| substitution.get(p), imports)
     }
 
-    /// A Boolean call retains its slot for lowering. Dependency checks
-    /// still follow just the selected definition at a concrete receiver.
-    pub fn predicate_dependency<'a>(
-        &'a self,
-        name: &'a str,
-        arguments: &CallArguments,
-    ) -> Result<&'a str, ClickError> {
-        let [ty] = arguments.types.as_ref() else {
-            return Ok(name);
-        };
-        Ok(self
-            .select(Operation::Predicate, name, |_| Some(ty), None)
-            .map_err(declaration_error)?
-            .unwrap_or(name))
+    pub fn has_laws(&self) -> bool {
+        self.declarations.values().any(|b| !b.laws.is_empty())
+            || self
+                .instances
+                .values()
+                .flat_map(InstanceTable::values)
+                .any(|i| !i.laws.is_empty())
     }
 
     pub fn has_predicate_instances(&self) -> bool {
@@ -461,17 +472,21 @@ pub(super) fn select_function(
                 member.name()
             ));
         }
-    } else if let Some(name) = env.bounds.select(
+    } else if let Some(binding) = env.bounds.select(
         Operation::Function,
         member.name(),
         |p| substitution.get(p),
         None,
-    )? && name != "to_integer"
+    )? && binding.name != "to_integer"
     {
-        return env
+        let name = binding.name;
+        let actual = env
             .get(name)
-            .cloned()
-            .ok_or_else(|| format!("unknown operation `{name}`"));
+            .ok_or_else(|| format!("unknown operation `{name}`"))?;
+        return generics::instantiate_function(
+            actual,
+            &binding.substitution(actual.type_parameters())?,
+        );
     }
     generics::instantiate_function(member, substitution)
 }
@@ -500,16 +515,20 @@ pub(super) fn select_predicate(
     member: &PredicateDefinition,
     substitution: &generics::TypeSubstitution,
 ) -> Result<PredicateDefinition, String> {
-    if let Some(name) = env
-        .functions
-        .bounds
-        .predicate_binding(None, member.name(), substitution)?
+    if let Some(binding) =
+        env.functions
+            .bounds
+            .predicate_binding(None, member.name(), substitution)?
     {
-        return env
+        let name = binding.name;
+        let actual = env
             .predicates
             .get(name)
-            .cloned()
-            .ok_or_else(|| format!("unknown predicate `{name}`"));
+            .ok_or_else(|| format!("unknown predicate `{name}`"))?;
+        return generics::instantiate_predicate(
+            actual,
+            &binding.substitution(actual.type_parameters())?,
+        );
     }
     generics::instantiate_predicate(member, substitution)
 }
@@ -549,6 +568,10 @@ pub(super) fn validate_predicates(
                 let actual = definitions.get(name.as_str()).ok_or_else(|| {
                     declaration_error(format!("unknown predicate `{name}` for `{member}`"))
                 })?;
+                let witness =
+                    instance.witness(name, actual.type_parameters(), &actual.type_bounds)?;
+                let actual =
+                    generics::instantiate_predicate(actual, &witness).map_err(declaration_error)?;
                 let args =
                     generics::TypeSubstitution::from([(bound.parameter.clone(), ty.clone())]);
                 let signature = definitions.get(member.as_str()).ok_or_else(|| {
@@ -557,7 +580,6 @@ pub(super) fn validate_predicates(
                 let expected =
                     generics::instantiate_predicate(signature, &args).map_err(declaration_error)?;
                 if actual.body().is_none()
-                    || !actual.type_parameters().is_empty()
                     || !parameter_types(actual.parameters())
                         .eq(parameter_types(expected.parameters()))
                 {
@@ -618,6 +640,13 @@ pub(super) fn validate_functions(
                         "unknown implementation `{actual}` for `{qualified}`"
                     ))
                 })?;
+                let witness = instance.witness(
+                    actual,
+                    implementation.type_parameters(),
+                    &implementation.type_bounds,
+                )?;
+                let implementation = generics::instantiate_function(implementation, &witness)
+                    .map_err(declaration_error)?;
                 let expected =
                     generics::instantiate_function(definitions[qualified.as_str()], &args)
                         .map_err(ClickError::new)?;
@@ -631,10 +660,7 @@ pub(super) fn validate_functions(
                     types.iter_mut().for_each(generics::normalize_argument);
                     types
                 };
-                if implementation.body().is_none()
-                    || !implementation.type_parameters().is_empty()
-                    || simple(implementation) != simple(&expected)
-                {
+                if implementation.body().is_none() || simple(&implementation) != simple(&expected) {
                     return Err(ClickError::new(format!(
                         "`{actual}` must define the signature of `{qualified}` at `{}`",
                         validation::describe_click_type(ty)
@@ -658,65 +684,61 @@ pub(super) fn check_implementation_cycles(
     catalog: &Catalog,
     definitions: &BTreeMap<&str, &ClickFunctionDefinition>,
 ) -> Result<(), ClickError> {
-    let mut slots = BTreeMap::<&str, usize>::new();
-    let mut names = Vec::new();
-    let mut edges = Vec::<Vec<usize>>::new();
-    let mut operations = BTreeSet::new();
-    fn slot<'a>(
-        name: &'a str,
-        slots: &mut BTreeMap<&'a str, usize>,
-        names: &mut Vec<&'a str>,
-        edges: &mut Vec<Vec<usize>>,
-    ) -> usize {
-        *slots.entry(name).or_insert_with(|| {
-            let index = names.len();
-            names.push(name);
-            edges.push(Vec::new());
-            index
+    let mut pending = catalog
+        .instances
+        .values()
+        .flat_map(InstanceTable::values)
+        .flat_map(|instance| instance.functions.values())
+        .filter_map(|name| definitions.get(name.as_str()).map(|f| f.name()))
+        .collect::<Vec<_>>();
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let mut graph = Dependencies::functions(catalog);
+    for definition in definitions.values() {
+        graph.declare(definition.name(), definition.type_parameters());
+    }
+    let mut visited = BTreeSet::new();
+    while let Some(name) = pending.pop() {
+        if !visited.insert(name) {
+            continue;
+        }
+        if let Some(body) = definitions[name].body() {
+            validation::collect_operation_calls(
+                validation::AnalysisInput::Term(body),
+                name,
+                &mut graph,
+            )?;
+            pending.extend(graph.edges[name].iter().copied());
+        }
+    }
+    // Ordinary recursive helpers keep their existing decreases checks.
+    // Reject precisely components with a selected implementation edge.
+    let names = visited.into_iter().collect::<Vec<_>>();
+    let slots = names
+        .iter()
+        .enumerate()
+        .map(|(i, &name)| (name, i))
+        .collect::<BTreeMap<_, _>>();
+    let edges = names
+        .iter()
+        .map(|name| {
+            graph.edges[name]
+                .iter()
+                .map(|to| slots[to])
+                .collect::<Vec<_>>()
         })
-    }
-    for (owner, instances) in &catalog.instances {
-        for instance in instances.values() {
-            for (member, implementation) in &instance.functions {
-                if implementation == "to_integer" && owner == "IntRange" && member == "value" {
-                    continue;
-                }
-                let key = format!("{owner}::{member}");
-                let source = definitions[key.as_str()].name();
-                let from = slot(source, &mut slots, &mut names, &mut edges);
-                let to = slot(implementation, &mut slots, &mut names, &mut edges);
-                edges[from].push(to);
-                operations.insert(from);
-            }
-        }
-    }
-    let mut index = 0;
-    while index < names.len() {
-        if let Some(body) = definitions[names[index]].body() {
-            let mut calls = BTreeSet::new();
-            validation::collect_click_function_calls(body, &mut calls);
-            for call in calls {
-                if let Some(callee) = definitions.get(call.as_str()) {
-                    let to = slot(callee.name(), &mut slots, &mut names, &mut edges);
-                    edges[index].push(to);
-                }
-            }
-        }
-        index += 1;
-    }
-    instrumentation::record_deterministic_work(
-        edges.len() + edges.iter().map(Vec::len).sum::<usize>(),
-    );
+        .collect::<Vec<_>>();
     for component in crate::kernel::strongly_connected_components(&edges) {
-        if component.len() > 1 && component.iter().any(|id| operations.contains(id)) {
-            let mut cycle = component
-                .into_iter()
-                .map(|id| names[id])
-                .collect::<Vec<_>>();
-            cycle.sort();
+        let members = component.iter().map(|&i| names[i]).collect::<BTreeSet<_>>();
+        if members.iter().any(|from| {
+            graph.edges[from]
+                .iter()
+                .any(|to| members.contains(to) && graph.selected.contains(&(*from, *to)))
+        }) {
             return Err(ClickError::new(format!(
                 "circular operation definitions: {}",
-                cycle.join(", ")
+                members.into_iter().collect::<Vec<_>>().join(", ")
             )));
         }
     }
@@ -731,6 +753,7 @@ mod scaling_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+    mod conditional;
 
     fn project(declarations: &str, entry: &str) -> Result<ClickFile, ClickError> {
         let project = ClickProject::new(
@@ -985,10 +1008,8 @@ mod tests {
             let client = client.replace("ready_if_present(x)", call);
             project(interface, &client).unwrap();
             // The inner owner really does depend on the outer one here.
-            let cycle = client.replace(
-                "x == Flag::Set",
-                "not forward<Maybe<Flag>>(Maybe::Some(x))",
-            );
+            let cycle =
+                client.replace("x == Flag::Set", "not forward<Maybe<Flag>>(Maybe::Some(x))");
             let error = project(interface, &cycle).unwrap_err();
             assert!(error.message().contains("recursive predicate"), "{error}");
         }

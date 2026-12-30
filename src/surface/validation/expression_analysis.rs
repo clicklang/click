@@ -255,7 +255,7 @@ pub(in crate::surface) fn proposition_contains_liveness_claim(
             let mut calls = MemoryCalls {
                 mode: MemoryScan::Conservative,
                 names: Vec::new(),
-                predicate_bindings: None,
+                allow_predicates: false,
             };
             contract_expression_reads_memory(expression, &mut calls)
         }
@@ -592,29 +592,32 @@ fn collect_input_calls(input: AnalysisInput<'_>, calls: &mut BTreeSet<String>) {
     }
 }
 
-/// Every predicate a proposition applies, wherever it is written: under a
+/// Every function or predicate application in the selected namespace, under a
 /// connective or a binder, in a lambda, or in a resource subject's arguments.
-fn collect_applied_predicates<'a>(
+pub(in crate::surface) fn collect_operation_calls<'a>(
     input: AnalysisInput<'a>,
     caller: &'a str,
     dependencies: &mut bounds::Dependencies<'a>,
 ) -> Result<(), ClickError> {
     crate::instrumentation::record_deterministic_work(1);
     match input {
+        AnalysisInput::Term(SyntaxTerm::TypeOf(_)) if dependencies.functions_only() => {
+            return Ok(());
+        }
         AnalysisInput::Proposition(SyntaxProposition::PredicateCall { name, arguments })
         | AnalysisInput::Term(SyntaxTerm::Call { name, arguments }) => {
             dependencies.call(caller, name, arguments)?;
         }
         AnalysisInput::Proposition(SyntaxProposition::Loadable { segment }) => {
             for expression in segment_expressions(segment).into_iter().flatten() {
-                collect_applied_predicates(AnalysisInput::Term(expression), caller, dependencies)?;
+                collect_operation_calls(AnalysisInput::Term(expression), caller, dependencies)?;
             }
         }
         AnalysisInput::Resource(subject) => {
             try_for_each_resource_input(subject, &mut |input| {
                 match input {
                     ResourceInput::Expression(argument) => {
-                        collect_applied_predicates(
+                        collect_operation_calls(
                             AnalysisInput::Term(argument),
                             caller,
                             dependencies,
@@ -622,7 +625,7 @@ fn collect_applied_predicates<'a>(
                     }
                     ResourceInput::Segment(segment) => {
                         for expression in segment_expressions(segment).into_iter().flatten() {
-                            collect_applied_predicates(
+                            collect_operation_calls(
                                 AnalysisInput::Term(expression),
                                 caller,
                                 dependencies,
@@ -635,7 +638,7 @@ fn collect_applied_predicates<'a>(
         }
         _ => {}
     }
-    input.try_for_each_child(|child| collect_applied_predicates(child, caller, dependencies))
+    input.try_for_each_child(|child| collect_operation_calls(child, caller, dependencies))
 }
 
 /// A predicate names the proposition its body states, and `reveal` equates
@@ -644,30 +647,30 @@ fn collect_applied_predicates<'a>(
 /// equivalence can be contradictory. A predicate has no `decreases` measure
 /// that could make such a cycle well founded, and a pure function cannot call
 /// a predicate, so predicate bodies alone must be acyclic.
-pub(super) fn reject_predicate_cycles<'a>(
+pub(in crate::surface) fn reject_predicate_cycles<'a>(
     definitions: impl Iterator<Item = &'a PredicateDefinition>,
     catalog: &'a bounds::Catalog,
-) -> Result<(), ClickError> {
-    let mut dependencies = bounds::Dependencies::new(catalog);
+) -> Result<bounds::Dependencies<'a>, ClickError> {
+    let mut dependencies = bounds::Dependencies::predicates(catalog);
     let definitions = definitions.collect::<Vec<_>>();
     for definition in &definitions {
         dependencies.declare(definition.name(), definition.type_parameters());
     }
     for definition in definitions {
         if let Some(body) = definition.body() {
-            collect_applied_predicates(
+            collect_operation_calls(
                 AnalysisInput::Proposition(body),
                 definition.name(),
                 &mut dependencies,
             )?;
         }
     }
-    let callees = dependencies.edges;
+    let callees = &dependencies.edges;
     // Discharge each predicate once every predicate it applies is discharged.
     let mut callers = BTreeMap::<&str, Vec<&str>>::new();
     let mut waiting = BTreeMap::new();
     let mut ready = Vec::new();
-    for (name, names) in &callees {
+    for (name, names) in callees {
         let local = names.iter().filter(|callee| callees.contains_key(*callee));
         let mut count = 0usize;
         for callee in local {
@@ -694,7 +697,7 @@ pub(super) fn reject_predicate_cycles<'a>(
     // Each remaining predicate applies another remaining one, so following
     // them must come back to a predicate already seen.
     let Some(mut name) = waiting.keys().next().copied() else {
-        return Ok(());
+        return Ok(dependencies);
     };
     let mut path = Vec::new();
     let mut positions = BTreeMap::new();

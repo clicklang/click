@@ -337,16 +337,16 @@ pub(in crate::surface) fn validate_module_definitions(
 
     // An instance can implement an imported slot using a helper from
     // another module. Include those edges in the predicate cycle check.
-    if local.bounds.has_predicate_instances() {
-        reject_predicate_cycles(predicate_definitions.iter(), &file.bounds)?;
+    let predicate_calls = if local.bounds.has_predicate_instances() || local.bounds.has_laws() {
+        reject_predicate_cycles(predicate_definitions.iter(), &file.bounds)?
     } else {
         reject_predicate_cycles(
             bodies
                 .into_iter()
                 .flat_map(ClickFile::predicate_definitions),
             &file.bounds,
-        )?;
-    }
+        )?
+    };
 
     // Only an array-reference argument can distinguish applications at
     // different memory states. Pointers nested in algebraic values carry
@@ -438,6 +438,7 @@ pub(in crate::surface) fn validate_module_definitions(
             &file.record_sizes,
         ),
         &independent,
+        predicate_calls,
         theorem_definitions.iter(),
     )?;
 
