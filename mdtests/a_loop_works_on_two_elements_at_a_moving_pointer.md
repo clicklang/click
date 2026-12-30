@@ -54,8 +54,28 @@ int32 copies(uint8* p, const uint8* q) { owns p[0..12]; views q[0..12]; } by { s
         have defined((p + i)[0]) by { close(); }
         have defined((p + i)[1]) by { close(); }
         have forall (k: uint64) { 0u64 <= k and k < 2u64 implies defined((p + i)[k]) } by { close(); }
+        have defined(p[i]) by { close(); }
+        have p + (i + 1) == (p + i) + 1 by { close(); }
+        have defined(p[i + 1]) by { close(); }
+        have to_integer(i + 1) == to_integer(i) + 1 by { close(); }
+        have to_integer(i + 2) == to_integer(i) + 2 by { close(); }
+        have forall (k: int32) { i <= k and k < (i + 2 : int32) implies defined(p[k]) } by {
+            intro() {
+                intro() {
+                    if k == i { close(); } else { have k == (i + 1 : int32) by { close(); } have p + k == p + (i + 1) by { close(); } close(); }
+                }
+            }
+        }
         step();
-        have forall (k: uint64) { 0u64 <= k and k < 2u64 implies defined((p + at(loop(0).head, i))[k]) } by { close(); }
+        have forall (k: int32) { at(loop(0).head, i) <= k and k < (at(loop(0).head, i) + 2 : int32) implies defined(p[k]) } by {
+            intro() {
+                intro() {
+                    have 0 <= k and k < 12 by { close(); }
+                    instantiate(at(statement(1).statement(0).exit, forall (k: int32) { at(loop(0).head, i) <= k and k < (at(loop(0).head, i) + 2 : int32) implies defined(p[k]) }), k);
+                    close();
+                }
+            }
+        }
     }
 } step_until(function.exit); close(); }
 int32 sets(uint8* p) { owns p[0..12]; } by { step(); step(); loop { decreases 3 - i; invariant 0 <= i and i <= 3; owns p[0..12]; } step_until(function.exit); close(); }

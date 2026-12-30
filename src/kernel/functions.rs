@@ -1004,7 +1004,7 @@ fn rejoin_borrowed_memory(
             input.fact.memory_own_range().is_some_and(|range| {
                 resources
                     .memory_ranges_beside(range)
-                    .any(|held| held == range && !held.promises_no_value)
+                    .any(|held| held == range)
             })
         }))
         .map(|input| input.fact.clone())
@@ -15865,6 +15865,7 @@ fn prepare_contract_resource_transfer_unexplained(
             &composite_backings,
             purpose == ResourceTransitionPurpose::SuspendedWorker,
             guard_call.as_ref().map(|guards| &guards.storage),
+            &exchanged_memory_inputs(interface),
         ) {
             Ok(mut plan) => {
                 for use_plan in &plan.mutex_uses {
@@ -16368,6 +16369,34 @@ fn taken_static_objects(taken: &[MemoryRange], assumptions: &PureFactContext) ->
             Some(())
         });
     statics
+}
+
+/// The inputs whose memory the call takes and hands back by the same clause,
+/// as `consumes` and `produces uninitialized(p[a..b])` do. The caller owns the
+/// range again, and may no longer hold its bytes written.
+fn exchanged_memory_inputs(interface: &FunctionContractInterface) -> BTreeSet<usize> {
+    let produced = interface
+        .resource_ensures()
+        .iter()
+        .filter(|clause| clause.role() == ResourceTransferRole::Produce)
+        .filter_map(|clause| clause.term().memory_segment())
+        .collect::<BTreeSet<_>>();
+    if produced.is_empty() {
+        return BTreeSet::new();
+    }
+    interface
+        .resource_requires()
+        .iter()
+        .enumerate()
+        .filter(|(_, clause)| {
+            clause.role() == ResourceTransferRole::Consume
+                && clause
+                    .term()
+                    .memory_segment()
+                    .is_some_and(|segment| produced.contains(segment))
+        })
+        .map(|(index, _)| index)
+        .collect()
 }
 
 /// Whether the contract hands the caller bytes it says nothing about.

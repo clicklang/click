@@ -1111,8 +1111,6 @@ pub fn held_range_is_written(
                         };
                         held.written_parts(assumptions)
                             .find_map(|piece| after(&piece))
-                            // Its clause makes no claim, but the proof shows it.
-                            .or_else(|| after(held).filter(|_| is_stored(held)))
                     })
                     .or_else(|| {
                         (is_supplied_written(&first) || is_stored_as_named(&first)).then_some(after)

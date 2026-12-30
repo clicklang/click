@@ -35,6 +35,10 @@ void f(uint8* o, uint8* s) {
     have defined(o[1]) by { close(); }
     have defined(o[2]) by { close(); }
     have defined(o[3]) by { close(); }
+    have defined((o + 4)[0]) by { close(); }
+    have defined((o + 4)[1]) by { close(); }
+    have defined((o + 4)[2]) by { close(); }
+    have defined((o + 4)[3]) by { close(); }
     step_until(function.exit);
     fold(by(o, 8));
     close();

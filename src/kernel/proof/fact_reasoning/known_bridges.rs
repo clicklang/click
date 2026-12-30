@@ -646,17 +646,13 @@ pub(in crate::kernel) fn known_initialized_index(
     let [term] = terms.as_slice() else {
         return false;
     };
-    let scaled = match term.view() {
-        OffsetView::Int32Scaled { index, byte_width } => {
-            crate::kernel::assumptions::exact_signed_constant_view(
-                index.operand_view(),
-                assumptions,
-            )
-            .and_then(|index| index.checked_mul(byte_width))
-        }
-        _ => crate::kernel::assumptions::exact_wide_scaled_offset_constant(term, assumptions),
+    let OffsetView::Int32Scaled { index, byte_width } = term.view() else {
+        return false;
     };
-    let offset = scaled.and_then(|scaled| displacement.checked_add(scaled));
+    let offset =
+        crate::kernel::assumptions::exact_signed_constant_view(index.operand_view(), assumptions)
+            .and_then(|index| index.checked_mul(byte_width))
+            .and_then(|scaled| displacement.checked_add(scaled));
     offset.is_some_and(|offset| {
         let cell = base.with_offset(AddressOffset::add(
             base.offset.clone(),

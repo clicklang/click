@@ -6528,6 +6528,21 @@ impl ResourceContext {
         self
     }
 
+    /// This context without one owner's claim that its bytes are written.
+    pub(in crate::kernel) fn without_written_claim_of(
+        mut self,
+        occurrence: ResourceOccurrenceId,
+    ) -> Self {
+        if let Some(entry) = self.storage.entry_by_occurrence.get(&occurrence).copied() {
+            let fact = self.fact(entry).clone().without_written_claim();
+            let storage = std::sync::Arc::make_mut(&mut self.storage);
+            storage.facts.insert(entry, fact);
+            // A materialized listing would hold the entry with its claim.
+            storage.materialized = std::sync::OnceLock::new();
+        }
+        self
+    }
+
     /// Drops the written-bytes claims of the clauses found beside `range`,
     /// whose bytes another holder may have left unwritten. False where the
     /// owner of those bytes is not among them, as under another name or among
