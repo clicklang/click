@@ -245,6 +245,7 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "as",
     "assumption",
     "at",
+    "atomic",
     "auto",
     "back_edge",
     "both",
@@ -343,6 +344,7 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "shadowed",
     "float32_from_bits",
     "float64_from_bits",
+    "shares",
     "sizeof",
     "solve",
     "sorry",
@@ -497,18 +499,14 @@ fn library_module_path(identity: &str) -> String {
 
 /// The primitive types the Click library declares with `type`, like
 /// `uint32` is to the kernel: each has no definition, only the library's
-/// bodyless functions over it and the axioms relating them. Only a library
-/// module declares one, and only one listed here.
-pub(crate) const LIBRARY_PRIMITIVE_TYPES: &[&str] = &[
-    "Vec",
-    "SliceRef",
-    "SliceMut",
-    "Iter",
-    "IterMut",
-    "type",
-    "any",
-    "Representation",
-];
+/// bodyless functions over it and the axioms relating them. The Rust
+/// interface catalog supplies its own owners and borrowed handles.
+fn is_library_primitive(name: &str) -> bool {
+    use crate::languages::rust::standard_library::{handle_owner, indexed_owner};
+    matches!(name, "type" | "any" | "Representation")
+        || indexed_owner(name).is_some()
+        || handle_owner(name).is_some()
+}
 
 /// The name a loop's invariants and proof read its pass count by: the number
 /// of passes the loop has completed.
@@ -812,8 +810,20 @@ const CLICK_LIBRARY_MODULES: &[(&str, &str)] = &[
         include_str!("../library/c/string.interface.click"),
     ),
     (
+        "library/c/stdatomic.interface.click",
+        include_str!("../library/c/stdatomic.interface.click"),
+    ),
+    (
         "library/c/errno.interface.click",
         include_str!("../library/c/errno.interface.click"),
+    ),
+    (
+        "library/c/strings.interface.click",
+        include_str!("../library/c/strings.interface.click"),
+    ),
+    (
+        "library/c/locale.interface.click",
+        include_str!("../library/c/locale.interface.click"),
     ),
     (
         "library/c/assert.interface.click",
@@ -882,6 +892,14 @@ const CLICK_LIBRARY_MODULES: &[(&str, &str)] = &[
     (
         "library/rust/result.click",
         include_str!("../library/rust/result.click"),
+    ),
+    (
+        "library/rust/destruct.click",
+        include_str!("../library/rust/destruct.click"),
+    ),
+    (
+        "library/rust/deque.click",
+        include_str!("../library/rust/deque.click"),
     ),
     (
         "library/rust/vec.click",
@@ -1995,6 +2013,9 @@ pub struct FunctionBlock {
     local_object_names: std::sync::Arc<BTreeSet<String>>,
     signature: FunctionSignature,
     external: bool,
+    /// An instance generated from a generic contract. Substitution may
+    /// erase every transfer when the type argument owns no resources.
+    generated_instance: bool,
     /// Internal source grouping for an `executes` theorem's call and return.
     /// The kernel still checks the complete ordinary statement sequence.
     one_call_proof: bool,
@@ -2016,6 +2037,8 @@ pub struct FunctionBlock {
     /// Source clauses that transfer a resource intact. Indices precede
     /// expansion, as for the diagnostic positions.
     moves_in: BTreeSet<usize>,
+    /// Identity survives clause expansion, calls and the implicit return.
+    instance_access: BTreeMap<crate::kernel::InstanceId, crate::kernel::InstanceAccess>,
     moves_out: BTreeMap<usize, crate::kernel::IntactTransfer>,
     /// Bounded read-only families, instantiated when the contract is called.
     iterated_views: Vec<IteratedView>,
@@ -2664,6 +2687,8 @@ pub struct IteratedResourceClause {
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub struct ResourceInstanceBinding {
+    /// A shared declaration reuses its input loan at a loop head.
+    shared: bool,
     unnamed: bool,
     /// The spelling of a lexical binder or, for an unnamed instance, its
     /// resource application for presentation.
@@ -2767,6 +2792,12 @@ pub enum ResourceSubject {
     /// receives as its by-value aggregate parameter `name`, from its
     /// allocation until the call returns.
     ParameterObject {
+        region: CodeRegionRef,
+        name: String,
+    },
+    /// `R.resource(name)`: the instance the call at `R` hands back under the
+    /// name its callee's contract gives it.
+    RegionResource {
         region: CodeRegionRef,
         name: String,
     },
@@ -3355,7 +3386,9 @@ fn collect_current_resource_subject_variables(
             collect_current_resource_subject_variables(left, names);
             collect_current_resource_subject_variables(right, names);
         }
-        ResourceSubject::Footprint(_) | ResourceSubject::ParameterObject { .. } => {}
+        ResourceSubject::Footprint(_)
+        | ResourceSubject::ParameterObject { .. }
+        | ResourceSubject::RegionResource { .. } => {}
         ResourceSubject::Parameter { name, .. } | ResourceSubject::Instance { name, .. } => {
             names.insert(name.clone());
         }
@@ -3706,6 +3739,15 @@ pub enum SyntaxTerm {
     /// argument, read at the memory just after the copy. It is an object;
     /// a field or element of it is read through it, `R.parameter(v).f[0]`.
     RegionParameter {
+        region: CodeRegionRef,
+        name: String,
+    },
+    /// The resource instance a call's region hands back under the callee
+    /// contract's own name for it, written `<region>.resource(name)`: one
+    /// the contract `produces` or gives back. It appears here as the base of
+    /// a model field, `R.resource(c).count`; the bare instance is
+    /// [`ResourceSubject::RegionResource`].
+    RegionResource {
         region: CodeRegionRef,
         name: String,
     },
@@ -4296,6 +4338,20 @@ struct RecordedStates {
     /// The acquisition region whose binding produced each instance: the
     /// inverse of `reference_views`.
     view_bindings: imbl::HashMap<crate::kernel::InstanceId, usize>,
+    /// The mint and instance each recorded call handed back under a name its
+    /// callee's contract declares, by the call's region and that name: what
+    /// `R.resource(name)` names.
+    call_resources: imbl::HashMap<
+        (usize, std::sync::Arc<str>),
+        (
+            crate::kernel::model_fields::MintId,
+            crate::kernel::InstanceId,
+        ),
+    >,
+    /// The call region and contract name that name each mint: the inverse of
+    /// `call_resources`.
+    call_resource_names:
+        imbl::HashMap<crate::kernel::model_fields::MintId, (usize, std::sync::Arc<str>)>,
     /// The newest recorded point whose memory reads each set of program
     /// bytes, keyed by the memory's read identity. A load registered in a
     /// memory other than the one being spelled is looked up here and
@@ -4354,6 +4410,8 @@ struct RecordedStates {
     /// The call that produced each algebraic value a call returned, a Rust
     /// enum's: the value is spelled `<region>.result`.
     algebraic_call_results: crate::persistent::PersistentMap<StoredProgramValue, usize>,
+    /// Calls by the floating-point variable they returned, at its width.
+    float_call_results: crate::persistent::PersistentMap<(ProgramType, Variable), usize>,
     /// The call that produced each pointer a call returned, by the
     /// pointer's address: the value is spelled `<region>.result`, which
     /// lowers to the exact returned value.
@@ -4618,6 +4676,8 @@ impl Default for RecordedStates {
             proof_resource_points: imbl::HashMap::new(),
             reference_views: imbl::HashMap::new(),
             view_bindings: imbl::HashMap::new(),
+            call_resources: imbl::HashMap::new(),
+            call_resource_names: imbl::HashMap::new(),
             memory_points: imbl::OrdMap::new(),
             writing_regions: imbl::HashMap::new(),
             value_points: crate::persistent::PersistentMap::default(),
@@ -4636,6 +4696,7 @@ impl Default for RecordedStates {
             read_event_scalar_names: Default::default(),
             read_event_pointer_names: Default::default(),
             algebraic_call_results: crate::persistent::PersistentMap::default(),
+            float_call_results: crate::persistent::PersistentMap::default(),
             pointer_call_results: crate::persistent::PersistentMap::default(),
             pointer_completions: Default::default(),
             loop_iterations: crate::persistent::PersistentMap::default(),
@@ -5286,6 +5347,11 @@ impl RecordedStates {
         matches!(value.program_type(), ProgramType::Parameter(_)).then(|| value.clone().into())
     }
 
+    fn recorded_float_key(value: &RetainedProgramValue) -> Option<(ProgramType, Variable)> {
+        let variable = value.value().float()?.variable()?;
+        Some((value.program_type(), variable))
+    }
+
     fn record_read_retained_event_values(
         &mut self,
         index: usize,
@@ -5645,6 +5711,20 @@ impl RecordedStates {
         }
         for (selector, scope) in &points.scopes {
             self.scope_at.insert(selector.clone(), scope.clone());
+            // A loop pass records the call's input, but replaying its points
+            // does not run the call binder map again. Restore the name for
+            // the sample that determined the quantity transferred at exit.
+            if let ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                kind: ProgramPointKind::Entry,
+                ..
+            }) = selector
+                && let Some((child, mint)) = self
+                    .get(selector)
+                    .and_then(ExecutionState::shared_opening_sample)
+                && scope.name_of(child).is_some()
+            {
+                self.proof_mint_points.insert(mint, selector.clone());
+            }
         }
         for (index, value) in &points.call_results {
             self.record_call(*index, Some(value.clone()));
@@ -5733,6 +5813,11 @@ impl RecordedStates {
                 {
                     self.algebraic_call_results.remove(&key);
                 }
+                if let Some(key) = Self::recorded_float_key(previous)
+                    && self.float_call_results.get(&key) == Some(&index)
+                {
+                    self.float_call_results.remove(&key);
+                }
                 if let Some(pointer) = previous.value().pointer()
                     && self.pointer_call_results.get(pointer.address()) == Some(&index)
                 {
@@ -5760,6 +5845,11 @@ impl RecordedStates {
                     && self.algebraic_call_results.get(&key).is_none()
                 {
                     self.algebraic_call_results.insert(key, index);
+                }
+                if let Some(key) = Self::recorded_float_key(value)
+                    && self.float_call_results.get(&key).is_none()
+                {
+                    self.float_call_results.insert(key, index);
                 }
                 if let Some(pointer) = value.value().pointer()
                     && self.pointer_call_results.get(pointer.address()).is_none()
@@ -5844,6 +5934,57 @@ impl RecordedStates {
         let (call, name) = layout.reference_parameter_at(binding)?;
         let selector = layout.call_region_source(call)?;
         Some((selector, name.to_string()))
+    }
+
+    /// The instance the call `region` names handed back under the callee
+    /// contract's name `name`, as the call's exit holds it: what
+    /// `<region>.resource(name)` names. Each step is one keyed lookup.
+    pub(crate) fn region_resource(
+        &self,
+        region: &CodeRegionRef,
+        name: &str,
+    ) -> Result<&crate::kernel::ResourceInstance, String> {
+        let refused = || {
+            format!(
+                "the call at `{}` hands back no resource its contract names `{name}`",
+                diagnostics::describe_code_region_ref(region)
+            )
+        };
+        let index = match region {
+            CodeRegionRef::Path(steps) => self
+                .source_layout
+                .as_ref()
+                .ok_or("`.resource(name)` names a call of a function body being executed")?
+                .source_path_region(steps, ProgramPointKind::Exit)?,
+            CodeRegionRef::Region(index) => *index,
+            _ => return Err("`.resource(name)` names a call's region".into()),
+        };
+        crate::instrumentation::record_deterministic_work(1);
+        let (_, identity) = self
+            .call_resources
+            .get(&(index, std::sync::Arc::from(name)))
+            .ok_or_else(refused)?;
+        let exit = ProgramPointSelector::from(ProgramPointRef {
+            region: CodeRegionRef::Region(index),
+            kind: ProgramPointKind::Exit,
+        });
+        self.get(&exit)
+            .and_then(|state| state.resource_instance_at_path(*identity, &[]))
+            .ok_or_else(refused)
+    }
+
+    /// The call and contract name that `<call>.resource(name)` spells the
+    /// instance `mint` handed back with: the inverse of
+    /// [`Self::region_resource`], by keyed lookups. `None` when the call
+    /// has since run again and names a later mint.
+    pub(crate) fn handed_back_resource(
+        &self,
+        mint: crate::kernel::model_fields::MintId,
+    ) -> Option<(CodeRegionRef, String)> {
+        crate::instrumentation::record_deterministic_work(1);
+        let key = self.call_resource_names.get(&mint)?;
+        let selector = self.source_layout.as_ref()?.call_region_source(key.0)?;
+        Some((selector, key.1.to_string()))
     }
 
     /// The call region selector, parameter, and layout of a prepared
@@ -6002,6 +6143,20 @@ impl RecordedStates {
             .then(|| self.source_call_region(CodeRegionRef::Region(index)))
     }
 
+    /// The call that returned the floating-point variable `variable` at the
+    /// width of `ty`: one index lookup.
+    fn call_result_naming_float(
+        &self,
+        ty: ProgramType,
+        variable: Variable,
+    ) -> Option<CodeRegionRef> {
+        crate::instrumentation::record_deterministic_work(1);
+        let key = (ty, variable);
+        let index = *self.float_call_results.get(&key)?;
+        (Self::recorded_float_key(self.call_results.get(&index)?)? == key)
+            .then(|| self.source_call_region(CodeRegionRef::Region(index)))
+    }
+
     /// The call returning or collecting this pointer. Each index selects
     /// by address, independently of how many calls the path has taken.
     fn call_result_naming_pointer(
@@ -6120,8 +6275,8 @@ impl RecordedStates {
         let state = self
             .get(&ProgramPointSelector::ProgramPoint(point))
             .ok_or("`.allocation` names an allocation this proof has not executed yet")?;
-        let result_value = state.locals().get(&local);
-        let Some(result) = result_value.and_then(|value| value.pointer()) else {
+        let result_value = state.assigned_value(&local);
+        let Some(result) = result_value.as_ref().and_then(|value| value.pointer()) else {
             return Err("allocation result was not recorded at its exit".to_string());
         };
         state
@@ -6356,7 +6511,9 @@ impl RecordedStates {
         introduced: &crate::kernel::IntroducedAt,
     ) -> Option<(ProgramPointSelector, &ExecutionState)> {
         let mint = introduced.mint_id?;
-        if introduced.minted_by.proof_step_callee().is_some() {
+        if introduced.minted_by.proof_step_callee().is_some()
+            || introduced.minted_by == crate::kernel::model_fields::ModelMint::SharedOpening
+        {
             let selector = self.proof_mint_points.get(&mint)?;
             let state = self.get(selector)?;
             return holds_mint(state, identity, mint).then(|| (selector.clone(), state));
@@ -6401,14 +6558,27 @@ impl RecordedStates {
             if self.scope_binder_at(&selector, identity).is_none() {
                 continue;
             }
-            if let Some(instance) = self
+            let Some(instance) = self
                 .get(&selector)
                 .and_then(|state| state.resource_instance_at_path(identity, &[]))
-                .filter(|instance| instance.introduction().is_none())
-                .cloned()
-            {
-                self.proof_resource_points
-                    .insert(instance, selector.clone());
+            else {
+                continue;
+            };
+            match instance.introduction() {
+                // This opening supplied the call's pre-state. Its result
+                // and the invariant both refer to this very sample.
+                Some(crate::kernel::IntroducedAt {
+                    minted_by: crate::kernel::model_fields::ModelMint::SharedOpening,
+                    mint_id: Some(mint),
+                    ..
+                }) => {
+                    self.proof_mint_points.insert(*mint, selector.clone());
+                }
+                None => {
+                    self.proof_resource_points
+                        .insert(instance.clone(), selector.clone());
+                }
+                Some(_) => {}
             }
         }
     }
@@ -6711,8 +6881,49 @@ impl RecordedStates {
                         selector: selector.clone(),
                     },
                 );
+                self.name_handed_back(region_index, mint, log, loop_point);
             }
         }
+    }
+
+    /// Records the instance `mint` handed back under its call's region and
+    /// the name the callee's contract gives it, where `region` is now the
+    /// narrowest that made the mint. A wider region that named the mint
+    /// first stops naming it. Constant work: a few keyed lookups.
+    fn name_handed_back(
+        &mut self,
+        region: usize,
+        mint: crate::kernel::model_fields::MintId,
+        log: &crate::kernel::MintLog,
+        loop_point: bool,
+    ) {
+        crate::instrumentation::record_deterministic_work(1);
+        let Some((binder, identity)) = log.handed_back(mint) else {
+            return;
+        };
+        // An owner the front end names, such as C++'s `object_resource(x)`,
+        // is no name a contract writes, so `.resource(name)` can't hold it.
+        if !crate::surface::proof::surface_synthesis::is_plain_name(binder) {
+            return;
+        }
+        if let Some(wider) = self.call_resource_names.remove(&mint)
+            && self
+                .call_resources
+                .get(&wider)
+                .is_some_and(|(named, _)| *named == mint)
+        {
+            self.call_resources.remove(&wider);
+        }
+        if loop_point {
+            return;
+        }
+        let key = (region, binder.clone());
+        if let Some((previous, _)) = self.call_resources.insert(key.clone(), (mint, *identity))
+            && previous != mint
+        {
+            self.call_resource_names.remove(&previous);
+        }
+        self.call_resource_names.insert(mint, key);
     }
 
     /// Records the instance the reference binding acquired at `region`
@@ -7100,10 +7311,10 @@ impl RecordedStates {
             return;
         };
         let result = |state: &ExecutionState| {
-            let value = state.locals().get(local)?.pointer()?;
+            let value = state.assigned_value(local)?;
             state
                 .memory()
-                .fresh_allocation_identity(value)
+                .fresh_allocation_identity(value.pointer()?)
                 .map(|value| value.address().clone())
         };
         let region = CodeRegionRef::Region(*index);
@@ -7329,10 +7540,8 @@ impl RecordedStates {
                             .map(|value| RetainedProgramValue::from(value.clone().into_value())),
                         None => {
                             let local = layout.call_result_local(*index)?;
-                            if let Some(value) = state.locals().get(local) {
-                                return Some(RetainedProgramValue::from(
-                                    value.clone().into_value(),
-                                ));
+                            if let Some(value) = state.assigned_value(local) {
+                                return Some(RetainedProgramValue::from(value));
                             }
                             local.local_id().filter(|id| id.is_temporary())?;
                             let address = state.locals().aggregate_object_pointer(local)?;
@@ -12367,6 +12576,18 @@ pub(in crate::surface) struct TheoremRequirementSource {
     bindings: std::sync::Arc<[(String, SyntaxTerm)]>,
 }
 
+/// A tactic can supply syntax to lower, or the presentation of a whole
+/// clause it has already instantiated. Only the latter can open a proof
+/// with the recorded proposition and its own introduction chain.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::surface) enum RequirementSurface {
+    ToLower(SyntaxProposition),
+    Instantiated {
+        syntax: SyntaxProposition,
+        evaluation: Vec<ProofObligation>,
+    },
+}
+
 /// A required kernel verification condition that a checked execution step
 /// could not discharge through its exact routes.
 ///
@@ -12386,10 +12607,7 @@ pub(in crate::surface) struct UnresolvedRequirement {
     pub(in crate::surface) theorem_source: Option<std::sync::Arc<TheoremRequirementSource>>,
     /// The defined successor of a C operation supplied this safety goal.
     pub(in crate::surface) statement_safety: bool,
-    /// The Surface spelling the tactic that owes this requirement gave it
-    /// where it created it, such as a `fold` body fact with the resource's
-    /// arguments substituted. Proofs state the requirement this way.
-    pub(in crate::surface) surface: Option<SyntaxProposition>,
+    pub(in crate::surface) surface: Option<RequirementSurface>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -13147,6 +13365,7 @@ impl FunctionBlock {
             ));
         }
         let mut alias = self.external_contract_as(name);
+        alias.generated_instance = true;
         for (parameter, interface_type) in
             alias.signature.parameters.iter_mut().zip(parameter_types)
         {
@@ -15409,33 +15628,78 @@ impl ClickError {
     /// carries: the lowered `proposition`, its Surface spelling, and what
     /// owes it.
     pub(in crate::surface) fn with_spelled_requirement(
-        mut self,
+        self,
         proposition: Proposition,
         surface: SyntaxProposition,
         context: String,
     ) -> Self {
-        self.unresolved_requirement = Some(std::sync::Arc::new(UnresolvedRequirement {
+        self.with_tactic_requirement(
             proposition,
-            context: Some(context),
-            introductions: Default::default(),
-            call_site: None,
-            assertion_condition: None,
-            theorem_source: None,
-            statement_safety: false,
-            surface: Some(surface),
-        }));
-        self
+            Default::default(),
+            Some(RequirementSurface::ToLower(surface)),
+            Some(context),
+            None,
+        )
     }
 
-    pub(in crate::surface) fn with_theorem_requirement_source(
-        mut self,
+    /// The application already lowered this premise, including its binders.
+    /// Its evaluation conditions precede it in the application's obligations.
+    pub(in crate::surface) fn with_theorem_requirement(
+        self,
+        proposition: Proposition,
+        introductions: crate::kernel::LoweringIntroductions,
+        syntax: SyntaxProposition,
+        context: String,
         source: TheoremRequirementSource,
     ) -> Self {
-        let requirement = self
-            .unresolved_requirement
-            .as_mut()
-            .expect("attached theorem premise");
-        std::sync::Arc::make_mut(requirement).theorem_source = Some(std::sync::Arc::new(source));
+        self.with_tactic_requirement(
+            proposition,
+            introductions,
+            Some(RequirementSurface::Instantiated {
+                syntax,
+                evaluation: Vec::new(),
+            }),
+            Some(context),
+            Some(source),
+        )
+    }
+
+    pub(in crate::surface) fn with_body_requirement(
+        self,
+        clause: &crate::kernel::ResourceBodyClauseRecord,
+        syntax: Option<SyntaxProposition>,
+        context: Option<String>,
+    ) -> Self {
+        self.with_tactic_requirement(
+            clause.proposition.clone(),
+            clause.introductions.clone(),
+            syntax.map(|syntax| RequirementSurface::Instantiated {
+                syntax,
+                evaluation: clause.evaluation.clone(),
+            }),
+            context,
+            None,
+        )
+    }
+
+    fn with_tactic_requirement(
+        mut self,
+        proposition: Proposition,
+        introductions: crate::kernel::LoweringIntroductions,
+        surface: Option<RequirementSurface>,
+        context: Option<String>,
+        theorem_source: Option<TheoremRequirementSource>,
+    ) -> Self {
+        self.unresolved_requirement = Some(std::sync::Arc::new(UnresolvedRequirement {
+            proposition,
+            context,
+            introductions,
+            call_site: None,
+            assertion_condition: None,
+            theorem_source: theorem_source.map(std::sync::Arc::new),
+            statement_safety: false,
+            surface,
+        }));
         self
     }
 

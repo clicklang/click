@@ -9,7 +9,11 @@
 //! the library's specification function of the same path. This file keeps
 //! the generic paths and indexes concrete methods by their declared names.
 pub(super) mod concrete;
+mod effects;
+use super::names;
 use super::schema::RustExport;
+pub use effects::IndexedOwner;
+use effects::{Backing, CATALOG};
 use std::collections::BTreeSet;
 
 /// The `core_method` of `<[T]>::swap`, whose contract states its effect on
@@ -24,9 +28,6 @@ pub(super) const SLICE_SPLIT_AT: &str = "slice::split_at";
 /// pair of mutable subslices it returns.
 pub(super) const SLICE_SPLIT_AT_MUT: &str = "slice::split_at_mut";
 
-/// The prefix of the `core_method` of each `Vec` method, `Vec::push`.
-pub(super) const VEC: &str = "Vec::";
-
 /// The Click library file that states the core methods it models as
 /// generic `fn` blocks over their type parameters, and the type resources of
 /// the core types, `type Box<T> { ... }`.
@@ -40,85 +41,82 @@ pub fn type_resource_library() -> &'static str {
     CORE_LIBRARY
 }
 
-/// The core methods the Click library states as generic functions: the path
-/// of each library generic function and its file. A core method whose
-/// importer name is one of these paths with type arguments is an instance of
-/// that function, written out at the types its name carries, `Vec::push<u32>`
-/// of `Vec::push<T>`.
-const LIBRARY_FUNCTIONS: &[(&[&str], &str)] = &[
-    (&["SliceRef", "split_at"], BORROWED_LIBRARY),
-    (&["SliceRef", "split_at", "on_expiry"], BORROWED_LIBRARY),
-    (&["SliceRef", "split_at", "end_half"], BORROWED_LIBRARY),
-    (&["SliceMut", "split_at_mut"], BORROWED_LIBRARY),
-    (&["SliceMut", "split_at_mut", "on_expiry"], BORROWED_LIBRARY),
-    (&["SliceMut", "split_at_mut", "end_half"], BORROWED_LIBRARY),
-    (&["Vec", "split_at", "end_half"], BORROWED_LIBRARY),
-    (&["Vec", "split_at_mut", "end_half"], BORROWED_LIBRARY),
-    (&["Vec", "split_at", "half"], BORROWED_LIBRARY),
-    (&["Vec", "split_at", "half", "on_expiry"], BORROWED_LIBRARY),
-    (&["Vec", "split_at_mut", "half"], BORROWED_LIBRARY),
-    (
-        &["Vec", "split_at_mut", "half", "on_expiry"],
-        BORROWED_LIBRARY,
-    ),
-    (&["Vec", "split_at"], BORROWED_LIBRARY),
-    (&["Vec", "split_at", "on_expiry"], BORROWED_LIBRARY),
-    (&["Vec", "split_at_mut"], BORROWED_LIBRARY),
-    (&["Vec", "split_at_mut", "on_expiry"], BORROWED_LIBRARY),
-    (&["SliceRef", "index"], BORROWED_LIBRARY),
-    (&["SliceRef", "index", "on_expiry"], BORROWED_LIBRARY),
-    (&["SliceMut", "index_mut"], BORROWED_LIBRARY),
-    (&["SliceMut", "index_mut", "on_expiry"], BORROWED_LIBRARY),
-    (&["Vec", "get"], BORROWED_LIBRARY),
-    (&["Vec", "get", "on_expiry"], BORROWED_LIBRARY),
-    (&["Vec", "get_mut"], BORROWED_LIBRARY),
-    (&["Vec", "get_mut", "on_expiry"], BORROWED_LIBRARY),
-    (&["Vec", "first_mut"], BORROWED_LIBRARY),
-    (&["Vec", "first_mut", "on_expiry"], BORROWED_LIBRARY),
-    (&["Vec", "last_mut"], BORROWED_LIBRARY),
-    (&["Vec", "last_mut", "on_expiry"], BORROWED_LIBRARY),
-    (&["Vec", "first"], BORROWED_LIBRARY),
-    (&["Vec", "first", "on_expiry"], BORROWED_LIBRARY),
-    (&["Vec", "last"], BORROWED_LIBRARY),
-    (&["Vec", "last", "on_expiry"], BORROWED_LIBRARY),
-    (&["Vec", "deref"], BORROWED_LIBRARY),
-    (&["Vec", "deref", "on_expiry"], BORROWED_LIBRARY),
-    (&["Vec", "deref_mut"], BORROWED_LIBRARY),
-    (&["Vec", "deref_mut", "on_expiry"], BORROWED_LIBRARY),
-    (&["slice", "iter"], BORROWED_LIBRARY),
-    (&["slice", "iter_mut"], BORROWED_LIBRARY),
-    (&["Iter", "into_iter"], BORROWED_LIBRARY),
-    (&["IterMut", "into_iter"], BORROWED_LIBRARY),
-    (&["Iter", "next"], BORROWED_LIBRARY),
-    (&["Iter", "next", "on_expiry"], BORROWED_LIBRARY),
-    (&["IterMut", "next"], BORROWED_LIBRARY),
-    (&["IterMut", "next", "on_expiry"], BORROWED_LIBRARY),
-    (&["Vec", "drop"], CORE_LIBRARY),
-    (&["Vec", "new"], CORE_LIBRARY),
-    (&["Vec", "with_capacity"], CORE_LIBRARY),
-    (&["Vec", "push"], CORE_LIBRARY),
-    (&["Vec", "pop"], CORE_LIBRARY),
-    (&["Vec", "remove"], CORE_LIBRARY),
-    (&["Vec", "len"], CORE_LIBRARY),
-    (&["Vec", "index"], INDEX_LIBRARY),
-    (&["Vec", "index", "on_expiry"], INDEX_LIBRARY),
-    (&["Vec", "index_mut"], INDEX_LIBRARY),
-    (&["Vec", "index_mut", "on_expiry"], INDEX_LIBRARY),
-    (&["slice", "swap"], CORE_LIBRARY),
-    (&["slice", "split_at"], CORE_LIBRARY),
-    (&["slice", "split_at_mut"], CORE_LIBRARY),
-    (&["Option", "unwrap"], CORE_LIBRARY),
-    (&["Option", "expect"], CORE_LIBRARY),
-    (&["Option", "unwrap_or"], CORE_LIBRARY),
-    (&["Option", "take"], CORE_LIBRARY),
-    (&["Result", "unwrap"], CORE_LIBRARY),
-    (&["Result", "expect"], CORE_LIBRARY),
-    (&["Result", "unwrap_or"], CORE_LIBRARY),
-    (&["Box", "new"], CORE_LIBRARY),
-    (&["Box", "drop"], CORE_LIBRARY),
-    (&["mem", "drop"], CORE_LIBRARY),
-    (&["mem", "swap"], CORE_LIBRARY),
-];
+/// Resolve the nominal owner before reading its projections. Neither
+/// its representation nor an equal sequence can select another owner.
+pub fn indexed_owner(name: &str) -> Option<IndexedOwner> {
+    crate::instrumentation::record_deterministic_work(1);
+    CATALOG.owners.get(name).copied()
+}
+
+pub fn cleanup_owner(generic: &str) -> Option<IndexedOwner> {
+    CATALOG.drops.get(generic).copied()
+}
+
+pub(super) fn formal_parameters(generic: &str) -> Option<&'static [String]> {
+    Some(&CATALOG.declaration(generic)?.parameters)
+}
+
+/// Rust calls these methods on a slice after a receiver conversion. Only
+/// an interface for that conversion returning an optional element applies.
+pub(super) fn optional_element_parameters(path: &str, mutable: bool) -> Option<&'static [String]> {
+    CATALOG.receivers.get(path)?;
+    let method = CATALOG.declaration(&names::qualified_name(path.split("::")))?;
+    (mutable_receiver(path) == mutable && method.optional_element(mutable))
+        .then_some(&method.parameters)
+}
+
+pub(super) fn layout_words(name: &str) -> Option<u32> {
+    CATALOG.layouts.get(name).copied()
+}
+
+pub(super) fn handle(name: &str) -> Option<effects::Handle> {
+    CATALOG.handles.get(name).copied()
+}
+
+pub fn handle_owner(name: &str) -> Option<IndexedOwner> {
+    indexed_owner(handle(name)?.owner)
+}
+
+pub fn is_range_handle(name: &str) -> bool {
+    handle(name).is_some_and(|h| h.range)
+}
+
+pub(super) fn receiver_conversion(method: &str) -> Option<&'static str> {
+    CATALOG.receivers.get(method).copied()
+}
+
+pub(super) fn is_conversion(method: &str) -> bool {
+    CATALOG.conversions.contains(method)
+}
+
+pub(super) fn mutable_receiver(method: &str) -> bool {
+    CATALOG
+        .loans
+        .get(method)
+        .is_some_and(|loan| loan.backing == Backing::Mutable)
+}
+
+pub(super) fn is_split(method: &str) -> bool {
+    CATALOG.splits.contains_key(method)
+}
+
+pub(super) fn nested_split(parent: &super::schema::Function) -> Option<&'static str> {
+    CATALOG.splits.get(resolved_operation(parent)?).copied()
+}
+
+pub(super) fn is_nested_split(f: &super::schema::Function) -> bool {
+    resolved_operation(f).is_some_and(|method| CATALOG.nested.contains(method))
+}
+
+/// Check the importer's path against the selected instance. The caller
+/// looks up the effect itself. All effect keys already name declarations,
+/// so walking a chain of handles needs no second signature lookup per edge.
+fn resolved_operation(f: &super::schema::Function) -> Option<&str> {
+    let method = f.core_method.as_deref()?;
+    let (generic, arguments) = names::split_type_arguments(&f.name);
+    (!arguments.is_empty() && generic == names::qualified_name(method.split("::")))
+        .then_some(method)
+}
 
 /// The `core_method` of `Box::new`, which moves a value into a new box.
 pub(super) const BOX_NEW: &str = "Box::new";
@@ -129,9 +127,6 @@ pub(super) const BOX_DROP: &str = "Box::drop";
 /// The `core_method` of `core::mem::drop`, the abstract drop of a value.
 pub(super) const MEM_DROP: &str = "mem::drop";
 
-/// The consuming vector cleanup contract for checked element glue.
-pub(super) const VEC_DROP: &str = "Vec::drop";
-
 /// The importer name of a library owner operation at one type argument.
 pub(super) fn owner_function(method: &str, argument: &str) -> String {
     let (ty, name) = method.split_once("::").expect("a qualified owner method");
@@ -140,24 +135,32 @@ pub(super) fn owner_function(method: &str, argument: &str) -> String {
     function
 }
 
+pub(super) fn owner_signature(
+    method: &str,
+    argument: &super::schema::Type,
+) -> (&'static str, super::schema::Type, super::schema::Type) {
+    CATALOG
+        .declaration(&names::qualified_name(method.split("::")))
+        .and_then(|declaration| declaration.owner_signature(argument))
+        .expect("declared owner operation")
+}
+
 /// The Click library file that states the integer core methods, one
 /// single-line `fn` per method and type, `u32::min`.
 const INTEGER_LIBRARY: &str = include_str!("../../../library/rust/integers.interface.click");
 
 const STR_LIBRARY: &str = include_str!("../../../library/rust/str.interface.click");
 
-/// The library generic function the core method `function` is an instance
-/// of, by importer name, with the library file stating it.
+/// The importer identifies the external item. The catalog supplies
+/// exactly its library contract, including for synthetic companions.
 fn library_function(function: &super::schema::Function) -> Option<(String, &'static str)> {
     function.core_method.as_ref()?;
-    let (generic, arguments) = super::names::split_type_arguments(&function.name);
+    let (generic, arguments) = names::split_type_arguments(&function.name);
     if arguments.is_empty() {
         return None;
     }
-    LIBRARY_FUNCTIONS
-        .iter()
-        .find(|(path, _)| super::names::path_name(path) == generic)
-        .map(|(_, library)| (generic, *library))
+    let file = CATALOG.declaration(&generic)?.file;
+    Some((generic, file))
 }
 
 /// The library generic function a core method is an instance of, by
@@ -171,15 +174,16 @@ pub(super) fn library_generic(function: &super::schema::Function) -> Option<Stri
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct LoanObserver {
     method: &'static str,
-    parameter: &'static str,
 }
 
 impl LoanObserver {
-    pub const VEC_LEN: Self = Self {
-        method: "Vec::len",
-        parameter: "v",
-    };
-    pub const ALL: &[Self] = &[Self::VEC_LEN];
+    pub fn named(name: &str) -> Option<Self> {
+        CATALOG.observers.get(name).copied()
+    }
+
+    pub fn all() -> impl Iterator<Item = Self> {
+        CATALOG.observers.values().copied()
+    }
 
     pub fn generic(self) -> String {
         super::names::qualified_name(self.method.split("::"))
@@ -191,7 +195,7 @@ impl LoanObserver {
             return None;
         };
         let method = function.core_method.as_deref()?;
-        let observer = *Self::ALL.iter().find(|o| o.method == method)?;
+        let observer = Self::named(method)?;
         (matches!(parameter.value_type, Type::Reference { mutable: false, .. })
             && function.return_type == Type::Usize
             && function.name == observer.instance(&parameter.value_type)?)
@@ -203,9 +207,16 @@ impl LoanObserver {
         let Type::Reference { pointee, .. } = receiver else {
             return None;
         };
-        let Type::Vec { element } = pointee.as_ref() else {
+        let Type::Collection {
+            constructor,
+            element,
+        } = pointee.as_ref()
+        else {
             return None;
         };
+        if self.method.split_once("::")?.0 != constructor {
+            return None;
+        }
         let mut name = self.generic();
         super::names::push_type_argument(&mut name, &element.resource_type_name()?);
         Some(name)
@@ -221,10 +232,10 @@ impl LoanObserver {
         if let Type::Reference { mutable, .. } = &mut shared {
             *mutable = false;
         }
-        super::charon::core_declaration(
+        super::charon::generic_declaration(
             name,
             Type::Usize,
-            [(self.parameter, shared)],
+            [shared],
             self.method.into(),
             receiver.span.clone(),
         )
@@ -250,11 +261,14 @@ pub(super) fn on_expiry(function: &super::schema::Function) -> Option<String> {
 /// all calls, including forwarded calls, use this description.
 pub(super) fn returned_loan(function: &super::schema::Function) -> Option<super::ReturnedLoan> {
     use super::{LoanBacking, LoanExpiry, LoanInput, ReturnedLoan, schema::Type};
+    let effects = CATALOG.loans.get(resolved_operation(function)?)?;
     let companion = on_expiry(function)?;
     let receiver = &function.parameters.first()?.value_type;
-    let backing = match function.core_method.as_deref()? {
-        "Iter::next" => LoanBacking::Detached,
-        "IterMut::next" => {
+    let backing = match effects.backing {
+        Backing::Shared => LoanBacking::Shared,
+        Backing::Mutable => LoanBacking::Mutable,
+        Backing::Detached => LoanBacking::Detached,
+        Backing::DetachedMut => {
             let Type::Reference {
                 mutable: true,
                 pointee,
@@ -262,32 +276,35 @@ pub(super) fn returned_loan(function: &super::schema::Function) -> Option<super:
             else {
                 return None;
             };
-            let Type::Borrowed { element, .. } = pointee.as_ref() else {
+            let Type::Borrowed {
+                constructor,
+                element,
+            } = pointee.as_ref()
+            else {
                 return None;
             };
+            let handle = handle(constructor)?;
+            if !handle.mutable {
+                return None;
+            }
             LoanBacking::DetachedMut(Type::Reference {
                 mutable: true,
-                pointee: Box::new(Type::Vec {
+                pointee: Box::new(Type::Collection {
+                    constructor: handle.owner.into(),
                     element: element.clone(),
                 }),
             })
         }
-        "SliceMut::index_mut" | "SliceMut::split_at_mut" => {
+        Backing::Inherited => {
             LoanBacking::Inherited(function.parameters.last()?.value_type.clone())
         }
-        _ if matches!(receiver, Type::Reference { mutable: true, .. }) => LoanBacking::Mutable,
-        _ => LoanBacking::Shared,
     };
     let explicit =
         function.parameters.len() - usize::from(matches!(backing, LoanBacking::Inherited(_)));
-    let expiry = if matches!(function.return_type, Type::Borrowed { .. })
-        && !matches!(
-            function.core_method.as_deref(),
-            Some("Vec::split_at::half" | "Vec::split_at_mut::half")
-        ) {
-        LoanExpiry::WithoutResult(companion)
-    } else {
+    let expiry = if effects.with_result {
         LoanExpiry::WithResult(companion)
+    } else {
+        LoanExpiry::WithoutResult(companion)
     };
     Some(ReturnedLoan {
         operation: function.name.clone(),
@@ -302,19 +319,14 @@ pub(super) fn returned_loan(function: &super::schema::Function) -> Option<super:
 /// These resolved library operations change the handle while preserving
 /// the single loan of their receiver.
 pub(super) fn forwards_range(function: &super::schema::Function) -> bool {
-    matches!(
-        function.core_method.as_deref(),
-        Some("slice::iter" | "slice::iter_mut" | "Iter::into_iter" | "IterMut::into_iter")
-    )
+    resolved_operation(function).is_some_and(|method| CATALOG.forwards.contains(method))
 }
 
 /// Whether `generic`, a function's importer name, is a Click library
 /// generic function: no import has it, only the instances its calls name,
 /// so its block is dropped once they are written out.
 pub fn is_library_generic(generic: &str) -> bool {
-    LIBRARY_FUNCTIONS
-        .iter()
-        .any(|(path, _)| super::names::path_name(path) == generic)
+    CATALOG.declaration(generic).is_some()
 }
 
 /// The `core_method` of `Result::unwrap` and `Result::expect`, which Rust
@@ -475,6 +487,7 @@ mod tests {
             records: vec![],
             enums: vec![],
             enum_templates: Default::default(),
+            contract_methods: Default::default(),
             value_layouts: vec![],
             functions: vec![Function {
                 sites: Vec::new(),

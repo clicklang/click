@@ -147,11 +147,11 @@ type Box<T> {
 }
 ```
 
-Dropping a value of `T` is an abstract drop: a call that consumes `T(v)`.
-At an instantiation it is the type's drop glue, which consumes the same
-resource. Drop glue generic over `T`, a container's, calls it for each value
-it holds, and the bound `T: Copy` is no longer what makes a generic
-container verifiable.
+An abstract drop consumes `T(v)` and requires `Destruct::ready<T>(v)`.
+At an instantiation the consuming function supplies the meaning of
+readiness. A move can transfer the resource to the result without
+invoking drop. A caller supplies the preconditions in the function
+contract, including any conditional requirements on its arguments.
 
 ### Values that own memory, and `==`
 
@@ -380,7 +380,8 @@ Each step is one pull request.
    - 4b, the abstract drop (implemented; `drop_nested`, `discard`,
      `discard_box` and `discard_nested` in
      `design/charon-trial/owned-generics`): the library's `mem::drop<T>`,
-     `consumes T(x)`. The importer calls it for the compiler's drop of a
+     `consumes T(x)` and `requires Destruct::ready<T>(x)`. The importer
+     calls it for the compiler's drop of a
      value of a type parameter, and for the value in a box of a box or of a
      type parameter before `Box::drop`. At a concrete box type its contract
      is the box's resource, the library's own drop glue for a box; a crate
@@ -437,13 +438,19 @@ places a crate enum at offset 4 between two integers. Both `sizeof` and
 [Cleanup](charon-trial/enum-drop/slot.click) checks the user-written
 `Drop::drop` method of a generic enum. Rust borrows the value for the
 method, then drops the fields selected by its post-call discriminant.
-An abstract `mem::drop<T>` cannot model the method's effects. The importer
-refuses such a type argument, including an owner that reaches the method
-through its fields. [Consuming destructors](charon-trial/composable-drop/slot.click)
+[Consuming destructors](charon-trial/composable-drop/slot.click)
 give a variant field or vector element a checked by-value operation
 that runs the method and drops the remaining fields. For each element
 in the initialized prefix of a vector, the active enum variants select
-which of those operations run and which preconditions to prove.
+which of those operations run and which preconditions to prove. A nested
+vector applies the same rule to its own initialized prefix.
+
+[Generic destructor effects](charon-trial/destructor-effects/values.click)
+are part of the function contract. A generic drop consumes `T(x)` and
+requires `Destruct::ready<T>(x)`. A callee can require it conditionally
+or establish it locally. Callers use the declared requirements at their
+types. A destructor that needs access outside the value's ownership
+requires an explicit memory contract.
 
 For `Vec<T>` start with the [owned range cases](#borrowing-an-owned-range).
 

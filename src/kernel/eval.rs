@@ -3,7 +3,9 @@ use super::prelude::*;
 mod byte_view;
 pub(super) mod expression;
 mod retained_expression;
-pub(in crate::kernel) use retained_expression::evaluate_expression_value_paths;
+pub(in crate::kernel) use retained_expression::{
+    evaluate_expression_value_paths, retain_read_for_signed_widening,
+};
 mod memory_loads;
 pub(in crate::kernel) use memory_loads::{
     ComparisonMemo, copied_boolean_member, may_be_a_new_block, operand_mentions_a_memory_load,
@@ -16,10 +18,11 @@ mod statements;
 pub(in crate::kernel) mod typed_reads;
 mod undefined_site;
 pub(in crate::kernel) use statements::{
-    aggregate_copy_bounds_duty, current_store_owner, end_scope_automatic_lifetimes,
-    missing_aggregate_copy_read_resource, rebase_resolved_allocation,
-    refresh_locals_a_pointer_may_reach, refresh_scalar_local_after_memory_store,
-    refresh_scalar_local_from_memory, retire_automatic_storage_owner, return_authority_refusal,
+    ModeledAllocator, aggregate_copy_bounds_duty, current_store_owner,
+    end_scope_automatic_lifetimes, missing_aggregate_copy_read_resource,
+    rebase_resolved_allocation, refresh_locals_a_pointer_may_reach,
+    refresh_scalar_local_after_memory_store, refresh_scalar_local_from_memory,
+    retire_automatic_storage_owner, return_authority_refusal,
     uint64_allocation_size_bytes_are_exact, without_read_step_results,
 };
 pub use undefined_site::{
@@ -195,6 +198,7 @@ pub(in crate::kernel) use memory_loads::retained_cell_holds_its_own_read;
 pub use memory_loads::with_load_variable_registry_capacity;
 pub(in crate::kernel) use memory_loads::with_read_over_write_operand;
 pub use memory_loads::written_read_operand;
+pub(in crate::kernel) use memory_loads::zero_value;
 pub(crate) use memory_loads::{
     LoadRegistryState, begin_load_origin_epoch, capture_load_variable_registry,
     clear_load_canonicalization_caches, clear_load_variable_registry,
@@ -258,7 +262,8 @@ pub(crate) use memory_loads::{
     call_kept_object_source_point, pointer_read_over_write_program_value, stored_slice_of_load,
 };
 pub(in crate::kernel) use memory_loads::{
-    call_kept_read_source_point, read_predates_unnamed_blocks, recent_values_possibly_read,
+    call_kept_read_source_point, names_before_kept_calls, read_predates_unnamed_blocks,
+    recent_values_possibly_read, recent_values_written_to,
 };
 
 #[cfg(test)]

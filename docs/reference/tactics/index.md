@@ -666,7 +666,8 @@ leaves an open claim to the report that names it
 `step_until` repeats `step()` up to the target, walking any loop the facts
 decide, and never splits: an undecided branch before the target refuses it, as
 it refuses `step()`. Its only proof search is the ordinary closer for each
-step's obligations. State any index disequality a store needs before it runs.
+step's obligations. State any index disequality a store needs, and any
+separation of two arguments a call borrows, before it runs.
 If the proof is already at the target, `step_until` succeeds with zero steps,
 including in checked-only verification. If reaching the target takes a step,
 checked-only verification requires explicit execution steps instead.
@@ -938,6 +939,14 @@ exits that join. A return from the loop proves its own function claims. A back
 edge owes the loop's preservation and decrease obligations. For example,
 prove a disjunction in `otherwise` to use it after a short-circuit loop
 whose only exits are false guard tests.
+
+When a single recorded path leaves the loop, a fact can name the call
+result from that last pass. For example, after `while (!take()) {}`,
+the result of the final `take()` is nonzero. If the call returns zero
+or one and produces that many tickets, the caller can prove it has one
+ticket on return. A `break` after a failed attempt would invalidate that
+conclusion. See [the ticket proof](https://github.com/clicklang/click/blob/master/mdtests/loop_exit_call_quantity.md)
+and [the cancellation case](https://github.com/clicklang/click/blob/master/mdtests/loop_exit_call_break.md).
 
 **Checked examples:** [Proving a fact on the false-guard exit](https://github.com/clicklang/click/blob/master/mdtests/loop_otherwise.md),
 [Ordinary proof steps in `otherwise`](https://github.com/clicklang/click/blob/master/mdtests/loop_otherwise_proof_steps.md),
@@ -2318,6 +2327,15 @@ refusal stands
 ([`solve_proves_element_addresses_distinct_from_their_indices.md`](https://github.com/clicklang/click/blob/master/mdtests/solve_proves_element_addresses_distinct_from_their_indices.md),
 [`solve_proves_element_addresses_distinct_at_each_index_type.md`](https://github.com/clicklang/click/blob/master/mdtests/solve_proves_element_addresses_distinct_at_each_index_type.md),
 [`solve_does_not_prove_element_addresses_distinct_when_the_indices_may_be_equal.md`](https://github.com/clicklang/click/blob/master/mdtests/solve_does_not_prove_element_addresses_distinct_when_the_indices_may_be_equal.md)).
+
+Two elements of one base are proved separate the same way: `close()` closes
+`separate(memory(a[i]), memory(a[j]))` with `have i != j` and
+`apply(click::separation::separate_elements(a, i, j))`. The implicit tail does
+this for a call that borrows two elements of one array, so such a call needs no
+written `have`. A written `step()` or `step_until(...)` adds no fact before a
+call that is refused, so state the separation before it
+([`solve_proves_elements_separate_from_their_indices.md`](https://github.com/clicklang/click/blob/master/mdtests/solve_proves_elements_separate_from_their_indices.md),
+[`solve_does_not_prove_elements_separate_when_the_indices_may_be_equal.md`](https://github.com/clicklang/click/blob/master/mdtests/solve_does_not_prove_elements_separate_when_the_indices_may_be_equal.md)).
 
 **Failure, checking, and tools:**
 

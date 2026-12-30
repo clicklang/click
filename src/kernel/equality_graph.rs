@@ -702,6 +702,80 @@ pub fn logical_pointer_read_cell(value: &Address) -> Option<crate::kernel::Kerne
     ))
 }
 
+/// `base` without its constant displacement, and that displacement in bytes.
+/// Any that would overflow stays in the address.
+fn undisplaced(base: &Address) -> (Address, i128) {
+    let mut root = base.clone();
+    let mut displacement = 0_i128;
+    loop {
+        let (prefix, bytes) = match root.offset.view() {
+            OffsetView::Add(left, right) => match (left.as_const(), right.as_const()) {
+                (_, Some(bytes)) => (left.clone(), bytes),
+                (Some(bytes), None) => (right.clone(), bytes),
+                (None, None) => break,
+            },
+            OffsetView::Constant(bytes) if bytes != 0 => (AddressOffset::constant(0), bytes),
+            _ => break,
+        };
+        let Some(total) = displacement.checked_add(i128::from(bytes)) else {
+            break;
+        };
+        root.set_offset(prefix);
+        displacement = total;
+    }
+    (root, displacement)
+}
+
+/// The most sums [`undisplaced_in`] follows.
+const DISPLACED_STEPS: usize = 4;
+
+/// [`undisplaced`], through the sums the addresses left over are registered as
+/// equal to: with `e == a + 1` and `a == q + 2`, `e + 2` is five elements into
+/// `q`. One lookup for each of at most [`DISPLACED_STEPS`] steps. Pointers
+/// stated from each other, as `e == a + 1` beside `a == e - 1`, lead back to
+/// the start, and then all of them stand on the same one.
+pub(in crate::kernel) fn undisplaced_in(graph: &EqualityGraph, base: &Address) -> (Address, i128) {
+    let mut place = undisplaced(base);
+    if !graph
+        .state
+        .lock()
+        .expect("equality graph")
+        .terms
+        .retains_sums()
+    {
+        return place;
+    }
+    let mut term = graph.register_address(&place.0);
+    let mut passed = Vec::new();
+    for _ in 0..DISPLACED_STEPS {
+        let Some(sum) = graph.additive_address_for_term(&place.0, term) else {
+            break;
+        };
+        let (root, bytes) = undisplaced(&sum);
+        let Some(displacement) = place.1.checked_add(bytes) else {
+            break;
+        };
+        let class = graph.address_class(term);
+        let next_term = graph.register_address(&root);
+        let next = graph.address_class(next_term);
+        if next == class {
+            // Another spelling of the same address.
+            return (root, displacement);
+        }
+        passed.push((class, place));
+        place = (root, displacement);
+        term = next_term;
+        if let Some(start) = passed.iter().position(|(class, _)| *class == next) {
+            let around = passed.drain(start..);
+            let (_, first) = around
+                .min_by_key(|(class, _)| *class)
+                .expect("the start of the way around");
+            return first;
+        }
+    }
+    place
+}
+
 /// `offset` as a sum's symbolic part and its constant part, `0` for an offset
 /// that adds none.
 fn constant_part(offset: &AddressOffset) -> (AddressOffset, i64) {
@@ -934,14 +1008,17 @@ struct EqualityGraphState {
     storage_anchors: crate::persistent::PersistentMap<AddressBase, Option<AddressBase>>,
     /// The freed allocations filed in `freed_anchors` and in the address
     /// classes, as the last memory that asked recorded them.
-    filed_freed: crate::kernel::primitives::HashedOrdMap<Address, AllocationSize>,
-    /// One freed allocation base per affine class, but for the class of the
-    /// caller's pointers. Those share one block however far apart they are, so
-    /// a block freed among them is filed at its place instead.
-    freed_anchors: crate::persistent::PersistentMap<AddressBase, Address>,
-    /// Freed bases that an equality has put among the caller's pointers since
-    /// the last query, which files their places.
-    freed_outside: Vec<Address>,
+    filed_freed: crate::kernel::primitives::HashedOrdMap<Address, Option<AllocationSize>>,
+    /// The same for blocks passed to a `realloc` whose outcome is undecided.
+    filed_reallocating: crate::kernel::primitives::HashedOrdMap<Address, Option<AllocationSize>>,
+    /// One freed allocation base per affine class, after the name of its start
+    /// that is in the class, but for the class of the caller's pointers. Those
+    /// share one block however far apart they are, so a block freed among them
+    /// is filed at its place instead.
+    freed_anchors: crate::persistent::PersistentMap<AddressBase, (Address, Address)>,
+    /// Freed bases, each after its name, that an equality has put among the
+    /// caller's pointers since the last query, which files their places.
+    freed_outside: Vec<(Address, Address)>,
     loads: crate::persistent::PersistentMap<AddressBase, LoadApplication>,
     uses: crate::persistent::PersistentMap<
         AddressBase,
@@ -1407,6 +1484,15 @@ impl EqualityGraph {
         self.address_class_root(address.0)
     }
 
+    /// The class of the number `pointer` has as an address.
+    pub(in crate::kernel) fn numeric_address_class(&self, pointer: &Address) -> u64 {
+        let mut state = self.state.lock().expect("equality graph");
+        self.register_logical_read_values(&mut state, [pointer]);
+        state.register_pointer_address(pointer);
+        let number = state.terms.numeric_address(pointer);
+        state.terms.scalar_class_root(number)
+    }
+
     /// Register one retained order-bound operand. Candidate discovery
     /// does not manufacture a native pointer or any ownership evidence.
     pub(in crate::kernel) fn register_indexed_address(
@@ -1569,46 +1655,63 @@ impl EqualityGraph {
         state.storage_anchor(&coordinate.representative)
     }
 
-    /// File in the graph the allocations freed since the last call. Class
-    /// merges carry the entries from here on.
+    /// File in the graph the allocations freed since the last call, and those
+    /// passed since to a `realloc` whose outcome is undecided. Class merges
+    /// carry the entries from here on.
     pub(in crate::kernel) fn file_freed(
         &self,
-        freed: &crate::kernel::primitives::HashedOrdMap<Address, AllocationSize>,
+        freed: &crate::kernel::primitives::HashedOrdMap<Address, Option<AllocationSize>>,
+        reallocating: &crate::kernel::primitives::HashedOrdMap<Address, Option<AllocationSize>>,
     ) {
         let mut state = self.state.lock().expect("equality graph");
-        if state.filed_freed.ptr_eq(freed) {
-            return;
+        if !state.filed_reallocating.ptr_eq(reallocating) {
+            let filed = std::mem::replace(&mut state.filed_reallocating, reallocating.clone());
+            self.file_blocks(&mut state, &filed, reallocating);
         }
-        let filed = std::mem::replace(&mut state.filed_freed, freed.clone());
-        for change in filed.diff(freed) {
+        if !state.filed_freed.ptr_eq(freed) {
+            let filed = std::mem::replace(&mut state.filed_freed, freed.clone());
+            self.file_blocks(&mut state, &filed, freed);
+        }
+    }
+
+    fn file_blocks(
+        &self,
+        state: &mut EqualityGraphState,
+        filed: &crate::kernel::primitives::HashedOrdMap<Address, Option<AllocationSize>>,
+        blocks: &crate::kernel::primitives::HashedOrdMap<Address, Option<AllocationSize>>,
+    ) {
+        for change in filed.diff(blocks) {
             let base = change.key();
-            if !freed.contains_key(base) {
+            if !blocks.contains_key(base) {
                 continue;
             }
-            self.register_logical_read_values(&mut state, [base]);
-            state.register_blocks([base.base.clone()]);
-            let id = state.register_pointer_address(base);
-            state.terms.retain_freed_address(id, base);
-            let numeric = state.terms.numeric_address(base);
-            state.terms.retain_freed_address(numeric, base);
-            state.file_freed_block(base);
+            // A pointer copied before the allocation's null check still has
+            // the name the result had then.
+            let unchecked = base.unchecked_allocation_name();
+            for name in std::iter::once(base).chain(&unchecked) {
+                self.register_logical_read_values(state, [name]);
+                state.register_blocks([name.base.clone()]);
+                let id = state.register_pointer_address(name);
+                let numeric = state.terms.numeric_address(name);
+                for id in [id, numeric] {
+                    if !state.keeps_freed(state.terms.freed_address(id), base) {
+                        state.terms.retain_freed_address(id, base);
+                    }
+                }
+                state.file_freed_block(name, base);
+            }
         }
     }
 
     /// A few spellings of `pointer`, through the equalities this graph
-    /// holds, that may lie in one of the `freed` allocations. They select what
-    /// to ask the memory and prove nothing. After [`Self::file_freed`] a query
+    /// holds, that may lie in one of the filed allocations. They select what
+    /// to ask the memory and prove nothing. A query
     /// is a fixed number of lookups. A class keeps the last freed base it is
     /// given. False beside them if the graph was given more equalities for
     /// `pointer` than it keeps, so the pointer may lie in another block.
-    pub(in crate::kernel) fn freed_spellings(
-        &self,
-        pointer: &Address,
-        freed: &crate::kernel::primitives::HashedOrdMap<Address, AllocationSize>,
-    ) -> (Vec<Address>, bool) {
+    pub(in crate::kernel) fn freed_spellings(&self, pointer: &Address) -> (Vec<Address>, bool) {
         let address = self.register_address(pointer);
         let additive = self.additive_address_for_term(pointer, address);
-        self.file_freed(freed);
         let mut state = self.state.lock().expect("equality graph");
         let mut spellings: Vec<_> = state
             .terms
@@ -1616,8 +1719,8 @@ impl EqualityGraph {
             .cloned()
             .into_iter()
             .collect();
-        for base in std::mem::take(&mut state.freed_outside) {
-            state.file_freed_block(&base);
+        for (name, base) in std::mem::take(&mut state.freed_outside) {
+            state.file_freed_block(&name, &base);
         }
         let coordinate = state.canonical(pointer);
         // A call's result has a base of its own. Its equality to a pointer the
@@ -1647,8 +1750,8 @@ impl EqualityGraph {
             state.push_freed_places(&displaced, &mut spellings);
         }
         spellings.extend(coordinate.and_then(|coordinate| {
-            let base = state.freed_anchors.get(&coordinate.representative)?;
-            let (_, delta) = state.find(&base.base);
+            let (name, base) = state.freed_anchors.get(&coordinate.representative)?;
+            let (_, delta) = state.find(&name.base);
             let offset = coordinate.offset.checked_sub(&delta)?.to_offset_term()?;
             Some(base.with_offset(offset))
         }));
@@ -1790,40 +1893,36 @@ impl EqualityGraph {
         )))
     }
 
-    /// How many bytes `pointer` is after `base`, where the two name places in
-    /// one block by different symbolic offsets and the graph knows both from a
-    /// common one: `q + 12` is 16 after `p` when `q = p + 4`. Each symbolic part
-    /// is replaced at most once, by the one sum its class retains. A distance
+    /// [`Self::constant_gap`] where the two name places in one block by different
+    /// symbolic offsets: `q + 12` is 16 after `p` when `q = p + 4`. A distance
     /// with a symbolic part is not looked for, so no index loses its bounds.
     fn constant_distance(&self, pointer: &Address, base: &Address) -> Option<i64> {
-        if pointer.base != base.base {
+        // One already written from `base` keeps its own index: a range cut at
+        // `p[2]` could not take back the `p[i]` that the call returns.
+        if pointer.base != base.base || pointer.offset_from_base(base).is_some() {
             return None;
         }
-        let (pointer_part, pointer_step) = constant_part(&pointer.offset);
-        let (base_part, base_step) = constant_part(&base.offset);
+        let (pointer_part, _) = constant_part(&pointer.offset);
+        let (base_part, _) = constant_part(&base.offset);
         if pointer_part == base_part
             || pointer_part.as_const().is_some()
             || base_part.as_const().is_some()
         {
             return None;
         }
-        let place = |part: AddressOffset, step: i64| {
-            let place = pointer.with_offset(part);
-            if let Some(spelling) = self.additive_address(&place)
-                && spelling.base == place.base
-                && let (part, more) = constant_part(&spelling.offset)
-                && more != 0
-            {
-                return Some((place.with_offset(part), step.checked_add(more)?));
-            }
-            Some((place, step))
-        };
-        let (pointer_place, pointer_step) = place(pointer_part, pointer_step)?;
-        let (base_place, base_step) = place(base_part, base_step)?;
-        if !self.are_equal(&pointer_place, &base_place) {
-            return None;
-        }
-        pointer_step.checked_sub(base_step)
+        self.constant_gap(pointer, base)
+    }
+
+    /// How many bytes `pointer` is after `base`, whichever names they are written
+    /// from: both displacements are constants from one class. Bytes only: it
+    /// carries no index, bounds or authority from one name to the other.
+    pub(in crate::kernel) fn constant_gap(&self, pointer: &Address, base: &Address) -> Option<i64> {
+        let (pointer_root, pointer_bytes) = undisplaced_in(self, pointer);
+        let (base_root, base_bytes) = undisplaced_in(self, base);
+        (pointer_root == base_root || self.are_equal(&pointer_root, &base_root))
+            .then(|| pointer_bytes.checked_sub(base_bytes))
+            .flatten()
+            .and_then(|gap| i64::try_from(gap).ok())
     }
 
     /// Keep the wide producer's source index when borrowing from a wide range.
@@ -2636,6 +2735,11 @@ impl EqualityGraph {
     pub(in crate::kernel) fn record_stated_pointer(&self, pointer: &Address) {
         let root = pointer.object_base();
         let computed = (root != *pointer).then_some(&root);
+        let displacement = pointer.offset_from_base(&root);
+        if displacement.and_then(|offset| offset.as_const()).is_none() {
+            let mut state = self.state.lock().expect("equality graph");
+            state.terms.record_indexed_from(&root, pointer);
+        }
         for pointer in std::iter::once(pointer).chain(computed) {
             let address = self.register_address(pointer);
             let mut state = self.state.lock().expect("equality graph");
@@ -2660,6 +2764,31 @@ impl EqualityGraph {
     pub(in crate::kernel) fn has_stated_pointers(&self) -> bool {
         let state = self.state.lock().expect("equality graph");
         state.terms.has_stated_endpoints()
+    }
+
+    /// Whether a stated pointer equality names an address computed from
+    /// `root` by an index. One at a constant distance is found from `root`
+    /// itself ([`Self::aliased_pointers_on_line_of`]).
+    pub(in crate::kernel) fn states_equality_by_index_from(&self, root: &Address) -> bool {
+        let state = self.state.lock().expect("equality graph");
+        state.terms.indexed_from(root).is_some()
+    }
+
+    pub(in crate::kernel) fn has_pointers_stated_by_index(&self) -> bool {
+        let state = self.state.lock().expect("equality graph");
+        state.terms.has_indexed_endpoints()
+    }
+
+    /// The addresses computed from `root` by an index that stated pointer
+    /// equalities name.
+    pub(in crate::kernel) fn pointers_stated_by_index_from(&self, root: &Address) -> Vec<Address> {
+        let state = self.state.lock().expect("equality graph");
+        let pointers = state.terms.indexed_from(root);
+        pointers
+            .into_iter()
+            .flat_map(|pointers| pointers.iter().cloned())
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+            .collect()
     }
 
     /// The endpoints of stated pointer equalities in an address class.
@@ -3617,16 +3746,31 @@ impl EqualityGraphState {
             .to_offset_term()
     }
 
-    fn file_freed_block(&mut self, base: &Address) {
-        if base.base == AddressBase::ExternalArgument {
-            return self.terms.file_freed_place(&base.offset, base);
+    /// Whether `filed` stays where `base` would be filed: a block that may
+    /// still be live never replaces a freed one.
+    fn keeps_freed(&self, filed: Option<&Address>, base: &Address) -> bool {
+        filed.is_some_and(|filed| {
+            filed != base
+                && self.filed_freed.contains_key(filed)
+                && !self.filed_freed.contains_key(base)
+        })
+    }
+
+    /// File the block at `base` where `name`, a name of its start, lies.
+    fn file_freed_block(&mut self, name: &Address, base: &Address) {
+        if name.base == AddressBase::ExternalArgument {
+            return self.terms.file_freed_place(&name.offset, base);
         }
-        let place = self.canonical(base).and_then(|at| self.outside_place(&at));
+        let place = self.canonical(name).and_then(|at| self.outside_place(&at));
         if let Some(place) = place {
             self.terms.file_freed_place(&place, base);
         } else {
-            let (root, _) = self.find(&base.base);
-            self.freed_anchors.insert(root, base.clone());
+            let (root, _) = self.find(&name.base);
+            let filed = self.freed_anchors.get(&root).map(|(_, base)| base);
+            if !self.keeps_freed(filed, base) {
+                let anchor = (name.clone(), base.clone());
+                self.freed_anchors.insert(root, anchor);
+            }
         }
     }
 
@@ -4077,7 +4221,10 @@ impl EqualityGraphState {
                 .extend(self.freed_anchors.get(&kept).cloned());
             self.freed_anchors.remove(&kept);
         } else if let Some(freed) = freed {
-            self.freed_anchors.insert(kept.clone(), freed);
+            let filed = self.freed_anchors.get(&kept).map(|(_, base)| base);
+            if !self.keeps_freed(filed, &freed.1) {
+                self.freed_anchors.insert(kept.clone(), freed);
+            }
         }
         crate::instrumentation::record_deterministic_work(deltas.len());
         let mut kept_members = self.members.get(&kept).cloned().unwrap_or_default();

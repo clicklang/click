@@ -4103,28 +4103,72 @@ pub(in crate::kernel) fn one_variant_field_match(
     if index >= variant.fields.len() {
         return Ok(None);
     }
+    let arm = variant_arm(variant, |bindings| {
+        SpecExpression::ProgramExpression(ProgramExpression::Variable(bindings[index].clone()))
+    });
+    evaluate_algebraic_match(state, term, vec![arm], assumptions, budget)
+}
+
+/// `term is variant` for a value whose constructor is not known, as the match
+/// `match term { variant(..) => true, other(..) => false, .. }`. The payloads
+/// are the match's own binders, so beside a live state no name is invented for
+/// them ([`ExecutionBudget::beside_live_state`]).
+pub(in crate::kernel) fn variant_test_match(
+    state: &ExecutionState,
+    term: &AlgebraicTerm,
+    variant: &str,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Option<SpecValue>> {
+    let arms = term
+        .algebraic_type
+        .variants()
+        .iter()
+        .map(|schema| {
+            variant_arm(schema, |_| {
+                SpecExpression::value(ProgramValue::bool_constant(schema.name == variant))
+            })
+        })
+        .collect();
+    evaluate_algebraic_match(state, term, arms, assumptions, budget)
+}
+
+/// The arm `variant(_0, .., _n) => body`.
+fn variant_arm(
+    variant: &AlgebraicVariantType,
+    body: impl FnOnce(&[BindingName]) -> SpecExpression,
+) -> SpecAlgebraicMatchArm {
     let bindings = (0..variant.fields.len())
         .map(|component| BindingName::from(format!("_{component}")))
         .collect::<Vec<_>>();
-    let projection = SpecExpression::AlgebraicMatch {
+    SpecAlgebraicMatchArm {
+        variant: variant.name.clone(),
+        body: body(&bindings),
+        bindings,
+        binding_types: variant.fields.clone(),
+    }
+}
+
+/// The match on `term` as one value, `None` when it has none on the path.
+fn evaluate_algebraic_match(
+    state: &ExecutionState,
+    term: &AlgebraicTerm,
+    arms: Vec<SpecAlgebraicMatchArm>,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Option<SpecValue>> {
+    let matched = SpecExpression::AlgebraicMatch {
         scrutinee: Box::new(SpecAlgebraicExpression {
             algebraic_type: term.algebraic_type.clone(),
             node: SpecAlgebraicExpressionNode::ProgramValue(Box::new(SpecExpression::value(
                 ProgramValue::Parameter(Box::new(term.clone())),
             ))),
         }),
-        arms: vec![SpecAlgebraicMatchArm {
-            variant: variant.name.clone(),
-            body: SpecExpression::ProgramExpression(ProgramExpression::Variable(
-                bindings[index].clone(),
-            )),
-            bindings,
-            binding_types: variant.fields.clone(),
-        }],
+        arms,
     };
     let mut paths = evaluate_spec_expression_paths_with_bindings(
         state,
-        &projection,
+        &matched,
         assumptions,
         &BTreeMap::new(),
         budget,
@@ -10184,6 +10228,7 @@ fn evaluate_spec_program_expression_paths_in(
         return join_spec_if_paths_in(
             condition_paths,
             comparison_operand,
+            false,
             assumptions,
             budget,
             |truth, assumptions, budget| {
@@ -10240,9 +10285,19 @@ fn evaluate_spec_if_paths_in(
         budget,
     );
     budget.conditional_guard = previous_guard;
+    // Surface writes a comparison used as a Bool as `if p { true } else { false }`.
+    // Preserve p itself in that case, even when a rewrite made its operands
+    // identical. Ordinary conditionals can still select a known branch.
+    let literal = |branch: &SpecExpression, truth| {
+        matches!(branch,
+            SpecExpression::Value(value)
+            | SpecExpression::ProgramExpression(ProgramExpression::Value(value))
+                if value.program_type() == ProgramType::Bool && *value == ProgramValue::bool_constant(truth))
+    };
     join_spec_if_paths_in(
         condition_paths?,
         comparison_operand,
+        literal(then_branch, true) && literal(else_branch, false),
         assumptions,
         budget,
         |truth, assumptions, budget| {
@@ -10363,6 +10418,7 @@ pub(in crate::kernel) fn logical_machine_if_arm(
 fn join_spec_if_paths_in(
     condition_paths: Vec<SpecPropositionPath>,
     comparison_operand: bool,
+    guard_as_value: bool,
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
     mut evaluate_branch: impl FnMut(
@@ -10386,6 +10442,11 @@ fn join_spec_if_paths_in(
                 if !budget.machine_result_production_disabled =>
             {
                 spec_if_comparison_retention(condition, budget.checked_reads)
+            }
+            Proposition::Equal(Term::Algebraic(_), Term::Algebraic(_))
+                if guard_as_value && !budget.machine_result_production_disabled =>
+            {
+                (true, false)
             }
             _ => (false, false),
         };

@@ -1290,6 +1290,7 @@ pub(super) fn visit_statement_inputs(
         ProgramStatement::ThrowOpaque(_)
         | ProgramStatement::BuiltinConstantP { .. }
         | ProgramStatement::Skip
+        | ProgramStatement::DeclareStatic { .. }
         | ProgramStatement::EndAutomaticLifetimes { .. }
         | ProgramStatement::Break
         | ProgramStatement::Continue
@@ -5916,8 +5917,8 @@ fn variables_entering(base: &SymbolicMemory, memory: &SymbolicMemory) -> BTreeSe
     }
     for (before, after) in [
         (
-            &base.heap.uninitialized_objects,
-            &memory.heap.uninitialized_objects,
+            base.heap.uninitialized_objects.as_map(),
+            memory.heap.uninitialized_objects.as_map(),
         ),
         (
             base.heap.initialized.as_map(),
@@ -6353,7 +6354,10 @@ fn heap_variable_counts(
             return counts;
         }
         for (before, after) in [
-            (&base.uninitialized_objects, &heap.uninitialized_objects),
+            (
+                base.uninitialized_objects.as_map(),
+                heap.uninitialized_objects.as_map(),
+            ),
             (base.initialized.as_map(), heap.initialized.as_map()),
         ] {
             for change in before.diff(after) {
@@ -6465,8 +6469,8 @@ fn counts_from_base(
     }
     for (before, after) in [
         (
-            &base.heap.uninitialized_objects,
-            &memory.heap.uninitialized_objects,
+            base.heap.uninitialized_objects.as_map(),
+            memory.heap.uninitialized_objects.as_map(),
         ),
         (
             base.heap.initialized.as_map(),

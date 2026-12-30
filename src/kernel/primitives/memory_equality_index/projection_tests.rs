@@ -484,7 +484,7 @@ fn checked_composite_projection_keeps_the_point_of_a_bound_read() {
         &context,
         &head,
         definitions,
-        Some(&point),
+        &point,
         &assumptions,
     )
     .expect("the viewed body expands at the recorded point");

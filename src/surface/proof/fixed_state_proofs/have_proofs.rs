@@ -631,15 +631,30 @@ pub(in crate::surface) fn lower_stated_proposition_retaining_requirements(
             None => StatedPropositionRefusal::Lowering(refusal.message),
         },
     })?;
-    refuse_impossible_loads(
-        &obligations
-            .iter()
-            .map(|obligation| obligation.proposition().clone())
-            .collect::<Vec<_>>(),
-        obligation_assumptions,
-    )
-    .map_err(StatedPropositionRefusal::Evaluation)?;
+    refuse_impossible_loads(&obligations, obligation_assumptions)
+        .map_err(StatedPropositionRefusal::Evaluation)?;
     Ok((lowered, introductions, facts, obligations))
+}
+
+/// A fold retains the obligations of the compiled body fact. Check them
+/// at the same point as a written requirement, with the earlier proofs in
+/// scope. The syntax only supplies names for a refusal.
+pub(in crate::surface::proof) fn check_body_evaluation(
+    surface: &SyntaxProposition,
+    obligations: &[crate::kernel::ProofObligation],
+    assumptions: &PureFactContext,
+    view: &FixedStateOperationView<'_>,
+) -> Result<(), String> {
+    refuse_impossible_loads(obligations, assumptions)?;
+    let state = view.fixed_state.state;
+    let names = proposition_referenced_names(surface);
+    let (values, _) = contract_environment_for_names(view.parameter_binding, &names, state)
+        .map_err(|error| error.message)?;
+    refuse_unproved_conversion_bounds(
+        obligations,
+        assumptions,
+        &StatedSite::new(StatedForm::Proposition(surface), state, &values),
+    )
 }
 
 /// The one evaluation of a proof-side expression: elaborated into the
@@ -728,10 +743,6 @@ pub(in crate::surface) fn capture_fixed_state_retained_expression_with_guards(
         .filter(|obligation| !obligation.is_assumable())
         .map(|obligation| obligation.proposition().clone())
         .collect();
-    let obligations = obligations
-        .iter()
-        .map(|obligation| obligation.proposition().clone())
-        .collect::<Vec<_>>();
     refuse_impossible_loads(&obligations, assumptions)?;
     Ok((value, guards))
 }
@@ -1097,6 +1108,7 @@ pub(in crate::surface) fn evaluate_resource_argument_through_kernel(
     contract_environment: ContractEnvironment<'_>,
     state: &ExecutionState,
     result: Option<FixedStateResult<'_>>,
+    definitions: Option<SpecDefinitions<'_>>,
 ) -> Result<crate::kernel::ExecutionValue, ClickError> {
     // Most resource fragments already carry their resolved C spelling.
     // Retain the source expression only where its `program::result` distinction
@@ -1120,7 +1132,7 @@ pub(in crate::surface) fn evaluate_resource_argument_through_kernel(
         state,
         result,
         true,
-        None,
+        definitions,
     )
 }
 
@@ -1164,6 +1176,7 @@ pub(in crate::surface) fn evaluate_expression_with_binding_policy(
                 states.entry_values,
                 states.current_values,
                 result,
+                definitions,
             ),
             StatedForm::ProgramExpression(expression),
         ),
@@ -1202,11 +1215,7 @@ pub(in crate::surface) fn evaluate_expression_with_binding_policy(
     .map_err(|message| {
         ClickError::new(message).with_proof_refusal(crate::surface::ProofRefusal::Contract)
     })?;
-    let propositions = obligations
-        .iter()
-        .map(|obligation| obligation.proposition().clone())
-        .collect::<Vec<_>>();
-    refuse_impossible_loads(&propositions, assumptions).map_err(ClickError::new)?;
+    refuse_impossible_loads(&obligations, assumptions).map_err(ClickError::new)?;
     if !assumptions.should_allow_symbolic_contract_loads()
         && let Some(obligation) = obligations.iter().find(|obligation| {
             !crate::kernel::execution_state_justifies_loadability_obligation(
@@ -1306,15 +1315,19 @@ pub(in crate::surface) fn evaluate_fixed_state_array_ref_through_kernel(
 /// not stated at this state; every other load obligation is certification's
 /// to discharge from the path's facts.
 fn refuse_impossible_loads(
-    obligations: &[Proposition],
+    obligations: &[crate::kernel::ProofObligation],
     assumptions: &PureFactContext,
 ) -> Result<(), String> {
-    if let Some(obligation) = obligations.iter().find(|obligation| {
-        crate::kernel::program_loadability_obligation_impossible_with_assumptions(
-            obligation,
-            assumptions,
-        )
-    }) {
+    if let Some(obligation) = obligations
+        .iter()
+        .map(|o| o.proposition())
+        .find(|obligation| {
+            crate::kernel::program_loadability_obligation_impossible_with_assumptions(
+                obligation,
+                assumptions,
+            )
+        })
+    {
         // `Debug` on a loadability obligation prints the whole memory
         // state it is indexed by; the bounded sentence names the base and
         // width, which is what the reader has to fix.

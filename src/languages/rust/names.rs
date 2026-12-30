@@ -138,40 +138,59 @@ pub fn instance_type_arguments(instance: &str, generic: &str) -> Option<Vec<Stri
     (!arguments.is_empty()).then_some(arguments)
 }
 
-/// The generic struct and type arguments of `instance`, the name of an
-/// instance of generic struct method `generic`: `<impl Cell<i32>>::get` of
-/// `<impl Cell<T>>::get` is `Cell` at `[i32]`. `None` for any other pair.
-pub fn impl_instance_arguments(instance: &str, generic: &str) -> Option<(String, Vec<String>)> {
-    // The one `_T` segment, the `impl` type, that differs; the rest agree.
-    let segment = |name: &str, at: usize| -> Option<(String, usize)> {
-        let tail = name.get(at..)?.strip_prefix("_T")?;
-        let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
-        let length = tail[..digits].parse::<usize>().ok()?;
-        let text = tail[digits..].strip_prefix('_')?.get(..length)?;
-        Some((text.to_string(), at + 2 + digits + 1 + length))
+/// An inherent method instantiated at its receiver's arguments, its
+/// own arguments, or both.
+#[derive(Debug, PartialEq, Eq)]
+pub struct GenericMethodInstance {
+    /// The receiver's type, `Cell` of `Cell<i32>`, and its arguments. A type
+    /// that is not generic has none.
+    pub record: String,
+    pub record_arguments: Vec<String>,
+    pub method: String,
+    pub arguments: Vec<String>,
+}
+
+fn segment<'a>(name: &'a str, kind: &str) -> Option<(&'a str, &'a str)> {
+    let (length, tail) = name.strip_prefix(kind)?.split_once('_')?;
+    tail.split_at_checked(length.parse().ok()?)
+}
+
+/// The unqualified identifier of a single encoded method segment.
+pub fn method_identifier(name: &str) -> Option<&str> {
+    let (method, "") = segment(name, "_I")? else {
+        return None;
     };
-    for (at, _) in generic.match_indices("_T") {
-        if instance.get(..at) != Some(&generic[..at]) {
-            continue;
-        }
-        let (Some((generic_type, generic_end)), Some((instance_type, instance_end))) =
-            (segment(generic, at), segment(instance, at))
-        else {
-            continue;
-        };
-        if generic[generic_end..] != instance[instance_end..] {
-            continue;
-        }
-        for (split, _) in generic_type.match_indices("_A") {
-            let base = &generic_type[..split];
-            if instance_type_arguments(&generic_type, base).is_some()
-                && let Some(arguments) = instance_type_arguments(&instance_type, base)
-            {
-                return Some((base.to_string(), arguments));
-            }
-        }
+    Some(method)
+}
+
+/// `<impl Cell<i32>>::put<u8>` is generic method `<impl Cell<T>>::put` of
+/// `Cell` at `[i32]` and `[u8]`. The second list is empty for `Cell<i32>::get`.
+pub fn method_instance(instance: &str, generic: &str) -> Option<GenericMethodInstance> {
+    let (generic_item, instance_item) = (impl_item_suffix(generic)?, impl_item_suffix(instance)?);
+    if generic[..generic.len() - generic_item.len()]
+        != instance[..instance.len() - instance_item.len()]
+    {
+        return None;
     }
-    None
+    let (generic_type, generic_method) = segment(generic_item, "_T")?;
+    let (instance_type, instance_method) = segment(instance_item, "_T")?;
+    let method = method_identifier(generic_method)?;
+    let (record, record_arguments) = split_type_arguments(instance_type);
+    let arguments = if instance_method == generic_method {
+        // The receiver supplies the only substitution.
+        if record_arguments.is_empty() || generic_type == instance_type {
+            return None;
+        }
+        Vec::new()
+    } else {
+        instance_type_arguments(instance_method, generic_method)?
+    };
+    (split_type_arguments(generic_type).0 == record).then(|| GenericMethodInstance {
+        record,
+        record_arguments,
+        method: method.to_string(),
+        arguments,
+    })
 }
 
 /// The generic crate trait instance whose method's interface function
@@ -279,19 +298,22 @@ pub fn qualified_name<'s>(segments: impl IntoIterator<Item = &'s str>) -> String
     encoded
 }
 
+/// The pinned target gives these scalars the same kernel type. This
+/// normalization applies inside library value constructors, including
+/// after binding a formerly abstract argument.
+pub fn library_scalar(ty: &str) -> &str {
+    match ty {
+        "u64" => "usize",
+        "isize" => "i64",
+        other => other,
+    }
+}
+
 /// The importer's name for the type Rust `Option<argument>`, the library's
 /// `spec enum Option<T>` at `argument`, which a sidecar names `Option<argument>`.
 pub fn option_type_name(argument: &str) -> String {
     let mut name = qualified_name(["core", "option", "Option"]);
-    // `u64` and `usize`, and `i64` and `isize`, are the same values on the
-    // pinned target, which the kernel does not tell apart: an `Option` of
-    // either is one instance.
-    let argument = match argument {
-        "u64" => "usize",
-        "isize" => "i64",
-        other => other,
-    };
-    push_type_argument(&mut name, argument);
+    push_type_argument(&mut name, library_scalar(argument));
     name
 }
 
@@ -301,36 +323,46 @@ pub fn option_type_name(argument: &str) -> String {
 pub fn result_type_name(ok: &str, err: &str) -> String {
     let mut name = qualified_name(["core", "result", "Result"]);
     for argument in [ok, err] {
-        // As for `Option`, `u64` and `usize`, and `i64` and `isize`, are one
-        // kernel type.
-        let argument = match argument {
-            "u64" => "usize",
-            "isize" => "i64",
-            other => other,
-        };
-        push_type_argument(&mut name, argument);
+        push_type_argument(&mut name, library_scalar(argument));
     }
     name
 }
 
-/// The importer's name for the type Rust `Vec<element>`, the library's
-/// primitive `Vec<T>` at `element`, which a sidecar names `Vec<element>`.
-pub fn vec_type_name(element: &str) -> String {
-    let mut name = qualified_name(["alloc", "vec", "Vec"]);
-    // As for `Option`, `u64` and `usize`, and `i64` and `isize`, are one
-    // kernel type.
-    let element = match element {
-        "u64" => "usize",
-        "isize" => "i64",
-        other => other,
-    };
-    push_type_argument(&mut name, element);
-    name
+/// Source identities only. Ownership, observations and expiry live in
+/// the Click interfaces. A local type with the same last segment does
+/// not select one of these paths.
+#[derive(Clone, Copy, Debug)]
+pub struct IndexedPath {
+    pub name: &'static str,
+    pub source: &'static [&'static str],
 }
 
-/// Whether a sidecar path names Rust's `Vec`, `Vec` or its full path.
-pub fn is_vec_path(segments: &[&str]) -> bool {
-    matches!(segments, ["Vec"] | ["alloc" | "std", "vec", "Vec"])
+impl IndexedPath {
+    pub fn instance(self, element: &str) -> String {
+        let mut name = path_name(self.source);
+        push_type_argument(&mut name, library_scalar(element));
+        name
+    }
+}
+
+pub fn indexed_path(segments: &[&str]) -> Option<IndexedPath> {
+    let (name, source): (_, &[&str]) = match segments {
+        ["Vec"] | ["alloc" | "std", "vec", "Vec"] => ("Vec", &["alloc", "vec", "Vec"]),
+        ["VecDeque"]
+        | ["std" | "alloc", "collections", "VecDeque"]
+        | ["alloc", "collections", "vec_deque", "VecDeque"] => (
+            "VecDeque",
+            &["alloc", "collections", "vec_deque", "VecDeque"],
+        ),
+        _ => return None,
+    };
+    Some(IndexedPath { name, source })
+}
+
+/// The library spelling of a generic Rust `&[T]` or `&mut [T]`.
+/// Its backing owner and expiry protocol come from the interface.
+pub fn slice_handle(mutable: bool) -> &'static str {
+    if mutable { "SliceMut" } else { "SliceRef" }
 }
 
 /// Whether a sidecar path names Rust's `Result`, `Result` or its full path.
@@ -350,10 +382,8 @@ pub fn library_type(segments: &[&str]) -> Option<&'static str> {
         Some("Option")
     } else if is_result_path(segments) {
         Some("Result")
-    } else if is_vec_path(segments) {
-        Some("Vec")
     } else {
-        None
+        indexed_path(segments).map(|path| path.name)
     }
 }
 
@@ -414,6 +444,21 @@ pub fn inherent_method_name(impl_module: Option<&str>, impl_type: &str, method: 
         }
         None => format!("{impl_type}_{method}"),
     }
+}
+
+/// [`inherent_method_name`] at the method's own type `arguments`, which are
+/// empty for a method that has no type parameters.
+pub fn inherent_method_instance_name(
+    impl_module: Option<&str>,
+    impl_type: &str,
+    method: &str,
+    arguments: &[String],
+) -> String {
+    let mut name = inherent_method_name(impl_module, impl_type, method);
+    for argument in arguments {
+        push_type_argument(&mut name, argument);
+    }
+    name
 }
 
 /// The encoded receiver and method of a qualified impl item, after the
@@ -709,11 +754,8 @@ pub fn resource_instance_display(name: &str) -> Option<String> {
         if base.is_empty() || base.contains(PREFIX) {
             return None;
         }
-        let rust_instance = name.contains("Box_A")
-            || name.contains(PREFIX)
-            || is_vec_path(&[base])
-            || is_option_path(&[base])
-            || is_result_path(&[base]);
+        let rust_instance =
+            name.contains("Box_A") || name.contains(PREFIX) || library_type(&[base]).is_some();
         if !rust_instance {
             return None;
         }
@@ -763,6 +805,38 @@ pub fn display_rust_names(text: &str) -> Cow<'_, str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_generic_method_instance_keeps_both_argument_lists() {
+        let module = qualified_name(["cells"]);
+        let at = |arguments: &[&str]| {
+            let mut record = qualified_name(["cells", "Cell"]);
+            for argument in arguments {
+                push_type_argument(&mut record, argument);
+            }
+            record
+        };
+        let generic = inherent_method_name(Some(&module), &at(&["T"]), "put");
+        let put = |record: &str, arguments: &[&str]| {
+            let arguments = arguments.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+            inherent_method_instance_name(Some(&module), record, "put", &arguments)
+        };
+        let method = method_instance(&put(&at(&["u32"]), &["u8", "u64"]), &generic).unwrap();
+        assert_eq!(method.record, at(&[]));
+        assert_eq!(method.record_arguments, ["u32"]);
+        assert_eq!(method.method, "put");
+        assert_eq!(method.arguments, ["u8", "u64"]);
+        // A type that is not generic, and a method that is not.
+        let plain = inherent_method_name(Some(&module), &at(&[]), "put");
+        let method = method_instance(&put(&at(&[]), &["u8"]), &plain).unwrap();
+        assert!(method.record_arguments.is_empty());
+        let receiver_only = method_instance(&put(&at(&["u32"]), &[]), &generic).unwrap();
+        assert_eq!(receiver_only.record_arguments, ["u32"]);
+        assert!(receiver_only.arguments.is_empty());
+        assert_eq!(method_instance(&generic, &generic), None);
+        let other = inherent_method_name(Some(&module), &at(&["T"]), "pu");
+        assert_eq!(method_instance(&put(&at(&["u32"]), &["u8"]), &other), None);
+    }
 
     #[test]
     fn a_call_path_is_whole_when_no_part_of_the_name_is_left_out() {

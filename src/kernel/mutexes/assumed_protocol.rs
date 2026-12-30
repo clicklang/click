@@ -424,10 +424,29 @@ impl AssumedMutexProtocol {
                 }
             }
         }
-        let mut state = state.clone();
+        let before = state;
+        let mut state = before.clone();
         state.resources = resources;
         super::ProtocolSite::Own.install(&mut state, memory, &forgotten, assumptions);
         state.borrow_ledger = Some(next);
+        if let (Some(released), Some(protected)) = (&restored, &usage.protected)
+            && let Ok(index) = definitions.binary_search_by(|d| d.name().cmp(protected.family()))
+            && definitions[index].may_own_allocation()
+        {
+            let again = ResourceFact::own(Resource::Instance(mint_protected_instance(
+                protected,
+                Some(&definitions[index]),
+                None,
+                state.program_point().id(),
+                budget,
+            )?));
+            state.note_possibly_freed(crate::kernel::functions::blocks_others_may_free(
+                (released, before),
+                (&again, &state),
+                definitions,
+                assumptions,
+            ));
+        }
         Ok(AssumedMutexTransition { state, evidence })
     }
 
@@ -781,11 +800,18 @@ fn forget_released_protected_memory(
     let variable = budget
         .allocate_kernel_variable()
         .map_err(|_| "protected memory release exceeded its budget")?;
-    let memory = state.memory().clone().with_call_memory_havoc(
-        variable,
+    let memory = crate::kernel::functions::without_given_written_records(
+        state.memory().clone().with_call_memory_havoc(
+            variable,
+            &ranges,
+            assumptions,
+            kept.as_ref(),
+        ),
+        released,
         &ranges,
-        assumptions,
         kept.as_ref(),
+        definitions,
+        assumptions,
     );
     Ok((memory, ranges))
 }

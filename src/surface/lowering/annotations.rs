@@ -186,7 +186,8 @@ fn fixed_measure_state(expression: &SyntaxTerm) -> Option<FixedMeasureState> {
         SyntaxTerm::Resource(_) => None,
         SyntaxTerm::RegionResult(_)
         | SyntaxTerm::RegionAllocation(_)
-        | SyntaxTerm::RegionParameter { .. } => None,
+        | SyntaxTerm::RegionParameter { .. }
+        | SyntaxTerm::RegionResource { .. } => None,
         SyntaxTerm::Lambda { body, .. } => fixed_measure_state(body),
         SyntaxTerm::Apply {
             function,
@@ -1158,8 +1159,15 @@ pub(in crate::surface) fn lower_composite_resource_body(
                 arguments: child
                     .arguments
                     .iter()
-                    .map(|argument| {
-                        if !resource_argument_has_division(argument)
+                    .enumerate()
+                    .map(|(index, argument)| {
+                        let steps_a_record = resources
+                            .get(&child.resource)
+                            .and_then(|definition| definition.parameters().get(index))
+                            .and_then(|parameter| parameter.click_type().interface_type())
+                            .is_some_and(|ty| resource_argument_steps_a_record(argument, ty));
+                        if !steps_a_record
+                            && !resource_argument_has_division(argument)
                             && let Ok(expression) =
                                 resource_argument_to_program_expression(argument)
                         {
@@ -2700,6 +2708,7 @@ pub(in crate::surface) fn lower_fixed_state_program_fragment(
     entry_values: ProgramValueBindings,
     current_values: ProgramValueBindings,
     result: Option<FixedStateResult<'_>>,
+    definitions: Option<SpecDefinitions<'_>>,
 ) -> Result<SpecExpression, String> {
     let retained_states = RecordedStates::new();
     let predicates = PredicateEnvironment::new(&[]);
@@ -2712,7 +2721,7 @@ pub(in crate::surface) fn lower_fixed_state_program_fragment(
         current_values,
         result,
         &retained_states,
-        SpecDefinitions::without_structs(&predicates, &functions),
+        definitions.unwrap_or(SpecDefinitions::without_structs(&predicates, &functions)),
         BTreeSet::new(),
     );
     // A state the fragment enters reads only the names it reads.
@@ -3191,6 +3200,7 @@ pub(in crate::surface) fn elaborate_proof_resource_range_types(
         contract_exception_type: None,
         retained_states,
         point: None,
+        entry: false,
         current_state,
     };
     let elaborator = Elaborator {
@@ -3922,14 +3932,23 @@ pub(crate) fn typed_loop_source_bindings(
             ProgramStatement::Declare { name, .. }
             | ProgramStatement::DeclareAggregate { name, .. } => {
                 let binding = name.binding();
-                if let Some(spelling) = binding.local_id().and_then(|id| id.spelling()) {
+                if let Some(spelling) = binding.source_spelling() {
                     let earlier = visible.insert(spelling.to_owned(), (0, binding.clone()));
                     previous.insert(binding.clone(), earlier);
                 }
             }
+            ProgramStatement::DeclareStatic { names } => {
+                for name in names {
+                    let Some(spelling) = name.source_spelling() else {
+                        continue;
+                    };
+                    let earlier = visible.insert(spelling.to_owned(), (0, name.clone()));
+                    previous.insert(name.clone(), earlier);
+                }
+            }
             ProgramStatement::EndAutomaticLifetimes { names, .. } => {
                 for name in names {
-                    let Some(spelling) = name.local_id().and_then(|id| id.spelling()) else {
+                    let Some(spelling) = name.source_spelling() else {
                         continue;
                     };
                     if visible
@@ -4199,12 +4218,30 @@ fn loop_resource_declarations(
                 continue;
             }
             let resource = &loop_resource_with_field_schema(resource, resource_environment)?;
+            let start = declaration.specs.len();
             append_entry_resource_specs(
                 resource,
                 parsed_function.parameters(),
                 resource_environment,
                 &mut declaration.specs,
             )?;
+            if let ResourceClause::Named { binding, .. } = resource
+                && binding.shared
+            {
+                let definitions =
+                    crate::surface::verification::prepared_composite_resource_definitions(
+                        resource_environment,
+                        lowerer.spec_definitions,
+                    )?;
+                for spec in &mut declaration.specs[start..] {
+                    *spec = spec
+                        .clone()
+                        .with_instance_access(crate::kernel::InstanceAccess::Shared, definitions)
+                        .map_err(|message| {
+                            ClickError::new(message).with_kind(crate::surface::ClickErrorKind::Type)
+                        })?;
+                }
+            }
         }
         if let Some(loop_bindings) = bindings {
             for spec in &mut declaration.specs[loop_start..] {
@@ -5692,7 +5729,10 @@ impl AnnotationLowerer<'_> {
             .ok_or("only C quantifier binders are currently supported")?
             .to_kernel_type();
         let value = match program_type {
-            ProgramType::Parameter(parameter) if parameter.has_abstract_size() => {
+            // A program value has the same algebraic sort in a quantified
+            // contract whether or not its byte layout is known. In particular,
+            // specializing a parameter at a Rust enum can supply its layout.
+            ProgramType::Parameter(parameter) => {
                 crate::surface::program_parameter_variable(parameter.algebraic_type(), variable)
             }
             program_type
@@ -7610,6 +7650,26 @@ impl AnnotationLowerer<'_> {
                 return self.lower_program_binding_to_spec(binding.clone(), environment);
             }
         }
+        // Where a static of the body has taken the name over, the name means
+        // the static in the state read. One lookup.
+        let read_state = environment
+            .reference_state
+            .as_ref()
+            .or(match environment.current_point {
+                SpecPoint::Current => self.local_type_state,
+                _ => None,
+            });
+        let name = match name
+            .named()
+            .and_then(|source| read_state?.locals().visible_declaration(source))
+        {
+            Some(hiding @ crate::kernel::BindingName::Static(_))
+                if name.named_in(values).is_none() =>
+            {
+                hiding.clone()
+            }
+            _ => name,
+        };
         match name.named_in(values) {
             Some(SpecBinding::Variable(_)) => Ok(SpecExpression::ProgramExpression(
                 ProgramExpression::Variable(name),
@@ -9394,11 +9454,11 @@ pub(super) fn region_parameter_not_live_message(region: &CodeRegionRef, name: &s
     )
 }
 
-/// Whether `name` is one local at both the earlier `state` and `current`, so
-/// that its value now answers where it had none yet. Constant work.
+/// Whether `name` is one declaration of the body at both the earlier `state`
+/// and `current`, so that its value now answers where it had none yet.
+/// Constant work.
 fn is_the_same_local(state: &ExecutionState, current: &ExecutionState, name: &str) -> bool {
-    state.locals().visible_local_declaration(name)
-        == current.locals().visible_local_declaration(name)
+    state.locals().visible_declaration(name) == current.locals().visible_declaration(name)
 }
 
 /// Whether `name` is a local of `current` and means another object at the
@@ -9435,7 +9495,9 @@ pub(in crate::surface) fn drop_locals_naming_another_object(
                 .locals()
                 .get(name)
                 .map(|value| value.clone().into_value())
-                .or_else(|| current.held_local_value(name).map(Into::into))?;
+                .or_else(|| current.held_local_value(name).map(Into::into))
+                // An array's name is bound to the array's address.
+                .or_else(|| current.locals().array_object_address(name).map(Into::into))?;
             matches!(binding, SpecBinding::Expression(bound)
                 if *bound == SpecExpression::value(value))
             .then(|| name.to_owned())
@@ -9855,28 +9917,61 @@ pub(super) fn region_result_field_load(
     Ok((read, exit))
 }
 
-/// The model field a read of the view a call's reference parameter binds
-/// names, `call(f, k).parameter(s).field`: the field of the instance the
-/// binding produced, read in the state in scope as a binder's field is.
-/// `None` when `name` is no reference parameter the call binds, for the
-/// by-value reading. Each step is one keyed lookup, and the field one
-/// lookup by name in the instance's schema.
-pub(super) fn resolve_region_view_read(
+/// The call region, contract name and fields of `expression` when it reads
+/// through `R.resource(name)`: a chain of fields rooted there.
+pub(in crate::surface) fn region_resource_read(
+    expression: &SyntaxTerm,
+) -> Option<(&CodeRegionRef, &str, Vec<&str>)> {
+    let mut fields = Vec::new();
+    let mut current = expression;
+    while let SyntaxTerm::Field { base, field, .. } = current {
+        fields.push(field.as_str());
+        current = base;
+    }
+    let SyntaxTerm::RegionResource { region, name } = current else {
+        return None;
+    };
+    fields.reverse();
+    Some((region, name, fields))
+}
+
+/// The model field `expression` reads of an instance a call's region names:
+/// `R.resource(name).field`, a resource the call hands back, or
+/// `R.parameter(s).field`, the view a reference parameter binds. The field
+/// is read in the state in scope as a binder's field is. `None` when
+/// `expression` is no such read, or `s` is no reference parameter the call
+/// binds, for the by-value reading. Each step is one keyed lookup, and the
+/// field one lookup by name in the instance's schema.
+pub(in crate::surface) fn resolve_region_instance_read(
     retained_states: Option<&RecordedStates>,
-    region: &CodeRegionRef,
-    name: &str,
-    accesses: &[RegionParameterAccess<'_>],
+    expression: &SyntaxTerm,
 ) -> Option<Result<crate::surface::ResourceFieldAccess, String>> {
-    let instance = match retained_states?.region_view(region, name)? {
+    let (instance, spelled, field) =
+        if let Some((region, name, fields)) = region_resource_read(expression) {
+            let spelled = format!(
+                "{}.resource({name})",
+                diagnostics::describe_code_region_ref(region)
+            );
+            let states = retained_states?;
+            let [field] = fields[..] else {
+                return Some(Err(format!("read one model field of `{spelled}`")));
+            };
+            (states.region_resource(region, name), spelled, field)
+        } else {
+            let (region, name, accesses) = region_parameter_read(expression)?;
+            let instance = retained_states?.region_view(region, name)?;
+            let spelled = format!(
+                "{}.parameter({name})",
+                diagnostics::describe_code_region_ref(region)
+            );
+            let [RegionParameterAccess::Field(field)] = accesses[..] else {
+                return Some(Err(format!("read one model field of `{spelled}`")));
+            };
+            (instance, spelled, field)
+        };
+    let instance = match instance {
         Ok(instance) => instance,
         Err(message) => return Some(Err(message)),
-    };
-    let spelled = format!(
-        "{}.parameter({name})",
-        diagnostics::describe_code_region_ref(region)
-    );
-    let [RegionParameterAccess::Field(field)] = accesses else {
-        return Some(Err(format!("read one model field of `{spelled}`")));
     };
     let Some((field_index, (_, field_type))) = instance
         .schema()

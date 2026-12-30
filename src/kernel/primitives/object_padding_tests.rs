@@ -67,14 +67,6 @@ fn a_write_counts_until_the_clause_is_opened_again() {
     memory.write_padding(&start, 8);
     assert!(!meets(&memory, &start, 8));
     assert!(meets(&memory, &start.offset_by_bytes(9), 1));
-    memory.forget_written_padding(&start.offset_by_bytes(2), 1);
-    assert_eq!(
-        memory.unwritten_padding_in(&start, 8),
-        Some(vec![(1, 3)]),
-        "a gap is listed whole when any byte of it is unwritten"
-    );
-    assert!(!meets(&memory, &start.offset_by_bytes(3), 1));
-    assert!(meets(&memory, &start.offset_by_bytes(2), 1));
     memory.write_padding(&start, 8);
     let memory = memory.with_object_padding(&start, None, &record());
     assert!(meets(&memory, &start.offset_by_bytes(1), 1));
@@ -162,6 +154,67 @@ fn an_indexed_local_loses_its_gaps_and_keeps_its_fields() {
         assert!(!holds(&start.offset_by_bytes(3), 1));
         assert!(holds(&start.offset_by_bytes(4), 4));
     }
+}
+
+/// `indexed` with the facts `low <= i` and `i <= high`.
+fn between(low: Option<i32>, high: Option<i32>) -> PureFactContext {
+    use crate::kernel::test_terms::{int32_literal, int32_variable};
+    let index = int32_variable(71_002);
+    let at_most = |left: &KernelTerm, right: &KernelTerm| {
+        Proposition::condition_is(
+            StoredConditionTerm::machine_compare_views(
+                MachineIntegerType::Int32,
+                CompareRelation::LessEqual,
+                [left, right].map(MachineOperandView::Shared),
+            ),
+            true,
+        )
+    };
+    let mut assumptions = PureFactContext::new();
+    if let Some(low) = low {
+        assumptions = assumptions.assume_proposition(at_most(&int32_literal(low as u32), &index));
+    }
+    if let Some(high) = high {
+        assumptions = assumptions.assume_proposition(at_most(&index, &int32_literal(high as u32)));
+    }
+    assumptions
+}
+
+#[test]
+fn a_bounded_index_past_the_objects_meets_no_gap() {
+    // `at[8 * i + 1]` is a gap byte of every object it lands in.
+    let gap = |count, low, high| {
+        let (memory, start) = opened(count);
+        let at = indexed(&start, 8).offset_by_bytes(1);
+        memory.may_meet_unwritten_padding(&at, 1, Some(&between(low, high)))
+    };
+    for (count, first) in [(1, 1), (3, 3)] {
+        assert!(!gap(Some(count), Some(first), None));
+        assert!(!gap(Some(count), Some(first), Some(9)));
+        // The last object is still reached.
+        assert!(gap(Some(count), Some(first - 1), Some(9)));
+        // Before them all, or from there into the first.
+        assert!(!gap(Some(count), None, Some(-1)));
+        assert!(gap(Some(count), None, Some(0)));
+        assert!(gap(Some(count), Some(-1), Some(9)));
+        assert!(gap(Some(count), None, None));
+    }
+    // How many there are is not known.
+    assert!(gap(None, Some(1), Some(9)));
+}
+
+#[test]
+fn another_clauses_gaps_still_count() {
+    let (memory, start) = opened(Some(1));
+    let memory = memory.with_object_padding(&start.offset_by_bytes(24), Some(1), &record());
+    let at = indexed(&start, 8).offset_by_bytes(1);
+    let met = |low, high| {
+        memory.may_meet_unwritten_padding(&at, 1, Some(&between(Some(low), Some(high))))
+    };
+    assert!(!met(1, 2));
+    assert!(met(1, 3));
+    assert!(met(3, 3));
+    assert!(!met(4, 9));
 }
 
 mod scaling_tests {

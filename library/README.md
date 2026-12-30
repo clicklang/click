@@ -17,7 +17,9 @@ dependencies of its imports.
 | `permutation.click` | `import click::permutation;` | `permutation::count`, generic over the element type, and `permutation::permutation` over `int32[]` |
 | `bytes.click` | `import click::bytes;`, or with `c/string` | `bytes::count`, `bytes::equal` and the other byte-range predicates over `uint8[]` |
 | `utf8.click` | `import click::utf8;` | UTF-8 validity, ASCII, code point boundaries, slicing and joining adjacent byte ranges |
+| `c/stdatomic.interface.click` | direct C on x86-64 Linux with `<stdatomic.h>` | An initialized `atomic_cell` and sequentially consistent `atomic_exchange` on `atomic_int` |
 | `c/string.interface.click` | `import click::c::string;`, or when the C declares or calls a modeled string function | `memcpy`, `memcmp`, `memset`, `strcmp` and `strlen` contracts, C-string predicates and theorems, and the `cstr_at` resource |
+| `c/strings.interface.click`, `c/locale.interface.click` | `import click::c::strings;` or `import click::c::locale;`, or C declaration or call of a modeled function | `strncasecmp` and locale object contracts, and their resources |
 | `c/assert.interface.click`, `c/errno.interface.click`, `c/math.interface.click` | C declaration or call of a modeled function | Assertion failure, Linux errno access and floating-point math contracts |
 | `c/stdarg.click` | `import click::c::stdarg;` or a contract declaring `...args` | `VarArg` values |
 | `c/stdio.interface.click` | projected `<stdio.h>` | `stdout` and its non-null guarantee |
@@ -36,12 +38,14 @@ dependencies of its imports.
 | `cpp/as_writable_bytes.interface.click` | selected when a C++ import calls it | The `std::as_writable_bytes<T, N>` contract, a function template written out at each called instance |
 | `rust/option.click` | `import click::rust::option;` | Rust's `Option::unwrap_or` proof helper |
 | `rust/result.click` | `import click::rust::result;` | Rust's `Result::unwrap_or` proof helper |
+| `rust/deque.click` | `import click::rust::deque;` | Front-relative observations of `VecDeque<T>` |
+| `rust/effects.interface.click` | indexed once with the bundled Rust contracts | Ownership projections, layout, total observations and loan protocols |
 | `rust/vec.click` | `import click::rust::vec;` | The primitive type `Vec<T>`, its bodyless operations and their trusted axioms |
 | `rust/slice.click` | `import click::rust::slice;` | the operations of `Slice<T>`, the built-in Rust slice: its data pointer and length as one value |
 | `rust/str.click` | `import click::rust::str;` | the operations of `Str`, the built-in Rust string slice: its length, data pointer and bytes, and its retyping from bytes |
 | `rust/str.interface.click` | Rust import calling a modeled `str` method | String slice method contracts |
 | `rust/num.interface.click` | Rust import using the core `ParseIntError` | Error kinds for integer parsing |
-| `rust/core.interface.click` | appended to a Rust sidecar when an import calls one of its methods | The `Vec`, `mem::swap`, `slice::swap` and `Option`/`Result` unwrapping contracts, as generic `extern fn` blocks written out at each called type; a block no call names is dropped |
+| `rust/core.interface.click` | appended to a Rust sidecar when an import calls one of its methods | The `Vec`, `VecDeque`, `mem::swap`, `slice::swap` and `Option`/`Result` unwrapping contracts, as generic `extern fn` blocks written out at each called type; a block no call names is dropped |
 | `rust/integers.interface.click` | the line of each integer method an import calls is appended to its Rust sidecar | One-line `extern fn` contracts of the integer core methods, `u32::min`, each stating its result with the function of the same path in `rust/<type>.click` |
 
 Each declaration is in one layer, which sets its trust:

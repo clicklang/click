@@ -25,7 +25,6 @@
 //!
 //! Every other token is kept, with its position.
 
-use super::rust_reference_authority::{inherent_impl_at, path_type_name};
 use super::rust_trait_objects::{Spanned, is_ident, matching};
 use super::*;
 use crate::languages::interface::RecordLayout;
@@ -119,29 +118,6 @@ fn parameters_at(
     Some((open, close))
 }
 
-/// A Rust value can have the same name as a type parameter. Keep value
-/// binders, expressions, fields and path components in their own namespace.
-fn type_occurrence(source: &[Spanned], at: usize) -> bool {
-    let previous = &source[at - 1].0;
-    let next = source.get(at + 1).map(|s| &s.0);
-    match previous {
-        Token::Dot | Token::ColonColon => false,
-        _ if next == Some(&Token::LParen) => !is_ident(source.get(at - 1), "fn"),
-        Token::Colon | Token::Arrow | Token::Lifetime(_) | Token::Amp | Token::LBracket => true,
-        Token::Comma | Token::LessThan => matches!(
-            next,
-            Some(Token::GreaterThan | Token::ShiftRight | Token::Comma)
-        ),
-        Token::Ident(word) if matches!(word.as_str(), "mut" | "const" | "as") => {
-            next != Some(&Token::Colon)
-        }
-        Token::LParen if at >= 2 => {
-            is_ident(source.get(at - 2), "sizeof") || is_ident(source.get(at - 2), "alignof")
-        }
-        _ => false,
-    }
-}
-
 /// Use the importer's keys before specializing any contract. The impl's
 /// binder includes all its methods and each function's attached proof.
 /// An occurrence at a call site belongs to the caller's scope.
@@ -193,9 +169,10 @@ pub(super) fn scope_copy_parameters(
         {
             end = proof;
         }
+        let positions = super::contract_bindings::rust_type_positions(&source[close + 1..=end]);
         for at in open + 1..=end {
             crate::instrumentation::record_deterministic_work(1);
-            if at > close && !type_occurrence(&source, at) {
+            if at > close && !positions[at - close - 1] {
                 continue;
             }
             if let Token::Ident(word) = &mut source[at].0
@@ -347,6 +324,48 @@ pub(super) fn signature_type(source: &[Spanned]) -> Option<String> {
     Some(name)
 }
 
+/// The receiver of an inherent or destructor implementation. Its type
+/// can be abstract (`impl<T> m::Cell<T>`) or already specialized.
+/// Trait objects have their own authority and dispatch rules.
+pub(super) struct ImplReceiver {
+    pub path: std::ops::Range<usize>,
+    pub name: String,
+    pub destructor: Option<crate::languages::rust::names::RustDestructor>,
+}
+
+pub(super) fn impl_receiver(source: &[Spanned], index: usize) -> Option<ImplReceiver> {
+    use crate::languages::rust::names::RustDestructor;
+    if !is_ident(source.get(index), "impl") {
+        return None;
+    }
+    let mut head = index + 1;
+    if matches!(source.get(head), Some((Token::LessThan, _))) {
+        head = matching(source, head)? + 1;
+    }
+    let destructor = is_ident(source.get(head + 1), "for");
+    let start = if destructor { head + 2 } else { head };
+    let mut end = start;
+    let mut pending = 0;
+    let name = type_at(source, &mut end, &mut pending)?;
+    if pending != 0 || !matches!(source.get(end), Some((Token::LBrace, _))) {
+        return None;
+    }
+    let destructor = if !destructor {
+        None
+    } else if is_ident(source.get(head), "Destruct") {
+        Some(RustDestructor::Glue(name.clone()))
+    } else if is_ident(source.get(head), "Drop") {
+        Some(RustDestructor::Drop(name.clone()))
+    } else {
+        return None;
+    };
+    Some(ImplReceiver {
+        path: start..end,
+        name,
+        destructor,
+    })
+}
+
 /// The same constructor pattern selects both the resource owned by an
 /// enum and the preconditions to destroy its active fields.
 pub(super) fn variant_pattern(
@@ -387,22 +406,78 @@ enum Owned {
     Enum { name: String, instance: String },
     /// A crate struct: what each field's value owns, `Wrap<T>(w)` being
     /// `T(w.value)`.
-    Fields(Vec<(String, Owned)>),
+    Fields(std::rc::Rc<[(String, Owned)]>),
+}
+
+/// A moved value keeps its owner folded, unless a concrete signature
+/// can expose the cells of a selected library declaration.
+pub(super) enum Transfer {
+    Folded,
+    Declared(String),
+}
+
+/// The nominal declaration used for both a move and the consuming
+/// operation. A type can have a nontrivial destructor even when all
+/// of its fields own nothing, so keep the declaration until selection.
+pub(super) enum ValueShape<'a> {
+    Trivial,
+    Parameter,
+    Declared(String),
+    Record(&'a RecordLayout),
+    Enum {
+        instance: String,
+        declaration: &'a crate::languages::rust::schema::Enum,
+        arguments: Vec<String>,
+    },
 }
 
 /// The types a sidecar names, and what their values own.
-struct Types<'a> {
+pub(super) struct Ownership<'a> {
     struct_layouts: &'a BTreeMap<String, RecordLayout>,
     enums: &'a EnumInstances,
     /// Inspect each instance's fields once even when many clauses use it.
-    enum_ownership: std::cell::RefCell<BTreeMap<String, bool>>,
+    cache: std::cell::RefCell<BTreeMap<String, Option<Owned>>>,
     parameters: TypeParameters,
     /// The resources the sidecar declares, which a type's name never
     /// shadows.
     declared: BTreeSet<String>,
 }
 
-impl Types<'_> {
+impl<'decl> Ownership<'decl> {
+    pub(super) fn new(
+        source: &[Spanned],
+        struct_layouts: &'decl BTreeMap<String, RecordLayout>,
+        enums: &'decl EnumInstances,
+        copy: BTreeSet<String>,
+    ) -> Self {
+        let declared = source
+            .windows(2)
+            .filter_map(|pair| match pair {
+                [(Token::Ident(keyword), _), (Token::Ident(name), _)] if keyword == "resource" => {
+                    Some(name.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        Self {
+            struct_layouts,
+            enums,
+            cache: Default::default(),
+            parameters: type_parameters(source, struct_layouts, enums, copy),
+            declared,
+        }
+    }
+
+    /// Implicit moves use exactly the lookup of an explicit T(x).
+    /// Types without a value rule (e.g. a reference) confer no *move*.
+    pub(super) fn transfer(&self, name: &str) -> Option<Transfer> {
+        match self.owned(name)? {
+            Owned::Nothing => None,
+            Owned::Declared(resource) => Some(Transfer::Declared(resource)),
+            _ => Some(Transfer::Folded),
+        }
+    }
+
     /// In a variant a record is a single-constructor product, not the
     /// address of a local object. Project its fields in declaration order
     /// both when determining ownership and when writing the owner.
@@ -428,18 +503,26 @@ impl Types<'_> {
     /// is not a type.
     fn owned(&self, name: &str) -> Option<Owned> {
         crate::instrumentation::record_deterministic_work(1);
-        if self.declared.contains(name) {
-            return None;
+        if let Some(known) = self.cache.borrow().get(name) {
+            return known.clone();
         }
-        if super::rust_syntax::rust_scalar_type(name).is_some() {
-            return Some(Owned::Nothing);
+        let owned = self.resolve(name);
+        self.cache
+            .borrow_mut()
+            .insert(name.to_owned(), owned.clone());
+        owned
+    }
+
+    /// Inside a variant an embedded record is represented by its
+    /// single constructor. A standalone record uses the object layout.
+    pub(super) fn shape(&self, name: &str, embedded: bool) -> Option<ValueShape<'decl>> {
+        if super::rust_syntax::rust_scalar_type(name).is_some()
+            || self.parameters.copy.contains(name)
+        {
+            return Some(ValueShape::Trivial);
         }
         if self.parameters.declared.contains(name) {
-            return Some(if self.parameters.copy.contains(name) {
-                Owned::Nothing
-            } else {
-                Owned::Abstract(name.to_string())
-            });
+            return Some(ValueShape::Parameter);
         }
         let (base, arguments) = split_type(name);
         if !arguments.is_empty() {
@@ -451,41 +534,59 @@ impl Types<'_> {
                 for argument in &arguments {
                     crate::languages::rust::names::push_type_argument(&mut resource, argument);
                 }
-                return Some(Owned::Declared(resource));
+                return Some(ValueShape::Declared(resource));
             }
         }
         // Resolve this instance's fields directly. A crate may only
         // import Wrap<Box<u32>>, with no abstract Wrap<T> declaration
         // in the sidecar. The compiler substitutes the fields in both.
-        if let Some(layout) = self.struct_layouts.get(name) {
-            if layout.has_rust_drop_glue() {
-                // The explicit destructor contract carries the recursive
-                // invariant instead of expanding it one link at a time.
-                return Some(Owned::Nothing);
-            }
-            let mut fields = Vec::new();
-            for (field, layout) in layout.fields_in_order() {
-                let Some(ty) = layout.rust_type() else {
-                    continue;
-                };
-                let owned = self.owned(ty)?;
-                if owned != Owned::Nothing {
-                    fields.push((field.to_string(), owned));
-                }
-            }
-            return Some(if fields.is_empty() {
-                Owned::Nothing
-            } else {
-                Owned::Fields(fields)
-            });
+        if !embedded && let Some(layout) = self.struct_layouts.get(name) {
+            return Some(ValueShape::Record(layout));
         }
         let instance = instance_name(name, base, &arguments);
-        if let Some(imported) = self.enums.get(&instance) {
-            let declaration = &imported.declaration;
-            let cached = self.enum_ownership.borrow().get(&instance).copied();
-            let holds = if let Some(holds) = cached {
-                holds
-            } else {
+        let declaration = &self.enums.get(&instance)?.declaration;
+        Some(ValueShape::Enum {
+            instance,
+            declaration,
+            arguments,
+        })
+    }
+
+    fn resolve(&self, name: &str) -> Option<Owned> {
+        if self.declared.contains(name) {
+            return None;
+        }
+        match self.shape(name, false)? {
+            ValueShape::Trivial => Some(Owned::Nothing),
+            ValueShape::Parameter => Some(Owned::Abstract(name.to_string())),
+            ValueShape::Declared(resource) => Some(Owned::Declared(resource)),
+            ValueShape::Record(layout) => {
+                if layout.has_rust_drop_glue() {
+                    // The explicit destructor contract carries the recursive
+                    // invariant instead of expanding it one link at a time.
+                    return Some(Owned::Nothing);
+                }
+                let mut fields = Vec::new();
+                for (field, layout) in layout.fields_in_order() {
+                    let Some(ty) = layout.rust_type() else {
+                        continue;
+                    };
+                    let owned = self.owned(ty)?;
+                    if owned != Owned::Nothing {
+                        fields.push((field.to_string(), owned));
+                    }
+                }
+                Some(if fields.is_empty() {
+                    Owned::Nothing
+                } else {
+                    Owned::Fields(fields.into())
+                })
+            }
+            ValueShape::Enum {
+                instance,
+                declaration,
+                arguments,
+            } => {
                 let mut holds = false;
                 for (_, field) in declaration
                     .variants
@@ -497,29 +598,24 @@ impl Types<'_> {
                         holds |= self.owned(&ty)? != Owned::Nothing;
                     }
                 }
-                self.enum_ownership
-                    .borrow_mut()
-                    .insert(instance.clone(), holds);
-                holds
-            };
-            if !holds {
-                return Some(Owned::Nothing);
-            }
-            let mut resource = declaration
-                .generic
-                .clone()
-                .unwrap_or_else(|| instance.clone());
-            if declaration.generic.is_some() {
-                for argument in &arguments {
-                    crate::languages::rust::names::push_type_argument(&mut resource, argument);
+                if !holds {
+                    return Some(Owned::Nothing);
                 }
+                let mut resource = declaration
+                    .generic
+                    .clone()
+                    .unwrap_or_else(|| instance.clone());
+                if declaration.generic.is_some() {
+                    for argument in &arguments {
+                        crate::languages::rust::names::push_type_argument(&mut resource, argument);
+                    }
+                }
+                Some(Owned::Enum {
+                    name: resource,
+                    instance,
+                })
             }
-            return Some(Owned::Enum {
-                name: resource,
-                instance,
-            });
         }
-        None
     }
 
     /// An explicitly modeled recursive record keeps its own invariant.
@@ -551,7 +647,7 @@ impl Types<'_> {
 /// Box<u32>(b);` or `unfold(Box<u32>(b))`, written as the resources that
 /// type's value holds.
 struct Writer<'a> {
-    types: Types<'a>,
+    types: Ownership<'a>,
     /// A qualified Rust path names one datatype in a constructor or pattern.
     enum_paths: BTreeSet<&'a str>,
     /// Emit generated declarations in name order. An expanded proof can
@@ -653,18 +749,12 @@ impl Writer<'_> {
             if receiver.as_ref().is_some_and(|(_, close)| index > *close) {
                 receiver = None;
             }
-            if inherent_impl_at(source, index)
-                && let Some(open) = (index..source.len()).find(|&at| source[at].0 == Token::LBrace)
-                && let Some(close) = matching(source, open)
+            if let Some(implementation) = impl_receiver(source, index)
+                && implementation.destructor.is_none()
+                && let Some(close) = matching(source, implementation.path.end)
             {
-                // Finding the block's braces reads its header and its body
-                // once.
                 crate::instrumentation::record_deterministic_work(close - index);
-                let path = source[index + 1..open]
-                    .iter()
-                    .map(|(token, _)| token.clone())
-                    .collect::<Vec<_>>();
-                receiver = path_type_name(&path).map(|name| (name, close));
+                receiver = Some((implementation.name, close));
             }
             if let Some((access, field, ty, semicolon)) = owned_field(
                 source,
@@ -1067,7 +1157,7 @@ fn leaves_of(owned: &Owned, fields: &mut Vec<String>, leaves: &mut Vec<(Vec<Stri
     match owned {
         Owned::Nothing => {}
         Owned::Fields(owned_fields) => {
-            for (field, owned) in owned_fields {
+            for (field, owned) in owned_fields.iter() {
                 fields.push(field.clone());
                 leaves_of(owned, fields, leaves);
                 fields.pop();
@@ -1123,20 +1213,22 @@ pub(super) fn write_type_resources(
     written: BTreeSet<usize>,
     struct_layouts: &BTreeMap<String, RecordLayout>,
     enums: &EnumInstances,
+    carriers: &BTreeMap<String, crate::kernel::TypeParameterName>,
     copy: BTreeSet<String>,
+    imported: &BTreeSet<String>,
+    defined: &mut BTreeSet<String>,
 ) -> Result<(Vec<Token>, Vec<SourcePosition>, BTreeSet<usize>), ClickError> {
     let source: Vec<Spanned> = tokens.into_iter().zip(positions).collect();
-    let mut output: Vec<Spanned> = Vec::with_capacity(source.len());
+    let types = Ownership::new(&source, struct_layouts, enums, copy);
+    let (source, written) = super::rust_reference_authority::derive_reference_authority(
+        &source,
+        &written,
+        struct_layouts,
+        carriers,
+        &types,
+    )?;
+    let mut output = Vec::with_capacity(source.len());
     let mut moved = BTreeSet::new();
-    let declared = source
-        .windows(2)
-        .filter_map(|pair| match pair {
-            [(Token::Ident(keyword), _), (Token::Ident(name), _)] if keyword == "resource" => {
-                Some(name.clone())
-            }
-            _ => None,
-        })
-        .collect::<BTreeSet<_>>();
     let mut writer = Writer {
         enum_paths: enums
             .values()
@@ -1149,13 +1241,7 @@ pub(super) fn write_type_resources(
             })
             .filter(|name| name.starts_with("__rust_q"))
             .collect(),
-        types: Types {
-            struct_layouts,
-            enums,
-            enum_ownership: Default::default(),
-            parameters: type_parameters(&source, struct_layouts, enums, copy),
-            declared,
-        },
+        types,
         definitions: BTreeMap::new(),
         pending: Vec::new(),
         abstract_owners: BTreeSet::new(),
@@ -1165,16 +1251,25 @@ pub(super) fn write_type_resources(
         return Ok((Vec::new(), Vec::new(), moved));
     };
     // Each resource instance named is defined, and each one a definition
-    // names in turn, a box of a box's inner box.
+    // names in turn, a box of a box's inner box. An imported module's
+    // definition serves here too.
     while let Some((name, owned)) = writer.pending.pop() {
+        if imported.contains(&name) {
+            continue;
+        }
         let mut definition = Vec::new();
         writer.define(&name, &owned, &position, &mut definition)?;
+        defined.insert(name.clone());
         writer.definitions.insert(name, definition);
     }
     output.extend(writer.definitions.into_values().flatten());
     // A type parameter's abstract type resource: what a value of it owns,
     // opaque in generic code, which only contracts move.
     for parameter in writer.abstract_owners.difference(&writer.types.declared) {
+        if imported.contains(parameter) {
+            continue;
+        }
+        defined.insert(parameter.clone());
         output.extend(
             tokenizer::tokenize(
                 &format!("abstract resource {parameter}<{parameter}>(v: {parameter});"),
@@ -1218,7 +1313,10 @@ mod tests {
             BTreeSet::new(),
             &BTreeMap::new(),
             &BTreeMap::new(),
+            &BTreeMap::new(),
             BTreeSet::new(),
+            &BTreeSet::new(),
+            &mut BTreeSet::new(),
         )
         .map(|(tokens, _, _)| tokens)
     }

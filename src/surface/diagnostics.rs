@@ -1882,7 +1882,7 @@ pub(super) fn describe_runtime_error(
             if crate::languages::c::thread_runtime::is_publication_operation(name) =>
         {
             format!(
-                "`{name}` is declared by Click's `<stdatomic.h>` projection, but only the modeled-pthread thread runtime models C11 atomic operations"
+                "`{name}` is declared by Click's `<stdatomic.h>` projection, but one-shot publication requires the modeled-pthread runtime"
             )
         }
         crate::kernel::RuntimeError::UnknownFunction(name) => unknown_function_message(name),
@@ -2459,6 +2459,9 @@ pub(super) fn describe_resource_subject(resource: &ResourceSubject) -> String {
         ),
         ResourceSubject::Footprint(region) => {
             format!("{}.footprint", describe_code_region_ref(region))
+        }
+        ResourceSubject::RegionResource { region, name } => {
+            format!("{}.resource({name})", describe_code_region_ref(region))
         }
         ResourceSubject::ParameterObject { region, name } => {
             format!(
@@ -4583,6 +4586,9 @@ fn describe_model_field_version_stop(
                      model. Only the mutex's protected-resource invariant relates it to the \
                      model it had when it was released."
                 ),
+                Some(crate::kernel::model_fields::ModelMint::SharedOpening) => format!(
+                    "another participant could have changed `{owner}` since the last atomic operation"
+                ),
                 Some(crate::kernel::model_fields::ModelMint::LoopHead) => format!(
                     "the loop owns `{owner}`, and a loop head is an arbitrary visit, so it gives \
                      `{owner}` a fresh model. If the body keeps the field, carry it through as \
@@ -5050,7 +5056,7 @@ pub(in crate::surface) fn diagnostic_aggregate_parameter_load_cell(
             continue;
         };
         let mut fields = layout.typed_leaf_fields().filter(|(_, at, ty)| {
-            *at == offset
+            at.bytes() == Some(offset)
                 && crate::kernel::LoadKind::of_type(ty.to_kernel_type())
                     .is_some_and(|read| read.reads_word_of(kind))
         });
@@ -8387,6 +8393,7 @@ const MAX_STATEMENT_HEAD_BYTES: usize = 512;
 pub(super) fn describe_execution_statement_head(statement: &ProgramStatement) -> String {
     let head = match statement {
         ProgramStatement::Skip => ";".to_string(),
+        ProgramStatement::DeclareStatic { .. } => "declare static".to_string(),
         ProgramStatement::Break => "break;".to_string(),
         ProgramStatement::Continue => "continue;".to_string(),
         ProgramStatement::Goto { target, .. } => format!("goto target({});", target.0),
@@ -8801,6 +8808,9 @@ fn describe_expression_in_context(
         SyntaxTerm::RegionParameter { region, name } => {
             format!("{}.parameter({name})", describe_code_region_ref(region))
         }
+        SyntaxTerm::RegionResource { region, name } => {
+            format!("{}.resource({name})", describe_code_region_ref(region))
+        }
         SyntaxTerm::Lambda {
             parameters, body, ..
         } if let Some(name) = lambdas::forwarded_callback(parameters, body) => name.to_owned(),
@@ -9067,7 +9077,9 @@ fn describe_expression_in_context(
         SyntaxTerm::Field { base, field, .. }
             if matches!(
                 base.as_ref(),
-                SyntaxTerm::RegionParameter { .. } | SyntaxTerm::RegionResult(_)
+                SyntaxTerm::RegionParameter { .. }
+                    | SyntaxTerm::RegionResource { .. }
+                    | SyntaxTerm::RegionResult(_)
             ) =>
         {
             let field = field

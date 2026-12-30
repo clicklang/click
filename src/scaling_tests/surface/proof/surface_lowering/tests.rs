@@ -145,3 +145,214 @@ int32 caller(int32 a, int32 spare) {{
         }
     }
 }
+
+/// These calls need two introductions per requirement. Neither choosing
+/// the proof nor indexing its antecedent needs a second lowering. The one
+/// authored `have` in the tactic body still goes through the ordinary checker.
+#[cfg(not(feature = "fast-gate"))]
+#[test]
+#[ignore = "nightly: 7.1s with parallel local builds at the first size"]
+fn implicit_tactic_requirements_use_the_instantiated_goals() {
+    let c = [("call.c", "int caller(int a) { return a; }")];
+    for count in [1, 2, 4] {
+        let clauses = (0..count)
+            .map(|i| format!("    requires forall (k: int32) {{ k < {i} implies k < {i} }};\n"))
+            .collect::<String>();
+        let source = format!(
+            r#"verifying "call.c";
+tactic checked(x: int32) {{
+{clauses}    ensures x == x;
+}} by {{ have x == x by close(); }}
+int32 caller(int32 a) {{
+    ensures result == a;
+}} by {{
+    checked(a);
+    step();
+    close();
+}}"#
+        );
+        FRONTIER_LOWERINGS.set(0);
+        crate::surface::verify_c_sources(&source, &c)
+            .map_err(|error| error.report())
+            .unwrap();
+        assert_eq!(FRONTIER_LOWERINGS.get(), 1, "{count} instantiated clauses");
+    }
+}
+
+/// The conditional disequality strategy must leave other calls to exact closure.
+/// The implicit premise was already lowered when it was selected.
+#[cfg(not(feature = "fast-gate"))]
+#[test]
+#[ignore = "nightly: 12.9s with parallel local builds"]
+fn one_frontier_lowering_per_implicit_requirement() {
+    let c = "int32 caller(int32 a, int32 spare) { return callee(a); }";
+    let clauses = |name: &str, count: usize| {
+        (1..=count)
+            .map(|i| format!("    requires {name} != -{i};\n"))
+            .collect::<String>()
+    };
+    for (count, spare) in [(1, 1), (2, 4), (4, 1), (4, 16)] {
+        let source = format!(
+            r#"verifying "call.c";
+extern int32 callee(int32 x) {{
+{}    ensures result == x;
+}}
+int32 caller(int32 a, int32 spare) {{
+{}{}    ensures result == a;
+}} by {{
+    step();
+    step();
+    close();
+}}"#,
+            clauses("x", count),
+            clauses("spare", spare),
+            clauses("a", count)
+        );
+        FRONTIER_LOWERINGS.set(0);
+        crate::surface::verify_c_sources(&source, &[("call.c", c)])
+            .map_err(|error| error.report())
+            .unwrap();
+        assert_eq!(
+            FRONTIER_LOWERINGS.get(),
+            count,
+            "{count} entries, {spare} unrelated premises"
+        );
+    }
+}
+
+/// A fold prepares every body goal once. Both the named and composite
+/// forms need introductions, even when the source is kept for expansion.
+#[cfg(not(feature = "fast-gate"))]
+#[test]
+#[ignore = "nightly: verifies bare and explicit folds at several sizes"]
+fn folds_open_the_instantiated_body_clauses() {
+    let c = [("make.c", "void make(int x, int spare) {}")];
+    let mut work = Vec::new();
+    for (count, spare) in [(1, 0), (2, 0), (4, 0), (4, 8), (0, 0)] {
+        // A single `by` names no new proposition either.
+        let proof = if count == 0 { " by { close(); }" } else { ";" };
+        let facts = (0..count)
+            .map(|i| format!("    fact forall (k: int32) {{ k < {i} implies k < {i} }};\n"))
+            .collect::<String>();
+        let unrelated = (1..=spare)
+            .map(|i| format!("    requires spare != -{i};\n"))
+            .collect::<String>();
+        let source = format!(
+            r#"verifying "make.c";
+resource marker(n: int32) {{
+    fact n > 0;
+{facts}}}
+resource token(n: int32) {{
+    field value: int32;
+    fact value > 0;
+{facts}}}
+void make(int32 x, int32 spare) {{
+    requires x > 0;
+{unrelated}    produces marker(x);
+    produces p: token(x);
+}} by {{
+    fold(marker(x)){proof}
+    let p = fold(token(x), {{ value: x }}){proof}
+    step_until(function.exit);
+    close();
+}}"#
+        );
+        FRONTIER_LOWERINGS.set(0);
+        let (verified, samples) = crate::instrumentation::collect_tactic_work(|| {
+            crate::surface::verify_c_sources(&source, &c)
+        });
+        verified.unwrap_or_else(|error| panic!("{}", error.report()));
+        assert_eq!(
+            FRONTIER_LOWERINGS.get(),
+            0,
+            "{count} quantified facts, {spare} unrelated"
+        );
+        if count == 0 {
+            // An explicit `requires` entry does state a new proposition.
+            // Each fold should lower just its own written entry.
+            let written = source.replace(proof, " { requires x > 0 by close(); }");
+            FRONTIER_LOWERINGS.set(0);
+            crate::surface::verify_c_sources(&written, &c)
+                .unwrap_or_else(|error| panic!("{}", error.report()));
+            assert_eq!(FRONTIER_LOWERINGS.get(), 2);
+            continue;
+        }
+        let folds = samples
+            .iter()
+            .filter(|sample| sample.tactic.tactic_name == "fold")
+            .map(|sample| sample.inclusive_work)
+            .collect::<Vec<_>>();
+        assert_eq!(folds.len(), 2);
+        work.push(folds);
+    }
+    for form in 0..2 {
+        assert!(
+            work[0][form] > 0 && work[..3].windows(2).all(|w| w[1][form] <= 3 * w[0][form]),
+            "{work:?}"
+        );
+        assert!(work[3][form] <= work[2][form] + 32, "{work:?}");
+    }
+}
+
+/// The written `have` states one goal. The application's quantified premises
+/// each need two introductions but no new statement at the execution frontier.
+#[cfg(not(feature = "fast-gate"))]
+#[test]
+#[ignore = "nightly: verifies theorem applications at several sizes"]
+fn apply_opens_prepared_premises_inside_have() {
+    let c = [("use.c", "void use_it(int a, int spare) {}")];
+    let mut work = Vec::new();
+    for (count, spare) in [(1, 0), (2, 0), (4, 0), (4, 8)] {
+        let clauses = (0..count)
+            .map(|i| format!("    requires forall (k: int32) {{ k < {i} implies k < {i} }};\n"))
+            .collect::<String>();
+        let unrelated = (1..=spare)
+            .map(|i| format!("    requires spare != -{i};\n"))
+            .collect::<String>();
+        let source = format!(
+            r#"verifying "use.c";
+theorem nonnegative(n: int32) {{
+{clauses}    requires n >= 0;
+    ensures n >= 0 by close();
+}}
+void use_it(int32 a, int32 spare) {{
+{unrelated}    requires a >= 0;
+    ensures a == a;
+}} by {{
+    have a >= 0 by {{ apply(nonnegative(a)); close(); }}
+    step_until(function.exit);
+    close();
+}}"#
+        );
+        FRONTIER_LOWERINGS.set(0);
+        let (verified, samples) = crate::instrumentation::collect_tactic_work(|| {
+            crate::surface::verify_c_sources(&source, &c)
+        });
+        verified.unwrap_or_else(|error| panic!("{}", error.report()));
+        assert_eq!(
+            FRONTIER_LOWERINGS.get(),
+            1,
+            "{count} clauses, {spare} unrelated"
+        );
+        assert_eq!(
+            samples
+                .iter()
+                .filter(|sample| sample.tactic.tactic_name == "implicit closer")
+                .count(),
+            count,
+            "each missing premise needs its own proof"
+        );
+        work.push(
+            samples
+                .iter()
+                .find(|sample| sample.tactic.tactic_name == "have")
+                .expect("the written have owns its nested application")
+                .inclusive_work,
+        );
+    }
+    assert!(
+        work[0] > 0 && work[..3].windows(2).all(|w| w[1] <= 3 * w[0]),
+        "{work:?}"
+    );
+    assert!(work[3] <= work[2] + 32, "{work:?}");
+}

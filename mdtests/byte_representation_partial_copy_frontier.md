@@ -1,13 +1,10 @@
 # A partial representation copy does not establish the typed value
 
-The representation-copy rule only transfers a source cell whose complete byte
-representation lies inside the copied range. A copy of 2 bytes into the first
-half of a fresh `unsigned int` would split the source cell, so nothing is
-planted: the destination keeps its fresh allocation's uninitialized bytes with
-no `unsigned int` value, and the `dst->x` load is refused as uninitialized.
-The proof explicitly composes the destination's two returned byte ranges
-before attempting that typed load. This guards the rule against establishing
-an observation from a split cell, independently of ownership fragmentation.
+A copy of 2 bytes into the first half of a fresh `unsigned int` says nothing about
+the other half, which stays unwritten. `bytes::decode_unsigned` needs a snapshot of
+all four bytes, so the `dst->x` load is refused as uninitialized. The proof
+composes the destination's two returned byte ranges before attempting that load,
+so the refusal does not come from the divided ownership.
 
 ```c filename=scalar_partial_memcpy.c
 void *malloc(unsigned long size);
@@ -30,7 +27,7 @@ int h(void) {
 
 ```click
 verifying "scalar_partial_memcpy.c";
-resource Whole(p: struct box*) { owns *p; }
+resource Whole(p: struct box*) { owns uninitialized(*p); }
 
 int h() {
     ensures result == 7 or result == -1;

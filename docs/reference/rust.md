@@ -905,8 +905,12 @@ for any method
 
 The interface's receiver is a reference to a value of a type it does not
 know: the interface reads nothing through `self` and holds none of its
-resources, except its trait's object state (below), so an implementation whose contract needs the receiver's
-fields does not refine it. Every implementation a call can reach is in the
+resources, except its trait's object state (below). An implementation
+whose contract needs private receiver fields fails refinement. The
+interface can transfer a by-value argument's own type resource or the
+result's. For example, `Container<T>::put` consumes `T(value)` and
+`Container<T>::take` produces `Option<T>(result)`.
+Every implementation a call can reach is in the
 import, since a generic call names its instance's implementation and a
 `dyn` coercion its vtable, and each one is checked. The importer refuses a
 crate trait with const generics, associated items, or supertraits, a method
@@ -959,14 +963,13 @@ scalar types, `echo.keep(x)` with `x: i32`, calls the instance
 `<generic_impls::Echo as generic_impls::Keep<i32>>::keep`, which the import
 declares and whose contract is the generic function's at those types: a
 clause that reads its abstract values only by `==` and `!=` means the same
-at every type. A type parameter is instantiated at `i32`, `u8`, `u16`,
-`u32`, `usize` or `bool`, at a crate struct, or at an abstract type of the
-calling generic code. Generic code drops a `T` by the abstract drop, whose
-contract states no effect on memory. Click refuses to instantiate such a
-parameter with a type that invokes a crate's `Drop` method, including
-through fields or nested type arguments. The restriction also covers a
-struct with separately verified box-field cleanup. Some containers have
-[explicit rules for dropping owned elements](#dropping-owned-elements).
+at every type. A type argument can be a scalar, a crate struct, an owned
+value or an abstract type of the calling generic code. Generic code
+drops a `T` by the abstract drop, which consumes `T(x)` and requires
+`Destruct::ready<T>(x)`. A function that
+only moves an owner can accept it even when dropping it would require
+a proof. When an instance drops an input with user cleanup, see
+[generic destructor effects](#generic-destructor-effects).
 A type parameter can own memory, so a
 generic contract cannot say that every value is unchanged, `ensures forall
 (v: T) { v == old(v) }`: at `T = Box<u32>` that covers a box the function
@@ -1021,7 +1024,14 @@ The struct's own methods are written once in a generic `impl` block,
 { ... } }`, named `generic_structs::Cell<T>::get`; a call at `u32` calls
 `generic_structs::Cell<u32>::get`, whose contract is the block's at `u32`,
 and an `impl` block at an instance, `impl generic_structs::Cell<u32>`, is
-refused. A generic struct's field can have a parameter, scalar, enum,
+refused. A method can have type parameters of its own, `fn beside<U: Copy>(&self,
+x: U) -> U`, in a generic `impl` block or a plain one; its contract is also
+written once, and a call uses it at the types of both lists. Ownership
+and `Destruct::ready<U>(x)` follow the corresponding parameter. For example,
+a method `fn release<U>(&self, x: U)` on `Cell<T>` can consume `U(x)`
+and require the readiness of `x` even when `T` is `Copy`.
+
+A generic struct's field can have a parameter, scalar, enum,
 vector or box type. Its inherent `impl` blocks name its parameters in
 order, and it has no `Drop`
 ([`design/charon-trial/generic-structs`](https://github.com/clicklang/click/blob/master/design/charon-trial/generic-structs/cells.click)).
@@ -1035,8 +1045,19 @@ once against `impl<T> Destruct for generic_stack::Node<T> { fn
 drop_glue(&mut self) { ... } by { ... } }`; a drop at an instance,
 `Box<Node<u32>>`'s, calls the glue's instance, `Node<u32>`'s, whose contract
 is the block's written out at `u32`. The stack moves its elements. Its
-`impl<T>` supplies no copy guarantee, so its resource declares
-`nodes<T>` with an unbounded element type.
+`impl<T>` supplies no copy guarantee. The `Cons` arm of `nodes<T>`
+owns `T(p.value)` as well as the allocation, storage and tail.
+`push` transfers the value into that resource. `pop` transfers it into
+the returned `Some`. Only destruction requires `Destruct::ready<T>(x)`
+for each `x` listed in the remaining values. The node's glue consumes
+`T(self.value)` and proves `Destruct::ready<T>(self.value)` for
+`mem::drop<T>` before the recursive call. The lemma `listed_tail`
+shows that the same precondition holds for every value in the tail.
+For a stack of `u32`, the readiness check specializes to `true` even
+when the stack still contains elements. The generic `drop_singleton`
+leaves one element on the stack. It uses `push`'s postconditions for
+the initialized head, length and list contents, and its own precondition
+for the element's readiness at scope exit.
 [`design/charon-trial/generic-stack`](https://github.com/clicklang/click/blob/master/design/charon-trial/generic-stack/stack.click)
 verifies a generic stack, imported unchanged: `Stack<T>`'s `new`, `push`, `pop` and `size` are verified
 once for every `T`, `push` and `pop` making the list `Cons(value, old list)`
@@ -2374,7 +2395,8 @@ the argument's `Box<u32>(x)` and produces the result's in place of `T(x)` and
 
 Dropping a value drops what it owns. The drop of a value of a type
 parameter is the abstract drop, a call of the library's `mem::drop<T>`,
-which consumes `T(x)`; at an instance it is that type's drop glue. The drop
+which consumes `T(x)`. At an instance it is that type's drop glue, with
+any [additional value requirements](#generic-destructor-effects). The drop
 of a generic struct with no `Drop` of its own, whose field holds a value of a
 type parameter, is the same call at the struct's type, `mem::drop<Wrap<T>>`,
 a step at the drop that consumes `Wrap<T>(w)`. A by-value `w: Wrap<T>` and a
@@ -2417,7 +2439,10 @@ comparison, and a generic contract's `*mut T` reads `*mut Box<u32>` at
 `T = Box<u32>`. A raised conjunction of the direct parts' comparison and the
 cells' equality prints as the `a == b` it lowers like.
 A reference, a raw pointer, a field and a call result declare no such type,
-and `==` on them compares what they are. `Box::new`'s `*result == x` at
+and `==` on them compares what they are. Nor does an enum value or a payload
+bound in a `match`: `==` on an `Option<Box<u32>>` compares the variant and the
+box's address, not the number in the box, so to say the contents are kept,
+write `*b` in the `Option::Some(b)` arm. `Box::new`'s `*result == x` at
 `T = Box<u32>` therefore keeps the inner `u32`: the fixture's `wrap`, `boxed`
 at `Box<u32>`, proves `*result == b`, and `unwrap_nested` proves
 `result == old(*b)`, the inner box with its value. A generic function's
@@ -2683,9 +2708,10 @@ consumes `Option<Box<borrowed_boxes::Cell>>(*o)` and leaves `None`.
 A box can hold a record with a `Drop` implementation, as in `latched`
 above. Import refuses a struct that has both its own `Drop` implementation
 and compiler-generated drop glue for its fields
-("destructor of a struct holding a box"). A struct with its own `Drop`
-that holds a vector is refused too ("destructor of a struct holding a
-vector").
+("destructor of a struct holding a box"). The same restriction applies
+to a struct with its own `Drop` and a field holding a `Vec` or `VecDeque`,
+including through nested `Option` and `Result` payloads. The refusal names
+the indexed owner in the field.
 
 ## Option values
 
@@ -2785,7 +2811,9 @@ constructs `Result<u32, ParseError>::Err(ParseError::TooBig(x))`, a `match`
 arm `Result::Err(e)` binds `e` as a `ParseError`, and a Rust `match` on
 `Err(ParseError::Empty)` tests the error as it tests any enum local.
 An `Option` can also hold a crate enum. Single-file units use the local
-enum name. Crate units use its [qualified path](#enums-and-match).
+enum name. Crate units use its [qualified path](#enums-and-match), also as a
+type argument: `Option<t::Bit>::Some(t::Bit::Zero)`
+([example](https://github.com/clicklang/click/blob/master/design/charon-trial/crate-enum-payloads/slot.click)).
 [`design/charon-trial/result-errors`](https://github.com/clicklang/click/blob/master/design/charon-trial/result-errors/errors.click)
 verifies `check`, which returns either `ParseError` variant, `forwarded`,
 whose `?` returns whichever it met, `doubled`, `describe`, a nested
@@ -2806,7 +2834,7 @@ Ok(v) == Ok(x)` is `P implies v == x`.
 identity; one that converts the error is refused ("`?` that converts the
 error type with `From`").
 
-`r.unwrap()` and `r.expect("...")` of a `Result` with a scalar error type call
+`r.unwrap()` and `r.expect("...")` of a `Result` call
 `Result::unwrap<T, E>` and `Result::expect<T, E>`, whose contract requires
 `exists (value: T) { r == Result<T, E>::Ok(value) }` and ensures
 `r == Result<T, E>::Ok(result)`; the panic on `Err` is that requirement, and
@@ -2817,6 +2845,10 @@ result through `match r { .. }` reduces the `match` by the call's
 `r == Ok(result)`.
 `r.unwrap_or(d)` calls `Result::unwrap_or`, whose contract is
 `ensures result == click::rust::result::unwrap_or(r, d);`.
+Its consuming preconditions follow the variant. On `Ok` the default
+must be ready to drop. On `Err` the error must be ready to drop.
+The [generic fallback test](https://github.com/clicklang/click/blob/master/tests/rust_import/destructor_effects.rs)
+checks both calls at a type with a guarded destructor.
 
 [`design/charon-trial/result-values`](https://github.com/clicklang/click/blob/master/design/charon-trial/result-values/results.click)
 verifies `ok_if`, `or_zero` and a caller `round` composing them, `plus_one`
@@ -2827,6 +2859,32 @@ over `unwrap`, `expect` and `unwrap_or`; each false claim mutated into the
 sidecar is refused (`tests/rust_import.rs::charon_result_values_read_as_click_results`).
 Other `Result` methods, `map_err`, and `?` across error types remain later
 work.
+
+## VecDeque values
+
+Use `VecDeque<T>`, `std::collections::VecDeque<T>` or the corresponding
+shared or mutable reference in a Rust signature. A signature with that
+owner loads [`click::rust::deque`](library/index.md#clickrustdeque).
+Use `import click::rust::deque;` to name the module explicitly.
+The contract expressions `q.len()` and `q[i]` observe `deque::count`
+and `deque::item` at a logical index from the front. Index zero
+is the front even when the physical buffer wraps.
+
+The [contracts](library/index.md#vecdequet-methods) cover `new`, `len`,
+`push_front`, `push_back`, `pop_front`, `pop_back`, both forms of indexing
+and cleanup. An insertion transfers the element's owner into the deque.
+Both pops return `Option<T>`. Popping an empty deque transfers no element.
+A shared subscript lends a view. A mutable subscript suspends the owner
+until the returned reference expires, restores the final slot and
+preserves the length and the other slots. A reference returned by a helper
+can use a saved index computed from the entry length.
+
+See the [checked examples](https://github.com/clicklang/click/blob/master/design/charon-trial/indexed-owners/items.click)
+for a move through an unconstrained type parameter, returning references
+into a `VecDeque<Option<Box<T>>>`, and recursive destruction of a deque
+of optional vectors and a vector of optional deques. `VecDeque` and
+`Vec` have distinct owners. A deque has no contiguous slice contract
+or iterator contract in this interface.
 
 ## Vec values
 
@@ -2999,6 +3057,11 @@ with the vector. `double_vec` shows that the payload of the popped
 option can itself be a vector. For a vector whose elements implement
 `Drop`, [`recover`](#dropping-owned-elements) shows how a pop transfers
 the obligation to clean up the returned element.
+
+`discard` requires `Destruct::ready<Option<Box<T>>>(x)`. For `Some(b)`,
+the proof separates the local vector slot from the box. The slot's
+initialization and the intact transfer into `push` leave `*b` unchanged.
+This proves readiness at the one live index. `None` needs no payload proof.
 
 `move_one` transfers an element between two borrowed vectors in one
 statement, `into.push(from.pop().unwrap())`. The proof uses separation
@@ -3492,8 +3555,11 @@ destructor panics. In addition to the Rust `Drop` method, prove
 This Click method consumes the value and its type resource. Click
 generates its body from the same cleanup steps as for a local. It calls
 `Drop::drop` with a mutable borrow, then drops the fields of the resulting
-value. In this example both methods require that the value is not
-`Pending`.
+value. In this example both methods exclude `Pending`. The consuming
+method also requires `forall (p: Box<T>) { self == composable_drop::Cleanup<T>::Value(p) implies Destruct::ready<T>(*p) }`.
+`Drop::drop` requires and preserves that condition on `*self`. After
+the call, use `instantiate` at `b` in the `Value(b)` arm. The `Counter`
+arm writes its own `u32` and needs no evidence about any `T`.
 Write both contracts once, for `Cleanup<T>`. One for an instance such as
 `Cleanup<u32>` is refused, since an instance has no body of its own.
 
@@ -3505,19 +3571,19 @@ enum, as in `parcel`.
 For `Vec<Cleanup<U>>`, the [vector drop contract](library/index.md#vect-methods)
 requires the consuming method's preconditions at every live index.
 In `batch`, prove
-`forall (j: usize) { j < vec::len(a) implies vec::get(a, j) != composable_drop::Cleanup<U>::Pending }`.
+`forall (j: usize) { j < vec::len(a) implies Destruct::ready<composable_drop::Cleanup<U>>(vec::get(a, j)) }`.
 In `singleton`, the proof establishes that condition after a push.
 In `recover`, a pop transfers the value and its resource to the returned
 option. Even `Pending` can move out this way. The vector is empty at
 scope exit.
 
 For `Vec<Option<Cleanup<U>>>`,
-[`optional_batch`](https://github.com/clicklang/click/blob/master/design/charon-trial/composable-drop/slot.click#L136-L143)
-uses the same bound on `j` and matches `vec::get(a, j)`. The arms are
-`Option::None => true` and
-`Option::Some(x) => (x != composable_drop::Cleanup<U>::Pending)`.
-Write them in declaration order. Parenthesize a comparison or conjunction
-used as a Boolean arm value.
+[`optional_batch`](https://github.com/clicklang/click/blob/master/design/charon-trial/composable-drop/slot.click)
+uses the same bound on `j` and matches `vec::get(a, j)`. For each
+`z: Box<U>` the `None` arm is true. The `Some(x)` arm excludes
+`Pending` and requires `Destruct::ready<U>(*z)` if `x` is `Value(z)`.
+Write the arms in declaration order. Parenthesize a comparison or
+conjunction used as a Boolean arm value.
 
 For an enum without its own `Drop`, Click matches the active variant
 and combines the requirements of its fields. This applies recursively
@@ -3525,18 +3591,89 @@ to `Option`, `Result` and crate enums. At an enum with its own `Drop`,
 the consuming method takes over.
 It checks the method call and destruction of the resulting fields.
 For example, `parcels` proves both conditions for a `Pair` but only
-one for an `Item`. A second collection along the same ownership path,
-as in `Vec<Option<Vec<Cleanup<T>>>>`, still needs a separate rule for
-its own live indices and is refused.
+one for an `Item`.
 
-Each consuming method reached by vector cleanup can have zero or more
-`requires` clauses. Each must be `true`, `false` or a comparison of
-`self` by `==` or `!=` with a fully qualified fieldless variant of its
-type. If the type resource is empty, add `ensures true;` to give the
-method a body-safety claim. The vector supplies only the element's
-type resource. Click refuses cleanup that requires additional resources,
-an abstract generic drop that would hide the method, or an `unwrap_or`
-that could discard an argument requiring custom cleanup.
+Each nested vector contributes its own live indices. For
+`Vec<Option<Vec<Cleanup<V>>>>`,
+[`nested_batch`](https://github.com/clicklang/click/blob/master/design/charon-trial/composable-drop/slot.click)
+matches `vec::get(a, j)` for each `j < vec::len(a)`. A present row
+requires the consuming contract at `vec::get(row, k)` for each
+`k < vec::len(row)`. Neither `None` nor an empty row needs evidence
+about a `Cleanup` value. Quantify `k` and the inner `z: Box<V>` outside the
+match because each arm needs a Boolean value. Keep the row length
+inside `Some`, where the row is in scope. A contract can name the whole
+operation instead, as in `groups`.
+
+In `packed_row`, `observe` exposes the box inside a `Value` while
+leaving the owner folded. The fact `before_move` records readiness
+and separation from both local vector slots before the first push.
+Each `push` moves its input intact.
+Use the preserved contents to prove readiness at the live index.
+Fold the option around the current row before moving it into the
+outer vector. In `recover_row`,
+`remove(0)` transfers the entire first slot to the result. Its row may
+contain `Pending`. The proof shows that the only remaining slot is `None`.
+
+A by-value consuming contract can state `consumes` for its own type
+resource or use the default transfer. Its `requires` clauses give the
+conditions to prove at each live value. Its own proof checks all
+postconditions. If the type resource is empty, add `ensures true;` to
+give the method a body-safety claim. A separately owned memory location
+needs an explicit memory contract. A collection cannot supply that
+permission on behalf of an element.
+
+### Generic destructor effects
+
+Prove a generic function once, with the type parameter abstract. At an
+explicit `drop(x)`, an overwrite or scope exit, prove the preconditions
+of the selected function for the current value. For abstract `T` this is
+[`mem::drop<T>`](library/index.md#memdropt). It consumes `T(x)` and
+requires `Destruct::ready<T>(x)`. Possessing the resource alone proves
+nothing about readiness. The [contract for `discard<T>`](https://github.com/clicklang/click/blob/master/design/charon-trial/destructor-effects/values.click)
+states both `consumes T(x);` and `requires Destruct::ready<T>(x);`.
+
+`Destruct::ready<T>(x)` is an opaque Boolean operation in this proof.
+Use an explicit type argument. Callers receive exactly the declared
+contract specialized at the supplied types. A scalar or `Copy` type
+needs no readiness proof. For a known owner the operation expands to
+the value preconditions of its consuming contract, including those of
+the active children described [above](#dropping-owned-elements).
+The operation itself transfers no resources and grants no memory access.
+
+The two clauses specialize independently. At `T = u32`, `consumes T(x)`
+transfers nothing. At an enum with no owned fields but a guarded destructor,
+it still transfers nothing and the caller must prove the guard for `x`.
+
+In the [Rust source](https://github.com/clicklang/click/blob/master/design/charon-trial/destructor-effects/values.rs)
+and [proof](https://github.com/clicklang/click/blob/master/design/charon-trial/destructor-effects/values.click),
+`Cleanup<T>::Pending` panics on drop. For `Cleanup<T>::Ready(p)`,
+the `Drop::drop` contract requires and preserves `Destruct::ready<T>(*p)`.
+The consuming method uses that postcondition to destroy the boxed value.
+A caller only needs readiness of the actual payload.
+
+| Call | Caller obligation |
+| --- | --- |
+| `pass(v)` | Transfer the vector. The result owns it, even if it contains a pending value. |
+| `swap(a, b)` | Provide the two initialized mutable places. Either can hold pending values. |
+| `discard(v)` | Transfer the vector and establish the full consuming precondition at each live `Some(x)`. |
+| `keep_first(b, a)` | Provide the consuming precondition for `a` alone. The result is `b`. |
+| `choose(a, b, keep_b)` | If `keep_b` holds, prove readiness of `a`. Otherwise prove readiness of `b`. |
+
+`clear` spells out the live-index and variant conditions for
+`Vec<Option<Cleanup<T>>>`. `select` uses the equivalent
+`Destruct::ready<Vec<Option<destructor_effects::Cleanup<T>>>>(a)`.
+`Option::unwrap_or` and `Result::unwrap_or` likewise require readiness
+of the fallback only on the branch that discards it. On `Err(e)`,
+`Result::unwrap_or` requires readiness of `e` and returns the fallback.
+Callers use the written preconditions even when the body is available.
+Omitting one from `discard` fails when checking its own body. Adding
+one to `pass` obligates its callers even though the body only moves `x`.
+
+A by-value record combines the requirements of its fields. In
+`clear_wrapper` the first `step()` enters the function before matching
+`v.field`. The move into the argument slot copies the record. Separate
+the slot from the live box and use the copy's footprint to show that
+`*b == old(*b)`. This preserves the payload's readiness through the move.
 
 ## Borrow and proof boundary
 

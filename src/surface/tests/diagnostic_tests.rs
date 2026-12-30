@@ -4396,7 +4396,10 @@ fn failed_branch_interface_retains_its_arm_and_written_requirement() {
             assert!(!trace.contains(&format!("{other} arm")), "{trace}");
             let written = error
                 .unresolved_requirement()
-                .and_then(|requirement| requirement.surface.as_ref())
+                .and_then(|requirement| match requirement.surface.as_ref()? {
+                    crate::surface::RequirementSurface::ToLower(surface) => Some(surface),
+                    _ => None,
+                })
                 .expect("the interface failure must retain its written requirement");
             assert_eq!(
                 crate::surface::printing::source_click_proposition(written),
@@ -5127,6 +5130,42 @@ fn a_range_over_a_function_pointer_is_a_type_error() {
 }
 
 #[test]
+fn a_held_resource_that_cannot_be_read_at_the_exit_is_a_classified_refusal() {
+    // The resource owns its allocation through a pointer that the call may
+    // have freed, so its facts cannot be read where the function returns.
+    let c = "struct box { int *p; };\n\
+        void op(struct box *b);\n\
+        int f(struct box *b) { op(b); return 0; }\n";
+    let source = r#"verifying "t.c";
+        resource st(b: struct box*) {
+            let q: int32* where b->p == q - 1;
+            owns b->p;
+            owns b->p[0..2];
+            owns allocation(q - 1, 8);
+        }
+        extern void op(struct box* b) { owns st(b); }
+        int32 f(struct box* b) {
+            owns st(b);
+            ensures 0 == 0;
+        } by {
+            unfold(st(b));
+            fold(st(b));
+            step(op);
+            step_until(function.exit);
+            close();
+        }
+    "#;
+    let error = verify_c_sources(source, &[("t.c", c)]).unwrap_err();
+    let report = error.report();
+    assert!(
+        report.contains("use of a pointer into a freed allocation"),
+        "{report}"
+    );
+    assert!(!report.contains("internal error"), "{report}");
+    assert!(!report.contains("did not classify"), "{report}");
+}
+
+#[test]
 fn a_selected_function_without_a_c_definition_is_a_classified_refusal() {
     // Selecting a function for verification walks the calls it requires. A
     // contract for a prototype-only function, and a call to one with no
@@ -5542,5 +5581,32 @@ fn an_entry_clause_with_an_unstated_address_is_a_contract_error() {
         );
         verify(&format!("requires viewable(a[0..3]); {clause}"))
             .unwrap_or_else(|error| panic!("{}", error.report()));
+    }
+}
+
+/// `i * 16` overflows when `i` is 2^59. The facts make `i` a constant, so the
+/// step says so itself, with nothing left for a search to try.
+#[test]
+fn an_overflow_of_known_constants_is_refused_without_a_search() {
+    let c_source = "struct pair { long a; long b; };
+        int f(unsigned long i) { struct pair p[4]; void *t = p + i; return 0; }";
+    for (bound, refusal) in [
+        ("i == 576460752303423488u64", "signed overflow"),
+        ("i == 1152921504606846976u64", "signed overflow"),
+        (
+            "i == 576460752303423487u64",
+            "pointer arithmetic left the pointed-to object",
+        ),
+    ] {
+        let click = format!(
+            "verifying \"x.c\"; int32 f(uint64 i) {{ requires {bound}; ensures result == 0; }}"
+        );
+        let error = verify_c_sources(&click, &[("x.c", c_source)])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("produced undefined behavior") && error.contains(refusal),
+            "{bound}: {error}"
+        );
     }
 }

@@ -1,0 +1,160 @@
+//! Scoped interference on an invariant. The folded instance supplies the
+//! identity and the footprint. Its child is exposed only for the selected
+//! atomic call. Both the path and the cell must match when the scope ends.
+use super::*;
+use crate::kernel::{InstanceAccess, model_fields::MintId};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub(in crate::kernel) struct SharedOpening {
+    parent: InstanceId,
+    child: InstanceId,
+    performed: bool,
+}
+
+impl ExecutionState {
+    /// The sample exposed at the input of the current atomic operation.
+    /// Its post-state and a folded loan have no such input.
+    pub fn shared_opening_sample(&self) -> Option<(InstanceId, MintId)> {
+        let opening = self.shared_opening?;
+        if opening.spent() {
+            return None;
+        }
+        let cell = self.resources().owned_instance(opening.child)?;
+        let introduction = cell.introduction()?;
+        if introduction.minted_by != ModelMint::SharedOpening {
+            return None;
+        }
+        Some((opening.child, introduction.mint_id?))
+    }
+}
+
+impl SharedOpening {
+    pub(super) fn perform(
+        mut self,
+        interface: &FunctionContractInterface,
+        bindings: &ResourceBindings,
+    ) -> Result<Self, &'static str> {
+        if self.performed {
+            return Err("only one atomic call is permitted in a shared opening");
+        }
+        let [input] = interface.resource_requires() else {
+            return Err("a shared opening requires one atomic input");
+        };
+        if input.instance_access() != InstanceAccess::Atomic {
+            return Err("the selected operation has no atomic guarantee");
+        }
+        if input
+            .instance_identity()
+            .and_then(|id| bindings.instance(id))
+            != Some(self.child)
+        {
+            return Err("the atomic operation must use the opened invariant's cell");
+        }
+        self.performed = true;
+        Ok(self)
+    }
+
+    pub(in crate::kernel) fn spent(self) -> bool {
+        self.performed
+    }
+}
+
+pub(in crate::kernel) fn open_shared_instance(
+    state: &ExecutionState,
+    instance: &ResourceInstance,
+    definition: &CompositeResourceDefinition,
+    definitions: &[CompositeResourceDefinition],
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> Result<ResourceInstanceRewriteResult, ResourceRewriteRefusal> {
+    if state.shared_opening.is_some() {
+        return Err("a shared opening cannot contain another opening".into());
+    }
+    state
+        .check_shared_input(instance)
+        .map_err(|_| "the selected shared loan is not live")?;
+    let [slot] = definition.children.as_slice() else {
+        return Err("a shared invariant requires one cell".into());
+    };
+    let leaf = child_composite_definition(definition, definitions, slot)?;
+    let schema = leaf
+        .instance_field_schema()
+        .ok_or("the shared cell has no model")?;
+    let folded = ResourceFact::own(Resource::Instance(instance.clone()));
+    let (support, _) = state
+        .resources()
+        .unique_owned_occurrence_for_fact(&folded)
+        .ok_or("a shared opening requires the exact parent occurrence")?;
+    let child = crate::kernel::model_fields::opened_child_identity(support, &slot.name)
+        .ok_or("too many exposed child instances in this verification")?;
+    // The fresh value is observable at the call's entry, on its supplied
+    // child. The parent has no stable fields a proof could refer to.
+    let site = ModelFieldMintSite {
+        identity: child,
+        minted_by: &ModelMint::SharedOpening,
+        minted_at: state.program_point().id(),
+        mint_id: MintId::next(),
+    };
+    let (fields, origins) = arbitrary_resource_instance_fields(schema, site, budget)
+        .map_err(|_| "could not allocate a fresh model for this shared opening")?;
+    let mut fresh = instance.clone().introduced(site.introduction());
+    fresh.fields = fields;
+    let mut result = rewrite_resource_instance_selecting_children_unspelled(
+        state,
+        instance,
+        definition,
+        definitions,
+        assumptions,
+        InstanceBodyOperation::OpenShared(&fresh),
+        Some(&[(slot.name.clone(), child)]),
+    )?;
+    result.state.record_mint(Some(site.mint_id), origins);
+    result.state.shared_opening = Some(SharedOpening {
+        parent: instance.identity(),
+        child,
+        performed: false,
+    });
+    Ok(result)
+}
+
+pub(in crate::kernel) fn close_shared_instance(
+    state: &ExecutionState,
+    instance: &ResourceInstance,
+    definition: &CompositeResourceDefinition,
+    definitions: &[CompositeResourceDefinition],
+    assumptions: &PureFactContext,
+) -> Result<ResourceInstanceRewriteResult, ResourceRewriteRefusal> {
+    let Some(opening) = state.shared_opening else {
+        return Err("the shared invariant is not open".into());
+    };
+    if opening.parent != instance.identity() || !opening.performed {
+        return Err("a shared opening must contain one atomic call on its own cell".into());
+    }
+    state
+        .check_shared_input(instance)
+        .map_err(|_| "the selected shared loan is not live")?;
+    let cell = state
+        .resources()
+        .owned_instance(opening.child)
+        .ok_or("the atomic call must return the selected cell")?;
+    // At entry we checked a single opaque child with Parent(0). Fold the
+    // very same invariant at its updated value, including every body fact.
+    let mut restored = instance.clone();
+    restored.fields = cell.fields.clone();
+    let mut result = rewrite_resource_instance_selecting_children_unspelled(
+        state,
+        &restored,
+        definition,
+        definitions,
+        assumptions,
+        InstanceBodyOperation::CloseShared,
+        None,
+    )?;
+    result.state.shared_opening = None;
+    Ok(result)
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("../../scaling_tests/kernel/functions/shared_invariants.rs");
+}

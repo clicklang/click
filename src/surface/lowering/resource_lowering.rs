@@ -446,7 +446,8 @@ pub(in crate::surface) fn initial_call_state(
         let memory = state
             .memory()
             .clone()
-            .with_uninitialized_object(destination, layout.size_bytes());
+            .with_uninitialized_object(destination, layout.size_bytes())
+            .distrusting_written_claims();
         state = state.with_memory(memory);
     }
     if parameters
@@ -517,8 +518,13 @@ pub(in crate::surface) fn initial_call_state(
         constructed,
         parameter_binding,
     )?;
-    let (memory, unplaced_padding) =
-        mark_uninitialized_resource_memory(memory, &state, requires, parameter_binding)?;
+    let (memory, unplaced_padding) = mark_uninitialized_resource_memory(
+        memory,
+        &state,
+        requires,
+        parameter_binding,
+        spec_definitions,
+    )?;
     let state = state.with_function_entry_memory(memory);
     // Resource endpoints are named under the entry's declared pure premises.
     // Calls still discharge these requirements before transferring ownership.
@@ -827,9 +833,9 @@ pub(in crate::surface) fn visit_struct_object_cells(
     mut memory: SymbolicMemory,
     mut visit: impl FnMut(SymbolicMemory, Address, ProgramType) -> SymbolicMemory,
 ) -> SymbolicMemory {
-    for (_, offset_bytes, interface_type) in layout.typed_leaf_fields() {
+    for (_, offset, interface_type) in layout.typed_leaf_fields() {
         memory = visit_typed_cells(
-            element_pointer.offset_by_bytes(offset_bytes),
+            element_pointer.offset_by_layout(offset),
             interface_type.to_kernel_type(),
             memory,
             &mut visit,
@@ -938,15 +944,30 @@ type UnplacedPadding = BTreeMap<usize, Vec<Option<crate::kernel::ObjectPadding>>
 /// entry's facts allow it to read, so its place is not known yet. Its padding
 /// is returned by the requirement's index, one entry for each segment, to be
 /// marked where the clause itself is lowered.
+///
+/// The start of an uninitialized clause, such as `p + (j + 1)`, may denote an
+/// address only under the function's `requires`. They are lowered once, and only
+/// for such a clause; they discharge its conditions and do not change the start.
 fn mark_uninitialized_resource_memory(
     mut memory: SymbolicMemory,
     state: &ExecutionState,
     requires: &[Requirement],
     parameter_binding: ParameterBinding<'_>,
+    spec_definitions: SpecDefinitions<'_>,
 ) -> Result<(SymbolicMemory, UnplacedPadding), ClickError> {
     let mut entry_frame = ExecutionState::new();
     entry_frame.keep_memory_of(state);
     let mut unplaced = UnplacedPadding::new();
+    let premises = std::cell::LazyCell::new(|| {
+        crate::surface::verification::assumptions_from_propositions(
+            &crate::surface::proof::available_initial_requirement_propositions(
+                requires,
+                parameter_binding,
+                state,
+                spec_definitions,
+            ),
+        )
+    });
     for (index, requirement) in requires.iter().enumerate() {
         let Requirement::Resource(resource) = requirement else {
             continue;
@@ -989,52 +1010,64 @@ fn mark_uninitialized_resource_memory(
                 .clone()
                 .with_function_entry_memory(memory.clone());
             let element_width = segment_cell_width(segment)?;
-            let (start, span) =
-                match evaluate_requirement_segment(parameter_binding, &state, segment) {
-                    Ok(evaluated) => {
-                        let (start, end) = evaluated.range.retained_bounds();
-                        let span = match (
-                            start.operand_view().written_input_view().written_word32(),
-                            end.operand_view().written_input_view().written_word32(),
-                        ) {
-                            (Some(start), Some(end)) => {
-                                // Bounds are signed: `p[-2..0]` holds two cells.
-                                let (start, end) = (start as i32, end as i32);
-                                if end <= start {
-                                    continue;
-                                }
-                                end.abs_diff(start)
-                                    .checked_mul(element_width)
-                                    .ok_or_else(|| {
-                                        ClickError::new(
-                                            "`uninitialized` segment overflows byte count",
-                                        )
-                                    })?
+            let start_under = |premises: &PureFactContext| {
+                evaluate_requirement_segment_start(
+                    parameter_binding,
+                    &state,
+                    segment,
+                    element_width,
+                    premises,
+                )
+            };
+            let evaluated = evaluate_requirement_segment(parameter_binding, &state, segment)
+                .or_else(|message| match start_under(&PureFactContext::new()) {
+                    Ok(_) => Err(message),
+                    Err(_) => evaluate_requirement_segment_under(
+                        parameter_binding,
+                        &state,
+                        segment,
+                        &premises,
+                    ),
+                });
+            let (start, span) = match evaluated {
+                Ok(evaluated) => {
+                    let (start, end) = evaluated.range.retained_bounds();
+                    let span = match (
+                        start.operand_view().written_input_view().written_word32(),
+                        end.operand_view().written_input_view().written_word32(),
+                    ) {
+                        (Some(start), Some(end)) => {
+                            // Bounds are signed: `p[-2..0]` holds two cells.
+                            let (start, end) = (start as i32, end as i32);
+                            if end <= start {
+                                continue;
                             }
-                            _ => SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN,
-                        };
-                        let start = evaluated.written_start_pointer();
-                        (start, span)
-                    }
-                    // Wide bounds, such as `buffer[0..size]` with a `uint64`
-                    // size: mark from the start, or from the base, which covers
-                    // the segment.
-                    Err(_) => {
-                        let start = evaluate_requirement_segment_start(
-                            parameter_binding,
-                            &state,
-                            segment,
-                            element_width,
-                        )
+                            end.abs_diff(start)
+                                .checked_mul(element_width)
+                                .ok_or_else(|| {
+                                    ClickError::new("`uninitialized` segment overflows byte count")
+                                })?
+                        }
+                        _ => SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN,
+                    };
+                    let start = evaluated.written_start_pointer();
+                    (start, span)
+                }
+                // Wide bounds, such as `buffer[0..size]` with a `uint64`
+                // size: mark from the start, or from the base, which covers
+                // the segment.
+                Err(_) => {
+                    let start = start_under(&PureFactContext::new())
+                        .or_else(|_| start_under(&premises))
                         .map_err(|message| {
                             ClickError::new(format!(
                                 "could not lower `{}`: {message}",
                                 crate::surface::diagnostics::describe_contract_segment(segment)
                             ))
                         })?;
-                        (start, SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN)
-                    }
-                };
+                    (start, SymbolicMemory::UNBOUNDED_UNWRITTEN_SPAN)
+                }
+            };
             memory = memory.with_uninitialized_object(start, span);
         }
     }
@@ -1286,6 +1319,26 @@ pub(in crate::surface) fn folded_matched_instance_note(
     )
 }
 
+/// `segment` with its `uint64` literal bounds written as `int32` ones, when both
+/// fit.
+fn with_int32_literal_bounds(segment: &ContractSegment) -> Option<ContractSegment> {
+    let narrow = |bound: &ProgramExpression| {
+        let value = bound
+            .machine_word(crate::kernel::MachineIntegerType::UInt64)?
+            .uint64_constant()?;
+        let value = i32::try_from(value).ok()?;
+        Some(crate::kernel::program_expression::int32_literal(
+            value as u32,
+        ))
+    };
+    let (start, end) = (narrow(&segment.start)?, narrow(&segment.end)?);
+    Some(ContractSegment {
+        start,
+        end,
+        ..segment.clone()
+    })
+}
+
 fn materialize_access_segment_cells(
     mut memory: SymbolicMemory,
     entry_frame: &ExecutionState,
@@ -1343,6 +1396,9 @@ fn materialize_access_segment_cells(
         }
         return Ok(memory);
     }
+    // Constant `uint64` bounds name the same cells as the same `int32` ones.
+    let narrowed = with_int32_literal_bounds(source_segment);
+    let source_segment = narrowed.as_ref().unwrap_or(source_segment);
     let Ok(segment) = evaluate_requirement_segment(parameter_binding, &state, source_segment)
     else {
         return Ok(memory);
@@ -2175,6 +2231,7 @@ impl ClauseLowering<'_> {
             self.entry_state,
             self.state,
             self.result,
+            self.parameters.definitions,
         )
         .map_err(|error| error.with_context("could not lower declared resource quantity"))?;
         stored_resource_quantity(quantity)
@@ -2448,6 +2505,7 @@ impl ClauseLowering<'_> {
                             entry_state,
                             state,
                             result,
+                            clause_parameters.definitions,
                         )
                     }
                     .map_err(|error| {
@@ -2455,6 +2513,7 @@ impl ClauseLowering<'_> {
                             "could not lower resource `{name}` argument {index}"
                         ))
                     })?;
+                    let value = value.widened_resource_argument(parameter_type.to_kernel_type());
                     let matches_type =
                         if name == ResourceFact::ALLOCATION_RESOURCE_NAME && index == 0 {
                             resource_value_matches_allocation_pointer(&value)
@@ -2661,6 +2720,7 @@ fn evaluate_resource_argument_with_state(
     entry_state: &ExecutionState,
     state: &ExecutionState,
     result: Option<FixedStateResult<'_>>,
+    definitions: Option<SpecDefinitions<'_>>,
 ) -> Result<crate::kernel::ExecutionValue, ClickError> {
     if retained_state == crate::kernel::ResourceStateSource::Entry {
         let (direct, _) =
@@ -2677,10 +2737,10 @@ fn evaluate_resource_argument_with_state(
                     at_exceptional_exit: false,
                     recorded_states: &RecordedStates::new(),
                 },
-                SpecDefinitions::without_structs(
+                definitions.unwrap_or(SpecDefinitions::without_structs(
                     &PredicateEnvironment::new(&[]),
                     &ClickFunctionEnvironment::new(&[]),
-                ),
+                )),
                 &BTreeSet::new(),
             )
             .map_err(ClickError::new)?;
@@ -2693,6 +2753,7 @@ fn evaluate_resource_argument_with_state(
         contract_environment,
         state,
         result,
+        definitions,
     )
 }
 
@@ -2745,6 +2806,12 @@ pub(in crate::surface) fn resource_argument_to_typed_program_expression(
         return Ok(crate::kernel::program_expression::typed_pointer_value(
             Address::null(),
             parameter_type.to_kernel_type(),
+        ));
+    }
+    // A literal takes its parameter's integer type, as a predicate's does.
+    if let Some(literal) = crate::surface::validation::literal_at(argument, parameter_type) {
+        return Ok(crate::kernel::program_expression::checked_integer_literal(
+            literal,
         ));
     }
     // A nested enum payload is a logical value in a match pattern. Its
@@ -2848,6 +2915,19 @@ pub(in crate::surface) fn resource_argument_has_division(argument: &SyntaxTerm) 
         ) || input.any_child(has)
     }
     has(AnalysisInput::Term(argument))
+}
+
+/// Whether a resource argument steps a struct pointer, `bx(a + 1)`. The step
+/// is as wide as the struct, which only the specification lowering knows: the
+/// C evaluator meets such a step already written in bytes.
+pub(in crate::surface) fn resource_argument_steps_a_record(
+    argument: &SyntaxTerm,
+    parameter_type: InterfaceType,
+) -> bool {
+    parameter_type
+        .pointee()
+        .is_some_and(|pointee| pointee.struct_name().is_some())
+        && matches!(argument, SyntaxTerm::Add(..) | SyntaxTerm::Subtract(..))
 }
 
 pub(in crate::surface) fn resource_argument_source(
@@ -3030,6 +3110,7 @@ pub(in crate::surface) fn resource_argument_to_program_expression(
         | SyntaxTerm::RegionResult(_)
         | SyntaxTerm::RegionAllocation(_)
         | SyntaxTerm::RegionParameter { .. }
+        | SyntaxTerm::RegionResource { .. }
         | SyntaxTerm::At { .. }
         | SyntaxTerm::If { .. }
         | SyntaxTerm::RangeFold { .. }
@@ -3109,6 +3190,7 @@ fn lower_resource_segment_with_values(
             contract_environment,
             state,
             result,
+            None,
         ),
         None => crate::surface::proof::evaluate_resource_fragment_through_kernel(
             expression,
@@ -3167,12 +3249,16 @@ fn lower_resource_segment_with_values(
     };
     let base_value = base;
     // A clause through a member pointer may not claim past the member
-    // (`design/pointer-subobject-bounds.md`, D1). Constant bounds are
-    // refused here by name; the kernel decides the rest when it checks
-    // the step.
+    // (`design/pointer-subobject-bounds.md`, D1). Constant bounds at
+    // a constant place in the member are refused here by name. The kernel
+    // decides the rest, such as `p->a[i]`, when it checks the step, where the
+    // contract's facts about `i` are known.
     let refuse_past_bounds = |range: MemoryRange| {
         let (start, end) = range.retained_bounds();
-        if start.as_const().is_none() || end.as_const().is_none() {
+        if start.as_const().is_none()
+            || end.as_const().is_none()
+            || !base_value.is_constant_distance_into_bounds()
+        {
             return Ok(range);
         }
         match crate::kernel::memory_range_bounds_refusal(
@@ -3763,7 +3849,7 @@ pub(in crate::surface) fn set_resource_record_layout(
         .map(|(_, offset, ty)| {
             let ty = ty.to_kernel_type();
             let (ty, count) = ty.flat_array_parts().unwrap_or((ty, 1));
-            (offset, ty, count)
+            (offset.concrete(), ty, count)
         })
         .collect();
     fields.sort_by_key(|&(offset, _, _)| offset);

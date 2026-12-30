@@ -1,1 +1,0 @@
-int f(int *n, int *d, int *slot, int *r) { *n = 2; *r = 1; return 1; }

@@ -400,6 +400,10 @@ pub(super) struct StatedEndpoints {
 #[derive(Clone, Default)]
 struct StatedIndex {
     endpoints: PersistentMap<u64, StatedEndpoints>,
+    /// The pointers an endpoint is computed from by an index, each with those
+    /// endpoints: `q` with `q + i` for `r == q + i`. No other lookup from `q`
+    /// alone reaches `r`.
+    indexed_from: PersistentMap<Address, PersistentSet<Address>>,
     /// The padded objects whose starts `endpoints` files beside the pointers
     /// of equalities: a clause may name one by a load no equality mentions.
     padded: PaddedObjectMap,
@@ -1308,6 +1312,11 @@ impl TermClasses {
         map.remove(&moved);
     }
 
+    /// Whether any class retains a sum its members are equal to.
+    pub(super) fn retains_sums(&self) -> bool {
+        !self.additive_addresses.is_empty() || !self.additive_offsets.is_empty()
+    }
+
     pub(super) fn additive_address(&self, id: u64) -> Option<Address> {
         self.additive_addresses
             .get(&self.root(id))
@@ -1957,6 +1966,25 @@ impl TermClasses {
                 .endpoints
                 .insert(root, endpoints);
         }
+    }
+
+    pub(super) fn record_indexed_from(&mut self, root: &Address, pointer: &Address) {
+        let mut pointers = self.indexed_from(root).cloned().unwrap_or_default();
+        if !pointers.contains(pointer) {
+            pointers = pointers.with_value(pointer.clone());
+            Arc::make_mut(&mut self.stated)
+                .indexed_from
+                .insert(root.clone(), pointers);
+        }
+    }
+
+    /// The endpoints computed from `root` by an index.
+    pub(super) fn indexed_from(&self, root: &Address) -> Option<&PersistentSet<Address>> {
+        self.stated.indexed_from.get(root)
+    }
+
+    pub(super) fn has_indexed_endpoints(&self) -> bool {
+        !self.stated.indexed_from.is_empty()
     }
 
     pub(super) fn has_stated_endpoints(&self) -> bool {

@@ -141,6 +141,67 @@ fn provisional_ensure_loadability_work_ignores_unrelated_facts() {
 }
 
 #[test]
+fn specializing_an_ensure_does_not_index_unrelated_call_facts() {
+    // Even a pure predicate lowers with its canonical state argument.
+    let named = |name: &str| Proposition::Predicate {
+        name: name.into(),
+        arguments: vec![Term::ExecutionState(Box::new(ExecutionState::new()))],
+    };
+    let clause = |name: &str| SpecProposition::Predicate {
+        name: name.into(),
+        arguments: vec![],
+        resource_state_dependent: false,
+        resource_snapshot: None,
+    };
+    let ensure = SpecProposition::Implies(Box::new(clause("ready")), Box::new(clause("sent")));
+    let function = program_function(
+        ProgramType::Void,
+        "publish_if_ready",
+        vec![],
+        program_return(program_void_value()),
+    )
+    .with_contract(vec![], vec![ensure], vec![], vec![], true);
+    let state = ExecutionState::new();
+    let samples = [1, 8, 64, 512].map(|size| {
+        let mut base = PureFactContext::new();
+        for i in 0..size {
+            base = base.assume_proposition(named(&format!("other{i}")));
+        }
+        [false, true].map(|ready| {
+            let context = if ready {
+                base.clone().assume_proposition(named("ready"))
+            } else {
+                base.clone()
+            };
+            let mut facts = ExecutionFacts::new();
+            let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+                add_verified_function_ensure_facts(
+                    &mut facts,
+                    &[],
+                    &state,
+                    &state,
+                    &function,
+                    &context,
+                    &mut ExecutionBudget::new(),
+                )
+            });
+            result.unwrap();
+            assert!(
+                facts
+                    .iter()
+                    .any(|f| matches!(f.proposition(), Proposition::Implies(..)))
+            );
+            assert_eq!(
+                facts.iter().any(|f| f.proposition() == &named("sent")),
+                ready
+            );
+            work
+        })
+    });
+    assert_eq!(samples, [samples[0]; 4]);
+}
+
+#[test]
 fn each_postcondition_reads_only_its_new_call_facts() {
     let state = ExecutionState::new();
     let literal =

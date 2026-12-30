@@ -642,6 +642,66 @@ theorem preserve_fold() {
     }
 
     #[test]
+    fn a_rewritten_call_to_an_equality_selects_the_arm_it_guards() {
+        // `s[0u64]` keeps `g` from being computed at once, so the proof
+        // rewrites the guard `m(v)` by `m`'s definition.
+        let source = r#"spec enum V { Arg(any), }
+function m(v: V) -> Bool { match v { V::Arg(p) => tag(p) == type(int32), } }
+function g(s: uint8[], v: V) -> uint64 {
+    if m(v) { if s[0u64] == 9u8 { 1u64 } else { 2u64 } } else { 3u64 }
+}
+function h(s: uint8[], v: V) -> V {
+    if m(v) { if s[0u64] == 9u8 { v } else { V::Arg(pack(0u8)) } } else { V::Arg(pack(1u8)) }
+}
+theorem equal_tags(s: uint8[], x: int32) {
+    requires s[0u64] == 9u8;
+    ensures h(s, V::Arg(pack(x))) == V::Arg(pack(x)) by { close(); }
+    ensures g(s, V::Arg(pack(x))) == 1u64 by { close(); }
+}
+theorem different_tags(s: uint8[], x: uint32) {
+    requires s[0u64] == 9u8;
+    ensures h(s, V::Arg(pack(x))) == V::Arg(pack(1u8)) by { close(); }
+    ensures g(s, V::Arg(pack(x))) == 3u64 by { close(); }
+}"#;
+        let rows = capture(|| {
+            crate::surface::verify_c_sources(source, &[]).unwrap();
+        });
+        assert!(
+            rows.iter()
+                .any(|row| row.starts_with("same\tgoal\t") && row.contains("\trewrite\t")),
+            "{rows:#?}"
+        );
+        assert!(
+            rows.iter().all(|row| !row.starts_with("differs\t")),
+            "{rows:#?}"
+        );
+    }
+
+    #[test]
+    fn a_rewritten_algebraic_equality_keeps_its_boolean_value() {
+        let source = r#"function p<T>(x: T) -> Bool { true }
+
+theorem reflexive_guard<T>(x: T, y: T) {
+    requires p(y);
+    requires x == y;
+    ensures p(y) == (if x == y { true } else { false }) by {
+        rewrite(x, y);
+        close();
+    }
+}"#;
+        let rows = capture(|| {
+            crate::surface::verify_c_sources(source, &[]).unwrap();
+        });
+        assert!(
+            rows.iter()
+                .any(|row| row.starts_with("same\tgoal\tcondition:BoolEqual\t")
+                    && row.contains("\trewrite\twritten\t")
+                    && row.contains("if y == y")),
+            "{rows:#?}"
+        );
+    }
+
+    #[test]
     fn closed_integer_and_algebraic_conditionals_round_trip() {
         let c = r#"int32 int_if(int32 x) { return x; }
 int32 alg_if(int32 x) { return x; }
@@ -1183,8 +1243,10 @@ pass
     #[test]
     fn a_rewritten_word_through_a_loaded_address_keeps_its_version() {
         let records = round_trip_records(
-            "a_parent_word_frames_across_a_child_store_in_a_loop.md",
-            include_str!("../../../mdtests/a_parent_word_frames_across_a_child_store_in_a_loop.md"),
+            "a_parent_word_frames_when_the_loop_addresses_its_pointer.md",
+            include_str!(
+                "../../../mdtests/a_parent_word_frames_when_the_loop_addresses_its_pointer.md"
+            ),
         );
         let comparison = records.iter().find(|row| {
             row[1] == "goal"
@@ -2169,6 +2231,24 @@ void caller(struct node* child, int32* slot) {
     }
 
     #[test]
+    fn the_facts_of_an_opened_body_round_trip_beside_unwritten_memory() {
+        // The body's `defined(*p)` spoke of the memory before `unfold` said
+        // which of its bytes are written, which no point names.
+        let records = round_trip_records(
+            "a_body_opened_beside_unwritten_memory_states_its_facts_there.md",
+            include_str!(
+                "../../../mdtests/a_body_opened_beside_unwritten_memory_states_its_facts_there.md"
+            ),
+        );
+        let opened = records
+            .iter()
+            .filter(|row| row[2] == "MemoryReadDefined" && row[4] == "unfold")
+            .collect::<Vec<_>>();
+        assert!(!opened.is_empty(), "{records:#?}");
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
     fn member_addresses_keep_the_load_or_binder_that_names_the_parent() {
         for (name, source, member) in [
             (
@@ -2298,6 +2378,144 @@ void check(struct link* node, struct sized* other) {
                 && fields[7].starts_with("exists (k: int32)")),
             "{records:#?}"
         );
+    }
+
+    /// Asserts that every record round-trips and that `raised` was written.
+    fn assert_round_trips(records: &[Vec<String>], raised: &[&str]) {
+        for raised in raised {
+            assert!(
+                records.iter().any(|row| row[7].contains(raised)),
+                "{raised}: {records:#?}"
+            );
+        }
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    /// Each float result is named by its own call, at either width, though the
+    /// first is also held by a local.
+    #[test]
+    fn a_float_call_result_raises_by_its_call() {
+        let records = round_trip_records(
+            "float_results.md",
+            r#"# Float results
+
+```c filename=float_results.c
+double same(double x) { return x; }
+float narrow(float x) { return x; }
+double twice(double x, double z) { double y = same(x); return y + same(z); }
+float once(float x) { return -narrow(x); }
+```
+
+```click
+verifying "float_results.c";
+double same(double x) { ensures result == x; }
+float narrow(float x) { ensures result == x; }
+double twice(double x, double z) { ensures result == x + z; }
+float once(float x) { ensures result == -x; }
+```
+
+```expect
+pass
+```
+"#,
+        );
+        assert_round_trips(
+            &records,
+            &[
+                "statement(0).call(same, 0).result == x",
+                "statement(1).call(same, 0).result == z",
+                "statement(0).call(narrow, 0).result == x",
+            ],
+        );
+    }
+
+    /// Before its declaration runs, `i` is named by its storage, which a
+    /// predicate argument reads at the parameter's type, not as bytes.
+    #[test]
+    fn a_predicate_argument_keeps_the_type_of_unnamed_storage() {
+        let records = round_trip_records(
+            "a_proof_may_address_a_local_another_function_shares_the_name_of.md",
+            include_str!(
+                "../../../mdtests/a_proof_may_address_a_local_another_function_shares_the_name_of.md"
+            ),
+        );
+        assert_round_trips(
+            &records,
+            &["ok2((\"s.c\"::g.local(0).storage(implicit) as (int32 *)))"],
+        );
+    }
+
+    /// Rewriting `f as int32` to its value beside a `uint32` conditional
+    /// states a machine equality of the two words. The conditional is read as
+    /// signed beside `-1`: read as unsigned, the goal would be another claim.
+    #[test]
+    fn a_constant_rewritten_beside_an_unsigned_conditional_round_trips() {
+        for (name, source, goal) in [
+            (
+                "a_wrong_scalar_if_over_a_by_value_record_field_is_refused_at_its_claim.md",
+                include_str!(
+                    "../../../mdtests/a_wrong_scalar_if_over_a_by_value_record_field_is_refused_at_its_claim.md"
+                ),
+                "0 == ((if old((p->flag as uint8)) == (0u8 as uint8) { 1u32 } else { old(p->value) }) as int32)",
+            ),
+            (
+                "a_negative_narrow_value_beside_an_unsigned_if_is_refused_at_its_claim.md",
+                include_str!(
+                    "../../../mdtests/a_negative_narrow_value_beside_an_unsigned_if_is_refused_at_its_claim.md"
+                ),
+                "-1 == ((if (f as int8) == ((-1 as int8) as int8) { 1u32 } else { v }) as int32)",
+            ),
+        ] {
+            assert_round_trips(&round_trip_records(name, source), &[goal]);
+        }
+    }
+
+    /// Rewriting `q` to `&i` in `q != 0` compares a local with null, which
+    /// its written form decides, so the goal is that truth value.
+    #[test]
+    fn a_null_test_rewritten_to_a_local_address_round_trips() {
+        let records = round_trip_records(
+            "a_fold_may_hide_the_address_of_an_unaddressed_local.md",
+            include_str!("../../../mdtests/a_fold_may_hide_the_address_of_an_unaddressed_local.md"),
+        );
+        assert_round_trips(&records, &[]);
+        assert!(!records.is_empty());
+    }
+
+    /// A `const Shape&` that refers to a `Square` holds the object's address
+    /// at the base type, so the object's own address is cast to it.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    fn a_derived_object_raises_at_its_base_class_pointer() {
+        let path = crate::workspace_root()
+            .join("mdtests/cpp_returned_polymorphic_reference_to_a_live_object.md");
+        let target = crate::inputs::load_target_inputs(&path, None).unwrap();
+        let records = capture(|| {
+            crate::surface::verify_project_functions(
+                &target.project,
+                &target.inputs.program_inputs(),
+                ["caller".to_string()],
+            )
+            .unwrap();
+        })
+        .iter()
+        .map(|line| line.split('\t').map(str::to_string).collect())
+        .collect::<Vec<Vec<String>>>();
+        assert_round_trips(
+            &records,
+            &["call(same, 0).result == (&square as (struct Shape *))"],
+        );
+    }
+
+    /// Rewriting a copied word's pointer by its equality with `q` gives it
+    /// `q`'s address and keeps the word's provenance, which `q` does not name.
+    #[test]
+    fn a_loaded_pointer_at_a_parameter_address_keeps_its_read() {
+        let records = round_trip_records(
+            "a_struct_copy_keeps_no_other_pointer_in_a_word.md",
+            include_str!("../../../mdtests/a_struct_copy_keeps_no_other_pointer_in_a_word.md"),
+        );
+        assert_round_trips(&records, &["with_address("]);
     }
 
     fn round_trip_field(name: &str, text: &str, field: usize) -> Vec<(String, String)> {
@@ -3316,6 +3534,21 @@ pass
             .collect::<Vec<_>>();
         assert!(!widened.is_empty(), "{records:#?}");
         assert!(widened.iter().all(|row| row[0] == "same"), "{widened:#?}");
+    }
+
+    /// A stored parameter read before the first statement is read where the
+    /// statement starts.
+    #[test]
+    fn a_stored_parameter_read_before_the_first_statement_has_a_name() {
+        let lines = round_trips(
+            "a_first_statement_passes_the_address_of_a_parameter.md",
+            include_str!("../../../mdtests/a_first_statement_passes_the_address_of_a_parameter.md"),
+        );
+        assert!(!lines.is_empty());
+        assert!(
+            lines.iter().all(|(result, _)| result == "same"),
+            "{lines:#?}"
+        );
     }
 
     #[test]
@@ -5682,6 +5915,37 @@ int32 keep(int32* p) {
         );
     }
 
+    /// A `T` has no known size, so byte 8 of one is its byte offset, never
+    /// `&v + 1`, which Surface refuses. The value is named by a reference and
+    /// by a pointer held in a field.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    fn a_byte_of_a_generic_value_raises_as_its_offset() {
+        let path = crate::workspace_root()
+            .join("mdtests/cpp_a_byte_of_a_generic_value_is_named_by_its_offset.md");
+        let target = crate::inputs::load_target_inputs(&path, None).unwrap();
+        let records = capture(|| {
+            // `Box<T>::run`, by its exported name.
+            crate::surface::verify_project_functions(
+                &target.project,
+                &target.inputs.program_inputs(),
+                ["__cpp_q_X6_426f783c543e_I3_run".to_string()],
+            )
+            .unwrap();
+        });
+        let raised = records
+            .iter()
+            .map(|row| row.split('\t').collect::<Vec<_>>())
+            .collect::<Vec<_>>();
+        for pointer in ["byte_offset(&v, 8)", "byte_offset(this->q, 8)"] {
+            assert!(
+                raised.iter().any(|row| row[7].contains(pointer)),
+                "{pointer}: {raised:#?}"
+            );
+        }
+        assert!(raised.iter().all(|row| row[0] == "same"), "{raised:#?}");
+    }
+
     /// A pure theorem's array names an index added to a pointer that
     /// already has one, `bytes + prefix + suffix`, as written, and an
     /// element at an index only a function names, `xs + first(xs)`.
@@ -6455,6 +6719,96 @@ struct node* list_prepend(int32 value, struct node* tail) {
             compared.iter().all(|(outcome, _)| outcome == "same"),
             "{compared:#?}"
         );
+    }
+
+    #[test]
+    fn what_an_opened_resource_contained_round_trips() {
+        // `unfold` records which bytes the body holds written before it
+        // states what the resource contained. That writes nothing, so the
+        // resource is still the one the point before it held.
+        let records = round_trip_records(
+            "a_loop_may_exchange_the_lengths_of_two_resources.md",
+            include_str!("../../../mdtests/a_loop_may_exchange_the_lengths_of_two_resources.md"),
+        );
+        let opened = records
+            .iter()
+            .filter(|row| row[2] == "ResourceContains" && row[4] == "unfold")
+            .collect::<Vec<_>>();
+        assert!(!opened.is_empty(), "{records:#?}");
+        assert!(opened.iter().all(|row| row[0] == "same"), "{opened:#?}");
+    }
+
+    #[test]
+    fn a_resource_described_before_an_unfold_at_its_point_round_trips() {
+        // `unfold(vec(v))` records which bytes the body holds written, at the
+        // point where `vec(v)` was folded. Revealing `apart(v)` there describes
+        // `vec(v)` from the point alone, and must name the state beneath the
+        // view the `unfold` left.
+        let records = round_trip_records(
+            "a_predicate_does_not_carry_a_separation_past_a_changed_length.md",
+            include_str!(
+                "../../../mdtests/a_predicate_does_not_carry_a_separation_past_a_changed_length.md"
+            ),
+        );
+        assert!(
+            records.iter().any(|row| row[4] == "reveal"
+                && row[7].contains("separate(at(statement(6).entry, vec(v))")),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
+    #[test]
+    fn what_a_returned_unwritten_resource_contains_round_trips() {
+        // The call marks the bytes its resource may hold unwritten. What the
+        // resource contains is described at the point the call reaches.
+        let records = round_trip_records(
+            "a_write_does_not_survive_a_call_that_takes_its_resource.md",
+            include_str!(
+                "../../../mdtests/a_write_does_not_survive_a_call_that_takes_its_resource.md"
+            ),
+        );
+        let returned = records
+            .iter()
+            .filter(|row| row[2] == "ResourceContains" && row[4] == "step")
+            .collect::<Vec<_>>();
+        assert!(!returned.is_empty(), "{records:#?}");
+        assert!(returned.iter().all(|row| row[0] == "same"), "{returned:#?}");
+    }
+
+    #[test]
+    fn a_defined_ensure_over_a_returned_unwritten_range_round_trips() {
+        // The ensure was lowered before the caller's memory marked what the
+        // returned resource holds unwritten, so it named a memory that its
+        // raised form, lowered where the caller continues, did not.
+        let lines = round_trip_records(
+            "a_call_returns_unwritten_bytes_reached_through_two_pointers.md",
+            include_str!(
+                "../../../mdtests/a_call_returns_unwritten_bytes_reached_through_two_pointers.md"
+            ),
+        );
+        assert!(
+            lines.iter().any(|line| line[2] == "MemoryReadDefined"),
+            "{lines:#?}"
+        );
+        assert!(lines.iter().all(|line| line[0] == "same"), "{lines:#?}");
+    }
+
+    #[test]
+    fn a_defined_fact_about_a_recorded_view_of_the_current_point_round_trips() {
+        // The unfold names a cell of the memory at the store's exit, which is
+        // still the current point. The fact is about the memory recorded
+        // there, without that name, so it is raised at that exit.
+        let lines = round_trip_records(
+            "a_recorded_exit_state_is_named_after_an_unfold.md",
+            include_str!("../../../mdtests/a_recorded_exit_state_is_named_after_an_unfold.md"),
+        );
+        assert!(
+            lines.iter().any(|line| line[2] == "MemoryReadDefined"
+                && line[7].starts_with("at(statement(1).entry, defined(")),
+            "{lines:#?}"
+        );
+        assert!(lines.iter().all(|line| line[0] == "same"), "{lines:#?}");
     }
 
     #[test]
@@ -7592,6 +7946,45 @@ void split(struct pr* p) {
         );
     }
 
+    /// A byte element of a member keeps the member's view, though a direct
+    /// cast to a byte pointer views the whole allocation.
+    #[test]
+    fn a_byte_element_of_a_member_array_keeps_the_members_view() {
+        let records = round_trip_records(
+            "member_bytes.md",
+            r#"# Member bytes
+
+```c filename=member_bytes.c
+struct cell { int len; unsigned char data[4]; int tail; };
+void fill(unsigned char *p, unsigned char v);
+int f(struct cell *s, int i) {
+    fill(&s->data[i], 5);
+    return s->data[i];
+}
+```
+
+```click
+verifying "member_bytes.c";
+extern void fill(uint8* p, uint8 v) {
+    owns p[0..1];
+    ensures p[0] == v;
+}
+int32 f(struct cell* s, int32 i) {
+    owns *s;
+    requires 0 <= i and i < 4;
+    ensures result == 5;
+}
+```
+
+```expect
+pass
+```
+"#,
+        );
+        assert!(!records.is_empty());
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
+    }
+
     /// A range over a struct's array member is formed through the member,
     /// whose subobject carries it; it raises as `p->data[a..b]` or the one
     /// element `p->data[j]`, which lower back to that member subobject,
@@ -7794,6 +8187,24 @@ theorem leaf_depth(left: Tree) {
                 "{member}: {records:#?}"
             );
         }
+    }
+
+    /// Rewriting both pointers onto one base writes a distance no `ptrdiff_t`
+    /// holds. The goal is false, and still lowers back to itself.
+    #[test]
+    fn a_literal_distance_past_the_limit_round_trips() {
+        let records = round_trip_records(
+            "pointers_in_one_allocation_can_be_too_far_apart_to_subtract.md",
+            include_str!(
+                "../../../mdtests/pointers_in_one_allocation_can_be_too_far_apart_to_subtract.md"
+            ),
+        );
+        let raised = "defined(((p + 5000000000000000000u64) - (p + -5000000000000000000i64)))";
+        assert!(
+            records.iter().any(|row| row[7].contains(raised)),
+            "{records:#?}"
+        );
+        assert!(records.iter().all(|row| row[0] == "same"), "{records:#?}");
     }
 
     /// Opening a resource with a hidden pointer leaves its block's coverage

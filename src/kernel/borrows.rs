@@ -9,6 +9,7 @@
 mod active_footprint;
 mod exclusive_calls;
 pub(crate) mod mutex_calls;
+pub(in crate::kernel) mod shared_inputs;
 
 mod return_backing;
 use crate::kernel::constant_u32;
@@ -1113,6 +1114,24 @@ struct BorrowRecord {
 }
 
 impl BorrowRecord {
+    /// Caller retains recovery and close rights. Only a stable view adds
+    /// readable descriptions and their protected ranges to this record.
+    fn contract_input(scope: BorrowScopeId, support: ResourceOccurrenceId) -> Self {
+        Self {
+            scope,
+            support,
+            mutex_root: None,
+            assumed_mutex: None,
+            assumed_mutex_protected: None,
+            escrow: None,
+            restoration_frontier: Arc::new(Vec::new()),
+            permitted: Vec::new().into(),
+            origin: BorrowOrigin::BorrowedContractInput,
+            recovered: false,
+            memory_backing: Vec::new(),
+        }
+    }
+
     fn mutex_identity_description(&self) -> Option<&ResourceFact> {
         match self.origin {
             BorrowOrigin::Escrowed(_) if self.assumed_mutex.is_none() => self
@@ -1187,6 +1206,9 @@ struct BorrowLedgerData {
     scopes: PersistentMap<BorrowScopeId, BorrowScopeRecord>,
     borrows: PersistentMap<BorrowId, BorrowRecord>,
     shares: PersistentMap<BorrowShareId, BorrowShareRecord>,
+    /// The folded support stays in the ordinary call partition. Only the
+    /// holder of this loan may open it, and only for one atomic event.
+    shared_inputs: PersistentMap<super::InstanceId, shared_inputs::SharedInput>,
     active_memory_index: PersistentMap<ResourceMemoryIntervalNode, PersistentSet<BorrowId>>,
     active_memory_subtree: PersistentMap<ResourceMemoryIntervalNode, PersistentSet<BorrowId>>,
     /// Counted from the same live ranges as the interval index. A symbolic
@@ -2160,6 +2182,116 @@ pub(in crate::kernel) fn block_storage_covers(
         })
 }
 
+impl ExecutionState {
+    /// Whether `left` and `right` are ranges of two different objects that are
+    /// both alive in this state.
+    ///
+    /// Two objects alive together have different addresses, and an address
+    /// never changes, so the separation stays true after either one ends. Not
+    /// so for an object that has ended: a later one can be given its address.
+    /// A range belongs to the object its base points into. Each question is a
+    /// keyed lookup of the two bases.
+    pub(in crate::kernel) fn separates_living_objects(
+        &self,
+        left: &MemoryRange,
+        right: &MemoryRange,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        let stored = |range: &MemoryRange| {
+            range.with_base(assumptions.equality_graph.storage_address(range.base()))
+        };
+        let (left, right) = (stored(left), stored(right));
+        left.base().blocks_proven_distinct(right.base())
+            && [left, right]
+                .iter()
+                .all(|range| self.names_living_object(range, assumptions))
+    }
+
+    /// Whether a write that must miss a live view does, where the proof has no
+    /// separation to state for it: the two objects are different, and one is
+    /// not shown to be alive. The written range and the view are each checked
+    /// where they are used, so different objects are enough here.
+    pub fn write_misses_view(
+        &self,
+        proposition: &Proposition,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        if self
+            .memory()
+            .separates_known_locals(proposition, assumptions)
+        {
+            return true;
+        }
+        proposition
+            .memory_separation()
+            .is_some_and(|(written, viewed)| {
+                let stored =
+                    |range: &MemoryRange| assumptions.equality_graph.storage_address(range.base());
+                stored(written).blocks_proven_distinct(&stored(viewed))
+                    && !crate::kernel::primitives::hidden_local_is_apart(written, viewed)
+                    && !self.separates_living_objects(written, viewed, assumptions)
+            })
+    }
+
+    /// Whether `range` is based on an object alive in this state: storage the
+    /// state records, or a running call's parameter. Any other pointer names an
+    /// object only through the bytes the function holds there, so the range
+    /// must lie in them: an empty holding says nothing about the pointer.
+    fn names_living_object(&self, range: &MemoryRange, assumptions: &PureFactContext) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        let memory = self.memory();
+        let base = range.base();
+        let recorded = match &base.base {
+            // A parameter lives until its call returns, which marks it ended.
+            // Its storage is recorded only once its address is used.
+            AddressBase::AutomaticLocal { binding, .. } => {
+                binding.is_parameter() || memory.has_block(&base.base)
+            }
+            AddressBase::StaticObject { .. } | AddressBase::Concrete(_) | AddressBase::Heap(_) => {
+                memory.has_block(&base.base)
+            }
+            _ => false,
+        };
+        recorded && !memory.is_ended_local_address(base) && !memory.is_formed_from_freed_block(base)
+            || self.resources().holds_exactly(range)
+            || assumptions
+                .held_member_covering_range(self.resources(), range, true)
+                .is_some()
+    }
+}
+
+impl super::SymbolicMemory {
+    /// Whether `proposition` separates two ranges that lie in different
+    /// blocks, once a base known to equal a live local's address is read as
+    /// that local. The range must lie within the local: a pointer one past the
+    /// end of one object can be the address of the next. Where neither base is
+    /// read so, the separation is one a proof can state, and it is not decided.
+    pub fn separates_known_locals(
+        &self,
+        proposition: &super::Proposition,
+        assumptions: &PureFactContext,
+    ) -> bool {
+        let Some((left, right)) = proposition.memory_separation() else {
+            return false;
+        };
+        let in_storage = |range: &MemoryRange| {
+            let storage = assumptions.equality_graph.storage_address(range.base());
+            if storage.base == range.base().base {
+                return Some((storage, false));
+            }
+            (storage.base.is_local_block()
+                && !self.is_ended_local_address(&storage)
+                && block_storage_covers(self, &range.with_base(storage.clone()), assumptions))
+            .then_some((storage, true))
+        };
+        in_storage(left).zip(in_storage(right)).is_some_and(
+            |((left, left_read), (right, right_read))| {
+                (left_read || right_read) && left.blocks_proven_distinct(&right)
+            },
+        )
+    }
+}
+
 impl LocalViewBacking {
     fn check(
         memory: &super::SymbolicMemory,
@@ -2231,12 +2363,15 @@ pub(crate) struct StableViewTransferPlan {
     pub(crate) callee_resources: ResourceContext,
     pub(crate) transferred_ownership: Vec<CheckedResourceFact>,
     exclusive_call: Option<ExclusiveCallBinding>,
+    /// A synchronous reborrow moves the existing share with the folded
+    /// instance. Recovery gives the same share back without ending its scope.
+    transferred_shares: Vec<BorrowShareId>,
     /// Caller spellings for transferred ownership. A partial memory borrow
     /// retains its supplier's carrier on only the requested slice; it never
     /// returns the supplier's larger footprint.
     pub(crate) canonical_transferred_ownership: Vec<Option<ResourceFact>>,
-    /// Selected single source for each transferred ownership clause, in the
-    /// same order. Joins and mutex-use transitions have no single source.
+    /// The caller's occurrence each transferred ownership clause was taken out
+    /// of, in the same order. Joins and mutex-use transitions have no single source.
     pub(crate) transferred_ownership_sources: Vec<Option<ResourceOccurrenceId>>,
     pub(crate) stable_views: Vec<PlannedStableView>,
     pub(crate) memory_effects: Vec<MemoryRange>,
@@ -2303,6 +2438,9 @@ pub(crate) struct StableViewTransferPlan {
 
 /// A caller's owned memory a call borrowed several pieces of.
 ///
+/// A piece the call exchanges, as `consumes` and `produces uninitialized` of
+/// one range do, comes back like a borrowed one.
+///
 /// Lending one piece splits its owner into what lies before and after it.
 /// Which of the two holds a second piece is a fact about the order of the two
 /// positions, and separation does not state one. So the owner is not split:
@@ -2317,6 +2455,8 @@ pub(crate) struct SetAsideOwner {
     /// The call also views the owner, which backs that borrow. Recovering the
     /// borrow is then what brings it back.
     backs_a_view: bool,
+    /// The call took a piece and may hand it back unwritten.
+    exchanged: bool,
 }
 
 impl SetAsideOwner {
@@ -2340,11 +2480,18 @@ impl SetAsideOwner {
         resources
             .without_returned_memory_pieces(&self.pieces)
             .map(|resources| {
-                if self.backs_a_view {
-                    Ok(resources)
+                let resources = if self.backs_a_view {
+                    resources
                 } else {
-                    resources.restore_checked_escrow(&self.owner, assumptions)
-                }
+                    resources.restore_checked_escrow(&self.owner, assumptions)?
+                };
+                // Which bytes of the owner the piece is depends on an order
+                // nothing states, so no part of the owner is known written.
+                Ok(if self.exchanged {
+                    resources.without_written_claim_of(self.owner.occurrence())
+                } else {
+                    resources
+                })
             })
             .transpose()
     }
@@ -2359,6 +2506,7 @@ struct LentPieces {
     unrestorable: bool,
     set_aside: bool,
     backs_a_view: bool,
+    exchanged: bool,
 }
 
 impl LentPieces {
@@ -3480,6 +3628,7 @@ pub(crate) fn plan_stable_view_transfer_with_bindings_and_composites_for_worker(
         composite_backings,
         split_reborrowed_views,
         None,
+        &BTreeSet::new(),
     )
 }
 
@@ -3494,7 +3643,15 @@ pub(crate) fn plan_stable_view_transfer_with_guard_inputs(
     composite_backings: &BTreeMap<ResourceOccurrenceId, CompositeBorrowBacking>,
     split_reborrowed_views: bool,
     guard_inputs: Option<&BTreeMap<usize, Arc<MemoryRange>>>,
+    exchanged_inputs: &BTreeSet<usize>,
 ) -> Result<StableViewTransferPlan, StableViewPlanError> {
+    // Whether the caller has this requirement's memory back after the call.
+    let comes_back = |requirement: &CheckedResourceFact| {
+        requirement.role == ResourceTransferRole::Borrow
+            || requirement
+                .section_index
+                .is_some_and(|index| exchanged_inputs.contains(&index))
+    };
     if guard_inputs.is_some() && split_reborrowed_views {
         return Err(StableViewPlanError::InvalidRequirement);
     }
@@ -3568,6 +3725,7 @@ pub(crate) fn plan_stable_view_transfer_with_guard_inputs(
     let mut canonical_transferred_ownership = Vec::new();
     let mut transferred_ownership_sources = Vec::new();
     let mut planned_ledger = ledger.clone();
+    let mut transferred_shares = Vec::new();
     let mut entry_transitions = Vec::new();
     let mut mutex_uses = Vec::new();
     let mut mutex_use_requirements = BTreeMap::new();
@@ -3579,6 +3737,18 @@ pub(crate) fn plan_stable_view_transfer_with_guard_inputs(
         .iter()
         .filter(|requirement| requirement.fact.is_own())
     {
+        if let Resource::Instance(instance) = requirement.fact.resource()
+            && let Some(input) = ledger.storage.data.shared_inputs.get(&instance.identity())
+        {
+            if split_reborrowed_views || requirement.role != ResourceTransferRole::Borrow {
+                return Err(StableViewPlanError::InvalidRequirement);
+            }
+            let share = input.authority.share;
+            let transfer = planned_ledger.transfer(share, caller, callee)?;
+            planned_ledger = planned_ledger.apply(&transfer)?;
+            entry_transitions.push(transfer);
+            transferred_shares.push(share);
+        }
         // An empty range has no ownership to reserve or restore. As with
         // an empty view, its endpoints suffice without a backing occurrence.
         if requirement
@@ -3753,7 +3923,19 @@ pub(crate) fn plan_stable_view_transfer_with_guard_inputs(
                     .or_default()
                     .unrestorable = true;
             }
-            canonical_transferred_ownership.push(None);
+            // The bytes come back as the pieces held them, as one owner's do.
+            let borrowed = (requirement.role == ResourceTransferRole::Borrow)
+                .then(|| {
+                    super::primitives::borrowed_with_claims_of_pieces(
+                        &requirement.fact,
+                        supports
+                            .iter()
+                            .filter_map(|support| residual.owned_fact_for_occurrence(*support)),
+                        assumptions,
+                    )
+                })
+                .flatten();
+            canonical_transferred_ownership.push(borrowed);
             transferred_ownership_sources.push(None);
             transferred_ownership.push(requirement.clone());
             remaining.publish_memory_changes_from(&residual, assumptions);
@@ -3775,7 +3957,7 @@ pub(crate) fn plan_stable_view_transfer_with_guard_inputs(
         // the caller held before the call, beside what that owner has lent.
         let set_aside = if direct.is_none()
             && !split_reborrowed_views
-            && requirement.role == ResourceTransferRole::Borrow
+            && comes_back(requirement)
             && requirement.fact.memory_own_range().is_some()
             && let Some((owner, owned)) =
                 caller_resources.directly_supporting_owned_entry(&requirement.fact, assumptions)
@@ -3870,10 +4052,33 @@ pub(crate) fn plan_stable_view_transfer_with_guard_inputs(
             } else {
                 required.clone()
             };
-            Some(ResourceFact::Own(
-                Resource::Memory(slice.with_carrier_of(caller)),
-                quantity.clone(),
-            ))
+            // A callee that borrows the bytes as `uninitialized(...)` leaves
+            // them as the caller held them, and any other returns them written.
+            let uninitialized = required.promises_no_value && caller.promises_no_value;
+            let slice = slice.with_carrier_of(caller);
+            // A window the caller's clause claims is restated at the base the
+            // slice is named from. Where that has no form but the window holds
+            // the whole slice, the slice claims all of its bytes.
+            let restates = slice.claimed_windows().next().is_none()
+                && caller.claimed_windows().next().is_some();
+            let slice = ResourceFact::Own(Resource::Memory(slice), quantity.clone())
+                .promising_no_value(uninitialized);
+            let restated = restates.then(|| {
+                super::primitives::borrowed_with_claims_of_pieces(
+                    &slice,
+                    std::iter::once(caller_fact),
+                    assumptions,
+                )
+                .or_else(|| {
+                    let range = slice.memory_own_range()?;
+                    let view = ResourceFact::view_memory(range.clone());
+                    let claimed = Resource::Memory(range.clone().claimed_written(true));
+                    caller_fact
+                        .claims_written(&view, assumptions)
+                        .then(|| ResourceFact::Own(claimed, quantity.clone()))
+                })
+            });
+            Some(restated.flatten().unwrap_or(slice))
         } else {
             (same_memory_span
                 || ResourceContext::new_with_equalities(assumptions)
@@ -3893,7 +4098,8 @@ pub(crate) fn plan_stable_view_transfer_with_guard_inputs(
         let origin = split_origins.origin_of(occurrence);
         if requirement.fact.memory_own_range().is_some() {
             let lent = lent_pieces.entry(origin).or_default();
-            lent.unrestorable |= requirement.role != ResourceTransferRole::Borrow;
+            lent.unrestorable |= !comes_back(requirement);
+            lent.exchanged |= requirement.role != ResourceTransferRole::Borrow;
             lent.pieces.push(requirement.fact.clone());
         }
         if is_set_aside {
@@ -3936,7 +4142,7 @@ pub(crate) fn plan_stable_view_transfer_with_guard_inputs(
         }
         reserved_ownership_supports.push((requirement.fact.clone(), occurrence));
         canonical_transferred_ownership.push(canonical_caller_fact);
-        transferred_ownership_sources.push(Some(occurrence));
+        transferred_ownership_sources.push(Some(origin));
         transferred_ownership.push(requirement.clone());
     }
     if footprint_pending {
@@ -4458,7 +4664,23 @@ pub(crate) fn plan_stable_view_transfer_with_guard_inputs(
             // selected a known member bounds instead.
             let selected = match (selected, owned.memory_own_range()) {
                 (ResourceFact::Own(Resource::Memory(range), quantity), Some(source)) => {
-                    ResourceFact::Own(Resource::Memory(range.with_carrier_of(source)), quantity)
+                    let no_value = range.promises_no_value && source.promises_no_value;
+                    let mut range = range.with_carrier_of(source);
+                    // A callee that views the bytes as `uninitialized(...)`
+                    // takes nothing from what the source says of them.
+                    range.promises_no_value = no_value;
+                    // A window the source claims does not carry to a slice
+                    // named from another pointer. Where it holds the whole
+                    // slice, the slice claims all of its bytes instead.
+                    let claims_all = range.claimed_windows().next().is_none()
+                        && owned
+                            .claims_written(&ResourceFact::view_memory(range.clone()), assumptions);
+                    let range = if claims_all {
+                        range.claimed_written(true)
+                    } else {
+                        range
+                    };
+                    ResourceFact::Own(Resource::Memory(range), quantity)
                 }
                 (selected, _) => selected,
             };
@@ -4669,6 +4891,7 @@ pub(crate) fn plan_stable_view_transfer_with_guard_inputs(
     };
     Ok(StableViewTransferPlan {
         exclusive_call,
+        transferred_shares,
         caller_resources_after_requirements: residual,
         callee_resources,
         transferred_ownership,
@@ -4710,6 +4933,7 @@ pub(crate) fn plan_stable_view_transfer_with_guard_inputs(
                     ),
                     pieces: lent.pieces,
                     backs_a_view: lent.backs_a_view,
+                    exchanged: lent.exchanged,
                 })
             })
             .collect(),
@@ -5341,6 +5565,11 @@ impl StableViewTransferPlan {
             ledger = ledger.apply(&transition)?;
             transitions.push(transition);
         }
+        for share in self.transferred_shares.into_iter().rev() {
+            let transfer = ledger.transfer(share, self.callee, self.caller)?;
+            ledger = ledger.apply(&transfer)?;
+            transitions.push(transfer);
+        }
         let terminal_ledger = ledger.clone();
         ledger = if keep_terminal { ledger } else { parent_ledger };
         let hold_base_ledger = ledger.clone();
@@ -5446,13 +5675,16 @@ fn concrete_memory_union(left: &MemoryRange, right: &MemoryRange) -> Option<Memo
     if left_end < right_start || right_end < left_start {
         return None;
     }
-    Some(MemoryRange::from_bound_operands(
+    let mut union = MemoryRange::from_bound_operands(
         left.base().clone(),
         left_start.min(right_start).into(),
         left_end.max(right_end).into(),
         left.element_width(),
         crate::kernel::RangeIndexKind::Int32,
-    ))
+    );
+    // A part of it that need not be written is still one.
+    union.promises_no_value = left.promises_no_value || right.promises_no_value;
+    Some(union)
 }
 
 fn is_mutex_lifetime_owner(fact: &ResourceFact) -> bool {
@@ -5485,6 +5717,7 @@ impl BorrowLedger {
                     scopes: PersistentMap::default(),
                     borrows: PersistentMap::default(),
                     shares: PersistentMap::default(),
+                    shared_inputs: PersistentMap::default(),
                     active_memory_index: PersistentMap::default(),
                     active_memory_subtree: PersistentMap::default(),
                     active_nonlocal_indexed_ranges: 0,
@@ -7024,6 +7257,15 @@ impl BorrowLedger {
         ))
     }
 
+    /// Whether a write to `range` is apart from all the active borrows protect
+    /// because it writes this function's own automatic object, which did not
+    /// exist when the memory its parameters reach did, and they protect only
+    /// such memory.
+    pub(super) fn writes_own_object_beside_incoming_memory(&self, range: &MemoryRange) -> bool {
+        range.base().base.is_local_block()
+            && self.storage.data.active_footprint.is_incoming_memory()
+    }
+
     /// [`Self::memory_access_requirement`] for a call's write. A range the
     /// caller's facts prove empty writes no byte, as a literally empty one
     /// does, so it owes nothing.
@@ -7415,20 +7657,24 @@ impl BorrowLedger {
         Ok(())
     }
 
-    fn install_lend(
+    fn install_root(
         data: &mut BorrowLedgerData,
         borrow: BorrowId,
         root: BorrowShareId,
-        lender: BorrowParticipantId,
         borrower: BorrowParticipantId,
         record: BorrowRecord,
         protects_memory: bool,
     ) -> Result<(), BorrowRefusal> {
         let scope = record.scope;
+        let lender = match record.origin {
+            BorrowOrigin::Escrowed(lender) | BorrowOrigin::LocalStorage(lender) => Some(lender),
+            BorrowOrigin::BorrowedContractInput => None,
+            BorrowOrigin::Reborrowed => return Err(BorrowRefusal::InvalidEvidence),
+        };
         Self::advance_borrow_ids(data)?;
         data.scopes = data
             .scopes
-            .with_inserted(scope, BorrowScopeRecord::root(borrow, root, Some(lender)));
+            .with_inserted(scope, BorrowScopeRecord::root(borrow, root, lender));
         data.shares = data
             .shares
             .with_inserted(root, BorrowShareRecord::root(scope, borrower));
@@ -7542,11 +7788,10 @@ impl BorrowLedger {
                     recovered: false,
                     memory_backing,
                 };
-                Self::install_lend(
+                Self::install_root(
                     &mut data,
                     *borrow,
                     *root,
-                    *lender,
                     *borrower,
                     record,
                     protects_memory,
@@ -7627,11 +7872,10 @@ impl BorrowLedger {
                     recovered: false,
                     memory_backing,
                 };
-                Self::install_lend(
+                Self::install_root(
                     &mut data,
                     *borrow,
                     *root,
-                    *lender,
                     *borrower,
                     record,
                     protects_memory,
@@ -7660,29 +7904,13 @@ impl BorrowLedger {
                 {
                     return Err(BorrowRefusal::InvalidEvidence);
                 }
-                Self::advance_borrow_ids(&mut data)?;
-                data.scopes = data
-                    .scopes
-                    .with_inserted(*scope, BorrowScopeRecord::root(*borrow, *root, None));
-                data.borrows = data.borrows.with_inserted(
-                    *borrow,
-                    BorrowRecord {
-                        scope: *scope,
-                        mutex_root: Some(*borrow),
-                        support: *support,
-                        assumed_mutex: Some(initialization.description(mutex)),
-                        assumed_mutex_protected: protected.clone(),
-                        escrow: None,
-                        restoration_frontier: Arc::new(Vec::new()),
-                        permitted: Vec::new().into(),
-                        origin: BorrowOrigin::BorrowedContractInput,
-                        recovered: false,
-                        memory_backing: Vec::new(),
-                    },
-                );
-                data.shares = data
-                    .shares
-                    .with_inserted(*root, BorrowShareRecord::root(*scope, *holder));
+                let record = BorrowRecord {
+                    mutex_root: Some(*borrow),
+                    assumed_mutex: Some(initialization.description(mutex)),
+                    assumed_mutex_protected: protected.clone(),
+                    ..BorrowRecord::contract_input(*scope, *support)
+                };
+                Self::install_root(&mut data, *borrow, *root, *holder, record, false)?;
             }
             BorrowTransitionEvidence::BorrowedRoot {
                 local,
@@ -7731,53 +7959,17 @@ impl BorrowLedger {
                     .cloned()
                     .collect::<Vec<_>>();
                 let protects_memory = borrow_protects_memory(&memory_backing, permitted.iter());
-                Self::advance_borrow_ids(&mut data)?;
-                data.scopes = data.scopes.with_inserted(
-                    *scope,
-                    BorrowScopeRecord::root(
-                        *borrow,
-                        *root,
-                        local.as_ref().map(|(lender, _)| *lender),
-                    ),
-                );
-                data.borrows = data.borrows.with_inserted(
-                    *borrow,
-                    BorrowRecord {
-                        scope: *scope,
-                        mutex_root: None,
-                        assumed_mutex: None,
-                        assumed_mutex_protected: None,
-                        support: *support,
-                        escrow: None,
-                        restoration_frontier: Arc::new(Vec::new()),
-                        permitted: permitted.into(),
-                        origin: local
-                            .as_ref()
-                            .map_or(BorrowOrigin::BorrowedContractInput, |(lender, _)| {
-                                BorrowOrigin::LocalStorage(*lender)
-                            }),
-                        recovered: false,
-                        memory_backing: memory_backing.clone(),
-                    },
-                );
-                data.shares = data
-                    .shares
-                    .with_inserted(*root, BorrowShareRecord::root(*scope, *holder));
-                data.active_footprint = data.active_footprint.with_borrow(*borrow, &memory_backing);
-                for range in &memory_backing {
-                    update_indexed_memory_range(&mut data, range, *borrow, true)?;
-                }
-                data.unindexed_memory = with_unindexed_memory(
-                    &data.unindexed_memory,
-                    *borrow,
-                    &symbolic_memory_ranges(&memory_backing),
-                );
-                if protects_memory {
-                    data.active_memory_borrows = data
-                        .active_memory_borrows
-                        .checked_add(1)
-                        .ok_or(BorrowRefusal::IdentitySpaceExhausted)?;
-                }
+                let record = BorrowRecord {
+                    permitted: permitted.into(),
+                    origin: local
+                        .as_ref()
+                        .map_or(BorrowOrigin::BorrowedContractInput, |(lender, _)| {
+                            BorrowOrigin::LocalStorage(*lender)
+                        }),
+                    memory_backing,
+                    ..BorrowRecord::contract_input(*scope, *support)
+                };
+                Self::install_root(&mut data, *borrow, *root, *holder, record, protects_memory)?;
             }
             BorrowTransitionEvidence::Reborrow {
                 parent,

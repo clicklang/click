@@ -131,7 +131,7 @@ impl Elaborator<'_> {
         typing: &TypingEnvironment<'_>,
     ) -> Option<ClickType> {
         if !typing.hides_declarations()
-            && let Some(ty) = self.declarations.c_variable_type(name)
+            && let Some(ty) = self.declarations.c_variable_type(name, typing.read_point())
         {
             return Some(ClickType::Program(InterfaceType::from(ty)));
         }
@@ -201,12 +201,9 @@ impl Elaborator<'_> {
         if let Some(id) = expression.generated_binder() {
             return typing.binding_click_type(&id);
         }
-        // A model field of the view a call's reference parameter binds has
-        // the type its instance's schema declares.
-        if let Some((region, name, accesses)) = region_parameter_read(expression)
-            && let Some(view) =
-                resolve_region_view_read(self.retained_states, region, name, &accesses)
-        {
+        // A model field of an instance a call's region names has the type its
+        // instance's schema declares.
+        if let Some(view) = resolve_region_instance_read(self.retained_states, expression) {
             return view.ok()?.click_type;
         }
 
@@ -842,7 +839,9 @@ impl Elaborator<'_> {
         }
         match operand {
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) => {
-                self.declarations.c_variable_type(name.clone()) == Some(ProgramType::Void.ptr())
+                self.declarations
+                    .c_variable_type(name.clone(), typing.read_point())
+                    == Some(ProgramType::Void.ptr())
             }
             // A name bound to a `void *` value, whatever object it may name.
             SyntaxTerm::ProgramBinding(name) => {
@@ -954,7 +953,7 @@ impl Elaborator<'_> {
             }
             .or_else(|| {
                 self.declarations
-                    .c_variable_type(name.clone())
+                    .c_variable_type(name.clone(), typing.read_point())
                     .and_then(pointee_less_pointer_spelling)
             }),
             _ => None,
@@ -1096,7 +1095,7 @@ impl Elaborator<'_> {
     ) -> Option<ProgramType> {
         let binding = crate::kernel::BindingName::from(name.to_string());
         self.declarations
-            .declared_pointer_element_type(name.to_string())
+            .declared_pointer_element_type(name.to_string(), typing.read_point())
             .or_else(|| self.declarations.global_array_element_type(&binding))
             // A global pointer, such as `uint8 *current`, steps by its
             // declared pointee.
@@ -1708,7 +1707,9 @@ impl Elaborator<'_> {
                         .or_else(|| {
                             let slice @ ProgramType::Pointer(
                                 interned!(ProgramType::Slice(_) | ProgramType::Str),
-                            ) = self.declarations.c_variable_type(name.as_str())?
+                            ) = self
+                                .declarations
+                                .c_variable_type(name.as_str(), typing.read_point())?
                             else {
                                 return None;
                             };
@@ -1872,7 +1873,7 @@ impl Elaborator<'_> {
         bound_type.and_then(|ty| ty.interface_type()).or_else(|| {
             match bound {
                 SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) => {
-                    self.declarations.c_variable_type(name)
+                    self.declarations.c_variable_type(name, typing.read_point())
                 }
                 SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => {
                     Some(value.program_type())
@@ -2052,6 +2053,7 @@ pub(in crate::surface) fn elaborate_proof_clause(
         contract_exception_type: None,
         retained_states,
         point: None,
+        entry: false,
         current_state,
     };
     let mut captures = BTreeSet::<QuantifierCapture>::new();

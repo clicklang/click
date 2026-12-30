@@ -1,6 +1,7 @@
 # A fold reads no quotient of an unwritten cell
 
-Only a held body's cells count as written. A fold has to show it.
+Only a held body's cells count as written. A fold has to show it, which
+it is asked before the quotient is read.
 
 ```c filename=q.c
 int f(int *p) { return 0; }
@@ -27,5 +28,5 @@ int32 f(int32* p) {
 ```
 
 ```expect
-fail: could not evaluate member 2 of composite `half`
+fail: holds `p[0]` as initialized memory, but this function has not initialized every byte of it
 ```

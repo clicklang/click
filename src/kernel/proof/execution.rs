@@ -1104,6 +1104,20 @@ impl CheckedPopulationMemberRewrite {
             witness,
             before_facts.assumptions(),
         )?;
+        // Whoever opens the member may read its plain clauses, as after a fold.
+        if produce
+            && !definition.contains().is_empty()
+            && crate::kernel::functions::composite_claims_unwritten_bytes(
+                selected.resource(),
+                function.composite_resource_definitions(),
+                before_state,
+                before_facts.assumptions(),
+            )?
+        {
+            return Err(format!(
+                "`create` of `{name}` holds memory as initialized that this function has not initialized; a body that may hold unwritten bytes holds them as `uninitialized(...)`"
+            ));
+        }
         let rewrite = Self {
             before_state: before_state.clone(),
             after_state: after_state.clone(),
@@ -1538,11 +1552,16 @@ impl CheckedResourceRewrite {
                     .without_fact_incrementally(selected, assumptions)
                     .ok_or("authority control cannot consume its folded resource")?
             };
-            base.install_established_partition(children.iter().cloned(), assumptions)
-                .map(|(context, _)| context)
+            let (context, _) = base
+                .install_established_partition(children.iter().cloned(), assumptions)
                 .map_err(|error| {
                     format!("authority control body overlaps existing ownership: {error}")
-                })?
+                })?;
+            if after_folded {
+                context.without_views_an_open_body_supplies(selected, children, assumptions)
+            } else {
+                context
+            }
         } else {
             let mut base = before_state.resources().clone();
             for child in children {
@@ -1854,7 +1873,24 @@ impl CheckedResourceRewrite {
         {
             return Err("transfer wrapper has the wrong resource exchange".into());
         }
-        if !before_state
+        // Opening the wrapper records which of its children's bytes are
+        // written, as every opening does.
+        let opened = if exposing {
+            Some(
+                crate::kernel::functions::open_composite_body_initialization(
+                    selected.resource(),
+                    definitions,
+                    expanded.facts(),
+                    before_state.clone(),
+                    assumptions,
+                )?,
+            )
+        } else {
+            None
+        };
+        if !opened
+            .as_ref()
+            .unwrap_or(before_state)
             .memory()
             .same_storage_roots(after_state.memory())
             || before_state.population_access != after_state.population_access
@@ -2301,15 +2337,15 @@ impl CheckedResourceRewrite {
                     ));
                 }
                 let expected_resources = if now_open {
-                    before_state
+                    let (context, _) = before_state
                         .resources()
                         .clone()
                         .without_projections_of_opened_member(selected, assumptions)
                         .install_established_partition(children.iter().cloned(), assumptions)
-                        .map(|(context, _)| context)
                         .map_err(|error| {
                             format!("member body access duplicates private ownership: {error}")
-                        })?
+                        })?;
+                    context.without_views_an_open_body_supplies(selected, children, assumptions)
                 } else {
                     let mut resources = before_state.resources().clone();
                     for child in children {
@@ -3575,6 +3611,12 @@ impl OpenedContractEntry {
             self.entry.caller_state.clone(),
             ExecutionFrontier::default(),
         );
+        // The entry evidence starts from is the one the first statement
+        // runs from.
+        core.frontier.entered = EnteredState(Arc::new(std::sync::Mutex::new(Some((
+            core.state.clone(),
+            self.entry.entry_state.clone(),
+        )))));
         core.function_entry = Some(self.entry);
         core.entry_facts = Some(self.facts);
         core
@@ -3606,11 +3648,13 @@ fn matched_value_premise_instances(
         ) {
             continue;
         }
-        let instance = crate::kernel::reasoning::substitute_algebraic_variable_in_proposition(
+        let Ok(instance) = crate::kernel::reasoning::substitute_algebraic_variable_in_proposition(
             &premise,
             variable,
             constructor,
-        );
+        ) else {
+            continue;
+        };
         if instance != premise && !instances.contains(&instance) {
             // A premise whose consequent the arm's constructor makes an
             // equation of two constructors says what that equation decides.
@@ -4517,12 +4561,56 @@ fn interface_join_resources(
         }
         arm_residuals.push(remaining);
     }
+    // What both arms own is common however a call in one of them split it.
+    let split = parent.reached_state().resources();
+    let mut changed = std::collections::BTreeSet::new();
+    for residual in &arm_residuals {
+        changed.extend(
+            residual
+                .changed_facts_since(split)
+                .ok_or("the interface arm resources do not descend from the branch root")?,
+        );
+    }
+    changed.retain(ResourceFact::is_own);
+    let differing: Vec<_> = changed
+        .iter()
+        .filter(|fact| arm_residuals[0].exact_count(fact) != arm_residuals[1].exact_count(fact))
+        .collect();
+    for (residual, facts) in arm_residuals.iter_mut().zip(arm_facts) {
+        let pieces = std::mem::take(residual);
+        *residual =
+            pieces.with_pieces_joined_beside(differing.iter().copied(), facts.assumptions());
+    }
+    for (from, to) in [(0, 1), (1, 0)] {
+        let pieces = std::mem::take(&mut arm_residuals[to]);
+        let assumptions = arm_facts[to].assumptions();
+        let named = arm_residuals[from].changed_facts_since(split);
+        let named =
+            named.ok_or("the interface arm resources do not descend from the branch root")?;
+        arm_residuals[to] = pieces.restated_as(
+            &arm_residuals[from],
+            changed.iter().chain(&named),
+            assumptions,
+        );
+    }
     let common_resources = ResourceContext::common_exact_descendant(
         &arm_residuals[0],
         &arm_residuals[1],
         parent.reached_state().resources(),
     )
-    .ok_or("the interface arm resources do not descend from the branch root")?;
+    .ok_or("the interface arm resources do not descend from the branch root")?
+    .without_claims_only_of(&arm_residuals[0], &arm_residuals[1])
+    .claiming_where(
+        changed.iter(),
+        &[&arm_residuals[0], &arm_residuals[1]],
+        |range| {
+            // An arm may have written again what a call in it left unwritten.
+            arms.iter().zip(arm_facts).all(|(arm, facts)| {
+                let state = arm.reached_state();
+                crate::kernel::held_range_is_written(state, range, facts.assumptions())
+            })
+        },
+    );
     let arm_dropped_resources = dropped_owned_resources(
         &arm_residuals,
         &common_resources,
@@ -5090,6 +5178,8 @@ impl CheckedExecutionBranch {
             arms[1].reached_state(),
             split.state.path_link(),
         );
+        let joined_state = joined_state
+            .with_claims_every_arm_makes(&[arms[0].reached_state(), arms[1].reached_state()]);
         Ok((
             Self {
                 split,
@@ -6119,7 +6209,19 @@ pub struct ExecutionFrontier {
     /// A proof-only natural cycle's checked forward exit, when this frontier
     /// is executing that loop body.
     pub natural_exit_target: Option<crate::kernel::ControlTargetId>,
+    pub entered: EnteredState,
 }
+
+/// The state the function's first statement runs from, bound once for the
+/// caller state it was bound from. Binding a parameter's storage takes a step
+/// of memory, so binding it twice makes two program points. The goals stated
+/// before the statement and the statement itself share the one kept here, so
+/// `statement(0).entry` names what either reads. Copies of a frontier share
+/// it; another caller state replaces it.
+#[derive(Clone, Default)]
+pub struct EnteredState(
+    Arc<std::sync::Mutex<Option<(SharedValue<ExecutionState>, ExecutionState)>>>,
+);
 
 /// The control transfers taken by the frames around a bounded `branch` arm.
 /// The arm holds no frame of its parent, so it records here, when it opens,
@@ -9682,6 +9784,21 @@ impl ExecutionProofCore {
                     return Err("retained statement evidence has a non-statement conclusion".into());
                 }
             };
+        if let Some(opening) = running_state.shared_opening
+            && !matches!(
+                outcome,
+                StatementOutcome::RuntimeError(_) | StatementOutcome::UndefinedBehavior(_)
+            )
+            && (opening.spent()
+                || !matches!(
+                    proved_statement.as_ref(),
+                    ProgramStatement::Call { callee: None, .. }
+                        | ProgramStatement::CallResult { callee: None, .. }
+                )
+                || !matches!(outcome, StatementOutcome::Normal(next) if next.shared_opening.is_some_and(|item| item.spent())))
+        {
+            return Err("a shared opening must execute exactly one direct atomic operation".into());
+        }
         match (&**proved_statement, outcome) {
             (
                 ProgramStatement::Goto {
@@ -11365,15 +11482,28 @@ impl ExecutionProofCore {
         } else {
             crate::kernel::rewrite_resource_instance_selecting_children
         };
-        let result = rewrite_instance(
-            &self.state,
-            instance,
-            definition,
-            function.composite_resource_definitions(),
-            assumptions,
-            false,
-            selected_children.as_deref(),
-        )?;
+        let result = if self.state.is_shared_input(instance.identity()) {
+            if create || selected_children.is_some() {
+                return Err("only the selected shared opening may restore its invariant".into());
+            }
+            crate::kernel::functions::close_shared_instance(
+                &self.state,
+                instance,
+                definition,
+                function.composite_resource_definitions(),
+                assumptions,
+            )?
+        } else {
+            rewrite_instance(
+                &self.state,
+                instance,
+                definition,
+                function.composite_resource_definitions(),
+                assumptions,
+                false,
+                selected_children.as_deref(),
+            )?
+        };
         let after_facts = result
             .semantic_facts
             .iter()
@@ -11604,7 +11734,25 @@ impl ExecutionProofCore {
         let capture = crate::kernel::CheckedLoadEqualityCapture::start_with_call_events(
             &self.checked_call_events,
         );
-        let result = if destroy {
+        let mut opening_budget = None;
+        let result = if before.is_shared_input(instance.identity()) {
+            if destroy || selected_children.is_some() {
+                return Err(InstanceUnfoldError::Construction(
+                    "use `with` for a shared input".into(),
+                ));
+            }
+            let budget = opening_budget.insert(ExecutionBudget::continuing_from(
+                self.kernel_variable_mark(),
+            ));
+            crate::kernel::functions::open_shared_instance(
+                before,
+                instance,
+                definition,
+                function.composite_resource_definitions(),
+                before_facts.assumptions(),
+                budget,
+            )
+        } else if destroy {
             crate::kernel::functions::exchange_member_instance(
                 before,
                 instance,
@@ -11664,6 +11812,9 @@ impl ExecutionProofCore {
             false,
         )
         .map_err(InstanceUnfoldError::Recording)?;
+        if let Some(budget) = opening_budget {
+            self.next_kernel_variable = budget.next_kernel_variable();
+        }
         Ok((result, after_facts))
     }
 
@@ -13023,6 +13174,29 @@ pub enum FrontierPosition {
 }
 
 impl ExecutionFrontier {
+    /// [`crate::kernel::program_function_entry_state`] at this frontier: the
+    /// state kept for this very `caller`, or a new one, which it keeps.
+    pub fn entered_state(
+        &self,
+        caller: &SharedValue<ExecutionState>,
+        function: &ProgramFunction,
+        arguments: &[ProgramExpression],
+    ) -> Option<ExecutionState> {
+        let mut kept = self
+            .entered
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((from, entered)) = kept.as_ref()
+            && from.shares_storage_with(caller)
+        {
+            return Some(entered.clone());
+        }
+        let entered = crate::kernel::program_function_entry_state(caller, function, arguments)?;
+        *kept = Some((caller.clone(), entered.clone()));
+        Some(entered)
+    }
+
     pub fn is_at_function_exit(&self) -> bool {
         matches!(self.position, FrontierPosition::FunctionExit { .. })
     }

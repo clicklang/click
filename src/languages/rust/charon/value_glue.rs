@@ -5,87 +5,62 @@
 use super::*;
 
 impl Adapter<'_> {
-    fn owned_enum_method(&self, ty: &a::Ty) -> Option<a::TypeDeclId> {
-        let a::TyKind::Adt(r) = ty.kind() else {
-            return None;
-        };
-        (self.enums.contains_key(&r.id) && self.drop_types.explicit.contains(&r.id)).then_some(r.id)
-    }
-
-    /// A collection transfers an enum together with the active payload.
-    /// Its cleanup is checked at the collection's drop, including through
-    /// other enum fields. Arbitrary generic calls still use type_argument.
-    pub(super) fn collection_element(&self, ty: &a::Ty) -> Result<Type, String> {
-        if self.imported_enum(ty) {
-            self.ty(ty)
-        } else {
-            self.type_argument(ty)
+    /// Declare the operation with its receiver type, even if the only use
+    /// of that type is a contract or a field. A declaration alone never
+    /// obliges the caller to satisfy any of its preconditions.
+    pub(super) fn declare_collection_drop(&self, method: &str, element: &Type) {
+        let name =
+            super::super::standard_library::owner_function(method, &boxed_type_name(element));
+        if !self.core_methods.borrow().contains_key(&name) {
+            self.owner_library_function(method, element);
+            self.contract_methods.borrow_mut().insert(name);
         }
     }
 
+    /// A drop in the program selects the operation unconditionally.
     pub(super) fn collection_drop(
         &self,
         ty: &a::Ty,
         element: &Type,
-    ) -> Result<Option<out::ValueDrop>, String> {
-        use super::super::standard_library::{VEC_DROP, owner_function};
-        let Some(item) = self.vec_element(ty) else {
+    ) -> Result<out::ValueDrop, String> {
+        use super::super::standard_library::owner_function;
+        let Some((owner, _)) = self.indexed_type(ty) else {
             return Err(unsupported("missing collection element"));
         };
-        if !self.drop_runs_crate_code(item) {
-            return Ok(None);
-        }
-        let function = owner_function(VEC_DROP, &boxed_type_name(element));
-        if !self.core_methods.borrow().contains_key(&function) {
-            self.register_element_glue(item)?;
-            self.owner_library_function(VEC_DROP, element);
-        }
-        Ok(Some(out::ValueDrop::Consume { function }))
+        let function = owner_function(owner.cleanup, &boxed_type_name(element));
+        self.contract_methods.borrow_mut().remove(&function);
+        Ok(out::ValueDrop::Consume { function })
     }
 
-    /// Register the callbacks for one collection instance. A checked method
-    /// consumes the entire value, including its fields. Otherwise follow the
-    /// instantiated enum fields. The contract selects the active variant.
-    fn register_element_glue(&self, item: &a::Ty) -> Result<(), String> {
-        let mut pending = vec![item.clone()];
-        let mut seen = BTreeSet::new();
-        while let Some(ty) = pending.pop() {
-            crate::instrumentation::record_deterministic_work(1);
-            if !seen.insert(ty.clone()) || !self.drop_runs_crate_code(&ty) {
-                continue;
+    /// Bind each receiver only after all Drop methods have names. Register
+    /// specializations at declaration time, whether selected by a program
+    /// operation or by a contract on an otherwise opaque argument.
+    pub(super) fn enum_drop_methods(&self) -> Result<Vec<out::Function>, String> {
+        let mut functions = BTreeMap::new();
+        loop {
+            let pending = std::mem::take(&mut self.enum_instances.borrow_mut().consuming);
+            if pending.is_empty() {
+                break;
             }
-            if self.consuming_glue(&ty)?.is_some() {
-                continue;
+            for (id, name) in pending {
+                crate::instrumentation::record_deterministic_work(1);
+                if let Some(&method) = self.destructors.get(&id) {
+                    self.declare_enum_drop(method, name, &mut functions)?;
+                }
             }
-            if !self.imported_enum(&ty) {
-                return Err(unsupported(&format!(
-                    "collection element cleanup through `{}` requires an enum payload",
-                    self.describe_type(&ty)
-                )));
-            }
-            let (_, variants) = self.enum_variants(&ty)?;
-            pending.extend(variants.into_iter().flat_map(|variant| variant.fields));
         }
-        Ok(())
+        Ok(functions.into_values().collect())
     }
 
     /// Define one body at the method's own binders. A differently named
     /// parameter or a concrete element uses a specialization of that proof.
-    pub(super) fn consuming_glue(&self, ty: &a::Ty) -> Result<Option<String>, String> {
-        let Some(id) = self.owned_enum_method(ty) else {
-            return Ok(None);
-        };
-        let Type::Enum { name } = self.ty(ty)? else {
-            return Err(unsupported("non-enum payload cleanup"));
-        };
+    fn declare_enum_drop(
+        &self,
+        method: a::FunDeclId,
+        name: String,
+        functions: &mut BTreeMap<String, out::Function>,
+    ) -> Result<(), String> {
         let key = RustDestructor::Glue(name.clone()).contract_name();
-        if self.value_glue.borrow().contains_key(&key) {
-            return Ok(Some(key));
-        }
-        let method = *self
-            .destructors
-            .get(&id)
-            .ok_or_else(|| unsupported("enum Drop method not imported"))?;
         let f = &self.krate.fun_decls[method];
         let Some(a::TyKind::Ref(_, receiver, a::RefKind::Mut)) =
             f.signature.inputs.first().map(|t| t.kind())
@@ -104,7 +79,7 @@ impl Adapter<'_> {
                     return Err(unsupported("generic enum Drop receiver"));
                 };
                 let base = RustDestructor::Glue(name.clone()).contract_name();
-                if !self.value_glue.borrow().contains_key(&base) {
+                if !functions.contains_key(&base) {
                     let previous = self
                         .copy_parameters
                         .replace(self.copy_type_parameters(&f.generics));
@@ -119,7 +94,7 @@ impl Adapter<'_> {
                     glue.external = false;
                     glue.copy_parameters = copy_parameters;
                     glue.mir = Some(glue_body(action?));
-                    self.value_glue.borrow_mut().insert(base.clone(), glue);
+                    functions.insert(base.clone(), glue);
                 }
                 Ok::<_, String>(base)
             })?;
@@ -127,9 +102,9 @@ impl Adapter<'_> {
             let mut instance =
                 external_declaration(key.clone(), Type::Unit, vec![parameter(name)], location);
             instance.instance_of = Some(generic);
-            self.value_glue.borrow_mut().insert(key.clone(), instance);
+            functions.insert(key.clone(), instance);
         }
-        Ok(Some(key))
+        Ok(())
     }
 }
 

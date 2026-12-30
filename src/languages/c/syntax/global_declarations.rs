@@ -483,6 +483,7 @@ impl Parser {
                         self,
                         parsed_type.interface_type,
                         parsed_type.pointee_constant,
+                        parsed_type.pointee_is_volatile(),
                         &initializer,
                         InitializerStorage::Global,
                     )?;
@@ -559,6 +560,24 @@ impl Parser {
         element_type: InterfaceType,
         pointee_constant: bool,
     ) -> Result<CArrayInitializer, CSyntaxError> {
+        if let Some(bytes) = self.try_parse_string_array_initializer_bytes(element_type)? {
+            let length = u32::try_from(bytes.len())
+                .ok()
+                .and_then(|len| len.checked_add(1))
+                .ok_or_else(|| {
+                    self.error_here(format!(
+                        "inferred file-scope scalar array `{name}` has too many initializers"
+                    ))
+                })?;
+            let values = bytes
+                .into_iter()
+                .enumerate()
+                .filter(|&(_, byte)| byte != 0)
+                .map(|(index, byte)| {
+                    (index as u32, character_byte_initializer(element_type, byte))
+                });
+            return Ok(CArrayInitializer::new(length, element_type, values));
+        }
         self.expect(Token::LBrace)?;
         // A designator positions the next value; the array's length is one
         // past its largest initialized index (C11 6.7.9p22), and an element
@@ -586,6 +605,7 @@ impl Parser {
                         self,
                         element_type,
                         pointee_constant,
+                        false,
                         &value,
                         InitializerStorage::Global,
                     )?,
@@ -753,6 +773,7 @@ impl Parser {
                     self,
                     element_type,
                     false,
+                    false,
                     &value,
                     InitializerStorage::Global,
                 )
@@ -774,6 +795,21 @@ impl Parser {
             InitializerStorage::StaticLocal => "static local scalar array",
             InitializerStorage::Global => "file-scope scalar array",
         };
+        if let Some(bytes) = self.try_parse_string_array_initializer_bytes(element_type)? {
+            if bytes.len() > length as usize {
+                return Err(self.error_here(format!(
+                    "too many initializers for {context} `{name}[{length}]`"
+                )));
+            }
+            let values = bytes
+                .into_iter()
+                .enumerate()
+                .filter(|&(_, byte)| byte != 0)
+                .map(|(index, byte)| {
+                    (index as u32, character_byte_initializer(element_type, byte))
+                });
+            return Ok(CArrayInitializer::new(length, element_type, values));
+        }
         self.expect(Token::LBrace)?;
         let mut values = BTreeMap::new();
         let mut next_element_index = 0u32;
@@ -805,6 +841,7 @@ impl Parser {
                     self,
                     element_type,
                     pointee_constant,
+                    false,
                     &value,
                     storage,
                 )?;

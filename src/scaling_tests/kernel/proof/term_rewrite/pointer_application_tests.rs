@@ -154,9 +154,7 @@ fn full_pointer_resource_relationship_rewriting_scales_with_its_arguments() {
         let input = relationship(&source);
         let (actual, work) = crate::instrumentation::measure_deterministic_work(|| {
             let mut rewrite = TermRewrite::for_pointer_value_exact(&source, &target);
-            let result = rewrite.proposition(&input);
-            assert!(rewrite.refusal().is_none());
-            result
+            rewrite.proposition(&input).unwrap()
         });
         assert_eq!(actual, relationship(&target));
         samples.push(work);

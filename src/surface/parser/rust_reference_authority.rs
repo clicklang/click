@@ -33,7 +33,10 @@
 //! methods and their implementations use the trait-object rule. Explicit
 //! `extern` and `contract` declarations keep their written clauses.
 
+use super::contract_bindings::{Binding, Syntax, bind};
+use super::contract_types::ContractType;
 use super::rust_trait_objects::{Spanned, at, error_at, ident, is_ident, matching, split_clauses};
+use super::rust_type_resources::Ownership;
 use super::*;
 use crate::languages::interface::RecordLayout;
 
@@ -79,10 +82,70 @@ enum Grant {
 /// A type resource the library declares, `type Box<T> { owns
 /// allocation(self, sizeof(T)); owns *self; }`: what holding a value of the
 /// type holds, with `self` the value and the type parameters its arguments.
-pub(super) struct TypeResource {
-    parameters: Vec<String>,
-    /// Each clause's tokens, from its `owns` or `views` to before its `;`.
-    clauses: Vec<Vec<Token>>,
+struct TypeResource {
+    arity: usize,
+    clauses: Vec<Vec<Part>>,
+}
+
+/// A declared type resource has one value slot (self) and one type slot
+/// per parameter. Bind all occurrences once, including in sizeof and in
+/// recursive ownership clauses. The same clause can be folded into a
+/// resource definition or exposed directly as a concrete transfer.
+enum Part {
+    Type(usize),
+    Receiver,
+    Owns,
+    Fixed(Token),
+}
+
+impl TypeResource {
+    fn clause(parameters: &[String], source: &[Spanned]) -> Vec<Part> {
+        let bindings = bind(source, parameters, &[Some("self".into())], Syntax::Rust);
+        source
+            .iter()
+            .zip(bindings)
+            .map(|((token, _), binding)| match binding {
+                Binding::Type(slot) => Part::Type(slot),
+                Binding::Value(0) => Part::Receiver,
+                Binding::Local if matches!(token, Token::Ident(word) if word == "owns") => {
+                    Part::Owns
+                }
+                _ => Part::Fixed(token.clone()),
+            })
+            .collect()
+    }
+
+    fn instantiate(
+        &self,
+        arguments: &[Vec<Token>],
+        value: &[Token],
+        transfer: Option<&str>,
+    ) -> Vec<Vec<Token>> {
+        debug_assert_eq!(self.arity, arguments.len());
+        self.clauses.iter().map(|clause| {
+            let mut terms = Vec::new();
+            if let Some(access) = transfer
+                && !matches!(clause.first(), Some(Part::Owns))
+                && !matches!(clause.first(), Some(Part::Fixed(Token::Ident(word))) if word == "if")
+            {
+                terms.push(ident(access));
+            }
+            for part in clause {
+                match part {
+                    Part::Type(slot) => terms.extend_from_slice(&arguments[*slot]),
+                    Part::Receiver => terms.extend_from_slice(value),
+                    Part::Owns => terms.push(ident(transfer.unwrap_or("owns"))),
+                    Part::Fixed(token) => terms.push(token.clone()),
+                }
+            }
+            terms
+        }).collect()
+    }
+
+    fn abstract_owner(&self) -> bool {
+        matches!(self.clauses.as_slice(), [clause]
+            if matches!(clause.as_slice(), [Part::Fixed(Token::Ident(word))] if word == "abstract"))
+    }
 }
 
 /// The type resources the Rust core library declares, by type name.
@@ -103,35 +166,7 @@ pub(super) fn type_resource_clauses(
     value: &[Token],
 ) -> Option<Vec<Vec<Token>>> {
     let resource = type_resources().get(name)?;
-    if arguments.len() != resource.parameters.len() {
-        return None;
-    }
-    Some(
-        resource
-            .clauses
-            .iter()
-            .map(|clause| {
-                let mut tokens = Vec::new();
-                for token in clause {
-                    match token {
-                        Token::Ident(word) if word == "self" => {
-                            tokens.extend(value.iter().cloned())
-                        }
-                        Token::Ident(word) => match resource
-                            .parameters
-                            .iter()
-                            .position(|parameter| parameter == word)
-                        {
-                            Some(index) => tokens.extend(arguments[index].iter().cloned()),
-                            None => tokens.push(token.clone()),
-                        },
-                        _ => tokens.push(token.clone()),
-                    }
-                }
-                tokens
-            })
-            .collect(),
-    )
+    (arguments.len() == resource.arity).then(|| resource.instantiate(arguments, value, None))
 }
 
 /// A Rust type as a signature writes it, `Box<Box<u32>>`: its path and its
@@ -207,16 +242,13 @@ impl DeclaredRustType {
         }
     }
 
-    /// The type tokens `name` names in a type declaration's clause, with
-    /// the declaration's parameters bound to this type's arguments.
-    fn substituted(&self, parameters: &[String], name: &str) -> Option<Self> {
-        match parameters.iter().position(|parameter| parameter == name) {
-            Some(index) => self.arguments.get(index).cloned(),
-            None => Some(Self {
-                name: name.to_string(),
-                arguments: Vec::new(),
-            }),
+    /// Recover the canonical importer spelling of an owned cell.
+    pub(super) fn instance_name(&self) -> String {
+        let mut name = self.name.clone();
+        for argument in &self.arguments {
+            crate::languages::rust::names::push_type_argument(&mut name, &argument.instance_name());
         }
+        name
     }
 
     /// The cell a value of this type owns through itself, when its type
@@ -226,25 +258,35 @@ impl DeclaredRustType {
     /// such cell, or declares nothing.
     pub(in crate::surface) fn owned_cell(&self) -> Option<Option<Self>> {
         let resource = type_resources().get(&self.name)?;
-        if resource.parameters.len() != self.arguments.len() {
-            return None;
-        }
-        let owns = |clause: &[Token]| clause.first() == Some(&Token::Ident("owns".into()));
-        let self_cell = [Token::Star, Token::Ident("self".into())];
-        if !resource
-            .clauses
-            .iter()
-            .any(|clause| owns(clause) && clause[1..] == self_cell)
+        use Part::*;
+        if resource.arity != self.arguments.len()
+            || !resource
+                .clauses
+                .iter()
+                .any(|clause| matches!(clause.as_slice(), [Owns, Fixed(Token::Star), Receiver]))
         {
             return None;
         }
         let typed = resource.clauses.iter().find_map(|clause| {
-            let [_, Token::Ident(type_name), Token::LParen, rest @ ..] = clause.as_slice() else {
+            let [
+                Owns,
+                ty,
+                Fixed(Token::LParen),
+                Fixed(Token::Star),
+                Receiver,
+                Fixed(Token::RParen),
+            ] = clause.as_slice()
+            else {
                 return None;
             };
-            (owns(clause) && rest.len() == 3 && rest[..2] == self_cell && rest[2] == Token::RParen)
-                .then(|| self.substituted(&resource.parameters, type_name))
-                .flatten()
+            match ty {
+                Type(slot) => self.arguments.get(*slot).cloned(),
+                Fixed(Token::Ident(name)) => Some(Self {
+                    name: name.clone(),
+                    arguments: Vec::new(),
+                }),
+                _ => None,
+            }
         });
         Some(typed)
     }
@@ -370,10 +412,9 @@ pub(in crate::surface) fn declared_owning_comparison(
 /// A declaration with just `abstract;` seals the resource of a whole
 /// imported value. It has no client-visible fields or pointer representation.
 pub(super) fn abstract_type_resource(name: &str) -> bool {
-    type_resources().get(name).is_some_and(|resource| {
-        matches!(resource.clauses.as_slice(), [clause]
-            if matches!(clause.as_slice(), [Token::Ident(word)] if word == "abstract"))
-    })
+    type_resources()
+        .get(name)
+        .is_some_and(TypeResource::abstract_owner)
 }
 
 /// Whether the library declares a type resource for the type `name`.
@@ -383,7 +424,8 @@ pub(super) fn declares_type_resource(name: &str) -> bool {
 
 /// The `type NAME<P, ...> { clause; ... }` declarations in `source`.
 fn declared_type_resources(source: &str) -> BTreeMap<String, TypeResource> {
-    let (tokens, _) = tokenizer::tokenize(source, None).expect("the library tokenizes");
+    let (tokens, positions) = tokenizer::tokenize(source, None).expect("the library tokenizes");
+    let source = tokens.iter().cloned().zip(positions).collect::<Vec<_>>();
     let mut declared = BTreeMap::new();
     let mut at = 0;
     while at < tokens.len() {
@@ -414,35 +456,36 @@ fn declared_type_resources(source: &str) -> BTreeMap<String, TypeResource> {
         }
         cursor += 2;
         let mut clauses = Vec::new();
-        let mut clause = Vec::new();
+        let mut start = cursor;
         let mut depth = 0usize;
         while let Some(token) = tokens.get(cursor) {
             cursor += 1;
-            match token {
+            let end = match token {
                 Token::RBrace if depth == 0 => break,
-                Token::Semicolon if depth == 0 => clauses.push(std::mem::take(&mut clause)),
+                Token::Semicolon if depth == 0 => cursor - 1,
                 Token::LParen | Token::LBracket | Token::LBrace => {
                     depth += 1;
-                    clause.push(token.clone());
+                    continue;
                 }
                 Token::RParen | Token::RBracket | Token::RBrace => {
                     depth -= 1;
-                    clause.push(token.clone());
-                    // A block clause, `if sizeof(T) != 0 { ... }`, ends at
-                    // its brace.
-                    if depth == 0 && *token == Token::RBrace {
-                        clauses.push(std::mem::take(&mut clause));
+                    if depth != 0 || *token != Token::RBrace {
+                        continue;
                     }
+                    cursor
                 }
-                _ => clause.push(token.clone()),
-            }
+                _ => continue,
+            };
+            clauses.push(TypeResource::clause(&parameters, &source[start..end]));
+            start = cursor;
         }
-        declared.insert(
-            name.clone(),
-            TypeResource {
-                parameters,
-                clauses,
-            },
+        let owner = TypeResource {
+            arity: parameters.len(),
+            clauses,
+        };
+        assert!(
+            declared.insert(name.clone(), owner).is_none(),
+            "duplicate library owner {name}"
         );
         at = cursor;
     }
@@ -450,13 +493,12 @@ fn declared_type_resources(source: &str) -> BTreeMap<String, TypeResource> {
 }
 
 pub(super) fn derive_reference_authority(
-    tokens: Vec<Token>,
-    positions: Vec<SourcePosition>,
-    written: BTreeSet<usize>,
+    source: &[Spanned],
+    written: &BTreeSet<usize>,
     struct_layouts: &BTreeMap<String, RecordLayout>,
     enum_types: &BTreeMap<String, crate::kernel::TypeParameterName>,
-) -> Result<(Vec<Token>, Vec<SourcePosition>, BTreeSet<usize>), ClickError> {
-    let source: Vec<Spanned> = tokens.into_iter().zip(positions).collect();
+    ownership: &Ownership<'_>,
+) -> Result<(Vec<Spanned>, BTreeSet<usize>), ClickError> {
     let mut output = Vec::with_capacity(source.len());
     // The written instances' `fn` tokens, at their indices in the output:
     // derived clauses shift every later token.
@@ -477,28 +519,30 @@ pub(super) fn derive_reference_authority(
         {
             receiver = None;
         }
-        if let Some(start) = receiver_start(&source, index)
-            && let Some(open) = (start..source.len()).find(|&at| source[at].0 == Token::LBrace)
-            && let Some(close) = matching(&source, open)
-            && (start == index + 1
-                || super::rust_type_resources::signature_type(&source[start..open])
-                    .is_some_and(|name| enum_types.contains_key(&name)))
+        if let Some(implementation) = super::rust_type_resources::impl_receiver(source, index)
+            && (implementation.destructor.is_none()
+                || enum_types.contains_key(&implementation.name))
+            && let Some(close) = matching(source, implementation.path.end)
         {
-            receiver = Some((&source[start..open], close, written.contains(&index)));
+            let open = implementation.path.end;
+            receiver = Some((
+                &source[implementation.path],
+                close,
+                written.contains(&index),
+            ));
             for at in index..=open {
                 copy(&mut output, &mut moved, at);
             }
             index = open + 1;
             continue;
         }
-        // A trait block and a trait implementation hold their object by the
-        // trait-object rule; a generic `impl` is written out at its instances.
+        // The trait-object rule supplies authority in trait blocks and
+        // their implementations. Record destructors state their own.
         if (is_ident(source.get(index), "trait") || is_ident(source.get(index), "impl"))
-            && !inherent_impl_at(&source, index)
             && let Some(open) = (index..source.len())
                 .find(|&at| matches!(source[at].0, Token::LBrace | Token::Semicolon))
                 .filter(|&at| source[at].0 == Token::LBrace)
-            && let Some(close) = matching(&source, open)
+            && let Some(close) = matching(source, open)
         {
             for at in index..=close {
                 copy(&mut output, &mut moved, at);
@@ -512,14 +556,17 @@ pub(super) fn derive_reference_authority(
         // Written crate instances are checked at the generic declaration.
         // Their substituted signatures grant the same authority to callers.
         let instance = written.contains(&index);
+        let specialized = instance || receiver.is_some_and(|(_, _, generated)| generated);
         let start = output.len();
         if is_ident(source.get(index), "fn")
-            && (!declared_elsewhere || instance || receiver.is_some_and(|(_, _, written)| written))
+            && (!declared_elsewhere || specialized)
             && let Some(next) = rewrite_function(
-                &source,
+                source,
                 index,
                 instance,
                 Types {
+                    ownership,
+                    instance: specialized,
                     structs: struct_layouts,
                     enums: enum_types,
                     receiver: receiver.map(|(path, _, _)| path),
@@ -536,52 +583,7 @@ pub(super) fn derive_reference_authority(
         copy(&mut output, &mut moved, index);
         index += 1;
     }
-    // Leave receiver identifiers visible to parameter renaming, but
-    // distinguish reads in inferred loan selectors until this pass.
-    let (tokens, positions) = output
-        .into_iter()
-        .map(|(token, position)| match token {
-            Token::RustLoanRead => (Token::Star, position),
-            token => (token, position),
-        })
-        .unzip();
-    Ok((tokens, positions, moved))
-}
-
-/// A Drop implementation borrows its enum in just the same way as a
-/// function taking an explicit mutable reference to that enum.
-fn receiver_start(source: &[Spanned], index: usize) -> Option<usize> {
-    if inherent_impl_at(source, index) {
-        return Some(index + 1);
-    }
-    if !is_ident(source.get(index), "impl") {
-        return None;
-    }
-    let mut at = index + 1;
-    if matches!(source.get(at), Some((Token::LessThan, _))) {
-        at = matching(source, at)? + 1;
-    }
-    ((is_ident(source.get(at), "Drop") || is_ident(source.get(at), "Destruct"))
-        && is_ident(source.get(at + 1), "for"))
-    .then_some(at + 2)
-}
-
-/// `impl Type {`: an inherent `impl` block, which names no trait and no
-/// type parameters.
-pub(super) fn inherent_impl_at(source: &[Spanned], index: usize) -> bool {
-    if !is_ident(source.get(index), "impl") {
-        return false;
-    }
-    let mut at = index + 1;
-    while let Some((token, _)) = source.get(at) {
-        match token {
-            Token::Ident(word) if word == "for" => return false,
-            Token::Ident(_) | Token::ColonColon => at += 1,
-            Token::LBrace => return true,
-            _ => return false,
-        }
-    }
-    false
+    Ok((output, moved))
 }
 
 /// Writes the `fn` item at `index` with the clauses its reference
@@ -610,25 +612,16 @@ fn rewrite_function(
     if instance {
         // Library instances have their own explicit interface. In particular
         // a slot operation may transfer the value without opening its payload.
-        let path = source[index + 1..after_name]
-            .iter()
-            .map(|(token, _)| token.clone())
-            .collect::<Vec<_>>();
-        if path_type_name(&path)
+        if super::rust_type_resources::signature_type(&source[index + 1..after_name])
             .is_some_and(|name| crate::languages::rust::standard_library::is_library_generic(&name))
         {
             return Ok(None);
         }
     }
-    let mut callable_type_parameters = BTreeSet::new();
     if source.get(after_name).map(|(token, _)| token) == Some(&Token::LessThan) {
         let Some(close) = matching(source, after_name) else {
             return Ok(None);
         };
-        collect_callable_type_parameters(
-            &source[after_name + 1..close],
-            &mut callable_type_parameters,
-        );
         after_name = close + 1;
     }
     if source.get(after_name).map(|(token, _)| token) != Some(&Token::LParen) {
@@ -645,21 +638,15 @@ fn rewrite_function(
     };
     let body_close = matching(source, body_open)
         .ok_or_else(|| error_at(&source[body_open].1, "unterminated `fn` contract"))?;
-    let mut parameters = reference_parameters(
-        &source[after_name + 1..list_close],
-        types,
-        &callable_type_parameters,
-    );
-    // A box result, `-> Box<R>`, or a type parameter's, `-> T`, is produced
-    // for the caller.
+    let mut parameters = reference_parameters(&source[after_name + 1..list_close], types);
+    // The result transfers its owner in the opposite direction.
     let result_type = source[(list_close + 2).min(body_open)..body_open]
         .iter()
         .take_while(|(token, _)| !matches!(token, Token::Ident(word) if word == "diverges"))
         .cloned()
         .collect::<Vec<_>>();
     if source.get(list_close + 1).map(|(token, _)| token) == Some(&Token::Arrow)
-        && let Some(grant) = typed_value(&result_type, types)
-            .or_else(|| owned_value(&result_type, types, &callable_type_parameters))
+        && let Some(grant) = owned_value(&result_type, types)
     {
         parameters.push(ReferenceParameter {
             name: "result".into(),
@@ -671,28 +658,22 @@ fn rewrite_function(
         return Ok(None);
     }
     let clauses = split_clauses(&source[body_open + 1..body_close]);
+    let stated = StatedAuthority::read(&clauses);
     let mut derived = Vec::new();
     for parameter in &parameters {
-        let mut written = false;
-        for clause in &clauses {
-            if !states_authority(clause, &parameter.name) {
-                continue;
-            }
-            written = true;
-            if let Grant::Reference { mutable: false, .. } = parameter.grant
-                && let Some(position) = owned_place_of(clause, &parameter.name)
-            {
-                return Err(error_at(
-                    position,
-                    format!(
-                        "`{name}` is a shared reference, which grants `views` of what it \
-                         refers to, not `owns`; take `&mut` or write `views`",
-                        name = parameter.name
-                    ),
-                ));
-            }
+        if let Grant::Reference { mutable: false, .. } = parameter.grant
+            && let Some(position) = stated.owns_through(&parameter.name)
+        {
+            return Err(error_at(
+                position,
+                format!(
+                    "`{name}` is a shared reference, which grants `views` of what it \
+                     refers to, not `owns`; take `&mut` or write `views`",
+                    name = parameter.name
+                ),
+            ));
         }
-        if !written {
+        if !stated.contains(&parameter.name) {
             derived.extend(clause_for(parameter));
         }
     }
@@ -705,59 +686,16 @@ fn rewrite_function(
 /// The struct, enum and receiver types a sidecar's parameters may name.
 #[derive(Clone, Copy)]
 struct Types<'a> {
+    ownership: &'a Ownership<'a>,
+    instance: bool,
     structs: &'a BTreeMap<String, RecordLayout>,
     enums: &'a BTreeMap<String, crate::kernel::TypeParameterName>,
     /// The type of a receiver in an inherent, Drop or Destruct implementation.
     receiver: Option<&'a [Spanned]>,
 }
 
-/// Collects type parameters bounded by `Fn`, `FnMut`, or `FnOnce` in a generic
-/// parameter list: callable function pointers do not own an abstract value resource.
-fn collect_callable_type_parameters(list: &[Spanned], out: &mut BTreeSet<String>) {
-    let mut at = 0;
-    while at < list.len() {
-        let Token::Ident(name) = &list[at].0 else {
-            at += 1;
-            continue;
-        };
-        at += 1;
-        let mut bounded_callable = false;
-        if list.get(at).map(|(token, _)| token) == Some(&Token::Colon) {
-            at += 1;
-            let mut depth = 0usize;
-            while at < list.len() && (depth > 0 || list[at].0 != Token::Comma) {
-                match &list[at].0 {
-                    Token::LParen | Token::LessThan | Token::LBracket | Token::LBrace => {
-                        depth += 1;
-                    }
-                    Token::RParen | Token::GreaterThan | Token::RBracket | Token::RBrace => {
-                        depth = depth.saturating_sub(1);
-                    }
-                    Token::Ident(bound)
-                        if depth == 0 && matches!(bound.as_str(), "Fn" | "FnMut" | "FnOnce") =>
-                    {
-                        bounded_callable = true;
-                    }
-                    _ => {}
-                }
-                at += 1;
-            }
-        }
-        if bounded_callable {
-            out.insert(name.clone());
-        }
-        if list.get(at).map(|(token, _)| token) == Some(&Token::Comma) {
-            at += 1;
-        }
-    }
-}
-
 /// The parameters, in a `fn` head's list, whose type grants authority.
-fn reference_parameters(
-    list: &[Spanned],
-    types: Types<'_>,
-    callable_type_parameters: &BTreeSet<String>,
-) -> Vec<ReferenceParameter> {
+fn reference_parameters(list: &[Spanned], types: Types<'_>) -> Vec<ReferenceParameter> {
     let mut parameters = Vec::new();
     let mut depth = 0i32;
     let mut start = 0;
@@ -767,31 +705,19 @@ fn reference_parameters(
             Token::RParen | Token::RBracket | Token::GreaterThan => depth -= 1,
             Token::ShiftRight => depth -= 2,
             Token::Comma if depth == 0 => {
-                parameters.extend(reference_parameter(
-                    &list[start..at],
-                    types,
-                    callable_type_parameters,
-                ));
+                parameters.extend(reference_parameter(&list[start..at], types));
                 start = at + 1;
             }
             _ => {}
         }
     }
-    parameters.extend(reference_parameter(
-        &list[start..],
-        types,
-        callable_type_parameters,
-    ));
+    parameters.extend(reference_parameter(&list[start..], types));
     parameters
 }
 
 /// `name: &'a mut T`, `&self`, `&mut self` or `name: Box<R>` for a type the
 /// rule covers.
-fn reference_parameter(
-    tokens: &[Spanned],
-    types: Types<'_>,
-    callable_type_parameters: &BTreeSet<String>,
-) -> Option<ReferenceParameter> {
+fn reference_parameter(tokens: &[Spanned], types: Types<'_>) -> Option<ReferenceParameter> {
     // A consuming destructor receives the entire value, including the
     // resource of the selected variant.
     if let [(Token::Ident(name), position)] = tokens
@@ -829,7 +755,7 @@ fn reference_parameter(
         let referent = if imported_value(receiver, types) {
             Referent::Enum(tokens)
         } else {
-            record_referent(&tokens, types)?
+            record_referent(receiver, types)?
         };
         return Some(ReferenceParameter {
             name: "self".into(),
@@ -837,15 +763,18 @@ fn reference_parameter(
             position: position.clone(),
         });
     }
+    let tokens = if is_ident(tokens.first(), "mut") {
+        &tokens[1..]
+    } else {
+        tokens
+    };
     let [(Token::Ident(name), position), (Token::Colon, _), rest @ ..] = tokens else {
         return None;
     };
     if name == "self" {
         return None;
     }
-    if let Some(grant) =
-        typed_value(rest, types).or_else(|| owned_value(rest, types, callable_type_parameters))
-    {
+    if let Some(grant) = owned_value(rest, types) {
         return Some(ReferenceParameter {
             name: name.clone(),
             grant,
@@ -893,13 +822,7 @@ fn reference_parameter(
         ] if option == "Option" && rust_syntax::rust_scalar_type(scalar).is_some() => {
             Referent::Value
         }
-        path => record_referent(
-            &path
-                .iter()
-                .map(|(token, _)| token.clone())
-                .collect::<Vec<_>>(),
-            types,
-        )?,
+        path => record_referent(path, types)?,
     };
     Some(ReferenceParameter {
         name: name.clone(),
@@ -908,79 +831,38 @@ fn reference_parameter(
     })
 }
 
-/// The importer name of a plain path type, `a::b::C`.
-pub(super) fn path_type_name(path: &[Token]) -> Option<String> {
-    let segments = path
-        .iter()
-        .enumerate()
-        .map(|(at, token)| match (at % 2, token) {
-            (0, Token::Ident(segment)) => Some(Some(segment.as_str())),
-            (1, Token::ColonColon) => Some(None),
-            _ => None,
-        })
-        .collect::<Option<Vec<_>>>()?
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>();
-    if segments.is_empty() || path.len().is_multiple_of(2) {
-        return None;
-    }
-    Some(crate::languages::rust::names::path_name(&segments))
-}
-
 /// A crate enum, or a struct of scalar fields, at `path`: `*x` names all of
 /// a value of it.
-fn record_referent(path: &[Token], types: Types<'_>) -> Option<Referent> {
-    let name = path_type_name(path)?;
+fn record_referent(path: &[Spanned], types: Types<'_>) -> Option<Referent> {
+    let name = super::rust_type_resources::signature_type(path)?;
     if types.enums.contains_key(&name) {
         return Some(Referent::Value);
     }
     scalar_record(types.structs.get(&name)?, types.structs).then_some(Referent::Value)
 }
 
-/// A value of a type that declares a type resource, `Box<R>`, with its
-/// type arguments' tokens. Each argument is a struct of scalar fields, whose
-/// `*x` the derived clauses name whole.
-fn typed_value(tokens: &[Spanned], types: Types<'_>) -> Option<Grant> {
-    let [
-        (Token::Ident(name), _),
-        (Token::LessThan, _),
-        inner @ ..,
-        (Token::GreaterThan, _),
-    ] = tokens
-    else {
-        return None;
-    };
-    let resource = type_resources().get(name)?;
-    if abstract_type_resource(name) {
-        return None;
-    }
-    let mut arguments = vec![Vec::new()];
-    let mut depth = 0usize;
-    for (token, _) in inner {
-        match token {
-            Token::Comma if depth == 0 => {
-                arguments.push(Vec::new());
-                continue;
-            }
-            Token::LessThan => depth += 1,
-            Token::GreaterThan => depth = depth.checked_sub(1)?,
-            _ => {}
-        }
-        arguments
-            .last_mut()
-            .expect("an argument")
-            .push(token.clone());
-    }
-    if arguments.len() != resource.parameters.len()
+/// A direct concrete transfer exposes the individual cells of a
+/// declared resource only when every argument is a scalar record.
+/// Inspect the resolved arguments, including their full crate paths.
+fn declared_cells(instance: &str, types: Types<'_>) -> Option<Grant> {
+    let (name, arguments) = super::rust_type_resources::split_type(instance);
+    let resource = type_resources().get(&name)?;
+    if resource.abstract_owner()
+        || arguments.len() != resource.arity
         || !arguments.iter().all(|argument| {
-            path_type_name(argument)
-                .and_then(|name| types.structs.get(&name))
+            types
+                .structs
+                .get(argument)
                 .is_some_and(|layout| scalar_record(layout, types.structs))
         })
     {
         return None;
     }
+    let arguments = arguments
+        .iter()
+        .map(|arg| ContractType::rust(arg).tokens())
+        .collect::<Result<_, _>>()
+        .expect("resolved record paths");
     Some(Grant::Typed {
         resource,
         arguments,
@@ -1000,65 +882,21 @@ fn imported_value(tokens: &[Spanned], types: Types<'_>) -> bool {
         })
 }
 
-/// A value that moves its type resource into or out of the function.
-fn owned_value(
-    tokens: &[Spanned],
-    types: Types<'_>,
-    callable_type_parameters: &BTreeSet<String>,
-) -> Option<Grant> {
-    if imported_value(tokens, types) {
-        return Some(Grant::Owned {
-            owner: tokens.iter().map(|(token, _)| token.clone()).collect(),
-        });
-    }
-    // An instance of a generic crate struct, `m::Wrap<T>`: a path, then its
-    // type arguments.
-    if let [(Token::Ident(_), _), (Token::ColonColon, _), ..] = tokens
-        && let Some(open) = tokens
-            .iter()
-            .position(|(token, _)| *token == Token::LessThan)
-        && matching(tokens, open) == Some(tokens.len() - 1)
-        && path_type_name(
-            &tokens[..open]
-                .iter()
-                .map(|(token, _)| token.clone())
-                .collect::<Vec<_>>(),
-        )
-        .is_some()
+/// A move has no independent rules about paths, capitalization or
+/// particular constructors. Keep a generic instance folded. A direct
+/// concrete signature that exposes a scalar record still grants its
+/// declared cells individually, as required for ordinary field access.
+fn owned_value(tokens: &[Spanned], types: Types<'_>) -> Option<Grant> {
+    let name = super::rust_type_resources::signature_type(tokens)?;
+    let transfer = types.ownership.transfer(&name)?;
+    if !types.instance
+        && let super::rust_type_resources::Transfer::Declared(instance) = transfer
+        && let Some(grant) = declared_cells(&instance, types)
     {
-        return Some(Grant::Owned {
-            owner: tokens.iter().map(|(token, _)| token.clone()).collect(),
-        });
+        return Some(grant);
     }
-    // Any other crate struct, `m::Log`, whose fields may own something.
-    // Its drop glue's contract states what a struct holding a box owns.
-    let words = tokens
-        .iter()
-        .map(|(token, _)| token.clone())
-        .collect::<Vec<_>>();
-    if path_type_name(&words)
-        .and_then(|name| types.structs.get(&name))
-        .is_some_and(|layout| !layout.has_rust_drop_glue())
-    {
-        return Some(Grant::Owned { owner: words });
-    }
-    let [(Token::Ident(name), _)] = tokens else {
-        return None;
-    };
-    // Scoped parameters can begin with an underscore. The type resource
-    // writer resolves the grant to nothing for a compiler-proven Copy.
-    ((crate::languages::rust::names::scoped_parameter_source(name).is_some()
-        || name
-            .chars()
-            .next()
-            .is_some_and(|first| first.is_ascii_uppercase()))
-        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-        && rust_syntax::rust_scalar_type(name).is_none()
-        && !callable_type_parameters.contains(name)
-        && !types.structs.contains_key(name)
-        && !types.enums.contains_key(name))
-    .then(|| Grant::Owned {
-        owner: vec![Token::Ident(name.clone())],
+    Some(Grant::Owned {
+        owner: tokens.iter().map(|(token, _)| token.clone()).collect(),
     })
 }
 
@@ -1081,46 +919,68 @@ fn scalar_record(layout: &RecordLayout, structs: &BTreeMap<String, RecordLayout>
         })
 }
 
-/// An explicit resource clause replaces the default for each parameter
-/// it names, including a receiver whose loan the function returns.
-pub(super) fn states_authority(clause: &[Spanned], parameter: &str) -> bool {
-    clause.iter().any(|(token, _)| {
-        matches!(token, Token::Ident(word)
-            if matches!(word.as_str(), "owns" | "views" | "consumes" | "produces" | "projects" | "moves_in" | "moves_out" | "allocates"))
-    }) && names(clause, parameter)
+/// An explicit resource clause replaces the default for each value
+/// it names. Index a signature once, including the location of any
+/// exclusive access through that value. Returned loans use the same rule.
+#[derive(Default)]
+pub(super) struct StatedAuthority<'a> {
+    mentions: BTreeSet<&'a str>,
+    exclusive: BTreeMap<&'a str, &'a SourcePosition>,
 }
 
-/// A field or path segment of the same spelling does not name the
-/// parameter. Reading a selector in an inferred loan, like the length
-/// of another vector, also states no authority over that parameter.
-fn names(clause: &[Spanned], parameter: &str) -> bool {
-    clause.iter().enumerate().any(|(at, (token, _))| {
-        matches!(token, Token::Ident(word) if word == parameter)
-            && !(at > 0
-                && matches!(
-                    clause[at - 1].0,
-                    Token::Dot | Token::Arrow | Token::ColonColon | Token::RustLoanRead
-                ))
-    })
-}
-
-/// The position of an `owns` of a place reached through `parameter`, `owns
-/// *x`, `owns x.f` or `owns x[a..b]`, in `clause`.
-fn owned_place_of<'a>(clause: &'a [Spanned], parameter: &str) -> Option<&'a SourcePosition> {
-    clause.windows(3).find_map(|window| {
-        let [(Token::Ident(owns), position), first, second] = window else {
-            return None;
-        };
-        if owns != "owns" {
-            return None;
+impl<'a> StatedAuthority<'a> {
+    pub(super) fn read(clauses: &'a [Vec<Spanned>]) -> Self {
+        let mut out = Self::default();
+        for clause in clauses {
+            crate::instrumentation::record_deterministic_work(clause.len());
+            if !clause.iter().any(|(token, _)| matches!(token, Token::Ident(word)
+                if matches!(word.as_str(), "owns" | "views" | "consumes" | "produces" | "projects" | "moves_in" | "moves_out" | "allocates")))
+            {
+                continue;
+            }
+            let types = super::contract_bindings::rust_type_positions(clause);
+            for (at, (token, position)) in clause.iter().enumerate() {
+                let Token::Ident(word) = token else { continue };
+                if word == "owns" {
+                    let place = match clause.get(at + 1..at + 3) {
+                        Some([(Token::Star, _), (Token::Ident(name), _)])
+                        | Some([(Token::Ident(name), _), (Token::Dot | Token::LBracket, _)]) => {
+                            Some(name)
+                        }
+                        _ => None,
+                    };
+                    if let Some(name) = place {
+                        out.exclusive.entry(name).or_insert(position);
+                    }
+                }
+                // A qualified name, field, type argument or inferred entry
+                // observation grants no authority over a namesake parameter.
+                if at > 0
+                    && !matches!(
+                        clause[at - 1].0,
+                        Token::Dot | Token::Arrow | Token::ColonColon
+                    )
+                    && !matches!(
+                        clause.get(at + 1),
+                        Some((Token::ColonColon | Token::LessThan, _))
+                    )
+                    && !types[at]
+                {
+                    out.mentions.insert(word);
+                }
+            }
         }
-        let through = match (&first.0, &second.0) {
-            (Token::Star, Token::Ident(name)) => name == parameter,
-            (Token::Ident(name), Token::Dot | Token::LBracket) => name == parameter,
-            _ => false,
-        };
-        through.then_some(position)
-    })
+        out
+    }
+
+    pub(super) fn contains(&self, name: &str) -> bool {
+        crate::instrumentation::record_deterministic_work(1);
+        self.mentions.contains(name)
+    }
+
+    fn owns_through(&self, name: &str) -> Option<&SourcePosition> {
+        self.exclusive.get(name).copied()
+    }
 }
 
 /// The clauses the parameter's type grants: `owns *x;`, `views
@@ -1139,31 +999,9 @@ fn clause_for(parameter: &ReferenceParameter) -> Vec<Spanned> {
             } else {
                 "consumes"
             };
-            // Each declared clause at the value: `self` is the parameter,
-            // each type parameter its argument, `owns` the transfer. A
-            // block clause, `if sizeof(R) != 0 { owns ...; }`, transfers
-            // what it holds and ends at its brace.
-            for clause in &resource.clauses {
-                if !matches!(clause.first(), Some(Token::Ident(word)) if word == "owns" || word == "if")
-                {
-                    tokens.push(ident(access));
-                }
-                for token in clause {
-                    match token {
-                        Token::Ident(word) if word == "self" => tokens.push(name()),
-                        Token::Ident(word) if word == "owns" => tokens.push(ident(access)),
-                        Token::Ident(word) => match resource
-                            .parameters
-                            .iter()
-                            .position(|parameter| parameter == word)
-                        {
-                            Some(index) => tokens.extend(arguments[index].iter().cloned()),
-                            None => tokens.push(token.clone()),
-                        },
-                        _ => tokens.push(token.clone()),
-                    }
-                }
-                if clause.last() != Some(&Token::RBrace) {
+            for clause in resource.instantiate(arguments, &[name()], Some(access)) {
+                tokens.extend(clause);
+                if tokens.last() != Some(&Token::RBrace) {
                     tokens.push(Token::Semicolon);
                 }
             }
@@ -1250,10 +1088,14 @@ mod tests {
             crate::kernel::TypeParameterName::intern(&path(&["m", "Shape"])),
         )]);
         let (tokens, positions) = tokenize(source, None)?;
-        let (tokens, _, _) =
-            derive_reference_authority(tokens, positions, BTreeSet::new(), &structs, &enums)?;
+        let source = tokens.into_iter().zip(positions).collect::<Vec<_>>();
+        let instances = BTreeMap::new();
+        let ownership = Ownership::new(&source, &structs, &instances, BTreeSet::new());
+        let (tokens, _) =
+            derive_reference_authority(&source, &BTreeSet::new(), &structs, &enums, &ownership)?;
         Ok(tokens
             .iter()
+            .map(|(t, _)| t)
             .map(|token| match token {
                 Token::Ident(word) => word.clone(),
                 Token::Number(value) => value.to_string(),
@@ -1338,6 +1180,55 @@ mod tests {
         // Outside the block, `self` names nothing the rule knows.
         let unchanged = "impl m :: Cell { } fn f ( & self ) { }";
         assert_eq!(derived(unchanged).unwrap(), unchanged);
+    }
+
+    #[test]
+    fn inherent_methods_transfer_arguments_from_both_binder_lists() {
+        let signature =
+            "impl < A > m :: Holder < A > { fn replace < B > ( & self , a : A , b : B ) -> A";
+        let written = derived(&format!("{signature} {{ views * self ; }} }}")).unwrap();
+        assert!(written.contains("consumes A ( a ) ;"), "{written}");
+        assert!(written.contains("consumes B ( b ) ;"), "{written}");
+        assert!(written.contains("produces A ( result ) ;"), "{written}");
+        assert_eq!(written.matches("views * self").count(), 1, "{written}");
+
+        let implementation =
+            "impl < A > m :: Trait < A > for m :: Holder { fn call ( & self , a : A ) { } }";
+        assert_eq!(derived(implementation).unwrap(), implementation);
+    }
+
+    #[test]
+    fn defaults_resolve_declared_owners_and_bound_slots_in_the_signature() {
+        assert_eq!(
+            derived("fn f<item>(mut x: Box<item>, y: item) -> Vec<item> {}").unwrap(),
+            "fn f < item > ( mut x : Box < item > , y : item ) -> Vec < item > { consumes Box < item > ( x ) ; consumes item ( y ) ; produces Vec < item > ( result ) ; }"
+        );
+        let source = "fn f ( x : Unknown ) { }";
+        assert_eq!(derived(source).unwrap(), source);
+        let source = "fn f < T > ( x : Box < T > ) { views Box < T > ( x ) ; }";
+        assert_eq!(derived(source).unwrap(), source);
+    }
+
+    #[test]
+    fn a_declared_resource_uses_slots_in_both_transfer_modes() {
+        let library =
+            declared_type_resources("type Pair<A, B> { owns A(self.B); owns B(self.A); }");
+        let arguments = [vec![ident("B")], vec![ident("A")]];
+        for access in [None, Some("consumes"), Some("produces")] {
+            let clauses = library["Pair"].instantiate(&arguments, &[ident("x")], access);
+            let expected = |part| {
+                vec![
+                    ident(access.unwrap_or("owns")),
+                    ident(part),
+                    Token::LParen,
+                    ident("x"),
+                    Token::Dot,
+                    ident(part),
+                    Token::RParen,
+                ]
+            };
+            assert_eq!(clauses, [expected("B"), expected("A")]);
+        }
     }
 
     #[test]

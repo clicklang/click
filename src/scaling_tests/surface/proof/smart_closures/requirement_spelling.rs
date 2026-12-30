@@ -1,5 +1,5 @@
 // A generated requires entry with a typed call has a checked lowering at
-// selection. Reading it for the debug assertion must never lower it again.
+// selection. Opening it on the same proof must not lower it again.
 use super::super::*;
 
 #[test]
@@ -52,7 +52,7 @@ fn an_implicit_goal_reuses_its_selected_lowering_at_every_call_depth() {
             assertion_condition: None,
             theorem_source: None,
             statement_safety: false,
-            surface: Some(surface.clone()),
+            surface: Some(crate::surface::RequirementSurface::ToLower(surface.clone())),
         };
         let (spelling, selection_work) = measure_deterministic_work(|| {
             proof
@@ -61,11 +61,16 @@ fn an_implicit_goal_reuses_its_selected_lowering_at_every_call_depth() {
                 .unwrap()
         });
         assert!(selection_work > 0);
-        assert_eq!(spelling.lowered.as_deref(), Some(&requirement.proposition));
-        let (goal, debug_work) =
-            measure_deterministic_work(|| spelling.into_implicit_goal(&proof, &requirement));
-        assert_eq!(goal, surface);
-        assert_eq!(debug_work, 0);
+        let ((written, have), open_work) = measure_deterministic_work(|| {
+            spelling.open_if_lowered(&requirement, HaveForm::Observed)
+        });
+        let have = have.expect("lowered at selection").unwrap();
+        assert_eq!(written, surface);
+        assert_eq!(have.body().goal(), Some(&requirement.proposition));
+        assert!(
+            open_work < selection_work,
+            "depth {depth}: {open_work} vs {selection_work}"
+        );
     }
 }
 

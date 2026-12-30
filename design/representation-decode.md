@@ -1,7 +1,8 @@
 # Typed reads from representation equality
 
 Status: accepted (2026-12-24). [Every step](#order-of-work) is
-implemented, step 1 for local destinations. The [prototype](#prototype-evidence) added two function declarations to a scratch
+implemented. The rule that recognized `memcpy`'s contract, which this page first
+kept, [was removed](#what-happened-to-cell-transfer) on 2026-12-30. The [prototype](#prototype-evidence) added two function declarations to a scratch
 build and stated the laws as assumed interface theorems.
 
 ## Design check
@@ -187,12 +188,25 @@ The prototype did not test `representation_shift`, a dereference through a
 pointer recovered by the law, expansion and replay, or cost. The implementation
 does. Symbolic element offsets are still untested.
 
-## What happens to cell transfer
+## What happened to cell transfer
 
-Keep it for now. It lets a simple copy verify with no proof steps, and it also
-carries partial initialization, which the law does not. Once the law lands,
-stop widening `representation_transfer` for typed values. A contract outside
-its shape then costs an `apply`, not the proof.
+The first version kept it: a simple copy verified with no proof steps, and it
+carried initialization, which the first laws did not. It was a special case for
+one contract shape, so a function like `memcpy` with any difference in its
+contract got less. The laws now say what was written too:
+
+- each decoding law relates `defined(p[0])` to `written<T>` of the snapshot;
+- `defined_signed`, `defined_unsigned` and `defined_pointer` relate a value's
+  `defined` to that of its bytes;
+- `representation_part`, `written_part`, `copied_byte` and `copied_bytes` are
+  theorems for parts and ranges.
+
+With them `representation_transfer`, `representation_copy_cell_moves` and
+`representation_copy_initialization` were deleted, and step 1 below with them. A
+copied value costs its `apply` steps for `memcpy` as for
+[any function](../mdtests/any_function_can_copy_bytes_like_memcpy.md). One thing
+the old rule gave is gone: a bit-field in a partly written byte, for which there
+is no law.
 
 ## Not covered
 
@@ -217,7 +231,7 @@ its shape then costs an `apply`, not the proof.
 
 Each step is one PR with regressions for its accepted and refused cases.
 
-1. The initialization fix. *Done for local destinations.*
+1. The initialization fix. *Done for local destinations, then replaced by the laws.*
 2. The pointer spelling, with the held fact restated as a goal. *Done.*
 3. `decode` and its law for `int32` and object pointers, then the other
    integer types, and initialization from a typed `defined` source. Include

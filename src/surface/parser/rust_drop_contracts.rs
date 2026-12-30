@@ -1,120 +1,217 @@
-//! Specialize a library's `drop_ready<T>(value)` from the checked
-//! consuming destructors reached through T. Index the impl heads visited
-//! by generic expansion so that order does not matter. Keep only the
-//! contract for each method, including after proof expansion.
+//! Instantiate the domain of Rust's consuming operation. At a type
+//! parameter it is an opaque pure function. At a known type the selected
+//! destructor's *contract* supplies the requirements and call edges.
+//! Neither the MIR nor the proof of a callee is an input to specialization.
 
+mod projection;
+use projection::Projection;
+
+use super::contract_bindings::{Binding, Syntax, bind_with_locals};
 use super::rust_generic_functions::instance_contract;
 use super::rust_trait_objects::{Spanned, error_at, is_ident, matching, split_clauses};
-use super::rust_type_resources::{signature_type, type_at, variant_pattern};
+use super::rust_type_resources::{Ownership, ValueShape, type_at, variant_pattern};
 use super::*;
+use crate::instrumentation::record_deterministic_work as work;
+use crate::languages::interface::RecordLayout;
 use crate::languages::rust::{
     EnumInstances,
     names::{RustDestructor, display_rust_names},
-    schema,
+    schema, standard_library,
 };
 use std::borrow::Cow;
+use std::cell::{Cell, OnceCell};
+use std::ops::Range;
 
-/// Positions in the expanded source. A generic impl contributes both
-/// its original head and each instantiated head.
+pub(super) const MODULE: &str = "library/rust/destruct.click";
+const ABSTRACT: &str = "click::rust::destruct::ready";
+
+pub(super) fn uses_abstract_operation(tokens: &[Token]) -> bool {
+    tokens
+        .iter()
+        .any(|t| matches!(t, Token::Ident(n) if n == ABSTRACT))
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct DropTypes<'a> {
+    pub destructors: &'a crate::languages::rust::Destructors,
+    pub records: &'a BTreeMap<String, RecordLayout>,
+    pub copy: &'a BTreeSet<String>,
+}
+
+#[cfg(test)]
+impl Default for DropTypes<'_> {
+    fn default() -> Self {
+        static EMPTY: crate::languages::rust::Destructors = crate::languages::rust::Destructors {
+            records: BTreeSet::new(),
+            contract_methods: BTreeSet::new(),
+        };
+        static RECORDS: BTreeMap<String, RecordLayout> = BTreeMap::new();
+        Self {
+            destructors: &EMPTY,
+            records: &RECORDS,
+            copy: &EMPTY.records,
+        }
+    }
+}
+
+struct Instance {
+    name: String,
+    tokens: Range<usize>,
+    owner: Option<(String, String)>,
+}
+
 #[derive(Default)]
 pub(super) struct DropContracts {
     pub(super) implementations: Vec<usize>,
-    /// Template occurrences paired with the library instance that runs the
-    /// callback, before replacing each query with its precondition.
-    pub(super) requests: Vec<(usize, String)>,
+    instances: Vec<Instance>,
 }
 
 impl DropContracts {
+    pub(super) fn instance(
+        &mut self,
+        name: String,
+        generic: &str,
+        arguments: &[String],
+        parameters: &[String],
+        tokens: Range<usize>,
+    ) -> Result<(), ClickError> {
+        let owner = if let Some(model) = standard_library::cleanup_owner(generic) {
+            let ([element], [receiver]) = (arguments, parameters) else {
+                return Err(ClickError::new(
+                    "collection cleanup needs one element type and one receiver",
+                ));
+            };
+            Some((model.instance(element), receiver.clone()))
+        } else {
+            None
+        };
+        self.instances.push(Instance {
+            name,
+            tokens,
+            owner,
+        });
+        Ok(())
+    }
+
+    pub(super) fn method(&mut self, target: &str, tokens: Range<usize>) {
+        self.instances.push(Instance {
+            name: target.to_owned(),
+            tokens,
+            owner: None,
+        });
+    }
+
     pub(super) fn specialize(
         self,
         source: Vec<Spanned>,
         written: BTreeSet<usize>,
         enums: &EnumInstances,
+        types: DropTypes<'_>,
         callbacks: &mut InterfaceCallbacks,
     ) -> Result<(Vec<Spanned>, BTreeSet<usize>), ClickError> {
-        if self.requests.is_empty() {
+        if !source
+            .iter()
+            .any(|(t, _)| matches!(t, Token::Ident(word) if word == "ready" || word == ABSTRACT))
+        {
             return Ok((source, written));
         }
-
         let mut methods = BTreeMap::new();
-        for at in self.implementations {
-            crate::instrumentation::record_deterministic_work(1);
+        for &at in &self.implementations {
+            work(1);
             if let Some((owner, method)) = destructor(&source, at, written.contains(&at))
                 && methods.insert(owner, method).is_some()
             {
                 return Err(error_at(&source[at].1, "duplicate Destruct contract"));
             }
         }
-
-        // Finish all reads from the source before moving the surviving
-        // tokens and transporting the generic pass's instance locations.
-        let mut edits = Vec::with_capacity(self.requests.len());
-        for (at, caller) in self.requests {
-            let position = &source[at].1;
-            let invalid = || {
-                error_at(
-                    position,
-                    "expected drop_ready<T>(value) in the library interface",
-                )
-            };
-            if edits.last().is_some_and(|(_, close, _)| *close >= at) {
-                return Err(invalid());
-            }
-            let mut end = at + 2;
-            let mut pending = 0;
-            let owner = type_at(&source, &mut end, &mut pending).ok_or_else(invalid)?;
-            if pending == 0 {
-                if !matches!(source.get(end), Some((Token::GreaterThan, _))) {
-                    return Err(invalid());
+        for instance in &self.instances {
+            work(1);
+            if let Some((ty, parameter)) = &instance.owner {
+                let declaration = &source[instance.tokens.clone()];
+                let start = declaration
+                    .iter()
+                    .position(|s| s.0 == Token::LBrace)
+                    .ok_or_else(|| error_at(&declaration[0].1, "missing consuming contract"))?;
+                let method = ConsumingMethod {
+                    name: instance.name.clone(),
+                    receiver: parameter.clone(),
+                    contract: Cow::Borrowed(&declaration[start..]),
+                    requirements: OnceCell::new(),
+                    unconditional: Cell::new(false),
+                };
+                if methods.insert(ty.clone(), method).is_some() {
+                    return Err(error_at(&declaration[0].1, "duplicate consuming contract"));
                 }
-                end += 1;
             }
-            if !matches!(source.get(end), Some((Token::LParen, _))) {
-                return Err(invalid());
-            }
-            let close = matching(&source, end).ok_or_else(invalid)?;
-            let mut guards = ElementGuards {
-                enums,
-                methods: &methods,
-                position,
-                callbacks: BTreeSet::new(),
-                unconditional: BTreeSet::new(),
-            };
-            let mut guard = Vec::new();
-            guards.write(&owner, &source[end + 1..close], 0, &mut guard)?;
-            if guards.callbacks.is_empty() {
-                return Err(error_at(
-                    position,
-                    format!(
-                        "no consuming destructor in collection element `{}`",
-                        display_rust_names(&owner)
-                    ),
-                ));
-            }
-            if guard.is_empty() {
-                guard.push((Token::Ident("true".into()), position.clone()));
-            }
-            callbacks
-                .entry(caller)
-                .or_default()
-                .extend(guards.callbacks);
-            edits.push((at, close, guard));
         }
-
+        let operations = Operations {
+            methods,
+            ownership: Ownership::new(&source, types.records, enums, types.copy.clone()),
+            destructors: types.destructors,
+        };
+        // A signature can make a library method available without calling
+        // it. Read the roots first. Reading a requirement follows precisely
+        // its selected methods, including nested ones, by receiver type.
+        let mut edits = Vec::new();
+        let mut deferred = Vec::new();
+        let mut start = 0;
+        for instance in &self.instances {
+            operations.expand(
+                &source,
+                start..instance.tokens.start,
+                None,
+                callbacks,
+                &mut edits,
+            )?;
+            if let Some((owner, _)) = &instance.owner
+                && types.destructors.contract_methods.contains(&instance.name)
+            {
+                deferred.push((owner, instance));
+            } else {
+                operations.expand(
+                    &source,
+                    instance.tokens.clone(),
+                    Some(&instance.name),
+                    callbacks,
+                    &mut edits,
+                )?;
+            }
+            start = instance.tokens.end;
+        }
+        operations.expand(&source, start..source.len(), None, callbacks, &mut edits)?;
+        for (owner, instance) in deferred {
+            if operations.methods[owner].requirements.get().is_some() {
+                operations.expand(
+                    &source,
+                    instance.tokens.clone(),
+                    Some(&instance.name),
+                    callbacks,
+                    &mut edits,
+                )?;
+            } else {
+                edits.push((instance.tokens.clone(), Vec::new()));
+            }
+        }
+        if edits.is_empty() {
+            return Ok((source, written));
+        }
+        edits.sort_unstable_by_key(|edit| edit.0.start);
+        // Complete the reads first, then move the tokens and transport
+        // the instance positions produced by the generic pass.
         let mut output = Vec::with_capacity(source.len());
         let mut moved = BTreeSet::new();
         let mut tokens = source.into_iter();
         let mut cursor = 0;
-        for (at, close, guard) in edits {
+        for (range, guard) in edits {
             moved.extend(
                 written
-                    .range(cursor..at)
+                    .range(cursor..range.start)
                     .map(|i| output.len() + (i - cursor)),
             );
-            output.extend(tokens.by_ref().take(at - cursor));
-            tokens.nth(close - at);
+            output.extend(tokens.by_ref().take(range.start - cursor));
             output.extend(guard);
-            cursor = close + 1;
+            tokens.by_ref().take(range.len()).for_each(drop);
+            cursor = range.end;
         }
         moved.extend(written.range(cursor..).map(|i| output.len() + (i - cursor)));
         output.extend(tokens);
@@ -122,226 +219,328 @@ impl DropContracts {
     }
 }
 
-/// A cleanup query chooses the checked body at the first Drop on each
-/// ownership path. Match the imported constructors above it, with the same
-/// payload types used to derive the enum's type resource. A trivial guard
-/// still contributes its callback to termination and assumption reporting.
-struct ElementGuards<'a> {
-    enums: &'a EnumInstances,
-    methods: &'a BTreeMap<String, Cow<'a, [Spanned]>>,
-    position: &'a SourcePosition,
-    callbacks: BTreeSet<String>,
-    unconditional: BTreeSet<String>,
+struct Operation<'a> {
+    ty: String,
+    value: &'a [Spanned],
+    end: usize,
 }
 
-impl ElementGuards<'_> {
-    /// Append to one buffer across all depths. An empty result denotes true.
-    /// Repeated unguarded subtrees need no second traversal. A guarded one
-    /// must mention each of its distinct projections in the output.
-    fn write(
-        &mut self,
-        owner: &str,
-        value: &[Spanned],
-        depth: usize,
-        out: &mut Vec<Spanned>,
-    ) -> Result<(), ClickError> {
-        crate::instrumentation::record_deterministic_work(1);
-        if self.unconditional.contains(owner) {
-            return Ok(());
+impl<'a> Operation<'a> {
+    fn at(source: &'a [Spanned], at: usize) -> Result<Option<Self>, ClickError> {
+        use Token::*;
+        let generics = match &source[at..] {
+            [(Ident(path), _), (ColonColon, _), (Ident(name), _), ..]
+                if path == "Destruct"
+                    && name == "ready"
+                    && (at == 0 || source[at - 1].0 != ColonColon) =>
+            {
+                at + 3
+            }
+            [(Ident(name), _), ..] if name == ABSTRACT => at + 1,
+            _ => return Ok(None),
+        };
+        let invalid = || error_at(&source[at].1, "expected Destruct::ready<T>(value)");
+        if !matches!(source.get(generics), Some((LessThan, _))) {
+            return Err(invalid());
         }
-        let position = self.position;
-        let start = out.len();
-        if let Some(instance) = self.enums.get(owner)
-            && !instance.declaration.has_drop
-        {
-            self.write_match(&instance.declaration, value, depth, out)?;
-        } else {
-            let method = self.methods.get(owner).ok_or_else(|| {
-                let name = display_rust_names(owner);
-                error_at(
-                    position,
-                    format!("missing consuming Destruct contract for `{name}`"),
-                )
-            })?;
-            out.extend(value_guard(method, owner, value, position)?);
-            self.callbacks
-                .insert(RustDestructor::Glue(owner.to_owned()).contract_name());
+        let mut open = generics + 1;
+        let mut pending = 0;
+        let ty = type_at(source, &mut open, &mut pending).ok_or_else(invalid)?;
+        if pending == 0 && matches!(source.get(open), Some((GreaterThan, _))) {
+            open += 1;
+        } else if pending != 1 {
+            return Err(invalid());
         }
-        if out.len() == start {
-            self.unconditional.insert(owner.to_owned());
+        if !matches!(source.get(open), Some((LParen, _))) {
+            return Err(invalid());
         }
-        Ok(())
+        let close = matching(source, open).ok_or_else(invalid)?;
+        let value = &source[open + 1..close];
+        if !super::contract_bindings::single_argument(value) {
+            return Err(invalid());
+        }
+        work(close - at);
+        Ok(Some(Self {
+            ty,
+            value,
+            end: close + 1,
+        }))
     }
+}
 
-    fn write_match(
-        &mut self,
-        declaration: &schema::Enum,
-        value: &[Spanned],
-        depth: usize,
-        out: &mut Vec<Spanned>,
-    ) -> Result<(), ClickError> {
-        let position = self.position;
-        let start = out.len();
-        let token = |t| (t, position.clone());
-        let word = |s: &str| token(Token::Ident(s.into()));
-        let mut conditional = false;
-        out.push(token(Token::LParen));
-        out.push(word("match"));
-        out.extend_from_slice(value);
-        out.push(token(Token::LBrace));
-        for variant in &declaration.variants {
-            crate::instrumentation::record_deterministic_work(1 + variant.fields.len());
-            let bindings = (0..variant.fields.len())
-                .map(|field| format!("payload{depth}_{field}"))
-                .collect::<Vec<_>>();
-            out.extend(
-                variant_pattern(declaration, variant, &bindings)
-                    .into_iter()
-                    .map(token),
-            );
-            out.push(token(Token::FatArrow));
-            // A match arm is a value. Group the whole conjunction so the
-            // Rust parser reads it as one Boolean expression.
-            out.push(token(Token::LParen));
-            let arm = out.len();
-            for (field, binding) in variant.fields.iter().zip(&bindings) {
-                let schema::Type::Enum { name } = field else {
-                    continue;
-                };
-                let before = out.len();
-                if before != arm {
-                    out.push(word("and"));
-                }
-                let child = out.len();
-                self.write(name, &[word(binding)], depth + 1, out)?;
-                if out.len() == child {
-                    out.truncate(before);
-                }
-            }
-            if out.len() == arm {
-                out.push(word("true"));
-            } else {
-                conditional = true;
-            }
-            out.push(token(Token::RParen));
-            out.push(token(Token::Comma));
-        }
-        if conditional {
-            out.push(token(Token::RBrace));
-            out.push(token(Token::RParen));
-        } else {
-            out.truncate(start);
-        }
-        Ok(())
+/// A complete `forall (x: T) { ... }` with this one body expression.
+fn enclosing_universal(source: &[Spanned], body: &Range<usize>) -> Option<Range<usize>> {
+    use Token::*;
+    if body.start < 7
+        || !matches!(source.get(body.end), Some((RBrace, _)))
+        || source[body.start - 1].0 != LBrace
+        || source[body.start - 2].0 != RParen
+    {
+        return None;
     }
+    let mut start = body.start - 3;
+    while matches!(
+        source[start].0,
+        Ident(_) | LessThan | GreaterThan | ShiftRight | ColonColon | Comma
+    ) {
+        start = start.checked_sub(1)?;
+    }
+    let head = start.checked_sub(3)?;
+    matches!(&source[head..=start], [(Ident(word),_), (LParen,_), (Ident(_),_), (Colon,_)] if word == "forall")
+        .then_some(head..body.end + 1)
+}
+
+struct ConsumingMethod<'a> {
+    name: String,
+    receiver: String,
+    contract: Cow<'a, [Spanned]>,
+    requirements: OnceCell<Result<Vec<Requirement>, ClickError>>,
+    // Other instantiations can reuse the answer without rewalking a
+    // shared tree of unconditional methods. Keep each direct edge.
+    unconditional: Cell<bool>,
 }
 
 fn destructor(
     source: &[Spanned],
     at: usize,
     instance: bool,
-) -> Option<(String, Cow<'_, [Spanned]>)> {
-    let mut head = at + 1;
-    if matches!(source.get(head), Some((Token::LessThan, _))) {
-        head = matching(source, head)? + 1;
-    }
-    if !is_ident(source.get(head), "Destruct") || !is_ident(source.get(head + 1), "for") {
+) -> Option<(String, ConsumingMethod<'_>)> {
+    let implementation = super::rust_type_resources::impl_receiver(source, at)?;
+    let method_name = implementation.destructor?;
+    let RustDestructor::Glue(_) = &method_name else {
         return None;
-    }
-    let mut open = head + 2;
-    let name = type_at(source, &mut open, &mut 0)?;
-    if !matches!(source.get(open), Some((Token::LBrace, _))) {
-        return None;
-    }
-    // The generic pass writes each instance as an extern method.
-    let method = open + 1;
-    let external = instance && is_ident(source.get(method), "extern");
-    let method = source.get(method + usize::from(external)..)?;
-    // An expanded claim can have its own proof inside the clause block.
-    // Remove it once for all projections, leaving the original for checking.
-    // Other signatures are diagnosed by value_guard only if requested.
-    let contract = if matches!(method.get(5), Some((Token::LBrace, _))) {
-        instance_contract(&method[..=matching(method, 5)?])
-    } else {
-        Cow::Borrowed(method)
     };
-    Some((name, contract))
+    let start = implementation.path.end + 1;
+    let external = instance && is_ident(source.get(start), "extern");
+    let method = source.get(start + usize::from(external)..)?;
+    // Address-taking destructors can require separate memory. An owned
+    // value supplies only its own resource and the stated value facts.
+    if !matches!(method, [(Token::Ident(f), _), (Token::Ident(name), _), (Token::LParen, _),
+        (Token::Ident(receiver), _), (Token::RParen, _), (Token::LBrace, _), ..]
+        if f == "fn" && name == "drop_glue" && receiver == "self")
+    {
+        return None;
+    }
+    let contract = instance_contract(&method[5..=matching(method, 5)?]);
+    Some((
+        implementation.name,
+        ConsumingMethod {
+            name: method_name.contract_name(),
+            receiver: "self".into(),
+            contract,
+            requirements: OnceCell::new(),
+            unconditional: Cell::new(false),
+        },
+    ))
 }
 
-/// A container supplies exactly the selected owner's resource. Each
-/// additional requirement must depend on the value alone. Restrict the
-/// grammar so instantiation can neither read a caller's memory nor capture
-/// a free name under a quantifier.
-fn value_guard(
-    method: &[Spanned],
-    owner: &str,
-    value: &[Spanned],
-    position: &SourcePosition,
-) -> Result<Vec<Spanned>, ClickError> {
-    let refuse = || {
-        error_at(
-            method.first().map_or(position, |t| &t.1),
-            "collection element cleanup requires `fn drop_glue(self)` with only value preconditions and optional `ensures true`",
-        )
-    };
-    if !is_ident(method.first(), "fn")
-        || !is_ident(method.get(1), "drop_glue")
-        || !matches!(method.get(2), Some((Token::LParen, _)))
-        || !is_ident(method.get(3), "self")
-        || !matches!(method.get(4), Some((Token::RParen, _)))
-        || !matches!(method.get(5), Some((Token::LBrace, _)))
-    {
-        return Err(refuse());
-    }
-    let close = matching(method, 5).ok_or_else(refuse)?;
-    crate::instrumentation::record_deterministic_work(close);
-    let mut result = Vec::new();
-    for clause in split_clauses(&method[6..close]) {
-        // A value with an empty type resource needs a body-safety claim.
-        // The container takes no resources back from the method.
-        if clause.len() == 2
-            && is_ident(clause.first(), "ensures")
-            && is_ident(clause.get(1), "true")
-        {
-            continue;
-        }
-        if !is_ident(clause.first(), "requires") {
-            return Err(refuse());
-        }
-        if clause.len() == 2 && is_ident(clause.get(1), "true") {
-            continue;
-        }
-        if !result.is_empty() {
-            result.push((Token::Ident("and".into()), position.clone()));
-        }
-        let guard = &clause[1..];
-        match guard {
-            [(Token::Ident(word), _)] if word == "false" => {
-                result.extend_from_slice(guard);
+/// A method's pure prerequisites can be used under many different
+/// projections. Resolve receiver occurrences and quantifier slots once.
+struct Requirement {
+    variables: Vec<Vec<Spanned>>,
+    locals: usize,
+    body: Vec<Spanned>,
+    bindings: Vec<Binding>,
+}
+
+impl ConsumingMethod<'_> {
+    fn read(&self, ty: &str) -> Result<Vec<Requirement>, ClickError> {
+        use Token::*;
+        let mut requirements = Vec::new();
+        let mut consumed = false;
+        let end = self.contract.len() - 1;
+        work(end);
+        for clause in split_clauses(&self.contract[1..end]) {
+            // The receiver transfers implicitly unless it was stated.
+            // Its postconditions are local to the consuming call.
+            if is_ident(clause.first(), "ensures") {
+                continue;
             }
-            [
-                (Token::Ident(x), _),
-                (Token::EqualEqual | Token::BangEqual, _),
-                variant @ ..,
-            ] if x == "self" => {
-                // A fieldless variant accepts both Pending and Pending().
-                let variant = match variant {
-                    [path @ .., (Token::LParen, _), (Token::RParen, _)] => path,
-                    path => path,
-                };
-                let [path @ .., (Token::ColonColon, _), (Token::Ident(_), _)] = variant else {
-                    return Err(refuse());
-                };
-                if signature_type(path).as_deref() != Some(owner) {
-                    return Err(refuse());
+            if is_ident(clause.first(), "consumes") && !consumed {
+                let mut at = 1;
+                if type_at(&clause, &mut at, &mut 0).as_deref() == Some(ty)
+                    && matches!(&clause[at..], [(LParen,_),(Ident(receiver),_),(RParen,_)] if *receiver == self.receiver)
+                {
+                    consumed = true;
+                    continue;
                 }
-                result.push((Token::LParen, position.clone()));
-                result.extend_from_slice(value);
-                result.extend_from_slice(&guard[1..]);
-                result.push((Token::RParen, position.clone()));
             }
-            _ => return Err(refuse()),
+            if !is_ident(clause.first(), "requires") {
+                return Err(error_at(
+                    &clause[0].1,
+                    "consuming cleanup requires a by-value receiver with only value preconditions and its own type resource; extra memory needs an explicit contract",
+                ));
+            }
+            let mut names = vec![Some(self.receiver.clone())];
+            let mut variables = Vec::new();
+            let mut body = &clause[1..];
+            // A fact label belongs to its definition. The caller only
+            // receives the proposition it labels.
+            if let [(Ident(_), _), (Colon, _), rest @ ..] = body {
+                body = rest;
+            }
+            // A match arm is a Boolean value. A leading universal in a
+            // selected method must be scoped outside the enclosing match.
+            while let [
+                (Ident(head), _),
+                (LParen, _),
+                (Ident(name), _),
+                (Colon, _),
+                ..,
+            ] = body
+                && head == "forall"
+                && let Some(close) = matching(body, 1)
+                && matches!(body.get(close + 1), Some((LBrace, _)))
+                && matching(body, close + 1) == Some(body.len() - 1)
+            {
+                names.push(Some(name.clone()));
+                variables.push(body[4..close].to_vec());
+                body = &body[close + 2..body.len() - 1];
+            }
+            if body.len() == 1 && is_ident(body.first(), "true") {
+                continue;
+            }
+            let mut locals = BTreeMap::new();
+            let bindings = bind_with_locals(body, &[], &names, Syntax::Rust, |name| {
+                if name == "_" {
+                    return Binding::Local;
+                }
+                let next = names.len() + locals.len();
+                Binding::Value(*locals.entry(name).or_insert(next))
+            });
+            requirements.push(Requirement {
+                variables,
+                locals: locals.len(),
+                body: body.to_vec(),
+                bindings,
+            });
+        }
+        Ok(requirements)
+    }
+}
+
+struct Operations<'a> {
+    methods: BTreeMap<String, ConsumingMethod<'a>>,
+    ownership: Ownership<'a>,
+    destructors: &'a crate::languages::rust::Destructors,
+}
+
+impl Operations<'_> {
+    fn expand(
+        &self,
+        source: &[Spanned],
+        range: Range<usize>,
+        caller: Option<&String>,
+        callbacks: &mut InterfaceCallbacks,
+        edits: &mut Vec<(Range<usize>, Vec<Spanned>)>,
+    ) -> Result<(), ClickError> {
+        let mut cursor = range.start;
+        let mut edges = BTreeSet::new();
+        while cursor < range.end {
+            let Some(call) = Operation::at(&source[..range.end], cursor)? else {
+                cursor += 1;
+                continue;
+            };
+            let mut projection = Projection::new(&source[cursor].1, call.value);
+            let mut guard = Vec::new();
+            self.write(
+                &call.ty,
+                call.value,
+                &mut projection,
+                &mut edges,
+                &mut guard,
+            )?;
+            let mut replace = cursor..call.end;
+            if guard.is_empty() {
+                guard.push(projection.word("true"));
+                // A concrete receiver may leave no condition. A universal
+                // around just this predicate then has no free value to bind.
+                // In particular its former parameter may now be a record.
+                while let Some(outer) = enclosing_universal(source, &replace) {
+                    replace = outer;
+                }
+            }
+            cursor = replace.end;
+            edits.push((replace, guard));
+        }
+        if let Some(caller) = caller
+            && !edges.is_empty()
+        {
+            callbacks.entry(caller.clone()).or_default().extend(edges);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::languages::interface::InterfaceType;
+
+    #[test]
+    fn a_record_contributes_one_grouped_predicate() {
+        let (tokens, positions) = tokenizer::tokenize(
+            "impl Destruct for Flag {
+                fn drop_glue(self) { requires self != Flag::Pending; }
+            }
+            fn f(x: Pair) { requires not Destruct::ready<Pair>(x); }",
+            None,
+        )
+        .unwrap();
+        let source = tokens.into_iter().zip(positions).collect::<Vec<_>>();
+        let flag = InterfaceType::Parameter(crate::kernel::TypeParameterName::intern("Flag"));
+        for (ty, field) in [("Flag", flag), ("u32", InterfaceType::UInt32)] {
+            let width = field.to_kernel_type().byte_width();
+            let layout = RecordLayout::from_explicit_fields(
+                vec![
+                    ("left".into(), field, 0, width),
+                    ("right".into(), field, width, width),
+                ],
+                2 * width,
+                width,
+            )
+            .unwrap()
+            .with_test_rust_field_type("left", ty.into())
+            .with_test_rust_field_type("right", ty.into());
+            let drops = DropContracts {
+                implementations: vec![0],
+                ..Default::default()
+            };
+            let (output, _) = drops
+                .specialize(
+                    source.clone(),
+                    BTreeSet::new(),
+                    &EnumInstances::new(),
+                    DropTypes {
+                        records: &BTreeMap::from([("Pair".to_string(), layout)]),
+                        ..Default::default()
+                    },
+                    &mut InterfaceCallbacks::new(),
+                )
+                .unwrap();
+            let after_not = output
+                .iter()
+                .position(|s| is_ident(Some(s), "not"))
+                .unwrap()
+                + 1;
+            if field == flag {
+                let close = matching(&output, after_not).unwrap();
+                assert_eq!(output[close + 1].0, Token::Semicolon);
+                assert_eq!(
+                    output[after_not..close]
+                        .iter()
+                        .filter(|s| is_ident(Some(s), "Pending"))
+                        .count(),
+                    2
+                );
+            } else {
+                assert!(is_ident(output.get(after_not), "true"));
+            }
         }
     }
-    Ok(result)
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("../../scaling_tests/surface/parser/rust_drop_contracts.rs");
 }

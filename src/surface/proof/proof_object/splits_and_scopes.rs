@@ -862,6 +862,34 @@ impl<'a> Proof<'a> {
     ) -> Result<ProofScope<'a>, ClickError> {
         #[cfg(test)]
         let _fast_operation = crate::kernel::search::FastOperationScope::enter("begin_have");
+        self.check_have_context()?;
+        let description = match form {
+            HaveForm::Requirement => "`requires` entry",
+            HaveForm::Written | HaveForm::Observed => "`have` proposition",
+        };
+        let (kernel, kernel_introductions) =
+            self.lower_surface_goal_recording_introductions(&proposition, description)?;
+        let proposition = if matches!(form, HaveForm::Observed) {
+            crate::surface::proof::smart_closures::observed_native_arithmetic(&kernel, &proposition)
+        } else {
+            proposition
+        };
+        self.begin_have_of(proposition, kernel, kernel_introductions)
+    }
+
+    pub(in crate::surface::proof) fn begin_lowered_have(
+        &self,
+        presentation: SyntaxProposition,
+        goal: Proposition,
+        introductions: Option<crate::kernel::LoweringIntroductions>,
+    ) -> Result<ProofScope<'a>, ClickError> {
+        #[cfg(test)]
+        let _fast_operation = crate::kernel::search::FastOperationScope::enter("begin_have");
+        self.check_have_context()?;
+        self.begin_have_of(presentation, goal, introductions)
+    }
+
+    fn check_have_context(&self) -> Result<(), ClickError> {
         #[cfg(test)]
         CHECKED_HAVE_OPERATIONS.with(|count| count.set(count.get() + 1));
         if self.state().open_branches().is_discharged() {
@@ -879,18 +907,7 @@ impl<'a> Proof<'a> {
                 );
             }
         }
-        let description = match form {
-            HaveForm::Requirement => "`requires` entry",
-            HaveForm::Written | HaveForm::Observed => "`have` proposition",
-        };
-        let (kernel, kernel_introductions) =
-            self.lower_surface_goal_recording_introductions(&proposition, description)?;
-        let proposition = if matches!(form, HaveForm::Observed) {
-            crate::surface::proof::smart_closures::observed_native_arithmetic(&kernel, &proposition)
-        } else {
-            proposition
-        };
-        self.begin_have_of(proposition, kernel, kernel_introductions)
+        Ok(())
     }
 
     /// Open a generated `have` whose kernel proposition the closer built.

@@ -13,7 +13,7 @@ pub use known_bridges::{
     is_quotient_remainder_order, known_bridge_leaf, known_shifted_one, pointer_projection_source,
 };
 pub(in crate::kernel) use known_bridges::{
-    known_initialized_index, known_uint32_from_defined_bytes,
+    known_initialized_index, known_kept_definedness, known_uint32_from_defined_bytes,
 };
 pub use uintn::has_unsigned_operation;
 
@@ -772,7 +772,8 @@ fn normalize_condition_selection(
         facts.assumptions(),
     )
     .with_machine_citations(&machine_citations)
-    .proposition(goal);
+    .proposition(goal)
+    .map_err(|_| ConditionalNormalizationError::DoesNotNormalize)?;
     // A comparison with a constant follows from cited conditions on the same
     // term (`a <= 5` gives `a <= 10`, and `n == 0` gives `n != 1`), in every
     // family: the selected context holds only the cited conditions, so this
@@ -2186,15 +2187,16 @@ pub(crate) fn quantified_binder_equivalent(left: &Proposition, right: &Propositi
                 algebraic_type: ty.clone(),
                 node: AlgebraicTermNode::Variable(fresh),
             };
-            crate::kernel::reasoning::substitute_algebraic_variable_in_proposition(
-                left_body,
-                *left_var,
-                &replacement,
-            ) == crate::kernel::reasoning::substitute_algebraic_variable_in_proposition(
-                right_body,
-                *right_var,
-                &replacement,
-            )
+            let at_fresh = |body: &Proposition, variable| {
+                crate::kernel::reasoning::substitute_algebraic_variable_in_proposition(
+                    body,
+                    variable,
+                    &replacement,
+                )
+                .ok()
+            };
+            at_fresh(left_body, *left_var)
+                .is_some_and(|left| at_fresh(right_body, *right_var) == Some(left))
         }
         _ => {
             let left = substitute_int32_variable_in_proposition(
