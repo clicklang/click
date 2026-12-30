@@ -53,6 +53,7 @@ how far it is trusted:
 | [`click::c::errno`](#clickcerrno) | C declaration or call of `__errno_location` | C library interface |
 | [`click::c::locale`](#clickclocale) | `import click::c::locale;`, or when the C declares or calls a modeled locale function | C library interface |
 | [`click::c::math`](#clickcmath) | C declaration or call of a modeled math function | C library interface |
+| [`click::c::stdatomic`](#clickcstdatomic) | direct C with the projected `<stdatomic.h>` | C library interface |
 | [`click::c::string`](#clickcstring) | `import click::c::string;`, or when the C declares or calls a modeled string function | C library interface and specification |
 | [`click::c::strings`](#clickcstrings) | `import click::c::strings;`, or when the C declares or calls `strncasecmp` | C library interface |
 | [`click::cpp::vector_state`](#c-standard-library-interfaces) | `import click::cpp::vector_state;` | specification |
@@ -9109,6 +9110,45 @@ each arm. `duplocale` does not accept `LC_GLOBAL_LOCALE`.
 
 **Verified use:** `mdtests/a_locale_object_is_duplicated_and_freed.md`.
 `mdtests/a_locale_object_is_not_freed_twice.md` refuses a second free.
+
+## `click::c::stdatomic`
+
+The [x86-64 Linux C projection](../language/c.md#atomic-exchange) supplies
+one C11 generic operation for `atomic_int` in direct C. The verification
+summary reports the assumed C library contract.
+
+### `atomic_cell`
+
+```click
+abstract resource atomic_cell(p: void*) {
+    field value: int32;
+    owns (p as (uint8*))[0..4];
+}
+```
+
+An instance represents a live, correctly aligned and initialized
+`atomic_int`. The model field holds its value. A proof cannot construct
+the abstract instance from four bytes. A caller supplies it as an input,
+possibly inside an ordinary resource.
+
+### `atomic_exchange`
+
+```click
+int32 atomic_exchange(union __click_atomic_int* object, int32 desired) {
+    owns c: atomic_cell(object);
+    atomic c;
+    ensures result == old(c.value);
+    ensures c.value == desired;
+}
+```
+
+The projected tag is the C typedef `atomic_int` in the caller.
+The `atomic c;` clause designates the named input whose transition is
+indivisible. Only a bundled library interface can declare it. The
+operation returns the previous value and stores `desired` with the
+default sequentially consistent ordering. It accepts any `int32` value.
+The [shared bit](../language/index.md#sharing-an-invariant) restricts
+the acceptable values in the caller's resource.
 
 ## `click::c::math`
 

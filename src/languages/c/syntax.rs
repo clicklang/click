@@ -4691,7 +4691,7 @@ pub struct CTranslationUnit {
     pub functions: Vec<ImportedFunction>,
     pub function_declarations: BTreeMap<String, CFunctionHeader>,
     pub function_declaration_lines: BTreeMap<String, Vec<usize>>,
-    pub builtin_pthread_declarations: BTreeSet<String>,
+    pub builtin_concurrency_declarations: BTreeSet<String>,
     pub shadowed_pthread_names: BTreeSet<String>,
     pub structs: DeclarationMap<RecordLayout>,
     pub unions: DeclarationMap<CUnionLayout>,
@@ -4809,13 +4809,13 @@ pub fn parse_translation_unit_for_target(
     .with_interfaces(interfaces, variadic_types)
     .with_target(target)
     .parse_translation_unit()?;
-    unit.builtin_pthread_declarations = unit
+    unit.builtin_concurrency_declarations = unit
         .function_declaration_lines
         .iter()
         .filter(|(_, lines)| {
             lines
                 .iter()
-                .any(|line| line_map.is_builtin_pthread_line(*line))
+                .any(|line| line_map.is_builtin_concurrency_line(*line))
         })
         .map(|(name, _)| name.clone())
         .collect();
@@ -7406,7 +7406,9 @@ impl CFunctionHeader {
 pub(crate) mod compiler_builtins;
 mod standard_library;
 pub use standard_library::allocator;
-pub use standard_library::{library_contract_module, library_contract_module_named};
+pub use standard_library::{
+    library_contract_module, library_contract_module_named, required_library_header,
+};
 
 /// The `extern` contract a C library declaration of `header` brings, read
 /// with the sidecar as a C++ library interface is: `fprintf`, declared as the
@@ -9120,7 +9122,7 @@ impl Parser {
             functions,
             function_declarations: self.function_declarations,
             function_declaration_lines: self.function_declaration_lines,
-            builtin_pthread_declarations: BTreeSet::new(),
+            builtin_concurrency_declarations: BTreeSet::new(),
             shadowed_pthread_names: self.shadowed_pthread_names,
             structs: self.structs,
             unions: self.unions,

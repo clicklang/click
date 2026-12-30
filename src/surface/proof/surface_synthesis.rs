@@ -18814,22 +18814,21 @@ fn spell_minted_model_field(
     // Where the value is now held is recorded on its origin: the instance a
     // recorded move (a `fold`) placed it in, else the instance its mint
     // placed it in ([`crate::kernel::model_fields::ModelFieldOrigin::current_holder`]).
-    // One lookup reads that instance as a proof clause's bare field read
-    // does: held or opened, else the value the path retired it with (a
-    // binder keeps naming its value after the path stops holding it).
-    // `field_at` confirms its field still holds this value; there a bare
-    // `o.f` reads it. A field that has changed can be named where an
-    // earlier recorded state holds it, or through its binder history.
+    // Only a held parent exposes its hidden `child.field` slots. Once it
+    // opens, a bare `o.child.field` follows the live child, whose value may
+    // have changed since the opening captured the parent's fields. Direct
+    // fields can still name the opened or retired instance's own values.
     let recorded = origin.current_holder();
     let held = current
-        .projected_resource_field(
-            recorded.identity.into(),
-            &[],
-            recorded.field_index,
-            Some(&recorded.field),
-        )
-        .map(|(instance, _)| instance)
-        .or_else(|| current.retired_resource_instance(recorded.identity))
+        .resource_instance_fields(recorded.identity)
+        .or_else(|| {
+            if recorded.field.contains('.') {
+                return None;
+            }
+            current
+                .opened_resource_at_path(recorded.identity, &[])
+                .or_else(|| current.retired_resource_instance(recorded.identity))
+        })
         .map(|instance| (recorded, instance));
     if let Some((mut holder, instance)) = held {
         // The instance is spelled by the binder naming it in the proof scope.

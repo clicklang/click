@@ -5502,6 +5502,24 @@ where
     union
 }
 
+/// What every arm's set holds, visiting only what an arm holds that the first
+/// does not, or the reverse.
+fn intersection_of_arm_sets<'a, K>(
+    first: &HashedOrdSet<K>,
+    others: impl Iterator<Item = &'a HashedOrdSet<K>>,
+) -> HashedOrdSet<K>
+where
+    K: Ord + Clone + std::hash::Hash + 'a,
+{
+    let mut intersection = first.clone();
+    for other in others {
+        for key in first.symmetric_difference(other) {
+            intersection.remove(key);
+        }
+    }
+    intersection
+}
+
 /// The widest typed overlay recorded at each address, so that the borrow
 /// question above covers every byte the cell can be read as.
 fn union_overlay_widths(memory: &SymbolicMemory) -> BTreeMap<Address, u32> {
@@ -7450,19 +7468,80 @@ impl SymbolicMemory {
     }
 
     /// Whether `pointer` is in a block passed to a `realloc` whose outcome is
-    /// undecided. Asks the entries of `pointer`'s own block only.
+    /// undecided. Asks the entries of `pointer`'s own block only, by its names
+    /// before and after the null check.
     pub(in crate::kernel) fn is_in_reallocating_block(&self, pointer: &Address) -> bool {
         if self.heap.reallocating_blocks.is_empty() {
             return false;
         }
-        AliasCandidates::only_block(&pointer.base)
-            .any_entry(&self.heap.reallocating_blocks, |_, _| true)
+        let holds = |block: &AddressBase| {
+            AliasCandidates::only_block(block)
+                .any_entry(&self.heap.reallocating_blocks, |_, _| true)
+        };
+        // A pointer copied before its block's null check has the name the
+        // allocation's result had then.
+        holds(&pointer.base)
+            || matches!(pointer.base, AddressBase::Symbolic(variable)
+                if holds(&AddressBase::Heap(variable.0)))
     }
 
     pub(in crate::kernel) fn shares_heap_deallocations_with(&self, other: &Self) -> bool {
         self.heap
             .deallocated_allocations
             .ptr_eq(&other.heap.deallocated_allocations)
+    }
+
+    /// Records the starts of blocks a call returned that was given none.
+    pub(in crate::kernel) fn with_blocks_made_by_a_call(mut self, starts: Vec<Address>) -> Self {
+        if starts.is_empty() {
+            return self;
+        }
+        let prior = intern_derivation_base(&mut self);
+        std::sync::Arc::make_mut(&mut self.heap)
+            .made_by_calls
+            .extend(starts);
+        record_memory_derivation(
+            &mut self,
+            MemoryDerivation::ContractAllocationClaimsChanged { base: prior },
+        );
+        self
+    }
+
+    /// Whether every block freed since `earlier`, or that may have been, was
+    /// also made since. Visits only the blocks freed since.
+    pub(in crate::kernel) fn frees_only_blocks_made_since(&self, earlier: &Self) -> bool {
+        self.shares_heap_deallocations_with(earlier)
+            || earlier
+                .heap
+                .deallocated_allocations
+                .diff(&self.heap.deallocated_allocations)
+                .all(|change| {
+                    let start = change.key();
+                    match start.base {
+                        AddressBase::Heap(identity) => !earlier.heap_identity_allocated(identity),
+                        _ => {
+                            self.heap.made_by_calls.contains(start)
+                                && !earlier.heap.made_by_calls.contains(start)
+                        }
+                    }
+                })
+    }
+
+    /// The blocks freed since `earlier`, or that may have been. Visits only these.
+    pub(in crate::kernel) fn blocks_freed_since<'a>(
+        &'a self,
+        earlier: &'a Self,
+    ) -> impl Iterator<Item = (Address, AllocationSize)> + 'a {
+        let freed = &self.heap.deallocated_allocations;
+        earlier
+            .heap
+            .deallocated_allocations
+            .diff(freed)
+            .filter_map(|change| {
+                crate::instrumentation::record_deterministic_work(1);
+                let block = change.key();
+                Some((block.clone(), freed.get(block)?.clone()))
+            })
     }
 
     #[cfg(test)]
@@ -7484,25 +7563,26 @@ impl SymbolicMemory {
         pointer: &Address,
         assumptions: &PureFactContext,
     ) -> Option<Address> {
-        self.deallocated_heap_allocation_reaching(pointer, false, assumptions)
+        let freed = &self.heap.deallocated_allocations;
+        Self::heap_allocation_reaching(freed, pointer, false, assumptions)
     }
 
-    /// [`Self::deallocated_heap_allocation_holding`], where a block named from
+    /// [`Self::deallocated_heap_allocation_holding`] for `blocks`, where one named from
     /// `pointer` also reaches it by ending there, or by a size that is not
     /// constant, if `at_end` is set. A live object can have that address.
-    fn deallocated_heap_allocation_reaching(
-        &self,
+    fn heap_allocation_reaching(
+        blocks: &HashedOrdMap<Address, AllocationSize>,
         pointer: &Address,
         at_end: bool,
         assumptions: &PureFactContext,
     ) -> Option<Address> {
-        if self.heap.deallocated_allocations.is_empty() {
+        if blocks.is_empty() {
             return None;
         }
         let candidates = AliasCandidates::only_block(&pointer.base);
         let mut visited = 0usize;
         let found = candidates
-            .entries(&self.heap.deallocated_allocations)
+            .entries(blocks)
             .find(|(base, size)| {
                 visited += 1;
                 heap_allocation_may_contain_pointer(base, pointer, assumptions)
@@ -7535,14 +7615,45 @@ impl SymbolicMemory {
         assumptions: &PureFactContext,
         is_live: impl Fn(FreedPlace) -> bool,
     ) -> Option<Address> {
-        let freed = &self.heap.deallocated_allocations;
-        let (spellings, complete) = assumptions.equality_graph.freed_spellings(pointer, freed);
+        self.heap_allocation_equal_to(
+            &self.heap.deallocated_allocations,
+            pointer,
+            assumptions,
+            is_live,
+        )
+    }
+
+    /// [`Self::deallocated_heap_allocation_equal_to`] for the blocks passed to
+    /// a `realloc` whose outcome is undecided.
+    pub(in crate::kernel) fn reallocating_block_equal_to(
+        &self,
+        pointer: &Address,
+        assumptions: &PureFactContext,
+        is_live: impl Fn(FreedPlace) -> bool,
+    ) -> Option<Address> {
+        let blocks = &self.heap.reallocating_blocks;
+        if blocks.is_empty() {
+            return None;
+        }
+        self.heap_allocation_equal_to(blocks, pointer, assumptions, is_live)
+    }
+
+    /// `blocks` is one of this memory's two maps of blocks that ended or may
+    /// have.
+    fn heap_allocation_equal_to(
+        &self,
+        blocks: &HashedOrdMap<Address, AllocationSize>,
+        pointer: &Address,
+        assumptions: &PureFactContext,
+        is_live: impl Fn(FreedPlace) -> bool,
+    ) -> Option<Address> {
+        self.retain_freed_allocations(assumptions);
+        let (spellings, complete) = assumptions.equality_graph.freed_spellings(pointer);
         spellings
             .iter()
             .find_map(|spelling| {
-                let base =
-                    self.deallocated_heap_allocation_reaching(spelling, true, assumptions)?;
-                let size = self.heap.deallocated_allocations.get(&base)?;
+                let base = Self::heap_allocation_reaching(blocks, spelling, true, assumptions)?;
+                let size = blocks.get(&base)?;
                 let by = spelling.offset_from_base(&base);
                 let bounds = by
                     .as_ref()
@@ -7561,17 +7672,20 @@ impl SymbolicMemory {
             })
             .or_else(|| {
                 let unplaced = FreedPlace::default();
-                let base = freed.keys().next().filter(|_| !complete)?;
+                let base = blocks.keys().next().filter(|_| !complete)?;
                 (!is_live(unplaced)).then(|| base.clone())
             })
     }
 
-    /// File this memory's freed allocations in a context that outlives one
+    /// File the allocations this memory freed, or may have by an undecided
+    /// `realloc`, in a context that outlives one
     /// evaluation, so that each is filed once on a path and not once per use.
     pub fn retain_freed_allocations(&self, assumptions: &PureFactContext) {
-        assumptions
-            .equality_graph
-            .file_freed(&self.heap.deallocated_allocations);
+        let graph = &assumptions.equality_graph;
+        graph.file_freed(
+            &self.heap.deallocated_allocations,
+            &self.heap.reallocating_blocks,
+        );
     }
 
     /// Records that `block` may have been freed, so that a pointer into it is
@@ -7930,7 +8044,7 @@ impl SymbolicMemory {
             .any(|(_, cell)| cell.keeps_written_machine_producer());
         let heap = std::sync::Arc::make_mut(&mut self.heap);
         heap.reallocating_blocks
-            .insert(pending.old_pointer.clone(), base.clone());
+            .insert(pending.old_pointer.clone(), pending.old_bytes.clone());
         heap.pending_reallocations.insert(base, pending);
         self.record_diagnostic_transform(
             "register pending reallocation",
@@ -8603,6 +8717,10 @@ impl SymbolicMemory {
                 .iter()
                 .map(|memory| &memory.heap.returned_allocations),
         );
+        let made_by_calls = intersection_of_arm_sets(
+            &first.heap.made_by_calls,
+            others.iter().map(|memory| &memory.heap.made_by_calls),
+        );
         let possibly_returned_arguments = union_of_arm_sets(
             &first.heap.possibly_returned_arguments,
             others
@@ -8871,6 +8989,7 @@ impl SymbolicMemory {
             pending_reallocations,
             reallocating_blocks,
             returned_allocations,
+            made_by_calls,
             possibly_returned_arguments,
             effective_types,
             sealed_allocations,
@@ -9310,14 +9429,13 @@ impl SymbolicMemory {
         context: &PureFactContext,
     ) -> Self {
         let base = intern_derivation_base(&mut self);
-        if let Some((mut prepared, lost_knowledge)) =
-            self.prepare_store_cache(destination, bytes, context, None)
-        {
-            if lost_knowledge {
-                prepared.mark_forgotten_from(&base);
-            }
+        if let Some((prepared, _)) = self.prepare_store_cache(destination, bytes, context, None) {
             self = prepared;
         }
+        // The padding changes even where nothing was cached to drop, as at a
+        // loop head. Without the mark the result would be `base` itself, and
+        // the write would be on no history.
+        self.mark_forgotten_from(&base);
         // Without a record, no other name of a local's bytes needs one.
         let names = if destination.base.is_local_block() && !self.has_padded_objects() {
             vec![destination.clone()]
@@ -12916,7 +13034,7 @@ impl ExecutionState {
                 },
             });
         }
-        let parts: [(&str, bool); 24] = [
+        let parts = [
             ("memory", self.state_at().memory != other.state_at().memory),
             ("the local variables", self.locals != other.locals),
             (
@@ -12938,6 +13056,10 @@ impl ExecutionState {
             (
                 "the borrow ledger",
                 self.borrow_ledger != other.borrow_ledger,
+            ),
+            (
+                "the shared invariant opening",
+                self.shared_opening != other.shared_opening,
             ),
             (
                 "the borrow participant",
@@ -13056,6 +13178,7 @@ impl ExecutionState {
             && self.body_field_view == other.body_field_view
             && same_or_empty_resources(&self.resources, &other.resources)
             && self.borrow_ledger == other.borrow_ledger
+            && self.shared_opening == other.shared_opening
             && self.borrow_participant == other.borrow_participant
             && self.thread_ledger == other.thread_ledger
             && self.mutex_ledger == other.mutex_ledger
@@ -13204,6 +13327,9 @@ impl ExecutionState {
                 .map(|instance| (instance, field_index));
         }
         let mut identity = self.resource_path_identity(identity, &[])?;
+        if self.is_shared_input(identity) && self.resources.owned_instance(identity).is_some() {
+            return None;
+        }
         let field = field_name?;
         for (index, slot) in children.iter().enumerate() {
             crate::instrumentation::record_deterministic_work(1);
@@ -13274,7 +13400,13 @@ impl ExecutionState {
                     None => return self.body_field_view.as_deref(),
                 }
             }
-            InstanceRef::Instance(identity) => self.bound_instance(identity)?,
+            InstanceRef::Instance(identity) => {
+                let actual = self.bound_instance(identity)?;
+                if self.is_shared_input(actual) {
+                    return None;
+                }
+                actual
+            }
         };
         self.resources
             .owned_instance(actual)
@@ -14841,6 +14973,7 @@ impl ExecutionState {
                 (Some(left), Some(right)) => left.shares_storage_with(right),
                 _ => false,
             }
+            && self.shared_opening == other.shared_opening
             && self.borrow_participant == other.borrow_participant
             && self.borrow_bindings() == other.borrow_bindings()
             && self

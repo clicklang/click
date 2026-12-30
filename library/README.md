@@ -17,6 +17,7 @@ dependencies of its imports.
 | `permutation.click` | `import click::permutation;` | `permutation::count`, generic over the element type, and `permutation::permutation` over `int32[]` |
 | `bytes.click` | `import click::bytes;`, or with `c/string` | `bytes::count`, `bytes::equal` and the other byte-range predicates over `uint8[]` |
 | `utf8.click` | `import click::utf8;` | UTF-8 validity, ASCII, code point boundaries, slicing and joining adjacent byte ranges |
+| `c/stdatomic.interface.click` | direct C on x86-64 Linux with `<stdatomic.h>` | An initialized `atomic_cell` and sequentially consistent `atomic_exchange` on `atomic_int` |
 | `c/string.interface.click` | `import click::c::string;`, or when the C declares or calls a modeled string function | `memcpy`, `memcmp`, `memset`, `strcmp` and `strlen` contracts, C-string predicates and theorems, and the `cstr_at` resource |
 | `c/strings.interface.click`, `c/locale.interface.click` | `import click::c::strings;` or `import click::c::locale;`, or C declaration or call of a modeled function | `strncasecmp` and locale object contracts, and their resources |
 | `c/assert.interface.click`, `c/errno.interface.click`, `c/math.interface.click` | C declaration or call of a modeled function | Assertion failure, Linux errno access and floating-point math contracts |

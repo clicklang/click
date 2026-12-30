@@ -83,7 +83,7 @@ impl ExpandedCSource {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ExpandedLineMap {
     origins: Vec<Option<Arc<SourceOrigin>>>,
-    builtin_pthread_lines: BTreeSet<usize>,
+    builtin_concurrency_lines: BTreeSet<usize>,
     /// The line as written, for each emitted line a macro expansion
     /// rewrote, so a diagnostic can quote the expansion site rather than
     /// the replacement text. Keyed by one-based emitted line.
@@ -94,7 +94,7 @@ impl ExpandedLineMap {
     pub fn empty() -> Self {
         Self {
             origins: Vec::new(),
-            builtin_pthread_lines: BTreeSet::new(),
+            builtin_concurrency_lines: BTreeSet::new(),
             written_lines: BTreeMap::new(),
         }
     }
@@ -109,8 +109,8 @@ impl ExpandedLineMap {
         &self.written_lines
     }
 
-    pub(crate) fn is_builtin_pthread_line(&self, line: usize) -> bool {
-        self.builtin_pthread_lines.contains(&line)
+    pub(crate) fn is_builtin_concurrency_line(&self, line: usize) -> bool {
+        self.builtin_concurrency_lines.contains(&line)
     }
 
     /// The same map with each origin in a source extracted from a larger
@@ -470,7 +470,7 @@ fn expand_source<'a>(
     expanded_once: &mut BTreeMap<String, String>,
     macros: &mut BTreeMap<String, MacroDefinition>,
     include_site: Option<(&str, usize)>,
-    builtin_pthread: bool,
+    builtin_concurrency: bool,
     expanded: &mut String,
     line_map: &mut ExpandedLineMap,
     origin_names: &mut BTreeMap<String, Arc<str>>,
@@ -529,9 +529,9 @@ fn expand_source<'a>(
                         .written_lines
                         .insert(line_map.origins.len(), Arc::from(line));
                 }
-                if builtin_pthread {
+                if builtin_concurrency {
                     line_map
-                        .builtin_pthread_lines
+                        .builtin_concurrency_lines
                         .insert(line_map.origins.len());
                 }
             } else {
@@ -646,7 +646,7 @@ fn expand_source<'a>(
                         ));
                     }
                 };
-                if let Some((text, builtin_pthread)) = modeled {
+                if let Some((text, builtin_concurrency)) = modeled {
                     expand_source(
                         &format!("<{header}>"),
                         text,
@@ -657,7 +657,7 @@ fn expand_source<'a>(
                         expanded_once,
                         macros,
                         Some((source_path, line_number)),
-                        builtin_pthread,
+                        builtin_concurrency,
                         expanded,
                         line_map,
                         origin_names,

@@ -109,11 +109,12 @@ signed plain `char` (no `__CHAR_UNSIGNED__`), and no `__KERNEL__` predefine. Its
 modeled `<stddef.h>` supplies `NULL`, and its declaration-only `<pthread.h>`
 declares `pthread_create`, `pthread_join`, and `pthread_mutex_init`, `_lock`,
 `_unlock`, and `_destroy`; the kernel target rejects both
-headers. Its declaration-only `<stdatomic.h>` projects the one-shot
-publication subset: an opaque `atomic_int`, the `memory_order` constants, and
+headers. Its declaration-only `<stdatomic.h>` projects an opaque
+`atomic_int`, [atomic exchange](#atomic-exchange), the `memory_order`
+constants and the one-shot publication operations
 `atomic_init`, `atomic_store_explicit` and `atomic_load_explicit` for
 `atomic_int`, with the order passed as an `int`. Only the modeled-pthread
-runtime gives those operations meaning; without it, a proof that reaches one
+runtime gives the three publication operations meaning. Without it, a proof that reaches one
 is refused by name
 (`mdtests/stdatomic_operations_need_the_modeled_pthread_runtime.md`). Selecting this target chooses an include model and an artifact
 identity. It is not an import of a platform's headers, an external contract for any pthread
@@ -161,9 +162,18 @@ contract, as it would for memory reached through a pointer
 (`mdtests/threaded_global_read_without_authority_is_refused.md`). A constant
 object needs neither (`mdtests/threaded_global_reads_with_authority_verify.md`).
 
+### Atomic exchange
+
+Include `<stdatomic.h>` in direct C on the x86-64 Linux user-space target.
+The [C library contract](../library/index.md#atomic_exchange) models
+`atomic_exchange(p, desired)` on an initialized `atomic_int *` without a
+thread runtime. A declaration with the same name in a project header
+does not select the projection. The operation can use an owned cell
+or the cell exposed by [a shared invariant](index.md#sharing-an-invariant).
+
 ### One-shot release/acquire publication
 
-Under the modeled-pthread runtime, Click's `<stdatomic.h>` operations model
+Under the modeled-pthread runtime, the three publication operations model
 one flag that publishes one payload once. A program's own function with one
 of these names is refused rather than modeled.
 
@@ -227,7 +237,7 @@ does. Verifying plain C needs no compiler or system headers; see the
 | `<sys/types.h>` | user space | `ssize_t` and `off_t`, both `long` on LP64 |
 | `<unistd.h>` | user space | `ssize_t`, `off_t`, `pid_t`, and `STDIN_FILENO`, `STDOUT_FILENO`, and `STDERR_FILENO` |
 | `<pthread.h>` | user space | the modeled pthread subset; see [the modeled binding](#conditional-modeled-pthread-binding) |
-| `<stdatomic.h>` | user space | the one-shot publication subset; see [publication](#one-shot-releaseacquire-publication) |
+| `<stdatomic.h>` | user space | [atomic exchange](#atomic-exchange) and [one-shot publication](#one-shot-releaseacquire-publication) |
 
 Any other system include is refused. The kernel target refuses the hosted
 headers, since kernel code uses its own.
@@ -3392,7 +3402,9 @@ writes through a copied data pointer can. Direct whole-struct lvalue loads and
 copies are supported for copyable structs: `dst = *src`, `*dst = *src`, and
 embedded aggregate assignments such as `dst->inner = src->inner` run as one
 step that copies every typed leaf and leaves the destination's padding
-unspecified (`mdtests/a_struct_assignment_leaves_its_padding_unspecified.md`).
+unspecified (`mdtests/a_struct_assignment_leaves_its_padding_unspecified.md`),
+in a loop too
+(`mdtests/a_struct_assignment_in_a_loop_does_not_keep_its_targets_padding.md`).
 It may write the padding, so the writer must own it with the fields:
 `owns *p` does, and an array field's clause leaves out the padding after it
 (`mdtests/a_struct_assignment_needs_its_targets_padding.md`).

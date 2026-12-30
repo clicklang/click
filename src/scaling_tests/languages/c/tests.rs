@@ -311,6 +311,9 @@ fn scans_for_addresses_taken_in_loops_read_each_token_once() {
 /// address is looked at once for each loop around it, and nothing else is.
 #[test]
 fn nested_loops_do_not_rescan_their_bodies() {
+    // Build the lazy C prototype catalog before the first measurement.
+    // Its one-time type interning cost is independent of the loop body.
+    let _ = syntax::library_contract_module_named("malloc");
     let work = |depth: usize, statements: usize| {
         let source = format!(
             "int f(int x) {{ int i = 0; {} {} {} return i; }}",

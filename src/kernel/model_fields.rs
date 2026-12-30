@@ -115,6 +115,8 @@ pub enum ModelMint {
     /// A loop head havocked the model of a binder the loop declares, so the
     /// body starts from an arbitrary model of it.
     LoopHead,
+    /// Another participant may have changed the cell since the last opening.
+    SharedOpening,
     /// A mutex acquisition handed out the resource the mutex protects, with
     /// an arbitrary model: only the mutex's invariant relates it to the
     /// model it had when it was released.

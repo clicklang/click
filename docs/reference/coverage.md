@@ -170,7 +170,7 @@ Click's pthread specification.
 | --- | --- | --- | --- |
 | Threads | Partial: `pthread_create` and `pthread_join` with null attributes and a direct worker; `examples/concurrency-fork-join/` | Not supported | Not supported |
 | Mutexes | Partial: `pthread_mutex_init`, `lock`, `unlock`, `destroy` with null attributes; `mdtests/authority_mutex_control_deposit.md` | Not supported | Not supported |
-| Atomics and memory orders | Partial: one-shot release/acquire publication of an `atomic_int`; no read-modify-write, `seq_cst`, or fences; `mdtests/publication_one_shot_handoff.md` | Not supported | Not supported |
+| Atomics and memory orders | Partial. Sequentially consistent [exchange](language/c.md#atomic-exchange) on `atomic_int` and one-shot release/acquire publication. No fences. See `mdtests/publication_one_shot_handoff.md` | Not supported | Not supported |
 | `volatile`, `READ_ONCE`, `WRITE_ONCE` | Partial: sequential meaning only; no atomicity or visibility; `mdtests/sequential_kernel_access_primitives.md` | Not supported | Not applicable |
 | Kernel synchronization (RCU, spinlocks), signals, interrupts | Not supported | Not supported | Not supported |
 
