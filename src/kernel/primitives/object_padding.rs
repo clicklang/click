@@ -1040,22 +1040,6 @@ impl SymbolicMemory {
         }
     }
 
-    /// Records that a call left `unwritten` of the `bytes` bytes at `start`
-    /// unwritten, in a heap block. The block's owner may claim them all, as it
-    /// does after `memset`, and only what is recorded here answers before it.
-    pub(super) fn open_unwritten_heap_bytes(
-        &mut self,
-        start: &Address,
-        bytes: u32,
-        unwritten: &[(u32, u32)],
-    ) {
-        if matches!(start.base, AddressBase::Heap(_))
-            && let Some(padding) = ObjectPadding::of_gaps(bytes, unwritten.to_vec())
-        {
-            self.open_padding(start, Some(1), &padding);
-        }
-    }
-
     /// The one gap layout of the padded objects `pointer` lies in.
     pub(in crate::kernel) fn padding_at(&self, pointer: &Address) -> Option<&ObjectPadding> {
         let held = self.heap.padded_objects.get(&pointer.object_base())?;
