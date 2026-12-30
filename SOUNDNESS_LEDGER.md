@@ -4974,3 +4974,4 @@ generated in resource bodies. Speed not measured.
 - 00:34 (real, 12-30): **430+437 FINAL 5d236e822d** (12; +1428/-117 in src incl. unit tests, 3 mdtests' messages changed; text pr-replaced-by-loop); integrations running. Asked USER: 440, 528, 430+437, 443 narrow, 502 docs.
 - 00:35 (real, 12-30): 7: 460+467 d121823378 all checks done (raise-lower = master's 29) → waits only for the push. 7 next: 498 on 5d236e822d, 490/430 conflict, 440 design sweep, 471.
 - 00:39 (real, 12-30): 14: new #7710 version b7e3defc1d local; own comparison found a hole master refuses (both arms lend the box; fixed + test) = counts against the last-round condition; checks + 10,923-program comparison running; first 1,030: 79 lost, all also lost by f32e451cf3; also closes a call that may replace the block (master misses).
+- 00:43 (real, 12-30): 7: 490+430/437 merge ready locally (claude/soundness-07-490-with-430; only docs + scaling tests conflicted); 498 rebuilt on it, round running.
