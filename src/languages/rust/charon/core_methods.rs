@@ -172,15 +172,15 @@ impl Adapter<'_> {
         name.clone()
     }
 
-    pub(super) fn register_core_method<'a>(
+    pub(super) fn register_core_method(
         &self,
         callee: &a::FunDecl,
         name: String,
         result: Type,
-        parameters: impl IntoIterator<Item = (&'a str, Type)>,
+        parameters: impl IntoIterator<Item = Type>,
         specification: String,
     ) -> String {
-        let declaration = core_declaration(
+        let declaration = generic_declaration(
             &name,
             result,
             parameters,
@@ -220,16 +220,14 @@ impl Adapter<'_> {
             }
             _ => return Ok(None),
         };
-        let (name, receiver_name, unwrap, unwrap_or) = match module {
+        let (name, unwrap, unwrap_or) = match module {
             "option" => (
                 "Option",
-                "o",
                 super::super::standard_library::OPTION_UNWRAP,
                 "click::rust::option::unwrap_or",
             ),
             "result" => (
                 "Result",
-                "r",
                 super::super::standard_library::RESULT_UNWRAP,
                 super::super::standard_library::RESULT_UNWRAP_OR,
             ),
@@ -276,11 +274,11 @@ impl Adapter<'_> {
             );
         }
         let (default, specification) = if method == "unwrap_or" {
-            (Some(("d", payload.clone())), unwrap_or)
+            (Some(payload.clone()), unwrap_or)
         } else {
             (None, unwrap)
         };
-        let parameters = std::iter::once((receiver_name, receiver)).chain(default);
+        let parameters = std::iter::once(receiver).chain(default);
         let function =
             self.register_core_method(callee, function, payload, parameters, specification.into());
         Ok(Some(function))
@@ -337,7 +335,7 @@ impl Adapter<'_> {
             callee,
             function,
             Type::Unit,
-            [("x", reference.clone()), ("y", reference)],
+            [reference.clone(), reference],
             "mem::swap".into(),
         )))
     }
@@ -403,7 +401,7 @@ impl Adapter<'_> {
             callee,
             function,
             option,
-            [("o", reference)],
+            [reference],
             super::super::standard_library::OPTION_TAKE.into(),
         );
         Ok(Some(function))
@@ -457,7 +455,7 @@ impl Adapter<'_> {
             callee,
             function,
             Type::Unit,
-            [("s", slice), ("a", Type::Usize), ("b", Type::Usize)],
+            [slice, Type::Usize, Type::Usize],
             super::super::standard_library::SLICE_SWAP.into(),
         );
         Ok(Some(function))

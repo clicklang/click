@@ -1104,6 +1104,20 @@ impl CheckedPopulationMemberRewrite {
             witness,
             before_facts.assumptions(),
         )?;
+        // Whoever opens the member may read its plain clauses, as after a fold.
+        if produce
+            && !definition.contains().is_empty()
+            && crate::kernel::functions::composite_claims_unwritten_bytes(
+                selected.resource(),
+                function.composite_resource_definitions(),
+                before_state,
+                before_facts.assumptions(),
+            )?
+        {
+            return Err(format!(
+                "`create` of `{name}` holds memory as initialized that this function has not initialized; a body that may hold unwritten bytes holds them as `uninitialized(...)`"
+            ));
+        }
         let rewrite = Self {
             before_state: before_state.clone(),
             after_state: after_state.clone(),
@@ -1538,11 +1552,16 @@ impl CheckedResourceRewrite {
                     .without_fact_incrementally(selected, assumptions)
                     .ok_or("authority control cannot consume its folded resource")?
             };
-            base.install_established_partition(children.iter().cloned(), assumptions)
-                .map(|(context, _)| context)
+            let (context, _) = base
+                .install_established_partition(children.iter().cloned(), assumptions)
                 .map_err(|error| {
                     format!("authority control body overlaps existing ownership: {error}")
-                })?
+                })?;
+            if after_folded {
+                context.without_views_an_open_body_supplies(selected, children, assumptions)
+            } else {
+                context
+            }
         } else {
             let mut base = before_state.resources().clone();
             for child in children {
@@ -1854,7 +1873,24 @@ impl CheckedResourceRewrite {
         {
             return Err("transfer wrapper has the wrong resource exchange".into());
         }
-        if !before_state
+        // Opening the wrapper records which of its children's bytes are
+        // written, as every opening does.
+        let opened = if exposing {
+            Some(
+                crate::kernel::functions::open_composite_body_initialization(
+                    selected.resource(),
+                    definitions,
+                    expanded.facts(),
+                    before_state.clone(),
+                    assumptions,
+                )?,
+            )
+        } else {
+            None
+        };
+        if !opened
+            .as_ref()
+            .unwrap_or(before_state)
             .memory()
             .same_storage_roots(after_state.memory())
             || before_state.population_access != after_state.population_access
@@ -2301,15 +2337,15 @@ impl CheckedResourceRewrite {
                     ));
                 }
                 let expected_resources = if now_open {
-                    before_state
+                    let (context, _) = before_state
                         .resources()
                         .clone()
                         .without_projections_of_opened_member(selected, assumptions)
                         .install_established_partition(children.iter().cloned(), assumptions)
-                        .map(|(context, _)| context)
                         .map_err(|error| {
                             format!("member body access duplicates private ownership: {error}")
-                        })?
+                        })?;
+                    context.without_views_an_open_body_supplies(selected, children, assumptions)
                 } else {
                     let mut resources = before_state.resources().clone();
                     for child in children {
@@ -2878,19 +2914,27 @@ impl CheckedResourceObservation {
                 .is_ordinary_abstract_family(name),
             _ => true,
         };
+        let mut count_facts = Vec::new();
         if counted {
             let crate::kernel::Resource::Composite { name, .. } = observed.resource() else {
                 return Err("count observation requires an owned declared member");
             };
-            function
+            let definition = function
                 .proof_composite_resource_definition(name)
                 .ok_or("the observed definition is not registered on the function")?;
             let bound = crate::kernel::api::checked_owned_resource_count_lower_bound(
                 before_state,
                 observed,
                 before_facts.assumptions(),
-            )
-            .ok_or("count observation lacks member ownership or count authority")?;
+            );
+            // A member held at least once shows its own body. Only the total
+            // needs the authority.
+            let shows_body = !definition.contains().is_empty()
+                && observed.is_own()
+                && observed.has_proven_positive_quantity(before_facts.assumptions());
+            if bound.is_none() && !shows_body {
+                return Err("count observation lacks member ownership or count authority");
+            }
             let nonnegative = crate::kernel::api::owned_quantity_nonnegative_claim(observed)
                 .ok_or("count observation requires owned member quantity")?;
             crate::kernel::api::prove_owned_resource_quantity_nonnegative(
@@ -2900,16 +2944,20 @@ impl CheckedResourceObservation {
                 before_facts.assumptions(),
             )
             .ok_or("count observation has no checked bound derivation")?;
-            return Ok(PreparedResourceObservation {
-                event: Self {
-                    before_state: before_state.clone(),
-                    after_state: before_state.clone(),
-                    definition: None,
-                },
-                before_facts: before_facts.clone(),
-                allowed: vec![bound, nonnegative],
-                body: None,
-            });
+            count_facts.extend(bound);
+            count_facts.push(nonnegative);
+            if !shows_body {
+                return Ok(PreparedResourceObservation {
+                    event: Self {
+                        before_state: before_state.clone(),
+                        after_state: before_state.clone(),
+                        definition: None,
+                    },
+                    before_facts: before_facts.clone(),
+                    allowed: count_facts,
+                    body: None,
+                });
+            }
         }
         let load_equality_capture =
             crate::kernel::CheckedLoadEqualityCapture::start_with_call_events(call_events);
@@ -3109,6 +3157,7 @@ impl CheckedResourceObservation {
             ResourceContext::new_with_equalities(assumptions).unchecked_with_facts(children);
         let mut allowed = child_context.observable_facts_assuming_valid(assumptions);
         allowed.push(Proposition::ResourceComposition(child_context.clone()));
+        allowed.extend(count_facts);
         let witnesses = crate::kernel::functions::PrivateResourceWitnesses::new(
             anonymous_witnesses,
             [observed.resource()],
@@ -4504,12 +4553,56 @@ fn interface_join_resources(
         }
         arm_residuals.push(remaining);
     }
+    // What both arms own is common however a call in one of them split it.
+    let split = parent.reached_state().resources();
+    let mut changed = std::collections::BTreeSet::new();
+    for residual in &arm_residuals {
+        changed.extend(
+            residual
+                .changed_facts_since(split)
+                .ok_or("the interface arm resources do not descend from the branch root")?,
+        );
+    }
+    changed.retain(ResourceFact::is_own);
+    let differing: Vec<_> = changed
+        .iter()
+        .filter(|fact| arm_residuals[0].exact_count(fact) != arm_residuals[1].exact_count(fact))
+        .collect();
+    for (residual, facts) in arm_residuals.iter_mut().zip(arm_facts) {
+        let pieces = std::mem::take(residual);
+        *residual =
+            pieces.with_pieces_joined_beside(differing.iter().copied(), facts.assumptions());
+    }
+    for (from, to) in [(0, 1), (1, 0)] {
+        let pieces = std::mem::take(&mut arm_residuals[to]);
+        let assumptions = arm_facts[to].assumptions();
+        let named = arm_residuals[from].changed_facts_since(split);
+        let named =
+            named.ok_or("the interface arm resources do not descend from the branch root")?;
+        arm_residuals[to] = pieces.restated_as(
+            &arm_residuals[from],
+            changed.iter().chain(&named),
+            assumptions,
+        );
+    }
     let common_resources = ResourceContext::common_exact_descendant(
         &arm_residuals[0],
         &arm_residuals[1],
         parent.reached_state().resources(),
     )
-    .ok_or("the interface arm resources do not descend from the branch root")?;
+    .ok_or("the interface arm resources do not descend from the branch root")?
+    .without_claims_only_of(&arm_residuals[0], &arm_residuals[1])
+    .claiming_where(
+        changed.iter(),
+        &[&arm_residuals[0], &arm_residuals[1]],
+        |range| {
+            // An arm may have written again what a call in it left unwritten.
+            arms.iter().zip(arm_facts).all(|(arm, facts)| {
+                let state = arm.reached_state();
+                crate::kernel::held_range_is_written(state, range, facts.assumptions())
+            })
+        },
+    );
     let arm_dropped_resources = dropped_owned_resources(
         &arm_residuals,
         &common_resources,
@@ -5077,6 +5170,8 @@ impl CheckedExecutionBranch {
             arms[1].reached_state(),
             split.state.path_link(),
         );
+        let joined_state = joined_state
+            .with_claims_every_arm_makes(&[arms[0].reached_state(), arms[1].reached_state()]);
         Ok((
             Self {
                 split,

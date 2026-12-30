@@ -1,8 +1,8 @@
 # order-equal indices do not carve two owners from one array
 
 `i <= j` and `j <= i` make `x + i` and `x + j` one cell, so the call would
-hand `wr` two owners of it. Both cells are inside the caller's array, so the
-call asks for their separation, which is false here and cannot be proved.
+hand `wr` two owners of it. The refusal says that they overlap: asking for their
+separation would ask for something false.
 Admitting it would let `wr` prove `result == 1` from their separation where
 the C returns 2.
 
@@ -42,5 +42,5 @@ int32 caller(int32* x, int32 i, int32 j) {
 ```
 
 ```expect
-fail: separate(memory(((x + i) as (int32 *))[0..1]), memory(((x + j) as (int32 *))[0..1]))
+fail: cannot prepare the call's borrow for `owns x[j]`. A required resource overlaps a live borrow.
 ```

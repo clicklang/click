@@ -446,7 +446,8 @@ pub(in crate::surface) fn initial_call_state(
         let memory = state
             .memory()
             .clone()
-            .with_uninitialized_object(destination, layout.size_bytes());
+            .with_uninitialized_object(destination, layout.size_bytes())
+            .distrusting_written_claims();
         state = state.with_memory(memory);
     }
     if parameters
@@ -2455,6 +2456,7 @@ impl ClauseLowering<'_> {
                             "could not lower resource `{name}` argument {index}"
                         ))
                     })?;
+                    let value = value.widened_resource_argument(parameter_type.to_kernel_type());
                     let matches_type =
                         if name == ResourceFact::ALLOCATION_RESOURCE_NAME && index == 0 {
                             resource_value_matches_allocation_pointer(&value)
@@ -2747,6 +2749,12 @@ pub(in crate::surface) fn resource_argument_to_typed_program_expression(
             parameter_type.to_kernel_type(),
         ));
     }
+    // A literal takes its parameter's integer type, as a predicate's does.
+    if let Some(literal) = crate::surface::validation::literal_at(argument, parameter_type) {
+        return Ok(crate::kernel::program_expression::checked_integer_literal(
+            literal,
+        ));
+    }
     // A nested enum payload is a logical value in a match pattern. Its
     // resource takes the same binder as a program value of that exact type.
     if let SyntaxTerm::AlgebraicVariable {
@@ -3030,6 +3038,7 @@ pub(in crate::surface) fn resource_argument_to_program_expression(
         | SyntaxTerm::RegionResult(_)
         | SyntaxTerm::RegionAllocation(_)
         | SyntaxTerm::RegionParameter { .. }
+        | SyntaxTerm::RegionResource { .. }
         | SyntaxTerm::At { .. }
         | SyntaxTerm::If { .. }
         | SyntaxTerm::RangeFold { .. }

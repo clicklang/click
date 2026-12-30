@@ -291,7 +291,7 @@ impl ExecutionState {
                 })
                 .filter_map(|frame| frame.beside.as_ref())
                 .any(|(beside, opened)| {
-                    *opened == ResourceMoment::current(self).place() && separates(beside)
+                    *opened == ResourceMoment::place_of(self) && separates(beside)
                 }))
     }
 
@@ -425,7 +425,7 @@ impl ExecutionState {
         assumptions: &PureFactContext,
     ) -> Result<Self, &'static str> {
         let beside = before.owners_kept_outside_open_members(&before.resources, assumptions);
-        let opened = ResourceMoment::current(&self).place();
+        let opened = ResourceMoment::place_of(&self);
         let exposed = self.body_exposed_since(before, &name, &arguments);
         self.population_access = self.population_access.open(
             Key::Family(name, arguments),
