@@ -13144,6 +13144,8 @@ fn allocations_known_apart(
 #[cfg(test)]
 mod allocation_continuity_tests;
 
+mod block_names_in_bodies;
+use block_names_in_bodies::BlockNamesInBodies;
 mod given_up_folds;
 pub(in crate::kernel) use given_up_folds::{
     AllocationsByAddress, KeptByLoop, allocations_given_up, at_equal_fields, blocks_by_case,
@@ -13334,24 +13336,32 @@ fn apply_verified_heap_allocation_delta(
         };
     // A block an instance's body owns is consumed or returned with the
     // instance, just as one a field-free composite owns.
-    let open_allocations =
-        |resources: &ResourceContext, state: &ExecutionState, memory_of: &ExecutionState| {
-            with_instances_opened(
-                resources,
-                interface.composite_resource_definitions(),
-                CompositeResourceDefinition::may_own_allocation,
-                || state.clone().with_memory_of(memory_of),
-                assumptions,
-                None,
-            )
-        };
+    let open_allocations = |resources: &ResourceContext,
+                            state: &ExecutionState,
+                            memory_of: &ExecutionState,
+                            facts: Option<&mut Vec<Proposition>>| {
+        with_instances_opened(
+            resources,
+            interface.composite_resource_definitions(),
+            CompositeResourceDefinition::may_own_allocation,
+            || state.clone().with_memory_of(memory_of),
+            assumptions,
+            facts,
+        )
+    };
     let expand_allocations =
         |resources: &ResourceContext, state: &ExecutionState, memory_of: &ExecutionState| {
-            let (opened, _) = open_allocations(resources, state, memory_of);
+            let (opened, _) = open_allocations(resources, state, memory_of, None);
             expand_composites(&opened, state, memory_of)
         };
     // A consumed body that does not evaluate may own a block the call freed.
-    let (opened_input, unread) = open_allocations(input_resources, mutex_state, entry_state);
+    let mut stated_by_input = Vec::new();
+    let (opened_input, unread) = open_allocations(
+        input_resources,
+        mutex_state,
+        entry_state,
+        Some(&mut stated_by_input),
+    );
     if let Some(name) = unread {
         return Err(VerifiedAllocationDeltaError::Runtime(
             RuntimeError::FunctionContract(format!(
@@ -13522,6 +13532,36 @@ fn apply_verified_heap_allocation_delta(
                     assumptions.assume_proposition(fact)
                 });
             (lent_under(&given, &stated), stated)
+        })
+    };
+    // Read once per call, only when the call frees a block.
+    let named_by_bodies = std::cell::OnceCell::new();
+    let named_by_bodies = || -> &BlockNamesInBodies {
+        named_by_bodies.get_or_init(|| {
+            crate::instrumentation::measure_operation(
+                "kernel",
+                "verified call",
+                "names of freed blocks",
+                || BlockNamesInBodies::stated_by(&stated_by_input, &allocation_assumptions),
+            )
+        })
+    };
+    // What the caller held before the call: what it keeps, and what the call
+    // was given, opened. A cell that names a freed block is mostly in the
+    // latter, and a store before the call left it alone only beside both.
+    let held_at_entry = std::cell::OnceCell::new();
+    let held_at_entry = || -> &ResourceContext {
+        held_at_entry.get_or_init(|| {
+            crate::instrumentation::measure_operation(
+                "kernel",
+                "verified call",
+                "memory held before a freeing call",
+                || {
+                    preserved_caller_resources
+                        .clone()
+                        .unchecked_with_facts(input.memory_input_facts().keys().cloned())
+                },
+            )
         })
     };
     // A call may retire a consumed allocation, so inspect the frame for
@@ -13829,13 +13869,23 @@ fn apply_verified_heap_allocation_delta(
                     RuntimeError::InvalidFree(InvalidFree::NonHeapPointer),
                 ))?;
         }
+        let mut other_names = named_by_bodies().of(&base);
+        // Only an address read from a cell had names before.
+        if base.as_loaded_value().is_some() {
+            other_names.extend(crate::kernel::eval::names_before_kept_calls(
+                &base,
+                held_at_entry(),
+                assumptions,
+            ));
+        }
         // The caller's retained frame was just checked separate from the
         // allocation's whole extent, so the free keeps what it covers.
         memory = memory
-            .free_heap_block_with_owned_frame(&base, assumptions, &preserved)
+            .free_heap_block_and_owned_pointer_frames(&base, assumptions, &preserved, other_names)
             .map_err(|error| {
                 VerifiedAllocationDeltaError::Runtime(RuntimeError::InvalidFree(error))
-            })?;
+            })?
+            .0;
     }
 
     // Only what the call returns can be a new allocation. An allocation one
