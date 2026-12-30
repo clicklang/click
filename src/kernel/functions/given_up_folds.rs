@@ -1491,6 +1491,7 @@ pub(in crate::kernel) fn blocks_others_may_free(
                     let given = std::iter::once(released);
                     held_with_given(before.resources(), given, definitions, before, assumptions)
                 },
+                Some(after.resources()),
                 &known,
             )
         },
@@ -1662,11 +1663,14 @@ fn described_after(
 /// resources given up state, and those its start had before the last calls,
 /// stores and loops that kept the cell it was read from. A pointer known by
 /// either is to the same block. `opened` is what the function held when it gave
-/// the blocks up, asked for once. The walk back is of a fixed length for each
-/// block, and the stated names are one lookup.
+/// the blocks up, asked for once. A name is left out where `kept`, which the
+/// function owned all along beside what it gave up, owns the address. The walk
+/// back is of a fixed length for each block, and the rest is one lookup for each
+/// name.
 pub(in crate::kernel) fn with_other_names(
     blocks: Vec<(Address, Option<AllocationSize>)>,
     opened: impl FnOnce() -> HeldWithGiven,
+    kept: Option<&ResourceContext>,
     assumptions: &PureFactContext,
 ) -> Vec<(Address, Option<AllocationSize>)> {
     if blocks.is_empty() {
@@ -1681,15 +1685,13 @@ pub(in crate::kernel) fn with_other_names(
             let stated = BlockNamesInBodies::stated_by(&opened.facts, assumptions);
             let mut named = Vec::with_capacity(blocks.len());
             for (start, size) in blocks {
-                let mut names = stated.of(&start);
-                // Only an address read from a cell had names before.
-                if start.as_loaded_value().is_some() {
-                    names.extend(crate::kernel::eval::names_before_kept_calls(
-                        &start,
-                        &opened.memory,
-                        assumptions,
-                    ));
-                }
+                let mut names = stated.of(&start, || &opened.memory, assumptions);
+                names.retain(|name| {
+                    kept.and_then(|kept| {
+                        kept.owned_memory_member_covering_access(name, 1, assumptions)
+                    })
+                    .is_none()
+                });
                 named.extend(names.into_iter().map(|name| (name, size.clone())));
                 named.push((start, size));
             }

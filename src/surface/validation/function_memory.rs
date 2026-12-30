@@ -187,10 +187,12 @@ pub(in crate::surface) fn predicates_reading_whole_state(
     let mut callers = BTreeMap::<String, Vec<&str>>::new();
     for definition in definitions.values() {
         let mut called = BTreeSet::new();
-        collect_called_predicates(definition.body(), &mut called);
+        if let Some(body) = definition.body() {
+            collect_called_predicates(body, &mut called);
+        }
         for name in called {
             callers
-                .entry(generic_instance_source_name(&name).to_owned())
+                .entry(predicate_declaration_name(definitions, &name).to_owned())
                 .or_default()
                 .push(definition.name());
         }
@@ -224,7 +226,12 @@ pub(in crate::surface) fn predicates_reading_whole_state(
             }),
             theorem_clause: false,
         };
-        if check_proposition(definition.body(), &mut bindings, &callees).is_err() {
+        // An abstract member can be supplied by a state-reading predicate.
+        // Enclosing definitions must preserve its observation point.
+        if definition
+            .body()
+            .is_none_or(|body| check_proposition(body, &mut bindings, &callees).is_err())
+        {
             beyond.insert(name.to_owned());
             pending.extend(callers.get(name).into_iter().flatten().copied());
         }
@@ -747,7 +754,7 @@ fn check_proposition(
         }
         SyntaxProposition::PredicateCall { name, arguments } => {
             let predicates = callees.predicates.as_ref().ok_or(())?;
-            let name = generic_instance_source_name(name);
+            let name = predicate_declaration_name(predicates.definitions, name);
             let callee = predicates.definitions.get(name).ok_or(())?;
             if predicates.beyond.contains(name) {
                 return Err(());

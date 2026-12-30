@@ -35,6 +35,21 @@ int32 try_lock(atomic_int* p) {
     close();
 }
 
+void lock(atomic_int* p) diverges {
+    shares spin(p) as s;
+    produces permit(p);
+} by {
+    loop diverges {
+        shares spin(p) as s;
+        initialize by close();
+        maintain by {
+            step(try_lock, { s: s });
+        }
+    }
+    step();
+    close();
+}
+
 void unlock(atomic_int* p) {
     shares spin(p) as s;
     consumes permit(p);

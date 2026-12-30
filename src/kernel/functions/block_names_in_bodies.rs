@@ -52,17 +52,45 @@ impl BlockNamesInBodies {
         Self { by_class, stated }
     }
 
-    /// The other names of the block at `base`: one index lookup.
-    pub(in crate::kernel) fn of(&self, base: &Address) -> Vec<Address> {
-        if self.by_class.is_empty() {
-            return Vec::new();
+    /// The other names of the block at `base`: those the bodies give it, those a
+    /// cell it was read from had before, as `names_before_kept_calls` finds them
+    /// in what `held` gives, and those either kind gives the other. A body may
+    /// speak of the cell as it was before a store that `base` was read after.
+    /// Each name of the bodies is met once.
+    pub(in crate::kernel) fn of<'a>(
+        &self,
+        base: &Address,
+        held: impl Fn() -> &'a ResourceContext,
+        assumptions: &PureFactContext,
+    ) -> Vec<Address> {
+        // A name the walk found ends there: its own walk would only go on where
+        // this one stopped, past the number of steps it is allowed.
+        let mut names = vec![(base.clone(), true)];
+        let mut seen = BTreeSet::from([base.clone()]);
+        let mut classes = BTreeSet::new();
+        let mut next = 0;
+        while let Some((name, walks)) = names.get(next).cloned() {
+            next += 1;
+            let mut found = Vec::new();
+            if !self.by_class.is_empty() {
+                let class = self.stated.numeric_address_class(&name);
+                if classes.insert(class) {
+                    let stated = self.by_class.get(&class).into_iter().flatten();
+                    found.extend(stated.map(|name| (name.clone(), true)));
+                }
+            }
+            // Only an address read from a cell had names before.
+            if walks && name.as_loaded_value().is_some() {
+                let before =
+                    crate::kernel::eval::names_before_kept_calls(&name, held(), assumptions);
+                found.extend(before.into_iter().map(|name| (name, false)));
+            }
+            for (name, walks) in found {
+                if seen.insert(name.clone()) {
+                    names.push((name, walks));
+                }
+            }
         }
-        self.by_class
-            .get(&self.stated.numeric_address_class(base))
-            .into_iter()
-            .flatten()
-            .filter(|name| *name != base)
-            .cloned()
-            .collect()
+        names.into_iter().skip(1).map(|(name, _)| name).collect()
     }
 }

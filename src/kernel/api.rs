@@ -9425,8 +9425,8 @@ pub fn prove_universally_quantified_pure_implication_by_int32_rewrites(
         let [from, to] = equality(&rewrite)?;
         equality(&goal)?;
         let mut step = crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(from, to);
-        let next = step.proposition(&goal);
-        if step.refusal().is_some() || !step.changed || next == goal {
+        let next = step.proposition(&goal).ok()?;
+        if !step.changed || next == goal {
             return None;
         }
         goal = next;

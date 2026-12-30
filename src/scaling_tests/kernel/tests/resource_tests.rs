@@ -1353,12 +1353,9 @@ fn observable_structural_separation_does_not_materialize_owned_pairs() {
                 });
                 assert_eq!(facts.len(), 1, "size-{size} projection materialized pairs");
                 assert!(matches!(facts[0], Proposition::ResourceComposition(_)));
-                assert!(crate::kernel::search::ProofSearch::proves(
-                    &(PureFactContext::new()),
-                    &Proposition::ResourceSeparate {
-                        left: Box::new(context.facts()[0].resource().clone()),
-                        right: Box::new(context.facts()[size - 1].resource().clone()),
-                    }
+                assert!(PureFactContext::new().proves_resource_separate(
+                    context.facts()[0].resource(),
+                    context.facts()[size - 1].resource(),
                 ));
                 (size, work)
             })

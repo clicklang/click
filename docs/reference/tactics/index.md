@@ -940,6 +940,14 @@ edge owes the loop's preservation and decrease obligations. For example,
 prove a disjunction in `otherwise` to use it after a short-circuit loop
 whose only exits are false guard tests.
 
+When a single recorded path leaves the loop, a fact can name the call
+result from that last pass. For example, after `while (!take()) {}`,
+the result of the final `take()` is nonzero. If the call returns zero
+or one and produces that many tickets, the caller can prove it has one
+ticket on return. A `break` after a failed attempt would invalidate that
+conclusion. See [the ticket proof](https://github.com/clicklang/click/blob/master/mdtests/loop_exit_call_quantity.md)
+and [the cancellation case](https://github.com/clicklang/click/blob/master/mdtests/loop_exit_call_break.md).
+
 **Checked examples:** [Proving a fact on the false-guard exit](https://github.com/clicklang/click/blob/master/mdtests/loop_otherwise.md),
 [Ordinary proof steps in `otherwise`](https://github.com/clicklang/click/blob/master/mdtests/loop_otherwise_proof_steps.md),
 [A break skips the block](https://github.com/clicklang/click/blob/master/mdtests/loop_otherwise_does_not_run_on_break.md),

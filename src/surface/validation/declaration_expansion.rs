@@ -1229,7 +1229,8 @@ fn expand_declarations(
             .flat_map(ClickFile::click_function_definitions),
         visible.clone().flat_map(ClickFile::predicate_definitions),
         visible.flat_map(ClickFile::theorem_definitions),
-    );
+    )
+    .with_bounds(&file, imports);
     let resource_definitions = DeclaredResourceScope {
         family_rules,
         definitions: resource_definitions.into(),
@@ -1260,8 +1261,12 @@ fn expand_declarations(
             declaration_parameter_types(predicate.parameters()),
             &predicate.type_bounds,
         );
-        predicate.body =
-            expand_declared_resource_proposition(predicate.body.clone(), &resource_definitions)?;
+        if let Some(body) = predicate.body.take() {
+            predicate.body = Some(expand_declared_resource_proposition(
+                body,
+                &resource_definitions,
+            )?);
+        }
     }
 
     for function in &mut file.click_function_definitions {
@@ -2139,12 +2144,11 @@ fn expand_reveal_target(
             proposition: Box::new(expand_reveal_target(*proposition, scope)?),
         }),
         SyntaxProposition::PredicateCall { name, arguments } => {
-            let mut arguments = arguments
+            let arguments = arguments
                 .try_map_values(|argument| expand_declared_resource_expression(argument, scope))?;
             scope
                 .constructors
-                .resolve_call(CallKind::Definition, &name, &mut arguments)?;
-            Ok(SyntaxProposition::PredicateCall { name, arguments })
+                .resolve_predicate(CallKind::Definition, name, arguments)
         }
         target => expand_declared_resource_proposition(target, scope),
     }
@@ -3022,6 +3026,14 @@ fn expand_declared_resource_proposition(
     proposition: SyntaxProposition,
     resource_definitions: &DeclaredResourceScope,
 ) -> Result<SyntaxProposition, ClickError> {
+    expand_proposition_as(proposition, resource_definitions, CallKind::Predicate)
+}
+
+fn expand_proposition_as(
+    proposition: SyntaxProposition,
+    resource_definitions: &DeclaredResourceScope,
+    kind: CallKind,
+) -> Result<SyntaxProposition, ClickError> {
     enum Frame {
         Visit(SyntaxProposition),
         BuildAt(ProgramPointSelector),
@@ -3165,6 +3177,7 @@ fn expand_declared_resource_proposition(
                 proposition => expanded.push(expand_declared_resource_proposition_one(
                     proposition,
                     resource_definitions,
+                    kind,
                 )?),
             },
             Frame::BuildAnd => {
@@ -3267,6 +3280,7 @@ fn expand_declared_resource_proposition(
 fn expand_declared_resource_proposition_one(
     proposition: SyntaxProposition,
     resource_definitions: &DeclaredResourceScope,
+    kind: CallKind,
 ) -> Result<SyntaxProposition, ClickError> {
     match proposition {
         SyntaxProposition::Value(expression) => Ok(SyntaxProposition::Value(
@@ -3421,15 +3435,12 @@ fn expand_declared_resource_proposition_one(
             )?),
         }),
         SyntaxProposition::PredicateCall { name, arguments } => {
-            let mut arguments = arguments.try_map_values(|argument| {
+            let arguments = arguments.try_map_values(|argument| {
                 expand_declared_resource_expression(argument, resource_definitions)
             })?;
-            resource_definitions.constructors.resolve_call(
-                CallKind::Predicate,
-                &name,
-                &mut arguments,
-            )?;
-            Ok(SyntaxProposition::PredicateCall { name, arguments })
+            resource_definitions
+                .constructors
+                .resolve_predicate(kind, name, arguments)
         }
         proposition => Ok(proposition),
     }
@@ -3483,7 +3494,7 @@ fn expand_declared_resource_value(
     } = expression
     {
         conditionals.push((
-            expand_declared_resource_proposition(*condition, resource_definitions)?,
+            expand_proposition_as(*condition, resource_definitions, CallKind::Condition)?,
             result(*else_branch)?,
         ));
         expression = *then_branch;
@@ -4059,9 +4070,10 @@ fn expand_declared_resource_expression_children(
             then_branch,
             else_branch,
         } => SyntaxTerm::If {
-            condition: Box::new(expand_declared_resource_proposition(
+            condition: Box::new(expand_proposition_as(
                 *condition,
                 resource_definitions,
+                CallKind::Condition,
             )?),
             then_branch: Box::new(result(*then_branch)?),
             else_branch: Box::new(result(*else_branch)?),

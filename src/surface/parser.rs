@@ -14,6 +14,7 @@ mod generic_resources;
 mod name_table;
 mod object_model;
 mod packages;
+mod program_predicates;
 mod result_binders;
 mod rust_drop_contracts;
 mod rust_generic_functions;
@@ -1589,7 +1590,10 @@ struct Parser {
     /// name: those a pure theorem has a `T*` parameter for, in its statement.
     theorem_element_types: BTreeSet<String>,
     recursion_peers_by_function: BTreeMap<String, Vec<String>>,
-    /// Click library modules the program's C declarations bring.
+    /// A predicate supplied by the source language, resolved once against
+    /// the library declarations before generic specialization.
+    program_predicate: Option<program_predicates::Member<'static>>,
+    /// Click library modules the program's declarations bring.
     implied_library_modules: BTreeSet<&'static str>,
     /// Whether this parser reads a Click library module, which never looks
     /// up the library's own declarations while the library is loading.
@@ -2582,17 +2586,13 @@ impl Parser {
                 &impl_instances,
                 &layouts.rust_enums,
                 rust_drop_contracts::DropTypes {
+                    member: parser.program_predicate.expect("Rust program operations"),
                     destructors: &layouts.rust_destructors,
                     records: &parser.struct_layouts,
                     copy: &copy,
                 },
                 &mut parser.interface_callbacks,
             )?;
-            if rust_drop_contracts::uses_abstract_operation(&tokens) {
-                parser
-                    .implied_library_modules
-                    .insert(rust_drop_contracts::MODULE);
-            }
             // A generic resource is written out at each type argument list
             // its uses name, the written function instances' included.
             let (tokens, positions, written, requirements) =
@@ -2774,8 +2774,6 @@ impl Parser {
             }
         }
         let (tokens, positions) = rewrite_model_accessors(tokens, positions, &struct_layouts);
-        let (tokens, positions) =
-            bound_items::qualify(tokens, positions, &imported_models.bound_names);
         let names::ResolvedLibraryTokens {
             tokens,
             positions,
@@ -2816,7 +2814,20 @@ impl Parser {
             } else {
                 language
             };
-        let mut tokens = tokens;
+        let program_predicate = (language == SourceLanguage::Rust)
+            .then(rust_drop_contracts::consuming_predicate)
+            .transpose()?;
+        if let Some(member) = program_predicate {
+            symbols.import_declarations(&[(
+                names::DeclarationKind::Predicate,
+                member.name().into(),
+            )])?;
+        }
+        let (mut tokens, positions) = bound_items::qualify(tokens, positions, |owner| {
+            imported_models.bound_names.contains(owner)
+                || symbols.library_bound_in_scope(owner)
+                || program_predicate.is_some_and(|member| member.owner() == owner)
+        });
         if language == SourceLanguage::Rust {
             rust_literals::normalize_tokens(&mut tokens);
         } else if let Some(index) = tokens.iter().enumerate().find_map(|(index, token)| {
@@ -2977,6 +2988,7 @@ impl Parser {
             bound_members: None,
             theorem_element_types: BTreeSet::new(),
             recursion_peers_by_function: BTreeMap::new(),
+            program_predicate,
             implied_library_modules: path_library_modules,
             library_module,
             library_primitives,
@@ -3244,6 +3256,10 @@ impl Parser {
         let mut theorem_definitions = Vec::new();
         let mut deferred_theorems = Vec::new();
         let mut bounds = bounds::Catalog::with_resources(std::mem::take(&mut self.resource_bounds));
+        if let Some(member) = self.program_predicate {
+            self.implied_library_modules
+                .insert(member.register(&mut bounds));
+        }
         let mut contract_definitions = Vec::new();
         let mut function_blocks = Vec::new();
         let mut cpp_virtual_interfaces = BTreeMap::new();
@@ -3350,6 +3366,7 @@ impl Parser {
                 self.parse_bound(
                     &mut bounds,
                     &mut click_function_definitions,
+                    &mut predicate_definitions,
                     &mut theorem_definitions,
                 )?;
             } else if self.peek_ident() == Some("instance") {
@@ -3366,7 +3383,7 @@ impl Parser {
             {
                 algebraic_type_definitions.push(self.parse_primitive_type_definition()?);
             } else if self.peek_ident() == Some("predicate") {
-                predicate_definitions.push(self.parse_predicate_definition()?);
+                predicate_definitions.push(self.parse_predicate_definition(None)?);
             } else if self.peek_ident() == Some("function") {
                 click_function_definitions.push(self.parse_click_function_definition(None)?);
             } else if self.peek_ident() == Some("theorem")
@@ -4549,10 +4566,13 @@ impl Parser {
         Ok((SyntaxTerm::ProgramExpression(expression), lowered))
     }
 
-    fn parse_predicate_definition(&mut self) -> Result<PredicateDefinition, ClickError> {
+    fn parse_predicate_definition(
+        &mut self,
+        member: Option<(&str, &str)>,
+    ) -> Result<PredicateDefinition, ClickError> {
         self.expect_ident_spelling("predicate")?;
-        let name = self.expect_ident("predicate name")?;
-        let (type_parameters, type_bounds) = self.parse_click_type_parameters()?;
+        let mut name = self.expect_ident("predicate name")?;
+        let (type_parameters, type_bounds) = self.operation_parameters(member, &mut name)?;
         let previous_type_parameters = self.names.replace(
             NameKind::TypeParameter,
             type_parameters.iter().cloned().collect(),
@@ -4560,6 +4580,18 @@ impl Parser {
         self.expect(Token::LParen)?;
         let parsed_parameters = self.parse_click_parameters()?;
         self.expect(Token::RParen)?;
+        if member.is_some() {
+            self.expect(Token::Semicolon)?;
+            self.names
+                .replace(NameKind::TypeParameter, previous_type_parameters);
+            return Ok(PredicateDefinition {
+                name,
+                type_parameters,
+                type_bounds,
+                parameters: parsed_parameters.parameters,
+                body: None,
+            });
+        }
         self.expect(Token::LBrace)?;
         let (parameters, previous_parameters) = self.names.install_parameters(parsed_parameters);
         let body = self.parse_proposition()?;
@@ -4578,8 +4610,23 @@ impl Parser {
             type_parameters,
             type_bounds,
             parameters,
-            body,
+            body: Some(body),
         })
+    }
+
+    fn operation_parameters(
+        &mut self,
+        member: Option<(&str, &str)>,
+        name: &mut String,
+    ) -> Result<(Vec<String>, TypeBounds), ClickError> {
+        let Some((owner, parameter)) = member else {
+            return self.parse_click_type_parameters();
+        };
+        if name.contains("::") {
+            return Err(self.error("a bound declares an unqualified operation name"));
+        }
+        *name = format!("{owner}::{name}");
+        Ok(bound_items::member_parameters(owner, parameter))
     }
 
     fn parse_click_function_definition(
@@ -4588,15 +4635,7 @@ impl Parser {
     ) -> Result<ClickFunctionDefinition, ClickError> {
         self.expect_ident_spelling("function")?;
         let mut name = self.expect_ident("function name")?;
-        let (type_parameters, type_bounds) = if let Some((owner, parameter)) = member {
-            if name.contains("::") {
-                return Err(self.error("a bound declares an unqualified operation name"));
-            }
-            name = format!("{owner}::{name}");
-            bound_items::member_parameters(owner, parameter)
-        } else {
-            self.parse_click_type_parameters()?
-        };
+        let (type_parameters, type_bounds) = self.operation_parameters(member, &mut name)?;
         let previous_type_parameters = self.names.replace(
             NameKind::TypeParameter,
             type_parameters.iter().cloned().collect(),
@@ -6651,27 +6690,7 @@ impl Parser {
                         {
                             return Err(self.error("`shares` requires a C function contract"));
                         }
-                        let resource =
-                            self.parse_declared_resource_call_with_access(ResourceAccessMode::Own)?;
-                        let ResourceClause::Declared { name: family, .. } = &resource else {
-                            return Err(self.error("`shares` requires one declared resource"));
-                        };
-                        self.expect_ident_spelling("as")?;
-                        let name = self.expect_resource_binder("shared input name")?;
-                        if self.names.resource_bindings.contains_key(&name)
-                            || self.names.contains(NameKind::ContractBinding, &name)
-                        {
-                            return Err(
-                                self.error(format!("duplicate resource instance binding `{name}`"))
-                            );
-                        }
-                        let identity = self.fresh_resource_identity(Some(family));
-                        let id = identity.instance().ok_or_else(|| {
-                            self.error("`shares` requires a named resource instance")
-                        })?;
-                        self.contract_access
-                            .insert(id, crate::kernel::InstanceAccess::Shared);
-                        self.bind_named_resource(name, family.clone(), identity, resource)
+                        self.parse_shared_resource_binding(false)?
                     } else {
                         if self.value_binder_follows(false) {
                             return Err(self.value_binder_refusal(false));
@@ -9923,6 +9942,7 @@ impl Parser {
             name.to_string(),
             ResourceClause::Named {
                 binding: ResourceInstanceBinding {
+                    shared: false,
                     unnamed: false,
                     name: name.to_string(),
                     identity,
@@ -10139,6 +10159,54 @@ impl Parser {
         resource
     }
 
+    /// A function introduces the loan. A loop carries that same binder
+    /// and cannot introduce a loan by selecting a similarly shaped owner.
+    fn parse_shared_resource_binding(
+        &mut self,
+        in_loop: bool,
+    ) -> Result<ResourceClause, ClickError> {
+        let resource = self.parse_declared_resource_call_with_access(ResourceAccessMode::Own)?;
+        let ResourceClause::Declared { name: family, .. } = &resource else {
+            return Err(self.error("`shares` requires one declared resource"));
+        };
+        self.expect_ident_spelling("as")?;
+        let name = self.expect_resource_binder("shared input name")?;
+        if in_loop {
+            let Some(ResourceClause::Named { binding, .. }) =
+                self.names.resource_targets.get(&name)
+            else {
+                return Err(self.error(format!(
+                    "loop `shares` requires an enclosing shared input `{name}`"
+                )));
+            };
+            if !binding.shared
+                || !self
+                    .names
+                    .resource_bindings
+                    .get(&name)
+                    .is_some_and(|(id, held)| *id == binding.identity && held == family)
+            {
+                return Err(self.error(format!("loop `shares` must carry the enclosing shared input `{name}` of family `{family}`")));
+            }
+            return Ok(ResourceClause::Named {
+                binding: binding.clone(),
+                resource: Box::new(resource),
+            });
+        }
+        if self.names.resource_bindings.contains_key(&name)
+            || self.names.contains(NameKind::ContractBinding, &name)
+        {
+            return Err(self.error(format!("duplicate resource instance binding `{name}`")));
+        }
+        let identity = self.fresh_resource_identity(Some(family));
+        let id = identity
+            .instance()
+            .ok_or_else(|| self.error("`shares` requires a named resource instance"))?;
+        self.contract_access
+            .insert(id, crate::kernel::InstanceAccess::Shared);
+        Ok(self.bind_named_resource(name, family.clone(), identity, resource))
+    }
+
     fn parse_owned_resource_binding(&mut self) -> Result<ResourceClause, ClickError> {
         self.parse_owned_resource_binding_allowing_rebinding(false)
     }
@@ -10244,6 +10312,10 @@ impl Parser {
             .bind_instance(name.clone(), (identity, resource_name));
         let target = ResourceClause::Named {
             binding: ResourceInstanceBinding {
+                shared: identity
+                    .instance()
+                    .and_then(|id| self.contract_access.get(&id))
+                    == Some(&crate::kernel::InstanceAccess::Shared),
                 unnamed: false,
                 name: name.clone(),
                 identity,
@@ -10309,6 +10381,7 @@ impl Parser {
         let name = crate::surface::printing::format_resource_call(&target);
         let named = ResourceClause::Named {
             binding: ResourceInstanceBinding {
+                shared: false,
                 unnamed: true,
                 name,
                 identity: crate::kernel::ResourceBinder::Instance(identity),
@@ -12384,6 +12457,7 @@ impl Parser {
                     name.clone(),
                     ResourceClause::Named {
                         binding: ResourceInstanceBinding {
+                            shared: false,
                             unnamed: false,
                             name: name.clone(),
                             identity,
@@ -12825,6 +12899,7 @@ impl Parser {
         }
         self.expect(Token::RParen)?;
         let binding = ResourceInstanceBinding {
+            shared: false,
             unnamed,
             name: name.clone(),
             identity,
@@ -13517,9 +13592,14 @@ impl Parser {
                     }
                     continue;
                 }
-                if self.peek_ident() == Some("owns") {
+                if let Some(keyword @ ("owns" | "shares")) = self.peek_ident() {
+                    let shared = keyword == "shares";
                     self.position += 1;
-                    let resource = self.parse_loop_resource_binding()?;
+                    let resource = if shared {
+                        self.parse_shared_resource_binding(true)?
+                    } else {
+                        self.parse_loop_resource_binding()?
+                    };
                     self.expect(Token::Semicolon)?;
                     if let ResourceClause::Named { binding, .. } = &resource
                         && resources.iter().any(|existing| {

@@ -1522,6 +1522,17 @@ fn automatic_object_separation_ignores_ambient_address_facts() {
         )
     };
     let selected = local(0);
+    // The function never takes the address of this one.
+    let hidden = local(9);
+    crate::kernel::primitives::set_never_address_taken_locals(
+        [crate::kernel::BindingName::Local(LocalBindingId::new(
+            function.clone(),
+            false,
+            9,
+            None,
+        ))]
+        .into(),
+    );
     let incoming = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
     let alias = Address::symbolic(Variable(1));
     let resource = |pointer| {
@@ -1534,9 +1545,12 @@ fn automatic_object_separation_ignores_ambient_address_facts() {
         right: resource(right),
     };
     let goals = [
-        (separate(selected.clone(), incoming.clone()), true),
-        (separate(incoming, selected.clone()), true),
-        (separate(local(1), selected.clone()), true),
+        (separate(hidden.clone(), incoming.clone()), true),
+        (separate(incoming.clone(), hidden.clone()), true),
+        (separate(local(1), hidden), true),
+        // Which objects are alive is the state's to say, and there is none.
+        (separate(selected.clone(), incoming), false),
+        (separate(local(1), selected.clone()), false),
         (
             separate(selected.clone(), selected.offset_by_bytes(1)),
             false,
@@ -1566,12 +1580,13 @@ fn automatic_object_separation_ignores_ambient_address_facts() {
             .each_ref()
             .map(|(goal, _)| known_computation_proof(goal.clone(), facts.clone()));
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
-            for (proof, (_, expected)) in proofs.iter().zip(&goals) {
+            for (proof, (goal, expected)) in proofs.iter().zip(&goals) {
                 assert_eq!(
                     proof
                         .apply_close_by_fact(PropositionKnownContext::Materialized)
                         .is_ok_and(|closed| closed.is_complete()),
-                    *expected
+                    *expected,
+                    "{goal:?}"
                 );
             }
         });

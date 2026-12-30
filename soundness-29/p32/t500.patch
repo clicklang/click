@@ -1,0 +1,258 @@
+diff --git a/src/kernel/eval/statements.rs b/src/kernel/eval/statements.rs
+index 77a028e6b3..5b8dcecb02 100644
+--- a/src/kernel/eval/statements.rs
++++ b/src/kernel/eval/statements.rs
+@@ -4094,6 +4094,11 @@ fn execute_program_heap_free_paths(
+                 &resources,
+             )
+             .expect("validated live heap base should free");
++        let memory = if resources.may_shelter_a_block() || resources.may_hide_a_block(|_| true) {
++            memory
++        } else {
++            crate::kernel::functions::settle_blocks(memory, &[&resources], &effective_assumptions)
++        };
+         // The freed memory is the next state; its reads are made at its point.
+         let mut next = state
+             .clone()
+diff --git a/src/kernel/functions.rs b/src/kernel/functions.rs
+index c33261c0f2..f94d1b5b06 100644
+--- a/src/kernel/functions.rs
++++ b/src/kernel/functions.rs
+@@ -12210,6 +12210,42 @@ fn allocation_continuity(
+ /// Whether the call says that these two allocations are different ones, as
+ /// `ensures result != p` does, under these names: one lookup of the stated fact
+ /// in either order.
++/// Frees each unsettled block that none of `held`'s tokens may be.
++pub(in crate::kernel) fn settle_blocks(
++    mut memory: SymbolicMemory,
++    held: &[&ResourceContext],
++    assumptions: &PureFactContext,
++) -> SymbolicMemory {
++    let unsettled = memory.unsettled_allocations();
++    if unsettled.is_empty() {
++        return memory;
++    }
++    let tokens = held
++        .iter()
++        .flat_map(|held| held.owned_allocation_tokens())
++        .filter_map(ResourceFact::allocation_size)
++        .collect::<Vec<_>>();
++    let mut still = Vec::new();
++    for (base, bytes) in unsettled {
++        let may_be_held = tokens.iter().any(|(pointer, size)| {
++            !base.blocks_proven_distinct(pointer.address())
++                && !matches!(
++                    allocation_continuity(&base, &bytes, pointer.address(), size, assumptions),
++                    AllocationContinuity::Distinct
++                )
++        });
++        if may_be_held {
++            still.push((base, bytes));
++        } else if let Some(claimed) = memory.clone().with_heap_allocation_claim(base.clone(), bytes)
++            && let Ok(freed) =
++                claimed.free_heap_block_with_owned_frame(&base, assumptions, held[held.len() - 1])
++        {
++            memory = freed;
++        }
++    }
++    memory.with_unsettled(still)
++}
++
+ fn allocations_stated_apart(
+     consumed: &Pointer,
+     returned: &Pointer,
+@@ -12427,6 +12463,7 @@ fn apply_verified_heap_allocation_delta(
+                 .collect(),
+         );
+     }
++    let mut unsettled = memory.unsettled_allocations();
+     let sealed_allocations = if opens_sealed {
+         let (opened, sealed) = memory.without_sealed_allocations();
+         memory = opened;
+@@ -12720,6 +12757,7 @@ fn apply_verified_heap_allocation_delta(
+             .push(allocation_range.with_pointer_carrier(&pointer.clone().with_root_bounds()));
+         if continuity_is_undecided {
+             // An undecided return admits a free, but does not assert one.
++            unsettled.push((base.clone(), bytes.clone()));
+             memory = memory
+                 .retire_contract_heap_allocation_claim(&base, bytes, &allocation_assumptions)
+                 .with_unmatched_sealed_allocations_ended(
+@@ -12745,6 +12783,24 @@ fn apply_verified_heap_allocation_delta(
+             })?;
+     }
+ 
++    memory = memory.with_unsettled(unsettled);
++    if !input_allocations.is_empty() {
++        let hides = |resources: &ResourceContext| {
++            resources.may_shelter_a_block() || resources.may_hide_a_block(|name| {
++                interface
++                    .composite_resource_definition(name)
++                    .is_none_or(CompositeResourceDefinition::may_hide_a_block)
++            })
++        };
++        if !hides(output_resources) && !hides(preserved_caller_resources) {
++            memory = settle_blocks(
++                memory,
++                &[&output, preserved_caller_resources],
++                &allocation_assumptions,
++            );
++        }
++    }
++
+     // Only what the call returns can be a new allocation. An allocation one
+     // of the caller's untouched resources exposes was the caller's before
+     // the call, so this call has nothing to claim for it.
+diff --git a/src/kernel/primitives.rs b/src/kernel/primitives.rs
+index 57fd388563..515d9eedf9 100644
+--- a/src/kernel/primitives.rs
++++ b/src/kernel/primitives.rs
+@@ -10314,6 +10314,7 @@ pub(super) struct HeapMemory {
+     /// that may open such an owner may end them; see
+     /// `apply_verified_heap_allocation_delta`.
+     pub(super) sealed_allocations: HashedOrdMap<Address, AllocationSize>,
++    pub(super) unsettled_allocations: HashedOrdMap<Address, AllocationSize>,
+ }
+ 
+ impl std::hash::Hash for HeapMemory {
+@@ -10362,6 +10363,10 @@ impl std::hash::Hash for HeapMemory {
+             "sealed_allocations".hash(state);
+             self.sealed_allocations.hash(state);
+         }
++        if !self.unsettled_allocations.is_empty() {
++            "unsettled".hash(state);
++            self.unsettled_allocations.hash(state);
++        }
+     }
+ }
+ 
+@@ -10389,6 +10394,7 @@ impl HeapMemory {
+             possibly_returned_arguments: _,
+             effective_types: _,
+             sealed_allocations,
++            unsettled_allocations: _,
+         } = self;
+         *live_allocations == other.live_allocations
+             && *deallocated_allocations == other.deallocated_allocations
+@@ -10459,6 +10465,7 @@ impl HeapMemory {
+             && self
+                 .sealed_allocations
+                 .eq_relative_to(&other.sealed_allocations, &base.sealed_allocations)
++            && self.unsettled_allocations == other.unsettled_allocations
+     }
+ 
+     /// Whether two heap states have the same allocation lifetime and shape.
+diff --git a/src/kernel/primitives/memory_state.rs b/src/kernel/primitives/memory_state.rs
+index bd707a614b..4f90a5ff92 100644
+--- a/src/kernel/primitives/memory_state.rs
++++ b/src/kernel/primitives/memory_state.rs
+@@ -7405,6 +7405,31 @@ impl SymbolicMemory {
+         (self, sealed)
+     }
+ 
++    pub(in crate::kernel) fn unsettled_allocations(&self) -> Vec<(Address, AllocationSize)> {
++        self.heap
++            .unsettled_allocations
++            .iter()
++            .map(|(base, bytes)| (base.clone(), bytes.clone()))
++            .collect()
++    }
++
++    pub(in crate::kernel) fn with_unsettled(
++        mut self,
++        blocks: Vec<(Address, AllocationSize)>,
++    ) -> Self {
++        let next: HashedOrdMap<Address, AllocationSize> = blocks.into_iter().collect();
++        if next == self.heap.unsettled_allocations {
++            return self;
++        }
++        let prior = intern_derivation_base(&mut self);
++        std::sync::Arc::make_mut(&mut self.heap).unsettled_allocations = next;
++        record_memory_derivation(
++            &mut self,
++            MemoryDerivation::ContractAllocationClaimsChanged { base: prior },
++        );
++        self
++    }
++
+     pub(in crate::kernel) fn has_sealed_allocations(&self) -> bool {
+         !self.heap.sealed_allocations.is_empty()
+     }
+@@ -8272,6 +8297,11 @@ impl SymbolicMemory {
+             others.iter().map(|memory| &memory.heap.sealed_allocations),
+         )
+         .map_err(|base| format!("interface arms disagree on allocation size at {base:?}"))?;
++        let unsettled_allocations = union_of_arm_maps(
++            &first.heap.unsettled_allocations,
++            others.iter().map(|memory| &memory.heap.unsettled_allocations),
++        )
++        .map_err(|base| format!("interface arms disagree on allocation size at {base:?}"))?;
+ 
+         let uninitialized_allocations = union_of_arm_sets(
+             &first.heap.uninitialized_allocations,
+@@ -8500,6 +8530,7 @@ impl SymbolicMemory {
+             possibly_returned_arguments,
+             effective_types,
+             sealed_allocations,
++            unsettled_allocations,
+         });
+         self.forget_zero_readings_under(forgotten_blocks.iter());
+         record_memory_derivation(
+diff --git a/src/kernel/primitives/resource_algebra.rs b/src/kernel/primitives/resource_algebra.rs
+index 3eae99f0f5..166aed71cf 100644
+--- a/src/kernel/primitives/resource_algebra.rs
++++ b/src/kernel/primitives/resource_algebra.rs
+@@ -8317,6 +8317,14 @@ impl ResourceContext {
+             .filter(move |name: &&str| last.replace(*name) != Some(*name))
+     }
+ 
++    /// Whether a right held here may give access to memory kept elsewhere.
++    pub(in crate::kernel) fn may_shelter_a_block(&self) -> bool {
++        self.storage.index.owned_non_memory_entries.iter().any(|entry| {
++            let family = self.fact(*entry).family();
++            family == ResourceFamily::PopulationAuthority || family >= ResourceFamily::Instance
++        })
++    }
++
+     /// Whether an owned resource, folded or abstract, may own a block that only
+     /// its body names, or that a call moved into it. `folded`
+     /// answers for a defined family; each family costs one question.
+diff --git a/src/kernel/reasoning/substitution.rs b/src/kernel/reasoning/substitution.rs
+index c3ab0cfa06..5f1cba4673 100644
+--- a/src/kernel/reasoning/substitution.rs
++++ b/src/kernel/reasoning/substitution.rs
+@@ -7601,6 +7601,17 @@ fn substitute_bitvector_variable_in_memory_contents(
+                     )
+                 })
+                 .collect(),
++            unsettled_allocations: memory
++                .heap
++                .unsettled_allocations
++                .iter()
++                .map(|(base, bytes)| {
++                    (
++                        substitution.pointer(base),
++                        substitution.allocation_size(bytes),
++                    )
++                })
++                .collect(),
+             live_allocations: memory
+                 .heap
+                 .live_allocations
+@@ -8054,6 +8065,17 @@ pub(crate) fn substitute_pointer_variable_in_memory(
+                     )
+                 })
+                 .collect(),
++            unsettled_allocations: memory
++                .heap
++                .unsettled_allocations
++                .iter()
++                .map(|(base, bytes)| {
++                    (
++                        substitute_pointer_variable_in_pointer(base, from, to),
++                        bytes.clone(),
++                    )
++                })
++                .collect(),
+             live_allocations: memory
+                 .heap
+                 .live_allocations

@@ -979,7 +979,6 @@ fn prepare_outcome_coverage(
 /// Only the driver may publish it, after proving its collected prerequisites.
 pub(in crate::surface::proof) struct PreparedTheoremApplication {
     conclusions: Vec<Proposition>,
-    pub(in crate::surface::proof) generic_instance: Option<Box<TheoremDefinition>>,
     pub(in crate::surface::proof) obligations: Vec<UnresolvedRequirement>,
 }
 
@@ -1043,7 +1042,7 @@ impl<'a> Proof<'a> {
         &self,
         application: &TheoremApplication,
         premises: SelectedTheoremPremises<'_>,
-    ) -> Result<(CheckedFocusedTransition, Option<Box<TheoremDefinition>>), ClickError> {
+    ) -> Result<CheckedFocusedTransition, ClickError> {
         #[cfg(test)]
         let _operation = crate::kernel::search::FastOperationScope::enter(
             "check_theorem_with_selected_premises",
@@ -1061,13 +1060,9 @@ impl<'a> Proof<'a> {
             cited @ SelectedTheoremPremises::Cited(_) => cited,
         };
         crate::surface::proof::theorem_application::with_application_source(application, || {
-            let transition = match self.context.as_ref() {
+            match self.context.as_ref() {
                 ProofContext::Pure(context) => {
-                    return self.check_pure_theorem(
-                        context,
-                        &resolved_application,
-                        surface_premises,
-                    );
+                    self.check_pure_theorem(context, &resolved_application, surface_premises)
                 }
                 ProofContext::FixedState(context) => self.check_fixed_state_theorem(
                     &self.fixed_state_operation_view(context),
@@ -1086,8 +1081,7 @@ impl<'a> Proof<'a> {
                 ProofContext::Execution(context) => {
                     self.check_execution_theorem(context, &resolved_application, surface_premises)
                 }
-            }?;
-            Ok((transition, None))
+            }
         })
     }
 
@@ -1113,10 +1107,8 @@ impl<'a> Proof<'a> {
                     )
                 })
             });
-        let (transition, generic_instance) = prepared?;
         Ok(PreparedTheoremApplication {
-            generic_instance,
-            conclusions: transition.checked_facts,
+            conclusions: prepared?.checked_facts,
             obligations: probe.recorded,
         })
     }
@@ -1168,6 +1160,16 @@ impl<'a> Proof<'a> {
             added,
             prepared.conclusions,
         );
+        self.publish_theorem_application(transition, application.clone())
+    }
+
+    /// Both written and planned applications publish one step. Keep its whole
+    /// checked conclusion list and the subset newly added to the caller.
+    pub(super) fn publish_theorem_application(
+        &self,
+        transition: CheckedFocusedTransition,
+        application: TheoremApplication,
+    ) -> Result<Self, ClickError> {
         let state = self.publish_checked_transition(transition)?;
         Ok(Self {
             site: self.site.clone(),
@@ -1176,7 +1178,7 @@ impl<'a> Proof<'a> {
             node: ProofNode::step_child(
                 &self.node,
                 self.focused_branch_id(),
-                Arc::new(ProofStep::ApplyTheorem(application.clone())),
+                Arc::new(ProofStep::ApplyTheorem(application)),
             ),
         })
     }
@@ -1186,7 +1188,7 @@ impl<'a> Proof<'a> {
         context: &PureProofContext<'_>,
         application: &TheoremApplication,
         premises: SelectedTheoremPremises<'_>,
-    ) -> Result<(CheckedFocusedTransition, Option<Box<TheoremDefinition>>), ClickError> {
+    ) -> Result<CheckedFocusedTransition, ClickError> {
         // A cited premise is the held fact itself; only a written one is
         // lowered here.
         let resolved = match premises {
@@ -1263,7 +1265,7 @@ impl<'a> Proof<'a> {
             } else {
                 assumptions_from_propositions(&explicit_premises)
             };
-        let (applied, generic_instance) = instantiate_theorem_application_with_assumptions(
+        let applied = instantiate_theorem_application_with_assumptions(
             context.theorem_environment,
             application,
             context.claim_label.printed(),
@@ -1283,15 +1285,12 @@ impl<'a> Proof<'a> {
             }
             facts = facts.with_kernel_checked_fact(fact.clone());
         }
-        Ok((
-            self.checked_fact_transition(
-                self.state().locals().clone(),
-                facts,
-                false,
-                added_facts,
-                applied,
-            ),
-            generic_instance,
+        Ok(self.checked_fact_transition(
+            self.state().locals().clone(),
+            facts,
+            false,
+            added_facts,
+            applied,
         ))
     }
 
@@ -1338,6 +1337,7 @@ impl<'a> Proof<'a> {
         let pre_state = context
             .old_reference_state(&execution.core.frontier, &execution.core.state)
             .clone();
+        let entered = context.entered_state(&execution).into_owned();
         let algebraic_values = self.theorem_algebraic_values(application.argument_names());
         let checked = check_fixed_state_theorem_application(
             context.theorem_environment,
@@ -1349,7 +1349,7 @@ impl<'a> Proof<'a> {
             context.parameter_binding(),
             FixedStateFrame::new(
                 &pre_state,
-                &execution.core.state,
+                &entered,
                 None,
                 &execution.presentation.recorded_states,
             ),

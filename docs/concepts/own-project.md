@@ -472,8 +472,46 @@ uint64 label_copy(char* dst, const char* src) {
     apply(separation::viewable_offset_nonnull(dst, 0u64, 32u64, 0u64));
     with(cstr_at(src, len)) {
         apply(separation::viewable_offset_nonnull(src, 0u64, len + 1u64, 0u64));
+        have forall (k: uint64) { 0u64 <= k and k < n implies defined((src as (uint8 *))[k]) } by {
+            intro() {
+                intro() {
+                    have to_integer(len + 1u64) == to_integer(len) + 1 by { close(); }
+                    have to_integer(k) < to_integer(len + 1u64) by { close(); }
+                    instantiate(forall (k: uint64) { 0u64 <= k and to_integer(k) < to_integer(len + 1u64) implies defined((src as (uint8 *))[k]) }, k);
+                    close();
+                }
+            }
+        }
+        have forall (k: uint64) { 0u64 <= k and k < 32u64 implies defined((dst as (uint8 *))[k]) } by {
+            intro() {
+                intro() {
+                    instantiate(at(function.entry, forall (k: uint64) { 0u64 <= k and k < 32u64 implies defined(dst[k]) }), k);
+                    have defined(dst[k]) by { close(); }
+                    apply(bytes::defined_signed(dst + k));
+                    instantiate(forall (j: uint64) { 0u64 <= j and j < 1u64 implies defined(((dst + k) as (uint8 *))[j]) }, 0u64);
+                    close();
+                }
+            }
+        }
         step();
         let copied = statement(1).exit;
+        apply(bytes::copied_bytes(dst as (uint8 *), at(statement(1).entry, src as (uint8 *)), n));
+        have forall (k: uint64) { 0u64 <= k and k < 32u64 implies defined((dst as (uint8 *))[k]) } by {
+            intro() {
+                intro() {
+                    if k < n {
+                        instantiate(forall (j: uint64) { 0u64 <= j and j < n implies defined((dst as (uint8 *))[j]) }, k);
+                        close();
+                    } else {
+                        instantiate(at(statement(1).entry, forall (k: uint64) { 0u64 <= k and k < 32u64 implies defined((dst as (uint8 *))[k]) }), k);
+                        apply(separation::separate_adjacent_ranges(dst as (uint8 *), 0u64, n, 32u64));
+                        apply(separation::contains_element(dst as (uint8 *), n, 32u64, k));
+                        have separate(statement(1).footprint, memory((dst as (uint8 *))[k])) by { close(); }
+                        close();
+                    }
+                }
+            }
+        }
         reveal(at(copied, bytes::equal(dst, 0u64, old(src), 0u64, n)));
         step();
         have bytes::equal(dst, 0u64, src, 0u64, n) by {
@@ -542,8 +580,34 @@ uint64 label_copy(char* dst, const char* src) {
             }
             close();
         }
+        have forall (k: uint64) { 0u64 <= k and k < 32u64 implies defined((dst as (uint8 *))[k]) } by {
+            intro() {
+                intro() {
+                    instantiate(at(copied, forall (k: uint64) { 0u64 <= k and k < 32u64 implies defined((dst as (uint8 *))[k]) }), k);
+                    if k == n {
+                        close();
+                    } else {
+                        have n != k by { close(); }
+                        apply(separation::separate_elements(dst as (uint8 *), n, k));
+                        have separate(statement(2).footprint, memory((dst as (uint8 *))[k])) by {
+                            deduce(separate(memory((dst as (uint8 *))[n]), memory((dst as (uint8 *))[k])));
+                        }
+                        close();
+                    }
+                }
+            }
+        }
         step_until(function.exit);
     }
+    have forall (k: uint64) { 0u64 <= k and k < 32u64 implies defined((dst as (uint8 *))[k]) } by {
+        intro() {
+            intro() {
+                instantiate(at(statement(2).exit, forall (k: uint64) { 0u64 <= k and k < 32u64 implies defined((dst as (uint8 *))[k]) }), k);
+                close();
+            }
+        }
+    }
+    close();
 }
 ```
 
@@ -555,7 +619,7 @@ the C branch it refutes the claim's other hypothesis, such as `length < 32u64`
 where `length >= 32`. The sidecar imports `click::c::string` for
 `cstr_at`; see [Click library imports](sidecars.md#click-library-imports).
 `label_copy` opens the string it views to lend a prefix of its bytes to
-`memcpy`. `memcpy` owns its destination and views its source, and a call
+`memcpy`. `memcpy` takes its destination and views its source, and a call
 cannot lend overlapping bytes both ways, so the copy needs a separate
 destination and source. `label_copy` owns `dst` and views the string, which
 keeps them apart, and its contract also states the separation over the
@@ -565,6 +629,12 @@ in the existing C. The destination's 32-byte ownership and `label_fit`'s bound
 also cover the terminator store. `memcpy` requires non-null pointers even for
 an empty label. The two `viewable_offset_nonnull` steps prove that from the
 bytes the function owns and views.
+
+The caller holds `dst` as `owns dst[0u64..32u64]`, so `label_copy` has to return all
+32 bytes written. `memcpy` promises that the destination holds the source's bytes
+and says nothing else about whether they are written. The proof shows it: the
+string's bytes are written, so [`bytes::copied_bytes`](../reference/library/index.md#bytescopied_bytes)
+gives the first `n` of `dst`, and the rest lie outside the copy.
 
 `label_copy` also states the bytes it copied,
 `bytes::equal(dst, 0u64, src, 0u64, result)`, which needs `import

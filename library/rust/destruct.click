@@ -1,4 +1,5 @@
-// The domain of the consuming function at an abstract Rust type.
-// No axiom follows from owning a value. A concrete receiver selects
-// the preconditions of its consuming contract instead.
-function ready<T>(value: T) -> Bool;
+// The caller supplies the value preconditions of the consuming operation.
+// Ownership and any additional permissions belong to its program contract.
+bound Destruct<T> {
+    predicate ready(value: T);
+}

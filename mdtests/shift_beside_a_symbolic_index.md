@@ -75,7 +75,19 @@ void shift_down(int32* a, int32 i) {
   owns a[0..4];
   ensures true;
 } by {
+  have (a + i) + 1 == a + (i + 1) by { close(); }
+  have defined(a[i + 1]) by {
+    have 0 <= to_integer(i + 1) and to_integer(i + 1) < 4 by { close(); }
+    instantiate(forall (k: int32) { 0 <= k and k < 4 implies defined(a[k]) }, i + 1);
+    close();
+  }
+  have defined(((a + i) + 1)[0]) by { close(); }
   step(memmove, { before: 0u64, after: 4u64 });
+  apply(bytes::decode_signed(old((a + i) + 1)));
+  apply(bytes::decode_signed(a + i));
+  have defined(a[i]) by { close(); }
+  step();
+  close();
 }
 
 void shift_up(int32* a, int32 i) {
@@ -84,7 +96,17 @@ void shift_up(int32* a, int32 i) {
   owns a[0..4];
   ensures true;
 } by {
+  have defined(a[i]) by {
+    have 0 <= i and i < 4 by { close(); }
+    instantiate(forall (k: int32) { 0 <= k and k < 4 implies defined(a[k]) }, i);
+    close();
+  }
   step(memmove, { before: 4u64, after: 0u64 });
+  apply(bytes::decode_signed(old(a + i)));
+  apply(bytes::decode_signed((a + i) + 1));
+  have defined(((a + i) + 1)[0]) by { close(); }
+  step();
+  close();
 }
 
 void shift_down_wide(int32* a, uint64 i) {
@@ -92,7 +114,19 @@ void shift_down_wide(int32* a, uint64 i) {
   owns a[0u64..4u64];
   ensures true;
 } by {
+  have (a + i) + 1 == a + (i + 1) by { close(); }
+  have defined(a[i + 1]) by {
+    have 0u64 <= to_integer(i + 1) and to_integer(i + 1) < 4u64 by { close(); }
+    instantiate(forall (k: uint64) { 0u64 <= k and k < 4u64 implies defined(a[k]) }, i + 1);
+    close();
+  }
+  have defined(((a + i) + 1)[0]) by { close(); }
   step(memmove, { before: 0u64, after: 4u64 });
+  apply(bytes::decode_signed(old((a + i) + 1)));
+  apply(bytes::decode_signed(a + i));
+  have defined(a[i]) by { close(); }
+  step();
+  close();
 }
 
 void shift_up_wide(int32* a, uint64 i) {
@@ -100,7 +134,17 @@ void shift_up_wide(int32* a, uint64 i) {
   owns a[0u64..4u64];
   ensures true;
 } by {
+  have defined(a[i]) by {
+    have 0u64 <= i and i < 4u64 by { close(); }
+    instantiate(forall (k: uint64) { 0u64 <= k and k < 4u64 implies defined(a[k]) }, i);
+    close();
+  }
   step(memmove, { before: 4u64, after: 0u64 });
+  apply(bytes::decode_signed(old(a + i)));
+  apply(bytes::decode_signed((a + i) + 1));
+  have defined(((a + i) + 1)[0]) by { close(); }
+  step();
+  close();
 }
 ```
 

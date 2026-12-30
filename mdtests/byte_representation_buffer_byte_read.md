@@ -95,14 +95,138 @@ int g(void) {
 ```
 
 ```click
+import click::bytes;
+
 verifying "byte_read.c";
 
 int f() {
     ensures result == 11 or result == -1;
+} by {
+    step();
+    step();
+    branch {
+        true => { step_until(function.exit); close(); }
+        false => {}
+    }
+    step();
+    step();
+    branch {
+        true => { step_until(function.exit); close(); }
+        false => {}
+    }
+    step();
+    step();
+    branch {
+        true => { step_until(function.exit); close(); }
+        false => {}
+    }
+    step();
+    step();
+    branch {
+        true => { step_until(function.exit); close(); }
+        false => {}
+    }
+    step_until(call(memcpy, 0).entry);
+    apply(bytes::decode_unsigned(&src->tag));
+    apply(bytes::decode_pointer(&src->target));
+    have defined(src->tag) by { close(); }
+    have defined(src->target) by { close(); }
+    have src->tag == 11u32 by { close(); }
+    apply(bytes::uint32_little_endian(&src->tag));
+    apply(bytes::defined_unsigned(&src->tag));
+    have to_integer((src as (uint8*))[3]) < 1 by { close(); }
+    have to_integer((src as (uint8*))[2]) < 1 by { close(); }
+    have to_integer((src as (uint8*))[1]) < 1 by { close(); }
+    have (src as (uint8*))[0] == 11u8 by { close(); }
+    have (src as (uint8*))[1] == 0u8 by { close(); }
+    have (src as (uint8*))[2] == 0u8 by { close(); }
+    have (src as (uint8*))[3] == 0u8 by { close(); }
+    have defined((src as (uint8*))[0]) by {
+        instantiate(forall (k: uint64) { 0u64 <= k and k < 4u64 implies defined((&src->tag as (uint8*))[k]) }, 0u64);
+        close();
+    }
+    have defined((src as (uint8*))[1]) by {
+        instantiate(forall (k: uint64) { 0u64 <= k and k < 4u64 implies defined((&src->tag as (uint8*))[k]) }, 1u64);
+        close();
+    }
+    have defined((src as (uint8*))[2]) by {
+        instantiate(forall (k: uint64) { 0u64 <= k and k < 4u64 implies defined((&src->tag as (uint8*))[k]) }, 2u64);
+        close();
+    }
+    have defined((src as (uint8*))[3]) by {
+        instantiate(forall (k: uint64) { 0u64 <= k and k < 4u64 implies defined((&src->tag as (uint8*))[k]) }, 3u64);
+        close();
+    }
+    step();
+    apply(bytes::representation_byte(buf, at(call(memcpy, 0).entry, src as (uint8*)), 0u64, 16u64, 0u64));
+    apply(bytes::copied_byte(buf, at(call(memcpy, 0).entry, src as (uint8*)), 16u64, 0u64));
+    step_until(function.exit);
+    close();
 }
 
 int g() {
     ensures result == 0 or result == -1;
+} by {
+    step();
+    step();
+    branch {
+        true => { step_until(function.exit); close(); }
+        false => {}
+    }
+    step();
+    step();
+    branch {
+        true => { step_until(function.exit); close(); }
+        false => {}
+    }
+    step();
+    step();
+    branch {
+        true => { step_until(function.exit); close(); }
+        false => {}
+    }
+    step();
+    step();
+    branch {
+        true => { step_until(function.exit); close(); }
+        false => {}
+    }
+    step_until(call(memcpy, 0).entry);
+    apply(bytes::decode_unsigned(&src->tag));
+    apply(bytes::decode_pointer(&src->target));
+    have defined(src->tag) by { close(); }
+    have defined(src->target) by { close(); }
+    have src->tag == 11u32 by { close(); }
+    apply(bytes::uint32_little_endian(&src->tag));
+    apply(bytes::defined_unsigned(&src->tag));
+    have to_integer((src as (uint8*))[3]) < 1 by { close(); }
+    have to_integer((src as (uint8*))[2]) < 1 by { close(); }
+    have to_integer((src as (uint8*))[1]) < 1 by { close(); }
+    have (src as (uint8*))[0] == 11u8 by { close(); }
+    have (src as (uint8*))[1] == 0u8 by { close(); }
+    have (src as (uint8*))[2] == 0u8 by { close(); }
+    have (src as (uint8*))[3] == 0u8 by { close(); }
+    have defined((src as (uint8*))[0]) by {
+        instantiate(forall (k: uint64) { 0u64 <= k and k < 4u64 implies defined((&src->tag as (uint8*))[k]) }, 0u64);
+        close();
+    }
+    have defined((src as (uint8*))[1]) by {
+        instantiate(forall (k: uint64) { 0u64 <= k and k < 4u64 implies defined((&src->tag as (uint8*))[k]) }, 1u64);
+        close();
+    }
+    have defined((src as (uint8*))[2]) by {
+        instantiate(forall (k: uint64) { 0u64 <= k and k < 4u64 implies defined((&src->tag as (uint8*))[k]) }, 2u64);
+        close();
+    }
+    have defined((src as (uint8*))[3]) by {
+        instantiate(forall (k: uint64) { 0u64 <= k and k < 4u64 implies defined((&src->tag as (uint8*))[k]) }, 3u64);
+        close();
+    }
+    step();
+    apply(bytes::representation_byte(buf, at(call(memcpy, 0).entry, src as (uint8*)), 0u64, 16u64, 1u64));
+    apply(bytes::copied_byte(buf, at(call(memcpy, 0).entry, src as (uint8*)), 16u64, 1u64));
+    step_until(function.exit);
+    close();
 }
 ```
 
