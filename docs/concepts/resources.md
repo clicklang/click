@@ -2119,7 +2119,11 @@ pieces and against what the caller held beside it: after
 `consumes c[i..k]; produces c[i..j]; produces c[j..k];` on `a[0..n]` the caller
 holds `a[0..i]`, `a[i..j]`, `a[j..k]` and `a[k..n]`, so `a[k]` is found by its
 index. A range given back `uninitialized` up to a symbolic index keeps them
-too: only that edge tells where the unwritten part ends. At constant indices
+too: only that edge tells where the unwritten part ends. The exception is a range
+taken from memory the caller itself holds as `uninitialized(...)`, which
+[comes back whole](https://github.com/clicklang/click/blob/master/mdtests/a_call_on_part_of_an_unwritten_buffer_gives_the_buffer_back.md).
+The caller then shows with a separation fact that a value it stored outside the
+range is still written. At constant indices
 every piece rejoins. An index the facts bound by constants is then found in
 the piece that holds every place they leave: with `1 <= i and i <= 3`, `a[i]`
 is in `a[0..4]`, whatever other pieces the caller holds.

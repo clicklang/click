@@ -11,6 +11,23 @@ pub(in crate::kernel) struct SharedOpening {
     performed: bool,
 }
 
+impl ExecutionState {
+    /// The sample exposed at the input of the current atomic operation.
+    /// Its post-state and a folded loan have no such input.
+    pub fn shared_opening_sample(&self) -> Option<(InstanceId, MintId)> {
+        let opening = self.shared_opening?;
+        if opening.spent() {
+            return None;
+        }
+        let cell = self.resources().owned_instance(opening.child)?;
+        let introduction = cell.introduction()?;
+        if introduction.minted_by != ModelMint::SharedOpening {
+            return None;
+        }
+        Some((opening.child, introduction.mint_id?))
+    }
+}
+
 impl SharedOpening {
     pub(super) fn perform(
         mut self,

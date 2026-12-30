@@ -20,6 +20,8 @@ int f(void) {
 ```
 
 ```click
+import click::bytes;
+
 verifying "flag_get.c";
 
 int32 get(struct s* v) {
@@ -30,6 +32,17 @@ int32 get(struct s* v) {
 
 int32 f() {
     ensures result == 1;
+} by {
+    step_until(call(memcpy, 0).entry);
+    have forall (k: uint64) { 0u64 <= k and k < 8u64 implies defined(x[k]) } by { close(); }
+    step();
+    apply(bytes::copied_bytes(((&v) as Pointer) as (uint8*), at(call(memcpy, 0).entry, x), 8u64));
+    apply(bytes::written_part(((&v) as Pointer) as (uint8*), 8u64, 0u64, 4u64));
+    apply(bytes::defined_signed(&(&v)->a));
+    have defined((&v)->a) by { close(); }
+    have defined((((&v) as Pointer) as (uint8*))[4]) by { close(); }
+    step_until(function.exit);
+    close();
 }
 ```
 

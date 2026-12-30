@@ -6945,9 +6945,9 @@ fn synthesize_pointer_equality_proposition(
                 && left != right
             {
                 if left.is_character_pointer() && right.pointee_type().is_some() {
-                    raised[1] = synthesize_observation_operand(raised[1].clone(), left)?;
+                    raised[1] = synthesize_character_view(raised[1].clone(), right, left)?;
                 } else if right.is_character_pointer() && left.pointee_type().is_some() {
-                    raised[0] = synthesize_observation_operand(raised[0].clone(), right)?;
+                    raised[0] = synthesize_character_view(raised[0].clone(), left, right)?;
                 }
             }
             Some(raised)
@@ -7034,9 +7034,20 @@ fn address_equality_operand_type(
                 state,
             )
         }
-        SyntaxTerm::Old(expression) | SyntaxTerm::At { expression, .. } => {
-            address_equality_operand_type(expression, parameter_binding, state)
-        }
+        SyntaxTerm::Old(expression)
+        | SyntaxTerm::At { expression, .. }
+        // A byte displacement keeps the type of the pointer it displaces.
+        | SyntaxTerm::CUnary {
+            operand: expression,
+            op: CUnaryOp::PointerOffsetBytes(_),
+        } => address_equality_operand_type(expression, parameter_binding, state),
+        SyntaxTerm::ProgramExpression(ProgramExpression::PointerOffsetBytes {
+            pointer, ..
+        }) => address_equality_operand_type(
+            &program_operand(pointer.as_ref().clone()),
+            parameter_binding,
+            state,
+        ),
         SyntaxTerm::CUnary {
             op: CUnaryOp::Cast(shape),
             ..
@@ -7579,44 +7590,6 @@ fn raise_predicate_pointer_argument(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
-    // A byte argument can retain a scalar member's own bounds. The
-    // untyped pointer cast keeps that view when selecting the byte type.
-    if pointer.program_type().is_character_pointer()
-        && pointer.shared().node().array.owner().is_none()
-        && let Some(bounds) = pointer.bounds()
-        && bounds.start() == pointer.address()
-        && let Some(width) = bounds.constant_width()
-        && let Some(binding) = state
-            .locals()
-            .name_for_slot(&pointer.address().with_offset(AddressOffset::constant(0)))
-        && binding.source_spelling().is_some()
-        && let Some(owner) = state.locals().aggregate_object_pointer(binding)
-        && let Some(layout) = SYNTHESIS_STRUCT_OWNERS.with(|slot| {
-            slot.borrow()
-                .as_ref()?
-                .structs
-                .get(binding.struct_name()?)
-                .cloned()
-        })
-        && let Some(record_type) = layout.record_type()
-        && pointer.provenance() == owner
-        && let Some(member) =
-            synthesize_member_address_in(pointer.address(), width, ProgramType::Void.ptr(), || {
-                [StructOwner {
-                    base: ProgramExpression::AddressOf(Box::new(ProgramExpression::Variable(
-                        surface_local_name(binding),
-                    ))),
-                    pointer: crate::kernel::Pointer::new(
-                        owner.clone(),
-                        record_type.to_kernel_type().ptr(),
-                    ),
-                    layout,
-                }]
-            })
-    {
-        let member = synthesize_observation_operand(member, ProgramType::Opaque.ptr())?;
-        return synthesize_observation_operand(member, pointer.program_type());
-    }
     if let Some(member) = raise_member_byte_view(
         pointer,
         pointer.program_type(),
@@ -7697,6 +7670,22 @@ fn raise_predicate_pointer_argument(
         parameter_binding,
         state,
     )
+}
+
+/// `pointer`, of type `from`, at the character pointer type `view`. A cast of a
+/// pointer to pointers is no byte view, so that one converts through Click's
+/// untyped pointer.
+fn synthesize_character_view(
+    pointer: SyntaxTerm,
+    from: ProgramType,
+    view: ProgramType,
+) -> Option<SyntaxTerm> {
+    let pointer = if from.pointee_type().is_some_and(ProgramType::is_pointer) {
+        synthesize_observation_operand(pointer, ProgramType::Opaque.ptr())?
+    } else {
+        pointer
+    };
+    synthesize_observation_operand(pointer, view)
 }
 
 /// Converting between character pointer types preserves their existing
@@ -15695,7 +15684,22 @@ fn named_element_pointer(
                     if bytes != 0
                         && element_width != 0
                         && bytes % i64::from(element_width) == 0
-                        && let Ok(count) = i32::try_from(bytes / i64::from(element_width)) =>
+                        && let Ok(count) = i32::try_from(
+                            // A sum of byte steps is a byte view, whose
+                            // further steps count bytes too.
+                            match direct_element_displacement(
+                                &pointer.with_offset(inner.clone()),
+                                base,
+                            )
+                            .map(AddressOffset::view)
+                            {
+                                Some(
+                                    OffsetView::Int32Scaled { byte_width: 1, .. }
+                                    | OffsetView::Int64Scaled { byte_width: 1, .. },
+                                ) => bytes,
+                                _ => bytes / i64::from(element_width),
+                            },
+                        ) =>
                 {
                     let count = SyntaxTerm::ProgramExpression(ProgramExpression::value(
                         crate::kernel::int32(count as u32),
@@ -15722,8 +15726,6 @@ fn named_element_pointer(
                     return Some(sum(inner_pointer()?, index));
                 }
                 // The bytes of an element: `((name + i) as (uint8 *)) + k`.
-                // A byte cast of a pointer to pointers is no byte view, so
-                // that one converts through Click's untyped pointer.
                 OffsetView::Int64Scaled {
                     index,
                     byte_width: 1,
@@ -15733,16 +15735,13 @@ fn named_element_pointer(
                         pointer_indices::source_index(&index, unsigned),
                     );
                     let index = raise_index(&index, Some(outer))?;
-                    let mut element = inner_pointer()?;
-                    if spelled_pointer_type(&element, parameter_binding, state)
-                        .ty
-                        .and_then(ProgramType::pointee_type)
-                        .is_some_and(ProgramType::is_pointer)
-                    {
-                        element =
-                            synthesize_observation_operand(element, ProgramType::Opaque.ptr())?;
-                    }
-                    let bytes = synthesize_observation_operand(element, ProgramType::UInt8.ptr())?;
+                    let element = inner_pointer()?;
+                    let bytes = match spelled_pointer_type(&element, parameter_binding, state).ty {
+                        Some(ty) => {
+                            synthesize_character_view(element, ty, ProgramType::UInt8.ptr())
+                        }
+                        None => synthesize_observation_operand(element, ProgramType::UInt8.ptr()),
+                    }?;
                     return Some(sum(bytes, index));
                 }
                 _ => {}
@@ -15880,8 +15879,18 @@ fn local_element_name(
             )
         )
     {
-        let surface = crate::kernel::program_expression::cast(surface, ProgramType::UInt8.ptr());
-        return Some((surface, Ok(1)));
+        use crate::kernel::program_expression::cast;
+        // As in `synthesize_character_view`.
+        let holds_pointers = base
+            .program_type()
+            .pointee_type()
+            .is_some_and(ProgramType::is_pointer);
+        let surface = if holds_pointers {
+            cast(surface, ProgramType::Opaque.ptr())
+        } else {
+            surface
+        };
+        return Some((cast(surface, ProgramType::UInt8.ptr()), Ok(1)));
     }
     Some((surface, Ok(element_width)))
 }
@@ -17459,8 +17468,13 @@ fn spelled_with_kept_bounds(
         return Some(expression);
     }
     let mut kept = if whole_allocation {
-        // A plain pointer name already has its allocation's view here.
-        if !spelled.displaced && !spelled.names_object {
+        // A plain pointer name already has its allocation's view here, unless
+        // it points to pointers, whose direct byte view Click refuses.
+        let holds_pointers = spelled
+            .ty
+            .and_then(ProgramType::pointee_type)
+            .is_some_and(ProgramType::is_pointer);
+        if !spelled.displaced && !spelled.names_object && !holds_pointers {
             return Some(expression);
         }
         synthesize_allocation_byte_view(source.clone(), program_type)?
@@ -17602,6 +17616,65 @@ fn raise_struct_element_owner(
     })
 }
 
+/// The element of the array `owner` points into that contains `start`, a
+/// constant distance after it: `owner + k`. Otherwise `owner` itself.
+fn struct_element_containing(owner: StructOwner, start: &Address) -> StructOwner {
+    let element = (|| {
+        let stride = owner.layout.size().bytes()?;
+        let distance = start
+            .shared_element_index_from_base_with_width(&owner.pointer, 1)?
+            .operand_view()
+            .word32_constant()?;
+        // A distance before `owner` is no element of the array.
+        i32::try_from(distance).ok()?;
+        distance.checked_div(stride)
+    })();
+    let Some(element) = element.filter(|element| *element != 0) else {
+        return owner;
+    };
+    let stride = owner.layout.size().bytes().unwrap_or_default();
+    StructOwner {
+        base: ProgramExpression::Add(
+            Box::new(owner.base),
+            Box::new(crate::kernel::program_expression::int32_literal(element)),
+        ),
+        pointer: crate::kernel::Pointer::new(
+            owner.pointer.offset_by_bytes(element * stride),
+            owner.pointer.program_type(),
+        ),
+        layout: owner.layout,
+    }
+}
+
+/// The struct local, or the local array of structs, that `start` lies in,
+/// found by the local's slot.
+fn raise_local_struct_owner(start: &Address, state: &ExecutionState) -> Option<StructOwner> {
+    let locals = state.locals();
+    let slot = start.with_offset(AddressOffset::constant(0));
+    let binding = locals
+        .name_for_slot(&slot)
+        .filter(|binding| binding.source_spelling().is_some())?;
+    let aggregate = locals.aggregate_object_pointer(binding).is_some();
+    let struct_name = if aggregate {
+        binding.struct_name()?
+    } else {
+        locals.array_object_element_type(binding)?.struct_name()?
+    };
+    let layout = SYNTHESIS_STRUCT_OWNERS
+        .with(|slot| slot.borrow().as_ref()?.structs.get(struct_name).cloned())?;
+    let struct_pointer = layout.record_type()?.to_kernel_type().ptr();
+    let object = ProgramExpression::Variable(surface_local_name(binding));
+    Some(StructOwner {
+        base: if aggregate {
+            ProgramExpression::AddressOf(Box::new(object))
+        } else {
+            object
+        },
+        pointer: crate::kernel::Pointer::new(slot, struct_pointer),
+        layout,
+    })
+}
+
 /// The bytes of one struct member, as `decode_signed(&s->y)` reads them, or a
 /// position inside them, as `memmove(s->x, s->x + 1, n)` passes. The
 /// pointer's bounds are the member's extent, so they select the member, and
@@ -17631,11 +17704,16 @@ fn raise_member_byte_view(
             .word32_constant()
             .filter(|position| *position <= width)?
     };
-    let element = raise_struct_element_owner(start, parameter_binding, state, bound_variables);
+    let element = raise_local_struct_owner(start, state)
+        .or_else(|| raise_struct_element_owner(start, parameter_binding, state, bound_variables))
+        .map(|owner| struct_element_containing(owner, start));
     let member = |program_type| {
         synthesize_member_address_in(start, width, program_type, || match &element {
             Some(element) => vec![element.clone()],
-            None => range_struct_owners(parameter_binding, state),
+            None => range_struct_owners(parameter_binding, state)
+                .into_iter()
+                .map(|owner| struct_element_containing(owner, start))
+                .collect(),
         })
     };
     if member(view).is_some() {

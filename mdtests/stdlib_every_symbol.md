@@ -1192,6 +1192,88 @@ theorem snapshots_hold_equal_bytes(a: uint8[], b: uint8[], n: uint64, i: uint64)
     }
 }
 
+theorem equal_snapshots_are_written_alike(p: int32*, q: int32*) {
+    requires representation((p as Pointer) as (uint8*), 0u64, 4u64) == representation((q as Pointer) as (uint8*), 0u64, 4u64);
+    requires defined(q[0]);
+    ensures bytes::written<int32>(representation((p as Pointer) as (uint8*), 0u64, 4u64)) and defined(p[0]) by {
+        apply(bytes::decode_signed(p));
+        apply(bytes::decode_signed(q));
+        close();
+    }
+}
+
+theorem written_values_have_written_bytes(p: int32*, u: uint32*, a: int32**) {
+    requires defined(p[0]);
+    requires defined(u[0]);
+    requires defined(a[0]);
+    ensures forall (k: uint64) { 0u64 <= k and k < 4u64 implies defined(((p as Pointer) as (uint8*))[k]) } by {
+        apply(bytes::defined_signed(p));
+        close();
+    }
+    ensures forall (k: uint64) { 0u64 <= k and k < 4u64 implies defined(((u as Pointer) as (uint8*))[k]) } by {
+        apply(bytes::defined_unsigned(u));
+        close();
+    }
+    ensures forall (k: uint64) { 0u64 <= k and k < 8u64 implies defined(((a as Pointer) as (uint8*))[k]) } by {
+        apply(bytes::defined_pointer(a));
+        close();
+    }
+}
+
+theorem word_from_its_bytes(p: uint32*) {
+    requires little_endian();
+    requires defined(p[0]);
+    ensures to_integer(p[0]) ==
+        to_integer((p as (uint8*))[0]) + 256 * to_integer((p as (uint8*))[1]) +
+        65536 * to_integer((p as (uint8*))[2]) + 16777216 * to_integer((p as (uint8*))[3]) by {
+        apply(bytes::uint32_little_endian(p));
+        close();
+    }
+}
+
+theorem parts_of_copied_bytes(a: uint8[], b: uint8[], n: uint64, k: uint64, m: uint64) {
+    requires to_integer(k) + to_integer(m) <= to_integer(n);
+    requires representation(a[0..n]) == representation(b[0..n]);
+    requires forall (j: uint64) { 0u64 <= j and j < n implies defined(b[j]) };
+    ensures representation(a + k, 0u64, m) == representation(b + k, 0u64, m) by {
+        apply(bytes::representation_part(a, b, n, k, m));
+        close();
+    }
+    ensures forall (j: uint64) { 0u64 <= j and j < m implies defined((b + k)[j]) } by {
+        apply(bytes::written_part(b, n, k, m));
+        close();
+    }
+    ensures forall (j: uint64) { 0u64 <= j and j < n implies defined(a[j]) } by {
+        apply(bytes::copied_bytes(a, b, n));
+        close();
+    }
+}
+
+theorem one_copied_byte(a: uint8[], b: uint8[], n: uint64, k: uint64) {
+    requires representation(a[0..n]) == representation(b[0..n]);
+    requires k < n;
+    requires defined(b[k]);
+    ensures defined(a[k]) by {
+        apply(bytes::copied_byte(a, b, n, k));
+        close();
+    }
+}
+
+theorem offsets_of_any_element_type(p: int32*, i: uint64, j: uint64, k: int32) {
+    ensures (p + i) + j == p + (i + j : uint64) by {
+        apply(integer::pointer_add_add(p, i, j));
+        close();
+    }
+    ensures p + k == p + (k as uint64) by {
+        apply(integer::pointer_add_int32(p, k));
+        close();
+    }
+    ensures ((p + i) as Pointer) as (uint8*) == ((p as Pointer) as (uint8*)) + (i * 4u64 : uint64) by {
+        apply(integer::pointer_add_bytes(p, i));
+        close();
+    }
+}
+
 theorem representation_from(a: uint8[], k: uint64, n: uint64) {
     requires to_integer(k) <= to_integer(k + n);
     ensures representation(a + k, 0u64, n) == representation(a, k, k + n) by {

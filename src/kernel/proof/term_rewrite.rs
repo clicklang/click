@@ -3274,13 +3274,17 @@ impl<'a> TermRewrite<'a> {
             if preserve {
                 field
             } else if let Some(root) = field.root()
-                && matches!(root.node(), KernelTermNode::If { .. })
+                && matches!(
+                    root.node(),
+                    KernelTermNode::If { .. } | KernelTermNode::AlgebraicEqual { .. }
+                )
                 && Some(root) != condition.root()
                 && let Some(truth) = crate::kernel::spec::logical_spec_if_arm(&field)
             {
-                // A replacement can itself be a Boolean conditional.
-                // Its selected value can decide the surrounding guard
-                // even when the replacement retains both written arms.
+                // A replacement can itself be a Boolean conditional, or the
+                // equality one stands for. Its selected value can decide the
+                // surrounding guard even when the replacement retains both
+                // written arms.
                 StoredConditionTerm::constant(truth)
             } else {
                 BooleanOperandView::Shared(&common_boolean::folded_shared_machine_condition(
