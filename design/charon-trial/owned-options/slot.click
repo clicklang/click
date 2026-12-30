@@ -16,6 +16,7 @@ fn owned_options::empty<T>() -> Option<Box<T>> {
 }
 
 fn owned_options::discard<T>(slot: Option<Box<T>>) {
+    requires Destruct::ready<Option<Box<T>>>(slot);
 } by {
     match slot {
         Option::Some(b) => {
@@ -32,6 +33,7 @@ fn owned_options::discard<T>(slot: Option<Box<T>>) {
 
 // The implicit proof names the payload of the compiler's temporary.
 fn owned_options::dispose<T>(slot: Option<Box<T>>) {
+    requires Destruct::ready<Option<Box<T>>>(slot);
 }
 
 fn owned_options::take<T>(slot: &mut Option<Box<T>>) -> Option<Box<T>> {
@@ -152,6 +154,7 @@ fn owned_options::direct<T>(value: T) -> T {
 
 // Rust drops the fallback when the slot is full.
 fn owned_options::or_default<T>(slot: Option<Box<T>>, fallback: Box<T>) -> Box<T> {
+    requires slot != Option<Box<T>>::None implies Destruct::ready<Box<T>>(fallback);
     consumes Box<T>(fallback);
     produces Box<T>(result);
     ensures slot == Option<Box<T>>::None implies result == fallback;
@@ -194,6 +197,7 @@ fn owned_options::extract_ok<T>(input: Result<T, u32>) -> T {
 }
 
 fn owned_options::drop_result<T>(input: Result<Box<T>, u32>) {
+    requires Destruct::ready<Result<Box<T>, u32>>(input);
 } by {
     match input {
         Result::Ok(b) => {

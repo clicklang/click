@@ -3,6 +3,7 @@ import click::rust::vec;
 verifying "slot.rs";
 
 fn owned_variants::drop_result<T, E>(input: Result<Box<T>, Box<E>>) {
+    requires Destruct::ready<Result<Box<T>, Box<E>>>(input);
 } by {
     match input {
         Result::Ok(b) => {
@@ -90,10 +91,19 @@ fn owned_variants::reverse<A, B>(input: owned_variants::Either<A, B>) -> owned_v
 
 // The two payloads have different drop protocols.
 fn owned_variants::drop_either<T, E>(input: owned_variants::Either<Vec<Option<Box<T>>>, Box<E>>) {
+    requires forall (v: Vec<Option<Box<T>>>) { input == owned_variants::Either<Vec<Option<Box<T>>>, Box<E>>::Left(v) implies Destruct::ready<Vec<Option<Box<T>>>>(v) };
+    requires match input {
+        owned_variants::Either::Left(v) => true,
+        owned_variants::Either::Right(e) => Destruct::ready<E>(*e),
+    };
 } by {
     match input {
         owned_variants::Either::Left(v) => {
             unfold(owned_variants::Either<Vec<Option<Box<T>>>, Box<E>>(input));
+            instantiate(forall (a: Vec<Option<Box<T>>>) { input == owned_variants::Either<Vec<Option<Box<T>>>, Box<E>>::Left(a) implies Destruct::ready<Vec<Option<Box<T>>>>(a) }, v);
+            have Destruct::ready<Vec<Option<Box<T>>>>(v) by {
+                apply(input == owned_variants::Either<Vec<Option<Box<T>>>, Box<E>>::Left(v) implies Destruct::ready<Vec<Option<Box<T>>>>(v));
+            }
             step_until(function.exit);
         },
         owned_variants::Either::Right(e) => {
@@ -106,6 +116,16 @@ fn owned_variants::drop_either<T, E>(input: owned_variants::Either<Vec<Option<Bo
 
 // The scalar tag is field zero. Only Pair drops two allocations.
 fn owned_variants::drop_packet<T, E>(input: owned_variants::Packet<T, E>) {
+    requires match input {
+        owned_variants::Packet::Empty => true,
+        owned_variants::Packet::One(a) => Destruct::ready<T>(*a),
+        owned_variants::Packet::Pair(tag, a, b) => Destruct::ready<T>(*a),
+    };
+    requires match input {
+        owned_variants::Packet::Empty => true,
+        owned_variants::Packet::One(a) => true,
+        owned_variants::Packet::Pair(tag, a, b) => Destruct::ready<E>(*b),
+    };
 } by {
     match input {
         owned_variants::Packet::Empty => {
@@ -120,8 +140,11 @@ fn owned_variants::drop_packet<T, E>(input: owned_variants::Packet<T, E>) {
         owned_variants::Packet::Pair(tag, a, b) => {
             unfold(owned_variants::Packet<T, E>(input));
             unfold(Box<T>(a));
-            step_until(call(mem::drop<E>, 0).entry);
             unfold(Box<E>(b));
+            have separate(memory((a as (uint8*))[0..sizeof(T)]), memory((b as (uint8*))[0..sizeof(E)]));
+            have Destruct::ready<E>(*b);
+            step_until(call(mem::drop<E>, 0).entry);
+            have *b == old(*b);
             step_until(function.exit);
         },
     }
@@ -149,6 +172,10 @@ fn owned_variants::round_trip<T, E>(input: Result<Box<T>, Box<E>>) -> Result<Box
 
 // The error payload can itself be an enum with an empty variant.
 fn owned_variants::drop_nested<T, E>(input: Result<Box<T>, Option<Box<E>>>) {
+    requires match input { Result::Ok(b) => Destruct::ready<T>(*b), Result::Err(o) => true };
+    requires forall (b: Box<E>) {
+        input == Result<Box<T>, Option<Box<E>>>::Err(Option<Box<E>>::Some(b)) implies Destruct::ready<E>(*b)
+    };
 } by {
     match input {
         Result::Ok(b) => {
@@ -166,6 +193,12 @@ fn owned_variants::drop_nested<T, E>(input: Result<Box<T>, Option<Box<E>>>) {
                 Option::Some(b) => {
                     unfold(Option<Box<E>>(o));
                     unfold(Box<E>(b));
+                    instantiate(forall (p: Box<E>) {
+                        input == Result<Box<T>, Option<Box<E>>>::Err(Option<Box<E>>::Some(p)) implies Destruct::ready<E>(*p)
+                    }, b);
+                    have Destruct::ready<E>(*b) by {
+                        apply(input == Result<Box<T>, Option<Box<E>>>::Err(Option<Box<E>>::Some(b)) implies Destruct::ready<E>(*b));
+                    }
                     step_until(function.exit);
                 },
             }

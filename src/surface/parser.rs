@@ -612,8 +612,7 @@ pub(in crate::surface) struct ProgramLayouts {
     /// its parameters' names as a head writes them: it has the generic
     /// function's contract at those types.
     pub(in crate::surface) rust_generic_instances: Vec<GenericInstance>,
-    pub(in crate::surface) rust_generic_drops:
-        std::sync::Arc<crate::languages::rust::schema::GenericDrops>,
+    pub(in crate::surface) rust_destructors: std::sync::Arc<crate::languages::rust::Destructors>,
     /// Concrete types whose compiler-provided destructor uses a generic contract.
     pub(in crate::surface) rust_destructor_instances:
         Vec<crate::languages::rust::names::RustDestructor>,
@@ -2513,7 +2512,7 @@ impl Parser {
                     .or_default()
                     .entry(method.method)
                     .or_default()
-                    .insert(method.arguments);
+                    .insert(method.arguments, instance.clone());
             } else if let Some(arguments) =
                 crate::languages::rust::names::instance_type_arguments(instance, generic)
             {
@@ -2521,32 +2520,34 @@ impl Parser {
                     .entry(generic.clone())
                     .or_default()
                     .insert(arguments, parameters.clone());
-            } else if let Some((record, arguments)) =
-                crate::languages::rust::names::impl_instance_arguments(instance, generic)
-            {
-                impl_instances
-                    .entry(ImplKey::Inherent(record))
-                    .or_default()
-                    .entry(arguments)
-                    .or_default();
-            } else if let Some((implementation, arguments)) =
+            } else if let Some((implementation, arguments, method)) =
                 parser.rust_trait_instance(instance, generic)
             {
                 impl_instances
                     .entry(ImplKey::Trait(implementation))
                     .or_default()
                     .entry(arguments)
-                    .or_default();
+                    .or_default()
+                    .entry(method)
+                    .or_default()
+                    .insert(Vec::new(), instance.clone());
             }
         }
         for target in layouts.rust_destructor_instances {
             let (method, arguments) = target.split_instance();
             if !arguments.is_empty() {
+                let name = match target {
+                    crate::languages::rust::names::RustDestructor::Drop(_) => "drop",
+                    crate::languages::rust::names::RustDestructor::Glue(_) => "drop_glue",
+                };
                 impl_instances
                     .entry(ImplKey::Destructor(method))
                     .or_default()
                     .entry(arguments)
-                    .or_default();
+                    .or_default()
+                    .entry(name.into())
+                    .or_default()
+                    .insert(Vec::new(), target.contract_name());
             }
         }
         // An instance is only ever written out: one the sidecar writes is
@@ -2580,9 +2581,18 @@ impl Parser {
                 &function_instances,
                 &impl_instances,
                 &layouts.rust_enums,
-                &layouts.rust_generic_drops,
+                rust_drop_contracts::DropTypes {
+                    destructors: &layouts.rust_destructors,
+                    records: &parser.struct_layouts,
+                    copy: &copy,
+                },
                 &mut parser.interface_callbacks,
             )?;
+            if rust_drop_contracts::uses_abstract_operation(&tokens) {
+                parser
+                    .implied_library_modules
+                    .insert(rust_drop_contracts::MODULE);
+            }
             // A generic resource is written out at each type argument list
             // its uses name, the written function instances' included.
             let (tokens, positions, written, requirements) =
@@ -2705,14 +2715,19 @@ impl Parser {
     /// The generic trait implementation whose method `generic` is, as
     /// `ImplKey::Trait` names it, and the trait's type arguments at its
     /// instance `instance`.
-    fn rust_trait_instance(&self, instance: &str, generic: &str) -> Option<(String, Vec<String>)> {
+    fn rust_trait_instance(
+        &self,
+        instance: &str,
+        generic: &str,
+    ) -> Option<(String, Vec<String>, String)> {
         use crate::languages::rust::names::{generic_interface_method, interface_instance};
         let interface = |name: &str| self.rust_declared_implementations.get(name);
         let ((_, method), _) = generic_interface_method(interface(generic)?)?;
         let (_, arguments) = interface_instance(interface(instance)?)?;
         let mut implementation = generic.strip_suffix(method.as_str())?.to_string();
         crate::languages::rust::names::push_path_segment(&mut implementation, "");
-        Some((implementation, arguments))
+        let name = crate::languages::rust::names::method_identifier(&method)?;
+        Some((implementation, arguments, name.to_string()))
     }
 
     fn new_with_layouts_and_aggregate_objects(
@@ -6437,6 +6452,55 @@ impl Parser {
                             );
                             continue;
                         }
+                        // `views R;` or `owns R;` under the condition: lent
+                        // exactly when the condition holds at the call.
+                        if let Some(keyword @ ("views" | "owns")) = self.peek_ident() {
+                            if !external {
+                                return Err(self.error(format!(
+                                    "a conditional `{keyword}` clause needs an external contract; a function with a body declares a resource whose body is `if ... {{ ... }}` and takes that"
+                                )));
+                            }
+                            let borrowed = keyword == "owns";
+                            self.position += 1;
+                            let resource = if borrowed {
+                                self.parse_function_contract_memory_binding()?
+                            } else {
+                                self.parse_resource_target(ResourceAccessMode::View)?
+                            };
+                            if matches!(resource, ResourceClause::Named { .. }) {
+                                return Err(self
+                                    .error("conditional borrows cannot name resource instances"));
+                            }
+                            self.expect(Token::Semicolon)?;
+                            if borrowed {
+                                let mut returned = resource_ensure(
+                                    resource.clone(),
+                                    SourceProof::Default,
+                                    &contract_lets,
+                                    true,
+                                    None,
+                                );
+                                returned.condition = Some(condition.clone());
+                                ensure_kinds.push(ClaimClauseKind::Owns);
+                                clause_positions.push(clause_start.clone());
+                                ensures.push(
+                                    apply_contract_lets_to_ensure_clause(returned, &contract_lets)
+                                        .map_err(|message| self.error(message))?,
+                                );
+                            }
+                            requirement_positions.push(clause_start.clone());
+                            requires.push(
+                                apply_contract_lets_to_requirement(
+                                    Requirement::Resource(ResourceClause::Conditional {
+                                        condition: condition.clone(),
+                                        resource: Box::new(resource),
+                                    }),
+                                    &contract_lets,
+                                )
+                                .map_err(|message| self.error(message))?,
+                            );
+                            continue;
+                        }
                         // `allocates(result, n);` under the condition: the
                         // result is a new block exactly when it holds.
                         let allocates = self.peek_ident() == Some("allocates")
@@ -6458,7 +6522,7 @@ impl Parser {
                         } else if self.peek_ident() != Some("produces") {
                             let keyword = self.peek_ident().unwrap_or("end of input");
                             return Err(self.error(format!(
-                                "conditional function contracts accept `produces`, `allocates` and `consumes`, got `{keyword}`"
+                                "conditional function contracts accept `views`, `owns`, `produces`, `allocates` and `consumes`, got `{keyword}`"
                             )));
                         }
                         let produces_start = self.here();
@@ -7361,6 +7425,7 @@ impl Parser {
             recursion_peers,
             signature,
             external,
+            generated_instance: external && written_instance,
             one_call_proof: false,
             tactic_procedure: false,
             requires,

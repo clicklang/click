@@ -3256,6 +3256,10 @@ id = "library.resource.base_after"
 path = "reference/library/index.md#localelocale_object-localelocale_or_null-and-localebase_after"
 
 [[item]]
+id = "library.extern.setlocale"
+path = "reference/library/index.md#setlocale"
+
+[[item]]
 id = "library.extern.newlocale"
 path = "reference/library/index.md#newlocale-duplocale-and-freelocale"
 
@@ -6235,6 +6239,10 @@ path = "reference/library/index.md#clickrustdeque"
 [[item]]
 id = "library.function.deque::item"
 path = "reference/library/index.md#clickrustdeque"
+
+[[item]]
+id = "library.function.destruct::ready"
+path = "reference/library/index.md#clickrustdestruct"
 
 [[item]]
 id = "library.type.Vec"

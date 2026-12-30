@@ -277,6 +277,8 @@ and [`variable_arguments_are_promoted.md`](variable_arguments_are_promoted.md).
 `newlocale`, `duplocale`, `freelocale`, `locale_object`, `locale_or_null` and
 `base_after` are verified in
 [`a_locale_object_is_duplicated_and_freed.md`](a_locale_object_is_duplicated_and_freed.md).
+`setlocale` is verified in
+[`setlocale_takes_a_name_or_null.md`](setlocale_takes_a_name_or_null.md).
 
 The borrowed C-string resource `cstr_at` is verified in
 [`cstr_at_view_passes_through_a_call.md`](cstr_at_view_passes_through_a_call.md),
@@ -422,6 +424,7 @@ import click::permutation;
 import click::c::string;
 import click::bytes;
 import click::c::stdio;
+import click::rust::destruct;
 import click::rust::option;
 import click::rust::result;
 import click::rust::i8;
@@ -2414,6 +2417,12 @@ theorem use_rust_usize_product_bound_from_division(x: uint64, y: uint64) {
 theorem use_rust_usize_multiply_to_integer(left: uint64, right: uint64) {
     requires to_integer(left) * to_integer(right) <= 18446744073709551615;
     ensures to_integer(left * right) == to_integer(left) * to_integer(right) by apply(usize::multiply_to_integer(left, right));
+}
+
+theorem use_destruct_ready<T>(x: T, y: T) {
+    requires x == y;
+    requires destruct::ready<T>(x);
+    ensures destruct::ready<T>(y);
 }
 
 theorem use_option_unwrap_or(d: int32) {

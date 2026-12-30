@@ -227,7 +227,7 @@ does. Verifying plain C needs no compiler or system headers; see the
 | `<stddef.h>` | user space | `NULL` |
 | `<string.h>` | user space | `memcpy`, `memmove`, `memcmp`, `memset`, `strcmp`, `strlen`, and `NULL` |
 | `<strings.h>` | user space | `strncasecmp` |
-| `<locale.h>` | user space | `locale_t`, `newlocale`, `duplocale`, `freelocale`, `NULL`, and the `LC_` category constants of C11 and POSIX with the masks of the single categories; `uselocale` and `setlocale` are not provided, since no contract can state them yet |
+| `<locale.h>` | user space | `locale_t`, `setlocale`, `newlocale`, `duplocale`, `freelocale`, `NULL`, and the `LC_` category constants of C11 and POSIX with the masks of the single categories; `uselocale` is not provided, since no contract can state it yet |
 | `<stdlib.h>` | user space | `malloc`, `calloc`, `realloc`, `free`, and `NULL` |
 | `<assert.h>` | user space | statement-form `assert(condition)`, disabled when `NDEBUG` is defined at the include |
 | `<errno.h>` | user space | the address of the hosted `errno` cell and selected Linux error numbers, including `EDOM`, `EILSEQ`, `ERANGE`, `EINVAL`, and `ENOMEM` |

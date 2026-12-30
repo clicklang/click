@@ -4601,6 +4601,7 @@ fn collect_scope_declared_names(statement: &ProgramStatement, names: &mut Vec<Bi
         ProgramStatement::Declare { name, .. } | ProgramStatement::DeclareAggregate { name, .. } => {
             names.push(name.binding().clone());
         }
+        ProgramStatement::DeclareStatic { names: declared } => names.extend(declared.iter().cloned()),
         ProgramStatement::Seq(statements) => {
             for statement in statements.iter() {
                 collect_scope_declared_names(statement, names);
@@ -4686,6 +4687,11 @@ fn stage_scope_automatic_lifetimes(
     let mut retired = false;
     for name in declared {
         crate::instrumentation::record_deterministic_work(1);
+        // A static object outlives the scope; only its name ends with it.
+        if matches!(name, BindingName::Static(_)) {
+            state.locals.unindex_source_binding(name);
+            continue;
+        }
         let Some(slot) = state.locals.slot(name).cloned() else {
             continue;
         };
@@ -5193,6 +5199,7 @@ fn is_annotated_loop(statement: &ProgramStatement) -> bool {
 fn verification_operation_name(statement: &ProgramStatement) -> &'static str {
     match statement {
         ProgramStatement::Skip => "verification statement: skip",
+        ProgramStatement::DeclareStatic { .. } => "verification statement: declare static",
         ProgramStatement::Break => "verification statement: break",
         ProgramStatement::LoopTest { .. } => "verification statement: loop test",
         ProgramStatement::Continue => "verification statement: continue",
@@ -5342,7 +5349,9 @@ fn execute_execution_statement_leaf_paths(
                 return Ok(paths);
             }
             ProgramStatement::TypedStore { .. } if pending.has_local_handle_slot(state) => {}
-            ProgramStatement::Skip | ProgramStatement::Seq(_) => {}
+            ProgramStatement::Skip
+            | ProgramStatement::DeclareStatic { .. }
+            | ProgramStatement::Seq(_) => {}
             ProgramStatement::If { condition, .. }
                 if super::super::functions::program_expression_is_state_independent(condition) => {}
             _ => {
@@ -5370,6 +5379,19 @@ fn execute_execution_statement_leaf_paths(
             Vec::new().into(),
             Vec::new(),
         )],
+        ProgramStatement::DeclareStatic { names } => {
+            let mut state = state.clone();
+            for name in names {
+                crate::instrumentation::record_deterministic_work(1);
+                state.locals.hide_ended_scopes_at_declaration(name);
+                state.locals.index_source_binding(name);
+            }
+            vec![StatementExecutionPath::new(
+                StatementOutcome::Normal(Box::new(state)),
+                Vec::new().into(),
+                Vec::new(),
+            )]
+        }
         ProgramStatement::Break => vec![StatementExecutionPath::new(
             StatementOutcome::Break(Box::new(state.clone())),
             Vec::new().into(),

@@ -894,6 +894,10 @@ const CLICK_LIBRARY_MODULES: &[(&str, &str)] = &[
         include_str!("../library/rust/result.click"),
     ),
     (
+        "library/rust/destruct.click",
+        include_str!("../library/rust/destruct.click"),
+    ),
+    (
         "library/rust/deque.click",
         include_str!("../library/rust/deque.click"),
     ),
@@ -2009,6 +2013,9 @@ pub struct FunctionBlock {
     local_object_names: std::sync::Arc<BTreeSet<String>>,
     signature: FunctionSignature,
     external: bool,
+    /// An instance generated from a generic contract. Substitution may
+    /// erase every transfer when the type argument owns no resources.
+    generated_instance: bool,
     /// Internal source grouping for an `executes` theorem's call and return.
     /// The kernel still checks the complete ordinary statement sequence.
     one_call_proof: bool,
@@ -4401,6 +4408,8 @@ struct RecordedStates {
     /// The call that produced each algebraic value a call returned, a Rust
     /// enum's: the value is spelled `<region>.result`.
     algebraic_call_results: crate::persistent::PersistentMap<StoredProgramValue, usize>,
+    /// Calls by the floating-point variable they returned, at its width.
+    float_call_results: crate::persistent::PersistentMap<(ProgramType, Variable), usize>,
     /// The call that produced each pointer a call returned, by the
     /// pointer's address: the value is spelled `<region>.result`, which
     /// lowers to the exact returned value.
@@ -4685,6 +4694,7 @@ impl Default for RecordedStates {
             read_event_scalar_names: Default::default(),
             read_event_pointer_names: Default::default(),
             algebraic_call_results: crate::persistent::PersistentMap::default(),
+            float_call_results: crate::persistent::PersistentMap::default(),
             pointer_call_results: crate::persistent::PersistentMap::default(),
             pointer_completions: Default::default(),
             loop_iterations: crate::persistent::PersistentMap::default(),
@@ -5335,6 +5345,11 @@ impl RecordedStates {
         matches!(value.program_type(), ProgramType::Parameter(_)).then(|| value.clone().into())
     }
 
+    fn recorded_float_key(value: &RetainedProgramValue) -> Option<(ProgramType, Variable)> {
+        let variable = value.value().float()?.variable()?;
+        Some((value.program_type(), variable))
+    }
+
     fn record_read_retained_event_values(
         &mut self,
         index: usize,
@@ -5782,6 +5797,11 @@ impl RecordedStates {
                 {
                     self.algebraic_call_results.remove(&key);
                 }
+                if let Some(key) = Self::recorded_float_key(previous)
+                    && self.float_call_results.get(&key) == Some(&index)
+                {
+                    self.float_call_results.remove(&key);
+                }
                 if let Some(pointer) = previous.value().pointer()
                     && self.pointer_call_results.get(pointer.address()) == Some(&index)
                 {
@@ -5809,6 +5829,11 @@ impl RecordedStates {
                     && self.algebraic_call_results.get(&key).is_none()
                 {
                     self.algebraic_call_results.insert(key, index);
+                }
+                if let Some(key) = Self::recorded_float_key(value)
+                    && self.float_call_results.get(&key).is_none()
+                {
+                    self.float_call_results.insert(key, index);
                 }
                 if let Some(pointer) = value.value().pointer()
                     && self.pointer_call_results.get(pointer.address()).is_none()
@@ -6102,6 +6127,20 @@ impl RecordedStates {
             .then(|| self.source_call_region(CodeRegionRef::Region(index)))
     }
 
+    /// The call that returned the floating-point variable `variable` at the
+    /// width of `ty`: one index lookup.
+    fn call_result_naming_float(
+        &self,
+        ty: ProgramType,
+        variable: Variable,
+    ) -> Option<CodeRegionRef> {
+        crate::instrumentation::record_deterministic_work(1);
+        let key = (ty, variable);
+        let index = *self.float_call_results.get(&key)?;
+        (Self::recorded_float_key(self.call_results.get(&index)?)? == key)
+            .then(|| self.source_call_region(CodeRegionRef::Region(index)))
+    }
+
     /// The call returning or collecting this pointer. Each index selects
     /// by address, independently of how many calls the path has taken.
     fn call_result_naming_pointer(
@@ -6220,8 +6259,8 @@ impl RecordedStates {
         let state = self
             .get(&ProgramPointSelector::ProgramPoint(point))
             .ok_or("`.allocation` names an allocation this proof has not executed yet")?;
-        let result_value = state.locals().get(&local);
-        let Some(result) = result_value.and_then(|value| value.pointer()) else {
+        let result_value = state.assigned_value(&local);
+        let Some(result) = result_value.as_ref().and_then(|value| value.pointer()) else {
             return Err("allocation result was not recorded at its exit".to_string());
         };
         state
@@ -7256,10 +7295,10 @@ impl RecordedStates {
             return;
         };
         let result = |state: &ExecutionState| {
-            let value = state.locals().get(local)?.pointer()?;
+            let value = state.assigned_value(local)?;
             state
                 .memory()
-                .fresh_allocation_identity(value)
+                .fresh_allocation_identity(value.pointer()?)
                 .map(|value| value.address().clone())
         };
         let region = CodeRegionRef::Region(*index);
@@ -7485,10 +7524,8 @@ impl RecordedStates {
                             .map(|value| RetainedProgramValue::from(value.clone().into_value())),
                         None => {
                             let local = layout.call_result_local(*index)?;
-                            if let Some(value) = state.locals().get(local) {
-                                return Some(RetainedProgramValue::from(
-                                    value.clone().into_value(),
-                                ));
+                            if let Some(value) = state.assigned_value(local) {
+                                return Some(RetainedProgramValue::from(value));
                             }
                             local.local_id().filter(|id| id.is_temporary())?;
                             let address = state.locals().aggregate_object_pointer(local)?;
@@ -13312,6 +13349,7 @@ impl FunctionBlock {
             ));
         }
         let mut alias = self.external_contract_as(name);
+        alias.generated_instance = true;
         for (parameter, interface_type) in
             alias.signature.parameters.iter_mut().zip(parameter_types)
         {
