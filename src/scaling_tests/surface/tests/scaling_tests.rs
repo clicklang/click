@@ -4936,8 +4936,59 @@ fn roundtrip_with_unrelated_allocations(unrelated: usize, extra_copies: usize) -
     c
 }
 
-const ROUNDTRIP_CLICK: &str =
-    "verifying \"rep_copy.c\";\n\nint f() {\n    ensures result == 18 or result == -1;\n}\n";
+/// The round trip's proof: it leaves each failed allocation, and carries `tag` and
+/// `target` through the copies with the laws of `click::bytes`.
+fn roundtrip_click(unrelated: usize, extra_copies: usize) -> String {
+    let allocation = "    step();
+    step();
+    branch {
+        true => { step_until(function.exit); close(); }
+        false => {}
+    }
+";
+    let parts = |copy: &str, call: usize, of: &str| {
+        format!(
+            "    apply(bytes::representation_part({copy}, at(call(memcpy, {call}).entry, {of}), 16u64, 0u64, 4u64));
+    apply(bytes::representation_part({copy}, at(call(memcpy, {call}).entry, {of}), 16u64, 8u64, 8u64));
+"
+        )
+    };
+    let copies = (0..=extra_copies)
+        .map(|extra| {
+            format!(
+                "    step();
+{}    apply(bytes::decode_unsigned(&dst->tag));
+    have defined(dst->tag) by {{ close(); }}
+    apply(bytes::decode_pointer(&dst->target));
+    have defined(dst->target) by {{ close(); }}
+",
+                parts("dst as (uint8*)", extra + 1, "buf")
+            )
+        })
+        .collect::<String>();
+    format!(
+        "import click::bytes;
+
+verifying \"rep_copy.c\";
+
+int f() {{
+    ensures result == 18 or result == -1;
+}} by {{
+{}{}    step_until(call(memcpy, 0).entry);
+    apply(bytes::decode_unsigned(&src->tag));
+    apply(bytes::decode_pointer(&src->target));
+    have defined(src->tag) by {{ close(); }}
+    have defined(src->target) by {{ close(); }}
+    step();
+{}{copies}    step_until(function.exit);
+    close();
+}}
+",
+        format!("{allocation}    step();\n").repeat(unrelated),
+        allocation.repeat(4),
+        parts("buf", 0, "src as (uint8*)"),
+    )
+}
 
 fn roundtrip_sample(unrelated: usize, extra_copies: usize) -> ScalingSample {
     std::thread::Builder::new()
@@ -4951,8 +5002,9 @@ fn roundtrip_sample(unrelated: usize, extra_copies: usize) -> ScalingSample {
 
 fn roundtrip_sample_on_this_thread(unrelated: usize, extra_copies: usize) -> ScalingSample {
     let c = roundtrip_with_unrelated_allocations(unrelated, extra_copies);
+    let click = roundtrip_click(unrelated, extra_copies);
     let (verified, sample) = scaling_sample(unrelated, || {
-        verify_c_sources(ROUNDTRIP_CLICK, &[("rep_copy.c", c.as_str())])
+        verify_c_sources(&click, &[("rep_copy.c", c.as_str())])
     });
     verified.unwrap_or_else(|error| {
         panic!(
@@ -5037,9 +5089,7 @@ fn expanded_roundtrip_sample(unrelated: usize, extra_copies: usize) -> (usize, S
         .spawn(move || {
             let c = roundtrip_with_unrelated_allocations(unrelated, extra_copies);
             let sources = [("rep_copy.c", c.as_str())];
-            // Grouped expansion needs a written proof to replace. Check the
-            // first real statement and let the implicit tail prove the rest.
-            let proof = format!("{ROUNDTRIP_CLICK} by {{ step(); }}");
+            let proof = roundtrip_click(unrelated, extra_copies);
             let expanded =
                 expand_c_claim_source(&proof, &sources, "f", ContractProofClaim::Grouped)
                     .unwrap_or_else(|error| {
@@ -7265,6 +7315,110 @@ fn applying_a_decoding_law_does_not_scan_unrelated_state() {
             work[2] <= work[0] + work[0] / 4,
             "{work:?} at 8, 32 and 128"
         );
+    }
+}
+
+/// A call that copies part of a borrowed buffer looks up what its contract states:
+/// the written bytes of its source, the piece it was given, and the pieces beside
+/// that. None of its work grows with other facts, cells or owned ranges, nor does
+/// the return, which checks that the buffer is written.
+#[test]
+fn a_stated_copy_does_not_scan_unrelated_state() {
+    use crate::instrumentation::{VerificationEvent, collect};
+    let measure = |facts: usize, cells: usize, ranges: usize| {
+        let parameters = (0..facts)
+            .map(|k| format!(", int32 x{k}"))
+            .chain((0..ranges).map(|k| format!(", int32* q{k}")))
+            .collect::<String>();
+        let c_parameters = parameters.replace("int32", "int");
+        let clauses = (1..facts)
+            .map(|k| format!("requires x{} != x{k};\n", k - 1))
+            .chain((0..ranges).map(|k| format!("owns q{k}[0..1];\n")))
+            .collect::<String>();
+        let stores = (0..cells)
+            .map(|k| format!("z[{k}] = {k};\n"))
+            .collect::<String>();
+        // Each store is outside `s`, so the proof carries `s` written across it.
+        let written = "forall (k: uint64) { 0u64 <= k and k < n implies defined(s[k]) }";
+        let steps = (0..cells)
+            .map(|k| {
+                let before = match k {
+                    0 => "function.entry".to_string(),
+                    _ => format!("statement({k}).entry"),
+                };
+                format!(
+                    "step(); have {written} by {{ intro() {{ intro() {{
+                         instantiate(at({before}, {written}), k);
+                         apply(separation::contains_element(s, 0u64, n, k));
+                         close();
+                     }} }} }}\n"
+                )
+            })
+            .collect::<String>();
+        let source = format!(
+            "import click::bytes; import click::separation; verifying \"f.c\";
+             extern void copy(uint8 d[], const uint8 s[], uint64 n) {{
+                 views uninitialized(s[0..n]);
+                 consumes uninitialized(d[0..n]);
+                 produces uninitialized(d[0..n]);
+                 ensures representation(d[0..n]) == old(representation(s[0..n]));
+             }}
+             void f(uint8 *d, const uint8 *s, uint64 n, int32 *z{parameters}) {{
+                 {clauses}
+                 owns z[0..{extent}];
+                 owns d[0..n];
+                 views s[0..n];
+             }} by {{ {steps} step();
+                 apply(bytes::copied_bytes(d, at(call(copy, 0).entry, s), n)); step(); close(); }}",
+            extent = cells + 1,
+        );
+        let c = format!(
+            "#include <stdint.h>
+             void copy(void *d, const void *s, uint64_t n);
+             void f(unsigned char *d, const unsigned char *s, uint64_t n, int *z{c_parameters}) {{
+                 {stores} copy(d, s, n);
+             }}"
+        );
+        let (verified, events) = collect(|| verify_c_sources(&source, &[("f.c", &c)]));
+        verified.unwrap_or_else(|error| {
+            panic!(
+                "{facts} facts, {cells} cells, {ranges} ranges: {}",
+                error.report()
+            )
+        });
+        let tactics = events
+            .into_iter()
+            .filter_map(|event| match event {
+                VerificationEvent::TacticFinished { tactic, work, .. } => {
+                    Some((tactic.tactic_name.to_string(), work))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        let apply = tactics
+            .iter()
+            .rposition(|(name, _)| name == "apply")
+            .expect("one application");
+        // The call, the law and the return.
+        [apply - 1, apply, apply + 1].map(|at| tactics[at].1)
+    };
+    measure(8, 8, 8);
+    let grown = [
+        [8, 32, 128].map(|size| measure(size, 1, 1)),
+        [8, 32, 128].map(|size| measure(1, size, 1)),
+        [8, 32, 128].map(|size| measure(1, 1, size)),
+    ];
+    eprintln!(
+        "stated copy: facts={:?} cells={:?} ranges={:?}",
+        grown[0], grown[1], grown[2]
+    );
+    for (what, work) in ["facts", "cells", "ranges"].iter().zip(&grown) {
+        for step in 0..3 {
+            assert!(
+                work[2][step] <= work[0][step] + work[0][step] / 4 + 16,
+                "{what}: {work:?} at 8, 32 and 128"
+            );
+        }
     }
 }
 

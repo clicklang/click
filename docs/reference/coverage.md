@@ -61,7 +61,7 @@ verification then runs offline.
 | Kernel and user-space profiles | Supported: distinct predefines, headers, and artifact identity; `tests/compiler_import.rs::userspace_and_kernel_imports_have_distinct_identity_for_identical_c` | Not supported: hosted target only | Not supported: hosted target only; no `no_std` profile |
 | Plain `char` signedness | Supported: signed in `userspace` mode, unsigned in `kernel`; `mdtests/userspace_plain_char_is_signed.md` | Not supported: plain and signed `char` are refused; `unsigned char` and `std::byte` only | Not applicable: bytes are `u8`; the `char` type is not admitted |
 | Struct layout source | Partial: Click's own LP64 rules, not checked against a compiler; `mdtests/gnu_aligned_struct_layout.md` | Supported: Clang-reported layouts, checked; `tests/cpp_import.rs::distinct_record_layouts_keep_field_widths_offsets_and_ownership` | Supported: rustc-reported layouts; `examples/rust-move-drop/` |
-| Packed structs, bit-fields | Partial: local signed and unsigned bit-fields mixed with ordinary scalar members across allocation words, with unnamed fields and zero-width separators; `mdtests/c_bit_field_mixed_layout.md` | Not supported | Not applicable: no `repr(packed)` admitted |
+| Packed structs, bit-fields | Partial: local signed and unsigned bit-fields mixed with ordinary scalar members across allocation words, with unnamed fields and zero-width separators; `mdtests/c_bit_field_mixed_layout_assignment.md` | Not supported | Not applicable: no `repr(packed)` admitted |
 
 > **Note:** Plain `char` follows the selected C target: signed under
 > `userspace` mode, as GCC and Clang build x86-64 user space by
@@ -144,7 +144,7 @@ refusal.
 | --- | --- | --- | --- |
 | Pointer identity (block and offset) | Supported: `mdtests/c_pointer_viewable_establishes_provenance.md` | Supported: `tests/cpp_import.rs::mutable_pointer_dereference_and_reference_address_verify_offline` | Supported: `examples/rust-split-at/` |
 | Pointer to integer and back | Partial: only a recorded address or zero converts back; `mdtests/cast_masked_word_uses_exact_address.md` | Not supported: nonzero integer-to-pointer casts are refused | Not supported |
-| Byte copies of pointers | Partial. A proved representation copy preserves allocation identity for complete cells. Access still requires authority and lifetime. See `mdtests/representation_loop.md` and `mdtests/ext_memcpy_allocation_authority.md`. | Partial: `std::as_writable_bytes` keeps identity; `tests/bitcoin_core_money_range.rs::pinned_writable_byte_span_reference_preserves_view_offline` | Not supported |
+| Byte copies of pointers | Partial. After a representation copy, `bytes::decode_pointer` gives the copied pointer with its allocation identity. Access still requires authority and lifetime. See `mdtests/representation_loop.md` and `mdtests/ext_memcpy_allocation_authority.md`. | Partial: `std::as_writable_bytes` keeps identity; `tests/bitcoin_core_money_range.rs::pinned_writable_byte_span_reference_preserves_view_offline` | Not supported |
 
 See [Memory model](../concepts/memory-model.md) and
 [Byte representation](../internals/byte-representation.md).
