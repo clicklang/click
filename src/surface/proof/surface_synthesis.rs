@@ -8395,6 +8395,59 @@ fn raise_conditional(
     })
 }
 
+/// A float variable: a binder, a parameter or a call's result. Apart from
+/// the recursive dispatch, whose frame it would enlarge.
+#[inline(never)]
+fn raise_float_variable(
+    ty: ProgramType,
+    variable: Variable,
+    inputs: SynthesisInputs<'_>,
+) -> Option<SyntaxTerm> {
+    let SynthesisInputs {
+        parameter_binding,
+        state,
+        bound_variables,
+        ..
+    } = inputs;
+    if let Some(name) = folds::binder_name(false, variable)
+        .or_else(|| bound_variables.get(&variable).cloned())
+        .or_else(|| proof_binder_name(variable))
+    {
+        return Some(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+            name.into(),
+        )));
+    }
+    if let Some((parameter, argument)) = parameter_binding
+        .naming
+        .and_then(|naming| naming.float_source(ty, variable))
+    {
+        let name = crate::surface::surface_parameter_binding(parameter.binding_name());
+        let expression = program_operand(ProgramExpression::Variable(name.clone()));
+        return Some(if parameter_names_its_argument(&name, argument, state) {
+            expression
+        } else {
+            SyntaxTerm::Old(Box::new(expression))
+        });
+    }
+    // Any other float variable is a call's result: a step of the running
+    // statement, or a call the path recorded.
+    let format = crate::kernel::KernelFloatType::from_program_type(ty)?;
+    if let Some(results) = &state.step_results
+        && let Some(result) =
+            state_call_result(results.keyed_by_float_variable(format, variable), |_| true)
+    {
+        return result;
+    }
+    SYNTHESIS_RECORDED_POINTS
+        .with(|points| {
+            points
+                .borrow()
+                .as_ref()?
+                .call_result_naming_float(format, variable)
+        })
+        .map(SyntaxTerm::RegionResult)
+}
+
 fn raise_kernel_term_dispatch(
     term: &crate::kernel::KernelTerm,
     inputs: SynthesisInputs<'_>,
@@ -9319,41 +9372,7 @@ fn raise_kernel_term_dispatch(
             if let KernelType::Program(ty @ (ProgramType::Float32 | ProgramType::Float64)) =
                 term.ty() =>
         {
-            if let Some(name) = folds::binder_name(false, *variable)
-                .or_else(|| bound_variables.get(variable).cloned())
-                .or_else(|| proof_binder_name(*variable))
-            {
-                SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.into()))
-            } else if let Some((parameter, argument)) = parameter_binding
-                .naming
-                .and_then(|naming| naming.float_source(*ty, *variable))
-            {
-                let name = crate::surface::surface_parameter_binding(parameter.binding_name());
-                let expression = program_operand(ProgramExpression::Variable(name.clone()));
-                if parameter_names_its_argument(&name, argument, state) {
-                    expression
-                } else {
-                    SyntaxTerm::Old(Box::new(expression))
-                }
-            } else {
-                // Any other float variable is a call's result: a step of the
-                // running statement, or a call the path recorded.
-                let format = crate::kernel::KernelFloatType::from_program_type(*ty)?;
-                if let Some(results) = &state.step_results
-                    && let Some(result) = state_call_result(
-                        results.keyed_by_float_variable(format, *variable),
-                        |_| true,
-                    )
-                {
-                    return result;
-                }
-                SyntaxTerm::RegionResult(SYNTHESIS_RECORDED_POINTS.with(|points| {
-                    points
-                        .borrow()
-                        .as_ref()?
-                        .call_result_naming_float(format, *variable)
-                })?)
-            }
+            raise_float_variable(*ty, *variable, inputs)?
         }
         Node::Variable(variable) => {
             if let Some(result) = synthesis_result_variable(*variable) {
@@ -12977,6 +12996,30 @@ fn synthesize_symbolic_layout_field_load(
     ))
 }
 
+/// Whether `pointer` is in the body's own copy of a by-value struct
+/// parameter. `old(p.f)` names the input object the copy was made from, so
+/// the copy's fields at entry are read at `statement(0).entry`.
+fn is_by_value_parameter_copy(
+    pointer: &Address,
+    parameter_binding: ParameterBinding<'_>,
+    entry: &ExecutionState,
+) -> bool {
+    parameter_binding
+        .parameters
+        .iter()
+        .zip(parameter_binding.arguments)
+        .filter(|(parameter, _)| parameter.is_struct_value())
+        .any(|(parameter, argument)| {
+            entry
+                .locals()
+                .aggregate_object_pointer(parameter.binding_name())
+                .is_some_and(|copy| copy.base == pointer.base)
+                && argument
+                    .pointer_literal()
+                    .is_none_or(|input| input.base != pointer.base)
+        })
+}
+
 /// The value field of a by-value struct parameter's input object at
 /// `pointer`, spelled `p.f` as the parser builds it. The input object is the
 /// parameter's retained argument, so the field is found from the parameter's
@@ -13319,6 +13362,7 @@ fn synthesize_spelled_point_read(
         return expression(state);
     }
     if let Some(entry) = SYNTHESIS_ENTRY_STATE.with(|slot| slot.borrow().clone())
+        && !is_by_value_parameter_copy(pointer, parameter_binding, &entry)
         && selects_version(&entry)
     {
         if let Some((expression, ty)) = expression(&entry) {
