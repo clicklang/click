@@ -5618,6 +5618,7 @@ fn execute_verified_function_applications_with_suspension(
             effects: allocation_effects,
             retired_allocations,
             continued_tokens,
+            undecided_allocations,
         } = match allocation_delta {
             Ok(result) => result,
             Err(VerifiedAllocationDeltaError::Runtime(error)) => {
@@ -5968,7 +5969,8 @@ fn execute_verified_function_applications_with_suspension(
             );
             post_state.note_possibly_freed(unowned);
         }
-        // A fold the call was lent may own another block when it comes back.
+        // A fold the call was lent may own another block when it comes back, and
+        // a block it consumed may not be the one it returns.
         crate::instrumentation::measure_operation(
             name,
             "verified function rule application",
@@ -5995,12 +5997,27 @@ fn execute_verified_function_applications_with_suspension(
                 };
                 let (deposited, handed_back) = (deposits(caller_state), deposits(&post_state));
                 lent.extend(&deposited);
-                let blocks = blocks_by_case(
+                let mut blocks = blocks_by_case(
                     lent.iter().copied(),
                     definitions,
                     &entry_state,
                     &effective_assumptions,
                 );
+                if !undecided_allocations.is_empty() {
+                    // Their names may be stated by any fold the call consumed.
+                    let inputs = transfer.borrowed_inputs.iter();
+                    lent = inputs
+                        .chain(&transfer.consumed_inputs)
+                        .map(|input| &input.fact)
+                        .chain(&deposited)
+                        .collect();
+                    let undecided = undecided_allocations.into_iter();
+                    blocks.extend(
+                        undecided.map(|(pointer, bytes)| {
+                            given_up_folds::FoldBlock::owned(pointer, bytes)
+                        }),
+                    );
+                }
                 if blocks.is_empty() {
                     return;
                 }
@@ -13175,6 +13192,7 @@ fn apply_verified_heap_allocation_delta(
     let mut effects = Vec::new();
     let mut retired_allocations = Vec::new();
     let mut continued_tokens = Vec::new();
+    let mut undecided_allocations = Vec::new();
     // What the callee consumed is read where it was consumed: at the call's
     // entry. The post-call memory may have rewritten a pointer field the lent
     // resources owned, so an allocation named through it at the post state
@@ -13679,10 +13697,10 @@ fn apply_verified_heap_allocation_delta(
                     &allocation_assumptions,
                     &preserved,
                 );
-            // No fact says that a returned block is this one, so a pointer to
-            // it is not used, unless what the call returns may hold it.
+            // The caller asks again once it has the ensures and the facts of
+            // what the call returns, unless that may hold the block.
             if !may_be_folded && !may_be_kept_inside(pointer) {
-                memory = memory.with_possibly_freed_allocation((base, Some(bytes.clone())));
+                undecided_allocations.push((pointer.clone(), bytes.clone()));
             }
             continue;
         }
@@ -13753,6 +13771,7 @@ fn apply_verified_heap_allocation_delta(
         effects: effects.into(),
         retired_allocations,
         continued_tokens,
+        undecided_allocations,
     })
 }
 
@@ -13784,6 +13803,9 @@ struct VerifiedAllocationDelta {
     effects: ExecutionFacts,
     retired_allocations: Vec<MemoryRange>,
     continued_tokens: Vec<(ResourceFact, ResourceFact)>,
+    /// The consumed blocks that a returned one may be or not, and that nothing
+    /// else the call returns may hold.
+    undecided_allocations: Vec<(Pointer, AllocationSize)>,
 }
 
 impl VerifiedAllocationDelta {
@@ -13793,6 +13815,7 @@ impl VerifiedAllocationDelta {
             effects: ExecutionFacts::new(),
             retired_allocations: Vec::new(),
             continued_tokens: Vec::new(),
+            undecided_allocations: Vec::new(),
         }
     }
 }
