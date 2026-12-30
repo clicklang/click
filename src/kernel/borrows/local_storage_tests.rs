@@ -214,11 +214,11 @@ fn a_local_is_apart_from_what_the_parameters_reach() {
     };
     let (incoming, _) = lend(&ledger, argument(0));
     let (incoming, _) = lend(&incoming, argument(64));
-    assert_eq!(incoming.memory_access_requirement(&local), None);
-    assert!(incoming.memory_access_requirement(&argument(128)).is_some());
+    assert!(incoming.writes_own_object_beside_incoming_memory(&local));
+    assert!(!incoming.writes_own_object_beside_incoming_memory(&argument(128)));
 
     let (unknown, opening) = lend(&incoming, words(Address::symbolic(Variable(99_102))));
-    assert!(unknown.memory_access_requirement(&local).is_some());
+    assert!(!unknown.writes_own_object_beside_incoming_memory(&local));
     let returned = unknown
         .apply(
             &unknown
@@ -229,8 +229,8 @@ fn a_local_is_apart_from_what_the_parameters_reach() {
     let ended = returned
         .apply(&returned.end(opening.scope, lender).unwrap())
         .unwrap();
-    assert_eq!(ended.memory_access_requirement(&local), None);
+    assert!(ended.writes_own_object_beside_incoming_memory(&local));
 
     let (lent, _) = lend(&incoming, local.clone());
-    assert!(lent.memory_access_requirement(&local).is_some());
+    assert!(!lent.writes_own_object_beside_incoming_memory(&local));
 }

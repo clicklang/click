@@ -7100,25 +7100,36 @@ impl BorrowLedger {
         if matches!(footprint, Resource::Emp) || memory_range_is_empty(range) {
             return None;
         }
-        // An automatic object of this function did not exist when the memory its
-        // parameters reach did, whether or not its address is taken.
-        if range.base().base.is_local_block()
-            && self.storage.data.active_footprint.is_incoming_memory()
-        {
-            return None;
-        }
-        // Internal reference carriers have no source address spelling.
-        // Check structural separation before emitting an obligation.
-        if let Resource::Memory(protected) = &footprint
-            && matches!(range.base().base, AddressBase::ReferenceCarrier { .. })
-            && range.base().blocks_proven_distinct(protected.base())
-        {
-            return None;
+        if let Resource::Memory(protected) = &footprint {
+            let write_block = &range.base().base;
+            // A Rust iterator's lowered fields occupy automatic storage. An
+            // incoming argument cannot name that storage, even when the
+            // session has no address-taken summary for the function.
+            let iterator_versus_argument = matches!(write_block, AddressBase::AutomaticLocal { binding, .. }
+                    if binding.is_iterator_field())
+                && matches!(protected.base().base, AddressBase::ExternalArgument);
+            // Internal reference carriers have no source address spelling.
+            // Check structural separation before emitting an obligation.
+            if (iterator_versus_argument
+                || matches!(write_block, AddressBase::ReferenceCarrier { .. }))
+                && range.base().blocks_proven_distinct(protected.base())
+            {
+                return None;
+            }
         }
         Some(Self::separation_requirement(
             Resource::Memory(range.clone()),
             footprint,
         ))
+    }
+
+    /// Whether a write to `range` is apart from all the active borrows protect
+    /// because it writes this function's own automatic object, which did not
+    /// exist when the memory its parameters reach did, and they protect only
+    /// such memory.
+    pub(super) fn writes_own_object_beside_incoming_memory(&self, range: &MemoryRange) -> bool {
+        range.base().base.is_local_block()
+            && self.storage.data.active_footprint.is_incoming_memory()
     }
 
     /// [`Self::memory_access_requirement`] for a call's write. A range the
