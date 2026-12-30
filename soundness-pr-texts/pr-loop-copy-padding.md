@@ -12,7 +12,11 @@ Design check
 - Fact-stable: the mark reads no fact
 - Failure: the invariant about the padding byte stays open, as it does for a field
 
-CHECKS
+Tests
+- The full gate (11,564 tests), 2,609 scaling tests and Clippy pass. Fact stability: 0 failing of 1,053,761.
+- `design/`: 194 proofs, the same results as master.
+- 1,101 generated programs that master verifies all still verify.
+- Not run: the full nightly suite.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
