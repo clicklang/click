@@ -121,58 +121,92 @@ fn opening_the_padding_a_loop_assigns_is_linear_in_the_assignments() {
     );
 }
 
-/// Finding what the arms of a pass leave written is linear in the branches,
-/// one after the other or each in the arm of the last.
+/// The arms of a branch are joined where it ends: finding what a pass leaves
+/// written is linear in the branches, one after the other or each in an arm of
+/// the last, and never follows their combinations.
 #[test]
 fn joining_the_arms_of_a_pass_is_linear_in_the_branches() {
-    let work = |branches: u32, nested: bool| {
+    use std::sync::Arc;
+    let layout = AggregateLayout::new(
+        8,
+        4,
+        vec![
+            AggregateField::new("tag", 0, ProgramType::Int8),
+            AggregateField::new("value", 4, ProgramType::Int32),
+        ],
+    );
+    let variable = |name: &str| crate::kernel::program_expression::variable(name);
+    let literal = crate::kernel::program_expression::int32_literal;
+    let work = |branches: u32, nested: bool, switch: bool| {
         let _session = crate::kernel::VerificationSession::enter();
-        let mut state = ExecutionState::new();
-        let store = |name: &str| ProgramStatement::TypedStore {
-            pointer: crate::kernel::program_expression::variable(name),
-            value: crate::kernel::program_expression::int32_literal(1),
-            value_type: ProgramType::Int32,
-            access_class: None,
-            volatile: false,
-            pointee_constant: false,
-            source: Default::default(),
+        let (mut state, mut memory) = (ExecutionState::new(), SymbolicMemory::new());
+        let seq = |first, second| ProgramStatement::seq(Arc::new(first), Arc::new(second));
+        // Each arm loses the padding of a struct and writes its first word.
+        let arm = |name: &str| {
+            let copy = ProgramStatement::CopyAggregate {
+                target: variable(name),
+                source: variable("from"),
+                layout: layout.clone(),
+            };
+            let store = ProgramStatement::TypedStore {
+                pointer: variable(name),
+                value: literal(1),
+                value_type: ProgramType::Int32,
+                access_class: None,
+                volatile: false,
+                pointee_constant: false,
+                source: Default::default(),
+            };
+            seq(copy, store)
         };
-        let branch = |first, second| ProgramStatement::If {
-            condition: crate::kernel::program_expression::int32_literal(1),
-            then_branch: Box::new(first),
-            else_branch: Box::new(second),
+        let branch = |first, second| {
+            if switch {
+                let case = |value, body| SwitchCase {
+                    value,
+                    body: Box::new(seq(body, ProgramStatement::Break)),
+                };
+                return ProgramStatement::Switch {
+                    expression: literal(1),
+                    cases: vec![case(Some(1), first), case(None, second)],
+                };
+            }
+            ProgramStatement::If {
+                condition: literal(1),
+                then_branch: Box::new(first),
+                else_branch: Box::new(second),
+            }
         };
         let mut body = ProgramStatement::Skip;
         for index in 0..branches {
             let object = SymbolicMemory::local_lifetime_pointer(index.into(), "object");
+            memory = memory.with_block(object.base.clone(), 8);
             let name = format!("p{index}");
             let pointer = Pointer::new(object, ProgramType::Int32.ptr());
             state = state.with_local(name.as_str(), ProgramValue::Pointer(pointer));
-            let (first, second) = (store(&name), store(&name));
             body = if nested {
-                branch(
-                    ProgramStatement::seq(std::sync::Arc::new(first), std::sync::Arc::new(body)),
-                    second,
-                )
+                branch(seq(body, arm(&name)), arm(&name))
             } else {
-                let both = branch(first, second);
-                ProgramStatement::seq(std::sync::Arc::new(both), std::sync::Arc::new(body))
+                seq(body, branch(arm(&name), arm(&name)))
             };
         }
+        let head = state.with_memory(memory);
         let assumptions = PureFactContext::new();
-        let (written, work) = crate::instrumentation::measure_deterministic_work(|| {
+        let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
             let budget = &mut ExecutionBudget::beside_live_state();
-            let pass = PassPadding::of(&body, state.clone(), None, &assumptions, budget);
-            pass.unwrap().written_last().len()
+            let pass = PassPadding::of(&body, head.clone(), None, &assumptions, budget).unwrap();
+            (pass.written_last().len(), pass.assigned.len())
         });
-        assert_eq!(written, if nested { 1 } else { branches as usize });
+        // Every struct is assigned in both arms; the last branch wrote its own.
+        assert_eq!(found, (1, 2 * branches as usize));
         work
     };
-    for nested in [false, true] {
-        let samples = [8, 32, 128].map(|branches| work(branches, nested));
+    for (nested, switch) in [(false, false), (true, false), (false, true), (true, true)] {
+        let samples = [4, 8, 16, 64].map(|branches| work(branches, nested, switch));
         assert!(
-            samples.windows(2).all(|pair| pair[1] <= 5 * pair[0]),
-            "nested {nested}: {samples:?}"
+            samples[1] <= 2 * samples[0] + 8
+                && samples[2] <= 2 * samples[1] + 8
+                && samples[3] <= 4 * samples[2] + 8,
+            "nested {nested}, switch {switch}: {samples:?}"
         );
     }
 }

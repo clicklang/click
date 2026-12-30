@@ -478,11 +478,12 @@ Some correct loops are refused:
 
 - A pass that calls a function owning one struct with padding makes the padding
   of every such struct the loop owns unwritten. Leave a struct the loop does not
-  change out of its `owns` clauses.
+  change out of its `owns` clauses
+  ([example](https://github.com/clicklang/click/blob/master/mdtests/a_struct_left_out_of_a_loops_owns_clauses_keeps_its_padding_written.md)).
 - A struct held in a folded resource has unwritten padding at the head. Keep the
-  resource unfolded across the loop to keep it.
-- Bytes written again inside a `switch` or a `try` do not count as written on
-  every path. This is a loss without a way round.
+  resource unfolded across the loop
+  ([example](https://github.com/clicklang/click/blob/master/mdtests/a_struct_held_unfolded_across_a_loop_keeps_the_padding_a_field_copy_leaves.md)).
+- Bytes written again inside a C++ `try` do not count as written on every path.
 
 A store the facts cannot place (`a[u] = 7` where `u` may name several
 elements), ordinary call or loop havoc, or a join can forget cached values

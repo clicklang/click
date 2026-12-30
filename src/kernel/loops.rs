@@ -9793,6 +9793,7 @@ impl PassPath {
 }
 
 /// One of the ways on from a branch: what it did, and the pointers it set.
+#[derive(Default)]
 struct PassArm {
     path: PassPath,
     named: BTreeMap<BindingName, PassPointers>,
@@ -9810,10 +9811,17 @@ struct PassPadding<'a> {
     path: PassPath,
     /// The way from the start of the innermost loop to here has lost some.
     lost_on_the_way: bool,
-    /// A jump took such a way to where what is written later does not count.
+    /// A jump took such a way to where what is written later does not count:
+    /// the head of the innermost loop, or the end of a loop or `switch`.
     jumped: bool,
+    broke: bool,
     /// Inside another loop or a `switch`, whose `break` does not end the pass.
     nested: bool,
+    /// The branches it is inside, and for a case of a `switch` how many there
+    /// are around the case: a `break` there ends the case and nothing else.
+    depth: usize,
+    case_depth: Option<usize>,
+    ended_case: bool,
     /// The pointers it set.
     pointers: BTreeMap<BindingName, PassPointers>,
     /// What each of them was before, for the other arms of a branch.
@@ -9839,7 +9847,11 @@ impl<'a> PassPadding<'a> {
             path: PassPath::default(),
             lost_on_the_way: false,
             jumped: false,
+            broke: false,
             nested: false,
+            depth: 0,
+            case_depth: None,
+            ended_case: false,
             pointers: BTreeMap::new(),
             renamed: Vec::new(),
         };
@@ -9890,7 +9902,9 @@ impl<'a> PassPadding<'a> {
         let before = std::mem::take(&mut self.path);
         let (names, lost) = (self.names.clone(), self.lost_on_the_way);
         let (renamed, assigned) = (self.renamed.len(), self.assigned.len());
+        self.depth += 1;
         let goes_on = run(self)?;
+        self.depth -= 1;
         let path = std::mem::replace(&mut self.path, before);
         self.names = names;
         self.lost_on_the_way = lost;
@@ -9905,7 +9919,7 @@ impl<'a> PassPadding<'a> {
                 named.entry(name).or_insert(after);
             }
         }
-        if !goes_on && !self.jumped {
+        if !goes_on && !self.jumped && !self.broke {
             // The loop's exit, not its next pass, has what it left.
             self.assigned.truncate(assigned);
         }
@@ -10228,40 +10242,85 @@ fn collect_pass_padding(
             return Ok(pass.join(arms));
         }
         ProgramStatement::Return(_) => return Ok(false),
-        ProgramStatement::Break if !pass.nested => return Ok(false),
-        ProgramStatement::Break | ProgramStatement::Continue | ProgramStatement::Goto { .. } => {
+        ProgramStatement::Break => {
+            if pass.case_depth == Some(pass.depth) {
+                pass.ended_case = true;
+            } else if pass.nested {
+                pass.broke |= pass.lost_on_the_way;
+            }
+            return Ok(false);
+        }
+        ProgramStatement::Continue | ProgramStatement::Goto { .. } => {
             pass.jumped |= pass.lost_on_the_way;
             return Ok(false);
         }
+        ProgramStatement::Switch { cases, .. } => {
+            let around = (pass.broke, pass.nested, pass.case_depth);
+            (pass.broke, pass.nested, pass.case_depth) = (false, true, Some(pass.depth + 1));
+            let mut ends = Vec::new();
+            if cases.iter().all(|case| case.value.is_some()) {
+                ends.push(PassArm::default());
+            }
+            let mut falls_through = None;
+            for case in cases {
+                let into = falls_through.take();
+                let mut ended = false;
+                let arm = pass.arm(|pass| {
+                    if let Some(into) = into {
+                        pass.join(vec![into, PassArm::default()]);
+                    }
+                    pass.ended_case = false;
+                    let goes_on = collect_pass_padding(&case.body, pass, assumptions, budget)?;
+                    ended = std::mem::take(&mut pass.ended_case);
+                    Ok(goes_on || ended)
+                })?;
+                if ended {
+                    ends.extend(arm);
+                } else {
+                    falls_through = arm;
+                }
+            }
+            ends.extend(falls_through);
+            let broke = std::mem::replace(&mut pass.broke, around.0);
+            (pass.nested, pass.case_depth) = (around.1, around.2);
+            let goes_on = pass.join(ends);
+            if broke {
+                pass.lose();
+            }
+            return Ok(goes_on || broke);
+        }
         ProgramStatement::Loop { .. }
-        | ProgramStatement::Switch { .. }
         | ProgramStatement::TryCatchInt32 { .. }
         | ProgramStatement::UnwindCleanup { .. } => {
             // Only some ways run what is inside, a loop's body any number of
             // times.
-            let jumped = std::mem::take(&mut pass.jumped);
-            let nested = std::mem::replace(&mut pass.nested, true);
+            let is_loop = matches!(statement, ProgramStatement::Loop { .. });
+            let around = (pass.jumped, pass.broke, pass.nested, pass.case_depth);
+            if is_loop {
+                (pass.jumped, pass.broke, pass.nested) = (false, false, true);
+            }
+            pass.case_depth = None;
             let inside = pass.arm(|pass| {
-                pass.lost_on_the_way = false;
+                pass.lost_on_the_way &= !is_loop;
                 crate::kernel::api::try_for_each_statement_child(
                     statement,
                     crate::kernel::api::StatementOrder::Structural,
                     |child| collect_pass_padding(child, pass, assumptions, budget).map(|_| ()),
                 )?;
-                if pass.jumped
-                    || pass.path.loses && !matches!(statement, ProgramStatement::Loop { .. })
-                {
+                if if is_loop {
+                    pass.jumped || pass.broke
+                } else {
+                    pass.path.loses
+                } {
                     pass.lose();
                 }
                 Ok(true)
             })?;
-            pass.jumped = jumped;
-            pass.nested = nested;
-            let around = PassArm {
-                path: PassPath::default(),
-                named: BTreeMap::new(),
-            };
-            pass.join(inside.into_iter().chain([around]).collect());
+            if is_loop {
+                (pass.jumped, pass.broke, pass.nested) = (around.0, around.1, around.2);
+            }
+            pass.case_depth = around.3;
+            pass.join(inside.into_iter().chain([PassArm::default()]).collect());
         }
         _ => {}
     }
