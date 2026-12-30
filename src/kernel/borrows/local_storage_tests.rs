@@ -192,3 +192,45 @@ fn local_borrow_admission_distinguishes_overlap_from_missing_separation() {
     let stated = known_alias.assume_proposition(requirement);
     assert!(backing.check_admission(&unrelated, &stated).is_ok());
 }
+
+/// A local owes nothing to views of the memory parameters reach, only to a view
+/// of memory that may be the local itself, for as long as that view lasts.
+#[test]
+fn a_local_is_apart_from_what_the_parameters_reach() {
+    let words = |base: Address| crate::kernel::test_terms::int32_literal_range(base, 0u32, 1u32);
+    let argument = |offset| {
+        words(Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::constant(offset),
+        ))
+    };
+    let local = words(SymbolicMemory::local_lifetime_pointer(1, "l"));
+    let ledger = BorrowLedger::new();
+    let lender = ledger.fresh_participant().unwrap();
+    let borrower = ledger.fresh_participant().unwrap();
+    let lend = |ledger: &BorrowLedger, range| {
+        let opening = lend_memory(ledger, lender, borrower, range);
+        (ledger.apply(&opening.transition).unwrap(), opening)
+    };
+    let (incoming, _) = lend(&ledger, argument(0));
+    let (incoming, _) = lend(&incoming, argument(64));
+    assert_eq!(incoming.memory_access_requirement(&local), None);
+    assert!(incoming.memory_access_requirement(&argument(128)).is_some());
+
+    let (unknown, opening) = lend(&incoming, words(Address::symbolic(Variable(99_102))));
+    assert!(unknown.memory_access_requirement(&local).is_some());
+    let returned = unknown
+        .apply(
+            &unknown
+                .transfer(opening.root_share, borrower, lender)
+                .unwrap(),
+        )
+        .unwrap();
+    let ended = returned
+        .apply(&returned.end(opening.scope, lender).unwrap())
+        .unwrap();
+    assert_eq!(ended.memory_access_requirement(&local), None);
+
+    let (lent, _) = lend(&incoming, local.clone());
+    assert!(lent.memory_access_requirement(&local).is_some());
+}

@@ -7100,22 +7100,20 @@ impl BorrowLedger {
         if matches!(footprint, Resource::Emp) || memory_range_is_empty(range) {
             return None;
         }
-        if let Resource::Memory(protected) = &footprint {
-            let write_block = &range.base().base;
-            // A Rust iterator's lowered fields occupy automatic storage. An
-            // incoming argument cannot name that storage, even when the
-            // session has no address-taken summary for the function.
-            let iterator_versus_argument = matches!(write_block, AddressBase::AutomaticLocal { binding, .. }
-                    if binding.is_iterator_field())
-                && matches!(protected.base().base, AddressBase::ExternalArgument);
-            // Internal reference carriers have no source address spelling.
-            // Check structural separation before emitting an obligation.
-            if (iterator_versus_argument
-                || matches!(write_block, AddressBase::ReferenceCarrier { .. }))
-                && range.base().blocks_proven_distinct(protected.base())
-            {
-                return None;
-            }
+        // An automatic object of this function did not exist when the memory its
+        // parameters reach did, whether or not its address is taken.
+        if range.base().base.is_local_block()
+            && self.storage.data.active_footprint.is_incoming_memory()
+        {
+            return None;
+        }
+        // Internal reference carriers have no source address spelling.
+        // Check structural separation before emitting an obligation.
+        if let Resource::Memory(protected) = &footprint
+            && matches!(range.base().base, AddressBase::ReferenceCarrier { .. })
+            && range.base().blocks_proven_distinct(protected.base())
+        {
+            return None;
         }
         Some(Self::separation_requirement(
             Resource::Memory(range.clone()),
