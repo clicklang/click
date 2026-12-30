@@ -11985,11 +11985,8 @@ fn contract_expression_reads_memory(
             if !integer_conversions::is_integer_conversion(name)
                 && !integer_truncation::is_integer_truncation(name)
                 && name != "to_nat"
-            => {
-                if callees.record(name, arguments).is_err() {
-                    return true;
-                }
-            }
+                && callees.record(name, arguments).is_err()
+            => return true,
         _ => {}
     }
     input_reads_memory(validation::AnalysisInput::Term(expression), callees)
