@@ -12452,6 +12452,8 @@ struct UnopenedBlock {
     bytes: AllocationSize,
     /// Whether whoever has the right to free it also owns all of its bytes.
     owned: bool,
+    /// Whether it stands for the blocks of several units.
+    counted: bool,
     /// The context the resource was opened in, with what the bodies say.
     known: PureFactContext,
     /// What the bodies say.
@@ -12466,6 +12468,8 @@ struct Unopened {
     before: Option<ResourceContext>,
     /// A family inside itself: the blocks in it stand for all the deeper ones.
     repeated: bool,
+    /// Opened from one unit of a count.
+    counted: bool,
 }
 
 /// Whether a named resource in `held` hides a block. It stays folded at a call,
@@ -12511,6 +12515,7 @@ fn hidden_blocks_not_opened(
         known: assumptions.clone(),
         before: Some(ResourceContext::new()),
         repeated: false,
+        counted: false,
     }];
     let mut first = true;
     while let Some(next) = pending.pop() {
@@ -12549,6 +12554,7 @@ fn hidden_blocks_not_opened(
                 base: base.clone(),
                 bytes,
                 owned,
+                counted: next.counted,
                 known: known.clone(),
                 facts: facts.clone(),
             });
@@ -12564,6 +12570,7 @@ fn hidden_blocks_not_opened(
                 known: known.clone(),
                 before: None,
                 repeated,
+                counted: true,
             });
         }
         let mut undecided = Vec::new();
@@ -12596,6 +12603,7 @@ fn hidden_blocks_not_opened(
                 known: known.clone().assume_proposition(guard),
                 before: Some(opened.clone()),
                 repeated,
+                counted: next.counted,
             });
         }
         let unread = blocks_of_given_up_folds(undecided, definitions, entry_state, &known);
@@ -12607,6 +12615,7 @@ fn hidden_blocks_not_opened(
                     base: pointer.address().clone(),
                     bytes,
                     owned: false,
+                    counted: next.counted,
                     known: known.clone(),
                     facts: facts.clone(),
                 }),
@@ -13556,6 +13565,16 @@ fn apply_verified_heap_allocation_delta(
         )
         .ok_or_else(uninspected_output)?
     };
+    // Several units, also when their number is known to be one.
+    let gives_units = !one_of_each_folded_count(input_resources, interface, assumptions).is_empty();
+    let keeps_something = !preserved_caller_resources.facts().is_empty();
+    let partly_owned_units = || {
+        VerifiedAllocationDeltaError::Runtime(RuntimeError::FunctionContract(
+            "the call is given units of a resource that hides an allocation, and a unit does \
+             not own all of its allocation's memory: what the caller keeps may be in it"
+                .to_string(),
+        ))
+    };
     for block in &unopened {
         let returned = output
             .owned_allocation_tokens()
@@ -13577,6 +13596,9 @@ fn apply_verified_heap_allocation_delta(
             });
         if returned {
             continue;
+        }
+        if keeps_something && !block.owned && (gives_units || block.counted) {
+            return Err(partly_owned_units());
         }
         let ties = HiddenPointerTies::of(&block.facts, &block.known, assumptions);
         (exchange.names).extend(ties.possible_names_of(&block.base, &[]));
@@ -13946,6 +13968,18 @@ fn apply_verified_heap_allocation_delta(
         // whole free.
         if bytes.constant_bytes() == Some(0) {
             continue;
+        }
+        if keeps_something
+            && gives_units
+            && hidden_pointer_block(&base).is_some()
+            && !heap_retirement::lent_owned_memory_covers_allocation(
+                &input,
+                &base,
+                bytes,
+                &allocation_assumptions,
+            )
+        {
+            return Err(partly_owned_units());
         }
         // The hidden name ends with the resource, and the caller knows the
         // block by the names the resource gave it. The free is recorded under

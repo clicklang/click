@@ -3480,6 +3480,15 @@ After a loop whose body may free it, `x` may not be used unless an invariant tie
 it to the resource
 (`mdtests/a_saved_pointer_may_be_freed_in_a_loop_rejected.md`).
 
+When a body and the function each tie a pointer to the same integer, as
+`w == address(q) + 1u64` and `w == address(x) + 4u64` do, `x` may be into the
+hidden block and is not used once that ends, even where the tags would put it
+outside
+(`mdtests/a_pointer_beside_the_block_a_tagged_word_carries_is_not_used_after_a_call.md`).
+A call is not given units of a resource, such as `2 of part(x)`, that hides a block
+and owns only part of its memory while the caller keeps anything else
+(`mdtests/a_call_is_not_given_units_that_own_part_of_a_hidden_block.md`).
+
 To keep the witness, unfold the resource before the loop or the branch, own what
 it holds across, and fold it afterwards.
 
