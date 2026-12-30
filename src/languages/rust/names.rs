@@ -174,6 +174,46 @@ pub fn impl_instance_arguments(instance: &str, generic: &str) -> Option<(String,
     None
 }
 
+/// An instance of an inherent method with type parameters of its own.
+#[derive(Debug, PartialEq, Eq)]
+pub struct GenericMethodInstance {
+    /// The receiver's type, `Cell` of `Cell<i32>`, and its arguments. A type
+    /// that is not generic has none.
+    pub record: String,
+    pub record_arguments: Vec<String>,
+    pub method: String,
+    pub arguments: Vec<String>,
+}
+
+/// `<impl Cell<i32>>::put<u8>` is generic method `<impl Cell<T>>::put` of
+/// `Cell` at `[i32]` and `[u8]`. `None` for any other pair, one whose method
+/// has no type arguments included.
+pub fn method_instance(instance: &str, generic: &str) -> Option<GenericMethodInstance> {
+    let (generic_item, instance_item) = (impl_item_suffix(generic)?, impl_item_suffix(instance)?);
+    if generic[..generic.len() - generic_item.len()]
+        != instance[..instance.len() - instance_item.len()]
+    {
+        return None;
+    }
+    fn segment<'a>(name: &'a str, kind: &str) -> Option<(&'a str, &'a str)> {
+        let (length, tail) = name.strip_prefix(kind)?.split_once('_')?;
+        tail.split_at_checked(length.parse().ok()?)
+    }
+    let (generic_type, generic_method) = segment(generic_item, "_T")?;
+    let (instance_type, instance_method) = segment(instance_item, "_T")?;
+    let (method, "") = segment(generic_method, "_I")? else {
+        return None;
+    };
+    let arguments = instance_type_arguments(instance_method, generic_method)?;
+    let (record, record_arguments) = split_type_arguments(instance_type);
+    (split_type_arguments(generic_type).0 == record).then(|| GenericMethodInstance {
+        record,
+        record_arguments,
+        method: method.to_string(),
+        arguments,
+    })
+}
+
 /// The generic crate trait instance whose method's interface function
 /// `name` is, `traits::Scale<i32>::scale`: the trait's importer name and its
 /// type arguments. `None` for any other name.
@@ -425,6 +465,21 @@ pub fn inherent_method_name(impl_module: Option<&str>, impl_type: &str, method: 
         }
         None => format!("{impl_type}_{method}"),
     }
+}
+
+/// [`inherent_method_name`] at the method's own type `arguments`, which are
+/// empty for a method that has no type parameters.
+pub fn inherent_method_instance_name(
+    impl_module: Option<&str>,
+    impl_type: &str,
+    method: &str,
+    arguments: &[String],
+) -> String {
+    let mut name = inherent_method_name(impl_module, impl_type, method);
+    for argument in arguments {
+        push_type_argument(&mut name, argument);
+    }
+    name
 }
 
 /// The encoded receiver and method of a qualified impl item, after the
@@ -771,6 +826,35 @@ pub fn display_rust_names(text: &str) -> Cow<'_, str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_generic_method_instance_keeps_both_argument_lists() {
+        let module = qualified_name(["cells"]);
+        let at = |arguments: &[&str]| {
+            let mut record = qualified_name(["cells", "Cell"]);
+            for argument in arguments {
+                push_type_argument(&mut record, argument);
+            }
+            record
+        };
+        let generic = inherent_method_name(Some(&module), &at(&["T"]), "put");
+        let put = |record: &str, arguments: &[&str]| {
+            let arguments = arguments.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+            inherent_method_instance_name(Some(&module), record, "put", &arguments)
+        };
+        let method = method_instance(&put(&at(&["u32"]), &["u8", "u64"]), &generic).unwrap();
+        assert_eq!(method.record, at(&[]));
+        assert_eq!(method.record_arguments, ["u32"]);
+        assert_eq!(method.method, "put");
+        assert_eq!(method.arguments, ["u8", "u64"]);
+        // A type that is not generic, and a method that is not.
+        let plain = inherent_method_name(Some(&module), &at(&[]), "put");
+        let method = method_instance(&put(&at(&[]), &["u8"]), &plain).unwrap();
+        assert!(method.record_arguments.is_empty());
+        assert_eq!(method_instance(&put(&at(&["u32"]), &[]), &generic), None);
+        let other = inherent_method_name(Some(&module), &at(&["T"]), "pu");
+        assert_eq!(method_instance(&put(&at(&["u32"]), &["u8"]), &other), None);
+    }
 
     #[test]
     fn a_call_path_is_whole_when_no_part_of_the_name_is_left_out() {

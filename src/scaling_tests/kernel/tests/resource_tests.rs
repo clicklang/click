@@ -3570,6 +3570,61 @@ fn nonexact_owner_selection_declines_crowded_quantity_buckets() {
     );
 }
 
+/// A call that produces several units publishes a view of them. The view names
+/// its owner, however many owners hold a count of the same resource and however
+/// many other resources are held.
+#[test]
+fn a_view_names_the_owner_of_a_count_without_a_scan() {
+    let units = |argument: u32, quantity: u32| {
+        ResourceFact::own_quantity(
+            Resource::Token {
+                name: "token".into(),
+                arguments: vec![int32(argument).into()].into(),
+            },
+            quantity,
+        )
+    };
+    let with_its_view = |context: ResourceContext, owner: ResourceFact| {
+        let view = ResourceFact::View(owner.resource().clone());
+        context
+            .unchecked_with_fact(owner.clone())
+            .unchecked_with_supported_facts(&owner, [view])
+    };
+    let facts = PureFactContext::new();
+    let measure = |owners: u32, unrelated: u32| {
+        let mut context = ResourceContext::new();
+        for quantity in 2..owners + 2 {
+            context = with_its_view(context, units(7, quantity));
+        }
+        for argument in 0..unrelated {
+            context = with_its_view(context, units(100 + argument, 2));
+        }
+        let one = units(7, 1);
+        let (selected, hit) = crate::instrumentation::measure_deterministic_work(|| {
+            context.directly_supporting_owned_entry(&one, &facts)
+        });
+        assert_eq!(
+            selected.map(|(_, fact)| fact.resource()),
+            Some(one.resource())
+        );
+        let (selected, miss) = crate::instrumentation::measure_deterministic_work(|| {
+            context.directly_supporting_owned_entry(&units(8, 1), &facts)
+        });
+        assert!(selected.is_none());
+        (hit, miss)
+    };
+    let related = [2, 4, 16, 64].map(|owners| measure(owners, 0));
+    let unrelated = [4, 16, 64].map(|others| measure(1, others));
+    assert!(
+        related.windows(2).all(|pair| pair[0] == pair[1]),
+        "owners of one resource were scanned: {related:?}"
+    );
+    assert!(
+        unrelated.windows(2).all(|pair| pair[0] == pair[1]),
+        "unrelated owners were scanned: {unrelated:?}"
+    );
+}
+
 /// Call-view support selection must not walk other symbolic ranges sharing
 /// the selected base. Prepare the index outside the measured query, then
 /// measure exact early/late hits and a miss, both first and repeated.

@@ -245,6 +245,7 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "as",
     "assumption",
     "at",
+    "atomic",
     "auto",
     "back_edge",
     "both",
@@ -343,6 +344,7 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "shadowed",
     "float32_from_bits",
     "float64_from_bits",
+    "shares",
     "sizeof",
     "solve",
     "sorry",
@@ -806,6 +808,10 @@ const CLICK_LIBRARY_MODULES: &[(&str, &str)] = &[
     (
         "library/c/string.interface.click",
         include_str!("../library/c/string.interface.click"),
+    ),
+    (
+        "library/c/stdatomic.interface.click",
+        include_str!("../library/c/stdatomic.interface.click"),
     ),
     (
         "library/c/errno.interface.click",
@@ -2016,6 +2022,8 @@ pub struct FunctionBlock {
     /// Source clauses that transfer a resource intact. Indices precede
     /// expansion, as for the diagnostic positions.
     moves_in: BTreeSet<usize>,
+    /// Identity survives clause expansion, calls and the implicit return.
+    instance_access: BTreeMap<crate::kernel::InstanceId, crate::kernel::InstanceAccess>,
     moves_out: BTreeMap<usize, crate::kernel::IntactTransfer>,
     /// Bounded read-only families, instantiated when the contract is called.
     iterated_views: Vec<IteratedView>,
@@ -6472,7 +6480,9 @@ impl RecordedStates {
         introduced: &crate::kernel::IntroducedAt,
     ) -> Option<(ProgramPointSelector, &ExecutionState)> {
         let mint = introduced.mint_id?;
-        if introduced.minted_by.proof_step_callee().is_some() {
+        if introduced.minted_by.proof_step_callee().is_some()
+            || introduced.minted_by == crate::kernel::model_fields::ModelMint::SharedOpening
+        {
             let selector = self.proof_mint_points.get(&mint)?;
             let state = self.get(selector)?;
             return holds_mint(state, identity, mint).then(|| (selector.clone(), state));
@@ -6517,14 +6527,27 @@ impl RecordedStates {
             if self.scope_binder_at(&selector, identity).is_none() {
                 continue;
             }
-            if let Some(instance) = self
+            let Some(instance) = self
                 .get(&selector)
                 .and_then(|state| state.resource_instance_at_path(identity, &[]))
-                .filter(|instance| instance.introduction().is_none())
-                .cloned()
-            {
-                self.proof_resource_points
-                    .insert(instance, selector.clone());
+            else {
+                continue;
+            };
+            match instance.introduction() {
+                // This opening supplied the call's pre-state. Its result
+                // and the invariant both refer to this very sample.
+                Some(crate::kernel::IntroducedAt {
+                    minted_by: crate::kernel::model_fields::ModelMint::SharedOpening,
+                    mint_id: Some(mint),
+                    ..
+                }) => {
+                    self.proof_mint_points.insert(*mint, selector.clone());
+                }
+                None => {
+                    self.proof_resource_points
+                        .insert(instance.clone(), selector.clone());
+                }
+                Some(_) => {}
             }
         }
     }

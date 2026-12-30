@@ -3378,10 +3378,6 @@ impl<'a> Proof<'a> {
         }
     }
 
-    /// Continues one checked smart statement after its initial checked attempt
-    /// has reported an unresolved requirement.  Keeping the refused result as
-    /// an input makes the retry core directly testable without changing the
-    /// production checked-step dispatch.
     /// A Surface spelling of `requirement` at this frontier that lowers back
     /// to it, chosen as the smart retry chooses one: the source-backed call
     /// clause first, with the caller's own predicate requirement unfolded when
@@ -3571,6 +3567,17 @@ impl<'a> Proof<'a> {
                     )).with_proof_refusal(crate::surface::ProofRefusal::ImplicitStatementSearch));
                 }
             };
+            // A tactic passes checked values. Its instantiated clause is
+            // the proof goal. Substitution supplies the certificate's names
+            // and never decides what to prove. A path check can have the
+            // same clause number without being the clause itself.
+            if matches!(step, ProofStep::UserTactic(_))
+                && let Some(goal) = instantiated_call_clause(requirement)
+            {
+                let surface =
+                    self.anchor_entry_separation_ranges(registry_surface.proposition, requirement);
+                return Ok(Some(RequirementSpelling::from_lowered(self, surface, goal)));
+            }
             let direct_caller =
                 source_backed_direct_caller_requirement(requirement, step, execution, context);
             let candidate = match &direct_caller {
@@ -6071,6 +6078,25 @@ fn unsigned_order_parts(
 /// A selected spelling can include guards absent from the requested fact.
 /// Keep its entire goal and the binder chain from that same lowering.
 type RequirementLowering = (Proposition, Option<crate::kernel::LoweringIntroductions>);
+
+/// Call preparation emits the checks for evaluating a clause first, then
+/// the clause guarded by those same checks. Prove the unguarded body where
+/// expansion states it. The original guarded obligation still belongs to
+/// the prepared step. Keep any introductions *inside* the clause intact.
+fn instantiated_call_clause(requirement: &UnresolvedRequirement) -> Option<RequirementLowering> {
+    let guards = requirement.call_site.as_ref()?.source_clause_guards?;
+    let mut clause = &requirement.proposition;
+    for _ in 0..guards {
+        let Proposition::Implies(_, body) = clause else {
+            unreachable!("a recorded prerequisite guards the call clause");
+        };
+        clause = body;
+    }
+    Some((
+        clause.clone(),
+        Some(requirement.introductions[guards..].to_vec()),
+    ))
+}
 
 pub(in crate::surface::proof) struct RequirementSpelling<'p, 'a> {
     proof: &'p Proof<'a>,
