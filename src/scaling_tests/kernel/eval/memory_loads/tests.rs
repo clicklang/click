@@ -2883,6 +2883,54 @@ fn a_read_of_too_many_byte_copies_counts_as_freed() {
     assert!(works[5] <= works[2] + 64, "{works:?}");
 }
 
+/// The same for reads that facts state to be one pointer, as a contract's
+/// `a[1] == old(a[1])` does, call after call or all of one read.
+#[test]
+fn a_read_with_too_many_stated_equals_counts_as_freed() {
+    for chain in [true, false] {
+        let works = [1u64, 8, 9, 16, 64, 256].map(|equals| {
+            let _session = crate::kernel::VerificationSession::enter();
+            let block = Address::symbolic(Variable(998_500));
+            let state = ExecutionState::new().with_memory(
+                SymbolicMemory::new()
+                    .with_heap_allocation_claim(block.clone(), AllocationSize::int32(4))
+                    .unwrap()
+                    .free_heap_block(&block, &PureFactContext::new())
+                    .unwrap(),
+            );
+            let read = |index: u64| {
+                let cell = Address::new(
+                    crate::kernel::primitives::AddressBase::ExternalArgument,
+                    crate::kernel::AddressOffset::constant((index * 8) as i64),
+                );
+                Pointer::from_point_read(
+                    state.program_point().for_exact_read(),
+                    ProgramType::Int32.ptr(),
+                    &cell,
+                )
+            };
+            let facts = (0..equals).fold(PureFactContext::new(), |facts, index| {
+                let earlier = if chain { index } else { 0 };
+                facts.assume_proposition(Proposition::condition_is(
+                    StoredConditionTerm::reduced_pointer_equal(&read(earlier), &read(index + 1)),
+                    true,
+                ))
+            });
+            let held = read(0);
+            let alone =
+                || crate::kernel::eval::known_freed_allocation_at(&state, held.address(), &facts);
+            assert_eq!(alone(), None);
+            let (_, alone) = crate::instrumentation::measure_deterministic_work(alone);
+            let (freed, work) = crate::instrumentation::measure_deterministic_work(|| {
+                crate::kernel::eval::freed_allocation_at(&state, held.address(), &facts)
+            });
+            assert_eq!(freed, (equals > 8).then_some(block), "equals={equals}");
+            work - alone
+        });
+        assert!(works[5] <= works[2] + 64, "{works:?}");
+    }
+}
+
 /// While a `realloc` is undecided, a read of a cell that holds a copied pointer
 /// is followed to the old block. How many other cells were written, before the
 /// copy or between it and the read, doesn't change the work.
@@ -3021,4 +3069,50 @@ fn values_a_copied_integer_may_have_are_looked_for_in_bounded_work() {
         work
     });
     assert!(sources[2] <= sources[1], "{sources:?}");
+}
+
+/// A call that took the cell is passed where the facts say that it left the
+/// value there: one equality query for each call looked back over, whatever
+/// the path made before.
+#[test]
+fn names_before_calls_that_promise_a_cell_are_found_in_bounded_work() {
+    let samples = [2u64, 32, 128].map(|calls| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = Address::symbolic(Variable(993_000));
+        let written = [crate::kernel::test_terms::int32_width_range(
+            cell.clone(),
+            0,
+            1,
+            8,
+        )];
+        let mut facts = PureFactContext::new();
+        let mut state = ExecutionState::new().with_memory(SymbolicMemory::new());
+        let held = |state: &ExecutionState| {
+            crate::kernel::Load::at(state.program_point().for_exact_read(), &cell).address()
+        };
+        for call in 0..calls {
+            let before = held(&state);
+            let next = state.memory().clone().with_call_memory_havoc(
+                Variable(992_000 + call),
+                &written,
+                &facts,
+                None,
+            );
+            state = state.with_memory(next);
+            let same = StoredConditionTerm::written_pointer_equal(
+                &Pointer::new(held(&state), ProgramType::Int32.ptr()),
+                &Pointer::new(before, ProgramType::Int32.ptr()),
+            );
+            facts = facts.assume_proposition(Proposition::condition_is(same, true));
+        }
+        let (names, work) = crate::instrumentation::measure_deterministic_work(|| {
+            names_before_kept_calls(&held(&state), &ResourceContext::new(), &facts)
+        });
+        assert_eq!(names.len(), KEPT_CALLS_CHECKED.min(calls as usize));
+        let nothing_said = PureFactContext::new();
+        let unsaid = names_before_kept_calls(&held(&state), &ResourceContext::new(), &nothing_said);
+        assert!(unsaid.is_empty());
+        work
+    });
+    assert!(samples[2] <= samples[1] + 48, "{samples:?}");
 }
