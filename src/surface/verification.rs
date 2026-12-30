@@ -5524,7 +5524,7 @@ impl parser::ProgramLayouts {
             struct_layouts: (*execution.layouts).clone(),
             rust_enum_types: execution.rust_types.carriers.clone(),
             rust_enums: execution.rust_types.enums.clone(),
-            rust_generic_drops: execution.rust_types.generic_drops.clone(),
+            rust_destructors: execution.rust_types.destructors.clone(),
             rust_returned_loans: execution.rust_types.returned_loans.clone(),
             rust_copy_parameters: execution.rust_copy_parameters.clone(),
             record_spellings: execution.record_spellings.clone(),
