@@ -62,49 +62,77 @@ fn readiness_uses_the_arguments_written_in_the_contract() {
 
 #[test]
 fn project_only_the_nontrivial_guards_of_a_shared_destructor() {
+    use super::super::program_predicates::{Selection, Variant};
+    let mut samples = Vec::new();
     for n in [16, 64, 256] {
         let source = format!(
-            "impl Destruct for State {{ fn drop_glue(self) {{
-                {} requires self != State::Pending;
-                requires self == State::Ready(); ensures true;
-            }} }}",
+            "extern void cleanup(int32 item) {{
+                {} requires item != 1;
+                requires item == 2; ensures true;
+            }} extern void clear(int32 item) {{ ensures true; }}",
             "requires true; ".repeat(n),
         );
-        let (tokens, positions) = tokenizer::tokenize(&source, None).unwrap();
-        let source = tokens.into_iter().zip(positions).collect::<Vec<_>>();
-        let (owner, method) = destructor(&source, 0, false).unwrap();
-        let records = BTreeMap::new();
-        let enums = EnumInstances::new();
-        let operations = Operations {
-            member: consuming_predicate().unwrap(),
-            methods: BTreeMap::from([(owner.clone(), method)]),
-            ownership: Ownership::new(&source, &records, &enums, BTreeSet::new()),
-            destructors: DropTypes::default().destructors,
+        let mut parser = Parser::new(&source).unwrap();
+        let file = parser.parse_file_items(&[]).unwrap();
+        let mut selections = Selections::default();
+        for operation in ["cleanup", "clear"] {
+            selections.nodes.insert(
+                operation.into(),
+                Selection::Contract {
+                    operation: operation.into(),
+                    receiver: "item".into(),
+                    resource: "State".into(),
+                },
+            );
+        }
+        // No expansion of a shared, unconditional child, even though
+        // there are two paths to it at every level.
+        let mut child = String::from("clear");
+        for i in 0..n {
+            let ty = format!("Level{i}");
+            selections.nodes.insert(
+                ty.clone(),
+                Selection::Cases {
+                    datatype: ty.clone(),
+                    variants: vec![Variant {
+                        name: "Pair".into(),
+                        fields: vec![Some(child.clone()), Some(child)],
+                    }],
+                },
+            );
+            child = ty;
+        }
+        let (table, cold) = measure_deterministic_work(|| {
+            selections.bind(&parser, file.function_blocks()).unwrap()
+        });
+        assert!(table[&child].body.is_none());
+        let project = |i| {
+            let receiver = SyntaxTerm::Binding(format!("value{i}"));
+            let Some(SyntaxProposition::And(left, right)) = table["cleanup"].at(&receiver).unwrap()
+            else {
+                panic!("two guards")
+            };
+            for term in [left, right] {
+                assert!(matches!(*term,SyntaxProposition::Comparison{left,..} if left==receiver));
+            }
         };
-        let at = &source[0].1;
-        let project = |index: usize| {
-            let value = [(Token::Ident(format!("value{index}")), at.clone())];
-            let mut out = Vec::new();
-            operations
-                .write(
-                    &owner,
-                    &value,
-                    &mut Projection::new(at, &value),
-                    &mut BTreeSet::new(),
-                    &mut out,
-                )
-                .unwrap();
-            assert_eq!(out.iter().filter(|token| token.0 == value[0].0).count(), 2);
-            assert_eq!(out.iter().filter(|t| is_ident(Some(t), "and")).count(), 1);
-            out.len()
-        };
-        let (size, cold) = measure_deterministic_work(|| project(0));
-        assert!((3 * n..=3 * n + 80).contains(&cold), "n={n}, cold={cold}");
+        let (_, unit) = measure_deterministic_work(|| project(0));
         let (_, warm) = measure_deterministic_work(|| {
             for i in 1..=n {
-                assert_eq!(project(i), size);
+                project(i);
             }
         });
-        assert!((n..=n * size).contains(&warm), "n={n}, warm={warm}");
+        assert!(
+            unit > 0 && warm == n * unit,
+            "n={n}, warm={warm}, unit={unit}"
+        );
+        samples.push((cold, unit));
     }
+    assert!(
+        samples[0].0 > 0
+            && samples
+                .windows(2)
+                .all(|p| p[1].0 <= 5 * p[0].0 && p[0].1 == p[1].1),
+        "{samples:?}"
+    );
 }

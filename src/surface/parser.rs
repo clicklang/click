@@ -1722,6 +1722,7 @@ struct Parser {
     /// Those of them the current Rust head bounds by `Copy`.
     rust_copy_bounds: BTreeSet<String>,
     resource_bounds: bounds::ResourceBounds,
+    program_selections: program_predicates::Selections,
     /// See [`ProgramLayouts::rust_copy_parameters`].
     rust_copy_parameters: BTreeMap<String, BTreeSet<String>>,
     /// Callees specified by the imported library interfaces.
@@ -2579,20 +2580,22 @@ impl Parser {
                 positions,
                 &layouts.rust_returned_loans,
             )?;
-            let (tokens, positions, written) = rust_generic_functions::expand_generic_functions(
-                tokens,
-                positions,
-                &function_instances,
-                &impl_instances,
-                &layouts.rust_enums,
-                rust_drop_contracts::DropTypes {
-                    member: parser.program_predicate.expect("Rust program operations"),
-                    destructors: &layouts.rust_destructors,
-                    records: &parser.struct_layouts,
-                    copy: &copy,
-                },
-                &mut parser.interface_callbacks,
-            )?;
+            let (tokens, positions, written, selections) =
+                rust_generic_functions::expand_generic_functions(
+                    tokens,
+                    positions,
+                    &function_instances,
+                    &impl_instances,
+                    &layouts.rust_enums,
+                    rust_drop_contracts::DropTypes {
+                        member: parser.program_predicate.expect("Rust program operations"),
+                        destructors: &layouts.rust_destructors,
+                        records: &parser.struct_layouts,
+                        copy: &copy,
+                    },
+                    &mut parser.interface_callbacks,
+                )?;
+            parser.program_selections = selections;
             // A generic resource is written out at each type argument list
             // its uses name, the written function instances' included.
             let (tokens, positions, written, requirements) =
@@ -2936,6 +2939,7 @@ impl Parser {
             rust_abstract_type_parameters: BTreeSet::new(),
             rust_copy_bounds: BTreeSet::new(),
             resource_bounds: Default::default(),
+            program_selections: Default::default(),
             rust_copy_parameters: BTreeMap::new(),
             interface_callbacks: InterfaceCallbacks::new(),
             rust_generic_instances: Vec::new(),
@@ -3742,6 +3746,10 @@ impl Parser {
             }
         }
         let c_target = self.resolve_c_target(c_target_name, c_mode)?;
+        bounds.projections = std::mem::take(&mut self.program_selections)
+            .bind(self, &function_blocks)
+            .map_err(|error| error.with_kind(ClickErrorKind::Type))?
+            .into();
         let file =
             ClickFile {
                 record_sizes: std::sync::Arc::new(

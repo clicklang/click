@@ -298,6 +298,10 @@ impl ConstructorTypes {
         self
     }
 
+    pub(super) fn projection(&self, name: &str) -> Option<&bounds::preconditions::Projection> {
+        self.declarations.bounds.projections.get(name)
+    }
+
     /// Resolve a concrete predicate to its checked definition before
     /// resource footprint analysis and reveal. A forwarded call retains
     /// its signature for selection when a generic theorem is instantiated.

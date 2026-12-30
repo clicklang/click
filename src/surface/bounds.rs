@@ -9,7 +9,7 @@ pub(super) use instances::visit as visit_requirements;
 use instances::{Implementation, InstanceTable};
 mod laws;
 pub(super) use dependencies::Dependencies;
-mod preconditions;
+pub(super) mod preconditions;
 pub(super) use laws::{check_proofs, validate_laws};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -84,6 +84,8 @@ pub(super) struct Catalog {
     /// Program declarations can follow the instance which names them.
     /// Consumed when this module's contracts are linked.
     pub preconditions: BTreeMap<String, String>,
+    /// Nominal program selections are local to this declaration pass.
+    pub projections: std::sync::Arc<preconditions::Projections>,
     /// The immutable prelude is shared across linked modules.
     standard: Option<std::sync::Arc<Catalog>>,
     proof_order: BTreeMap<String, usize>,

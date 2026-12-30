@@ -4,22 +4,17 @@
 //! Neither the MIR nor the proof of a callee is an input to specialization.
 
 mod projection;
-use projection::Projection;
-
-use super::contract_bindings::{Binding, Syntax, bind_with_locals};
-use super::rust_generic_functions::instance_contract;
-use super::rust_trait_objects::{Spanned, error_at, is_ident, matching, split_clauses};
-use super::rust_type_resources::{Ownership, ValueShape, type_at, variant_pattern};
+use super::program_predicates::Selections;
+use super::rust_trait_objects::{Spanned, error_at, is_ident};
+use super::rust_type_resources::{Ownership, ValueShape, type_at};
 use super::*;
 use crate::instrumentation::record_deterministic_work as work;
 use crate::languages::interface::RecordLayout;
 use crate::languages::rust::{
     EnumInstances,
     names::{RustDestructor, display_rust_names},
-    schema, standard_library,
+    standard_library,
 };
-use std::borrow::Cow;
-use std::cell::{Cell, OnceCell};
 use std::ops::Range;
 
 use super::program_predicates::Member;
@@ -120,10 +115,10 @@ impl DropContracts {
         enums: &EnumInstances,
         types: DropTypes<'_>,
         callbacks: &mut InterfaceCallbacks,
-    ) -> Result<(Vec<Spanned>, BTreeSet<usize>), ClickError> {
+    ) -> Result<(Vec<Spanned>, BTreeSet<usize>, Selections), ClickError> {
         let member = types.member;
         if !member.used_in(&source) {
-            return Ok((source, written));
+            return Ok((source, written, Selections::default()));
         }
         let mut methods = BTreeMap::new();
         for &at in &self.implementations {
@@ -140,34 +135,31 @@ impl DropContracts {
             };
             work(1);
             if let Some((ty, parameter)) = &instance.owner {
-                let declaration = &source[instance.tokens.clone()];
-                let start = declaration
-                    .iter()
-                    .position(|s| s.0 == Token::LBrace)
-                    .ok_or_else(|| error_at(&declaration[0].1, "missing consuming contract"))?;
                 let method = ConsumingMethod {
                     name: instance.name.clone(),
                     receiver: parameter.clone(),
-                    contract: Cow::Borrowed(&declaration[start..]),
-                    requirements: OnceCell::new(),
-                    unconditional: Cell::new(false),
                 };
                 if methods.insert(ty.clone(), method).is_some() {
-                    return Err(error_at(&declaration[0].1, "duplicate consuming contract"));
+                    return Err(error_at(
+                        &source[instance.tokens.start].1,
+                        "duplicate consuming contract",
+                    ));
                 }
             }
         }
-        let operations = Operations {
+        let mut operations = Operations {
             member,
             methods,
             ownership: Ownership::new(&source, types.records, enums, types.copy.clone()),
             destructors: types.destructors,
+            selections: Selections::default(),
+            requested: Vec::new(),
+            direct: BTreeMap::new(),
         };
-        // A signature can make a library method available without calling
-        // it. Read the roots first. Reading a requirement follows precisely
-        // its selected methods, including nested ones, by receiver type.
+        // A library signature can make a contract available without
+        // calling it. Follow only selected receivers and their own calls.
         let mut edits = Vec::new();
-        let mut deferred = Vec::new();
+        let mut deferred = BTreeMap::new();
         let mut start = 0;
         for region in &self.regions {
             let tokens = match region {
@@ -179,10 +171,10 @@ impl DropContracts {
             let Region::Instance(instance) = region else {
                 continue;
             };
-            if let Some((owner, _)) = &instance.owner
+            if instance.owner.is_some()
                 && types.destructors.contract_methods.contains(&instance.name)
             {
-                deferred.push((owner, instance));
+                deferred.insert(&instance.name, instance);
             } else {
                 operations.expand(
                     &source,
@@ -194,8 +186,8 @@ impl DropContracts {
             }
         }
         operations.expand(&source, start..source.len(), None, callbacks, &mut edits)?;
-        for (owner, instance) in deferred {
-            if operations.methods[owner].requirements.get().is_some() {
+        while let Some(method) = operations.requested.pop() {
+            if let Some(instance) = deferred.remove(&method) {
                 operations.expand(
                     &source,
                     instance.tokens.clone(),
@@ -203,12 +195,15 @@ impl DropContracts {
                     callbacks,
                     &mut edits,
                 )?;
-            } else {
-                edits.push((instance.tokens.clone(), Vec::new()));
             }
         }
+        edits.extend(
+            deferred
+                .into_values()
+                .map(|instance| (instance.tokens.clone(), Vec::new())),
+        );
         if edits.is_empty() {
-            return Ok((source, written));
+            return Ok((source, written, operations.selections));
         }
         edits.sort_unstable_by_key(|edit| edit.0.start);
         // Complete the reads first, then move the tokens and transport
@@ -230,7 +225,7 @@ impl DropContracts {
         }
         moved.extend(written.range(cursor..).map(|i| output.len() + (i - cursor)));
         output.extend(tokens);
-        Ok((output, moved))
+        Ok((output, moved, operations.selections))
     }
 }
 
@@ -256,21 +251,12 @@ fn enclosing_universal(source: &[Spanned], body: &Range<usize>) -> Option<Range<
         .then_some(head..body.end + 1)
 }
 
-struct ConsumingMethod<'a> {
+struct ConsumingMethod {
     name: String,
     receiver: String,
-    contract: Cow<'a, [Spanned]>,
-    requirements: OnceCell<Result<Vec<Requirement>, ClickError>>,
-    // Other instantiations can reuse the answer without rewalking a
-    // shared tree of unconditional methods. Keep each direct edge.
-    unconditional: Cell<bool>,
 }
 
-fn destructor(
-    source: &[Spanned],
-    at: usize,
-    instance: bool,
-) -> Option<(String, ConsumingMethod<'_>)> {
+fn destructor(source: &[Spanned], at: usize, instance: bool) -> Option<(String, ConsumingMethod)> {
     let implementation = super::rust_type_resources::impl_receiver(source, at)?;
     let method_name = implementation.destructor?;
     let RustDestructor::Glue(_) = &method_name else {
@@ -287,114 +273,28 @@ fn destructor(
     {
         return None;
     }
-    let contract = instance_contract(&method[5..=matching(method, 5)?]);
     Some((
         implementation.name,
         ConsumingMethod {
             name: method_name.contract_name(),
             receiver: "self".into(),
-            contract,
-            requirements: OnceCell::new(),
-            unconditional: Cell::new(false),
         },
     ))
 }
 
-/// A method's pure prerequisites can be used under many different
-/// projections. Resolve receiver occurrences and quantifier slots once.
-struct Requirement {
-    variables: Vec<Vec<Spanned>>,
-    locals: usize,
-    body: Vec<Spanned>,
-    bindings: Vec<Binding>,
-}
-
-impl ConsumingMethod<'_> {
-    fn read(&self, ty: &str) -> Result<Vec<Requirement>, ClickError> {
-        use Token::*;
-        let mut requirements = Vec::new();
-        let mut consumed = false;
-        let end = self.contract.len() - 1;
-        work(end);
-        for clause in split_clauses(&self.contract[1..end]) {
-            // The receiver transfers implicitly unless it was stated.
-            // Its postconditions are local to the consuming call.
-            if is_ident(clause.first(), "ensures") {
-                continue;
-            }
-            if is_ident(clause.first(), "consumes") && !consumed {
-                let mut at = 1;
-                if type_at(&clause, &mut at, &mut 0).as_deref() == Some(ty)
-                    && matches!(&clause[at..], [(LParen,_),(Ident(receiver),_),(RParen,_)] if *receiver == self.receiver)
-                {
-                    consumed = true;
-                    continue;
-                }
-            }
-            if !is_ident(clause.first(), "requires") {
-                return Err(error_at(
-                    &clause[0].1,
-                    "consuming cleanup requires a by-value receiver with only value preconditions and its own type resource; extra memory needs an explicit contract",
-                ));
-            }
-            let mut names = vec![Some(self.receiver.clone())];
-            let mut variables = Vec::new();
-            let mut body = &clause[1..];
-            // A fact label belongs to its definition. The caller only
-            // receives the proposition it labels.
-            if let [(Ident(_), _), (Colon, _), rest @ ..] = body {
-                body = rest;
-            }
-            // A match arm is a Boolean value. A leading universal in a
-            // selected method must be scoped outside the enclosing match.
-            while let [
-                (Ident(head), _),
-                (LParen, _),
-                (Ident(name), _),
-                (Colon, _),
-                ..,
-            ] = body
-                && head == "forall"
-                && let Some(close) = matching(body, 1)
-                && matches!(body.get(close + 1), Some((LBrace, _)))
-                && matching(body, close + 1) == Some(body.len() - 1)
-            {
-                names.push(Some(name.clone()));
-                variables.push(body[4..close].to_vec());
-                body = &body[close + 2..body.len() - 1];
-            }
-            if body.len() == 1 && is_ident(body.first(), "true") {
-                continue;
-            }
-            let mut locals = BTreeMap::new();
-            let bindings = bind_with_locals(body, &[], &names, Syntax::Rust, |name| {
-                if name == "_" {
-                    return Binding::Local;
-                }
-                let next = names.len() + locals.len();
-                Binding::Value(*locals.entry(name).or_insert(next))
-            });
-            requirements.push(Requirement {
-                variables,
-                locals: locals.len(),
-                body: body.to_vec(),
-                bindings,
-            });
-        }
-        Ok(requirements)
-    }
-}
-
 struct Operations<'a> {
     member: Member<'a>,
-    methods: BTreeMap<String, ConsumingMethod<'a>>,
+    methods: BTreeMap<String, ConsumingMethod>,
     ownership: Ownership<'a>,
     destructors: &'a crate::languages::rust::Destructors,
+    selections: Selections,
+    requested: Vec<String>,
+    direct: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl Operations<'_> {
     fn expand(
-        &self,
+        &mut self,
         source: &[Spanned],
         range: Range<usize>,
         caller: Option<&String>,
@@ -404,25 +304,37 @@ impl Operations<'_> {
         let mut edges = BTreeSet::new();
         for call in self.member.applications(source, range, type_at) {
             let call = call?;
-            let mut projection = Projection::new(&source[call.start].1, call.value);
-            let mut guard = Vec::new();
-            self.write(
-                &call.ty,
-                call.value,
-                &mut projection,
-                &mut edges,
-                &mut guard,
-            )?;
-            let mut replace = call.start..call.end;
-            if guard.is_empty() {
-                guard.push(projection.word("true"));
-                // A concrete receiver may leave no condition. A universal
-                // around just this predicate then has no free value to bind.
-                // In particular its former parameter may now be a record.
+            // The parser already knows the type and scope of a forwarded
+            // parameter. Keep the ordinary member call in that case.
+            if !self.methods.contains_key(&call.ty)
+                && matches!(
+                    self.ownership.shape(&call.ty, false),
+                    Some(ValueShape::Parameter)
+                )
+            {
+                continue;
+            }
+            let position = &source[call.start].1;
+            let id = self.select(&call.ty, position, &mut edges)?;
+            // Replace only the selected name and type. Preserve the actual
+            // argument and the identity of an empty child up to binding, so
+            // a contract can distinguish it from a written implication.
+            let mut replace = call.start..call.open;
+            let mut name = id;
+            if matches!(
+                self.selections.nodes[&name],
+                super::program_predicates::Selection::Trivial
+            ) && let Some(outer) = enclosing_universal(source, &(call.start..call.end))
+            {
+                // With no payload guard a binder for a specialized record
+                // has no logical type or remaining use.
+                replace = outer;
                 while let Some(outer) = enclosing_universal(source, &replace) {
                     replace = outer;
                 }
+                name = "true".into();
             }
+            let guard = vec![(Token::Ident(name), position.clone())];
             edits.push((replace, guard));
         }
         if let Some(caller) = caller
@@ -467,7 +379,7 @@ mod tests {
             implementations: vec![0],
             ..Default::default()
         };
-        let (output, _) = drops
+        let (output, _, selections) = drops
             .specialize(
                 source,
                 BTreeSet::new(),
@@ -484,7 +396,10 @@ mod tests {
                 .iter()
                 .filter(|s| is_ident(Some(s), "Pending"))
                 .count(),
-            2
+            1
+        );
+        assert!(
+            matches!(selections.nodes.values().next(),Some(program_predicates::Selection::Contract {operation,..}) if operation.contains("Flag"))
         );
         assert!(
             !output
@@ -523,7 +438,7 @@ mod tests {
                 implementations: vec![0],
                 ..Default::default()
             };
-            let (output, _) = drops
+            let (output, _, selections) = drops
                 .specialize(
                     source.clone(),
                     BTreeSet::new(),
@@ -541,15 +456,20 @@ mod tests {
                 .unwrap()
                 + 1;
             if field == flag {
-                let close = matching(&output, after_not).unwrap();
-                assert_eq!(output[close + 1].0, Token::Semicolon);
+                let Token::Ident(id) = &output[after_not].0 else {
+                    panic!("one predicate call")
+                };
+                let Some(program_predicates::Selection::Fields { fields, .. }) =
+                    selections.nodes.get(id)
+                else {
+                    panic!("record projection")
+                };
                 assert_eq!(
-                    output[after_not..close]
-                        .iter()
-                        .filter(|s| is_ident(Some(s), "Pending"))
-                        .count(),
-                    2
+                    fields.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(),
+                    ["left", "right"]
                 );
+                assert_eq!(fields[0].1, fields[1].1);
+                assert_eq!(output[after_not + 4].0, Token::Semicolon);
             } else {
                 assert!(is_ident(output.get(after_not), "true"));
             }

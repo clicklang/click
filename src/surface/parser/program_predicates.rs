@@ -6,6 +6,9 @@ use super::*;
 use crate::instrumentation::record_deterministic_work as work;
 use std::ops::Range;
 
+mod selections;
+pub(super) use selections::{Selection, Selections, Variant};
+
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Member<'a> {
     module: &'a str,
@@ -80,7 +83,7 @@ impl<'a> Member<'a> {
         source: &'s [Spanned],
         range: Range<usize>,
         type_at: impl Fn(&[Spanned], &mut usize, &mut usize) -> Option<String> + 's,
-    ) -> impl Iterator<Item = Result<Application<'s>, ClickError>> + 's
+    ) -> impl Iterator<Item = Result<Application, ClickError>> + 's
     where
         'a: 's,
     {
@@ -99,12 +102,12 @@ impl<'a> Member<'a> {
     /// The usual bound qualification pass already resolved the path.
     /// Keep the source type until its operation has been selected. In
     /// particular, do not reconstruct it from the logical representation.
-    fn application<'s>(
+    fn application(
         self,
-        source: &'s [Spanned],
+        source: &[Spanned],
         at: usize,
         type_at: impl FnOnce(&[Spanned], &mut usize, &mut usize) -> Option<String>,
-    ) -> Result<Application<'s>, ClickError> {
+    ) -> Result<Application, ClickError> {
         use Token::*;
         let generics = at + 1;
         let invalid = || error_at(&source[at].1, format!("expected {}<T>(value)", self.name()));
@@ -131,16 +134,16 @@ impl<'a> Member<'a> {
         Ok(Application {
             start: at,
             ty,
-            value,
+            open,
             end: close + 1,
         })
     }
 }
 
-pub(super) struct Application<'a> {
+pub(super) struct Application {
     pub(super) start: usize,
     pub(super) ty: String,
-    pub(super) value: &'a [Spanned],
+    pub(super) open: usize,
     pub(super) end: usize,
 }
 

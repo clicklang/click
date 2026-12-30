@@ -3435,6 +3435,10 @@ fn expand_declared_resource_proposition_one(
             )?),
         }),
         SyntaxProposition::PredicateCall { name, arguments } => {
+            if let Some(projection) = resource_definitions.constructors.projection(&name) {
+                let guard = projection.apply(&arguments).map_err(ClickError::new)?;
+                return expand_proposition_as(guard, resource_definitions, kind);
+            }
             let arguments = arguments.try_map_values(|argument| {
                 expand_declared_resource_expression(argument, resource_definitions)
             })?;
@@ -4127,6 +4131,10 @@ fn expand_declared_resource_expression_children(
             }
         }
         SyntaxTerm::Call { name, arguments } => {
+            if let Some(projection) = resource_definitions.constructors.projection(&name) {
+                let guard = projection.apply(&arguments).map_err(ClickError::new)?;
+                return recurse(proposition_bool_value(guard).map_err(ClickError::new)?);
+            }
             let mut arguments = arguments.try_map_values(recurse)?;
             resource_definitions.constructors.resolve_call(
                 CallKind::Function,
