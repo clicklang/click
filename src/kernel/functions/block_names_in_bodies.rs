@@ -25,10 +25,18 @@ impl BlockNamesInBodies {
         let mut names = Vec::new();
         for part in parts {
             crate::instrumentation::record_deterministic_work(1);
-            let Some((left, right)) = PureFactContext::stated_pointer_equality(&part) else {
-                continue;
+            let pointers = PureFactContext::stated_pointer_equality(&part);
+            let sides = match &pointers {
+                Some((left, right)) => [left.address(), right.address()],
+                // Pointers with one address are one name for the block.
+                None => {
+                    match crate::kernel::machine_integer::comparison::stated_equal_addresses(&part)
+                    {
+                        Some(sides) => sides,
+                        None => continue,
+                    }
+                }
             };
-            let sides = [left.address(), right.address()];
             names.extend(sides.map(Address::clone));
             // `o->p + 1 == q` names the block at `o->p` by `q - 1`.
             for (this, other) in [(sides[0], sides[1]), (sides[1], sides[0])] {
@@ -63,6 +71,17 @@ impl BlockNamesInBodies {
         held: impl Fn() -> &'a ResourceContext,
         assumptions: &PureFactContext,
     ) -> Vec<Address> {
+        Self::in_any(&[self], base, held, assumptions)
+    }
+
+    /// The same where each of `bodies` was read on its own: one may name the
+    /// block by what another names. One lookup for each name in each of them.
+    pub(in crate::kernel) fn in_any<'a>(
+        bodies: &[&Self],
+        base: &Address,
+        held: impl Fn() -> &'a ResourceContext,
+        assumptions: &PureFactContext,
+    ) -> Vec<Address> {
         // A name the walk found ends there: its own walk would only go on where
         // this one stopped, past the number of steps it is allowed.
         let mut names = vec![(base.clone(), true)];
@@ -72,10 +91,14 @@ impl BlockNamesInBodies {
         while let Some((name, walks)) = names.get(next).cloned() {
             next += 1;
             let mut found = Vec::new();
-            if !self.by_class.is_empty() {
-                let class = self.stated.numeric_address_class(&name);
-                if classes.insert(class) {
-                    let stated = self.by_class.get(&class).into_iter().flatten();
+            for (place, body) in bodies.iter().enumerate() {
+                if body.by_class.is_empty() {
+                    continue;
+                }
+                crate::instrumentation::record_deterministic_work(1);
+                let class = body.stated.numeric_address_class(&name);
+                if classes.insert((place, class)) {
+                    let stated = body.by_class.get(&class).into_iter().flatten();
                     found.extend(stated.map(|name| (name.clone(), true)));
                 }
             }

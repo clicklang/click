@@ -124,8 +124,8 @@ struct FoldCase<'a> {
     stated: Option<std::rc::Rc<CaseFacts<'a>>>,
 }
 
-/// The facts of an arm that is one of several, or of a body whose condition is
-/// not known to hold. They hold if the fold owns a block in that case, so they
+/// The facts of an arm that is one of several, of a body whose condition is not
+/// known to hold, or of a resource that only such a body owns. They hold if the fold owns a block in that case, so they
 /// may name the block, and nothing else.
 struct CaseFacts<'a> {
     /// Those of the bodies around it.
@@ -251,17 +251,15 @@ impl<'a> FoldCase<'a> {
     }
 
     /// The other names that what is stated only in this case gives the block at
-    /// `start`: one lookup for each body on the way with a case left open.
+    /// `start`: one lookup for each name in each body on the way that is owned
+    /// only in this case.
     fn names_of(&self, start: &Address, assumptions: &PureFactContext) -> Vec<Address> {
-        let mut names = Vec::new();
-        let mut stated = self.stated.as_deref();
-        while let Some(facts) = stated {
-            // Whoever marks the block looks for what each name was before.
-            let nothing = ResourceContext::new();
-            names.extend(facts.names(assumptions).of(start, || &nothing, assumptions));
-            stated = facts.around.as_deref();
-        }
-        names
+        let on_the_way =
+            std::iter::successors(self.stated.as_deref(), |facts| facts.around.as_deref());
+        let bodies: Vec<_> = on_the_way.map(|facts| facts.names(assumptions)).collect();
+        // Whoever marks the block looks for what each name was before.
+        let nothing = ResourceContext::new();
+        BlockNamesInBodies::in_any(&bodies, start, || &nothing, assumptions)
     }
 
     /// The case of `instance`, at `place` in a fold with the case `self`.
@@ -897,13 +895,9 @@ fn read_fold<'a>(
             .map(|argument| position(argument).and_then(|at| values.get(at)?.clone()))
             .collect()
     };
-    // The fold is held, so what its clauses need was shown when it was made: a
-    // read of a cell does not look through what the body owns.
-    let assumptions = &assumptions
-        .clone()
-        .allow_symbolic_contract_loads()
-        .assume_entry_clause_spans()
-        .assume_held_resource_domains();
+    // The facts of the body are read the same way, so that a cell has one name
+    // in both: a read does not look through what the body owns.
+    let assumptions = &body_reading(assumptions);
     // Only the body of `case.instance` itself has known fields.
     let with_fields = case
         .instance
@@ -943,11 +937,20 @@ fn read_fold<'a>(
             undecided: undecided.clone(),
         });
     }
-    if undecided.is_some() {
+    // A parameter whose argument is not known names nothing.
+    let unknown: Vec<_> = definition
+        .parameters
+        .iter()
+        .zip(&values)
+        .filter(|(_, value)| value.is_none())
+        .map(|(parameter, _)| parameter.binding_name().clone())
+        .collect();
+    // What holds in every case is among the caller's facts.
+    if !case.is_known() {
         case = case.stating(
             definition,
             (&definition.contains, &definition.facts),
-            Vec::new(),
+            unknown.clone(),
             &unread,
         );
     }
@@ -958,8 +961,9 @@ fn read_fold<'a>(
             let mut every = definition.matched.iter().flat_map(|matched| &matched.arms);
             let place = every.position(|other| std::ptr::eq(other, arm));
             let mut case = case.in_arm(place.unwrap_or_default(), open);
-            if open {
-                let bound = arm.bindings.iter().map(BindingName::from).collect();
+            if !case.is_known() {
+                let bound = arm.bindings.iter().map(BindingName::from);
+                let bound = bound.chain(unknown.iter().cloned()).collect();
                 case = case.stating(definition, (&arm.contains, &arm.facts), bound, &unread);
             }
             (arm, case)
@@ -1366,16 +1370,28 @@ fn read_body(
     (evaluation, stated)
 }
 
-/// Whether `side` of a fact is a value, a field, a C expression or a cell at one
-/// of these, that names none of `bound`. No field shares a name with one.
+/// Whether `side` of a fact is a value, a field, a C expression, or a cell, an
+/// address, a cast or a sum of these, that names none of `bound`. No field shares
+/// a name with one.
 fn names_none_of(side: &SpecExpression, bound: &[BindingName]) -> bool {
     match side {
         SpecExpression::Value(_) | SpecExpression::ResourceField { .. } => true,
         SpecExpression::ProgramExpression(expression) => !bound
             .iter()
             .any(|name| program_expression_mentions_variable(expression, name)),
-        SpecExpression::MemoryLoad { pointer, .. } | SpecExpression::Subobject { pointer, .. } => {
-            names_none_of(pointer, bound)
+        SpecExpression::MemoryLoad { pointer, .. }
+        | SpecExpression::Subobject { pointer, .. }
+        | SpecExpression::PointerCoercion(pointer, _)
+        | SpecExpression::Cast(pointer, _) => names_none_of(pointer, bound),
+        SpecExpression::ObjectAddress(address) => names_none_of(&address.base, bound),
+        SpecExpression::PointerOffset {
+            pointer: left,
+            elements: right,
+            ..
+        }
+        | SpecExpression::Add(left, right)
+        | SpecExpression::Subtract(left, right) => {
+            names_none_of(left, bound) && names_none_of(right, bound)
         }
         _ => false,
     }

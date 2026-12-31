@@ -353,9 +353,14 @@ in a `fact`
 `mdtests/a_pointer_named_through_a_witness_stays_usable_after_a_call_that_keeps_it.md`).
 A name stated only as one side of an `or`, or under a condition as in
 `fact o->k == 0 implies o->p == q`, is not followed.
-In a case that is not known, a name is followed only for a pointer in the first field
-of a struct, and not one that the case gives only through a resource inside it, as
-`owns blk(o->p, q)` where the body of `blk` states the equality.
+A name is followed through the resources inside a body too, as with `owns blk(o->p, q)`
+where the body of `blk` states `p == q`, also in a case that is not known, and
+`fact address(o->p) == address(q)` names a block as `fact o->p == q` does
+(`mdtests/a_pointer_named_by_a_resource_inside_one_case_is_not_usable_after_a_call_may_free_its_block.md`,
+`mdtests/a_pointer_named_by_a_resource_inside_one_case_stays_usable_after_a_call_that_keeps_it.md`,
+`mdtests/a_pointer_a_resource_names_by_its_address_is_not_usable_after_a_call_frees_its_block.md`,
+`mdtests/a_pointer_in_a_later_field_named_in_one_case_is_not_usable_after_a_call_may_free_its_block.md`,
+`mdtests/a_pointer_in_a_later_field_named_in_one_case_stays_usable_after_a_call_that_keeps_it.md`).
 
 The names the block had before stores to other memory are freed as well, when the
 caller held the cell apart from the bytes written until the call took it
