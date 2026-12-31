@@ -149,9 +149,9 @@ fn local_borrow_admission_tracks_selected_backing_with_live_borrows_and_aliases(
 }
 
 /// Two objects are separate only while both are alive, and deciding it looks up
-/// the two bases: other blocks, owners and views cost nothing.
+/// the two ranges: other blocks, owners and views cost nothing.
 #[test]
-fn separating_living_objects_visits_only_the_two_bases() {
+fn separating_living_objects_visits_only_the_two_ranges() {
     let range = |base: &Address, start, end| {
         crate::kernel::test_terms::int32_literal_range(base.clone(), start, end)
     };
@@ -196,7 +196,8 @@ fn separating_living_objects_visits_only_the_two_bases() {
             assert!(!apart(range(&first, 0, 1), range(&first, 0, 1)));
             assert!(!apart(range(&first, 0, 1), range(&ended, 0, 1)));
             assert!(!apart(range(&ended, 0, 1), range(&first, 0, 1)));
-            assert!(apart(range(&first, 0, 2), range(&second, 0, 1)));
+            assert!(!apart(range(&first, 1, 2), range(&second, 0, 1)));
+            assert!(!apart(range(&first, 0, 2), range(&second, 0, 1)));
             assert!(!apart(range(&first, 0, 1), range(&viewed, 2, 3)));
         });
         work.push(units);

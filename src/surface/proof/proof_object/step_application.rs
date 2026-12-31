@@ -1770,9 +1770,7 @@ impl<'a> Proof<'a> {
         if parameter != setup.parameter || hypothesis != setup.hypothesis {
             return Err(self.step_error("induction step does not match the theorem setup"));
         }
-        let expected_goal =
-            self.lower_surface_proposition(&setup.surface_goal, "induction theorem goal")?;
-        if self.goal() != Some(&expected_goal) {
+        if self.goal() != Some(&setup.original_goal) {
             return Err(self.step_error("`induct` requires the original theorem goal"));
         }
         if setup.structural_parameters.is_some() {

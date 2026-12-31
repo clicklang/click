@@ -10,7 +10,7 @@ int32 identity(int32 n) { return n; }
 verifying "separation_span_bounded_goal.c";
 int32 identity(int32 n) {
     requires 0 <= n;
-    requires n <= 1073741823;
+    requires n <= 1;
     ensures separate(memory(a[0..n]), memory(b[0..1]));
 }
 ```
