@@ -9692,6 +9692,8 @@ fn apply_spec_arithmetic_with(
         apply_held_resource_domain_policy(&mut path.obligations[obligations.len()..], assumptions);
         return vec![path];
     }
+    // A written sum only names an address; executed C owes its bounds.
+    let _specification = crate::kernel::eval::SpecificationAccessScope::enter();
     apply(left, right, facts, obligations, assumptions)
 }
 
