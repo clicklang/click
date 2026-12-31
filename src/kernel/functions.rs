@@ -18058,6 +18058,19 @@ fn evaluate_contract_return_resources(
     let mut output_borrow_sources = BTreeMap::new();
     let mut produced_authorities = BTreeMap::new();
     let mut produced_composites = BTreeMap::new();
+    let shared_frame = std::cell::LazyCell::new(|| {
+        interface
+            .resource_requires()
+            .iter()
+            .any(|input| input.instance_access() == super::InstanceAccess::Shared)
+            .then(|| {
+                call_kept_ownership(
+                    caller_resources_after_requirements,
+                    &interface.composite_resource_definitions,
+                    assumptions,
+                )
+            })
+    });
     for occurrence in &evaluated.occurrences {
         if let Some(index) = occurrence.clause {
             let spec = &interface.resource_ensures()[index];
@@ -18077,6 +18090,19 @@ fn evaluate_contract_return_resources(
                     && let Some(fact) =
                         ensured_resources.owned_fact_for_occurrence(occurrence.source)
                 {
+                    if let Some(kept) = &*shared_frame
+                        && let Some(body) = return_bodies.for_return(occurrence.source, fact)
+                        && let Err(error) = shared_invariants::check_returned_memory(
+                            caller_resources_after_requirements,
+                            kept,
+                            body,
+                            interface,
+                            post_state,
+                            assumptions,
+                        )
+                    {
+                        return Ok(Err(error));
+                    }
                     produced_composites.insert(index, fact.clone());
                 }
             }
@@ -20066,22 +20092,60 @@ fn rewrite_resource_instance_selecting_children_unspelled(
     let assumptions = &opening_assumptions;
     // The environment can change the bytes held inside an invariant, but
     // cannot change the participant's disjoint frame. A live owner of the
-    // first element rules out every nonempty prefix on this opening.
+    // first element excludes a nonempty prefix. For a counted member,
+    // each unit needs the entire footprint, so any overlap excludes it.
     let refreshed;
     let separated;
     let (state, assumptions) = if let InstanceBodyOperation::OpenShared(_, Some(marker)) = operation
-        && let Some(range) = body.facts().iter().find_map(ResourceFact::memory_own_range)
-    {
-        if state
-            .resources
-            .memory_write_range(range.base(), range.element_width(), assumptions)
-            .is_some()
-        {
+        && let Some(member) = body.facts().iter().find(|fact| {
+            matches!(
+                fact.resource(),
+                Resource::Memory(_) | Resource::Composite { .. }
+            )
+        }) {
+        let zero = KernelTerm::int32_literal(0);
+        let (ranges, bounds, excluded) = if let Some(range) = member.memory_own_range() {
+            (
+                vec![range.clone()],
+                [range.start_operand(), range.end_operand()],
+                state
+                    .resources
+                    .memory_write_range(range.base(), range.element_width(), assumptions)
+                    .is_some(),
+            )
+        } else {
+            let count = member
+                .owned_quantity_stored()
+                .ok_or("a shared member must be owned")?;
+            let ranges = checked_owned_memory_ranges(member, definitions, state, assumptions)
+                .filter(|ranges| {
+                    !ranges.is_empty() && !ranges.iter().any(MemoryRange::is_unnamed_footprint)
+                })
+                .ok_or("a shared member requires a known footprint")?;
+            let frontier: Vec<_> = ranges
+                .iter()
+                .cloned()
+                .map(ResourceFact::own_memory)
+                .collect();
+            let excluded = shared_invariants::excludes_unit(
+                &state.resources,
+                &frontier,
+                definitions,
+                state,
+                assumptions,
+            )?;
+            (
+                ranges,
+                [count.operand_view(), MachineOperandView::Shared(&zero)],
+                excluded,
+            )
+        };
+        if excluded {
             let empty = Proposition::condition_is(
                 StoredConditionTerm::word32_compare_views(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    [range.start_operand(), range.end_operand()],
+                    bounds,
                 ),
                 true,
             );
@@ -20089,12 +20153,11 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             opening_facts.push(empty);
             (state, &separated)
         } else {
-            let ranges = std::slice::from_ref(range);
             let memory =
                 state
                     .memory()
                     .clone()
-                    .with_call_memory_havoc(marker, ranges, assumptions, None);
+                    .with_call_memory_havoc(marker, &ranges, assumptions, None);
             refreshed = state.clone().with_memory(memory);
             (&refreshed, assumptions)
         }

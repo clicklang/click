@@ -2620,15 +2620,35 @@ and none when it is zero. Exchanging zero for the old bit releases
 `result` permits to the caller. Restoring one requires a permit.
 The coefficient and token arguments must be independent of memory loads.
 See the [spinlock](https://github.com/clicklang/click/blob/master/design/spinlock/spin.click).
-A narrowly supported shared invariant can also hold one initialized
-`int32` prefix at a fixed pointer, with its length given by the sampled
-atomic field. `owns data[0..c.value];` transfers the integer when the
-bit changes from one to zero. A caller that already owns the first
-element cannot obtain a second owner from the loan. The opening forgets
-old values of that memory, and a folded shared input grants no direct
-read access. See [the protected integer example](https://github.com/clicklang/click/blob/master/design/protected-int/guard.click).
-This rule does not yet cover arbitrary memory layouts or split the loan
-between threads.
+
+A shared invariant can also transfer initialized memory. For example,
+the [nonnegative integer example](https://github.com/clicklang/click/blob/master/mdtests/shared_counted_payload.md)
+uses an ordinary resource with a fact about its contents.
+
+```click
+resource payload(data: int32*) {
+    owns *data;
+    fact *data >= 0;
+}
+
+resource spin(p: void*, data: int32*) {
+    owns c: atomic_cell(p);
+    fact c.value == 0 or c.value == 1;
+    owns (c.value) of payload(data);
+}
+```
+
+An exchange that writes zero and returns one gives the caller a folded `payload(data)`.
+Unfolding it recovers the memory and the lower bound. The caller must
+prove the bound again to fold the payload before releasing it. Another
+participant can change the value between acquisitions.
+
+The invariant can hold one such counted resource. Its arguments must be
+parameters of the invariant and its body must directly own initialized
+memory ranges with constant, nonempty bounds. Alternatively, the invariant
+can hold one `int32` prefix such as `owns data[0..c.value];`. In both
+forms the atomic field selects the quantity or length. A folded share
+grants no direct read access. Click does not yet split a loan across threads.
 
 ### Uninitialized memory
 
