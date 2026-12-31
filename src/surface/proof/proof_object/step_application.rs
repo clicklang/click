@@ -737,8 +737,7 @@ impl<'a> Proof<'a> {
 
     /// Select the observed cell from the goal and replay the checked frame rule.
     /// No ambient compositions or candidate resources are enumerated. The
-    /// regions come from the kernel goal's reads and memory states; a
-    /// resource field is selected by lowering the goal's raised spelling.
+    /// regions come from the kernel goal's reads and memory states.
     fn close_separated_observation(&self) -> Option<KernelProofHandle> {
         let goal = self.goal()?;
         let observation = match goal {
@@ -761,17 +760,7 @@ impl<'a> Proof<'a> {
         let view = self.premise_fixed_state_view()?;
         let records = view.fixed_state.recorded_states;
         let regions = self.observation_regions(view.fixed_state);
-        if let Some(ok) = self.preserve_from_regions(facts, records, &regions, None) {
-            return Some(ok);
-        }
-        // A resource field is selected while lowering; the term holds only
-        // the field's value. Lower the raised spelling to select it.
-        let spelling = self.goal_spelling()?;
-        let fields = crate::kernel::TransportFieldScope::enter();
-        self.lower_surface_proposition(&spelling, "frame goal")
-            .ok()?;
-        let field = fields.selected().ok()??;
-        self.preserve_from_regions(facts, records, &regions, Some(field))
+        self.preserve_from_regions(facts, records, &regions)
     }
 
     /// The frame rule over the regions the goal's own reads name that are one
@@ -796,17 +785,16 @@ impl<'a> Proof<'a> {
         if regions.is_empty() || self.facts().available(goal) {
             return None;
         }
-        self.preserve_from_regions(facts, records, &regions, None)
+        self.preserve_from_regions(facts, records, &regions)
     }
 
     /// Replay the frame rule over each region's footprint and the observed
-    /// cell or field.
+    /// cell.
     fn preserve_from_regions(
         &self,
         facts: &PureFactContext,
         records: &RecordedStates,
         regions: &[CodeRegionRef],
-        field: Option<crate::kernel::TransportFieldSelection>,
     ) -> Option<KernelProofHandle> {
         let goal = self.goal()?;
         let mut seen = BTreeSet::new();
@@ -817,7 +805,7 @@ impl<'a> Proof<'a> {
             if !seen.insert(fp.clone()) {
                 continue;
             }
-            let cell = crate::kernel::proof::preservation::observation_resource(&fp, goal, field);
+            let cell = crate::kernel::proof::preservation::observation_resource(&fp, goal, None);
             let indexed = match &cell {
                 Some(Resource::Memory(range)) => facts.separated_access(&fp, range.start_pointer()),
                 None => facts.separated_view(&fp, goal),
@@ -828,7 +816,7 @@ impl<'a> Proof<'a> {
                     left: Box::new(fp.clone()),
                     right: Box::new(resource.clone()),
                 };
-                if let Ok(ok) = self.state.apply_preserve(&sep, field) {
+                if let Ok(ok) = self.state.apply_preserve(&sep, None) {
                     return Some(ok);
                 }
             }

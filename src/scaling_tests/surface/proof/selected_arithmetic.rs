@@ -12,7 +12,9 @@ use crate::surface::tests::raw_root_comparison;
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.0s in the parallel gate"]
-fn failed_integer_bridge_does_not_construct_unused_facts() {
+fn selected_integer_arithmetic_uses_native_bounds_without_speculative_lowering() {
+    use crate::surface::proof::surface_lowering::count_lowerings;
+    let integer_literal = |text: &str| SyntaxTerm::IntegerLiteral(text.into());
     let mut samples = Vec::new();
     for size in [4, 16, 64] {
         let value = int32_var(Variable(910_001));
@@ -61,7 +63,7 @@ fn failed_integer_bridge_does_not_construct_unused_facts() {
         );
         let surface_goal = relate(successor.clone(), integer_literal("0"), Relation::LessEqual);
         let lowering = Proof::for_pure_goal(
-            crate::surface::ClaimId::test("unprovable bridge"),
+            crate::surface::ClaimId::test("unprovable bound"),
             &facts,
             Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
             &context,
@@ -72,7 +74,7 @@ fn failed_integer_bridge_does_not_construct_unused_facts() {
             .lower_surface_proposition(&surface_goal, "test goal")
             .unwrap();
         let proof = Proof::for_pure_surface_goal(
-            crate::surface::ClaimId::test("unprovable bridge"),
+            crate::surface::ClaimId::test("unprovable bound"),
             &facts,
             goal,
             surface_goal,
@@ -80,25 +82,22 @@ fn failed_integer_bridge_does_not_construct_unused_facts() {
             definitions,
             &theorems,
         );
-        let before = BRIDGE_ESTABLISHMENTS.with(std::cell::Cell::get);
-        let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
-            crate::surface::proof::ProofSearch::try_bridged_selected_arithmetic(&(proof))
+        let ((result, work), lowerings) = count_lowerings(|| {
+            crate::instrumentation::measure_deterministic_work(|| {
+                ProofSearch::try_selected_arithmetic(&proof)
+            })
         });
         assert!(
             result.unwrap().is_none(),
             "upper bounds do not imply x + 1 <= 0"
         );
-        let constructions = BRIDGE_ESTABLISHMENTS.with(std::cell::Cell::get) - before;
-        assert_eq!(
-            constructions, 0,
-            "an unprovable goal must not construct bridge facts"
-        );
+        assert_eq!(lowerings, 0, "a miss needs no candidate syntax");
         let positive_surface = relate(successor, integer_literal("100"), Relation::LessEqual);
         let positive_goal = lowering
-            .lower_surface_proposition(&positive_surface, "positive bridge goal")
+            .lower_surface_proposition(&positive_surface, "positive bound goal")
             .unwrap();
         let positive = Proof::for_pure_surface_goal(
-            crate::surface::ClaimId::test("one selected bridge"),
+            crate::surface::ClaimId::test("one selected bound"),
             &facts,
             positive_goal,
             positive_surface,
@@ -106,26 +105,17 @@ fn failed_integer_bridge_does_not_construct_unused_facts() {
             definitions,
             &theorems,
         );
-        let before = BRIDGE_ESTABLISHMENTS.with(std::cell::Cell::get);
-        let closed =
-            crate::surface::proof::ProofSearch::try_bridged_selected_arithmetic(&(positive))
-                .unwrap()
-                .expect("the bound x < 100 proves x + 1 <= 100");
+        let closed = ProofSearch::try_selected_arithmetic(&positive)
+            .unwrap()
+            .expect("the bound x < 100 proves x + 1 <= 100");
         assert!(closed.is_complete());
-        // Selected-premise arithmetic reads the native bound `x < 100` as its Integer reading,
-        // the same fact in its one form, so no carrying bridge is built.
-        assert_eq!(
-            BRIDGE_ESTABLISHMENTS.with(std::cell::Cell::get) - before,
-            0,
-            "a native bound needs no constructed bridge"
-        );
         samples.push(work);
     }
     assert!(
         samples.windows(2).all(|pair| pair[1] <= 5 * pair[0]),
         "{samples:?}"
     );
-    eprintln!("unprovable integer bridge work: {samples:?}");
+    eprintln!("unprovable selected arithmetic work: {samples:?}");
 }
 
 #[test]

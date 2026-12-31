@@ -196,14 +196,11 @@ src/surface/proof/pure_theorems.rs	mixed	::check_direct_pure_goal_with_proof	try
 src/surface/proof/pure_theorems.rs	mixed	::check_pure_script_with_proof	driver	3
 src/surface/proof/pure_theorems.rs	mixed	::verify_contract_refinement_theorem	driver	1
 src/surface/proof/pure_theorems.rs	mixed	::verify_theorem_ensure	driver	2
-src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::carried_machine_facts	resolve_solve_premises	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::definition_condition_plan	definition_condition_plan	5
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::disequality_by_refutation	disequality_goal_equality	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::disequality_by_refutation	driver	4
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::equality_by_bounds	driver	6
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::equality_by_bounds	with_goal_operation_identities	1
-src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::establish_carried_arithmetic	driver	7
-src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::establish_carried_arithmetic	prove_stated_fact	5
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::prove_stated_fact	driver	2
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::prove_stated_fact	try_arithmetic_fact_closure	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::read_definition_condition	driver	1
@@ -214,11 +211,6 @@ src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::refute_defin
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::rewrite_search	driver	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::rewrite_search	rewrite_search	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::rewrite_search	try_close_after_rewrite	1
-src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_bridged_selected_arithmetic	carried_machine_facts	1
-src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_bridged_selected_arithmetic	defined_operations	1
-src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_bridged_selected_arithmetic	driver	1
-src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_bridged_selected_arithmetic	establish_carried_arithmetic	1
-src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_bridged_selected_arithmetic	resolve_solve_premises	1
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_close_after_rewrite	driver	2
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_close_after_rewrite	try_direct_logical_closure	3
 src/surface/proof/selected_arithmetic/search.rs	search	ProofSearch::try_close_after_rewrite	try_function_unfold_solve_closure	1
@@ -313,7 +305,6 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::selected_solve_de
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_arithmetic_fact_closure	try_arithmetic_with_selected_premises	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_arithmetic_fact_closure	try_direct_logical_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_arithmetic_fact_closure	try_solve_closure	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_arithmetic_with_selected_premises	try_bridged_selected_arithmetic	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_arithmetic_with_selected_premises	try_definedness_by_bounds	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_arithmetic_with_selected_premises	try_disequality_by_selected_refutation	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_arithmetic_with_selected_premises	try_equality_by_bounds_early	1
@@ -431,8 +422,6 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_outcome_ancho
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_outcome_anchored_increment_order	try_direct_logical_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_outcome_anchored_order_transitivity	driver	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_outcome_anchored_order_transitivity	try_direct_logical_closure	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_projected_state_transport	resolve_solve_premises	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_projected_state_transport	try_fixed_state_fact_transport	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_pure_signed_arithmetic	try_indexed_signed_arithmetic	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_quantified_conjunct_projection_closure	driver	3
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_quantified_conjunct_projection_closure	resolve_solve_premises	1
@@ -491,10 +480,8 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_after_direct_with_surfaces_and_function_unfold	try_resource_contains_chain_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_after_direct_with_surfaces_and_function_unfold	try_resource_separation_restriction_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_state_transport_closure	try_state_transport_closure_candidates	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_state_transport_closure_candidates	fact_transport_candidate_search	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_state_transport_closure_candidates	try_fixed_state_fact_transport	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_cell_frame_transport_closure	try_execution_proposition_read_preservation	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_state_transport_closure_candidates	try_projected_state_transport	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure	try_solve_closure_from	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_after_logical_miss	try_solve_closure_from	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_from	try_solve_closure_strategies	1

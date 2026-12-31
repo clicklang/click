@@ -1,23 +1,10 @@
-//! `close()` on an `Integer` fact whose atoms observe machine values.
-//!
-//! Selected-premise arithmetic reads linear `Integer` claims. A proof about `to_integer(i)`
-//! usually also needs what the program knows about `i` itself: `i < n` for
-//! two `uint64` values says `to_integer(i) < to_integer(n)`, and a `uint64`
-//! is never negative. Those facts reach that arithmetic as the steps a proof would
-//! write by hand: each connected machine order fact is carried to `Integer`
-//! by `close()` (a comparison of observations is the native comparison),
-//! and each unsigned value's observation gets its type range by `close()`.
-//! Planning uses the original and carried facts, retaining only the bridges
-//! the resulting proof needs. Expansion writes ordinary Integer law
-//! applications, explicit range proofs, and `close()` observation identities;
-//! legacy certificate routes remain for unmigrated forms. Planning is untrusted.
+//! Rewrites and machine comparisons for selected-premise arithmetic.
+//! The Integer planner in `smart_closures` reads native premises, ranges
+//! and operation identities directly. Only a selected proof needs syntax.
 
-use super::wide_arithmetic::{
-    Carrier, Relation, have, operation_identity, relate, relation_parts, to_integer, type_range,
-};
+use super::wide_arithmetic::{Carrier, Relation, have, relate, relation_parts, to_integer};
 use super::*;
-use crate::kernel::{CompareRelation, OverflowOperation};
-use crate::surface::checking::{IntegerRefutation, refute_integer_goal};
+use crate::kernel::CompareRelation;
 
 // Arithmetic subgoals reuse the outer memory search. Nested arithmetic
 // scopes preserve that choice until the outermost bridge returns.
@@ -81,9 +68,7 @@ const DEFINITION_UNFOLDS: usize = 4;
 enum MachineOrder {
     Int32,
     Wide(Carrier),
-    /// A 64-bit equality. The kernel's equality does not say whether its
-    /// operands are signed, so its bridges are tried for `uint64` and then
-    /// `int64`; the other type's application is refused.
+    /// Only the late wide-equality strategy considers this shape.
     Equal64,
 }
 
@@ -105,69 +90,10 @@ impl MachineOrder {
             _ => None,
         }
     }
-
-    fn typed_literals(self, expression: &SyntaxTerm) -> SyntaxTerm {
-        match self {
-            Self::Int32 | Self::Equal64 => expression.clone(),
-            Self::Wide(carrier) => carrier.typed_literals(expression),
-        }
-    }
-
-    /// The type range of a value's observation, as Integer literals, for
-    /// the types a carried order reads ranges of.
-    fn range(self) -> Option<(String, String)> {
-        let ty = match self {
-            Self::Int32 => crate::kernel::MachineIntegerType::Int32,
-            Self::Wide(carrier) => carrier.machine_type(),
-            Self::Equal64 => return None,
-        };
-        let (minimum, maximum) = crate::kernel::machine_integer::range::range(ty);
-        Some((minimum.to_string(), maximum.to_string()))
-    }
-}
-
-/// One carried fact: how it is established and its source spelling.
-struct Carried {
-    establish: Establish,
-    surface: SyntaxProposition,
-}
-
-enum Establish {
-    /// A fixed sequence of steps.
-    Steps(Vec<ProofStep>),
-    /// The term-by-term observation of `left + right` or `left - right`:
-    /// a signed operation once it is defined, which `close()` proves when it is
-    /// not already a fact, and an unsigned one once it stays in range.
-    Operation {
-        operation: SyntaxTerm,
-        left: SyntaxTerm,
-        right: SyntaxTerm,
-        subtract: bool,
-        /// The operation's machine format.
-        format: crate::kernel::MachineIntegerType,
-    },
-}
-
-/// The format of the machine `+` or `-` whose observation an identity
-/// `to_integer(a op b) == to_integer(a) op to_integer(b)` states.
-fn observed_operation_format(identity: &Proposition) -> Option<crate::kernel::MachineIntegerType> {
-    let Some((crate::kernel::IntegerComparisonOperator::Equal, [left, right], true)) =
-        &identity.written_integer_comparison()
-    else {
-        return None;
-    };
-    // The identity reads an observation; a side that is not one has none.
-    [left, right].into_iter().find_map(|side| {
-        crate::kernel::machine_integer::identity::additive_mathematical(
-            &crate::kernel::IntegerTerm::Machine(side.machine()?),
-        )
-        .map(|(ty, _)| ty)
-    })
 }
 
 #[cfg(test)]
 thread_local! {
-    static BRIDGE_ESTABLISHMENTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Rewritten goals a connected chain search decided as `close()` does.
     static CHAIN_SOLVE_DECISIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Connected chain searches entered.
@@ -181,61 +107,6 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
     /// Turns off the skip of a rewrite whose predicted goal was explored.
     static CHAIN_SEEN_SKIP_DISABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-thread_local! {
-    // A bridge may ask for this operation's definedness or no-wrap bound.
-    // Proving that prerequisite can find the same operation among connected
-    // machine facts. Re-entering its bridge cannot establish new evidence.
-    static ACTIVE_OPERATION_BRIDGES: std::cell::RefCell<Vec<SyntaxTerm>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-
-struct OperationBridgeScope;
-
-impl OperationBridgeScope {
-    fn enter(operation: &SyntaxTerm) -> Option<Self> {
-        ACTIVE_OPERATION_BRIDGES.with(|active| {
-            let mut active = active.borrow_mut();
-            if active.contains(operation) {
-                return None;
-            }
-            active.push(operation.clone());
-            Some(Self)
-        })
-    }
-}
-
-impl Drop for OperationBridgeScope {
-    fn drop(&mut self) {
-        ACTIVE_OPERATION_BRIDGES.with(|active| {
-            active.borrow_mut().pop();
-        });
-    }
-}
-
-/// The type range of the observation of `value`, a machine value of
-/// `format`.
-fn range_items(value: &SyntaxTerm, format: crate::kernel::MachineIntegerType) -> Vec<Carried> {
-    let (minimum, maximum) = format.bounds();
-    let (minimum, maximum) = (minimum.to_string(), maximum.to_string());
-    [
-        relate(
-            integer_literal(&minimum),
-            to_integer(value),
-            Relation::LessEqual,
-        ),
-        relate(
-            to_integer(value),
-            integer_literal(&maximum),
-            Relation::LessEqual,
-        ),
-    ]
-    .into_iter()
-    .map(|bound| Carried {
-        establish: Establish::Steps(vec![have(bound.clone(), vec![type_range(bound.clone())])]),
-        surface: bound,
-    })
-    .collect()
 }
 
 /// What `close()`'s connected-equality chain may still spend.
@@ -432,52 +303,6 @@ fn is_constructor(term: &crate::kernel::AlgebraicTerm) -> bool {
         term.node,
         crate::kernel::AlgebraicTermNode::Constructor { .. }
     )
-}
-
-/// An `Integer` literal, negative ones as a negation of their magnitude.
-fn integer_literal(text: &str) -> SyntaxTerm {
-    match text.strip_prefix('-') {
-        Some(magnitude) => {
-            SyntaxTerm::Negate(Box::new(SyntaxTerm::IntegerLiteral(magnitude.into())))
-        }
-        None => SyntaxTerm::IntegerLiteral(text.into()),
-    }
-}
-
-/// The sums and differences observed by `to_integer(...)` in `expression`.
-fn observed_operations(expression: &SyntaxTerm, found: &mut Vec<SyntaxTerm>) {
-    if let SyntaxTerm::Call { name, arguments } = expression
-        && name == "to_integer"
-        && let [argument] = arguments.as_slice()
-        && matches!(argument, SyntaxTerm::Add(..) | SyntaxTerm::Subtract(..))
-        && !found.contains(argument)
-    {
-        found.push(argument.clone());
-    }
-    match expression {
-        SyntaxTerm::Add(left, right)
-        | SyntaxTerm::Subtract(left, right)
-        | SyntaxTerm::Multiply(left, right) => {
-            observed_operations(left, found);
-            observed_operations(right, found);
-        }
-        SyntaxTerm::Negate(value) => observed_operations(value, found),
-        SyntaxTerm::Call { arguments, .. } => {
-            for argument in arguments {
-                observed_operations(argument, found);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn proposition_operations(proposition: &SyntaxProposition) -> Vec<SyntaxTerm> {
-    let mut found = Vec::new();
-    if let SyntaxProposition::Comparison { left, right, .. } = proposition {
-        observed_operations(left, &mut found);
-        observed_operations(right, &mut found);
-    }
-    found
 }
 
 impl<'a> Proof<'a> {
