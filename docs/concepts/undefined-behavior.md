@@ -378,7 +378,7 @@ This holds for the names the `fact`s give too
 Where only the caller's own `requires b->r == b->p` names the block, and the cell
 `b->r` is inside a folded resource while the function stores to another object of the
 same struct, the link is lost and `b->r` is still accepted after the free. This is a
-gap; unfold the resource before the store.
+gap.
 
 A `fact` may also say where the block lies from another object, as
 `fact o->r + 1 == o->p` does. A pointer to that object outside the block stays
