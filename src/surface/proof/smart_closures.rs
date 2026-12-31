@@ -925,6 +925,13 @@ impl<'a> Proof<'a> {
 }
 
 impl CitedPremise {
+    fn from_pair((kernel, spelling): &(Proposition, SyntaxProposition)) -> Self {
+        Self {
+            kernel: kernel.clone(),
+            spelling: spelling.clone(),
+        }
+    }
+
     /// A joined `have` reports the checked claim first, including when it
     /// was already known and did not add a fact. Its spelling is for expansion.
     pub(super) fn from_have(proof: &Proof<'_>, spelling: SyntaxProposition) -> Self {

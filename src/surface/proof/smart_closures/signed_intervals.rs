@@ -1342,11 +1342,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             use SignedArithmeticStep::*;
             let claim = match node {
                 Premise { index, .. } => {
-                    let (kernel, spelling) = &composition.premises[*index];
-                    let source = CitedPremise {
-                        kernel: kernel.clone(),
-                        spelling: spelling.clone(),
-                    };
+                    let source = CitedPremise::from_pair(&composition.premises[*index]);
                     sources.push(source.clone());
                     values.push(Value::Claim(source));
                     continue;
