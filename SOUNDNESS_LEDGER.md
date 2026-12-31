@@ -5233,3 +5233,4 @@ generated in resource bodies. Speed not measured.
 - 23:56 (real, 12-30): #8316 opened for 523 (85d98c3c8f).
 - 00:01 (real, 12-31): correction by 23: 523 takes correct programs from 1,965 to 1,937 of 2,230 (not 897 to 869); still 28 lost. #8316's text corrected.
 - 00:25 (real, 12-31): **537 = 7da6a38fea** (20, on fef8c0f047): gate and Clippy ok, audits and sweep running, newest master to be merged. Also closes a generic form (`extern fn keep<T>(x: T) { consumes T(x); }` with a struct that holds a `Box`). Loss without a way round, to be told to the user: a trusted generic function cannot take such a struct by value; 0 of 182 checked-in sidecars change. 23 gets it after 444. #8315 and #8316 in the queue (one re-run of a job of #8316 whose download timed out).
+- 00:28 (real, 12-31): #8315 (330) merged. Final list: `consumes T(x);` meaning the clauses of a struct's owning fields at trusted generic functions, ~50 lines (20's estimate, unbuilt).
