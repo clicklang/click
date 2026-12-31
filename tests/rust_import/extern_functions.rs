@@ -82,7 +82,7 @@ fn charon_extern_function_tools_recheck_expanded_certificates() {
 
 // Click trusts an `extern fn`, so a contract silent about an owning value the
 // call takes would leave the caller owning what it moved. Each such value
-// needs a clause: a box, a value behind a type parameter, and a struct's box,
+// needs a `consumes` clause: a box, a value behind a type parameter, and a struct's box,
 // which only a clause at its field states.
 #[test]
 fn charon_an_extern_contract_states_what_happens_to_each_owned_argument() {
@@ -99,6 +99,20 @@ fn charon_an_extern_contract_states_what_happens_to_each_owned_argument() {
     let slot = "    consumes Box<u64>(slot.item);\n}\n\n// A";
     for (clause, silent, parameter, suggestion) in [
         ("    consumes Box<u64>(b);\n}", "}", "b", "Box<u64>(b)"),
+        // Lending the box, or taking it only sometimes, leaves it with the
+        // caller.
+        (
+            "    consumes Box<u64>(b);\n}",
+            "    views Box<u64>(b);\n}",
+            "b",
+            "Box<u64>(b)",
+        ),
+        (
+            "    consumes Box<u64>(b);\n}",
+            "    if *b == 3u64 { consumes Box<u64>(b); }\n}",
+            "b",
+            "Box<u64>(b)",
+        ),
         ("    consumes T(x);\n", "", "x", "T(x)"),
         (slot, "}\n\n// A", "slot", "Box<u64>(slot.item)"),
         (

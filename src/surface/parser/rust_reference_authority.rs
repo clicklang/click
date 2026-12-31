@@ -33,7 +33,8 @@
 //! methods and their implementations use the trait-object rule. Explicit
 //! `extern` and `contract` declarations keep their written clauses. An
 //! `extern` contract is trusted, so one that takes an owning value and has
-//! no clause naming it is refused: the caller would keep what it moved.
+//! no `consumes` clause taking it is refused: the caller would keep what it
+//! moved.
 
 use super::contract_bindings::{Binding, Syntax, bind};
 use super::contract_types::ContractType;
@@ -64,33 +65,40 @@ struct ReferenceParameter {
 
 impl ReferenceParameter {
     /// The clauses an `extern` contract still owes for an owning value the
-    /// call takes, or none. A struct's clauses may name its fields, and then
-    /// each owning field has one.
+    /// call takes, or none. The caller cannot use the value again, so only a
+    /// `consumes` clause settles it. A struct's clauses may name its fields,
+    /// and then each owning field has one.
     fn unstated_move(&self, stated: &StatedAuthority<'_>) -> Vec<Spanned> {
         if self.name == "result" || matches!(self.grant, Grant::Reference { .. }) {
             return Vec::new();
         }
-        let Grant::Fields {
-            owner,
-            folded,
-            fields,
-        } = &self.grant
-        else {
-            return if stated.contains(&self.name) {
-                Vec::new()
-            } else {
-                clause_for(self)
-            };
+        let fields = match &self.grant {
+            Grant::Fields { fields, .. } => fields.as_slice(),
+            _ => &[],
         };
         let mut named = BTreeSet::new();
-        for (clause, at) in stated.uses(&self.name) {
-            if let Some([(Token::Dot, _), (Token::Ident(field), _)]) = clause.get(at + 1..at + 3) {
-                named.insert(field.as_str());
-            } else if *folded || !applies(clause, *at, owner) {
-                return Vec::new();
+        for (clause, at) in stated.takes(&self.name) {
+            if let Some((Token::Dot, _)) = clause.get(at + 1) {
+                if let Some([(Token::Ident(field), _), (Token::RParen | Token::Comma, _)]) =
+                    clause.get(at + 2..at + 4)
+                {
+                    named.insert(field.as_str());
+                }
+                continue;
+            }
+            match &self.grant {
+                // `consumes m::S(x);` states nothing for this struct.
+                Grant::Fields {
+                    owner,
+                    folded: false,
+                    ..
+                } if applies(clause, *at, owner) => {}
+                _ => return Vec::new(),
             }
         }
-        if *folded && named.is_empty() {
+        if fields.is_empty()
+            || matches!(self.grant, Grant::Fields { folded: true, .. }) && named.is_empty()
+        {
             return clause_for(self);
         }
         let missing = fields
@@ -772,8 +780,8 @@ fn rewrite_function(
                     &parameter.position,
                     format!(
                         "this `extern fn` takes `{name}` by value, but its contract does not \
-                         say what happens to all that `{name}` owns; write a resource clause \
-                         for it, such as `{clauses}`",
+                         say that the caller gives up all that `{name}` owns; write a \
+                         `consumes` clause for it, outside any `if`, such as `{clauses}`",
                         name = parameter.name,
                         clauses = source_text(&clauses),
                     ),
@@ -898,7 +906,7 @@ fn reference_parameter(tokens: &[Spanned], types: Types<'_>) -> Option<Reference
     let [(Token::Ident(name), position), (Token::Colon, _), rest @ ..] = tokens else {
         return None;
     };
-    if name == "self" {
+    if name == "self" && !types.external {
         return None;
     }
     let grant = types
@@ -912,6 +920,9 @@ fn reference_parameter(tokens: &[Spanned], types: Types<'_>) -> Option<Reference
             grant,
             position: position.clone(),
         });
+    }
+    if name == "self" {
+        return None;
     }
     let [(Token::Amp, _), rest @ ..] = rest else {
         return None;
@@ -1072,8 +1083,11 @@ fn scalar_record(layout: &RecordLayout, structs: &BTreeMap<String, RecordLayout>
 /// exclusive access through that value. Returned loans use the same rule.
 #[derive(Default)]
 pub(super) struct StatedAuthority<'a> {
-    /// Where each name is used: the clause and the name's index in it.
-    mentions: BTreeMap<&'a str, Vec<(&'a [Spanned], usize)>>,
+    mentions: BTreeSet<&'a str>,
+    /// Where a `consumes` clause takes a name or a field of it as an argument
+    /// of its resource: the clause and the name's index in it. A name read
+    /// in a condition, a bound or a larger expression is not taken.
+    taken: BTreeMap<&'a str, Vec<(&'a [Spanned], usize)>>,
     exclusive: BTreeMap<&'a str, &'a SourcePosition>,
 }
 
@@ -1088,7 +1102,17 @@ impl<'a> StatedAuthority<'a> {
                 continue;
             }
             let types = super::contract_bindings::rust_type_positions(clause);
+            let consumes = is_ident(clause.first(), "consumes")
+                && matches!(clause.get(1), Some((Token::Ident(_), _)));
+            let mut depth = 0usize;
             for (at, (token, position)) in clause.iter().enumerate() {
+                match token {
+                    Token::LParen | Token::LBracket | Token::LBrace => depth += 1,
+                    Token::RParen | Token::RBracket | Token::RBrace => {
+                        depth = depth.saturating_sub(1);
+                    }
+                    _ => {}
+                }
                 let Token::Ident(word) = token else { continue };
                 if word == "owns" {
                     let place = match clause.get(at + 1..at + 3) {
@@ -1115,7 +1139,17 @@ impl<'a> StatedAuthority<'a> {
                     )
                     && !types[at]
                 {
-                    out.mentions.entry(word).or_default().push((clause, at));
+                    out.mentions.insert(word);
+                    if consumes
+                        && depth == 1
+                        && matches!(clause[at - 1].0, Token::LParen | Token::Comma)
+                        && matches!(
+                            clause.get(at + 1),
+                            Some((Token::RParen | Token::Comma | Token::Dot, _))
+                        )
+                    {
+                        out.taken.entry(word).or_default().push((clause, at));
+                    }
                 }
             }
         }
@@ -1124,11 +1158,11 @@ impl<'a> StatedAuthority<'a> {
 
     pub(super) fn contains(&self, name: &str) -> bool {
         crate::instrumentation::record_deterministic_work(1);
-        self.mentions.contains_key(name)
+        self.mentions.contains(name)
     }
 
-    fn uses(&self, name: &str) -> &[(&'a [Spanned], usize)] {
-        let uses = self.mentions.get(name).map_or(&[][..], Vec::as_slice);
+    fn takes(&self, name: &str) -> &[(&'a [Spanned], usize)] {
+        let uses = self.taken.get(name).map_or(&[][..], Vec::as_slice);
         crate::instrumentation::record_deterministic_work(1 + uses.len());
         uses
     }
@@ -1440,6 +1474,36 @@ mod tests {
             // The clause the message shows settles the parameter.
             derived(&format!("extern {head} {{ {clause} }}")).unwrap();
         }
+        // Reading the value, lending it or giving it back does not take it,
+        // nor does a clause that applies only sometimes.
+        for clauses in [
+            "views Box<u64>(b);",
+            "owns Box<u64>(b);",
+            "produces Box<u64>(b);",
+            "ensures old(b) == old(b);",
+            "if *b == 3u64 { views p[0..p.len()]; }",
+            "if *b == 3u64 { consumes Box<u64>(b); }",
+            "if *b == 3u64 { consumes Box<u64>(b); } else { consumes Box<u64>(b); }",
+            "views p[0..*b];",
+            "consumes pair(p, *b);",
+            "consumes cells(p, f(b));",
+        ] {
+            let source = format!("extern fn f(b: Box<u64>, p: &[u32]) {{ {clauses} }}");
+            let error = derived(&source).expect_err(clauses).to_string();
+            assert!(error.contains("such as `consumes Box<u64>(b);`"), "{error}");
+        }
+        for clause in [
+            "consumes pair(p, b);",
+            "consumes allocation(b, 8);",
+            "consumes Box<u64>(b); produces Box<u64>(result);",
+        ] {
+            derived(&format!(
+                "extern fn f(b: Box<u64>, p: &[u32]) -> Box<u64> {{ {clause} }}"
+            ))
+            .expect(clause);
+        }
+        let method = "extern fn m::Cell::f(self: Box<u64>) { }";
+        assert!(derived(method).unwrap_err().to_string().contains("`self`"));
         let second = "extern fn f(a: Box<u64>, b: Box<u64>) { consumes Box<u64>(a); }";
         let error = derived(second).unwrap_err().to_string();
         assert!(error.contains("takes `b` by value"), "{error}");
