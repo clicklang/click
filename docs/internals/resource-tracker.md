@@ -2095,6 +2095,11 @@ partition and admits only the newly elaborated body footprint beside it.
 Nonunit ownership propagates through nested bodies and refuses a proven
 nonempty exclusive footprint; empty ranges and readonly bodies remain allowed.
 The returned context retains the original folded storage and occurrence IDs.
+Each active counted member of a held body contributes its own nonnegativity
+bound at the read that gave the count. Entry passes these bounds to both proof
+setup and certification. A count may be zero, so only a proved positive count
+allows descent into the member. Bounds involving a private witness stay local
+to its opening. A proposed fold or a call input still owes the bound.
 Undecided guards, unselected constructors, existential bodies and recursive
 tails retain their conditional or opaque entry assertions; admission does not
 guess a model or union mutually exclusive arms. It never inspects an unrelated

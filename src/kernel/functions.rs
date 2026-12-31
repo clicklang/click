@@ -10895,8 +10895,7 @@ fn open_plain_instance_body(
         .allow_symbolic_contract_loads()
         .prefer_symbolic_external_loads()
         // This opens a held body's established footprint, as unfold does.
-        .assume_entry_clause_spans()
-        .assume_held_resource_domains();
+        .project_held_resource_body();
     evaluated_plain_body(&evaluation, definition, definitions, &assumptions).or_else(|| {
         let assumptions = with_held_clause_domains(
             &evaluation,
@@ -19823,60 +19822,9 @@ fn rewrite_resource_instance_selecting_children_unspelled(
     } else {
         &[]
     };
-    // An owned instance contains well-formed owned quantities. Opening it
-    // may therefore expose their nonnegativity, just as it exposes owned
-    // memory bounds. A proposed fold has no such authority: its quantities
-    // must be proved nonnegative and actually consumed below.
     let entry_assumptions = assumptions;
     let mut opening_assumptions = assumptions.clone();
     let mut opening_facts = Vec::new();
-    if unfold {
-        for resource in body_specs {
-            let ResourceQuantity::Count(quantity) = resource.quantity() else {
-                continue;
-            };
-            // A false clause guard owns no quantity at all. Decide the
-            // guard before deriving anything from this clause, using the
-            // same checked selection as ordinary resource evaluation.
-            if !resource_spec_guard_is_active(
-                &evaluation,
-                &evaluation,
-                resource,
-                &opening_assumptions,
-                &mut budget,
-            )
-            .map_err(|_| "instance quantity guard evaluation exceeded its budget")?
-            .map_err(|error| {
-                ResourceRewriteRefusal::OwnedMessage(format!(
-                    "instance quantity requires a proved clause guard case: {}",
-                    super::api::describe_certification_runtime_error(&error)
-                ))
-            })? {
-                continue;
-            }
-            let value = evaluate_loop_effect_segment_value(
-                &evaluation,
-                quantity,
-                &opening_assumptions,
-                "instance body quantity",
-                &mut budget,
-            )
-            .map_err(|_| "instance body quantity evaluation exceeded its budget")?
-            .map_err(|message| {
-                ResourceRewriteRefusal::OwnedMessage(format!(
-                    "could not evaluate instance body quantity: {message}"
-                ))
-            })?;
-            let ProgramValue::Int32(quantity) = value else {
-                return Err("instance body quantity must have type int32".into());
-            };
-            let fact = resource_quantity_nonnegativity(MachineOperandView::Shared(
-                quantity.operand_root(),
-            ));
-            opening_assumptions = opening_assumptions.assume_proposition(fact.clone());
-            opening_facts.push(fact);
-        }
-    }
     // The exclusively owned parent already establishes these direct pointer
     // aliases. Retain them before choosing the spelling of its memory body
     // and child arguments, so opening and later closing the same arm agree.
@@ -19971,10 +19919,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
     // pointers of unseen formation included (`assume_entry_clause_spans`);
     // folding checks them.
     let body_assumptions = if unfold {
-        assumptions
-            .clone()
-            .assume_entry_clause_spans()
-            .assume_held_resource_domains()
+        assumptions.clone().project_held_resource_body()
     } else {
         assumptions.clone()
     };
@@ -19996,6 +19941,17 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             super::api::describe_certification_runtime_error(&error)
         ))
     })?;
+    // Use precisely the active members and retained reads of this opening.
+    // A new fold proved the bounds while evaluating its proposed body.
+    if unfold {
+        for member in &evaluated {
+            if let Some(bound) = member.fact.symbolic_quantity_bound() {
+                opening_assumptions = opening_assumptions.assume_proposition(bound.clone());
+                opening_facts.push(bound);
+            }
+        }
+    }
+    let assumptions = &opening_assumptions;
     // The environment can change the bytes held inside an invariant, but
     // cannot change the participant's disjoint frame. A live owner of the
     // first element rules out every nonempty prefix on this opening.
@@ -21115,14 +21071,20 @@ fn construct_composite_resource_body_with_source(
     )
     .ok_or_else(|| internal("could not bind the resource witnesses"))?;
     let mut budget = ExecutionBudget::beside_live_state();
-    // Opening a held composite assumes the body its fold established
-    // (`assume_entry_clause_spans`).
     let evaluation_assumptions = assumptions
         .clone()
         .allow_symbolic_contract_loads()
-        .prefer_symbolic_external_loads()
-        .assume_entry_clause_spans()
-        .assume_held_resource_domains();
+        .prefer_symbolic_external_loads();
+    // A requested head assembled from pieces still owes its quantities.
+    let evaluation_assumptions = if assumptions.owes_clause_places()
+        || matches!(source_kind, CompositeBodySource::Description(_))
+    {
+        evaluation_assumptions
+            .assume_entry_clause_spans()
+            .assume_held_resource_domains()
+    } else {
+        evaluation_assumptions.project_held_resource_body()
+    };
     let mut child_facts = Vec::new();
     let Some(body_active) = evaluate_composite_resource_body_condition(
         definition,
@@ -23639,8 +23601,7 @@ fn resource_clause_memory_views(
         .allow_symbolic_contract_loads()
         .prefer_symbolic_external_loads()
         // These are the established clauses of the held instance.
-        .assume_entry_clause_spans()
-        .assume_held_resource_domains();
+        .project_held_resource_body();
     let evaluation = &composite_expansion::with_body_clauses_written(
         evaluation.clone(),
         contains,
@@ -25292,15 +25253,19 @@ fn evaluate_function_resource_spec_with_entry_and_selected_loads(
                     Ok(quantity) => quantity,
                     Err(error) => return Ok(Err(error)),
                 };
-                if !quantity_comparison_holds_views(
-                    assumptions,
-                    MachineIntegerType::Int32,
-                    CompareRelation::GreaterEqual,
-                    [
-                        quantity.operand_view(),
-                        MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
-                    ],
-                ) {
+                // Only a held body's symbolic quantity comes with its bound.
+                // Keep the count itself, including a possible zero.
+                if (!assumptions.projects_held_resource_body() || quantity.as_const().is_some())
+                    && !quantity_comparison_holds_views(
+                        assumptions,
+                        MachineIntegerType::Int32,
+                        CompareRelation::GreaterEqual,
+                        [
+                            quantity.operand_view(),
+                            MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
+                        ],
+                    )
+                {
                     return Ok(Err(RuntimeError::FunctionContract(
                         "declared resource quantity is not known nonnegative; state that the \
                          quantity expression is at least 0 as a requirement, an invariant, or a \
@@ -25499,6 +25464,18 @@ fn resource_quantity_nonnegativity(quantity: MachineOperandView<'_>) -> Proposit
         ),
         true,
     )
+}
+
+impl ResourceFact {
+    /// The implicit bound of a held member, at the exact read used to name
+    /// its quantity. Literal quantities carry their bound directly.
+    pub fn symbolic_quantity_bound(&self) -> Option<Proposition> {
+        let quantity = self.owned_quantity_stored()?;
+        quantity
+            .as_const()
+            .is_none()
+            .then(|| resource_quantity_nonnegativity(quantity.operand_view()))
+    }
 }
 
 /// Lowers the nonnegativity conditions implicit in quantified resource

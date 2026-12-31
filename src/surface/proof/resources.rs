@@ -2533,10 +2533,7 @@ fn instantiate_composite_resource_body_from_definition(
 ) -> Result<(ExecutionState, ResourceContext), String> {
     // The composite is held, so its fold showed the body's clauses and read
     // the cells their arguments name.
-    let held = assumptions
-        .clone()
-        .assume_entry_clause_spans()
-        .assume_held_resource_domains();
+    let held = assumptions.clone().project_held_resource_body();
     let children =
         crate::kernel::lower_composite_resource_contained(composite, compiled, state, &held)
             .map_err(|message| format!("could not lower resource `{name}` body: {message}"))?;
@@ -3176,10 +3173,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
     let body_assumptions = if already_unfolded {
         assumptions.clone()
     } else {
-        assumptions
-            .clone()
-            .assume_entry_clause_spans()
-            .assume_held_resource_domains()
+        assumptions.clone().project_held_resource_body()
     };
     let mut unfolded_facts = Vec::new();
     let mut witness_children = Vec::new();
@@ -3228,6 +3222,12 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
     }
 
     for (contained_source, mut lowered) in contained_clauses.iter().zip(children) {
+        if !already_unfolded
+            && !opening_view
+            && let Some(bound) = lowered.symbolic_quantity_bound()
+        {
+            available_pure_facts.insert(bound);
+        }
         if lowered.is_own() {
             witness_children.push(lowered.clone());
         }

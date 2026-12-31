@@ -7195,6 +7195,20 @@ impl PureFactContext {
         self.with_reasoning_policy(ReasoningPolicy::ASSUME_HELD_RESOURCE_DOMAINS)
     }
 
+    /// Project an existing body's clauses. Its fold established their spans,
+    /// operand domains and nonnegative quantities. Reading a call's returned
+    /// operands alone does not establish ownership of a body.
+    pub fn project_held_resource_body(self) -> Self {
+        self.assume_entry_clause_spans()
+            .assume_held_resource_domains()
+            .with_reasoning_policy(ReasoningPolicy::PROJECT_HELD_RESOURCE_BODY)
+    }
+
+    pub(crate) fn projects_held_resource_body(&self) -> bool {
+        self.reasoning_policy
+            .contains(ReasoningPolicy::PROJECT_HELD_RESOURCE_BODY)
+    }
+
     pub(crate) fn check_written_claims(self) -> Self {
         self.with_reasoning_policy(ReasoningPolicy::CHECK_WRITTEN_CLAIMS)
     }

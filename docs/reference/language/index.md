@@ -2842,8 +2842,8 @@ other memory in one is false, and Click does not refuse it when the body names
 some memory.
 
 Repeated owned clauses denote a quantity rather than a duplicate-ownership
-error. Omitting a coefficient transfers one unit. An owned user-declared
-token may instead transfer an `int32` quantity explicitly:
+error. Omitting a coefficient transfers one unit. An owned token or
+nonrecursive composite can carry an explicit `int32` quantity.
 
 <!-- verified-example: mdtests/symbolic_token_quantity_contracts.md -->
 ```click
@@ -2851,9 +2851,16 @@ owns amount of permit();
 consumes amount of permit();
 ```
 
-The coefficient must be provably nonnegative at the contract's point. Zero is
-the resource identity and grants no authority. Symbolic coefficients are not
-accepted on memory, allocation, or recursively defined composite resources.
+The caller proves that an input quantity is nonnegative. The callee may
+assume that bound at entry. The same rule applies inside an owned resource.
+For an active clause `owns n of cell(p);`, a fold must prove `0 <= n` and
+supply the units. Entry and `unfold` recover
+[the bound on the original expression](https://github.com/clicklang/click/blob/master/mdtests/held_resource_quantity.md).
+For example, [exchanging a bit](https://github.com/clicklang/click/blob/master/mdtests/held_resource_quantity_exchange.md)
+can transfer as many units as the old bit specifies. Only a positive
+quantity gives access to a unit's memory or facts.
+Symbolic coefficients are unavailable on memory, allocation, and recursive
+composite resources.
 
 ### Populations
 

@@ -1915,7 +1915,7 @@ fn program_function_contract_entry_facts(
                 ));
             }
         };
-    let required_resources = crate::kernel::admit_declared_entry_resources(
+    let (required_resources, body_quantities) = crate::kernel::admit_declared_entry_resources(
         required_resources,
         &required_entry_clauses,
         function.resource_requires(),
@@ -1929,6 +1929,13 @@ fn program_function_contract_entry_facts(
             &error,
         )
     })?;
+    for bound in body_quantities {
+        assumptions = entry_facts.assume(
+            assumptions,
+            ContractEntryFactOrigin::ResourceQuantity,
+            bound,
+        );
+    }
     // The entry partition: a transferred clause and a borrowed `views`
     // clause of this contract denote disjoint memory. The proof side spells
     // the same facts from the same clause list

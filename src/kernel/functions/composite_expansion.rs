@@ -646,8 +646,7 @@ fn composite_resource_relation_propositions(
         .allow_symbolic_contract_loads()
         .prefer_symbolic_external_loads()
         // Opening a held composite assumes the body its fold established.
-        .assume_entry_clause_spans()
-        .assume_held_resource_domains();
+        .project_held_resource_body();
     let mut child_facts = Vec::new();
     let mut children = Vec::new();
     let body_active = evaluate_composite_resource_body_condition(
@@ -745,8 +744,7 @@ pub(in crate::kernel) fn evaluate_composite_resource_memory_ranges(
         .allow_symbolic_contract_loads()
         .prefer_symbolic_external_loads()
         // Opening a held composite assumes the body its fold established.
-        .assume_entry_clause_spans()
-        .assume_held_resource_domains();
+        .project_held_resource_body();
     if !evaluate_composite_resource_body_condition(
         definition,
         &state,

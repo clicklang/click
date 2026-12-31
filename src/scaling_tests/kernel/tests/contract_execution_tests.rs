@@ -304,8 +304,8 @@ fn automatic_scalar_ownership_work_is_independent_of_unrelated_storage() {
     }
 }
 
-/// The entry check for a view inside an owned input opens the resources the
-/// input names, one level at a time, and none of the caller's other holdings.
+/// Entry follows only the input's own nesting. At each level it records a
+/// symbolic quantity bound without looking for units in the caller's frame.
 #[test]
 fn checking_an_owned_input_for_views_follows_only_its_own_nesting() {
     let admit = |depth: usize, unrelated: u32| {
@@ -319,12 +319,19 @@ fn checking_an_owned_input_for_views_follows_only_its_own_nesting() {
                 } else {
                     owns(format!("nest{:04}", level + 1))
                 };
+                let counted = ResourceSpec::quantified(
+                    ProgramExpression::value(int32_variable_value(700_000 + level as u64)),
+                    ResourceSpec::token(ResourceAccessMode::Own, "credit".into(), vec![], vec![]),
+                    ResourceTransferRole::Borrow,
+                    ResourceStateSource::Current,
+                )
+                .unwrap();
                 CompositeResourceDefinition::new(
                     format!("nest{level:04}"),
                     vec![],
                     None,
                     false,
-                    vec![contained],
+                    vec![contained, counted],
                     vec![],
                 )
             })
@@ -358,7 +365,8 @@ fn checking_an_owned_input_for_views_follows_only_its_own_nesting() {
                 &PureFactContext::new(),
             )
         });
-        admitted.expect("nothing the contract owns is viewed inside its input");
+        let (_, bounds) = admitted.expect("nothing the contract owns is viewed inside its input");
+        assert_eq!(bounds.len(), depth + 1);
         work
     };
     let nested = [4, 16, 64].map(|depth| admit(depth, 4));
