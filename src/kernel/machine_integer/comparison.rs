@@ -1528,6 +1528,18 @@ pub fn structural_native_comparison_of_integer_operands(
         .map(|spelling| in_written_orientation(operator, spelling))
 }
 
+/// Retain the same comparison for a specification and a generated proof.
+/// Immediate machine observations may use their native comparison. Every
+/// other Integer operand keeps its written tree, including closed arithmetic.
+pub fn retained_integer_comparison(
+    operator: IntegerComparisonOperator,
+    left: SharedIntegerTerm,
+    right: SharedIntegerTerm,
+) -> (StoredConditionTerm, bool) {
+    stored_machine_spelling(operator, [left.root(), right.root()])
+        .unwrap_or_else(|| (operator.written(left, right), true))
+}
+
 /// The machine spelling of a specification comparison, when its immediate
 /// Integer operands observe one machine format and the comparison stays
 /// nonconstant. It keeps the written orientation: `to_integer(u) > 126`

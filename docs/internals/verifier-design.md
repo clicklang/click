@@ -609,6 +609,17 @@ arguments are not known to be separate carries that goal, so the implicit tail
 proves it with `close()`, retains it as a `have` and runs the call again, as it
 does for the call's written requirements. Regression:
 `closing_an_element_separation_does_not_search_unrelated_facts`.
+Then `try_copied_value` proves `defined(x)`, or a machine-integer comparison with
+a side `x`, where `x` reads a constant position of copied bytes. One pass over
+the stated facts (one unit each) finds a byte equality whose array holds `x`. The
+strategy states the goal for the value on the other side as a `have` proved by a
+nested `close()`, applies `representation_part` and the `decode` law of the type
+at both ends, and closes. It takes the first such equality and tries no other. A
+fact already followed is not followed again, so a chain takes one round per copy
+under the closure's budget. The strategy knows no function name. The implicit
+tail asks for `defined(x)` when a statement reads bytes not shown written, as it
+does for a call's written requirements. Regression:
+`following_a_copied_value_visits_each_stated_fact_once`.
 The last strategy, `try_conditional_premises`, takes at most 16 connected
 facts that read an `if` through a conversion (a converted arm, or a converted
 `if`) and whose guard is decided, states each with the selected

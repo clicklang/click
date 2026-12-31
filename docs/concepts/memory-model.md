@@ -396,20 +396,29 @@ follow the same rule, and each must also be known to lie inside its object: one
 past the end of an object may be the start of another. Saved words with tag bits
 are never decided from the objects.
 
-A stated `separate(memory(a), memory(b))` stays known after either object ends,
-and it decides that their addresses differ. So two different objects prove it
-only while both are alive: storage the function's own state records, a
-parameter, or memory it owns or views. The separation of a live object from a
-freed block or an ended local is refused
-(`mdtests/a_separation_from_a_freed_block_is_refused.md`), as is that of bytes
-outside a view that may be empty
-(`mdtests/a_possibly_empty_view_does_not_make_its_pointer_live.md`). State it
-while both are alive
-(`mdtests/a_separation_of_living_objects_outlives_them.md`), and for an
-element of a viewed range at a symbolic index, state the whole range first
+A stated `separate(memory(a), memory(b))` says that no byte of one has the
+address of a byte of the other, and it stays known after either object ends. So
+two different objects prove it only where both ranges are shown to lie in living
+objects: storage the function's own state records, a parameter, or memory it
+owns or views there. A `viewable(...)` fact is not enough: it stays known after
+a call that took the bytes and may have freed them
+(`mdtests/a_block_a_call_may_have_freed_is_not_separate_from_a_new_one.md`). Also
+refused are the separation of a live object from a freed block or an ended local
+(`mdtests/a_separation_from_a_freed_block_is_refused.md`), that of bytes outside
+a view that may be empty
+(`mdtests/a_possibly_empty_view_does_not_make_its_pointer_live.md`), and that of
+a range that may leave its object, whose end can be where the next one starts
+(`mdtests/a_range_past_its_object_is_not_separate.md`): for `int a[1]`, state
+`n <= 1` before separating `a[0..n]`, and for `a[i..i + n]` state the sum as a
+C value, `to_integer(i + n) <= 4` and `to_integer(i) <= to_integer(i + n)`
+(`mdtests/a_range_given_by_its_length_is_separate_from_another_object.md`).
+State it while both are alive
+(`mdtests/a_separation_of_living_objects_outlives_them.md`), and for an element
+of a viewed range at a symbolic index, state the whole range first
 (`mdtests/an_indexed_element_is_separated_through_the_whole_range.md`). A local
 whose address the function never takes is separate from every other object at
-any point.
+any point; a range at a 64-bit index needs its `viewable(...)` for that, since
+such an index passes over every address.
 
 A block a call returns under `allocates(result, n)` may be empty when the
 contract allows `n == 0`, and an empty block may share another's address. Such a

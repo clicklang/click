@@ -3838,6 +3838,15 @@ impl PureFactContext {
         self.pointers_known_equal(left, right)
     }
 
+    /// How many bytes `address` is after `base`, when that is a constant.
+    pub(in crate::kernel) fn constant_address_gap(
+        &self,
+        address: &Address,
+        base: &Address,
+    ) -> Option<i64> {
+        self.equality_graph.constant_gap(address, base)
+    }
+
     /// Physical byte geometry from numeric address classes. A spelling from
     /// a different pointer origin is useful here without transferring that
     /// origin, ownership, or permission to either operand.
