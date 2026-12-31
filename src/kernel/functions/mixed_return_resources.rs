@@ -1030,7 +1030,10 @@ struct CompositeChildTransfer {
 }
 
 #[cfg_attr(test, derive(Default))]
-pub(super) struct ConstructedReturnBodies(BTreeMap<ResourceOccurrenceId, ConstructedReturnBody>);
+pub(super) struct ConstructedReturnBodies {
+    by_source: BTreeMap<ResourceOccurrenceId, ConstructedReturnBody>,
+    pub(super) quantity_bounds: Vec<Proposition>,
+}
 
 pub(super) struct ConstructedReturnBody {
     // Each binding belongs to the actual occurrence opened by the producer.
@@ -1199,30 +1202,39 @@ impl ReturnFrontierAdmission {
     }
 }
 
-/// Classify the fixed part of each return family once. An enum's payload
-/// remains folded until its constructor is known. Classify its children
-/// only along the selected path, with the same cache as the outer family.
+/// How many units of an unproved description can remain opaque. A
+/// conjunction inherits its most restrictive member. Actual openings
+/// check the evaluated quantities instead, at every level.
+#[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd)]
+enum OpaqueUnits {
+    Any,
+    One,
+    RequiresOpening,
+}
+
+/// Validate the fixed members once per family. An enum's payload stays
+/// folded until its constructor is known. Only visit the selected arm.
 struct ReturnFamilies<'a> {
     definitions: &'a [CompositeResourceDefinition],
-    supported: BTreeMap<String, bool>,
+    validated: BTreeMap<String, OpaqueUnits>,
     active: BTreeSet<String>,
 }
 
 impl ReturnFamilies<'_> {
-    fn supports(&mut self, name: &str) -> bool {
-        if let Some(supported) = self.supported.get(name) {
-            return *supported;
+    fn validate(&mut self, name: &str) -> Option<OpaqueUnits> {
+        if let Some(units) = self.validated.get(name) {
+            return Some(*units);
         }
         let definitions = self.definitions;
-        let Ok(index) = definitions.binary_search_by(|definition| {
-            crate::instrumentation::record_deterministic_work(1);
-            definition.name().cmp(name)
-        }) else {
-            return false;
-        };
+        let index = definitions
+            .binary_search_by(|definition| {
+                crate::instrumentation::record_deterministic_work(1);
+                definition.name().cmp(name)
+            })
+            .ok()?;
         let definition = &definitions[index];
         if !self.active.insert(name.to_owned()) {
-            return false;
+            return None;
         }
         // Existential migration retains pointer witness bindings and
         // nested child occurrences. Specialized authority and matched
@@ -1231,42 +1243,64 @@ impl ReturnFamilies<'_> {
             crate::instrumentation::record_deterministic_work(1);
             witness.program_type().is_thin_pointer()
         });
-        let valid = !definition.has_model_fields()
-            && definition.matched.is_none()
-            && explicit_witnesses
-            && definition.children.is_empty()
-            && (definition.payloads.is_some()
-                || definition
-                    .contains()
-                    .iter()
-                    .all(|child| self.supports_member(definition, child)));
+        if definition.has_model_fields()
+            || definition.matched.is_some()
+            || !explicit_witnesses
+            || !definition.children.is_empty()
+        {
+            return None;
+        }
+        let units = if definition.payloads.is_some() {
+            OpaqueUnits::One
+        } else {
+            let mut units = OpaqueUnits::Any;
+            for child in definition.contains() {
+                units = units.max(self.validate_member(definition, child)?);
+            }
+            units
+        };
         self.active.remove(name);
-        self.supported.insert(name.to_owned(), valid);
-        valid
+        self.validated.insert(name.to_owned(), units);
+        Some(units)
     }
 
-    fn supports_member(
+    fn validate_member(
         &mut self,
         definition: &CompositeResourceDefinition,
         child: &ResourceSpec,
-    ) -> bool {
+    ) -> Option<OpaqueUnits> {
         crate::instrumentation::record_deterministic_work(1);
         if child.guard().is_some() {
-            return false;
+            return None;
         }
-        match child.term() {
+        let units = match child.term() {
+            ResourceTerm::Token { name, .. } if name != ResourceFact::ALLOCATION_RESOURCE_NAME => {
+                OpaqueUnits::Any
+            }
             ResourceTerm::Memory(_)
             | ResourceTerm::Token { .. }
             | ResourceTerm::Completion { .. }
             | ResourceTerm::MutexGuard { .. }
-            | ResourceTerm::Iterated(_) => true,
-            ResourceTerm::Composite { name, .. } => {
-                child.quantity() == &ResourceQuantity::One
-                    && ((name == definition.name() && definition.is_recursive())
-                        || self.supports(name))
+            | ResourceTerm::Iterated(_) => OpaqueUnits::One,
+            ResourceTerm::Composite { name, .. }
+                if name == definition.name() && definition.is_recursive() =>
+            {
+                OpaqueUnits::One
             }
-            _ => false,
-        }
+            ResourceTerm::Composite { name, .. } => self.validate(name)?,
+            _ => return None,
+        };
+        Some(if child.is_view() {
+            OpaqueUnits::Any
+        } else if units == OpaqueUnits::One
+            && matches!(child.quantity(), ResourceQuantity::Count(_))
+        {
+            // Until the coefficient is evaluated there is no proof that
+            // only one copy of the exclusive member would be returned.
+            OpaqueUnits::RequiresOpening
+        } else {
+            units
+        })
     }
 }
 
@@ -1336,9 +1370,10 @@ impl ConstructedReturnBodies {
                 })
         };
         let mut bodies = BTreeMap::new();
+        let mut quantity_bounds = Vec::new();
         let mut families = ReturnFamilies {
             definitions,
-            supported: BTreeMap::new(),
+            validated: BTreeMap::new(),
             active: BTreeSet::new(),
         };
         for occurrence in &evaluated.occurrences {
@@ -1348,6 +1383,13 @@ impl ConstructedReturnBodies {
             else {
                 continue;
             };
+            // Preserve the authored quantity before normalization can combine
+            // equal heads. A zero count is valid and supplies no body.
+            if composition.frames_outputs()
+                && let Some(bound) = support.symbolic_quantity_bound()
+            {
+                quantity_bounds.push(bound);
+            }
             let name = match support.resource() {
                 Resource::Composite { name, .. } => name.as_str(),
                 Resource::Instance(instance) => instance.name(),
@@ -1383,13 +1425,23 @@ impl ConstructedReturnBodies {
                 }
                 continue;
             }
-            // Generic composite expansion never opened field-bearing
-            // instances. Preserve that opacity with the actual instance and
-            // its bindings, without reconstructing any child descriptions.
-            if matches!(support.resource(), Resource::Instance(_)) {
+            // A field-bearing instance stays folded. Its visible, active
+            // counts are facts about the returned fields, not new owners.
+            if let Resource::Instance(instance) = support.resource() {
+                if composition.frames_outputs()
+                    && support.owned_quantity_is_unit()
+                    && !state.is_shared_input(instance.identity())
+                {
+                    quantity_bounds.extend(entry_partition::folded_quantity_bounds(
+                        support,
+                        &evaluated.resources,
+                        state,
+                        definitions,
+                        assumptions,
+                    ));
+                }
                 let mut body = ConstructedReturnBody::opaque(support, occurrence.source);
                 if support.owned_quantity_is_unit()
-                    && let Resource::Instance(instance) = support.resource()
                     && let Some(bounds) = opaque_boundary::construct(
                         instance,
                         definition,
@@ -1425,9 +1477,7 @@ impl ConstructedReturnBodies {
             }
             // A family outside the finite constructor fragment is a bounded
             // refusal, never permission to rediscover a body in a consumer.
-            if !families.supports(name) {
-                return None;
-            }
+            families.validate(name)?;
             let borrowed = composition.body_return().is_some()
                 || composition.restores_entry_borrows()
                     && occurrence.origin == ReturnOwnershipOrigin::EntryBorrow;
@@ -1443,6 +1493,7 @@ impl ConstructedReturnBodies {
                     &mut occurrence.clause.into_iter().collect(),
                     occurrence.clause.is_some(),
                     borrowed,
+                    composition.frames_outputs().then_some(&mut quantity_bounds),
                     &mut admission,
                 )?,
             );
@@ -1450,11 +1501,14 @@ impl ConstructedReturnBodies {
                 admission.finish_group(assumptions);
             }
         }
-        Some(Self(bodies))
+        Some(Self {
+            by_source: bodies,
+            quantity_bounds,
+        })
     }
 
     pub(super) fn transferred_memory_frontier(&self) -> impl Iterator<Item = &ResourceFact> {
-        self.0
+        self.by_source
             .values()
             .flat_map(|body| body.transfers.iter())
             .filter_map(|transfer| {
@@ -1476,6 +1530,7 @@ impl ConstructedReturnBodies {
         path: &mut Vec<usize>,
         planned: bool,
         borrowed: bool,
+        quantity_bounds: Option<&mut Vec<Proposition>>,
         admission: &mut Option<ReturnFrontierAdmission>,
     ) -> Option<ConstructedReturnBody> {
         let (singleton, inserted) = ResourceContext::new_with_equalities(assumptions)
@@ -1498,6 +1553,7 @@ impl ConstructedReturnBodies {
             &mut transfers,
             &mut witnesses,
             &mut folded,
+            quantity_bounds,
             admission,
         )?;
         // Normalize descriptions only after the transfer producer has finished.
@@ -1546,6 +1602,7 @@ impl ConstructedReturnBodies {
         transfers: &mut Vec<CompositeChildTransfer>,
         witnesses: &mut BTreeMap<ResourceOccurrenceId, Vec<ProgramValue>>,
         folded: &mut Vec<(ResourceFact, ResourceOccurrenceId)>,
+        quantity_bounds: Option<&mut Vec<Proposition>>,
         admission: &mut Option<ReturnFrontierAdmission>,
     ) -> Option<(
         ResourceContext,
@@ -1562,6 +1619,15 @@ impl ConstructedReturnBodies {
                 definition.name().cmp(name)
             })
             .ok()?];
+        // Joint consumption at an exit or the callee's frame rule supplies a
+        // held occurrence. Use ordinary unfolding, including its treatment
+        // of a possibly empty count and of pieces that cannot be scaled.
+        let established = admission.as_ref().is_some_and(|a| a.constructed_partition);
+        let source = if established {
+            CompositeBodySource::Held(CompositeRead::State(state))
+        } else {
+            CompositeBodySource::Description(state)
+        };
         let body = construct_composite_resource_body_with_source(
             &context,
             support,
@@ -1569,10 +1635,37 @@ impl ConstructedReturnBodies {
             assumptions,
             Some(selected),
             admission.as_mut(),
-            CompositeBodySource::Description(state),
+            source,
         )
         .ok()?;
+        // A witness chosen to inspect a return is private until its owner
+        // explicitly opens it. A view likewise lends no owned quantities.
+        let mut quantity_bounds =
+            quantity_bounds.filter(|_| support.is_own() && definition.witnesses().is_empty());
         if !body.opened {
+            // Only a raw description still owes its separation proof.
+            // A proved zero has no footprint even under an undecided guard.
+            if !established
+                && let Some(units) = support.owned_quantity_stored()
+                && !support.has_proven_zero_quantity(assumptions)
+            {
+                match families.validate(name)? {
+                    OpaqueUnits::Any => {}
+                    OpaqueUnits::One
+                        if assumptions.signed_constant_known_equal_view(units.operand_view())
+                            == Some(1) => {}
+                    _ => return None,
+                }
+            }
+            if let Some(bounds) = quantity_bounds {
+                bounds.extend(entry_partition::folded_quantity_bounds(
+                    support,
+                    &context,
+                    state,
+                    definitions,
+                    assumptions,
+                ));
+            }
             folded.push((support.clone(), parent));
             return Some((body.expanded, Vec::new(), Vec::new()));
         }
@@ -1594,10 +1687,15 @@ impl ConstructedReturnBodies {
         let mut context = body.expanded;
         let mut viewed_children = Vec::new();
         for (index, (fact, child_source)) in body.occurrences.into_iter().enumerate() {
+            if let Some(bounds) = quantity_bounds.as_deref_mut()
+                && let Some(bound) = fact.symbolic_quantity_bound()
+            {
+                bounds.push(bound);
+            }
             let member = body.first_member + index;
             let spec = &definition.contains()[member];
-            if definition.payloads.is_some() && !families.supports_member(definition, spec) {
-                return None;
+            if definition.payloads.is_some() {
+                families.validate_member(definition, spec)?;
             }
             path.push(member);
             if fact.is_view() {
@@ -1690,6 +1788,7 @@ impl ConstructedReturnBodies {
                     transfers,
                     witnesses,
                     folded,
+                    quantity_bounds.as_deref_mut(),
                     admission,
                 )?;
             }
@@ -1703,7 +1802,7 @@ impl ConstructedReturnBodies {
         source: ResourceOccurrenceId,
         fact: &ResourceFact,
     ) -> Option<&ConstructedReturnBody> {
-        let body = self.0.get(&source);
+        let body = self.by_source.get(&source);
         assert!(
             !matches!(
                 fact.resource(),
@@ -1715,14 +1814,14 @@ impl ConstructedReturnBodies {
     }
 
     pub(super) fn has_open_body(&self, source: ResourceOccurrenceId) -> bool {
-        self.0
+        self.by_source
             .get(&source)
             .is_some_and(|body| body.folded.is_empty())
     }
 
     #[cfg(test)]
     pub(super) fn get(&self, source: ResourceOccurrenceId) -> Option<&ConstructedReturnBody> {
-        self.0.get(&source)
+        self.by_source.get(&source)
     }
 }
 

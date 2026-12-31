@@ -355,8 +355,8 @@ fn state_free_condition(condition: &super::SpecProposition) -> bool {
 }
 
 /// The atomic child has fixed storage. Each opening may also transfer
-/// tokens and an initialized prefix at a fixed base. Only the sampled
-/// field can determine its extent, never a load of the protected bytes.
+/// tokens and either a prefix or units of a fixed footprint. The sample
+/// determines the extent or count independently of the protected bytes.
 pub(super) fn supports_shared_input(
     name: &str,
     definitions: &[CompositeResourceDefinition],
@@ -384,13 +384,37 @@ pub(super) fn supports_shared_input(
     let [(field, _)] = schema.fields() else {
         return false;
     };
-    let mut prefix = false;
+    let mut storage = false;
     if !definition.contains.iter().all(|spec| {
-        if let super::ResourceTerm::Memory(segment) = spec.term() {
-            if prefix {
+        if let super::ResourceTerm::Composite { name, arguments, .. } = spec.term() {
+            if storage {
                 return false;
             }
-            prefix = true;
+            storage = true;
+            // The sample chooses the number of units. One unit names
+            // fixed, initialized storage independently of that sample.
+            return spec.access() == super::ResourceAccessMode::Own
+                && matches!(spec.quantity(), super::ResourceQuantity::Count(super::ProgramExpression::Variable(count))
+                    if count.source_name() == field)
+                && arguments.iter().all(|argument| matches!(argument.as_program(),
+                    Some(super::ProgramExpression::Variable(name))
+                    if definition.parameters().iter().any(|p| p.binding_name() == name)))
+                && lookup(name).is_some_and(|body| {
+                    !body.is_sealed() && body.has_argument_direct_body()
+                        && body.contains().iter().all(|member| {
+                            member.memory_segment().is_some_and(|segment| {
+                                !segment.uninitialized && matches!(
+                                    (constant(&segment.start), constant(&segment.end)),
+                                    (Some(start), Some(end)) if start < end)
+                            })
+                        })
+                });
+        }
+        if let super::ResourceTerm::Memory(segment) = spec.term() {
+            if storage {
+                return false;
+            }
+            storage = true;
             return spec.access() == super::ResourceAccessMode::Own
                 && spec.quantity() == &super::ResourceQuantity::One
                 && !segment.uninitialized

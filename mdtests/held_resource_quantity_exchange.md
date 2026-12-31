@@ -1,13 +1,18 @@
 # A held atomic field counts an ordinary memory resource
 
-The old field has no explicit lower bound in either contract. Exchange
-returns exactly the old units. Release supplies one unit for the new value.
+Exchange returns exactly the old units. The caller can use the count's
+lower bound without an extra postcondition on `exchange`. Release supplies
+one unit for the new value.
 
 ```c filename=exchange.c
 #include <stdatomic.h>
 
 int exchange(atomic_int *p, int *data, int desired) {
     return atomic_exchange(p, desired);
+}
+
+int relay(atomic_int *p, int *data, int desired) {
+    return exchange(p, data, desired);
 }
 
 void unlock(atomic_int *p, int *data) {
@@ -42,6 +47,20 @@ int32 exchange(atomic_int* p, int32* data, int32 desired) {
     let { result: r } = step(atomic_exchange, { c: a });
     have r == old(s.c.value);
     let s = fold(spin(p, data), { c: a });
+    step();
+    close();
+}
+
+int32 relay(atomic_int* p, int32* data, int32 desired) {
+    owns s: spin(p, data);
+    requires desired == 0 or desired == 1;
+    consumes desired of payload(data);
+    produces result of payload(data);
+    ensures result == old(s.c.value);
+    ensures s.c.value == desired;
+} by {
+    let { result: r } = step(exchange, { s: s });
+    have 0 <= r;
     step();
     close();
 }
