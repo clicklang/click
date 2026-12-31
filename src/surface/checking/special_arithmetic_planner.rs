@@ -183,11 +183,11 @@ pub(super) fn plan_special_arithmetic(
     None
 }
 
-pub(in crate::surface) fn special_plan_to_surface(
+pub(in crate::surface) fn special_plan_to_surface<P: Clone>(
     plan: &KernelPlan,
-    premises: &[SyntaxProposition],
+    premises: &[P],
     goal: &SyntaxProposition,
-) -> SpecializedCompositionPlan {
+) -> SpecializedCompositionPlan<P> {
     let nodes = plan
         .nodes
         .iter()
@@ -291,10 +291,10 @@ fn cited_premise_indices(node: &mut SpecialArithmeticNode) -> Vec<&mut usize> {
 /// every candidate fact; a certificate that listed the unused ones would
 /// require each to be exactly available again when it is rechecked, though
 /// the proof never depends on them.
-fn cited_premises_only(
-    premises: &[SyntaxProposition],
+fn cited_premises_only<P: Clone>(
+    premises: &[P],
     mut nodes: Vec<SpecialArithmeticNode>,
-) -> (Vec<SyntaxProposition>, Vec<SpecialArithmeticNode>) {
+) -> (Vec<P>, Vec<SpecialArithmeticNode>) {
     let mut cited = vec![false; premises.len()];
     for node in &mut nodes {
         for index in cited_premise_indices(node) {

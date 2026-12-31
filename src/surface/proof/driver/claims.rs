@@ -3833,11 +3833,8 @@ fn apply_post_execution_arithmetic_using<'a>(
             })?;
         match plan {
             ArithmeticPlan::Special(plan) => {
-                let certificate = crate::surface::checking::special_plan_to_surface(
-                    &plan,
-                    surface_premises,
-                    surface_goal,
-                );
+                let certificate =
+                    crate::surface::checking::special_plan_to_surface(&plan, &pairs, surface_goal);
                 let plan = &certificate;
                 return crate::surface::proof::ProofSearch::apply_specialized_composition(
                     focused, plan,
