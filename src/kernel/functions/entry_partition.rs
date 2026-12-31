@@ -17,7 +17,7 @@ pub fn admit_declared_entry_resources(
 ) -> Result<(ResourceContext, Vec<Proposition>), RuntimeError> {
     // Borrow setup compares an authored view with the flat owners, and opens
     // a viewed resource one level for it. Deeper bodies are compared here.
-    let mut deep_views = written
+    let deep_views = written
         .iter()
         .map(|input| &input.fact)
         .filter(|fact| fact.is_view() && views_a_nested_resource(fact, definitions))
@@ -32,37 +32,6 @@ pub fn admit_declared_entry_resources(
     }
     // No unrelated caller frame participates in raw body evaluation.
     let state = state.clone().with_resource_context(descriptions.clone());
-    let body_assumptions = assumptions
-        .clone()
-        .allow_symbolic_contract_loads()
-        .prefer_symbolic_external_loads()
-        .project_held_resource_body();
-    enum Work {
-        Clause(ResourceFact, bool, usize, Naming),
-        EndBody(String),
-    }
-    /// Whether a clause is read through a hidden name some body binds. Such a
-    /// name is chosen here, so its ranges are not part of the raw partition.
-    #[derive(Clone, Copy, PartialEq)]
-    enum Naming {
-        Written,
-        ThroughWitness,
-    }
-    // Keep the original heads: normalization may already have joined two
-    // identical written clauses into one stored head with quantity two.
-    let mut pending = written
-        .iter()
-        .enumerate()
-        .rev()
-        .filter(|(_, clause)| {
-            clause.fact.is_own()
-                && matches!(
-                    clause.fact.resource(),
-                    Resource::Composite { .. } | Resource::Instance(_)
-                )
-        })
-        .map(|(source, clause)| Work::Clause(clause.fact.clone(), false, source, Naming::Written))
-        .collect::<Vec<_>>();
     // Retain the section producer's flat partition. Only newly elaborated
     // body descriptions need admission beside it; never readmit that prefix.
     let heads = descriptions
@@ -82,12 +51,139 @@ pub fn admit_declared_entry_resources(
             .without_exact_representation_for_occurrence(occurrence)
             .expect("the producer selected an actual declared head");
     }
+    let mut entry = EntryFootprint {
+        written,
+        specs,
+        deep_views,
+        memory: Vec::new(),
+        owned_leaves: Vec::new(),
+    };
+    let quantity_bounds = project_held_bodies(
+        written.iter().map(|clause| &clause.fact),
+        &state,
+        definitions,
+        assumptions,
+        Some(&mut entry),
+    )?;
+    let EntryFootprint {
+        deep_views,
+        memory,
+        mut owned_leaves,
+        ..
+    } = entry;
+    if !owned_leaves.is_empty() {
+        let authored = written
+            .iter()
+            .map(|input| &input.fact)
+            .filter(|fact| fact.is_view());
+        check_owner_view_overlap(
+            &owned_leaves,
+            authored,
+            written,
+            &state,
+            definitions,
+            assumptions,
+        )?;
+    }
+    if !deep_views.is_empty() {
+        // A held resource keeps what it views unchanged: `fold` stores a view
+        // only when something does, and a call withholds the owner while the
+        // resource is out. So no caller supplies an owner of it as well.
+        owned_leaves.extend(
+            written
+                .iter()
+                .enumerate()
+                .filter(|(_, clause)| clause.fact.memory_own_range().is_some())
+                .map(|(source, clause)| (clause.fact.clone(), source)),
+        );
+        check_owner_view_overlap(
+            &owned_leaves,
+            deep_views.iter(),
+            written,
+            &state,
+            definitions,
+            assumptions,
+        )?;
+    }
+    frontier
+        .install_established_partition(memory, assumptions)
+        .map_err(resource_context_runtime_error)?;
+    Ok((descriptions, quantity_bounds))
+}
+
+/// Only raw entry descriptions need their leaves admitted. A framed
+/// return already established separation, including the caller's frame.
+struct EntryFootprint<'a> {
+    written: &'a [CheckedResourceFact],
+    specs: &'a [ResourceSpec],
+    deep_views: Vec<ResourceFact>,
+    memory: Vec<ResourceFact>,
+    owned_leaves: Vec<(ResourceFact, usize)>,
+}
+
+/// A folded owner can supply facts about a single unit, including its
+/// named children, without materializing the combined quantities.
+pub(super) fn folded_quantity_bounds(
+    owner: &ResourceFact,
+    outputs: &ResourceContext,
+    state: &ExecutionState,
+    definitions: &[CompositeResourceDefinition],
+    assumptions: &PureFactContext,
+) -> Vec<Proposition> {
+    let post = state.clone().with_resource_context(outputs.clone());
+    // A body that cannot be read until an explicit opening contributes
+    // no implicit facts. Its ownership is unchanged.
+    project_held_bodies(
+        std::iter::once(owner),
+        &post,
+        definitions,
+        assumptions,
+        None,
+    )
+    .unwrap_or_default()
+}
+
+/// Follow only selected, active owners. Keep each clause's bound before
+/// normalization, even when equal heads would be combined.
+fn project_held_bodies<'a>(
+    roots: impl DoubleEndedIterator<Item = &'a ResourceFact> + ExactSizeIterator,
+    state: &ExecutionState,
+    definitions: &[CompositeResourceDefinition],
+    assumptions: &PureFactContext,
+    mut entry: Option<&mut EntryFootprint<'_>>,
+) -> Result<Vec<Proposition>, RuntimeError> {
+    let body_assumptions = assumptions
+        .clone()
+        .allow_symbolic_contract_loads()
+        .prefer_symbolic_external_loads()
+        .project_held_resource_body();
+    enum Work {
+        Clause(ResourceFact, bool, usize, Naming),
+        EndBody(String),
+    }
+    /// Whether a clause is read through a hidden name some body binds. Such a
+    /// name is chosen here, so its ranges are not part of the raw partition.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Naming {
+        Written,
+        ThroughWitness,
+    }
+    // Keep the original heads: normalization may already have joined two
+    // identical written clauses into one stored head with quantity two.
+    let mut pending = roots
+        .enumerate()
+        .rev()
+        .filter(|(_, fact)| {
+            fact.is_own()
+                && matches!(
+                    fact.resource(),
+                    Resource::Composite { .. } | Resource::Instance(_)
+                )
+        })
+        .map(|(source, fact)| Work::Clause(fact.clone(), false, source, Naming::Written))
+        .collect::<Vec<_>>();
     let mut active = BTreeSet::new();
-    let mut memory = Vec::new();
     let mut quantity_bounds = Vec::new();
-    // Every range an owned input holds. The views its bodies keep join
-    // `deep_views`.
-    let mut owned_leaves = Vec::new();
     while let Some(work) = pending.pop() {
         let (fact, inherited_multiple, source, naming) = match work {
             Work::EndBody(name) => {
@@ -98,26 +194,34 @@ pub fn admit_declared_entry_resources(
         };
         crate::instrumentation::record_deterministic_work(1);
         if fact.is_view() {
-            deep_views.push(fact);
+            if let Some(entry) = entry.as_deref_mut() {
+                entry.deep_views.push(fact);
+            }
             continue;
         }
         if !fact.is_own() || !fact.has_proven_positive_quantity(assumptions) {
             continue;
         }
         let multiple = inherited_multiple
-            || fact.owned_quantity_stored().is_some_and(|quantity| {
-                crate::kernel::quantity_comparison_holds_views(
-                    assumptions,
-                    MachineIntegerType::Int32,
-                    CompareRelation::GreaterThan,
-                    [
-                        quantity.operand_view(),
-                        MachineOperandView::Shared(&crate::kernel::KernelTerm::int32_literal(1)),
-                    ],
-                )
-            });
+            || entry.is_some()
+                && fact.owned_quantity_stored().is_some_and(|quantity| {
+                    crate::kernel::quantity_comparison_holds_views(
+                        assumptions,
+                        MachineIntegerType::Int32,
+                        CompareRelation::GreaterThan,
+                        [
+                            quantity.operand_view(),
+                            MachineOperandView::Shared(&crate::kernel::KernelTerm::int32_literal(
+                                1,
+                            )),
+                        ],
+                    )
+                });
         let name = match fact.resource() {
             Resource::Memory(range) => {
+                let Some(entry) = entry.as_deref_mut() else {
+                    continue;
+                };
                 let format = if range.has_wide_bounds() {
                     MachineIntegerType::UInt64
                 } else {
@@ -140,9 +244,9 @@ pub fn admit_declared_entry_resources(
                         right: Box::new(range.clone()),
                     });
                 }
-                owned_leaves.push((fact.clone(), source));
+                entry.owned_leaves.push((fact.clone(), source));
                 if naming == Naming::Written {
-                    memory.push(fact);
+                    entry.memory.push(fact);
                 }
                 continue;
             }
@@ -156,14 +260,23 @@ pub fn admit_declared_entry_resources(
             continue;
         }
         let index = definitions
-            .binary_search_by(|definition| definition.name().cmp(name))
+            .binary_search_by(|definition| {
+                crate::instrumentation::record_deterministic_work(1);
+                definition.name().cmp(name)
+            })
             .map_err(|_| {
                 RuntimeError::FunctionContract("entry resource has no declared body".into())
             })?;
         let definition = &definitions[index];
+        // A return projects no private witness and needs no hidden ranges.
+        if entry.is_none() && !definition.witnesses().is_empty() {
+            continue;
+        }
         let mut evaluation = match fact.resource() {
-            Resource::Instance(instance) => instance_body_evaluation(&state, instance, definition)
-                .map_err(|message| RuntimeError::FunctionContract(message.into()))?,
+            Resource::Instance(instance) => {
+                instance_body_evaluation(state, instance, definition)
+                    .map_err(|message| RuntimeError::FunctionContract(message.into()))?
+            }
             Resource::Composite { arguments, .. } => {
                 if definition.has_model_fields() {
                     // A field-bearing body has no native frontier until its
@@ -171,7 +284,7 @@ pub fn admit_declared_entry_resources(
                     continue;
                 }
                 let mut evaluation = ExecutionState::at_point(&state.program_point())
-                    .with_resource_context(descriptions.clone());
+                    .with_resource_context(state.resources().clone());
                 if arguments.len() != definition.parameters().len() {
                     return Err(RuntimeError::TypeMismatch);
                 }
@@ -246,9 +359,13 @@ pub fn admit_declared_entry_resources(
         // payload belongs to an opening, never to the entry partition.
         // In particular it must not obscure an alias of the child with
         // an ordinary memory input at the same address.
-        let shared_root = written[source]
-            .section_index
-            .and_then(|index| specs.get(index))
+        let shared_root = entry
+            .as_ref()
+            .and_then(|entry| {
+                entry.written[source]
+                    .section_index
+                    .and_then(|index| entry.specs.get(index))
+            })
             .is_some_and(|spec| {
                 spec.instance_access() == crate::kernel::InstanceAccess::Shared
                     && spec.contained_definition_name() == Some(name)
@@ -271,8 +388,7 @@ pub fn admit_declared_entry_resources(
         } else {
             naming
         };
-        // Evaluate raw clauses without first constructing/normalizing a held
-        // body. The one frontier admission below establishes their partition.
+        // Evaluate written occurrences together, without normalization.
         let children = evaluate_resource_clauses_against_whole_section(
             &evaluation,
             &evaluation,
@@ -327,44 +443,7 @@ pub fn admit_declared_entry_resources(
             pending.push(Work::Clause(child.fact, multiple, source, naming));
         }
     }
-    if !owned_leaves.is_empty() {
-        let authored = written
-            .iter()
-            .map(|input| &input.fact)
-            .filter(|fact| fact.is_view());
-        check_owner_view_overlap(
-            &owned_leaves,
-            authored,
-            written,
-            &state,
-            definitions,
-            assumptions,
-        )?;
-    }
-    if !deep_views.is_empty() {
-        // A held resource keeps what it views unchanged: `fold` stores a view
-        // only when something does, and a call withholds the owner while the
-        // resource is out. So no caller supplies an owner of it as well.
-        owned_leaves.extend(
-            written
-                .iter()
-                .enumerate()
-                .filter(|(_, clause)| clause.fact.memory_own_range().is_some())
-                .map(|(source, clause)| (clause.fact.clone(), source)),
-        );
-        check_owner_view_overlap(
-            &owned_leaves,
-            deep_views.iter(),
-            written,
-            &state,
-            definitions,
-            assumptions,
-        )?;
-    }
-    frontier
-        .install_established_partition(memory, assumptions)
-        .map_err(resource_context_runtime_error)?;
-    Ok((descriptions, quantity_bounds))
+    Ok(quantity_bounds)
 }
 
 /// Whether `fact` is a resource whose body holds another resource.

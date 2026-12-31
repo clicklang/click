@@ -102,7 +102,12 @@ pub(in crate::kernel) fn open_shared_instance(
     let marker = definition
         .contains
         .iter()
-        .any(|spec| spec.memory_segment().is_some())
+        .any(|spec| {
+            matches!(
+                spec.term(),
+                ResourceTerm::Memory(_) | ResourceTerm::Composite { .. }
+            )
+        })
         .then(|| budget.allocate_kernel_variable())
         .transpose()
         .map_err(|_| "could not allocate a fresh shared memory version")?;
@@ -159,6 +164,124 @@ pub(in crate::kernel) fn close_shared_instance(
     )?;
     result.state.shared_opening = None;
     Ok(result)
+}
+
+/// A unit needs every byte in its footprint. Check flat owners with
+/// the ordinary partition index and select a folded owner by block.
+/// Only definite overlap with a positive owner implies a zero sample.
+pub(super) fn excludes_unit(
+    frame: &ResourceContext,
+    memory: &[ResourceFact],
+    definitions: &[CompositeResourceDefinition],
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Result<bool, &'static str> {
+    const UNKNOWN: &str = "cannot establish separation of shared memory";
+    if frame
+        .checked_frontier_boundary_conflict(memory, assumptions)
+        .map_err(|_| UNKNOWN)?
+        .is_some()
+    {
+        return Ok(true);
+    }
+    for range in memory.iter().filter_map(ResourceFact::memory_own_range) {
+        if range.is_unnamed_footprint() {
+            return Err(UNKNOWN);
+        }
+        let Some(owner) = frame.sole_folded_owner_in_block(&range.base().base)? else {
+            continue;
+        };
+        if owner.has_proven_zero_quantity(assumptions) {
+            continue;
+        }
+        // A conditional or recursive footprint can overestimate the
+        // bytes actually owned. It cannot justify an empty sample.
+        let Resource::Composite { name, .. } = owner.resource() else {
+            return Err(UNKNOWN);
+        };
+        if !definitions
+            .binary_search_by(|d| d.name().cmp(name))
+            .is_ok_and(|i| definitions[i].has_argument_direct_body())
+        {
+            return Err(UNKNOWN);
+        }
+        for held in
+            checked_owned_memory_ranges(owner, definitions, state, assumptions).ok_or(UNKNOWN)?
+        {
+            if held.is_unnamed_footprint() {
+                return Err(UNKNOWN);
+            }
+            if crate::kernel::primitives::contract_entry_memory_overlap(&held, range, assumptions) {
+                return owner
+                    .has_proven_positive_quantity(assumptions)
+                    .then_some(true)
+                    .ok_or(UNKNOWN);
+            }
+            if !held.base().blocks_proven_distinct(range.base())
+                && !candidate_memory_ranges_proven_separate(&held, range, assumptions)
+            {
+                return Err(UNKNOWN);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Interference may supply a new owner even when the callee took no
+/// corresponding input. Check its memory against the retained caller frame.
+pub(super) fn check_returned_memory(
+    frame: &ResourceContext,
+    kept: &CallKeptOwnership,
+    body: &mixed_return_resources::ConstructedReturnBody,
+    interface: &FunctionContractInterface,
+    state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Result<(), RuntimeError> {
+    let mut memory = Vec::new();
+    for piece in body.escrow_boundary() {
+        if piece.memory_own_range().is_some() {
+            memory.push(piece);
+        } else if let Resource::Composite { name, .. } = piece.resource()
+            && !piece.has_proven_zero_quantity(assumptions)
+            && interface
+                .composite_resource_definition(name)
+                .is_some_and(CompositeResourceDefinition::has_argument_direct_body)
+        {
+            // A symbolic quantity can stay folded. Reserve the footprint of
+            // one possible unit without granting access to any of its bytes.
+            let ranges = checked_owned_memory_ranges(
+                &piece,
+                interface.composite_resource_definitions(),
+                state,
+                assumptions,
+            )
+            .ok_or_else(|| {
+                RuntimeError::FunctionContract("unknown shared return footprint".into())
+            })?;
+            memory.extend(ranges.into_iter().map(ResourceFact::own_memory));
+        }
+    }
+    if excludes_unit(
+        frame,
+        &memory,
+        interface.composite_resource_definitions(),
+        state,
+        assumptions,
+    )
+    .map_err(|message| RuntimeError::FunctionContract(message.into()))?
+        || memory
+            .iter()
+            .filter_map(ResourceFact::memory_own_range)
+            .any(|range| {
+                kept.member_holding(&range.start_pointer(), range.element_width(), assumptions)
+                    .is_some()
+            })
+    {
+        return Err(RuntimeError::FunctionContract(
+            "a shared call cannot produce memory still held by its caller".into(),
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

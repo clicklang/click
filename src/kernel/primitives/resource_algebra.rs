@@ -4187,18 +4187,35 @@ impl ResourceContext {
         })
     }
 
+    /// Distinguish an empty block from an ambiguous selection when a
+    /// caller needs evidence that no retained folded owner overlaps.
+    pub(in crate::kernel) fn sole_folded_owner_in_block(
+        &self,
+        block: &AddressBase,
+    ) -> Result<Option<&ResourceFact>, &'static str> {
+        crate::instrumentation::record_deterministic_work(1);
+        let Some(entries) = self
+            .storage
+            .index
+            .owned_composites_by_argument_block
+            .get(block)
+        else {
+            return Ok(None);
+        };
+        if entries.len() != 1 {
+            return Err("cannot establish separation from multiple folded owners");
+        }
+        Ok(Some(
+            self.fact(*entries.iter().next().expect("one indexed owner")),
+        ))
+    }
+
     /// Select a sole folded owner with a pointer argument in the block.
     pub(in crate::kernel) fn unique_owned_composite_with_argument_block(
         &self,
         block: &AddressBase,
     ) -> Option<&ResourceFact> {
-        crate::instrumentation::record_deterministic_work(1);
-        let entries = self
-            .storage
-            .index
-            .owned_composites_by_argument_block
-            .get(block)?;
-        (entries.len() == 1).then(|| self.fact(*entries.iter().next().expect("one indexed owner")))
+        self.sole_folded_owner_in_block(block).ok().flatten()
     }
 
     /// Identify a uniform folded frame eligible for projecting retirement by
@@ -18221,8 +18238,8 @@ impl ResourceFact {
     }
 
     /// This piece of one unit's body, as `units` of that unit hold it: a view
-    /// is shared, a count is multiplied. `None` for memory, which has no
-    /// second copy, and for a product with no known value.
+    /// is shared, a count is multiplied. Only declared resources carry
+    /// counts. In particular, memory and exclusive rights have no second copy.
     pub fn in_units(
         &self,
         units: &StoredMachineTerm,
@@ -18233,7 +18250,9 @@ impl ResourceFact {
         };
         match self {
             Self::Own(resource, each) if known(units) != Some(1) => {
-                if matches!(resource, Resource::Memory(_)) {
+                if !matches!(resource, Resource::Token { name, .. } | Resource::Composite { name, .. }
+                    if name != Self::ALLOCATION_RESOURCE_NAME)
+                {
                     return None;
                 }
                 let count = if self.owned_quantity_is_unit() {
