@@ -34,7 +34,7 @@ OTHERS
 
 - On an earlier `master` with #8328: the fast gate passes (11,711 tests); fact-stability has 0 failing; raise-lower has 22 failing of 171,844, none in the new mdtests. Clippy and `rustfmt` pass on this head.
 - 9,453 generated programs, against a build of #8325: no correct one is lost, and 6 more wrong ones are refused.
-SECOND
+- 688 `design/` and `examples/` files give the same result as an earlier `master`.
 
 **Not run.** The nightly suite.
 

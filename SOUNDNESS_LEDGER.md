@@ -5297,3 +5297,4 @@ generated in resource bodies. Speed not measured.
 - 09:11 (real, 12-31): 3: 7,000 more programs on the byte steps, no hole, none lost. Panic on master: owed_guard_paths, 'an undecided guard's negation should be consistent' (byte step back by (unsigned long)n with n < 0) -> 3 fixes it after 7's grids.
 - 09:22 (real, 12-31): call case 347bc7a25d (1), read, + master 856bd063ae = 42a6bfa84d in p-call; Clippy + sweep running; text pr-call-case.md; 23 attacks it after 592, then #7710. Session 1 is then done.
 - 09:32 (real, 12-31): 592 ac3461acaa: 7's full round clean (gate 11,711; raise-lower 22; 9,453: 0 lost, 6 more wrong refused); read; + master = 80998c70b8 in p-nam, checks queued after p-call; waits for 3 and 23.
+- 09:49 (real, 12-31): p-call 42a6bfa84d clean (waits for 23's attack). p-nam 80998c70b8 clean: Clippy ok, 688 same, five wrong mdtests refused that master accepts (waits for 3 and 23; OTHERS to fill in pr-nested-names.md).
