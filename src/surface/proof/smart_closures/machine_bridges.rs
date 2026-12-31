@@ -1174,8 +1174,17 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     else {
                         continue;
                     };
-                    // A final arm equation can already discharge the goal.
-                    let equality = equation.cite_premise(equality, "conditional arm equation")?;
+                    // A joined `have` reports its exact claim first, even if
+                    // the fact was already known. Keep the written operands
+                    // for expansion and use the checked claim for the rewrite.
+                    let equality = CitedPremise {
+                        kernel: equation
+                            .checked_facts()
+                            .first()
+                            .expect("a joined `have` reports its claim")
+                            .clone(),
+                        spelling: equality,
+                    };
                     if equation.focused_discharged() {
                         sources.push(equality);
                         return Ok(Some((equation, sources)));
@@ -1183,9 +1192,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     // A Boolean conditional equated with a literal arm lowers to
                     // its bare guard, which may be no equation to rewrite by.
                     let Some(rewritten) = attempt::candidate_outcome(
-                        equation
-                            .driver()
-                            .apply_step(ProofStep::Rewrite(equality.spelling.clone())),
+                        equation.driver().apply_cited_rewrite(&equality),
                     )?
                     else {
                         continue;
