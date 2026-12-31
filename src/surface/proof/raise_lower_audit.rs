@@ -241,16 +241,6 @@ pub(super) fn classify(original: &KernelProposition, lowered: &KernelProposition
     }
 }
 
-/// Whether the lowered form is one condition fact with the original: the
-/// same proposition, or one every availability path accepts for it
-/// ([`condition_polarity_equivalent`](super::condition_polarity_equivalent)).
-/// Wider than [`RoundTrip::Same`] and [`RoundTrip::Polarity`], which report
-/// representation changes.
-pub(super) fn denotes_same_fact(original: &KernelProposition, lowered: &KernelProposition) -> bool {
-    crate::kernel::fact_stability::same_up_to_binders(original, lowered)
-        || super::condition_polarity_equivalent(lowered, original)
-}
-
 /// Appends one audit line: the outcome, the role (`fact` or `goal`), the
 /// census kind, the claim, the tactic, the origin (`written` or `smart`),
 /// the original proposition's diagnostic rendering, the raised form, for
@@ -346,11 +336,13 @@ mod tests {
             KernelProposition::Not(Box::new(compare(CompareRelation::GreaterEqual, true))),
         ] {
             assert_eq!(classify(&below, &flipped), RoundTrip::Polarity);
-            assert!(denotes_same_fact(&below, &flipped));
+            assert!(super::super::condition_polarity_equivalent(
+                &flipped, &below
+            ));
         }
         let other = compare(CompareRelation::LessEqual, true);
         assert_eq!(classify(&below, &other), RoundTrip::Differs);
-        assert!(!denotes_same_fact(&below, &other));
+        assert!(!super::super::condition_polarity_equivalent(&other, &below));
     }
 
     /// A declining route's reason is the record's reason only when nothing
@@ -4211,6 +4203,35 @@ void keep(struct pair* p) {
             .unwrap_or_else(|| panic!("{lines:#?}"));
         assert_eq!(equality[0], "same", "{equality:?}");
         assert!(equality[7].contains("p->first"), "{equality:?}");
+    }
+
+    #[test]
+    fn a_saved_signed_read_compares_the_address_at_its_own_type() {
+        let source = r#"
+verifying "word.c";
+void update(int64 *p, int32 *q) {
+    owns *p;
+    requires *p == (address(q) as int64);
+    ensures true;
+} by {
+    step_until(function.exit);
+    have old(*p) == (address(q) as int64) by close();
+    close();
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(
+                source,
+                &[("word.c", "void update(int64 *p, int32 *q) { *p = 0; }")],
+            )
+            .unwrap();
+        });
+        let equality = lines
+            .iter()
+            .map(|line| line.split('\t').collect::<Vec<_>>())
+            .find(|fields| fields[2] == "condition:Compare(int64 ==)" && fields[4] == "have")
+            .unwrap_or_else(|| panic!("{lines:#?}"));
+        assert_eq!(equality[0], "same", "{equality:?}");
     }
 
     #[test]

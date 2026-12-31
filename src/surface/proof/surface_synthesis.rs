@@ -5440,23 +5440,10 @@ fn synthesize_surface_atomic_proposition(
                         bound_variables,
                     )?
                 }
-                // An address is written unsigned, `p as uint64`, but beside a
-                // typed `load<int64>(..)` it keeps that read's signedness.
+                // Spell the address once. Its neighbor can determine
+                // the word interpretation after both operands are ready.
                 crate::kernel::KernelTermNode::IntegerAddress { .. }
-                    if relation == CompareRelation::Equal
-                        && (!matches!(
-                            sibling.root().node(),
-                            crate::kernel::KernelTermNode::MemoryLoad { .. }
-                        ) || raise_operand_word(
-                            None,
-                            sibling,
-                            parameter_binding,
-                            state,
-                            bound_variables,
-                        )
-                        .is_some_and(|read| {
-                            spelled_load_type(&read) != Some(ProgramType::Int64)
-                        })) =>
+                    if relation == CompareRelation::Equal =>
                 {
                     raise_kernel_term(
                         &root.with_machine_observation_type(MachineIntegerType::UInt64),
@@ -5618,6 +5605,27 @@ fn synthesize_surface_atomic_proposition(
         }
     }
     if wide_equality && !unsigned_equality {
+        // A signed load beside address(p) would be converted to uint64.
+        // Interpret the address at the read's type instead. Work from the
+        // operands already raised here, including an old or recorded read.
+        use crate::kernel::KernelTermNode::{IntegerAddress, MemoryLoad};
+        let pair = match (left.root().node(), right.root().node()) {
+            (MemoryLoad { .. }, IntegerAddress { .. }) => Some((&surface_left, &mut surface_right)),
+            (IntegerAddress { .. }, MemoryLoad { .. }) => Some((&surface_right, &mut surface_left)),
+            _ => None,
+        };
+        if let Some((read, address)) = pair {
+            let ty = match read_inside_selector(read) {
+                SyntaxTerm::Index(base, _) => {
+                    address_equality_operand_type(base, parameter_binding, state)
+                        .and_then(|ty| ty.pointee_type())
+                }
+                other => spelled_load_type(other),
+            };
+            if ty == Some(ProgramType::Int64) {
+                *address = synthesize_observation_operand(address.clone(), ProgramType::Int64)?;
+            }
+        }
         // A signed conditional or negative literal keeps its interpretation when its neighbor's
         // declared type is unsigned. An explicit cast ties the spelling to
         // the comparison's signed operands.
@@ -12741,12 +12749,20 @@ fn spelled_load_type(expression: &SyntaxTerm) -> Option<ProgramType> {
     }
 }
 
-/// The type a raised read reads its cell at, wherever it reads.
-pub(super) fn spelled_read_type(expression: &SyntaxTerm) -> Option<ProgramType> {
-    match expression {
-        SyntaxTerm::At { expression, .. } => spelled_read_type(expression),
-        expression => spelled_load_type(expression),
+/// A saved read has the same declared type as the place inside its selector.
+fn read_inside_selector(mut expression: &SyntaxTerm) -> &SyntaxTerm {
+    while let SyntaxTerm::Old(inner)
+    | SyntaxTerm::At {
+        expression: inner, ..
+    } = expression
+    {
+        expression = inner;
     }
+    expression
+}
+
+pub(super) fn spelled_read_type(expression: &SyntaxTerm) -> Option<ProgramType> {
+    spelled_load_type(read_inside_selector(expression))
 }
 
 /// The pointee type of a pointer place's declaration, when `address` is a

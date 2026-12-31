@@ -3886,7 +3886,7 @@ impl<'a> Proof<'a> {
 
     /// Runs `raise` with the names, states and scopes that raise a kernel
     /// form at this proof's context.
-    fn with_structural_raising<T>(
+    pub(in crate::surface::proof) fn with_structural_raising<T>(
         &self,
         raise: impl FnOnce(&super::surface_synthesis::RaisingSite<'_>) -> Option<T>,
     ) -> Option<T> {

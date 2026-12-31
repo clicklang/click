@@ -1091,6 +1091,31 @@ lower the result to rediscover the proposition. Written inputs, including
 a replay of the expansion, still go through ordinary lowering. A change of
 scope, such as loop export, can require a separate check of meaning.
 
+A proof `if` lowers the condition once. Its opposite flips the polarity of a
+condition or wraps another proposition in one kernel negation. A `cases`
+step passes the disjunction it established to the splitter. The kernel still
+requires complementary arms or an available disjunction. Anchoring a
+condition at another program point requires checking its meaning there.
+
+An implicit step proof opens the prepared proposition with the producer's
+introductions at the input state. For a call, the source metadata distinguishes
+a complete instantiated clause from a separate evaluation check. Only the
+complete clause can use the clause's introduction chain. A generated
+definedness clause has a contract position even though it has no written
+requirement ordinal. It carries the same record of separate guards as a
+written clause. Earlier evaluation requirements still belong to the step.
+A recorded conjunction used to spell a member opens the whole conjunction.
+A written `requires` entry supplies new input and is checked where it appears.
+
+A loop successor receives the common typed facts from the exit join. Filter
+them by the enclosing scope's names and read points, retaining the original
+propositions. A written claim naming an exact member of the intersection
+already has evidence on every path. A new claim must hold in each exit's
+own state. Its interpretation there can differ from the joined one even with
+one exit, since the successor can have a new memory point. Repeated declarations
+in sibling arms share a candidate only in the enclosing scope, after excluding
+references to private binders.
+
 When publishing a selected fact, the driver opens one `have` scope. A
 proposition selected in the current scope already has its kernel form. A
 new spelling with a different program point gets its first interpretation
@@ -1117,8 +1142,9 @@ lowering records that it was written as a range
 `intro`'s scope and the goal's raised spelling read that record.
 `close()`'s frame rule takes its code regions from the kernel goal's
 reads and memory states (the recorded point that names each read, and the
-region that wrote the memory it reads) and selects a resource field by
-lowering the goal's raised spelling. `intro` takes the binder name and sort from
+region that wrote the memory it reads). It checks preservation of the
+selected observation directly. Explicit transport still checks the source
+and any selected field. `intro` takes the binder name and sort from
 the introduction record and the kernel universal. A rename, a shadowed
 binder, a parameter type or a goal without a recorded origin can require
 the binder's structural spelling. A freshened binder keeps the written
