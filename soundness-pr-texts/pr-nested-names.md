@@ -26,7 +26,7 @@ Design check
 
 **What is refused now.** Two more groups of programs, written separately and compared with earlier versions of `master`:
 
-- In the first, 227 wrong programs that `master` accepts are refused. The correct ones stay accepted, including those with a pointer exactly at the end of the block or just before it. 114 more programs are refused; each states an impossible distance of 2^63 bytes between two pointers.
+- In the first, 227 wrong programs that `master` accepts are refused. 114 more programs are refused. 104 of them state an impossible distance of 2^63 bytes between two pointers. The other 10 are correct: a pointer at the exact end of the freed block, where a live neighbour begins, read from a field only after the call, with a store to another object before the call. (Corrected after the merge: this said that no such program was lost.)
 - In the second (12,403 programs), 776 more wrong ones are refused. 128 correct ones are refused too, all of one kind: a pointer one past the end of a live object, stated to be where the freed block starts. `docs/concepts/undefined-behavior.md` lists that limit, and `master` refuses such a program already where the resource states the fact directly.
 - No wrong program is newly accepted in either.
 
