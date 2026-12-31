@@ -73,7 +73,9 @@ pub use functions::{
     remember_opened_composite,
 };
 pub use functions::{borrowed_range_keeps_initialization, returned_range_is_initialized};
-pub use functions::{held_range_is_written, range_is_stated_defined, with_unwritten_range};
+pub use functions::{
+    held_objects_are_written, held_range_is_written, range_is_stated_defined, with_unwritten_range,
+};
 pub use resource_description::{ResourceDescription, ResourceReference};
 pub use thread_confinement::propagate_body_reach;
 mod iterated;

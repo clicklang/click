@@ -259,6 +259,7 @@ pub use contracts::PreparedCompositeResourceDefinitions;
 pub use contracts::{InterfaceDifference, InterfacePart};
 pub(crate) use contracts::{MarkedEnsure, PopulationEnsureMarks};
 mod symbolic_layout;
+pub(crate) use symbolic_layout::PlaceInLayout;
 pub use symbolic_layout::{
     AccessExtent, LayoutOffset, LayoutSize, SymbolicField, SymbolicLayoutName,
     layout_term_spelling, layout_term_spelling_with,
@@ -412,7 +413,7 @@ mod object_padding;
 mod observed_population_families;
 pub(crate) use heap_effective_types::HeapEffectiveTypes;
 pub(crate) use initialized_bytes::InitializedBytes;
-pub use object_padding::ObjectPadding;
+pub use object_padding::{ObjectPadding, UnsizedObject};
 pub(in crate::kernel) use object_padding::{
     PaddedObjectMap, map_padded_objects, padded_starts, padded_starts_entering,
 };

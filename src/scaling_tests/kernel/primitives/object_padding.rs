@@ -178,3 +178,125 @@ fn a_bounded_index_is_placed_beside_any_number_of_facts() {
         }
     }
 }
+
+#[test]
+fn a_struct_of_many_unknown_values_is_asked_about_in_linear_work() {
+    // `fields` values of eight unknown bytes, each before a four-byte field.
+    let work = |fields: u32, unrelated: u64| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let spans = (0..fields).map(|field| (12 * field, 8)).collect();
+        let padding = ObjectPadding::with_opaque(None, 12 * fields, spans).unwrap();
+        let start = parameter(77_000);
+        let mut memory = SymbolicMemory::new();
+        for id in 0..unrelated {
+            memory = memory.with_object_padding(&parameter(78_000 + id), Some(1), &padding);
+        }
+        memory = memory.with_object_padding(&start, Some(1), &padding);
+        let facts = PureFactContext::new();
+        crate::instrumentation::measure_deterministic_work(|| {
+            for field in 0..fields {
+                assert_eq!(padding.claimed_bytes(12 * field, 8), []);
+                let plain = padding.claimed_bytes(12 * field + 8, 4);
+                assert_eq!(plain, [(12 * field + 8, 4)]);
+                let at = start.offset_by_bytes(12 * field + 8);
+                assert!(!memory.may_meet_opaque_value(&at, 4, &facts));
+                assert!(memory.may_meet_opaque_value(&at, 5, &facts) || field + 1 == fields);
+            }
+        })
+        .1
+    };
+    let (one, two) = (work(1, 1), work(2, 1));
+    for fields in [16, 64, 256] {
+        assert!(
+            work(fields, 1) <= one + (two - one) * (fields as usize - 1),
+            "{fields}"
+        );
+    }
+    for unrelated in [16, 256] {
+        assert_eq!(work(4, unrelated), work(4, 1), "{unrelated}");
+    }
+}
+
+#[test]
+fn stores_over_a_recorded_value_leave_no_record() {
+    let ty = AlgebraicType::primitive(TypeApplication::new("padding::Eight".into(), vec![]));
+    let layout = crate::kernel::ValueLayout {
+        size: 8,
+        alignment: 4,
+    };
+    let _layouts = crate::kernel::ValueLayouts::new([(ty.clone(), layout)])
+        .unwrap()
+        .enter();
+    let value = ProgramType::Parameter(TypeParameterName::of(&ty));
+    let work = |stores: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let padding = ObjectPadding::with_opaque(None, 12, vec![(0, 8)]).unwrap();
+        let start = parameter(79_000);
+        let mut memory = SymbolicMemory::new().with_object_padding(&start, None, &padding);
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            for store in 0..stores {
+                memory.open_opaque_value(&start.offset_by_bytes(12 * store), value);
+            }
+        });
+        let held = memory.heap.padded_objects.get(&start).unwrap();
+        assert_eq!(held.len(), 1);
+        work
+    };
+    let one = work(1);
+    for stores in [16, 64, 256] {
+        assert!(work(stores) <= one * stores as usize, "{stores}");
+    }
+}
+
+#[test]
+fn a_store_does_not_walk_the_values_stored_beside_it() {
+    let work = |fields: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let start = parameter(80_000);
+        let mut memory = SymbolicMemory::new();
+        for field in 0..fields {
+            memory = stored(&memory, &start, 12 * field, 8);
+        }
+        let facts = PureFactContext::new();
+        crate::instrumentation::measure_deterministic_work(|| {
+            memory = stored(&memory, &start, 12 * fields, 8);
+            let last = start.offset_by_bytes(12 * fields);
+            assert!(memory.may_meet_opaque_value(&last.offset_by_bytes(7), 1, &facts));
+            assert!(!memory.may_meet_opaque_value(&last.offset_by_bytes(8), 4, &facts));
+        })
+        .1
+    };
+    let few = work(8);
+    for fields in [64, 512, 4096] {
+        assert!(work(fields) <= few + few / 2, "{fields}");
+    }
+}
+
+#[test]
+fn a_loop_end_asks_only_about_the_values_the_body_stored() {
+    let work = |unrelated: u32, stores: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let facts = PureFactContext::new();
+        let mut head = SymbolicMemory::new();
+        for object in 0..unrelated {
+            head = stored(&head, &parameter(83_000 + u64::from(object)), 0, 8);
+        }
+        let mut end = head.clone();
+        for object in 0..stores {
+            end = stored(&end, &parameter(82_000 + u64::from(object)), 0, 8);
+        }
+        assert_eq!(head.unknown_values_since(&head, &facts).count(), 0);
+        crate::instrumentation::measure_deterministic_work(|| {
+            let new = end.unknown_values_since(&head, &facts).count();
+            assert_eq!(new, stores as usize);
+        })
+        .1
+    };
+    let few = work(8, 1);
+    for unrelated in [64, 512, 4096] {
+        assert!(work(unrelated, 1) <= few + few / 2, "{unrelated}");
+    }
+    for stores in [16, 64, 256] {
+        assert!(work(8, stores) <= few * stores as usize, "{stores}");
+    }
+}
