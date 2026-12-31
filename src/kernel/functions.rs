@@ -5989,7 +5989,7 @@ fn execute_verified_function_applications_with_suspension(
                 .filter(|input| !input.moves_intact(interface))
                 .map(|input| &input.fact)
         };
-        let given_up = blocks_of_folds(
+        let given_up = blocks_by_case(
             consumed().filter(|fact| !owns_only_definite_blocks(fact, definitions)),
             definitions,
             &entry_state,
@@ -5997,7 +5997,7 @@ fn execute_verified_function_applications_with_suspension(
         );
         if !given_up.is_empty() {
             let unowned = blocks_left_unowned(
-                given_up,
+                given_up.iter().map(FoldBlock::to_owned_block).collect(),
                 allocations_given_up(
                     consumed(),
                     interface.composite_resource_definitions(),
@@ -6012,7 +6012,7 @@ fn execute_verified_function_applications_with_suspension(
                 &assumptions_with_path_context(&effective_assumptions, &facts, &obligations),
             );
             post_state.note_possibly_freed(with_other_names(
-                unowned,
+                with_names_in_case(unowned, &given_up, &effective_assumptions),
                 held_when_called,
                 Some(&transfer.caller_resources_after_requirements),
                 &effective_assumptions,
@@ -13131,11 +13131,11 @@ mod block_names_in_bodies;
 use block_names_in_bodies::BlockNamesInBodies;
 mod given_up_folds;
 pub(in crate::kernel) use given_up_folds::{
-    AllocationsByAddress, KeptByLoop, allocations_given_up, at_equal_fields, blocks_by_case,
-    blocks_held, blocks_left_unowned, blocks_no_owner_may_hide, blocks_not_shown_held,
-    blocks_of_folds, blocks_others_may_free, describe_after_marks, equal_to_result,
-    folds_given_back, held_with_given, owns_only_definite_blocks, with_fold_facts,
-    with_other_names,
+    AllocationsByAddress, FoldBlock, KeptByLoop, allocations_given_up, at_equal_fields,
+    blocks_by_case, blocks_held, blocks_left_unowned, blocks_no_owner_may_hide,
+    blocks_not_shown_held, blocks_of_folds, blocks_others_may_free, describe_after_marks,
+    equal_to_result, folds_given_back, held_with_given, owns_only_definite_blocks, with_fold_facts,
+    with_names_in_case, with_other_names,
 };
 mod heap_retirement;
 pub(in crate::kernel) use heap_retirement::{
