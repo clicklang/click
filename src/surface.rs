@@ -8568,14 +8568,19 @@ impl ContractSegment {
     /// Whether the segment is a whole object of a symbolic layout, its end
     /// that layout's `sizeof`: a range of bytes, whatever its base's type.
     pub(crate) fn spans_symbolic_object(&self) -> bool {
-        self.end
-            .machine_word(crate::kernel::MachineIntegerType::UInt64)
-            .is_some_and(|word| {
-                matches!(
-                    crate::kernel::SymbolicLayoutName::of_operand(word),
-                    Some((_, None))
-                ) || crate::kernel::TypeParameterName::of_size_operand(word).is_some()
-            })
+        self.unsized_object().is_some()
+    }
+
+    /// The object of [`Self::spans_symbolic_object`].
+    pub(crate) fn unsized_object(&self) -> Option<crate::kernel::UnsizedObject> {
+        let word = self
+            .end
+            .machine_word(crate::kernel::MachineIntegerType::UInt64)?;
+        match crate::kernel::SymbolicLayoutName::of_operand(word) {
+            Some((layout, None)) => Some(crate::kernel::UnsizedObject::Struct(layout)),
+            _ => crate::kernel::TypeParameterName::of_size_operand(word)
+                .map(crate::kernel::UnsizedObject::of),
+        }
     }
 
     /// Whether the segment is the whole object of an abstract type, `*p`.
@@ -10421,13 +10426,12 @@ pub enum SignedArithmeticStep {
     },
 }
 
-/// Checked pointer and finite-float arithmetic rules. The premise vector is
-/// the exact source premise slice consumed by the certificate; node indices
-/// refer only to that vector and the flat node list as documented by the
-/// parser/printer.
+/// Premise indices refer to the selected inputs in this plan. A surface
+/// plan stores spellings. During search, select the checked propositions
+/// and their spellings together so renumbering cannot separate them.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SpecializedCompositionPlan {
-    pub premises: Vec<SyntaxProposition>,
+pub struct SpecializedCompositionPlan<P = SyntaxProposition> {
+    pub premises: Vec<P>,
     pub nodes: Vec<SpecialArithmeticNode>,
     pub conclusion: usize,
 }

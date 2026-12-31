@@ -4407,12 +4407,25 @@ fn pointer_offset_by_elements_paths(
     let mut guards = Vec::new();
     let mut owed = Vec::new();
 
+    // A pointer the program may move over its whole allocation (a byte cast,
+    // or `void *` arithmetic) is judged by its exact byte position, and a
+    // position nothing shows is refused. A specification's `p + i` only
+    // names an address.
+    let executed = !assumptions.claims_member_coverage()
+        && !assumptions.should_assume_entry_clause_spans()
+        && !crate::kernel::eval::SpecificationAccessScope::is_active();
+    let executed_bytes = executed
+        && displaces
+        && !state.memory().has_block(&checked.base)
+        && assumptions.pointer_domain(&value) == crate::kernel::assumptions::PointerDomain::Root;
+
     // Pointer offsets are exact i64 terms, but the source index is a signed
     // int32. Once a pointer has a known element index, the next addition must
     // stay in that signed domain when its next operand is also int32. A
     // wide operand needs a wide addition guard instead. This catches the cumulative case
     // `data + INT_MAX + 1`, even though each individual source operand is a
-    // valid int32.
+    // valid int32. A byte position judged exactly owes no such bound: the pointer
+    // may have come here in larger elements, whose byte count fits no int32.
     // An unsigned 64-bit operand decided to be at most `INT_MAX` cannot
     // overflow the sum with a signed 32-bit index, so it owes no guard:
     // the guard below reads the operand as signed, which order facts over
@@ -4423,6 +4436,7 @@ fn pointer_offset_by_elements_paths(
         && index != written_zero
         && offset.written_literal_bits() != Some((MachineIntegerType::Int32, 0))
         && !small_unsigned
+        && !executed_bytes
     {
         let index_view = MachineOperandView::Shared(&index);
         let condition = if wide {
@@ -4454,18 +4468,6 @@ fn pointer_offset_by_elements_paths(
     // been materialized in the byte map yet. Let that explicit memory range
     // extend the concrete materialization bound; it is still only consulted
     // when the result (including a range endpoint) is provably in the range.
-    //
-    // A pointer the program may move over its whole allocation (a byte cast,
-    // or `void *` arithmetic) is judged by its exact byte position, and a
-    // position nothing shows is refused. A specification's `p + i` only
-    // names an address.
-    let executed = !assumptions.claims_member_coverage()
-        && !assumptions.should_assume_entry_clause_spans()
-        && !crate::kernel::eval::SpecificationAccessScope::is_active();
-    let executed_bytes = executed
-        && displaces
-        && !state.memory().has_block(&checked.base)
-        && assumptions.pointer_domain(&value) == crate::kernel::assumptions::PointerDomain::Root;
     // Any other pointer asks first for the range an access there would use: one
     // lookup, also when the range is written over an equal pointer. Under the
     // pointer's own name a call may have given back only a part of the object.
@@ -5219,6 +5221,17 @@ fn address_base_bounds(
     {
         return Some(guards);
     }
+    // One byte index from a known place is bounded itself; the sum would owe
+    // that it fits an int32. Two indices may cancel, which the sum shows.
+    if claim
+        && byte_width == 1
+        && block_size.word32_constant().is_some()
+        && let [_] = crate::kernel::reasoning::offset_atoms_and_constant(&pointer.offset)
+            .0
+            .as_slice()
+    {
+        return byte_block_bounds(pointer, block_size);
+    }
 
     let offset = if byte_width == 1 {
         shared_byte_offset_from_pointer_offset(&pointer.offset)
@@ -5809,7 +5822,8 @@ fn integer_position_order(
 
 /// The held range that bounds a byte position formed from `operand`, whatever
 /// its element width: the one range based at the operand, or else at its
-/// object's start, or else at the one pointer a fact equates with the operand.
+/// object's start, or else at the one pointer a fact equates with the operand, or
+/// at that pointer's object's start.
 /// Each is a lookup in the base index; where several ranges share a base none
 /// is chosen, and the rest of the block is not read.
 fn exact_held_range_membership(
@@ -5845,7 +5859,7 @@ fn exact_held_range_membership(
     }
     let mut aliases = assumptions.exact_pointer_aliases(operand);
     if let (Some(alias), None) = (aliases.next(), aliases.next())
-        && let Some(range) = single(alias)
+        && let Some(range) = single(alias).or_else(|| single(&alias.object_base()))
         && assumptions.access_provenance_matches_bytes(value.access_provenance(), operand, 0, range)
         && let Some(displacement) = position.offset_from_base(operand)
     {
@@ -6300,8 +6314,9 @@ fn apply_pointer_formation_guards(
 /// The refused paths `guards` owe on a path with `facts`, without assuming
 /// the guards on that path: one path per guard the facts leave open,
 /// carrying the guard's negation under `refusal`. A guard the facts decide
-/// as required owes nothing. `None` when the facts decide a guard against
-/// its required value, so the path itself is refused.
+/// as required owes nothing, and neither does one whose negation they refute.
+/// `None` when the facts decide a guard against its required value, so the
+/// path itself is refused.
 ///
 /// This differs from a formation guard of a block with a recorded size,
 /// which the normal path assumes: the normal path here keeps exactly the
@@ -6321,13 +6336,18 @@ fn owed_guard_paths(
             Some(_) => return None,
             None => {
                 let mut refused_facts = facts.persistent_facts();
-                add_arithmetic_branch_fact(
+                // Adding a fact can decide more than the query above. A negation
+                // that contradicts the path leaves nothing to refuse there.
+                if add_arithmetic_branch_fact(
                     &mut refused_facts,
                     assumptions,
                     guard.condition,
                     !guard.value,
                 )
-                .expect("an undecided guard's negation should be consistent");
+                .is_none()
+                {
+                    continue;
+                }
                 refused.push(ExpressionPath {
                     outcome: ExpressionOutcome::UndefinedBehavior(refusal.clone()),
                     facts: refused_facts,

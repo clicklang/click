@@ -6021,6 +6021,8 @@ impl SymbolicMemory {
         declaration.declared_class = declared_class
             .or_else(|| crate::kernel::effective_type::CAccessClass::of_kernel_type(program_type));
         std::sync::Arc::make_mut(&mut self.blocks).insert(block.clone(), declaration);
+        let object = Address::new(block.clone(), AddressOffset::constant(0));
+        self.open_opaque_value(&object, program_type);
         record_memory_derivation(&mut self, MemoryDerivation::BlockDeclared { base, block });
         self
     }
@@ -6759,7 +6761,7 @@ impl SymbolicMemory {
         assumptions: &PureFactContext,
         kept: &ResourceContext,
     ) -> Result<Self, InvalidFree> {
-        let names = crate::kernel::eval::names_before_kept_calls(pointer, kept, assumptions);
+        let names = crate::kernel::eval::names_before_kept_calls(pointer, assumptions);
         self.free_heap_block_and_owned_pointer_frames(pointer, assumptions, kept, names)
             .map(|(memory, _)| memory)
     }
@@ -7614,35 +7616,46 @@ impl SymbolicMemory {
     /// symbolic aliases, this looks up one block's key range, so an ordinary
     /// comparison or cast costs O(log n) plus that block's freed entries. A
     /// symbolic block that is not itself recorded as freed answers `None`.
+    ///
+    /// A block recorded at a distance from its base, as `r + 1` where a fact says
+    /// `r + 1 == p`, can lie beside the object at that base. A pointer at the
+    /// start or end of such a block is not held by this alone; see
+    /// [`Self::deallocated_heap_allocation_equal_to`].
     pub(in crate::kernel) fn deallocated_heap_allocation_holding(
         &self,
         pointer: &Address,
         assumptions: &PureFactContext,
     ) -> Option<Address> {
         let freed = &self.heap.deallocated_allocations;
-        Self::heap_allocation_reaching(freed, pointer, false, assumptions)
+        if freed.is_empty() {
+            return None;
+        }
+        let candidates = AliasCandidates::only_block(&pointer.base);
+        Self::heap_allocations_reaching(&candidates, freed, pointer, false, assumptions)
+            .find(|(base, size)| {
+                base.offset.as_const() == Some(0)
+                    || base.base == AddressBase::ExternalArgument
+                    || FreedPlace::of(pointer, base, size.as_ref(), assumptions)
+                        .is_some_and(|place| !place.start && !place.end)
+            })
+            .map(|(base, _)| base.clone())
     }
 
     /// [`Self::deallocated_heap_allocation_holding`] for `blocks`, where one named from
     /// `pointer` also reaches it by ending there, or by a size that is not
     /// constant, if `at_end` is set. A live object can have that address.
-    fn heap_allocation_reaching(
-        blocks: &HashedOrdMap<Address, Option<AllocationSize>>,
-        pointer: &Address,
+    /// `candidates` are those of the pointer's own block.
+    fn heap_allocations_reaching<'a>(
+        candidates: &'a AliasCandidates,
+        blocks: &'a HashedOrdMap<Address, Option<AllocationSize>>,
+        pointer: &'a Address,
         at_end: bool,
-        assumptions: &PureFactContext,
-    ) -> Option<Address> {
-        if blocks.is_empty() {
-            return None;
-        }
-        let candidates = AliasCandidates::only_block(&pointer.base);
-        let mut visited = 0usize;
-        let found = candidates
-            .entries(blocks)
-            .find(|(base, size)| {
-                visited += 1;
-                let bytes = size.as_ref().and_then(AllocationSize::constant_bytes);
-                heap_allocation_may_contain_pointer(base, pointer, assumptions)
+        assumptions: &'a PureFactContext,
+    ) -> impl Iterator<Item = (&'a Address, &'a Option<AllocationSize>)> + 'a {
+        candidates.entries(blocks).filter(move |(base, size)| {
+            crate::instrumentation::record_deterministic_work(1);
+            let bytes = size.as_ref().and_then(AllocationSize::constant_bytes);
+            heap_allocation_may_contain_pointer(base, pointer, assumptions)
                     // The block may start at a place written from `pointer`.
                     || base
                         .offset_from_base(pointer)
@@ -7653,10 +7666,7 @@ impl SymbolicMemory {
                                     low >= i64::from(!at_end) - i64::from(size)
                                 })
                         })
-            })
-            .map(|(base, _)| base.clone());
-        crate::instrumentation::record_deterministic_work(visited);
-        found
+        })
     }
 
     /// [`Self::deallocated_heap_allocation_holding`] for a pointer that a
@@ -7704,31 +7714,29 @@ impl SymbolicMemory {
         assumptions: &PureFactContext,
         is_live: impl Fn(FreedPlace) -> bool,
     ) -> Option<Address> {
+        if blocks.is_empty() {
+            return None;
+        }
         self.retain_freed_allocations(assumptions);
         let (spellings, complete) = assumptions.equality_graph.freed_spellings(pointer);
+        let is_not_live = |place: FreedPlace| !is_live(place);
         spellings
             .iter()
             .find_map(|spelling| {
-                let base = Self::heap_allocation_reaching(blocks, spelling, true, assumptions)?;
-                let size = blocks.get(&base)?;
-                let by = spelling.offset_from_base(&base);
-                let bounds = by
-                    .as_ref()
-                    .and_then(|by| assumptions.indexed_byte_displacement(by));
-                let size = size.as_ref();
-                let bytes = size.and_then(AllocationSize::constant_bytes).map(i64::from);
-                let outside = bounds
-                    .is_some_and(|(low, high)| high < 0 || bytes.is_some_and(|size| low > size));
-                let place = FreedPlace {
-                    start: bounds == Some((0, 0)),
-                    end: match (bounds, bytes) {
-                        (Some((low, _)), Some(size)) => low >= size,
-                        _ => by.is_some_and(|by| {
-                            size.is_some_and(|size| size.is_displacement(&by, assumptions))
-                        }),
-                    },
+                let candidates = AliasCandidates::only_block(&spelling.base);
+                // A caller's pointers all share one base, so the first block written
+                // from the same pointer is the one asked. Few share another base.
+                let asked = match spelling.base {
+                    AddressBase::ExternalArgument => 1,
+                    _ => usize::MAX,
                 };
-                (!outside && !is_live(place)).then_some(base)
+                Self::heap_allocations_reaching(&candidates, blocks, spelling, true, assumptions)
+                    .take(asked)
+                    .find(|(base, size)| {
+                        FreedPlace::of(spelling, base, size.as_ref(), assumptions)
+                            .is_some_and(&is_not_live)
+                    })
+                    .map(|(base, _)| base.clone())
             })
             .or_else(|| {
                 let unplaced = FreedPlace::default();
@@ -8832,6 +8840,10 @@ impl SymbolicMemory {
             others.iter().map(|memory| &memory.heap.sealed_allocations),
         )
         .map_err(|base| format!("interface arms disagree on allocation size at {base:?}"))?;
+        let known_bytes = super::object_padding::join_known_bytes(
+            &first.heap.known_bytes,
+            others.iter().map(|memory| &memory.heap.known_bytes),
+        );
 
         let uninitialized_allocations = union_of_arm_sets(
             &first.heap.uninitialized_allocations,
@@ -9054,6 +9066,7 @@ impl SymbolicMemory {
             uninitialized_objects,
             dropped_objects,
             padded_objects,
+            known_bytes,
             initialized,
             zeroed_allocations,
             zeroed_prefix_allocations,
@@ -9287,6 +9300,11 @@ impl SymbolicMemory {
             }
             initialization => (&[][..], initialization),
         };
+        // A copy may bring such values with it. What its clauses claim written
+        // is recorded after this.
+        if initialization.is_some() && !self.heap.known_bytes.is_empty() {
+            Arc::make_mut(&mut self.heap).known_bytes = Default::default();
+        }
         match initialization {
             Some(CallInitialization::Forget(spans)) => {
                 for (start, bytes) in spans {
@@ -10873,6 +10891,7 @@ impl SymbolicMemory {
         self.retains_written_cells |= value.keeps_written_machine_producer();
         std::sync::Arc::make_mut(&mut self.cells).insert_retained(pointer.clone(), value.clone());
         self.write_padding_under_every_name(&pointer, value.byte_width(), context);
+        self.open_opaque_value(&pointer, value.program_type());
         if !self.heap.initialized.partial_map().is_empty() {
             Arc::make_mut(&mut self.heap)
                 .initialized

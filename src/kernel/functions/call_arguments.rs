@@ -1041,7 +1041,8 @@ pub(in crate::kernel) fn prepare_external_aggregate_arguments(
             &slot,
             layout,
         )
-        .with_block(slot.base.clone(), layout.size());
+        .with_block(slot.base.clone(), layout.size())
+        .with_opaque_values_of(&slot, layout);
         state.set_memory(memory);
         state
             .locals
@@ -1272,7 +1273,8 @@ fn bind_program_function_arguments_impl(
                 callee_state
                     .memory()
                     .clone()
-                    .with_block(slot.base.clone(), layout.size()),
+                    .with_block(slot.base.clone(), layout.size())
+                    .with_opaque_values_of(&slot, layout),
             );
             callee_state.locals.set_aggregate_object_at(
                 parameter.binding_name().clone(),
@@ -1456,7 +1458,8 @@ pub(super) fn bind_contract_arguments(
                 callee_state
                     .memory()
                     .clone()
-                    .with_block(slot.base.clone(), layout.size()),
+                    .with_block(slot.base.clone(), layout.size())
+                    .with_opaque_values_of(&slot, layout),
             );
             callee_state.locals.set_aggregate_object_at(
                 parameter.binding_name().clone(),

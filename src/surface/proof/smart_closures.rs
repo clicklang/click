@@ -925,6 +925,26 @@ impl<'a> Proof<'a> {
 }
 
 impl CitedPremise {
+    fn from_pair((kernel, spelling): &(Proposition, SyntaxProposition)) -> Self {
+        Self {
+            kernel: kernel.clone(),
+            spelling: spelling.clone(),
+        }
+    }
+
+    /// A joined `have` reports the checked claim first, including when it
+    /// was already known and did not add a fact. Its spelling is for expansion.
+    pub(super) fn from_have(proof: &Proof<'_>, spelling: SyntaxProposition) -> Self {
+        Self {
+            kernel: proof
+                .checked_facts()
+                .first()
+                .expect("a joined `have` reports its claim")
+                .clone(),
+            spelling,
+        }
+    }
+
     /// An endpoint of a type or arithmetic range. Keep the same native
     /// comparison representation that an explicit observation would use.
     pub(in crate::surface::proof) fn integer_bound(
@@ -1594,13 +1614,20 @@ pub(in crate::surface::proof) enum LinearScriptDecline {
     UnsuccessfulSearch(usize),
 }
 
+/// Keep the plan tied to the exact inputs its premise indices select.
+/// An arithmetic reading of a premise is not necessarily its proposition.
+pub(super) struct SignedComposition<'p> {
+    plan: SignedIntervalPlan,
+    premises: &'p [(Proposition, SyntaxProposition)],
+}
+
 impl<'a> Proof<'a> {
-    pub(super) fn signed_plan_to_surface(
+    pub(super) fn signed_plan_to_surface<'p>(
         &self,
         plan: &crate::kernel::proof::signed_arithmetic::SignedArithmeticPlan,
-        premise_pairs: &[(Proposition, SyntaxProposition)],
+        premise_pairs: &'p [(Proposition, SyntaxProposition)],
         surface_goal: &SyntaxProposition,
-    ) -> Option<SignedIntervalPlan> {
+    ) -> Option<SignedComposition<'p>> {
         let weakening_source = match plan.nodes.get(plan.conclusion) {
             Some(SignedArithmeticNode::Add { left, right, .. })
                 if matches!(
@@ -1615,16 +1642,14 @@ impl<'a> Proof<'a> {
             }
             _ => None,
         };
-        let mut used = BTreeSet::new();
-        for node in &plan.nodes {
-            match node {
-                SignedArithmeticNode::Premise { index, .. }
-                | SignedArithmeticNode::DefinedPremise { index, .. } => {
-                    used.insert(*index);
-                }
-                _ => {}
-            }
-        }
+        let used = plan
+            .nodes
+            .iter()
+            .filter_map(|node| match node {
+                SignedArithmeticNode::Premise { index, .. } => Some(*index),
+                _ => None,
+            })
+            .collect::<BTreeSet<_>>();
         // Preserve native typing at the output boundary. Keep the planning
         // surfaces unchanged so transitive chains still match their endpoints.
         let native_result = |value: SyntaxProposition, claim: &SignedArithmeticClaim| match value {
@@ -1648,21 +1673,19 @@ impl<'a> Proof<'a> {
         let mut source_indices = BTreeMap::new();
         let mut generated = Vec::new();
         for original in used {
-            let local = source_indices.len();
-            source_indices.insert(original, local);
-            if plan.nodes.iter().any(|node| {
-                matches!(node, SignedArithmeticNode::Premise { index, .. } if *index == original)
-            }) {
-                let (kernel, surface) = premise_pairs.get(original)?;
-                let surface = native_conclusion(
-                    surface_comparison_with_anchored_operands(surface), kernel,
-                );
-                generated.push(SignedArithmeticStep::Premise {
-                    index: local,
-                    proposition: surface.clone(),
-                    result: surface,
-                });
-            }
+            // The node number is local to this plan. Keep the source index
+            // and spelling of the selected premise, even when the arithmetic
+            // reading widens it or changes its representation.
+            source_indices.insert(original, generated.len());
+            let (kernel, surface) = premise_pairs.get(original)?;
+            generated.push(SignedArithmeticStep::Premise {
+                index: original,
+                proposition: surface.clone(),
+                result: native_conclusion(
+                    surface_comparison_with_anchored_operands(surface),
+                    kernel,
+                ),
+            });
         }
         let mut mapped = Vec::with_capacity(plan.nodes.len());
         let operation_offset = generated.len();
@@ -2028,7 +2051,7 @@ impl<'a> Proof<'a> {
                     // lowered and matched to that complete premise by the checker.
                     premise_pairs.get(*index)?;
                     SignedArithmeticStep::DefinedPremise {
-                        index: *source_indices.get(index)?,
+                        index: *index,
                         term: term(machine_term)?,
                     }
                 }
@@ -2183,9 +2206,12 @@ impl<'a> Proof<'a> {
             };
             generated.push(surface_node);
         }
-        Some(SignedIntervalPlan {
-            nodes: generated,
-            conclusion: *mapped.get(plan.conclusion)?,
+        Some(SignedComposition {
+            plan: SignedIntervalPlan {
+                nodes: generated,
+                conclusion: *mapped.get(plan.conclusion)?,
+            },
+            premises: premise_pairs,
         })
     }
 
@@ -4698,7 +4724,9 @@ fn source_backed_call_requirement_surface(
             }
         },
     );
-    let instance_renames = match step {
+    // An input the map leaves out, as `touch()` leaves out its one held
+    // `item`, is the instance the rule selected.
+    let mut instance_renames = match step {
         ProofStep::StepCall(transport) | ProofStep::UserTactic(transport) => transport
             .binders()
             .iter()
@@ -4719,45 +4747,46 @@ fn source_backed_call_requirement_surface(
                 ))
             })
             .collect::<BTreeMap<_, _>>(),
-        _ => match site
-            .resource_arguments
-            .iter()
-            // Only instance binders these reads reference are renamed.
-            .filter_map(|(binder, identity, actual)| match (identity, actual) {
-                (
-                    crate::kernel::ResourceBinder::Instance(identity),
-                    crate::kernel::ResourceBinder::Instance(actual),
-                ) => Some((binder, *identity, *actual)),
-                _ => None,
-            })
-            .filter(|(_, identity, _)| {
-                referenced_instances.contains(&crate::kernel::InstanceRef::Instance(*identity))
-            })
-            .map(|(binder, identity, actual)| {
-                let name = execution
-                    .presentation
-                    .recorded_states
-                    .scope_names()
-                    .name_of(actual)
-                    .ok_or_else(|| UnnamedCallResource {
-                        callee: site.callee.to_string(),
-                        binder: binder.clone(),
-                    })?;
-                Ok((
-                    binder.clone(),
-                    crate::surface::lowering::InstanceRename {
-                        name: name.to_string(),
-                        identity: identity.into(),
-                        target_identity: Some(actual),
-                    },
-                ))
-            })
-            .collect::<Result<BTreeMap<_, _>, _>>()
-        {
-            Ok(renames) => renames,
-            Err(missing) => return Some(Err(missing)),
-        },
+        _ => BTreeMap::new(),
     };
+    for (binder, identity, actual) in site.resource_arguments.iter() {
+        // Only instance binders these reads reference are renamed.
+        let (
+            crate::kernel::ResourceBinder::Instance(identity),
+            crate::kernel::ResourceBinder::Instance(actual),
+        ) = (identity, actual)
+        else {
+            continue;
+        };
+        if instance_renames.contains_key(binder)
+            || !referenced_instances.contains(&crate::kernel::InstanceRef::Instance(*identity))
+        {
+            continue;
+        }
+        let Some(name) = execution
+            .presentation
+            .recorded_states
+            .scope_names()
+            .name_of(*actual)
+        else {
+            // A call's requirement can still be raised from its goal.
+            if matches!(step, ProofStep::StepCall(_)) {
+                continue;
+            }
+            return Some(Err(UnnamedCallResource {
+                callee: site.callee.to_string(),
+                binder: binder.clone(),
+            }));
+        };
+        instance_renames.insert(
+            binder.clone(),
+            crate::surface::lowering::InstanceRename {
+                name: name.to_string(),
+                identity: (*identity).into(),
+                target_identity: Some(*actual),
+            },
+        );
+    }
 
     let proposition = crate::surface::lowering::substitute_click_proposition_in(
         elaborated.as_ref().unwrap_or(&source_proposition),
@@ -5310,7 +5339,7 @@ mod native_observation_tests {
     use super::*;
     use crate::surface::proof::surface_lowering::count_lowerings;
 
-    fn with_goal(source: &str, test: impl FnOnce(&Proof<'_>, &[CitedPremise])) {
+    pub(super) fn with_goal(source: &str, test: impl FnOnce(&Proof<'_>, &[CitedPremise])) {
         use crate::surface::proof::pure_theorems::{
             lower_pure_theorem_proposition, pure_theorem_context, theorem_requirement_propositions,
         };

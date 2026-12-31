@@ -360,6 +360,13 @@ no range held, the contract states the position, as in
 such as `container_of`'s, back from a member, needs the enclosing struct held or
 its position stated; the member's own bytes do not show it.
 
+A correct step in elements by an `unsigned long` `n` and then in bytes by `(long)n`
+may not find its bound: add `have to_integer(n as int64) == to_integer(n);` and the
+bound over Integers, as in `have to_integer(n) * 3 <= to_integer(k) * 2;`, or step by
+`n` without the cast. A pointer a call returned is judged at the one pointer the
+facts equate it with, in the range at that pointer or at its object's start
+(`mdtests/a_byte_step_back_from_a_returned_end_pointer_stays_in_the_range.md`).
+
 An index between 0 and `n` keeps a byte pointer in `p[0..n]` without the product
 (`mdtests/a_byte_offset_below_an_element_count_stays_in_the_range.md`). For a step
 from a stated position, compare the two offsets over Integers when the bound is
@@ -509,6 +516,27 @@ Such a clause over a struct promises its fields only, so its padding starts
 unwritten too. That is recorded per clause, as the objects' start, stride and
 gaps: an access is placed by its offset modulo the stride, and one that keeps
 to the fields owes nothing, whatever its index.
+
+The same record holds the spans of values whose bytes Click does not know: a
+Rust enum wider than one byte, whose variants may leave bytes unwritten, and a
+value of a type parameter, which may be a padded struct. A store of such a
+value, and a local or by-value input that holds one, records its span too. The
+value is initialized, and a clause at its own type promises only that. A clause
+over its bytes needs `defined` evidence for each of them. This is so for every
+variant: `Some(7)` in an `Option<u32>` writes all eight bytes, and Click does
+not say so.
+
+A loop head stands for every pass. Where a pass may store such a value and a
+clause of the loop names one there, its bytes are unknown at the head. A pass
+that puts one over bytes the head holds as written is refused; declare the
+memory at the value's type in the loop, as `owns *p`.
+
+A call that produces such bytes as written, as `memset` and `memcpy` do, makes
+them known when their offset and length are constants. A clause over them then
+needs no `defined` evidence. They stay known until such a value may be stored
+over them: a store, a clause at the value's own type or a copy. One in any other
+object ends it too, since the two may be the same storage by another name. A
+loop starts with none known, and a join keeps those every path knows.
 
 A contract with a raw view and a raw writable range can move unwritten
 bytes over initialized ones. With a [representation equality](../internals/byte-representation.md#snapshots-and-copies)

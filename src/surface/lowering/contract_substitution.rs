@@ -3477,14 +3477,17 @@ pub(in crate::surface) fn pure_function_result_value(
 /// [`pure_function_parameter_argument`] for an argument whose type is
 /// known: an argument already of the parameter's type needs no conversion,
 /// so the instantiated body reads it as written, `cd(n - 1)` rather than
-/// `cd(n as int32 - 1)`. The conversion is a no-op there, so the lowered body
-/// is the same either way; only its spelling differs.
+/// `cd(n as int32 - 1)`. An argument that does arithmetic keeps the
+/// conversion: the parameter is a machine value, and `(n - 1) as int32 <= 0`
+/// compares that value, while `n - 1 <= 0` compares Integers.
 pub(in crate::surface) fn pure_function_parameter_argument_of_type(
     parameter: &FunctionParameter,
     argument: &SyntaxTerm,
     argument_type: Option<&crate::surface::ClickType>,
 ) -> SyntaxTerm {
-    if argument_type.is_some_and(|argument_type| argument_type == parameter.click_type()) {
+    if argument_type.is_some_and(|argument_type| argument_type == parameter.click_type())
+        && !crate::surface::parser::has_arithmetic_spine(argument)
+    {
         return argument.clone();
     }
     // A `uint8` byte parameter reads unsigned bytes through a signed

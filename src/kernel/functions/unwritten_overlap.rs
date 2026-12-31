@@ -493,7 +493,10 @@ pub(in crate::kernel) fn loop_body_loses_written_padding(
 ) -> bool {
     let memory = head.memory();
     let readable = |at: &Address| !read_may_meet_unwritten_padding(memory, at, 1, assumptions);
-    end.padded_objects_changed_since(memory).any(|objects| {
+    let mut changed = end
+        .padded_objects_changed_since(memory)
+        .filter(|objects| objects.have_gaps());
+    changed.any(|objects| {
         padded_object_spellings(memory, &objects.start, assumptions)
             .iter()
             .any(|start| {
@@ -530,6 +533,56 @@ pub(in crate::kernel) fn loop_body_loses_written_padding(
                         })
                     })
                 })
+            })
+    })
+}
+
+/// Whether a loop body that ends in `end` stored a value whose bytes Click does
+/// not know over bytes the loop's `head` holds as written. As with padding, the
+/// head stands for every pass, and only what it owns can change.
+pub(in crate::kernel) fn loop_body_stores_unknown_bytes(
+    head: &ExecutionState,
+    end: &SymbolicMemory,
+    assumptions: &PureFactContext,
+) -> bool {
+    let memory = head.memory();
+    end.unknown_values_since(memory, assumptions).any(|values| {
+        padded_object_spellings(memory, &values.start, assumptions)
+            .iter()
+            .any(|start| {
+                head.resources()
+                    .owned_memory_ranges_from_root(start)
+                    .any(|range| {
+                        crate::instrumentation::record_deterministic_work(1);
+                        let from = range.start_pointer();
+                        if range
+                            .constant_byte_count()
+                            .is_some_and(|bytes| values.lies_in_another_field(&from, bytes))
+                        {
+                            return false;
+                        }
+                        let bytes = from
+                            .offset_from_base(start)
+                            .and_then(|offset| offset.as_const())
+                            .and_then(|offset| {
+                                let bytes = range.constant_byte_count().unwrap_or(u32::MAX);
+                                values.unwritten_bytes_in(offset, bytes)
+                            });
+                        // Values that cannot be placed in the range may be there.
+                        bytes.is_none_or(|mut bytes| {
+                            bytes.any(|byte| {
+                                let at = start.with_offset(AddressOffset::add(
+                                    start.offset.clone(),
+                                    AddressOffset::constant(byte),
+                                ));
+                                let byte = MemoryRange::of_access(
+                                    &at,
+                                    crate::kernel::AccessExtent::Bytes(1),
+                                );
+                                call_initialization::held_range_is_written(head, &byte, assumptions)
+                            })
+                        })
+                    })
             })
     })
 }

@@ -501,6 +501,22 @@ fn pointer_address_operand(operand: MachineOperandView<'_>) -> Option<&crate::ke
     }
 }
 
+/// The two addresses that `address(p) == address(q)` states equal.
+pub(in crate::kernel) fn stated_equal_addresses(
+    proposition: &crate::kernel::Proposition,
+) -> Option<[&crate::kernel::Address; 2]> {
+    // Equality is stored in one format, whatever the sign.
+    let (_, CompareRelation::Equal, [left, right], true) =
+        proposition.machine_comparison_operands()?
+    else {
+        return None;
+    };
+    Some([
+        pointer_address_operand(left)?,
+        pointer_address_operand(right)?,
+    ])
+}
+
 /// Read a bounded bitwise, shift, unsigned arithmetic, or word cast operand.
 /// Inspect only immediate leaves. Use the established word encoding for
 /// unsigned 32-bit arithmetic.
