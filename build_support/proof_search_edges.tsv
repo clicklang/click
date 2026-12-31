@@ -426,7 +426,6 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_native_goal_b
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_native_goal_by_integer_reading	equality_by_bounds	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_native_goal_by_integer_reading	try_selected_arithmetic	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_operation_identity_closure	prove_operation_identities	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_operation_identity_closure	resolve_solve_premises	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_operation_identity_closure	selected_arithmetic	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_outcome_anchored_increment_order	driver	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_outcome_anchored_increment_order	try_direct_logical_closure	1
