@@ -6,13 +6,15 @@ use super::*;
 /// A declaration supplies descriptions, not held-body expansion evidence:
 /// every written memory occurrence reaches admission, including duplicates.
 /// The admitted entry retains its original folded storage and occurrence IDs.
+/// Return the bounds on counts in the selected bodies beside that storage.
 pub fn admit_declared_entry_resources(
     descriptions: ResourceContext,
     written: &[CheckedResourceFact],
+    specs: &[ResourceSpec],
     state: &ExecutionState,
     definitions: &[CompositeResourceDefinition],
     assumptions: &PureFactContext,
-) -> Result<ResourceContext, RuntimeError> {
+) -> Result<(ResourceContext, Vec<Proposition>), RuntimeError> {
     // Borrow setup compares an authored view with the flat owners, and opens
     // a viewed resource one level for it. Deeper bodies are compared here.
     let mut deep_views = written
@@ -26,7 +28,7 @@ pub fn admit_declared_entry_resources(
         && descriptions.owned_composite_facts().is_empty()
     {
         // Flat clauses already use the section producer's indexed admission.
-        return Ok(descriptions);
+        return Ok((descriptions, Vec::new()));
     }
     // No unrelated caller frame participates in raw body evaluation.
     let state = state.clone().with_resource_context(descriptions.clone());
@@ -34,8 +36,7 @@ pub fn admit_declared_entry_resources(
         .clone()
         .allow_symbolic_contract_loads()
         .prefer_symbolic_external_loads()
-        .assume_entry_clause_spans()
-        .assume_held_resource_domains();
+        .project_held_resource_body();
     enum Work {
         Clause(ResourceFact, bool, usize, Naming),
         EndBody(String),
@@ -83,6 +84,7 @@ pub fn admit_declared_entry_resources(
     }
     let mut active = BTreeSet::new();
     let mut memory = Vec::new();
+    let mut quantity_bounds = Vec::new();
     // Every range an owned input holds. The views its bodies keep join
     // `deep_views`.
     let mut owned_leaves = Vec::new();
@@ -240,13 +242,25 @@ pub fn admit_declared_entry_resources(
         {
             continue;
         }
+        // A shared root reserves the stable child below. Its sampled
+        // payload belongs to an opening, never to the entry partition.
+        // In particular it must not obscure an alias of the child with
+        // an ordinary memory input at the same address.
+        let shared_root = written[source]
+            .section_index
+            .and_then(|index| specs.get(index))
+            .is_some_and(|spec| {
+                spec.instance_access() == crate::kernel::InstanceAccess::Shared
+                    && spec.contained_definition_name() == Some(name)
+            });
+        let contains = if shared_root { &[][..] } else { contains };
         let clauses = contains
             .iter()
             .filter(|clause| {
                 matches!(
                     clause.term(),
                     ResourceTerm::Memory(_) | ResourceTerm::Composite { .. }
-                )
+                ) || matches!(clause.quantity(), ResourceQuantity::Count(_))
             })
             .cloned()
             .collect::<Vec<_>>();
@@ -301,12 +315,17 @@ pub fn admit_declared_entry_resources(
                 }
             }
         }
-        pending.extend(
-            children
-                .into_iter()
-                .rev()
-                .map(|child| Work::Clause(child.fact, multiple, source, naming)),
-        );
+        for child in children.into_iter().rev() {
+            // The *parent* is held, so this count is nonnegative even if the
+            // child has no units. Only a positive count opens the child above.
+            // Keep private witnesses local to their own opening.
+            if naming == Naming::Written
+                && let Some(bound) = child.fact.symbolic_quantity_bound()
+            {
+                quantity_bounds.push(bound);
+            }
+            pending.push(Work::Clause(child.fact, multiple, source, naming));
+        }
     }
     if !owned_leaves.is_empty() {
         let authored = written
@@ -345,7 +364,7 @@ pub fn admit_declared_entry_resources(
     frontier
         .install_established_partition(memory, assumptions)
         .map_err(resource_context_runtime_error)?;
-    Ok(descriptions)
+    Ok((descriptions, quantity_bounds))
 }
 
 /// Whether `fact` is a resource whose body holds another resource.
