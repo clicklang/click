@@ -5336,3 +5336,4 @@ generated in resource bodies. Speed not measured.
 - 14:48 (real, 12-31): #7710 head 13a79c9678 (one line: counted and single takes use the same fold order). Frozen; round on local 73ac9be998. Page losses listed by 14 at 14:48 (extra: x == q or x == s with a contract that keeps one: no way round checked).
 - 14:54 (real, 12-31): 374 opened from f58fd1ad13 (sweep clean, Clippy 0); branch claude/soundness-23-enum-bytes.
 - 15:12 (real, 12-31): 23: #7710 13a79c9678 equal units: 0 of 980 lost when the unit used later is folded first (+370 gained), 195 in random order. 7's 2dd12cbfb1 clean (6,900 programs; ac3461acaa lost 150 of 288 in that shape, now 6, way round ensures b->r == old(b->r)). 23 now: C++/Rust sets on both. #8337 in queue. 593 waits for 3.
+- 15:13 (real, 12-31): 593 opened (e82a02756f, branch claude/soundness-20-store-through-folded): it only refuses more, 23's 6,900 clean with it; 3's last 3 sets only inform about losses.

@@ -34,7 +34,7 @@ Design check
 - The fast gate passes (11,710 tests), and so do the scaling tests (2,669), before the last merge of `master`; Clippy and `rustfmt` pass on this head.
 - 1,769 everyday programs: no verdict differs.
 - About 2,300 random programs with boxes, on earlier builds of this change: one correct program is newly refused. `master` refuses it too without the unrelated store.
-SECOND
+- About 6,900 more programs that free through boxes, on this change together with a follow-up to it: no wrong one is newly accepted.
 - 688 `design/` and `examples/` files give the same result as an earlier `master`.
 
 **Not run.** The nightly suite and the fact-stability audit.
