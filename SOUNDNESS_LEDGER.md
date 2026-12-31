@@ -5321,3 +5321,4 @@ generated in resource bodies. Speed not measured.
 - 12:33 (real, 12-31): #7710: 23's third kind-A find (owns 2 of r(0): both blocks stay usable) and an ordinary loss (struct with two buffers, two calls, contract names one pointer): at 14 with the tagged words; > 2 h or a second ordinary loss by rule -> page may say not ready. 374: loops repaired at 23, push cause being traced.
 - 12:36 (real, 12-31): panic fix b997be7e0a (3): p-pan ddad4bf877 (+ master 3f0f24b4e3), checks running, text pr-panic.md.
 - 12:49 (real, 12-31): #8336 opened (panic fix ddad4bf877).
+- 12:55 (real, 12-31): #7710 attack over (23: 34,000 programs over several heads, 3,100 on 2eaa31e1a4): NOT READY: tagged word via equal word; owns 2 of r(0). Losses: two hidden buffers + two calls (ordinary; way round: name both pointers), r(0) twice by two clauses, swap of offset pointers (none), equal resources folded last (7 of 1,300). At 14. 374: both causes repaired, tests + sweep next.
