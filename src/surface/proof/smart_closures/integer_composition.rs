@@ -1355,7 +1355,9 @@ fn written_arithmetic_operands(
                 break match (operation, root) {
                     (Binary::Add, SyntaxTerm::Add(a, b))
                     | (Binary::Subtract, SyntaxTerm::Subtract(a, b))
-                    | (Binary::Multiply, SyntaxTerm::Multiply(a, b)) => {
+                    | (Binary::Multiply, SyntaxTerm::Multiply(a, b))
+                    | (Binary::Divide, SyntaxTerm::Divide(a, b))
+                    | (Binary::Remainder, SyntaxTerm::Remainder(a, b)) => {
                         [(**a).clone(), (**b).clone()]
                     }
                     (Binary::Add, SyntaxTerm::ProgramExpression(ProgramExpression::Add(a, b)))
@@ -1366,6 +1368,14 @@ fn written_arithmetic_operands(
                     | (
                         Binary::Multiply,
                         SyntaxTerm::ProgramExpression(ProgramExpression::Multiply(a, b)),
+                    )
+                    | (
+                        Binary::Divide,
+                        SyntaxTerm::ProgramExpression(ProgramExpression::Divide(a, b)),
+                    )
+                    | (
+                        Binary::Remainder,
+                        SyntaxTerm::ProgramExpression(ProgramExpression::Remainder(a, b)),
                     ) => [a, b].map(|part| SyntaxTerm::ProgramExpression((**part).clone())),
                     _ => return None,
                 };
@@ -1393,13 +1403,22 @@ pub(super) fn observed_domains<'a>(
     value: &'a crate::kernel::SharedMachineIntegerTerm,
     surface: &SyntaxTerm,
 ) -> impl Iterator<Item = CitedPremise> + 'a {
+    machine_domains(
+        MachineOperandView::Shared(value.written_producer()),
+        Some(value.ty()),
+        observed_argument(surface),
+    )
+}
+
+fn machine_domains<'a>(
+    operand: MachineOperandView<'a>,
+    observation_type: Option<MachineIntegerType>,
+    expression: Option<SyntaxTerm>,
+) -> impl Iterator<Item = CitedPremise> + 'a {
+    use crate::kernel::MachineBinaryOp as Binary;
     let mut pending = Vec::new();
-    if let Some(expression) = observed_argument(surface) {
-        pending.push((
-            MachineOperandView::Shared(value.written_producer()),
-            Some(value.ty()),
-            expression,
-        ));
+    if let Some(expression) = expression {
+        pending.push((operand, observation_type, expression));
     }
     std::iter::from_fn(move || {
         while let Some((operand, observation_type, expression)) = pending.pop() {
@@ -1409,12 +1428,13 @@ pub(super) fn observed_domains<'a>(
             {
                 return Some(domain);
             }
-            let Some((format, operation, [left, right])) = operand.binary() else {
+            let binary = operand.binary();
+            let Some(format) = binary
+                .map(|(ty, ..)| ty)
+                .or_else(|| operand.integer_conversion_destination())
+            else {
                 continue;
             };
-            if !crate::kernel::machine_integer::representation::files_definedness(format) {
-                continue;
-            }
             let expression = match expression {
                 SyntaxTerm::CUnary {
                     operand,
@@ -1422,10 +1442,44 @@ pub(super) fn observed_domains<'a>(
                 } if cast.target_type == format.program_type() => *operand,
                 other => other,
             };
+            let Some((_, operation, [left, right])) = binary else {
+                // Only a written conversion owes the fit check. A variable
+                // can hold the same word without converting it again.
+                let mut root = &expression;
+                while let SyntaxTerm::Old(inner)
+                | SyntaxTerm::At {
+                    expression: inner, ..
+                }
+                | SyntaxTerm::MachineContext(_, inner) = root
+                {
+                    root = inner;
+                }
+                if let SyntaxTerm::Call { name, .. } = root
+                    && crate::surface::integer_conversions::integer_conversion_target(name)
+                        .is_some_and(|target| target.to_kernel_type() == format.program_type())
+                    && let Some((_, kernel)) =
+                        crate::kernel::machine_integer::definedness::integer_conversion_domain(
+                            operand,
+                        )
+                {
+                    return Some(CitedPremise {
+                        kernel,
+                        spelling: SyntaxProposition::Defined { expression },
+                    });
+                }
+                continue;
+            };
             let Some([a, b]) = written_arithmetic_operands(&expression, format, operation) else {
                 continue;
             };
             pending.extend([(right, None, b), (left, None, a)]);
+            // A division or remainder can evaluate a partial argument
+            // without being an operation whose exact result we bound.
+            if !matches!(operation, Binary::Add | Binary::Subtract | Binary::Multiply)
+                || !crate::kernel::machine_integer::representation::files_definedness(format)
+            {
+                continue;
+            }
             return Some(CitedPremise {
                 kernel: Proposition::signed_arithmetic_domain_views(format, operation, left, right),
                 spelling: SyntaxProposition::Defined { expression },
@@ -1523,6 +1577,31 @@ fn operand_domains(
             }
             (IntegerNode::Negate(child), SyntaxTerm::Negate(body)) => {
                 operands.push((child, body));
+                None
+            }
+            // An opaque function hides its body, but evaluates its arguments.
+            // Match each written slot with its retained producer. Do not
+            // mistake an argument holding a saved word for a fresh read.
+            (
+                IntegerNode::Application { arguments, .. },
+                SyntaxTerm::Call {
+                    arguments: written, ..
+                },
+            ) if arguments.len() == written.len() => {
+                for (slot, spelling) in arguments.iter().zip(written) {
+                    if let Some(child) = SharedIntegerTerm::from_operand(slot) {
+                        operands.push((child, spelling));
+                    } else {
+                        let view = MachineOperandView::Shared(slot);
+                        let word = view.written_argument_operand().unwrap_or(view);
+                        for domain in machine_domains(word, None, Some(spelling.clone())) {
+                            check_verification_deadline()?;
+                            if seen.insert(domain.kernel.clone()) {
+                                domains.push(domain);
+                            }
+                        }
+                    }
+                }
                 None
             }
             (IntegerNode::Binary(Arithmetic::Add, a, b), SyntaxTerm::Add(left, right))
@@ -2531,6 +2610,58 @@ mod tests {
         assert_eq!(
             domains[0].spelling,
             SyntaxProposition::Defined { expression }
+        );
+    }
+
+    #[test]
+    fn a_call_argument_owes_only_the_operations_it_evaluates() {
+        use crate::kernel::{KernelTerm, KernelType, MachineBinaryOp, test_terms};
+        let x = test_terms::int32_variable(1);
+        let one = test_terms::int32_literal(1);
+        let format = MachineIntegerType::Int32;
+        let residue = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Remainder,
+            [
+                test_terms::int32_add(x.clone(), one.clone()),
+                test_terms::int32_literal(2),
+            ],
+        );
+        let call = KernelTerm::fixture_call(KernelType::Integer, "f".into(), vec![residue]);
+        let argument = |input| Operand {
+            term: SharedIntegerTerm::from_operand(&call).unwrap(),
+            surface: SyntaxTerm::Call {
+                name: "f".into(),
+                arguments: vec![SyntaxTerm::Remainder(
+                    Box::new(input),
+                    Box::new(SyntaxTerm::IntegerLiteral("2".into())),
+                )]
+                .into(),
+            },
+        };
+        let saved = argument(SyntaxTerm::Binding("saved".into()));
+        let add = SyntaxTerm::Add(
+            Box::new(SyntaxTerm::Binding("x".into())),
+            Box::new(SyntaxTerm::IntegerLiteral("1".into())),
+        );
+        let written = argument(add.clone());
+        let domains =
+            |args| argument_domains(&[integer_application("le_of_eq", args, vec![])]).unwrap();
+        assert!(domains(vec![saved.clone(), saved]).is_empty());
+        let both = domains(vec![written.clone(), written]);
+        assert_eq!(both.len(), 1);
+        assert_eq!(
+            both[0].spelling,
+            SyntaxProposition::Defined { expression: add }
+        );
+        assert_eq!(
+            both[0].kernel,
+            Proposition::signed_arithmetic_domain_views(
+                format,
+                MachineBinaryOp::Add,
+                (&x).into(),
+                (&one).into()
+            )
         );
     }
 

@@ -1099,11 +1099,13 @@ share that scope and query its goal.
 
 Integer composition keeps each operand beside its spelling as it constructs
 comparisons and intermediate `have` goals. It looks for domain premises in
-the arguments of the laws it applies. For example, `to_integer(a + b)`
-may need bounds for the signed addition. Reading a local that holds the
-sum does not evaluate that addition again. The application still has to
-establish the evaluation conditions of its arguments. Search can miss a
-premise and decline the plan, but it cannot waive a condition.
+the arguments of the laws it applies. For example, `f((i + 1) % 2)`
+can need bounds on the signed addition even when `f` is opaque. Reading a
+local that holds the sum does not evaluate the addition again. A checked
+conversion such as `to_uint64(z)` can need both bounds on `z`. The
+application still has to establish the evaluation conditions of its
+arguments. Search can miss a premise and decline the plan, but it cannot
+waive a condition.
 
 The driver matches a goal to a written
 proof arm or loop-invariant member by lowering the written form and comparing

@@ -2667,7 +2667,7 @@ impl SharedIntegerTerm {
 
     /// An Integer input is already shared. A retained slot borrows its
     /// supplied argument, while an ordinary operand is its own handle.
-    pub(in crate::kernel) fn from_operand(root: &KernelTerm) -> Option<Self> {
+    pub fn from_operand(root: &KernelTerm) -> Option<Self> {
         if root.ty() != &KernelType::Integer {
             return None;
         }
