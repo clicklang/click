@@ -5295,3 +5295,4 @@ generated in resource bodies. Speed not measured.
 - 08:27 (real, 12-31): #8332 opened (byte steps, bbed02db42 + master; 23: 3,493 wrong refused, +111, 0 lost). 374 almost done at 23; 23 then runs 592's ac3461acaa.
 - 08:42 (real, 12-31): #8332 merged (byte steps). Left: call case (1), 592 (7), 374 (23), five raise-lower lines (20), #7710 (14, attack), contract errors (user's push word).
 - 09:11 (real, 12-31): 3: 7,000 more programs on the byte steps, no hole, none lost. Panic on master: owed_guard_paths, 'an undecided guard's negation should be consistent' (byte step back by (unsigned long)n with n < 0) -> 3 fixes it after 7's grids.
+- 09:22 (real, 12-31): call case 347bc7a25d (1), read, + master 856bd063ae = 42a6bfa84d in p-call; Clippy + sweep running; text pr-call-case.md; 23 attacks it after 592, then #7710. Session 1 is then done.
