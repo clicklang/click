@@ -6906,14 +6906,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 .iter()
                 .map(|(kernel, _)| kernel.clone())
                 .collect::<Vec<_>>();
-            let surfaces = special_pairs
-                .iter()
-                .map(|(_, surface)| surface.clone())
-                .collect::<Vec<_>>();
             if let Some(plan) = plan_arithmetic(ArithmeticEngine::Special, goal, &kernels)
                 .and_then(ArithmeticPlan::special)
             {
-                let certificate = special_plan_to_surface(&plan, &surfaces, surface_goal);
+                let certificate = special_plan_to_surface(&plan, &special_pairs, surface_goal);
                 let signed_width = certificate.nodes.iter().find_map(|n| {
                     if let SpecialArithmeticNode::SignedDefined { width, .. } = n {
                         Some(*width)
@@ -6925,7 +6921,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     if let Some(proof) = Self::try_signed_definedness_bounds(
                         search_input,
                         width,
-                        CitedPremise::pairs(kernels, surfaces),
+                        special_pairs.iter().map(CitedPremise::from_pair).collect(),
                     )? {
                         return Ok(Some(proof));
                     }
@@ -15495,14 +15491,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             && let Some(plan) = plan_arithmetic(ArithmeticEngine::Special, goal, &restricted)
                 .and_then(ArithmeticPlan::special)
         {
-            let certificate = special_plan_to_surface(
-                &plan,
-                &premise_pairs
-                    .iter()
-                    .map(|(_, surface)| surface.clone())
-                    .collect::<Vec<_>>(),
-                surface_goal,
-            );
+            let certificate = special_plan_to_surface(&plan, &premise_pairs, surface_goal);
             let signed_width = certificate.nodes.iter().find_map(|n| {
                 if let SpecialArithmeticNode::SignedDefined { width, .. } = n {
                     Some(*width)
@@ -16110,7 +16099,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                             .flatten()
                     }
                     ArithmeticPlan::Special(plan) => {
-                        let plan = special_plan_to_surface(&plan, listed, surface_goal);
+                        let plan = special_plan_to_surface(&plan, &pairs, surface_goal);
                         Self::apply_specialized_composition(&base, &plan)
                             .ok()
                             .flatten()

@@ -10421,13 +10421,12 @@ pub enum SignedArithmeticStep {
     },
 }
 
-/// Checked pointer and finite-float arithmetic rules. The premise vector is
-/// the exact source premise slice consumed by the certificate; node indices
-/// refer only to that vector and the flat node list as documented by the
-/// parser/printer.
+/// Premise indices refer to the selected inputs in this plan. A surface
+/// plan stores spellings. During search, select the checked propositions
+/// and their spellings together so renumbering cannot separate them.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SpecializedCompositionPlan {
-    pub premises: Vec<SyntaxProposition>,
+pub struct SpecializedCompositionPlan<P = SyntaxProposition> {
+    pub premises: Vec<P>,
     pub nodes: Vec<SpecialArithmeticNode>,
     pub conclusion: usize,
 }
