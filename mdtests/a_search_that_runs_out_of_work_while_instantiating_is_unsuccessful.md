@@ -29,7 +29,7 @@ int32 f(int32 *m) {
     gp = same(&m[0]);
     unsigned long z = (unsigned long)&y;
     int32 i = 0;
-    for (; i < 2; i++) {
+    for (; i < 4; i++) {
         pa[0] = same(q);
         q = (int32 *)z;
     }
@@ -63,13 +63,17 @@ int32 f(int32 *m) {
         invariant i == 0 implies q == &x;
         invariant i == 1 implies q == &y;
         invariant i == 2 implies q == &y;
+        invariant i == 3 implies q == &y;
+        invariant i == 4 implies q == &y;
         invariant h.p == &t.a;
         invariant h.q == &w[1];
         invariant i == 0 implies pa[0] == &x;
         invariant i == 1 implies pa[0] == &x;
         invariant i == 2 implies pa[0] == &y;
+        invariant i == 3 implies pa[0] == &y;
+        invariant i == 4 implies pa[0] == &y;
         invariant gp == &m[0];
-        invariant 0 <= i and i <= 2;
+        invariant 0 <= i and i <= 4;
     }
 }
 ```

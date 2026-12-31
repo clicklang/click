@@ -14451,3 +14451,30 @@ fn borrow::f(b: Box<Box<u32>>) -> Box<Box<u32>> { ensures true; }
         "{report}"
     );
 }
+
+/// The iterator's size is not known, so `[0..8]` may leave it. The refusal says
+/// so, though a temporary that no source name reaches is owned beside it.
+#[test]
+fn rust_vec_iterator_is_separate_from_its_vec_over_its_own_size() {
+    let source = "pub fn any<T>(v: &Vec<T>) -> bool {\n    let mut seen = false;\n    for _item in v.iter() {\n        seen = true;\n    }\n    seen\n}\n";
+    let sidecar = |end: &str| {
+        format!(
+            "import click::rust::vec;\nverifying \"borrow.rs\";\n\nfn borrow::any<T>(v: &Vec<T>) -> bool {{\n    ensures true;\n}} by {{\n    step_until(loop(0).entry);\n    have separate(memory((&iter as (uint8*))[0..{end}]), memory(*v));\n    loop {{\n        decreases vec::remaining(iter);\n        maintain by {{\n            step_until(statement(1).call(3).entry);\n            step();\n            match statement(1).call(3).result {{\n                Option::Some(x) => {{ step_until(loop.back_edge); }},\n                Option::None => {{ finish(); }},\n            }}\n        }}\n    }}\n    step_until(function.exit);\n}}\n"
+        )
+    };
+    let p = Project::isolated(source);
+    fs::write(
+        p.project_file(),
+        r#"{"units": {"borrow": {"language": "rust", "sources": {"borrow.rs": {}}, "crate": {"name": "borrow", "edition": "2021", "features": [], "roots": ["borrow::any"], "files": ["borrow.rs"]}}}}"#,
+    )
+    .unwrap();
+    p.refresh().unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(&sidecar("sizeof(Iter<T>)"), &prepared)
+        .unwrap();
+    let refused = ProgramVerificationSession::new_program_prepared(&sidecar("8"), &prepared)
+        .err()
+        .expect("the range may leave the iterator")
+        .to_string();
+    assert!(refused.contains("could not establish"), "{refused}");
+}

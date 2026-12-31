@@ -4724,7 +4724,9 @@ fn source_backed_call_requirement_surface(
             }
         },
     );
-    let instance_renames = match step {
+    // An input the map leaves out, as `touch()` leaves out its one held
+    // `item`, is the instance the rule selected.
+    let mut instance_renames = match step {
         ProofStep::StepCall(transport) | ProofStep::UserTactic(transport) => transport
             .binders()
             .iter()
@@ -4745,45 +4747,46 @@ fn source_backed_call_requirement_surface(
                 ))
             })
             .collect::<BTreeMap<_, _>>(),
-        _ => match site
-            .resource_arguments
-            .iter()
-            // Only instance binders these reads reference are renamed.
-            .filter_map(|(binder, identity, actual)| match (identity, actual) {
-                (
-                    crate::kernel::ResourceBinder::Instance(identity),
-                    crate::kernel::ResourceBinder::Instance(actual),
-                ) => Some((binder, *identity, *actual)),
-                _ => None,
-            })
-            .filter(|(_, identity, _)| {
-                referenced_instances.contains(&crate::kernel::InstanceRef::Instance(*identity))
-            })
-            .map(|(binder, identity, actual)| {
-                let name = execution
-                    .presentation
-                    .recorded_states
-                    .scope_names()
-                    .name_of(actual)
-                    .ok_or_else(|| UnnamedCallResource {
-                        callee: site.callee.to_string(),
-                        binder: binder.clone(),
-                    })?;
-                Ok((
-                    binder.clone(),
-                    crate::surface::lowering::InstanceRename {
-                        name: name.to_string(),
-                        identity: identity.into(),
-                        target_identity: Some(actual),
-                    },
-                ))
-            })
-            .collect::<Result<BTreeMap<_, _>, _>>()
-        {
-            Ok(renames) => renames,
-            Err(missing) => return Some(Err(missing)),
-        },
+        _ => BTreeMap::new(),
     };
+    for (binder, identity, actual) in site.resource_arguments.iter() {
+        // Only instance binders these reads reference are renamed.
+        let (
+            crate::kernel::ResourceBinder::Instance(identity),
+            crate::kernel::ResourceBinder::Instance(actual),
+        ) = (identity, actual)
+        else {
+            continue;
+        };
+        if instance_renames.contains_key(binder)
+            || !referenced_instances.contains(&crate::kernel::InstanceRef::Instance(*identity))
+        {
+            continue;
+        }
+        let Some(name) = execution
+            .presentation
+            .recorded_states
+            .scope_names()
+            .name_of(*actual)
+        else {
+            // A call's requirement can still be raised from its goal.
+            if matches!(step, ProofStep::StepCall(_)) {
+                continue;
+            }
+            return Some(Err(UnnamedCallResource {
+                callee: site.callee.to_string(),
+                binder: binder.clone(),
+            }));
+        };
+        instance_renames.insert(
+            binder.clone(),
+            crate::surface::lowering::InstanceRename {
+                name: name.to_string(),
+                identity: (*identity).into(),
+                target_identity: Some(*actual),
+            },
+        );
+    }
 
     let proposition = crate::surface::lowering::substitute_click_proposition_in(
         elaborated.as_ref().unwrap_or(&source_proposition),

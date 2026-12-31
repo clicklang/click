@@ -366,6 +366,23 @@ This holds for the names the `fact`s give too
 `mdtests/a_pointer_a_field_names_stays_usable_after_a_store_and_a_call_that_frees_another.md`,
 `mdtests/a_second_name_read_before_a_call_and_a_store_is_not_usable_after_the_free.md`).
 
+A `fact` may also say where the block lies from another object, as
+`fact o->r + 1 == o->p` does. A pointer to that object outside the block stays
+usable. One at the block's start or end does too where something held shows the
+object there
+(`mdtests/a_neighbour_before_a_block_stays_usable_after_a_store_and_a_call_that_frees_it.md`,
+`mdtests/a_neighbour_after_a_block_stays_usable_after_a_store_and_a_call_that_frees_it.md`,
+`mdtests/the_end_of_a_block_is_not_usable_after_a_store_and_a_call_that_frees_it.md`,
+`mdtests/a_pointer_inside_a_block_is_not_usable_after_a_store_and_a_call_that_frees_it.md`).
+If only a resource still folded shows it, and the function stored to other memory
+between the read of the pointer and the call, unfold that resource before the store.
+A pointer to the end of a live object is refused where the freed block starts at
+that address, unless the C forms it from the pointer the object is held under. A
+distance that is not a constant, as in `fact o->p + o->k == o->r`, gives the block no
+other name. Nor does a second `fact` about the other object, as `fact o->t == o->r` beside
+`fact o->p + 1 == o->r` for a pointer known only as `o->t`. These are gaps, and such
+a pointer is still accepted after the free.
+
 A list or other resource defined by a `match` or an `if` has no definite block,
 since it may be empty. When a call takes one, the blocks it could own at the
 resource's own parameter, or at a pointer in one of its cells, count as freed
