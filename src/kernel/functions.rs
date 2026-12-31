@@ -4716,11 +4716,6 @@ fn execute_verified_function_applications_with_suspension(
                 fresh && returned_block_may_be_empty(interface, &entry_state, budget)?;
             let result = if let Some(stated) = stated {
                 stated
-            } else if let ProgramType::Parameter(name) = interface.return_type()
-                && let Some(product) =
-                    super::spec::symbolic_pointer_product(name, || variables.next_in(budget))?
-            {
-                product
             } else {
                 symbolic_contract_result_with_freshness(
                     interface,

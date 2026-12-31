@@ -4078,27 +4078,6 @@ fn symbolic_algebraic_case_witnesses_in(
     })
 }
 
-/// A product has only one constructor. Bind its fields at the call,
-/// where free identities can be introduced. Reading a pointer field
-/// then needs no pointer-valued symbolic match. Symbolic addresses
-/// grant neither separation nor ownership.
-pub(super) fn symbolic_pointer_product(
-    name: TypeParameterName,
-    allocate: impl FnMut() -> ExecutionResult<Variable>,
-) -> ExecutionResult<Option<ProgramValue>> {
-    let Some((ty, constructor)) = name.pointer_product() else {
-        return Ok(None);
-    };
-    let fields = symbolic_algebraic_fields(ty, constructor, allocate)?;
-    Ok(Some(ProgramValue::Parameter(Box::new(AlgebraicTerm {
-        algebraic_type: ty.clone(),
-        node: AlgebraicTermNode::Constructor {
-            variant: constructor.name.clone(),
-            fields,
-        },
-    }))))
-}
-
 fn symbolic_algebraic_fields(
     algebraic_type: &AlgebraicType,
     variant: &AlgebraicVariantType,

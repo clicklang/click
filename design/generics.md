@@ -566,12 +566,10 @@ path starts at field 1. Inside `Entry::Present { label, at }`, only
 imported field type, including the concrete pointee when `T` is
 `Option<Box<U>>`. Skipping the label never changes the field number.
 
-For a direct reference in a tuple, the caller needs a pointer it can
-dereference. If a contract leaves a product with a thin pointer field
-unspecified, the [kernel](../src/kernel/spec.rs) binds symbolic fields
-of its sole constructor. The field declaration supplies the pointee
-type. The pointer carries no permission or guarantee of separation.
-These still have to follow from the contract.
+An unspecified tuple or enum result gets one symbolic identity at
+the call. Selecting a field of a tuple is a one-arm match. The field
+declaration supplies its pointee type. Two selected pointers may alias,
+and any permission to dereference them must follow from the contract.
 
 For several variants the tag can stay unknown. An exhaustive
 [`match`](../src/kernel/primitives/kernel_term/matches.rs) returning
