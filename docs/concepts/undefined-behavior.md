@@ -396,6 +396,12 @@ or a call that left the cell alone on every path
 (`mdtests/an_object_at_the_end_of_a_block_stays_usable_when_read_after_a_store_and_the_free.md`,
 `mdtests/the_end_of_a_block_is_not_usable_when_a_call_wrote_the_cell_after_it_held_an_object.md`,
 `mdtests/the_end_of_a_block_is_not_usable_when_an_arm_wrote_the_cell_after_it_held_an_object.md`).
+A store counts as leaving the cell alone only where the function holds the two apart
+when it uses the pointer
+(`mdtests/the_end_of_a_block_is_not_usable_when_a_store_at_an_index_may_have_put_it_there.md`,
+`mdtests/the_end_of_a_block_is_not_usable_when_a_store_through_a_pointer_may_have_put_it_there.md`).
+If the memory stored to is in a folded resource then, the pointer is refused; unfold it
+(`mdtests/an_object_at_the_end_of_a_block_is_not_shown_live_past_a_store_to_folded_memory.md`).
 If only a resource still folded shows it, and the function stored to other memory
 between the read of the pointer and the call, unfold that resource before the store.
 A pointer to the end of a live object is refused where the freed block starts at
