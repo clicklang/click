@@ -36,6 +36,14 @@ pub fn assert_static_array_decay(binding: &BindingName) {
         pointee_constant: false,
         explicit_qualification: false,
     };
+    let declared = SymbolicMemory::default().with_static_block(
+        SymbolicMemory::global_pointer(binding).base.clone(),
+        None,
+        8,
+        false,
+        false,
+    );
+    let state = ExecutionState::new().with_memory(declared);
     for (expression, offset) in [
         (base, 0),
         (bytes.clone(), 0),
@@ -48,7 +56,7 @@ pub fn assert_static_array_decay(binding: &BindingName) {
         ),
     ] {
         let paths = crate::kernel::eval::evaluate_expression_value_paths(
-            &ExecutionState::new(),
+            &state,
             &expression,
             &PureFactContext::new(),
             &mut ExecutionBudget::new(),

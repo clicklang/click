@@ -1,45 +1,37 @@
 //! Discovery adapters over the existing persistent proof.
 use super::*;
+use crate::surface::proof::smart_closures::{CitedPremise, SelectedFact};
 impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// Prove the exact result bounds through ordinary Integer laws.
     pub(in crate::surface::proof) fn try_signed_definedness_bounds(
         search_input: &Proof<'a>,
         width: SignedDefinedWidth,
-        premises: Vec<SyntaxProposition>,
+        premises: Vec<CitedPremise>,
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_signed_definedness_bounds");
-        let Some(((_, _, subtract), [left, right])) =
+        let Some(((_, operands, subtract), [left, right])) =
             search_input.signed_definedness_surface_operation()
         else {
             return Ok(None);
         };
-        let (left, right) = (&left, &right);
-        let observe = |term: &SyntaxTerm| super::super::wide_arithmetic::to_integer(term);
-        let exact = if subtract {
-            SyntaxTerm::Subtract(Box::new(observe(left)), Box::new(observe(right)))
-        } else {
-            SyntaxTerm::Add(Box::new(observe(left)), Box::new(observe(right)))
+        let format = match width {
+            SignedDefinedWidth::Int32 => MachineIntegerType::Int32,
+            SignedDefinedWidth::Int64 => MachineIntegerType::Int64,
         };
-        let (minimum, maximum) = match width {
-            SignedDefinedWidth::Int32 => (i64::from(i32::MIN), i64::from(i32::MAX)),
-            SignedDefinedWidth::Int64 => (i64::MIN, i64::MAX),
-        };
-        let le = |a, b| SyntaxProposition::Comparison {
-            left: a,
-            operator: ComparisonOperator::LessEqual,
-            right: b,
+        let (minimum, maximum) = format.bounds();
+        let [a, b] = operands
+            .each_ref()
+            .map(|value| value.written_operand_view());
+        let (Some(x), Some(y)) = (a.observe(format), b.observe(format)) else {
+            return Ok(None);
         };
         let mut proof = search_input.clone();
         let mut listed = premises;
-        // Establish both read operands before deriving bounds: initialized
-        // resource reads have explicit domains independent of overflow.
-        for operand in [left, right] {
-            let domain = SyntaxProposition::Defined {
-                expression: operand.clone(),
-            };
-            let kernel = proof.lower_cited_surface_proposition(&domain, "signed operand domain")?;
-            if matches!(kernel, Proposition::MemoryReadDefined { .. }) {
+        for (operand, spelling) in [(a, &left), (b, &right)] {
+            if let Some(domain) = CitedPremise::read_domain(operand, format, spelling)
+                && !listed.iter().any(|p| p.kernel == domain.kernel)
+            {
                 let Some(next) = Self::prepare_integer_read_domain(&proof, domain.clone())? else {
                     return Ok(None);
                 };
@@ -47,26 +39,50 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 listed.push(domain);
             }
         }
-        for operand in [left, right] {
-            for range in [
-                le(SyntaxTerm::signed_literal(minimum), observe(operand)),
-                le(observe(operand), SyntaxTerm::signed_literal(maximum)),
-            ] {
-                let Some(next) = Self::ordinary_integer_fact(&proof, range.clone(), &[])? else {
-                    return Ok(None);
-                };
-                proof = next;
-                listed.push(range);
-            }
-        }
-        for bound in [
-            le(SyntaxTerm::signed_literal(minimum), exact.clone()),
-            le(exact, SyntaxTerm::signed_literal(maximum)),
-        ] {
+        // These are the operands of the kernel query. The written bounds
+        // are also the citations used by both subsequent result proofs.
+        let observe = |term: &SyntaxTerm| super::super::wide_arithmetic::to_integer(term);
+        let (x, y) = (
+            crate::kernel::SharedIntegerTerm::from(x),
+            crate::kernel::SharedIntegerTerm::from(y),
+        );
+        let bounds = |value: &crate::kernel::SharedIntegerTerm, spelling: SyntaxTerm| {
+            [
+                CitedPremise::integer_bound(value, spelling.clone(), minimum.clone(), false),
+                CitedPremise::integer_bound(value, spelling, maximum.clone(), true),
+            ]
+        };
+        for range in bounds(&x, observe(&left))
+            .into_iter()
+            .chain(bounds(&y, observe(&right)))
+        {
             let Some(next) = Self::ordinary_integer_fact(
                 &proof,
-                bound,
-                &proof.cite_premises(&listed, "interval premise")?,
+                SelectedFact::Kernel(&range.kernel, &range.spelling),
+                &[],
+            )?
+            else {
+                return Ok(None);
+            };
+            proof = next;
+            listed.push(range);
+        }
+        let (value, expression) = if subtract {
+            (
+                crate::kernel::IntegerTerm::Subtract(x, y),
+                SyntaxTerm::Subtract(Box::new(observe(&left)), Box::new(observe(&right))),
+            )
+        } else {
+            (
+                crate::kernel::IntegerTerm::Add(x, y),
+                SyntaxTerm::Add(Box::new(observe(&left)), Box::new(observe(&right))),
+            )
+        };
+        for bound in bounds(&value.into(), expression) {
+            let Some(next) = Self::ordinary_integer_fact(
+                &proof,
+                SelectedFact::Kernel(&bound.kernel, &bound.spelling),
+                &listed,
             )?
             else {
                 return Ok(None);
@@ -140,18 +156,21 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         search_input: &Proof<'a>,
         width: SignedDefinedWidth,
         operands: [(MachineOperandView<'_>, &SyntaxTerm); 2],
-    ) -> Vec<SyntaxProposition> {
+    ) -> Vec<CitedPremise> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("signed_operand_bound_premises");
         let assumptions = search_input.facts().assumptions();
-        let mut premises = Vec::new();
+        let mut premises = Vec::<CitedPremise>::new();
         for (term, surface) in operands {
             for fact in assumptions.signed_constant_bound_facts(width, term) {
                 let Some(spelled) = spell_signed_bound(width, &fact, term, surface) else {
                     continue;
                 };
-                if !premises.contains(&spelled) {
-                    premises.push(spelled);
+                if !premises.iter().any(|p| p.kernel == fact) {
+                    premises.push(CitedPremise {
+                        kernel: fact,
+                        spelling: spelled,
+                    });
                 }
             }
         }
@@ -187,17 +206,23 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             let defined = SyntaxProposition::Defined {
                 expression: surface.clone(),
             };
-            if premises.contains(&defined) {
+            if premises.iter().any(|p| p.spelling == defined) {
                 continue;
             }
             let Ok(scope) = proof.driver().open_have(defined.clone()) else {
                 return Ok(None);
             };
-            let Some(scope) = (scope).driver().try_solve_closure()? else {
+            let Some(kernel) = scope.goal().cloned() else {
                 return Ok(None);
             };
-            proof = scope.join()?;
-            premises.push(defined);
+            let Some(closed) = scope.driver().try_solve_closure()? else {
+                return Ok(None);
+            };
+            proof = closed.join()?;
+            premises.push(CitedPremise {
+                kernel,
+                spelling: defined,
+            });
         }
         Self::try_signed_definedness_bounds(&proof, width, premises)
     }
@@ -320,7 +345,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     || signed_constant_bound_on_view(width, kernel, operands[1].operand_view())
                         .is_some()
             })
-            .map(|(_, surface)| surface.clone())
+            .map(|(kernel, spelling)| CitedPremise {
+                kernel: kernel.clone(),
+                spelling: spelling.clone(),
+            })
             .collect::<Vec<_>>();
         Self::try_signed_definedness_bounds(search_input, width, premises)
     }

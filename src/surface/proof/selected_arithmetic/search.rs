@@ -2093,7 +2093,14 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 let kernel =
                     base.lower_cited_surface_proposition(&defined, "signed read domain")?;
                 if matches!(kernel, Proposition::MemoryReadDefined { .. }) {
-                    let Some(next) = Self::prepare_integer_read_domain(&base, defined)? else {
+                    let Some(next) = Self::prepare_integer_read_domain(
+                        &base,
+                        crate::surface::proof::smart_closures::CitedPremise {
+                            kernel,
+                            spelling: defined,
+                        },
+                    )?
+                    else {
                         return Ok(None);
                     };
                     base = next;

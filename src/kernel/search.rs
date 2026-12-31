@@ -12,6 +12,7 @@ pub struct ProofSearch<P: ?Sized> {
 }
 
 pub mod call_values;
+pub mod copied_values;
 mod permission;
 pub mod proposition_search;
 pub mod store_separation;

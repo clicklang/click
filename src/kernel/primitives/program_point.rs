@@ -2968,6 +2968,12 @@ impl ProgramPoint {
         self.path.id()
     }
 
+    /// How many points this one's path has before it, or none for a point
+    /// with no path.
+    pub(in crate::kernel) fn path_depth(&self) -> Option<u32> {
+        Some(self.path.node()?.depth)
+    }
+
     /// The point in a read's key, whether selected exactly or as a version.
     pub fn read_version_id(&self) -> Option<ProgramPointId> {
         if !matches!(self.read, ReadSelection::Unselected) {

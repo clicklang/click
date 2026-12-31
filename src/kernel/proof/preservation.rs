@@ -349,39 +349,63 @@ fn snapshot_observes(
         .is_some_and(|observed| bytes(separated) == bytes(&observed))
 }
 
+/// `representation(pointer, start, end)` at `point`.
+pub(in crate::kernel) struct ByteSnapshot<'a> {
+    pub(in crate::kernel) point: &'a ProgramPoint,
+    pub(in crate::kernel) pointer: &'a KernelTerm,
+    pub(in crate::kernel) start: &'a KernelTerm,
+    pub(in crate::kernel) end: &'a KernelTerm,
+}
+
+pub(in crate::kernel) fn byte_snapshot(
+    term: &crate::kernel::StoredAlgebraicTerm,
+) -> Option<ByteSnapshot<'_>> {
+    use crate::kernel::KernelTermNode;
+    let KernelTermNode::AlgebraicCall(call) = term.root()?.node() else {
+        return None;
+    };
+    let [array, start, end] = call.arguments.as_slice() else {
+        return None;
+    };
+    let KernelTermNode::ArrayReference {
+        point: Some(point),
+        pointer,
+    } = array.node()
+    else {
+        return None;
+    };
+    (call.name == crate::kernel::REPRESENTATION_FUNCTION_NAME
+        && array.ty() == &crate::kernel::KernelType::ArrayRef(ProgramType::UInt8)
+        && term.algebraic_type() == &crate::kernel::AlgebraicType::representation())
+        .then_some(ByteSnapshot {
+            point,
+            pointer,
+            start,
+            end,
+        })
+}
+
 /// The range a snapshot equality observes across `footprint`.
 fn snapshot_observation(
     footprint: &crate::kernel::RegionFootprint,
     goal: &Proposition,
 ) -> Option<MemoryRange> {
-    use crate::kernel::{ExecutionValue, KernelTermNode, StoredAlgebraicTerm};
-    fn parts(
-        term: &StoredAlgebraicTerm,
-    ) -> Option<(&ProgramPoint, &KernelTerm, &KernelTerm, &KernelTerm)> {
-        let KernelTermNode::AlgebraicCall(call) = term.root()?.node() else {
-            return None;
-        };
-        let [array, start, end] = call.arguments.as_slice() else {
-            return None;
-        };
-        let KernelTermNode::ArrayReference {
-            point: Some(point),
-            pointer,
-        } = array.node()
-        else {
-            return None;
-        };
-        (call.name == crate::kernel::REPRESENTATION_FUNCTION_NAME
-            && array.ty() == &crate::kernel::KernelType::ArrayRef(ProgramType::UInt8)
-            && term.algebraic_type() == &crate::kernel::AlgebraicType::representation())
-            .then_some((point, pointer, start, end))
-    }
-
+    use crate::kernel::ExecutionValue;
     let Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) = goal else {
         return None;
     };
-    let (x, pointer, start, end) = parts(left)?;
-    let (y, other, lo, hi) = parts(right)?;
+    let ByteSnapshot {
+        point: x,
+        pointer,
+        start,
+        end,
+    } = byte_snapshot(left)?;
+    let ByteSnapshot {
+        point: y,
+        pointer: other,
+        start: lo,
+        end: hi,
+    } = byte_snapshot(right)?;
     let [value, other] = [pointer, other].map(|pointer| ExecutionValue::Shared(pointer.clone()));
     let base = value.pointer()?;
     // Bounds recorded for a pointer are not part of the array it names, as in

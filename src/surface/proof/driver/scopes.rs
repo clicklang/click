@@ -94,7 +94,10 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
         width: crate::kernel::SignedDefinedWidth,
         premises: Vec<SyntaxProposition>,
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
-        self.search_body(|body| ProofSearch::try_signed_definedness_bounds(body, width, premises))
+        self.search_body(|body| {
+            let cited = body.cite_premises(&premises, "interval premise")?;
+            ProofSearch::try_signed_definedness_bounds(body, width, cited)
+        })
     }
 
     /// Expand a mathematical identity inside its owned have body.
