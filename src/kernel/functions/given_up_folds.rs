@@ -896,9 +896,11 @@ fn read_fold<'a>(
             .map(|argument| position(argument).and_then(|at| values.get(at)?.clone()))
             .collect()
     };
-    // The fold is held, so what its clauses need was shown when it was made.
+    // The fold is held, so what its clauses need was shown when it was made: a
+    // read of a cell does not look through what the body owns.
     let assumptions = &assumptions
         .clone()
+        .allow_symbolic_contract_loads()
         .assume_entry_clause_spans()
         .assume_held_resource_domains();
     // Only the body of `case.instance` itself has known fields.
