@@ -10569,8 +10569,16 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             .into_iter()
             .cloned()
             .collect::<Vec<_>>();
+        let Resource::Memory(separated) = goal_left.as_ref() else {
+            return Ok(None);
+        };
         for fact in view.fixed_state.state.resources().facts() {
-            if fact.is_own() && matches!(fact.resource(), Resource::Memory(_)) {
+            // A range in another object holds none of the separated bytes. It may
+            // also be a temporary's, which the source gives no name.
+            if fact.is_own()
+                && matches!(fact.resource(), Resource::Memory(range)
+                    if !range.base().is_in_another_block(separated.base()))
+            {
                 candidates.push(Proposition::ResourceSeparate {
                     left: Box::new(fact.resource().clone()),
                     right: goal_right.clone(),
