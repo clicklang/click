@@ -13312,7 +13312,9 @@ fn preserved_heap_retirement_frontier<'a>(
     preserved.heap_retirement_frontier(blocks)
 }
 
-/// One unit of each count held of a resource that hides an allocation.
+/// One unit of each count held of a resource that hides an allocation. It stands
+/// for all of them, so it is an instance of its own: what a fold chose for one of
+/// them says nothing of the others.
 fn one_of_each_folded_count(
     resources: &ResourceContext,
     interface: &FunctionContractInterface,
@@ -13328,7 +13330,7 @@ fn one_of_each_folded_count(
         .filter(|held| {
             held.owned_quantity() != Some(1) && !held.has_proven_zero_quantity(assumptions)
         })
-        .map(|held| ResourceFact::own(held.resource().clone()))
+        .map(|held| ResourceFact::own(held.resource().clone()).with_identity(HeldInstance::fresh()))
         .collect()
 }
 
@@ -13431,13 +13433,15 @@ fn hidden_blocks_not_opened(
                     })
                     .collect::<Vec<_>>()
             };
-        let Some((opened, facts)) = open_handed_over_resources(
-            &next.held,
-            definitions,
-            caller_state,
-            entry_state,
-            &next.known,
-        ) else {
+        // A unit that stands for a count is none of those the caller holds.
+        let held = if next.counted {
+            next.held.clone()
+        } else {
+            next.held.clone().supplied_by(caller_state.resources())
+        };
+        let Some((opened, facts)) =
+            open_resources(held, definitions, caller_state, entry_state, &next.known)
+        else {
             // A body read from a value of an unknown variant has no opening.
             // Any block it may own is one the call may free, but a pointer
             // that a body hides has no name before it is opened.
@@ -13495,7 +13499,7 @@ fn hidden_blocks_not_opened(
             continue;
         }
         for unit in one_of_each_folded_count(&opened, interface, &known) {
-            let repeated = !entered.insert(unit.resource().clone());
+            let repeated = !entered.insert(unit.clone().without_held_instance().resource().clone());
             pending.push(Unopened {
                 held: ResourceContext::new_with_equalities(&known).unchecked_with_fact(unit),
                 known: known.clone(),
@@ -14214,10 +14218,24 @@ fn open_handed_over_resources(
     entry_state: &ExecutionState,
     assumptions: &PureFactContext,
 ) -> Option<(ResourceContext, Vec<Proposition>)> {
-    let handed_over = input
-        .clone()
-        .supplied_by(caller_state.resources())
-        .with_known_units(assumptions);
+    let supplied = input.clone().supplied_by(caller_state.resources());
+    open_resources(
+        supplied,
+        definitions,
+        caller_state,
+        entry_state,
+        assumptions,
+    )
+}
+
+fn open_resources(
+    held: ResourceContext,
+    definitions: &[CompositeResourceDefinition],
+    caller_state: &ExecutionState,
+    entry_state: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Option<(ResourceContext, Vec<Proposition>)> {
+    let handed_over = held.with_known_units(assumptions);
     let projection_state = caller_state
         .clone()
         .with_memory_of(entry_state)
@@ -14783,7 +14801,12 @@ fn apply_verified_heap_allocation_delta(
                             held_at_entry(),
                             &imbl::OrdSet::new(),
                         )
-                        .only(|name| *name != block.base)
+                        .only(|name| {
+                            *name != block.base
+                                && !preserved_caller_resources
+                                    .holds_byte_at(name, &allocation_assumptions)
+                                && !output_resources.holds_byte_at(name, &allocation_assumptions)
+                        })
                         .names,
                 )
                 .map(|name| (name, block.bytes.clone())),
