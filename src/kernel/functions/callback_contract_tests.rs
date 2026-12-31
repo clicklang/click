@@ -1605,7 +1605,8 @@ fn selected_contract_and_requirement_ordinals_stay_with_their_call() {
     assert_eq!(sources[1].requirement_ordinal, 1);
     assert_eq!(sources[0].source_requirement_ordinal, None);
     assert_eq!(sources[1].source_requirement_ordinal, Some(1));
-    assert_eq!(sources[0].source_clause_guards, None);
+    // Both are complete clauses. Only the second has a written ordinal.
+    assert_eq!(sources[0].source_clause_guards, Some(0));
     assert_eq!(sources[1].source_clause_guards, Some(0));
     assert!(!sources[0].source_requirement_is_state_independent);
     assert!(!sources[1].source_requirement_is_state_independent);
@@ -1614,6 +1615,11 @@ fn selected_contract_and_requirement_ordinals_stay_with_their_call() {
 
 #[test]
 fn call_prerequisites_share_the_clause_ordinal_but_do_not_state_its_body() {
+    check_call_prerequisites(Some(0));
+    check_call_prerequisites(None);
+}
+
+fn check_call_prerequisites(written_ordinal: Option<usize>) {
     use crate::kernel::program_expression::{typed_pointer_value, variable};
     let _session = crate::kernel::VerificationSession::enter();
     // A logical load alone creates no safety check. Division by the
@@ -1645,7 +1651,7 @@ fn call_prerequisites_share_the_clause_ordinal_but_do_not_state_its_body() {
         vec![],
         true,
     )
-    .with_contract_requirement_sources(vec![Some(0)]);
+    .with_contract_requirement_sources(vec![written_ordinal]);
     let contract = FunctionContract::new("ReadCell", function).unwrap();
     let paths = execute_description_contracts_paths(
         &ExecutionState::new().with_population_creation_tracking(),
@@ -1666,12 +1672,12 @@ fn call_prerequisites_share_the_clause_ordinal_but_do_not_state_its_body() {
         .collect::<Vec<_>>();
     let ((clause, source), checks) = conditions.split_last().unwrap();
     assert!(!checks.is_empty());
-    assert_eq!(source.source_requirement_ordinal, Some(0));
+    assert_eq!(source.source_requirement_ordinal, written_ordinal);
     assert_eq!(source.source_clause_guards, Some(checks.len()));
     let mut body = clause.proposition();
     for (check, origin) in checks {
         assert!(std::sync::Arc::ptr_eq(&origin.site, &source.site));
-        assert_eq!(origin.source_requirement_ordinal, Some(0));
+        assert_eq!(origin.source_requirement_ordinal, written_ordinal);
         assert_eq!(origin.source_clause_guards, None);
         let Proposition::Implies(guard, next) = body else {
             panic!("missing prerequisite guard");

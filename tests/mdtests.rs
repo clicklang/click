@@ -1625,6 +1625,22 @@ fn run_mdtest_attempt(path: &Path) -> Result<(), String> {
         return instrumentation::with_tactic_work_limits(limits, || run_mdtest(path));
     }
     if !budgets_disabled
+        && path.file_name().is_some_and(|name| {
+            name == "a_search_that_runs_out_of_work_while_instantiating_is_unsuccessful.md"
+        })
+    {
+        // Exercise exhaustion even as search gets cheaper. The setup uses
+        // under 30,000 units per tactic. The failing solve spends about 1,984,000,
+        // just below the default limit of 2,000,000.
+        return instrumentation::with_tactic_work_limits(
+            instrumentation::TacticWorkLimits {
+                smart: 1_000_000,
+                ..instrumentation::TacticWorkLimits::default()
+            },
+            || run_mdtest(path),
+        );
+    }
+    if !budgets_disabled
         && path
             .file_name()
             .is_some_and(|name| name == "explicit_preserve_failure_is_prompt.md")

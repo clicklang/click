@@ -475,6 +475,14 @@ fn loop_exit_claims(clause: &StructuralClause) -> Vec<&SyntaxProposition> {
             collect_loop_exit_claims(script, &BTreeSet::new(), &mut claims);
         }
     }
+    // Two arms may state the same export. These are declaration
+    // candidates in the same enclosing scope, not evidence from either
+    // arm. Keep the first occurrence and check it separately at each exit.
+    let mut seen = std::collections::HashSet::new();
+    claims.retain(|claim| {
+        crate::instrumentation::record_deterministic_work(1);
+        seen.insert(*claim)
+    });
     claims
 }
 
@@ -606,7 +614,7 @@ fn loop_exit_scope<'a>(
     .with_loop_iterations(iterations)
 }
 
-/// Check the experimental export interface against the actual outer scope.
+/// Select loop exports in the successor's scope.
 /// Exit-private proof locals stay private. Only points also recorded by the
 /// successor are available to name a fact from the leaving pass.
 pub(super) fn scoped_loop_exit_facts(
@@ -622,8 +630,6 @@ pub(super) fn scoped_loop_exit_facts(
     check_interface: bool,
     cells_differ: bool,
 ) -> (Vec<bool>, Vec<Proposition>) {
-    use crate::surface::proof::raise_lower_audit;
-
     let recorded_states = loop_exit_recorded_states(
         loop_index,
         leaving_points,
@@ -742,7 +748,17 @@ pub(super) fn scoped_loop_exit_facts(
             let Ok(joined) = lower(&outer, claim) else {
                 continue;
             };
-            // What the join already kept needs no exit's own scope.
+            if !addresses_in_scope(&joined) {
+                continue;
+            }
+            // The kernel already intersected the exits. A declaration that
+            // names one of those exact facts supplies an outer spelling,
+            // without contributing any new evidence. A genuinely new fact
+            // needs a witness from *each* exit, at its own program point.
+            if facts.contains_proposition(&joined) {
+                written_exports.insert(joined);
+                continue;
+            }
             if invariant && outer.facts().has_stated_conjunct(&joined) {
                 continue;
             }
@@ -755,31 +771,43 @@ pub(super) fn scoped_loop_exit_facts(
                                 || exit.facts().assumptions().proves_exact(&lowered))
                 })
             };
-            if addresses_in_scope(&joined) && (0..exits.len()).all(holds_at) {
+            if (0..exits.len()).all(holds_at) {
                 written_exports.insert(joined);
             }
         }
     }
 
-    let admitted = facts
-        .iter()
-        .map(|fact| {
-            let proposition = fact.proposition();
-            if written_exports.remove(proposition) {
-                return true;
-            }
-            if !addresses_in_scope(proposition) {
-                return false;
-            }
-            let Some(spelling) = outer.structural_proposition_candidate(proposition) else {
-                return false;
-            };
-            let lowered = without_open_obligation_probe(|| {
-                outer.lower_surface_proposition(&spelling, "loop exit fact")
-            });
-            lowered.is_ok_and(|lowered| raise_lower_audit::denotes_same_fact(proposition, &lowered))
+    visible_loop_exit_facts(facts, written_exports, &outer, addresses_in_scope)
+}
+
+/// The common facts are already checked, with the joined names substituted
+/// by the kernel. Only their visibility is at issue here. A written claim
+/// supplies its own witness. Otherwise require a name for every local and
+/// read in the successor's scope. Keep the kernel value and its read points
+/// intact, including on signed words that have several presentations.
+fn visible_loop_exit_facts(
+    facts: &crate::kernel::ExecutionFacts,
+    mut written_exports: BTreeSet<Proposition>,
+    outer: &Proof<'_>,
+    addresses_in_scope: impl Fn(&Proposition) -> bool,
+) -> (Vec<bool>, Vec<Proposition>) {
+    // The entire intersection shares one fixed set of enclosing names
+    // and recorded points. A name witnesses visibility, never truth.
+    let admitted = outer
+        .with_structural_raising(|site| {
+            Some(
+                facts
+                    .iter()
+                    .map(|fact| {
+                        let proposition = fact.proposition();
+                        written_exports.remove(proposition)
+                            || (addresses_in_scope(proposition)
+                                && site.proposition(proposition).is_some())
+                    })
+                    .collect(),
+            )
         })
-        .collect();
+        .expect("a loop successor always has a fixed state");
     (admitted, written_exports.into_iter().collect())
 }
 
@@ -2122,6 +2150,7 @@ mod loop_exit_claim_tests {
                             Model::Empty => { have n == n; }
                             Model::Item(value) => {
                                 have value == value;
+                                have n == n;
                                 have n >= 0;
                             }
                         }
@@ -2151,4 +2180,9 @@ mod loop_exit_claim_tests {
             .collect::<Vec<_>>();
         assert_eq!(claims, ["n == n", "n >= 0"]);
     }
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("../../../scaling_tests/surface/proof/execution_planning/loop_planning.rs");
 }

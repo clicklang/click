@@ -179,12 +179,12 @@ int32 caller(int32 a) {{
     }
 }
 
-/// The conditional disequality strategy must leave other calls to exact closure.
-/// The implicit premise was already lowered when it was selected.
+/// The call prepared each signed disequality, including its introductions.
+/// Opening its implicit proof reads no new source, at any ambient size.
 #[cfg(not(feature = "fast-gate"))]
 #[test]
 #[ignore = "nightly: 12.9s with parallel local builds"]
-fn one_frontier_lowering_per_implicit_requirement() {
+fn implicit_call_requirements_use_the_instantiated_goals() {
     let c = "int32 caller(int32 a, int32 spare) { return callee(a); }";
     let clauses = |name: &str, count: usize| {
         (1..=count)
@@ -214,7 +214,7 @@ int32 caller(int32 a, int32 spare) {{
             .unwrap();
         assert_eq!(
             FRONTIER_LOWERINGS.get(),
-            count,
+            0,
             "{count} entries, {spare} unrelated premises"
         );
     }

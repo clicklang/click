@@ -271,13 +271,16 @@ fn requirement_spelling_selects_one_recorded_enclosing_clause() {
                 )),
             );
             spellings.record_lowering(&surface, &guarded).unwrap();
-            latest = Some(surface);
+            latest = Some((surface, guarded));
         }
         assert!(spellings.recorded_surface(&target).is_none());
         let (selected, cost) = crate::instrumentation::measure_deterministic_work(|| {
-            spellings.recorded_requirement_surface(&target)
+            spellings.recorded_requirement(&target)
         });
-        assert_eq!(selected, latest.as_ref());
+        assert_eq!(
+            selected,
+            latest.as_ref().map(|(surface, goal)| (surface, goal))
+        );
         assert!(
             spellings
                 .recorded_requirement_surface(&Proposition::Not(Box::new(target.clone())))

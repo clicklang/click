@@ -12859,7 +12859,10 @@ pub(in crate::surface) enum RequirementSurface {
 pub(in crate::surface) struct UnresolvedRequirement {
     pub(in crate::surface) proposition: Proposition,
     pub(in crate::surface) context: Option<String>,
-    pub(in crate::surface) introductions: crate::kernel::LoweringIntroductions,
+    /// A kernel-built safety condition can have an implication without
+    /// having come from a lowering. No chain and a recorded empty chain
+    /// are distinct when opening its subproof.
+    pub(in crate::surface) introductions: Option<crate::kernel::LoweringIntroductions>,
     pub(in crate::surface) call_site: Option<std::sync::Arc<crate::kernel::CallRequirementSource>>,
     /// For the truthiness obligation an `assert` leaves on its false path
     /// (`0 == 1`, which holds only where that path is unreachable), the
@@ -15859,7 +15862,7 @@ impl ClickError {
         self.unresolved_requirement = Some(std::sync::Arc::new(UnresolvedRequirement {
             proposition: obligation.proposition().clone(),
             context: diagnostics::describe_proof_obligation_context(obligation),
-            introductions: obligation.introductions().cloned().unwrap_or_default(),
+            introductions: obligation.introductions().cloned(),
             call_site: obligation.call_requirement_site().cloned(),
             assertion_condition: None,
             theorem_source: None,
@@ -15954,7 +15957,7 @@ impl ClickError {
         self.unresolved_requirement = Some(std::sync::Arc::new(UnresolvedRequirement {
             proposition,
             context,
-            introductions,
+            introductions: Some(introductions),
             call_site: None,
             assertion_condition: None,
             theorem_source: theorem_source.map(std::sync::Arc::new),

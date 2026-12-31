@@ -2948,11 +2948,9 @@ impl<'a> Proof<'a> {
         }
     }
 
-    /// A Surface spelling of `requirement` at this frontier that lowers back
-    /// to it, chosen as the smart retry chooses one: the source-backed call
-    /// clause first, with the caller's own predicate requirement unfolded when
-    /// the call passes it through, then a synthesized spelling. `None` when
-    /// neither lowers to the requirement.
+    /// State the prepared check at the step's input. The requirement
+    /// supplies the proposition and its introductions. The source registry
+    /// supplies names for expansion, after checking the call and its state.
     pub(in crate::surface::proof) fn requirement_surface(
         &self,
         requirement: &UnresolvedRequirement,
@@ -2980,7 +2978,7 @@ impl<'a> Proof<'a> {
                         syntax,
                         (
                             requirement.proposition.clone(),
-                            Some(requirement.introductions.clone()),
+                            requirement.introductions.clone(),
                         ),
                     )
                 }
@@ -3022,27 +3020,27 @@ impl<'a> Proof<'a> {
         });
         let recorded = if requirement.call_site.is_none() || generated_separation {
             self.local_surface_facts()
-                .recorded_requirement_surface(&requirement.proposition)
+                .recorded_requirement(&requirement.proposition)
                 .or_else(|| {
                     self.context_surface_propositions()?
-                        .recorded_requirement_surface(&requirement.proposition)
+                        .recorded_requirement(&requirement.proposition)
                 })
         } else {
             None
         };
-        if let Some(surface) = recorded {
+        if let Some((surface, clause)) = recorded {
             let surface = self.anchor_entry_separation_ranges(surface.clone(), requirement);
-            let lowered = self
-                .lower_surface_goal_recording_introductions(&surface, "recorded tactic requirement")
-                .map_err(|error| error.with_kind(crate::surface::ClickErrorKind::Internal))?;
-            if !lowered_covers_recorded_requirement(&lowered.0, requirement) {
-                return Err(self.step_error(format!(
-                    "a recorded tactic requirement does not round-trip (report this as a bug)\nSurface form `{}`",
-                    crate::surface::printing::source_click_proposition(&surface),
-                )).with_kind(crate::surface::ClickErrorKind::Internal));
-            }
+            // A containing conjunction is a different goal. Its head has
+            // no introductions, even when the selected member has some.
+            let introductions = if clause == &requirement.proposition {
+                requirement.introductions.clone()
+            } else {
+                None
+            };
             return Ok(Some(RequirementSpelling::from_lowered(
-                self, surface, lowered,
+                self,
+                surface,
+                (clause.clone(), introductions),
             )));
         }
         if requirement.call_site.is_none()
@@ -3105,18 +3103,10 @@ impl<'a> Proof<'a> {
                 ))
                 .with_kind(crate::surface::ClickErrorKind::Internal)
             })?;
-            let lowered = self.lower_surface_goal_recording_introductions(
-                &surface,
-                "proof definedness requirement",
-            )?;
-            if !lowered_states_requirement(&lowered.0, requirement) {
-                return Err(self.step_error(format!(
-                    "a proof definedness requirement does not round-trip (report this as a bug)\nSurface form `{}`",
-                    crate::surface::printing::source_click_proposition(&surface),
-                )).with_kind(crate::surface::ClickErrorKind::Internal));
-            }
-            return Ok(Some(RequirementSpelling::from_lowered(
-                self, surface, lowered,
+            return Ok(Some(RequirementSpelling::from_requirement(
+                self,
+                surface,
+                requirement,
             )));
         }
         let ProofContext::Execution(context) = self.context.as_ref() else {
@@ -3132,14 +3122,6 @@ impl<'a> Proof<'a> {
         let _qualified_sources = super::surface_synthesis::QualifiedSynthesisScope::enter(
             execution_view.surface_propositions,
         );
-        let admit = |candidate: SyntaxProposition| {
-            let candidate = self.anchor_entry_separation_ranges(candidate, requirement);
-            let lowered = self
-                .lower_surface_goal_recording_introductions(&candidate, "step obligation")
-                .ok()?;
-            lowered_states_requirement(&lowered.0, requirement)
-                .then(|| RequirementSpelling::from_lowered(self, candidate, lowered))
-        };
         // An `assert`'s false-path truthiness obligation (`0 == 1`) holds only
         // where that path is unreachable; at the pre-state, the requirement it
         // stands for is the asserted condition, which is what a proof shows.
@@ -3172,39 +3154,31 @@ impl<'a> Proof<'a> {
                     )).with_proof_refusal(crate::surface::ProofRefusal::ImplicitStatementSearch));
                 }
             };
-            // A tactic passes checked values. Its instantiated clause is
-            // the proof goal. Substitution supplies the certificate's names
-            // and never decides what to prove. A path check can have the
-            // same clause number without being the clause itself.
-            if matches!(step, ProofStep::UserTactic(_))
-                && let Some(goal) = instantiated_call_clause(requirement)
+            // Only the whole source clause has this introduction chain.
+            // A separate evaluation check, a path of a split, or a projected
+            // payload needs its own spelling at this frontier.
+            if let Some(goal) = instantiated_call_clause(requirement)
+                && let Some(mut surface) = registry_surface.substituted
             {
-                let surface =
-                    self.anchor_entry_separation_ranges(registry_surface.proposition, requirement);
-                return Ok(Some(RequirementSpelling::from_lowered(self, surface, goal)));
-            }
-            // A projected payload is an executable operand. Its downcast
-            // and temporary have no source spelling. Keep the selected
-            // call and clause above, then raise its instantiated goal in
-            // the caller's scope, where the payload has a binder.
-            if !registry_surface.arguments.iter().any(projects_payload) {
-                let direct_caller =
-                    source_backed_direct_caller_requirement(requirement, step, execution, context);
-                let candidate = match &direct_caller {
-                    Some((predicate_name, _)) => {
-                        let unfolded = vec![predicate_name.clone()];
-                        unfold_surface_predicates(
-                            context.spec_definitions.predicates,
-                            &registry_surface.proposition,
-                            &unfolded,
-                        )
-                        .map_err(|message| self.step_error(message))?
-                    }
-                    None => registry_surface.proposition,
-                };
-                if let Some(spelling) = admit(candidate) {
-                    return Ok(Some(spelling));
+                if !matches!(step, ProofStep::UserTactic(_))
+                    && let Some((predicate_name, _)) = source_backed_direct_caller_requirement(
+                        requirement,
+                        step,
+                        execution,
+                        context,
+                        &registry_surface.source_proposition,
+                        &surface,
+                    )
+                {
+                    surface = unfold_surface_predicates(
+                        context.spec_definitions.predicates,
+                        &surface,
+                        &[predicate_name],
+                    )
+                    .map_err(|message| self.step_error(message))?;
                 }
+                let surface = self.anchor_entry_separation_ranges(surface, requirement);
+                return Ok(Some(RequirementSpelling::from_lowered(self, surface, goal)));
             }
         }
         check_verification_deadline()?;
@@ -3230,19 +3204,9 @@ impl<'a> Proof<'a> {
                 &entered,
             ),
         };
-        Ok(synthesized.and_then(|surface| {
-            // Synthesis spells a conjunction conjunct by conjunct, but one
-            // conjunct's spelling can already state the whole requirement:
-            // `defined(owner->len + 1)` over a read through a resource lowers
-            // to the sum's overflow condition and the read's definedness, so
-            // spelling the read's definedness again changes the lowering.
-            let conjuncts = match &surface {
-                SyntaxProposition::And(left, right) => {
-                    vec![left.as_ref().clone(), right.as_ref().clone()]
-                }
-                _ => Vec::new(),
-            };
-            admit(surface).or_else(|| conjuncts.into_iter().find_map(admit))
+        Ok(synthesized.map(|surface| {
+            let surface = self.anchor_entry_separation_ranges(surface, requirement);
+            RequirementSpelling::from_requirement(self, surface, requirement)
         }))
     }
 
@@ -3714,15 +3678,16 @@ fn literal_requirement_spelling<'p, 'a>(
     // The `bool` literal lowers to exactly this constant condition; a closed
     // comparison such as `0 == 1` is retained by lowering instead.
     let literal = SyntaxProposition::Value(crate::surface::bool_literal(value));
-    Some(RequirementSpelling {
+    let surface = if polarity {
+        literal
+    } else {
+        SyntaxProposition::Not(Box::new(literal))
+    };
+    Some(RequirementSpelling::from_requirement(
         proof,
-        lowered: None,
-        surface: if polarity {
-            literal
-        } else {
-            SyntaxProposition::Not(Box::new(literal))
-        },
-    })
+        surface,
+        requirement,
+    ))
 }
 
 // A recorded source was already selected by its exact proposition key. It
@@ -3763,7 +3728,7 @@ pub(super) fn lowered_states_requirement(
         return true;
     }
     let mut target = &requirement.proposition;
-    for introduction in &requirement.introductions {
+    for introduction in requirement.introductions.iter().flatten() {
         if !matches!(
             introduction,
             crate::kernel::LoweringIntroduction::ObligationGuard
@@ -4013,15 +3978,83 @@ fn source_backed_refusal(
 /// frontier memory identity all have to agree before a source form is
 /// admitted to the retained-have retry.
 struct SourceBackedCallSurface {
-    arguments: Vec<ProgramExpression>,
     source_proposition: SyntaxProposition,
-    proposition: SyntaxProposition,
+    /// Only present when substituting the arguments names the evaluated
+    /// clause at the caller. Otherwise raise the instantiated check there.
+    substituted: Option<SyntaxProposition>,
 }
 
-fn projects_payload(argument: &ProgramExpression) -> bool {
+/// The caller can keep the spelling of a free object only if it resolves
+/// to the very same declaration there. Two source files can each declare
+/// a static with this name, and a local can shadow it at the call site.
+fn same_call_global(
+    binding: &crate::kernel::BindingName,
+    callee: &crate::kernel::ProgramFunction,
+    caller: &crate::languages::interface::ImportedFunction,
+    state: &ExecutionState,
+) -> bool {
+    use crate::kernel::BindingName;
+    let name = match binding {
+        BindingName::Named(name) => name.as_str(),
+        BindingName::Static(id) => id.spelling(),
+        _ => return false,
+    };
+    // File statics live in the function's declaration tables. The locals
+    // index names shadowing declarations in the body, not the file scope.
+    let Some(object) = caller
+        .globals()
+        .get(name)
+        .map(|g| g.kernel_name())
+        .or_else(|| caller.global_arrays().get(name).map(|g| g.kernel_name()))
+        .or_else(|| {
+            caller
+                .global_aggregates()
+                .get(name)
+                .map(|g| g.kernel_name())
+        })
+        .or_else(|| {
+            caller
+                .global_aggregate_arrays()
+                .get(name)
+                .map(|g| g.kernel_name())
+        })
+    else {
+        return false;
+    };
+    if state
+        .locals()
+        .visible_declaration(name)
+        .is_some_and(|local| local != object)
+    {
+        return false;
+    }
+    if binding.static_id().is_some() {
+        return binding == object;
+    }
+    callee
+        .global_variables()
+        .iter()
+        .any(|g| g.name() == name && g.kernel_name() == object)
+        || callee
+            .global_arrays()
+            .iter()
+            .any(|g| g.name() == name && g.kernel_name() == object)
+        || callee
+            .global_aggregates()
+            .iter()
+            .any(|g| g.source_name() == name && g.kernel_name() == object)
+        || callee
+            .global_aggregate_arrays()
+            .iter()
+            .any(|g| g.source_name() == name && g.kernel_name() == object)
+}
+
+fn argument_needs_its_value(argument: &ProgramExpression) -> bool {
     crate::instrumentation::record_deterministic_work(1);
-    matches!(argument, ProgramExpression::EnumField { .. })
-        || crate::kernel::program_expression::any_child(argument, projects_payload)
+    matches!(
+        argument,
+        ProgramExpression::EnumField { .. } | ProgramExpression::Ternary { .. }
+    ) || crate::kernel::program_expression::any_child(argument, argument_needs_its_value)
 }
 
 /// Validate the carrier against the current concrete call before any source
@@ -4403,7 +4436,6 @@ fn source_backed_call_requirement_surface(
             return None;
         }
     }
-    let arguments = site.source_arguments.as_ref().clone();
     let expected_interface = match step {
         ProofStep::UserTactic(application) => application.callee(),
         ProofStep::StepContract(application) => application.name.as_str(),
@@ -4431,6 +4463,7 @@ fn source_backed_call_requirement_surface(
     // copies each argument into a parameter object before the call, and its
     // contract reads that object, which `R.parameter(name)` names.
     let mut aggregate_parameters = BTreeSet::new();
+    let mut callee = None;
     let (source_parameter_names, source_parameter_types, source_proposition) =
         if use_named_interface {
             let definition = context
@@ -4470,6 +4503,7 @@ fn source_backed_call_requirement_surface(
                     .function_environment
                     .get_function(site.callee.as_ref()),
             }?;
+            callee = Some(function);
             let proposition = if let Some(index) = source.initialization_clause {
                 let segment = function
                     .resource_requires()
@@ -4788,18 +4822,49 @@ fn source_backed_call_requirement_surface(
         );
     }
 
-    let proposition = crate::surface::lowering::substitute_click_proposition_in(
-        elaborated.as_ref().unwrap_or(&source_proposition),
-        &crate::surface::lowering::ContractSubstitutions::with_instance_renames(
-            &substitutions,
-            &instance_renames,
-        ),
-    )
-    .ok()?;
+    // A projection, a selected branch or an untyped step temporary
+    // can lose its type or its identity when copied into source syntax.
+    // Initialization clauses already name their byte result by its region.
+    // A free global must have the same meaning in both scopes.
+    let can_substitute = || {
+        let reads = crate::surface::lowering::click_proposition_read_bindings(&source_proposition);
+        reads.iter().all(|binding| {
+            substitutions.contains_key(binding)
+                || binding
+                    .named()
+                    .is_some_and(|name| instance_renames.contains_key(name))
+                || callee.is_some_and(|callee| {
+                    same_call_global(binding, callee, context.parsed_function, &entered)
+                })
+        }) && !source_parameter_names
+            .iter()
+            .zip(site.source_arguments.iter())
+            .any(|(name, argument)| {
+                reads.contains(name)
+                    && (argument_needs_its_value(argument)
+                        || source.initialization_clause.is_none()
+                            && matches!(argument, ProgramExpression::StepResult { .. }))
+            })
+    };
+    let substituted = if source.source_clause_guards.is_some()
+        && (matches!(step, ProofStep::UserTactic(_)) || can_substitute())
+    {
+        Some(
+            crate::surface::lowering::substitute_click_proposition_in(
+                elaborated.as_ref().unwrap_or(&source_proposition),
+                &crate::surface::lowering::ContractSubstitutions::with_instance_renames(
+                    &substitutions,
+                    &instance_renames,
+                ),
+            )
+            .ok()?,
+        )
+    } else {
+        None
+    };
     Some(Ok(SourceBackedCallSurface {
-        arguments,
         source_proposition,
-        proposition,
+        substituted,
     }))
 }
 
@@ -4904,11 +4969,13 @@ fn initialized_byte_call_result(
     Some(SyntaxTerm::RegionResult(CodeRegionRef::Region(region)))
 }
 
-pub(in crate::surface::proof) fn source_backed_direct_caller_requirement(
+fn source_backed_direct_caller_requirement(
     requirement: &UnresolvedRequirement,
     step: &ProofStep,
     execution: &ExecutionProofState,
     context: &ExecutionProofContext<'_>,
+    original: &SyntaxProposition,
+    substituted: &SyntaxProposition,
 ) -> Option<(String, CallerRequirementSelection)> {
     let source = requirement.call_site.as_ref()?;
     if !matches!(
@@ -4918,15 +4985,13 @@ pub(in crate::surface::proof) fn source_backed_direct_caller_requirement(
     {
         return None;
     }
-    let resolved =
-        source_backed_call_requirement_surface(requirement, step, execution, context)?.ok()?;
-    let SyntaxProposition::PredicateCall { arguments, .. } = &resolved.source_proposition else {
+    let SyntaxProposition::PredicateCall { arguments, .. } = original else {
         return None;
     };
     let callee = context
         .function_environment
         .get_function(source.callee.as_ref())?;
-    if callee.parameters().len() != resolved.arguments.len() {
+    if callee.parameters().len() != source.site.source_arguments.len() {
         return None;
     }
     let selected = arguments
@@ -4941,7 +5006,7 @@ pub(in crate::surface::proof) fn source_backed_direct_caller_requirement(
                 parameter.binding_name() == callee_name || callee_name.is_named(parameter.name())
             })?;
             let caller_slot = caller_parameter_through_identity_cast(
-                &resolved.arguments[callee_slot],
+                &source.site.source_arguments[callee_slot],
                 context.parsed_function.parameters(),
                 &execution.core.state,
             )?;
@@ -4954,7 +5019,7 @@ pub(in crate::surface::proof) fn source_backed_direct_caller_requirement(
     let SyntaxProposition::PredicateCall {
         name: predicate_name,
         arguments: mut substituted_arguments,
-    } = resolved.proposition
+    } = substituted.clone()
     else {
         return None;
     };
@@ -5887,7 +5952,10 @@ fn instantiated_call_clause(requirement: &UnresolvedRequirement) -> Option<Requi
     }
     Some((
         clause.clone(),
-        Some(requirement.introductions[guards..].to_vec()),
+        requirement
+            .introductions
+            .as_ref()
+            .map(|chain| chain[guards..].to_vec()),
     ))
 }
 
@@ -5898,6 +5966,21 @@ pub(in crate::surface::proof) struct RequirementSpelling<'p, 'a> {
 }
 
 impl<'p, 'a> RequirementSpelling<'p, 'a> {
+    fn from_requirement(
+        proof: &'p Proof<'a>,
+        surface: SyntaxProposition,
+        requirement: &UnresolvedRequirement,
+    ) -> Self {
+        Self::from_lowered(
+            proof,
+            surface,
+            (
+                requirement.proposition.clone(),
+                requirement.introductions.clone(),
+            ),
+        )
+    }
+
     fn from_lowered(
         proof: &'p Proof<'a>,
         surface: SyntaxProposition,
@@ -5913,7 +5996,7 @@ impl<'p, 'a> RequirementSpelling<'p, 'a> {
     }
 
     /// Open a generated `have` on the proof that selected this spelling.
-    /// Only a literal or provisional goal still needs the driver's lowering.
+    /// Provisional goals still need the driver's prerequisite handling.
     pub(in crate::surface::proof) fn open_observed(
         self,
         requirement: &UnresolvedRequirement,
@@ -5924,30 +6007,20 @@ impl<'p, 'a> RequirementSpelling<'p, 'a> {
         (surface, scope)
     }
 
-    /// Open the selected goal on the proof that lowered it. Leave literals
-    /// and provisional lowerings to the driver's prerequisite handling.
+    /// A plain `by` supplies a body and no new proposition. Explicitly
+    /// written `requires` entries still open their own source goals.
     pub(in crate::surface::proof) fn open_if_lowered(
         self,
-        requirement: &UnresolvedRequirement,
+        _requirement: &UnresolvedRequirement,
         form: HaveForm,
     ) -> (
         SyntaxProposition,
         Option<Result<ProofScope<'a>, ClickError>>,
     ) {
-        // A single `by` supplies a proof with no written proposition.
-        // Reuse only a producer's complete clause there. Other spellings
-        // can still need the driver's prerequisite handling.
-        if matches!(form, HaveForm::Written)
-            && !matches!(
-                requirement.surface,
-                Some(crate::surface::RequirementSurface::Instantiated { .. })
-            )
-        {
-            return (self.surface, None);
-        }
         let proof = self.proof;
         #[cfg(debug_assertions)]
         crate::instrumentation::uncharged_debug_check(|| {
+            let requirement = _requirement;
             let literal;
             let lowered = match self.lowered.as_deref() {
                 Some((proposition, _)) => Ok(proposition),
@@ -5957,10 +6030,14 @@ impl<'p, 'a> RequirementSpelling<'p, 'a> {
                 }
             };
             assert!(
-                lowered.is_ok_and(
-                    |proposition| proof.written_states_requirement(proposition, requirement)
-                ),
-                "the spelling `{}` of requirement {:?} lowers to {:?}",
+                lowered.is_ok_and(|proposition| {
+                    if requirement.assertion_condition.is_some() {
+                        proof.written_states_requirement(proposition, requirement)
+                    } else {
+                        lowered_covers_recorded_requirement(proposition, requirement)
+                    }
+                }),
+                "the selected goal of `{}` for requirement {:?} is {:?}",
                 crate::surface::printing::source_click_proposition(&self.surface),
                 requirement.proposition,
                 lowered.map_err(|error| error.to_string())

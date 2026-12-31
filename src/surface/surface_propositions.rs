@@ -1158,12 +1158,26 @@ impl SurfacePropositionMap {
         &self,
         kernel: &Proposition,
     ) -> Option<&SyntaxProposition> {
+        self.recorded_requirement(kernel)
+            .map(|(surface, _)| surface)
+    }
+
+    /// Keep the checked enclosing clause together with its spelling. A
+    /// direct hit names the requested proposition itself and a conjunct
+    /// hit must prove the entire recorded conjunction.
+    pub(in crate::surface) fn recorded_requirement<'s, 'k>(
+        &'s self,
+        kernel: &'k Proposition,
+    ) -> Option<(&'s SyntaxProposition, &'k Proposition)>
+    where
+        's: 'k,
+    {
         if let Some(surface) = self.recorded_surface(kernel) {
-            return Some(surface);
+            return Some((surface, kernel));
         }
         let id = self.storage.kernel_id(kernel)?;
         let (_, container) = self.storage.by_conjunct.get(&id)?.nodes().next_back()?;
-        self.recorded_surface(container.get())
+        Some((self.recorded_surface(container.get())?, container.get()))
     }
 
     pub fn surface(&self, kernel: &Proposition) -> Result<&SyntaxProposition, ClickError> {

@@ -162,9 +162,7 @@ fn distinct_word_requirements_and_reverse_lookups_scale_with_entries() {
         Box::new(condition(1, false)),
         Box::new(condition(2, false)),
     ));
-    guarded
-        .introductions
-        .push(crate::kernel::LoweringIntroduction::ObligationGuard);
+    guarded.introductions = Some(vec![crate::kernel::LoweringIntroduction::ObligationGuard]);
     let plain = requirement(condition(2, false));
     let other = requirement(condition(3, false));
     for recorded in [[&other, &guarded, &plain], [&other, &plain, &guarded]] {
