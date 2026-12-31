@@ -3984,6 +3984,39 @@ struct SourceBackedCallSurface {
     substituted: Option<SyntaxProposition>,
 }
 
+/// The caller can keep the spelling of a free object only if it resolves
+/// to the very same declaration there. Two source files can each declare
+/// a static with this name, and a local can shadow it at the call site.
+fn same_call_global(
+    name: &str,
+    callee: &crate::kernel::ProgramFunction,
+    caller: &crate::languages::interface::ImportedFunction,
+    state: &ExecutionState,
+) -> bool {
+    if !caller.declares_at_file_scope(name) {
+        return false;
+    }
+    let matches = |object: &crate::kernel::BindingName| {
+        state.locals().active_source_name(object) == Some(name)
+    };
+    callee
+        .global_variables()
+        .iter()
+        .any(|g| g.name() == name && matches(g.kernel_name()))
+        || callee
+            .global_arrays()
+            .iter()
+            .any(|g| g.name() == name && matches(g.kernel_name()))
+        || callee
+            .global_aggregates()
+            .iter()
+            .any(|g| g.source_name() == name && matches(g.kernel_name()))
+        || callee
+            .global_aggregate_arrays()
+            .iter()
+            .any(|g| g.source_name() == name && matches(g.kernel_name()))
+}
+
 fn argument_needs_its_value(argument: &ProgramExpression) -> bool {
     crate::instrumentation::record_deterministic_work(1);
     matches!(
@@ -4398,6 +4431,7 @@ fn source_backed_call_requirement_surface(
     // copies each argument into a parameter object before the call, and its
     // contract reads that object, which `R.parameter(name)` names.
     let mut aggregate_parameters = BTreeSet::new();
+    let mut callee = None;
     let (source_parameter_names, source_parameter_types, source_proposition) =
         if use_named_interface {
             let definition = context
@@ -4437,6 +4471,7 @@ fn source_backed_call_requirement_surface(
                     .function_environment
                     .get_function(site.callee.as_ref()),
             }?;
+            callee = Some(function);
             let proposition = if let Some(index) = source.initialization_clause {
                 let segment = function
                     .resource_requires()
@@ -4755,22 +4790,29 @@ fn source_backed_call_requirement_surface(
         );
     }
 
-    // A program call passes evaluated values. A projected payload can
-    // name an internal temporary and a conditional pointer has already
-    // selected an arm. A free declaration such as a file-local static
-    // also needs the caller's qualified name. In all three cases the
-    // instantiated obligation has the identity that substitution loses.
+    // A projection, a selected branch or an untyped step temporary
+    // can lose its type or its identity when copied into source syntax.
+    // Initialization clauses already name their byte result by its region.
+    // A free global must have the same meaning in both scopes.
     let can_substitute = || {
         let reads = crate::surface::lowering::click_proposition_read_bindings(&source_proposition);
         reads.iter().all(|binding| {
             substitutions.contains_key(binding)
-                || binding
-                    .named()
-                    .is_some_and(|name| instance_renames.contains_key(name))
+                || binding.named().is_some_and(|name| {
+                    instance_renames.contains_key(name)
+                        || callee.is_some_and(|callee| {
+                            same_call_global(name, callee, context.parsed_function, &entered)
+                        })
+                })
         }) && !source_parameter_names
             .iter()
             .zip(site.source_arguments.iter())
-            .any(|(name, argument)| reads.contains(name) && argument_needs_its_value(argument))
+            .any(|(name, argument)| {
+                reads.contains(name)
+                    && (argument_needs_its_value(argument)
+                        || source.initialization_clause.is_none()
+                            && matches!(argument, ProgramExpression::StepResult { .. }))
+            })
     };
     let substituted = if source.source_clause_guards.is_some()
         && (matches!(step, ProofStep::UserTactic(_)) || can_substitute())
