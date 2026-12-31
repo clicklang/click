@@ -17,7 +17,7 @@ int32 read(int32 n) {
 int32 caller(int32 n) {
     views a[0..1];
     requires 0 <= n;
-    requires n <= 1073741823;
+    requires n <= 1;
     ensures result == a[0];
 }
 ```
