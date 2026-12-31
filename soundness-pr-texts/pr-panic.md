@@ -21,7 +21,7 @@ Design check
 - The fast gate passes (11,709 tests) on the previous `master`; Clippy and `rustfmt` pass on this head.
 - 7,000 generated programs with one or two byte steps: the only changed verdict is one wrong program that used to panic and is now refused.
 - 100 variants aimed at sibling functions: 8 panicked, all in this function, and are now refused; the other 92 verdicts are unchanged.
-SECOND
+- 688 `design/` and `examples/` files give the same result as an earlier `master`.
 
 **Not run.** The nightly suite and the audits.
 

@@ -5320,3 +5320,4 @@ generated in resource bodies. Speed not measured.
 - 12:32 (real, 12-31): #8335 merged (592), master 3f0f24b4e3. Workers 1 and 3 have nothing in hand. Left: 593 (20), panic (3), 374 repair (23), #7710 (14), contract errors (user's push word), then final attack + nightly.
 - 12:33 (real, 12-31): #7710: 23's third kind-A find (owns 2 of r(0): both blocks stay usable) and an ordinary loss (struct with two buffers, two calls, contract names one pointer): at 14 with the tagged words; > 2 h or a second ordinary loss by rule -> page may say not ready. 374: loops repaired at 23, push cause being traced.
 - 12:36 (real, 12-31): panic fix b997be7e0a (3): p-pan ddad4bf877 (+ master 3f0f24b4e3), checks running, text pr-panic.md.
+- 12:49 (real, 12-31): #8336 opened (panic fix ddad4bf877).
