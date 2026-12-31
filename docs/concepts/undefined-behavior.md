@@ -352,7 +352,9 @@ between the read of the pointer and the call, unfold that resource before the st
 A pointer to the end of a live object is refused where the freed block starts at
 that address, unless the C forms it from the pointer the object is held under. A
 distance that is not a constant, as in `fact o->p + o->k == o->r`, gives the block no
-other name: this is a gap, and such a pointer is still accepted after the free.
+other name. Nor does a second `fact` about the other object, as `fact o->t == o->r` beside
+`fact o->p + 1 == o->r` for a pointer known only as `o->t`. These are gaps, and such
+a pointer is still accepted after the free.
 
 A list or other resource defined by a `match` or an `if` has no definite block,
 since it may be empty. When a call takes one, the blocks it could own at the
