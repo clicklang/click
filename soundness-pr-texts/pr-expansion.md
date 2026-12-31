@@ -1,28 +1,32 @@
+# Write expansions that name the value a definition or tactic received
+
+Three `click expand` failures on claims that verify.
+
+1. `pure_induction_mutual_conjunction.md`: the expansion did not verify. `close()` opened a function at `n - 1` and recorded its guard as `n - 1 <= 0`. A comparison reads that arithmetic as an Integer, but the fact compares the machine value. An argument that does arithmetic now keeps its conversion, `(n - 1) as int32 <= 0`. The wrong spelling is older; since #8314 the search takes the route that writes it.
+2. `user_tactic_infers_inputs.md`: the expansion did not verify. `touch()` leaves out its one held input. A requirement proved in its `by` block kept the tactic's own name for that input. It now uses the name of the instance Click selected. `step(f, { ... })` uses it too when a map leaves out an input that has a name.
+3. `--claim` on `int32_le_antisymmetric` (five fixtures) gave an internal error, "has no surface certificate". The theorem is an axiom, so there is no proof to expand. The message says that, and its kind is now "unsupported".
+
+```text
 Design check
-- Part: proof expansion (`click expand` output) and the parsing of generated Rust instances (slow part)
-- Why this part: in all four cases the proof verified, but the text expansion wrote for it did not
-- Fast: no new reads or scans; arm accounting uses the arm kind already recorded for each arm
-- Slow: no new search; expansion writes `finish()`, `*slot` and the whole invariant clause, all existing syntax
-- Fact-stable: lowering is unchanged
-- Failure: unchanged
+- Part: spelling of recorded facts and of call requirements (slow part: what expansion writes). No new reasoning or search
+- Why this part: the kernel facts were right; the recorded Surface text did not lower back to them
+- Fast: no new index. The inferred names come from the selected call's own input list, one lookup each
+- Slow: no budget change. Expansion writes `(n - 1) as int32`, and `touch() by { ... }` verifies as written; both are existing syntax
+- Fact-stable: reads no facts. The audit reports 0 failing on the affected fixtures
+- Failure: an axiom's clause says it is an axiom with nothing to expand
+```
 
-`click expand` wrote text that did not verify for four fixtures in `design/charon-trial`. Each has its own cause:
+**Tests.** `expansion_opens_a_definition_at_a_machine_difference`, `expanding_an_axiom_says_that_it_has_no_proof`, `mdtests/user_tactic_by_block_names_an_inferred_input.md`.
 
-- `generic-structs/cells.click`: a generic `impl`'s methods written out at concrete types kept their clause proofs. These are checked on the generic method, so they are now dropped, as they already were for a generic function's instances.
-- `vec-values/vecs.click`: a library type behind a reference, such as `Vec<u32>`, was written as a load, which has no written form at that type. It is now written `*slot`, as a program enum already was.
-- `result-errors/errors.click`: a C arm enclosing an arm that leaves with `finish()` was written without its own `finish()`. Only an empty arm written as the shared suffix now accounts for its own boundary.
-- `inclusive-ranges/inclusive.click`: an invariant of the form `a implies b` lost its antecedent when a back edge's bundle was written as `have`s. The clause is now written whole.
+**Checked.**
 
-Tests: the nested early return expansion test is extended, and a new gate test covers an implication invariant. Two nightly `click-audit` tests cover the generic `impl` and the `Vec` behind a reference.
+- `scripts/check.sh` passes (11,706 + 5 tests; it ran past the ten-minute budget), and Clippy and `rustfmt` pass. The claims named above expand.
+- `click audit expansion` on the 1,454 mdtests that define a function or tactic or use a step map, against `master` without the fix, on the commit before #8327 was merged in: three went from fail to pass (the first two above and the new fixture) and none got worse. `stdlib_every_symbol.md` hit a 120 s limit on both builds, so it was not compared.
+SECOND
 
-Checked on this head:
-- expansion audit of the four fixtures: 81 sites, no failures
-- gate: 11,074 of 11,075 passed; `charon_core_methods_verify_against_their_library_contracts` hit the 30 s limit under load, and passes alone in 11 s, the same as on master
-- nightly expansion tests: 884 passed
-- the two new nightly `click-audit` tests: passed
-- clippy with `--all-targets`: clean
+**Not fixed.** Two claims of `cpp_a_byte_of_a_generic_value_is_named_by_its_offset.md` still have an expansion that does not parse: it casts to a pointer to a template's type parameter, `this as (T **)`, which has no Surface syntax yet.
 
-Not run on this head: the rest of the nightly suite, and the full raise-lower and fact-stability audits.
+**Not run.** The nightly suite.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
