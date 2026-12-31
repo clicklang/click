@@ -3944,6 +3944,57 @@ theorem ordinary(x: int32) {
     );
 }
 
+/// An axiom's clause has no proof. Selecting it is the user's mistake, not a
+/// failure to write a proof that Click found.
+#[test]
+fn expanding_an_axiom_says_that_it_has_no_proof() {
+    let source = r#"
+theorem int32_le_antisymmetric(left: int32, right: int32) {
+    requires left <= right;
+    requires right <= left;
+    ensures left == right;
+}
+"#;
+    verify_click_theorems(source).unwrap();
+    let claim = crate::surface::claim_labels::claim(source, &[], "ensures left == right");
+    let error = expand_c_claim_source_by_label(source, &[], &claim).unwrap_err();
+    assert_eq!(error.kind(), ClickErrorKind::Unsupported, "{error}");
+    assert!(
+        error
+            .to_string()
+            .contains("`int32_le_antisymmetric` is an axiom"),
+        "{error}"
+    );
+}
+
+/// A definition's parameter is a machine value. Opened at `n - 1`, its guard
+/// `n <= 0` compares the value of `n - 1`, not the Integer difference, and the
+/// expansion has to write it so.
+#[test]
+fn expansion_opens_a_definition_at_a_machine_difference() {
+    let source = r#"
+function even(n: int32) -> int32
+    decreases n
+{
+    if n <= 0 { 1 } else { odd(n - 1) }
+}
+function odd(n: int32) -> int32
+    decreases n
+{
+    if n <= 0 { 0 } else { even(n - 1) }
+}
+theorem swapped(n: int32) {
+    requires 0 < n;
+    requires even(n - 1) + odd(n - 1) == 1;
+    ensures odd(n - 1) + even(n - 1) == 1 by { close(); }
+}
+"#;
+    let expanded = expand_pure_theorem_source(source, &[], "swapped", 0).unwrap();
+    verify_click_theorems(&expanded).unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+    // The route through the definition writes the guard's value.
+    assert!(expanded.contains("(n - 1) as int32"), "{expanded}");
+}
+
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_api_batch_13")]
 fn smart_inventory_keeps_refinement_proofs_named_like_arithmetic_axioms() {
