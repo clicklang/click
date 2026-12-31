@@ -1,26 +1,19 @@
-# Report wrong contracts as contract errors, not internal errors
+# Report four contract mistakes as contract or type errors
 
-Click refused some wrong contracts with `internal error`, which tells the reader that Click itself is broken. Each now has the label that says what to change. Only labels and messages change: no program is newly accepted or refused.
+These mistakes in a sidecar were reported as internal errors, which told the author that Click had failed:
 
-- **One resource in two clauses.** Two equal `owns mutex_use(m);` clauses are now a contract error, as two clauses that own the same memory already are.
-- **One mutex, different contents.** `mutex_use(&c->mu, value(c))` beside `mutex_use(&c->mu)`, in either order, or beside `mutex_use(&c->mu, limit(c))`. Click found out late and blamed a missing input borrow. It now compares the clauses by their mutex and names the second one. Only a contract's own clauses are compared, because a thread may rightly hold several shares of one mutex.
-- **A resource field as a resource argument**, such as `owns leaf(next);` where `next` is a `field`. This is now a type error.
-- **An `extern` contract for a function the `verifying` source defines.** This is now a type error, as it already was for imported contracts.
+- Two clauses of one contract that name the same resource: now a contract error.
+- Two `mutex_use` clauses of one contract for the same mutex, with different contents, or with contents in only one of them: now a contract error. The clauses are compared by their mutex. A proof state may still hold several shares of one mutex.
+- A resource's `field` passed as an argument of a resource in its body: now a type error.
+- An `extern` contract for a function that the `verifying` source defines: now a type error.
 
-A duplicate caused by a call is still an error in that proof step.
+All of these were refused before, so no program is newly accepted or refused.
 
-Design check
-- Part: admission of a contract's entry clauses (fast)
-- Why this part: it checks the written clauses once, when the contract is set up
-- Fast: one ordered-set lookup per clause, keyed by the mutex address; nothing held elsewhere is read. No new scaling test
-- Fact-stable: no lowering changes
-- Failure: ``duplicate resource fact `owns mutex_use(&c->mu, contents(c))` ``
+**Tests.** Six new mdtests, one for each mistake and each order of the mutex clauses. A table in `src/bin/click.rs` checks the category each one is reported under, and that a duplicate owed at a call site is still a tactic error.
 
-## Tests
+**Checked.** Merged with an earlier `master`, the gate passes (11,683 + 5 tests); it took longer than its ten-minute budget. Clippy is clean.
 
-Six mdtests, one for each case. An mdtest checks the message and not the kind of error, so `verification_preserves_diagnoses_through_loop_and_contract_wrappers` checks the kind for all six, and for a duplicate caused by a call.
-
-`scripts/check.sh` (11,489 tests and the fixtures), Clippy and the docs check pass. On a four-core machine the gate went over ten minutes. The nightly suite was not run.
+**Not run.** The design audits and the nightly suite.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
 
