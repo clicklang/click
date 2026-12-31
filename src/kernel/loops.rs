@@ -1863,8 +1863,7 @@ fn join_loop_exits(
             blocks_given_up_at_exit(head, definitions, state, path, assumptions),
             || {
                 let entered = head.entry.resources();
-                super::functions::held_with_given(
-                    entered,
+                super::functions::stated_by_given(
                     entered.facts_added_since(state.resources()).into_iter(),
                     definitions,
                     &head.entry,

@@ -357,9 +357,12 @@ In a case that is not known, a name is followed only for a pointer in the first 
 of a struct, and not one that the case gives only through a resource inside it, as
 `owns blk(o->p, q)` where the body of `blk` states the equality.
 
-The names the block had before stores to other memory are freed as well, when the
-caller held the cell apart from the bytes written until the call took it
-(`mdtests/a_pointer_read_before_a_store_is_not_usable_after_a_call_frees_its_block.md`,
+The names the block had before a store are freed as well, unless the store is
+shown to have written the cell: it may have left the cell alone
+(`mdtests/a_pointer_read_before_a_store_to_folded_memory_is_not_usable_after_the_free.md`,
+`mdtests/a_pointer_read_before_a_store_to_folded_memory_outlives_another_box.md`,
+`mdtests/a_pointer_a_store_replaced_in_a_box_outlives_the_new_block.md`,
+`mdtests/a_pointer_read_before_a_store_is_not_usable_after_a_call_frees_its_block.md`,
 `mdtests/a_pointer_read_before_a_store_stays_usable_after_a_call_frees_another_block.md`).
 This holds for the names the `fact`s give too
 (`mdtests/a_pointer_a_field_names_is_not_usable_after_a_store_and_a_call_that_frees_it.md`,
@@ -489,7 +492,7 @@ state when no pass replaces the block
 A pointer read from a cell is still followed to its block when the cell was
 inside a folded resource that later calls were not given. When `b->p` is freed,
 the values read from it before those calls count as freed too, also past stores
-to other memory the function owns
+not shown to have written the cell
 (`mdtests/a_pointer_read_before_calls_that_kept_its_box_folded_is_freed_through_the_box.md`,
 `mdtests/a_pointer_read_before_calls_that_kept_its_box_folded_outlives_another_box.md`).
 The resource may own the cell by any clause that places it from the resource's
@@ -545,8 +548,6 @@ This does not yet cover:
 - a value read from a cell before more than 16 calls, stores, loops and branch
   joins, counted over all arms, during which a folded resource held the cell.
   Older values than that stay usable after the free;
-- a cell held before a store through another folded resource, when that one is
-  folded again at the free;
 - a value read from a cell of a folded resource before another block was freed;
 - a pointer that moved from the cell of one folded resource to the cell of
   another between two calls, and is freed through the second;

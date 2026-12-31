@@ -53,14 +53,13 @@ impl BlockNamesInBodies {
     }
 
     /// The other names of the block at `base`: those the bodies give it, those a
-    /// cell it was read from had before, as `names_before_kept_calls` finds them
-    /// in what `held` gives, and those either kind gives the other. A body may
-    /// speak of the cell as it was before a store that `base` was read after.
+    /// cell it was read from had before, as `names_before_kept_calls` finds them,
+    /// and those either kind gives the other. A body may speak of the cell as it
+    /// was before a store that `base` was read after.
     /// Each name of the bodies is met once.
-    pub(in crate::kernel) fn of<'a>(
+    pub(in crate::kernel) fn of(
         &self,
         base: &Address,
-        held: impl Fn() -> &'a ResourceContext,
         assumptions: &PureFactContext,
     ) -> Vec<Address> {
         // A name the walk found ends there: its own walk would only go on where
@@ -81,8 +80,7 @@ impl BlockNamesInBodies {
             }
             // Only an address read from a cell had names before.
             if walks && name.as_loaded_value().is_some() {
-                let before =
-                    crate::kernel::eval::names_before_kept_calls(&name, held(), assumptions);
+                let before = crate::kernel::eval::names_before_kept_calls(&name, assumptions);
                 found.extend(before.into_iter().map(|name| (name, false)));
             }
             for (name, walks) in found {
