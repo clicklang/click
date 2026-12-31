@@ -630,7 +630,7 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_resource_desc
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_linked_pointer_viewability	driver	5
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_direct_logical_leaf	try_linked_pointer_viewability	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_direct_logical_leaf	try_indexed_read_preservation	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ordinary_viewability_restriction_closure	driver	6
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ordinary_viewability_restriction_closure	driver	8
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_ordinary_viewability_restriction_closure	requirement_kernel_atoms_for_search	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_deduce_before_arithmetic	try_ordinary_viewability_restriction_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_deduce_before_arithmetic	try_selected_viewability_containment	1
