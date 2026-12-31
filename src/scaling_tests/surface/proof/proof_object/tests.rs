@@ -2371,14 +2371,37 @@ fn smart_goal_spelling_does_not_scan_ambient_facts_or_same_value_names() {
         crate::instrumentation::emit(crate::instrumentation::VerificationEvent::TacticStarted(
             event.clone(),
         ));
-        let (spelled, work) =
-            crate::instrumentation::measure_deterministic_work(|| root.spelled_goal(&goal));
+        let ((spelled, work), lowerings) =
+            crate::surface::proof::surface_lowering::count_lowerings(|| {
+                crate::instrumentation::measure_deterministic_work(|| root.spelled_goal(&goal))
+            });
         crate::instrumentation::emit(crate::instrumentation::VerificationEvent::TacticFinished {
             tactic: event,
             elapsed: std::time::Duration::ZERO,
             work: 0,
         });
+        assert_eq!(
+            lowerings, 0,
+            "raising the focused goal is presentation only"
+        );
         let spelled = spelled.expect("a smart goal retains its structural name");
+        let cited = crate::surface::proof::smart_closures::CitedPremise {
+            kernel: goal.clone(),
+            spelling: spelled.clone(),
+        };
+        let ((premises, label), lowerings) =
+            crate::surface::proof::surface_lowering::count_lowerings(|| {
+                (
+                    root.spelled_citations(&[cited]),
+                    root.conjunct_goal_spelling(&goal),
+                )
+            });
+        assert_eq!(
+            lowerings, 0,
+            "citations and conjuncts already have a target"
+        );
+        assert_eq!(premises[0].kernel, goal);
+        assert_eq!(root.lower_conjunct_label(&label.unwrap()).unwrap(), goal);
         assert_eq!(
             root.lower_surface_proposition(&spelled, "round trip")
                 .unwrap(),

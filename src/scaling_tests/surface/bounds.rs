@@ -2,6 +2,65 @@
 use super::*;
 
 #[test]
+fn constructor_evidence_and_forwarded_slots_visit_each_position_once() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let file = parser::parse_file_items(
+        "
+        spec enum Wrap<T> { Item(T) }
+        bound A<T> { predicate left(x: T); }
+        bound B<T> { predicate right(x: T); }
+        predicate both<T: A + B>(x: Wrap<T>) { true }
+        instance<T: A + B> A<Wrap<T>> { predicate left = both; }
+        instance<T: A + B> B<Wrap<T>> { predicate right = both; }
+    ",
+    )
+    .unwrap();
+    let functions = ClickFunctionEnvironment::new(&[]);
+    let required = TypeBound::from(["A".into(), "B".into()]);
+    let allowed = TypeBounds::from([("T".into(), required.clone())]);
+    let parameter = ClickType::Parameter("T".into());
+    let parameters = ["T".to_owned()];
+    let forwarded = CallArguments::typed(Box::new([parameter.clone()]), vec![]);
+    let mut costs = Vec::new();
+    for depth in [16, 64, 256] {
+        let mut ty = parameter.clone();
+        for _ in 0..depth {
+            ty = ClickType::Algebraic(AlgebraicTypeApplication {
+                name: "Wrap".into(),
+                rigid: false,
+                arguments: vec![ty],
+            });
+        }
+        let root = CallArguments::typed(Box::new([ty]), vec![]);
+        let ((), cost) = instrumentation::measure_deterministic_work(|| {
+            generics::check_requirements(
+                &required,
+                &root.types[0],
+                functions.datatypes().unwrap(),
+                &file.bounds,
+                &allowed,
+            )
+            .unwrap();
+            let mut graph = Dependencies::predicates(&file.bounds);
+            for name in ["A::left", "B::right", "both", "root"] {
+                graph.declare(name, &parameters);
+            }
+            for slot in ["A::left", "B::right"] {
+                graph.call("both", slot, &forwarded).unwrap();
+            }
+            graph.call("root", "A::left", &root).unwrap();
+            assert_eq!(graph.edges["root"], BTreeSet::from(["both"]));
+            assert_eq!(graph.demands["root"].len(), 2);
+        });
+        costs.push(cost);
+    }
+    assert!(
+        costs[0] > 0 && costs.windows(2).all(|c| c[1] <= 5 * c[0]),
+        "{costs:?}"
+    );
+}
+
+#[test]
 fn bound_lookup_and_forwarding() {
     let _session = crate::kernel::VerificationSession::enter();
     let functions = ClickFunctionEnvironment::new(&[]);
@@ -16,6 +75,8 @@ fn bound_lookup_and_forwarding() {
         .insert(
             "Label".into(),
             Instance {
+                type_parameters: Vec::new(),
+                type_bounds: TypeBounds::new(),
                 ty: one.clone(),
                 functions: BTreeMap::new(),
                 predicates: BTreeMap::new(),
@@ -34,6 +95,8 @@ fn bound_lookup_and_forwarding() {
                 .insert(
                     "Label".into(),
                     Instance {
+                        type_parameters: Vec::new(),
+                        type_bounds: TypeBounds::new(),
                         ty,
                         functions: BTreeMap::new(),
                         predicates: BTreeMap::new(),
@@ -57,6 +120,8 @@ fn bound_lookup_and_forwarding() {
                     .insert(
                         "Label".into(),
                         Instance {
+                            type_parameters: Vec::new(),
+                            type_bounds: TypeBounds::new(),
                             ty: one.clone(),
                             functions: BTreeMap::new(),
                             predicates: BTreeMap::new(),
@@ -136,6 +201,8 @@ fn bound_forwarding_checks_only_the_written_applications() {
         .insert(
             "Label".into(),
             Instance {
+                type_parameters: Vec::new(),
+                type_bounds: TypeBounds::new(),
                 ty: ClickType::Integer,
                 functions: BTreeMap::new(),
                 predicates: BTreeMap::new(),

@@ -34,6 +34,31 @@ fn charon_generic_destructor_preconditions_follow_moves_and_calls() {
         error.report().contains("supplies instances of `Destruct`"),
         "{error}"
     );
+    for (clause, expected) in [
+        ("consumes token();", "explicit contract"),
+        (
+            "requires Destruct::ready<destructor_effects::Cleanup<T>>(self);",
+            "recursive Destruct::ready precondition",
+        ),
+    ] {
+        let invalid = source
+            .replace(
+                "verifying \"values.rs\";",
+                "verifying \"values.rs\";\nabstract resource token();",
+            )
+            .replace(
+                "fn drop_glue(self) {",
+                &format!("fn drop_glue(self) {{ {clause}"),
+            );
+        let error = verify_rust_proof_after(&invalid, &prepared, "fn destructor_effects::clear<")
+            .expect_err("invalid consuming contract projection");
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Type,
+            "{error}"
+        );
+        assert!(error.report().contains(expected), "{error}");
+    }
     // The same captured Rust, including the same calls and drop sites.
     // Ownership alone cannot justify discard. Even a stronger-than-needed
     // precondition on pass has to be established by its caller.

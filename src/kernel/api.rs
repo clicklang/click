@@ -2332,6 +2332,7 @@ fn abstract_execution_state_for_join_across_with_policy(
     let no_facts = PureFactContext::new();
     for sibling in sibling_states {
         abstract_state.keep_maybe_freed_of(sibling);
+        abstract_state.keep_joined_values_of(sibling);
     }
 
     // A local that some arm of an interface join left uninitialized is
@@ -2459,6 +2460,9 @@ fn abstract_execution_state_for_join_across_with_policy(
                 {
                     let block = pointer.address().base.clone();
                     abstract_state.maybe_freed.insert(block, mark);
+                }
+                if let ProgramValue::Pointer(pointer) = &joined {
+                    abstract_state.note_joined_value(pointer.address(), name, sibling_states);
                 }
                 // Or the one an arm holds to a new block.
                 if let ProgramValue::Pointer(pointer) = &joined
@@ -4948,7 +4952,7 @@ pub fn execution_state_with_borrowed_contract_inputs(
 }
 
 fn install_borrowed_contract_inputs(
-    state: ExecutionState,
+    mut state: ExecutionState,
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
     assumptions: &PureFactContext,
@@ -5145,6 +5149,10 @@ fn install_borrowed_contract_inputs(
             .ok_or_else(|| {
                 BorrowRefusal::MissingBacking.diagnostic(BorrowRefusalOperation::Entry)
             })?;
+        // A shared loan cannot retain the owner's folded read projections.
+        state.resources = state
+            .resources
+            .without_memory_views_supported_by_occurrence(support);
         ledger = ledger
             .borrow_shared_input(participant, support, instance)
             .map_err(|error| error.diagnostic(BorrowRefusalOperation::Entry))?;

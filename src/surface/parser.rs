@@ -1861,6 +1861,7 @@ struct Parser {
     /// Those of them the current Rust head bounds by `Copy`.
     rust_copy_bounds: BTreeSet<String>,
     resource_bounds: bounds::ResourceBounds,
+    program_selections: program_predicates::Selections,
     /// See [`ProgramLayouts::rust_copy_parameters`].
     rust_copy_parameters: BTreeMap<String, BTreeSet<String>>,
     /// Callees specified by the imported library interfaces.
@@ -2718,20 +2719,22 @@ impl Parser {
                 positions,
                 &layouts.rust_returned_loans,
             )?;
-            let (tokens, positions, written) = rust_generic_functions::expand_generic_functions(
-                tokens,
-                positions,
-                &function_instances,
-                &impl_instances,
-                &layouts.rust_enums,
-                rust_drop_contracts::DropTypes {
-                    member: parser.program_predicate.expect("Rust program operations"),
-                    destructors: &layouts.rust_destructors,
-                    records: &parser.struct_layouts,
-                    copy: &copy,
-                },
-                &mut parser.interface_callbacks,
-            )?;
+            let (tokens, positions, written, selections) =
+                rust_generic_functions::expand_generic_functions(
+                    tokens,
+                    positions,
+                    &function_instances,
+                    &impl_instances,
+                    &layouts.rust_enums,
+                    rust_drop_contracts::DropTypes {
+                        member: parser.program_predicate.expect("Rust program operations"),
+                        destructors: &layouts.rust_destructors,
+                        records: &parser.struct_layouts,
+                        copy: &copy,
+                    },
+                    &mut parser.interface_callbacks,
+                )?;
+            parser.program_selections = selections;
             // A generic resource is written out at each type argument list
             // its uses name, the written function instances' included.
             let (tokens, positions, written, requirements) =
@@ -3080,6 +3083,7 @@ impl Parser {
             rust_abstract_type_parameters: BTreeSet::new(),
             rust_copy_bounds: BTreeSet::new(),
             resource_bounds: Default::default(),
+            program_selections: Default::default(),
             rust_copy_parameters: BTreeMap::new(),
             interface_callbacks: InterfaceCallbacks::new(),
             rust_generic_instances: Vec::new(),
@@ -3399,7 +3403,10 @@ impl Parser {
         let mut resource_definitions = Vec::new();
         let mut theorem_definitions = Vec::new();
         let mut deferred_theorems = Vec::new();
-        let mut bounds = bounds::Catalog::with_resources(std::mem::take(&mut self.resource_bounds));
+        let mut bounds = bounds::Catalog::for_source(
+            std::mem::take(&mut self.resource_bounds),
+            self.rust_copy_parameters.values().flatten(),
+        );
         if let Some(member) = self.program_predicate {
             self.implied_library_modules
                 .insert(member.register(&mut bounds));
@@ -3886,6 +3893,10 @@ impl Parser {
             }
         }
         let c_target = self.resolve_c_target(c_target_name, c_mode)?;
+        bounds.projections = std::mem::take(&mut self.program_selections)
+            .bind(self, &function_blocks)
+            .map_err(|error| error.with_kind(ClickErrorKind::Type))?
+            .into();
         let file =
             ClickFile {
                 record_sizes: std::sync::Arc::new(
@@ -11950,7 +11961,15 @@ impl Parser {
             )));
         }
         let mut name = self.expect_reference_name(expected_name)?;
-        let mut types = if self.peek() == Some(&Token::LessThan) {
+        let mut types = if self.program_selections.nodes.contains_key(&name) {
+            // The source adapter selected this operation at a *program*
+            // type. Parse its receiver exactly as in the method signature,
+            // including qualified paths and nested nominal type arguments.
+            self.expect(Token::LessThan)?;
+            let receiver = self.parse_rust_type()?.interface_type;
+            self.expect(Token::GreaterThan)?;
+            vec![ClickType::Program(receiver)].into_boxed_slice()
+        } else if self.peek() == Some(&Token::LessThan) {
             if self.peek_next() == Some(&Token::GreaterThan) {
                 return Err(self.error(format!("empty type argument list for `{name}`")));
             }
@@ -18021,6 +18040,25 @@ impl Parser {
         }))
     }
 
+    /// The bytes of the array `load<T[N]>` names; a struct element has its
+    /// declared layout's size. `None` for another load.
+    fn typed_load_array_width(&self, value_type: ProgramType) -> Option<u32> {
+        let ProgramType::Array(..) = value_type else {
+            return None;
+        };
+        let mut element = value_type;
+        let mut count = 1u32;
+        while let ProgramType::Array(inner, length) = element {
+            count = count.checked_mul(length)?;
+            element = inner.get();
+        }
+        let width = element.checked_byte_width().or_else(|| {
+            let layout = self.struct_layouts.get(element.record_name()?)?;
+            Some(layout.size_bytes())
+        })?;
+        count.checked_mul(width).filter(|width| *width > 0)
+    }
+
     /// The bounds of `load<T[N]>`, outermost first as C declares them. Like
     /// an array member, the load designates the array's storage and decays to
     /// its first element's address; no element is read.
@@ -20229,8 +20267,19 @@ impl Parser {
         }) = self.take_typed_load_head()?
         {
             self.expect(Token::LParen)?;
-            let pointer = self.parse_contract_expression()?;
+            let mut pointer = self.parse_contract_expression()?;
             self.expect(Token::RParen)?;
+            // The array is its own subobject, as an array member's place is
+            // narrowed to the member.
+            if let Some(width) = self.typed_load_array_width(value_type) {
+                pointer = SyntaxTerm::CUnary {
+                    operand: Box::new(pointer),
+                    op: CUnaryOp::Subobject {
+                        width,
+                        record: None,
+                    },
+                };
+            }
             let source_pointer = pointer.clone();
             if let Some(pointer) = contract_expression_as_program_expression(&pointer) {
                 return Ok(crate::surface::lowering::contract_c_unary(

@@ -50,8 +50,9 @@ When a fact has no Surface form, today's code works around it rather than failin
   `<state A>`) or an angle-bracket description in place of the fact;
 - expansion refuses its own output when a placeholder leaks into it.
 
-None of these is unsound, since every cited Surface form is lowered again and
-checked. Each one costs completeness, expansion, or a readable report.
+These failures cost completeness, expansion, or a readable report. Within
+a proof the kernel checks the proposition a step cites. Replaying the
+expansion checks the written form independently.
 
 ## Proof-visible program structure
 
@@ -1084,7 +1085,29 @@ by Surface substitution (witnesses and instantiation in
 `proof_object/fixed_state_steps.rs`, `rewrite`). Smart search no longer reads the
 copy: it decides from the kernel goal and spells what it emits from the goal
 it raises on demand (`Proof::goal_spelling`) or from one raised operand
-(`Proof::machine_operand_spelling`). The driver matches a goal to a written
+(`Proof::machine_operand_spelling`). Raising a goal, a conjunct label or a
+citation in its own scope constructs the presentation directly. It does not
+lower the result to rediscover the proposition. Written inputs, including
+a replay of the expansion, still go through ordinary lowering. A change of
+scope, such as loop export, can require a separate check of meaning.
+
+When publishing a selected fact, the driver opens one `have` scope. A
+proposition selected in the current scope already has its kernel form. A
+new spelling with a different program point gets its first interpretation
+when the scope opens. The direct proof, implication lookup and case split
+share that scope and query its goal.
+
+Integer composition keeps each operand beside its spelling as it constructs
+comparisons and intermediate `have` goals. It looks for domain premises in
+the arguments of the laws it applies. For example, `f((i + 1) % 2)`
+can need bounds on the signed addition even when `f` is opaque. Reading a
+local that holds the sum does not evaluate the addition again. A checked
+conversion such as `to_uint64(z)` can need both bounds on `z`. The
+application still has to establish the evaluation conditions of its
+arguments. Search can miss a premise and decline the plan, but it cannot
+waive a condition.
+
+The driver matches a goal to a written
 proof arm or loop-invariant member by lowering the written form and comparing
 kernel goals, and recognizes a search target as the goal by its raised
 spelling. A range quantifier, `(lo..hi).all(|k| ...)`, lowers to the same

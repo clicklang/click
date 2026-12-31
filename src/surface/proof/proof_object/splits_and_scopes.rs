@@ -920,21 +920,7 @@ impl<'a> Proof<'a> {
     ) -> Result<ProofScope<'a>, ClickError> {
         #[cfg(test)]
         let _fast_operation = crate::kernel::search::FastOperationScope::enter("begin_have");
-        if self.state().open_branches().is_discharged() {
-            return Err(self.step_error("`have` follows a completed proof"));
-        }
-        match (self.focused_obligation(), self.context.as_ref()) {
-            (Some(Obligation::Proposition(_) | Obligation::FunctionOutcome(_)), _) => {}
-            (
-                Some(Obligation::Frontier(_)),
-                ProofContext::FixedState(_) | ProofContext::Execution(_),
-            ) => {}
-            _ => {
-                return Err(
-                    self.step_error("`have` requires a proposition or fixed-state proof context")
-                );
-            }
-        }
+        self.check_have_context()?;
         let spelling =
             crate::surface::proof::smart_closures::observed_native_arithmetic(&kernel, &spelling);
         // Expansion prints this generated universal as a range. Record

@@ -64,8 +64,9 @@ at arbitrary types and lets a theorem take [functions with stated
 premises](../docs/reference/language/grammar.md#function-parameters-in-pure-theorems).
 An explicit function argument is a good fit when a caller chooses a policy.
 A bound earns its place when many clients need the same operations and
-proofs at an arbitrary type. The compiler controls `Packable`, `uintn`
-and `intn`. Other bounds, including `IntRange`, admit user instances.
+proofs at an arbitrary type. Click and the source compiler control
+`Packable`, `uintn`, `intn`, `Copy` and `TrivialDrop`. Other bounds,
+including `IntRange`, admit user instances.
 
 ## Declaring a bound
 
@@ -200,13 +201,17 @@ overload of an operator. Discharge each bound in one of two ways.
   duplicate names in one parent list. A child instance requires the
   existing parent instance. It cannot redefine parent members. Qualify
   members by their declaring bound.
-- For a concrete type, select the unique instance by bound declaration
+- For a known type constructor, select the unique instance by bound declaration
   and [logical type identity](type-values-and-any.md#which-type-does-a-type-value-identify).
   An instance may be declared by the owner of the type or the bound.
   Importing the same declaration twice is harmless. Reject distinct
   implementations for the same key when linking, including through type
-  aliases. Start with concrete instances and the existing built-in
-  formation checks. Defer blanket instances and recursive search.
+  aliases. A [conditional instance](../mdtests/bound_conditional_instance.md)
+  covers the whole constructor and requires evidence only on its immediate
+  type arguments. The constructor determines each parameter in order.
+  Check member signatures and law witnesses at those rigid parameters.
+  Reject overlaps with exact instances, nested head patterns and blanket
+  instances. This keeps resolution deterministic and strictly decreasing.
 
 Substitute through the verified statement, its operations and its
 requirements together. Use the same [typed application](typed-surface.md)

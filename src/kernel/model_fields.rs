@@ -22,36 +22,33 @@
 //! Diagnostics and proof expansion use this provenance to recover a source
 //! name. No kernel rule or premise depends on it.
 
-use crate::kernel::OffsetTree;
-use crate::kernel::primitives::{
-    AlgebraicTerm, AlgebraicTermNode, InstanceId, IntegerTerm, Variable,
-};
+use crate::kernel::primitives::{AlgebraicTermNode, InstanceId, IntegerTerm, Variable};
+use crate::kernel::{OffsetTree, ResourceFieldValue};
 use std::sync::Arc;
 
 /// The variable a freshly minted field value is, for all three field kinds. A
 /// value that is not a bare variable was not minted as an arbitrary model and
 /// has no origin.
-pub fn algebraic_value_variable<'a>(
-    value: impl Into<crate::kernel::ResourceFieldValue<'a>>,
-) -> Option<Variable> {
-    match value.into() {
-        crate::kernel::ResourceFieldValue::Integer(IntegerTerm::Variable(variable)) => {
-            Some(*variable)
-        }
-        crate::kernel::ResourceFieldValue::Algebraic(AlgebraicTerm {
-            node: AlgebraicTermNode::Variable(variable),
-            ..
-        }) => Some(*variable),
-        crate::kernel::ResourceFieldValue::Program(crate::kernel::ProgramValue::Pointer(
-            pointer,
-        )) => match (&pointer.address().base, pointer.address().offset.view()) {
-            (
-                crate::kernel::AddressBase::Symbolic(variable),
-                crate::kernel::OffsetView::Constant(0),
-            ) if pointer.address() == pointer.provenance() => Some(*variable),
+pub fn algebraic_value_variable<'a>(value: impl Into<ResourceFieldValue<'a>>) -> Option<Variable> {
+    let value = value.into();
+    if let Some(term) = value.as_algebraic_term() {
+        return match &term.node {
+            AlgebraicTermNode::Variable(variable) => Some(*variable),
             _ => None,
-        },
-        crate::kernel::ResourceFieldValue::Program(value) => {
+        };
+    }
+    match value {
+        ResourceFieldValue::Integer(IntegerTerm::Variable(variable)) => Some(*variable),
+        ResourceFieldValue::Program(crate::kernel::ProgramValue::Pointer(pointer)) => {
+            match (&pointer.address().base, pointer.address().offset.view()) {
+                (
+                    crate::kernel::AddressBase::Symbolic(variable),
+                    crate::kernel::OffsetView::Constant(0),
+                ) if pointer.address() == pointer.provenance() => Some(*variable),
+                _ => None,
+            }
+        }
+        ResourceFieldValue::Program(value) => {
             crate::kernel::spec::program_value_bitvector_input(value.numeric_value())
                 .and_then(crate::kernel::MachineOperandView::variable)
                 .copied()

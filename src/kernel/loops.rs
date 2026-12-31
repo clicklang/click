@@ -4,7 +4,9 @@ use super::borrows::{
 };
 use super::prelude::*;
 pub use overwritten_locals::LocalsLeftFreed;
-pub(super) use overwritten_locals::{FreedMark, local_freed_mark};
+pub(super) use overwritten_locals::{
+    FreedMark, local_freed_mark, pointers_only_an_arm_knows_freed,
+};
 use overwritten_locals::{
     freed_local_read_next_pass, pointers_overwritten_before_read, settle_marks,
     with_equal_pointers_freed,
@@ -1121,6 +1123,8 @@ fn loop_state_components_match_at_back_edge_inner(
         held_since: _,
         kept_since: _,
         maybe_freed: _,
+        joined_from: _,
+        joined_paths: _,
         // Set only while a resource body or one statement is evaluated.
         instance_field_scope: _,
         body_field_view: _,
@@ -1848,10 +1852,13 @@ fn join_loop_exits(
     let mut exits = exits;
     // What one exit may have freed, the common successor may have.
     let mut given_up = BTreeMap::new();
-    for (state, facts, obligations, _, _) in &mut exits {
+    // Each exit with only what it may have freed itself.
+    let mut own = Vec::new();
+    let several = exits.len() > 1;
+    for (state, facts, obligations, _, context) in &mut exits {
         head.settled_marks.apply(head, state);
         let path = (&*facts, obligations.as_slice());
-        given_up.extend(super::functions::with_other_names(
+        let gone = super::functions::with_other_names(
             blocks_given_up_at_exit(head, definitions, state, path, assumptions),
             || {
                 let entered = head.entry.resources();
@@ -1866,8 +1873,19 @@ fn join_loop_exits(
             // The body may have freed a block and got its address back.
             None,
             assumptions,
-        ));
+        );
+        given_up.extend(gone.iter().cloned());
         given_up.extend(state.memory().blocks_freed_since(head.top.memory()));
+        if several {
+            let mut exit = state.clone();
+            exit.note_possibly_freed(gone);
+            own.push(with_equal_pointers_freed(
+                exit,
+                facts,
+                context.as_ref(),
+                assumptions,
+            ));
+        }
     }
     for (state, facts, _, _, context) in &mut exits {
         if !given_up.is_empty() {
@@ -1927,6 +1945,7 @@ fn join_loop_exits(
     if mismatch.is_none() {
         exit_state.join_loop_exit_program_points(&states);
         exit_state = exit_state.with_claims_every_arm_makes(&states);
+        exit_state.note_joined_paths(&own);
     }
     let source_exits = exits
         .iter()
@@ -2221,6 +2240,7 @@ fn abstract_loop_exit_states(
     let mut successor = rebound[0].clone();
     for state in &rebound[1..] {
         successor.keep_maybe_freed_of(state);
+        successor.keep_joined_values_of(state);
     }
     let mut restatements = vec![LoopExitRestatement::default(); rebound.len()];
     // Every binding shared by all exits already has its joined value and
@@ -3537,6 +3557,9 @@ fn abstract_loop_exit_locals(
                 .maybe_freed
                 .insert(pointer.address().base.clone(), mark);
         }
+        if let Some(pointer) = fresh.pointer() {
+            successor.note_joined_value(pointer.address(), &name, exits);
+        }
         for (restatement, held) in restatements.iter_mut().zip(held) {
             restatement.pin(&fresh, &held.native());
         }
@@ -4007,6 +4030,8 @@ fn loop_exit_state_difference(
         // The function's own, the same on every path.
         resource_definitions: _,
         maybe_freed: _,
+        joined_from: _,
+        joined_paths: _,
         thread_ledger,
         mutex_ledger,
         preserves_mutex_protocols,
@@ -6315,6 +6340,9 @@ pub(super) fn prepare_loop_top_state(
         },
         &moved.assigned,
     )?;
+    if statement_may_call_or_free(body) {
+        top_state.joined_paths = Default::default();
+    }
     let mut overwritten = BTreeMap::new();
     for name in pointers_overwritten_before_read(
         entry_state,
@@ -9621,6 +9649,17 @@ fn loop_may_hold_a_block(
             || spec.access() == ResourceAccessMode::Own
                 && spec.declared_name() == Some(ResourceFact::ALLOCATION_RESOURCE_NAME)
     })
+}
+
+/// Whether running `statement` can free a block, itself or in some call.
+fn statement_may_call_or_free(statement: &ProgramStatement) -> bool {
+    match statement {
+        ProgramStatement::CallConstruct { .. }
+        | ProgramStatement::Call { .. }
+        | ProgramStatement::CallResult { .. }
+        | ProgramStatement::HeapFree { .. } => true,
+        _ => any_statement_child(statement, statement_may_call_or_free),
+    }
 }
 
 /// Whether running `statement` can produce an allocation: it allocates, or calls

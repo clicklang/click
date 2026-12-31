@@ -593,7 +593,7 @@ fn spelled_bound(
     source: BoundSource,
     value: &crate::kernel::SharedIntegerTerm,
     upper: bool,
-) -> Option<SyntaxProposition> {
+) -> Option<CitedPremise> {
     bounds
         .iter()
         .find(|(kind, observed, bound, _)| {
@@ -941,9 +941,8 @@ impl<'a> Proof<'a> {
     /// routes read a premise's comparison from its spelling, so the spelling
     /// may depend only on the fact: `deduce(h)`, `deduce(x + 1 <= 10)` and
     /// `deduce((x + 1) <= 10)` cite one fact and must take the same route.
-    /// The raised spelling is checked to lower to that fact here, so it also
-    /// names a fact proved at an earlier program point. A fact that does not
-    /// raise keeps its written form.
+    /// Keep the cited kernel premise, including the identity of any past
+    /// reads. Raising its operands is presentation only.
     pub(in crate::surface::proof) fn spelled_citations(
         &self,
         premises: &[CitedPremise],
@@ -953,7 +952,7 @@ impl<'a> Proof<'a> {
             .map(|premise| CitedPremise {
                 kernel: premise.kernel.clone(),
                 spelling: self
-                    .structural_goal_spelling(&premise.kernel)
+                    .structural_proposition_candidate(&premise.kernel)
                     .unwrap_or_else(|| premise.spelling.clone()),
             })
             .collect()
@@ -978,6 +977,94 @@ impl<'a> Proof<'a> {
 }
 
 impl CitedPremise {
+    /// An endpoint of a type or arithmetic range. Keep the same native
+    /// comparison representation that an explicit observation would use.
+    pub(in crate::surface::proof) fn integer_bound(
+        value: &crate::kernel::SharedIntegerTerm,
+        spelling: SyntaxTerm,
+        bound: BigInt,
+        upper: bool,
+    ) -> Self {
+        let literal = surface_signed_integer_literal(&bound);
+        let endpoint = crate::kernel::IntegerTerm::constant(bound).into();
+        let (left, right, a, b) = if upper {
+            (spelling, literal, value.clone(), endpoint)
+        } else {
+            (literal, spelling, endpoint, value.clone())
+        };
+        let (condition, truth) =
+            crate::kernel::machine_integer::comparison::retained_integer_comparison(
+                crate::kernel::IntegerComparisonOperator::LessEqual,
+                a,
+                b,
+            );
+        Self {
+            kernel: Proposition::condition_is(condition, truth),
+            spelling: SyntaxProposition::Comparison {
+                left,
+                operator: ComparisonOperator::LessEqual,
+                right,
+            },
+        }
+    }
+
+    /// A read owes the domain of its written cell, even when a different
+    /// expression for the value has been selected for arithmetic. Conversely,
+    /// reading a local holding a loaded value does not load the cell anew.
+    pub(in crate::surface::proof) fn read_domain(
+        operand: MachineOperandView<'_>,
+        format: MachineIntegerType,
+        expression: &SyntaxTerm,
+    ) -> Option<Self> {
+        let (point, pointer, kind) = operand.written_read_point()?;
+        let mut root = expression;
+        while let SyntaxTerm::Old(inner)
+        | SyntaxTerm::At {
+            expression: inner, ..
+        }
+        | SyntaxTerm::MachineContext(_, inner) = root
+        {
+            root = inner;
+        }
+        let value_type = match root {
+            SyntaxTerm::CUnary {
+                op: CUnaryOp::TypedLoad(load),
+                ..
+            } => load.value_type,
+            SyntaxTerm::ProgramExpression(ProgramExpression::TypedLoad { value_type, .. }) => {
+                *value_type
+            }
+            SyntaxTerm::MemoryLoad { .. }
+            | SyntaxTerm::Field { .. }
+            | SyntaxTerm::Index(..)
+            | SyntaxTerm::ArrayIndex { .. }
+            | SyntaxTerm::CUnary {
+                op: CUnaryOp::Load, ..
+            }
+            | SyntaxTerm::ProgramExpression(ProgramExpression::Load(_)) => {
+                // Signed and unsigned 64-bit reads share the same load kind.
+                // A promotion may instead observe a narrower cell.
+                if crate::kernel::LoadKind::of_type(format.program_type()) == Some(kind) {
+                    format.program_type()
+                } else {
+                    kind.scalar_read_type()?
+                }
+            }
+            _ => return None,
+        };
+        Some(Self {
+            kernel: Proposition::MemoryReadDefined {
+                at: point.id(),
+                memory: point.seen_memory().as_ref().clone(),
+                point: point.path_link().clone(),
+                pointer,
+                value_type,
+            },
+            spelling: SyntaxProposition::Defined {
+                expression: expression.clone(),
+            },
+        })
+    }
     pub(in crate::surface::proof) fn pairs(
         kernels: Vec<Proposition>,
         spellings: Vec<SyntaxProposition>,
@@ -1007,13 +1094,13 @@ pub(in crate::surface::proof) enum BoundSource {
     Excluded(usize),
 }
 
-/// The written spelling of one such bound, for the node with this source,
+/// The checked bound and its spelling, for the node with this source,
 /// value, and direction.
 pub(in crate::surface::proof) type SpelledBound = (
     BoundSource,
     crate::kernel::SharedIntegerTerm,
     bool,
-    SyntaxProposition,
+    CitedPremise,
 );
 
 enum Spelling {
@@ -2933,19 +3020,8 @@ impl<'a> Proof<'a> {
                 }
             };
             let (min, max) = crate::kernel::machine_integer::range::observation_range(&machine);
-            let bound = if upper {
-                SyntaxProposition::Comparison {
-                    left: spelling,
-                    operator: ComparisonOperator::LessEqual,
-                    right: surface_signed_integer_literal(&max),
-                }
-            } else {
-                SyntaxProposition::Comparison {
-                    left: surface_signed_integer_literal(&min),
-                    operator: ComparisonOperator::LessEqual,
-                    right: spelling,
-                }
-            };
+            let bound =
+                CitedPremise::integer_bound(value, spelling, if upper { max } else { min }, upper);
             ranges.push((BoundSource::TypeRange, value.clone(), upper, bound));
         }
         Ok(ranges)
@@ -3000,10 +3076,13 @@ impl<'a> Proof<'a> {
                 source,
                 value,
                 upper,
-                SyntaxProposition::Comparison {
-                    left,
-                    operator: ComparisonOperator::LessEqual,
-                    right,
+                CitedPremise {
+                    kernel: bound,
+                    spelling: SyntaxProposition::Comparison {
+                        left,
+                        operator: ComparisonOperator::LessEqual,
+                        right,
+                    },
                 },
             ));
         }
@@ -3876,6 +3955,34 @@ impl SolveFallbackScope {
 impl Drop for SolveFallbackScope {
     fn drop(&mut self) {
         ACTIVE_SOLVE_FALLBACKS.with(|active| active.set(active.get() & !(self.0 as u16)));
+    }
+}
+
+thread_local! {
+    static FOLLOWED_COPIES: std::cell::RefCell<Vec<Proposition>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The copy equality whose source value the search is proving the goal for. A copy of a
+/// copy nests once for each equality, and no equality is followed twice.
+struct FollowedCopyScope;
+
+impl FollowedCopyScope {
+    fn enter(equality: Proposition) -> Self {
+        FOLLOWED_COPIES.with(|copies| copies.borrow_mut().push(equality));
+        Self
+    }
+
+    fn followed() -> Vec<Proposition> {
+        FOLLOWED_COPIES.with(|copies| copies.borrow().clone())
+    }
+}
+
+impl Drop for FollowedCopyScope {
+    fn drop(&mut self) {
+        FOLLOWED_COPIES.with(|copies| {
+            copies.borrow_mut().pop();
+        });
     }
 }
 
@@ -6452,6 +6559,7 @@ pub(in crate::surface::proof) fn store_separation_fact_known(
 
 mod division;
 mod fact_projection;
+pub(super) use fact_projection::SelectedFact;
 mod machine_bridges;
 mod multiplication;
 

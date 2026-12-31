@@ -1375,6 +1375,20 @@ pub enum ClickType {
 }
 
 impl ClickType {
+    /// A model field carrying a source parameter remains a program value
+    /// even when its kernel term has an algebraic sort.
+    fn of_model_field(field_type: &crate::kernel::ResourceFieldType) -> Self {
+        match field_type {
+            crate::kernel::ResourceFieldType::Integer => ClickType::Integer,
+            crate::kernel::ResourceFieldType::Program(field_type) => {
+                ClickType::Program(InterfaceType::from(*field_type))
+            }
+            crate::kernel::ResourceFieldType::Algebraic(field_type) => ClickType::Algebraic(
+                crate::surface::proof::surface_synthesis::surface_algebraic_type(field_type),
+            ),
+        }
+    }
+
     fn type_value() -> Self {
         Self::Algebraic(AlgebraicTypeApplication::concrete("type"))
     }
@@ -11813,23 +11827,12 @@ enum MemoryScan {
     Reads,
 }
 
-struct MemoryCalls<'a> {
+struct MemoryCalls {
     mode: MemoryScan,
     names: Vec<String>,
     /// A law can discharge the memory check for an abstract predicate
     /// at each instance. Elsewhere a predicate conservatively reads state.
-    predicate_bindings: Option<&'a bounds::Catalog>,
-}
-
-impl MemoryCalls<'_> {
-    fn record(&mut self, name: &str, arguments: &CallArguments) -> Result<(), ClickError> {
-        let target = match self.predicate_bindings {
-            Some(catalog) => catalog.predicate_dependency(name, arguments)?,
-            None => name,
-        };
-        self.names.push(target.to_owned());
-        Ok(())
-    }
+    allow_predicates: bool,
 }
 
 /// Click functions whose bodies, transitively, read no C memory.
@@ -11876,7 +11879,7 @@ fn memory_independent_click_functions(
         let mut callees = MemoryCalls {
             mode,
             names: Vec::new(),
-            predicate_bindings: None,
+            allow_predicates: false,
         };
         let reads = contract_expression_reads_memory(body, &mut callees);
         let unknown_callee = mode == MemoryScan::Conservative
@@ -11912,10 +11915,7 @@ fn memory_independent_click_functions(
     candidates
 }
 
-fn contract_expression_reads_memory(
-    expression: &SyntaxTerm,
-    callees: &mut MemoryCalls<'_>,
-) -> bool {
+fn contract_expression_reads_memory(expression: &SyntaxTerm, callees: &mut MemoryCalls) -> bool {
     match expression {
         SyntaxTerm::Resource(_)
         | SyntaxTerm::ProgramExpression(
@@ -11979,14 +11979,15 @@ fn contract_expression_reads_memory(
         | SyntaxTerm::Old(_)
         | SyntaxTerm::Exact(_)
         | SyntaxTerm::At { .. } => return true,
-        SyntaxTerm::Call { name, arguments }
+        SyntaxTerm::Call { name, .. }
             // Numeric conversions and exact integer operations are pure;
             // any memory read remains visible in their explicit arguments.
             if !integer_conversions::is_integer_conversion(name)
                 && !integer_truncation::is_integer_truncation(name)
                 && name != "to_nat"
-                && callees.record(name, arguments).is_err()
-            => return true,
+            => {
+                callees.names.push(name.clone());
+            }
         _ => {}
     }
     input_reads_memory(validation::AnalysisInput::Term(expression), callees)
@@ -11994,13 +11995,14 @@ fn contract_expression_reads_memory(
 
 fn click_proposition_reads_memory(
     proposition: &SyntaxProposition,
-    callees: &mut MemoryCalls<'_>,
+    callees: &mut MemoryCalls,
 ) -> bool {
     match proposition {
-        SyntaxProposition::PredicateCall { name, arguments } if name != "ieee_eq" => {
-            if callees.predicate_bindings.is_none() || callees.record(name, arguments).is_err() {
+        SyntaxProposition::PredicateCall { name, .. } if name != "ieee_eq" => {
+            if !callees.allow_predicates {
                 return true;
             }
+            callees.names.push(name.clone());
             input_reads_memory(validation::AnalysisInput::Proposition(proposition), callees)
         }
         // Resource separation, containment, loadability, states, and
@@ -12014,7 +12016,7 @@ fn click_proposition_reads_memory(
     }
 }
 
-fn input_reads_memory(input: validation::AnalysisInput<'_>, callees: &mut MemoryCalls<'_>) -> bool {
+fn input_reads_memory(input: validation::AnalysisInput<'_>, callees: &mut MemoryCalls) -> bool {
     use validation::AnalysisInput;
     input.any_child(|child| match child {
         AnalysisInput::Term(term) => contract_expression_reads_memory(term, callees),

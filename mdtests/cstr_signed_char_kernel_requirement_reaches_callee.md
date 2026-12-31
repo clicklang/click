@@ -50,6 +50,7 @@ int32 outer(const int8* src) {
                 instantiate(entry_defined, j);
                 have at(region(0).entry, defined((src as (uint8 *))[j])) by { close(); }
                 have separate(region(0).footprint, memory((src as (uint8 *))[j])) by {
+                    have viewable((src as (uint8 *))[j]) by { close(); }
                     have separate(memory(result), memory((src as (uint8 *))[j])) by { close(); }
                     deduce(separate(memory(result), memory((src as (uint8 *))[j])));
                 }

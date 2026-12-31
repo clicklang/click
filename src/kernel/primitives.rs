@@ -209,6 +209,13 @@ pub const SUBOBJECT_COVERS_PREDICATE_PREFIX: &str = "__click_subobject_covers_";
 /// both positions, never the range between them: an empty or reversed range
 /// is held for free, and would claim nothing about either end.
 pub const SUBOBJECT_REACHES_PREDICATE: &str = "__click_subobject_covers_position";
+/// `defined(p + i)` for a pointer whose object is its whole block, such as a
+/// byte view, in a block of unknown size: `(allocation of p, p, p + i)`.
+pub const BLOCK_REACHES_PREDICATE: &str = "__click_block_covers_position";
+/// The prefix of the fact that a block covers a held range of it, as
+/// [`SUBOBJECT_COVERS_PREDICATE_PREFIX`] is for opaque bounds. A range held
+/// through a byte view says nothing of the bounds of the pointer it views.
+pub const BLOCK_COVERS_PREDICATE_PREFIX: &str = "__click_block_covers_";
 
 /// The Click spelling of the kernel predicate `name`: `same_allocation`
 /// for the built-in, the declared name for a contract or a
@@ -431,6 +438,7 @@ pub(crate) use memory_state::placing_kept_range;
 pub(in crate::kernel) use memory_state::{
     DroppedBytes, WholeUnwrittenObject, dropped_ranges_entering, join_dropped_objects,
 };
+pub(in crate::kernel) use memory_state::{JoinedPaths, JoinedPointer, JoinedWhere};
 pub(in crate::kernel) use memory_state::{byte_offset_bounds, indexed_byte_bounds};
 pub use memory_state::{
     held_operand_fingerprint, held_operand_read_identity, recorded_integer_of, value_holds_operand,
@@ -2053,6 +2061,9 @@ pub enum OpaqueBoundsClaim {
     Covers { start: Address, width: u32 },
     /// `defined(p + i)`: they contain this position.
     Contains(Address),
+    /// `defined((p as (uint8*)) + i)`: the block of the first address, the
+    /// displaced pointer, contains the second.
+    BlockContains([Address; 2]),
 }
 
 /// The bounds identity a claim names, and what it says of them. A claim of
@@ -2065,8 +2076,13 @@ pub fn opaque_bounds_claim(proposition: &Proposition) -> Option<(Address, Opaque
     let Some(Term::ProgramValue(owner)) = arguments.first() else {
         return None;
     };
+    if let Some([from, to]) = claimed_block_position(proposition) {
+        let claim = OpaqueBoundsClaim::BlockContains([from.clone(), to.clone()]);
+        return Some((owner.pointer()?.address().clone(), claim));
+    }
     let claim = match SubobjectBounds::claimed_position(proposition) {
         Some([_, to]) => OpaqueBoundsClaim::Contains(to.clone()),
+        None if is_block_coverage(proposition) => return None,
         None => match SubobjectBounds::covered_range(proposition)? {
             (start, count, 1) => OpaqueBoundsClaim::Covers {
                 start,
@@ -2078,6 +2094,45 @@ pub fn opaque_bounds_claim(proposition: &Proposition) -> Option<(Address, Opaque
     Some((owner.pointer()?.address().clone(), claim))
 }
 
+fn is_block_coverage(proposition: &Proposition) -> bool {
+    matches!(proposition, Proposition::Predicate { name, .. }
+        if name.starts_with(BLOCK_COVERS_PREDICATE_PREFIX))
+}
+
+/// The positions `[from, to]` a [`BLOCK_REACHES_PREDICATE`] claim names.
+pub(crate) fn claimed_block_position(proposition: &Proposition) -> Option<[&Address; 2]> {
+    claimed_positions(proposition, BLOCK_REACHES_PREDICATE)
+}
+
+fn claimed_positions<'a>(proposition: &'a Proposition, claim: &str) -> Option<[&'a Address; 2]> {
+    let Proposition::Predicate { name, arguments } = proposition else {
+        return None;
+    };
+    if name != claim {
+        return None;
+    }
+    let [_, Term::ProgramValue(from), Term::ProgramValue(to)] = arguments.as_slice() else {
+        return None;
+    };
+    Some([from.pointer()?.address(), to.pointer()?.address()])
+}
+
+/// The claim `name` that the object of `owner`, displaced from `from`,
+/// contains `to`.
+fn position_claim(name: &str, addresses: [&Address; 3]) -> Proposition {
+    Proposition::Predicate {
+        name: name.to_string(),
+        arguments: addresses
+            .map(|address| {
+                Term::ProgramValue(
+                    ProgramValue::Pointer(Pointer::new(address.clone(), ProgramType::Void.ptr()))
+                        .into(),
+                )
+            })
+            .to_vec(),
+    }
+}
+
 /// Whether `pointer` keeps the opaque bounds `owner` identifies.
 pub fn pointer_keeps_opaque_bounds(pointer: &Pointer, owner: &Address) -> bool {
     !pointer.bounds_are_known() && pointer.bounds_owner() == Some(owner)
@@ -2086,20 +2141,16 @@ pub fn pointer_keeps_opaque_bounds(pointer: &Pointer, owner: &Address) -> bool {
 impl SubobjectBounds {
     /// The positions `[from, to]` a `defined(p + i)` claim names.
     pub(crate) fn claimed_position(proposition: &Proposition) -> Option<[&Address; 2]> {
-        let Proposition::Predicate { name, arguments } = proposition else {
-            return None;
-        };
-        if name != SUBOBJECT_REACHES_PREDICATE {
-            return None;
-        }
-        let [_, Term::ProgramValue(from), Term::ProgramValue(to)] = arguments.as_slice() else {
-            return None;
-        };
-        Some([from.pointer()?.address(), to.pointer()?.address()])
+        claimed_positions(proposition, SUBOBJECT_REACHES_PREDICATE)
     }
 
     /// The fact that these opaque bounds cover `range`.
     pub(crate) fn coverage_fact(&self, range: &MemoryRange) -> Proposition {
+        Self::range_coverage(SUBOBJECT_COVERS_PREDICATE_PREFIX, self.start(), range)
+    }
+
+    /// The fact `prefix` that the object of `owner` covers `range`.
+    fn range_coverage(prefix: &str, owner: &Address, range: &MemoryRange) -> Proposition {
         let pointer = |pointer: Address| {
             Term::ProgramValue(
                 ProgramValue::Pointer(Pointer::new(pointer, ProgramType::Void.ptr())).into(),
@@ -2109,9 +2160,9 @@ impl SubobjectBounds {
         if range.kind() == RangeIndexKind::UInt64 {
             let (start, end) = range.retained_bounds();
             return Proposition::Predicate {
-                name: format!("{SUBOBJECT_COVERS_PREDICATE_PREFIX}{width}"),
+                name: format!("{prefix}{width}"),
                 arguments: vec![
-                    pointer(self.start().clone()),
+                    pointer(owner.clone()),
                     pointer(range.base().clone()),
                     Term::ProgramValue(start.clone().into()),
                     Term::ProgramValue(end.clone().into()),
@@ -2119,9 +2170,9 @@ impl SubobjectBounds {
             };
         }
         Proposition::Predicate {
-            name: format!("{SUBOBJECT_COVERS_PREDICATE_PREFIX}{width}"),
+            name: format!("{prefix}{width}"),
             arguments: vec![
-                pointer(self.start().clone()),
+                pointer(owner.clone()),
                 pointer(range_element_address(
                     range.base(),
                     range.start_operand(),
@@ -2147,7 +2198,8 @@ impl SubobjectBounds {
             return None;
         };
         let width = name
-            .strip_prefix(SUBOBJECT_COVERS_PREDICATE_PREFIX)?
+            .strip_prefix(SUBOBJECT_COVERS_PREDICATE_PREFIX)
+            .or_else(|| name.strip_prefix(BLOCK_COVERS_PREDICATE_PREFIX))?
             .parse::<u32>()
             .ok()?;
         let [_, Term::ProgramValue(from), Term::ProgramValue(to)] = arguments.as_slice() else {
@@ -2166,7 +2218,8 @@ impl SubobjectBounds {
             return None;
         };
         let width = name
-            .strip_prefix(SUBOBJECT_COVERS_PREDICATE_PREFIX)?
+            .strip_prefix(SUBOBJECT_COVERS_PREDICATE_PREFIX)
+            .or_else(|| name.strip_prefix(BLOCK_COVERS_PREDICATE_PREFIX))?
             .parse::<u32>()
             .ok()
             .filter(|width| *width > 0)?;
@@ -2388,16 +2441,33 @@ impl Pointer {
             return None;
         }
         let origin = self.bounds_owner()?;
-        let pointer = |address: &Address| {
-            Term::ProgramValue(
-                ProgramValue::Pointer(Pointer::new(address.clone(), ProgramType::Void.ptr()))
-                    .into(),
-            )
-        };
-        Some(Proposition::Predicate {
-            name: SUBOBJECT_REACHES_PREDICATE.to_string(),
-            arguments: vec![pointer(origin), pointer(self.address()), pointer(position)],
+        Some(position_claim(
+            SUBOBJECT_REACHES_PREDICATE,
+            [origin, self.address(), position],
+        ))
+    }
+
+    /// The fact that this pointer's block covers `range`, held through it, for
+    /// a pointer that keeps no member of a block whose size may be unknown.
+    pub(in crate::kernel) fn block_coverage_fact(
+        &self,
+        range: &MemoryRange,
+    ) -> Option<Proposition> {
+        let sized = matches!(
+            self.address().base,
+            AddressBase::Heap(_) | AddressBase::Concrete(_) | AddressBase::StringLiteral { .. }
+        );
+        (!sized && self.bounds_are_known() && self.bounds().is_none()).then(|| {
+            SubobjectBounds::range_coverage(BLOCK_COVERS_PREDICATE_PREFIX, self.provenance(), range)
         })
+    }
+
+    /// The claim that this pointer's block contains `position`.
+    pub(in crate::kernel) fn block_position_fact(&self, position: &Address) -> Proposition {
+        position_claim(
+            BLOCK_REACHES_PREDICATE,
+            [self.provenance(), self.address(), position],
+        )
     }
 
     pub(in crate::kernel) fn access_provenance(&self) -> (&Address, Option<&Address>) {
@@ -12389,6 +12459,12 @@ pub struct ExecutionState {
     /// Blocks standing for a pointer some loop pass may have left freed: the
     /// head's or the exit's unknown value of a local. Using one is refused.
     pub(super) maybe_freed: PersistentMap<AddressBase, super::loops::FreedMark>,
+    /// Blocks standing for the unknown value a local got where paths joined,
+    /// with the pointers it held on them. It selects nothing but a refusal.
+    pub(super) joined_from: PersistentMap<AddressBase, Arc<[JoinedPointer]>>,
+    /// For such a block, what each of the paths had freed when they joined. Dropped
+    /// once a call may have freed a block. It only lifts a refusal.
+    pub(super) joined_paths: PersistentMap<AddressBase, Arc<JoinedPaths>>,
     /// Suspended worker calls and modular invocation obligations on this C
     /// path. The owning completion facts live in the resource context.
     pub(super) thread_ledger: Option<super::threads::ThreadLedger>,
@@ -12520,6 +12596,8 @@ impl ExecutionState {
             held_since: _,
             kept_since: _,
             maybe_freed: _,
+            joined_from: _,
+            joined_paths: _,
             thread_ledger,
             mutex_ledger,
             preserves_mutex_protocols,
@@ -18443,6 +18521,8 @@ impl ReasoningPolicy {
     /// Evaluate the subtraction `defined(b - a)` claims: one fact, however the
     /// two pointers are written.
     pub(super) const CLAIM_POINTER_DISTANCE: Self = Self(1 << 18);
+    /// Read the members of an established resource, including their quantities.
+    pub(super) const PROJECT_HELD_RESOURCE_BODY: Self = Self(1 << 19);
 
     pub(super) fn contains(self, choice: Self) -> bool {
         self.0 & choice.0 != 0
