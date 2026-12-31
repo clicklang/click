@@ -3988,33 +3988,65 @@ struct SourceBackedCallSurface {
 /// to the very same declaration there. Two source files can each declare
 /// a static with this name, and a local can shadow it at the call site.
 fn same_call_global(
-    name: &str,
+    binding: &crate::kernel::BindingName,
     callee: &crate::kernel::ProgramFunction,
     caller: &crate::languages::interface::ImportedFunction,
     state: &ExecutionState,
 ) -> bool {
-    if !caller.declares_at_file_scope(name) {
+    use crate::kernel::BindingName;
+    let name = match binding {
+        BindingName::Named(name) => name.as_str(),
+        BindingName::Static(id) => id.spelling(),
+        _ => return false,
+    };
+    // File statics live in the function's declaration tables. The locals
+    // index names shadowing declarations in the body, not the file scope.
+    let Some(object) = caller
+        .globals()
+        .get(name)
+        .map(|g| g.kernel_name())
+        .or_else(|| caller.global_arrays().get(name).map(|g| g.kernel_name()))
+        .or_else(|| {
+            caller
+                .global_aggregates()
+                .get(name)
+                .map(|g| g.kernel_name())
+        })
+        .or_else(|| {
+            caller
+                .global_aggregate_arrays()
+                .get(name)
+                .map(|g| g.kernel_name())
+        })
+    else {
+        return false;
+    };
+    if state
+        .locals()
+        .visible_declaration(name)
+        .is_some_and(|local| local != object)
+    {
         return false;
     }
-    let matches = |object: &crate::kernel::BindingName| {
-        state.locals().active_source_name(object) == Some(name)
-    };
+    if binding.static_id().is_some() {
+        return binding == object;
+    }
     callee
         .global_variables()
         .iter()
-        .any(|g| g.name() == name && matches(g.kernel_name()))
+        .any(|g| g.name() == name && g.kernel_name() == object)
         || callee
             .global_arrays()
             .iter()
-            .any(|g| g.name() == name && matches(g.kernel_name()))
+            .any(|g| g.name() == name && g.kernel_name() == object)
         || callee
             .global_aggregates()
             .iter()
-            .any(|g| g.source_name() == name && matches(g.kernel_name()))
+            .any(|g| g.source_name() == name && g.kernel_name() == object)
         || callee
             .global_aggregate_arrays()
             .iter()
-            .any(|g| g.source_name() == name && matches(g.kernel_name()))
+            .any(|g| g.source_name() == name && g.kernel_name() == object)
 }
 
 fn argument_needs_its_value(argument: &ProgramExpression) -> bool {
@@ -4798,11 +4830,11 @@ fn source_backed_call_requirement_surface(
         let reads = crate::surface::lowering::click_proposition_read_bindings(&source_proposition);
         reads.iter().all(|binding| {
             substitutions.contains_key(binding)
-                || binding.named().is_some_and(|name| {
-                    instance_renames.contains_key(name)
-                        || callee.is_some_and(|callee| {
-                            same_call_global(name, callee, context.parsed_function, &entered)
-                        })
+                || binding
+                    .named()
+                    .is_some_and(|name| instance_renames.contains_key(name))
+                || callee.is_some_and(|callee| {
+                    same_call_global(binding, callee, context.parsed_function, &entered)
                 })
         }) && !source_parameter_names
             .iter()
