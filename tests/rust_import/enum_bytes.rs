@@ -179,3 +179,63 @@ fn borrow::{name}(p: &mut Option<u32>, n: u32) {{ {contract} ensures 0 == 0; }} 
             .unwrap_or_else(|error| panic!("{name} {contract} {owned}: {error}"));
     }
 }
+
+const GENERIC: &str = "pub fn shrink<T: Copy>(o: &mut Option<T>) { *o = None; }
+pub fn peek<T: Copy>(o: &Option<T>) -> bool { match *o { Some(_) => true, None => false } }
+pub fn repeated<T: Copy>(x: T, n: u32) -> bool {
+    let mut o = Some(x);
+    let mut i = n;
+    while i > 0 { peek(&o); shrink(&mut o); i -= 1; }
+    peek(&o)
+}
+pub fn boxed<U>(x: Option<Box<U>>) -> Vec<Option<Box<U>>> { let mut v = Vec::new(); v.push(x); v }
+";
+
+/// A clause at a value's own type asks for the value and not its bytes, in a
+/// loop too, and marking a box's bytes when it is opened changes no value.
+#[test]
+fn a_generic_value_is_still_written_and_unchanged_at_its_own_type() {
+    let roots = ["repeated", "boxed"].map(|root| format!("borrow::{root}"));
+    let p = generic_layouts::project(GENERIC, &roots);
+    let prepared = p.prepared().unwrap();
+    let check = |peek: &str| {
+        let sidecar = format!(
+            "import click::rust::vec;
+verifying \"borrow.rs\";
+fn borrow::shrink<T>(o: &mut Option<T>) {{ owns *o; ensures *o == Option<T>::None; }}
+fn borrow::peek<T>(o: &Option<T>) -> bool {{ {peek} ensures result == result; }}
+fn borrow::repeated<T>(x: T, n: u32) -> bool {{ ensures result == result; }} by {{
+    step_until(loop(0).entry);
+    loop {{ decreases i; }}
+    step_until(function.exit);
+}}
+fn borrow::boxed<U>(x: Option<Box<U>>) -> Vec<Option<Box<U>>> {{ ensures result == result; }} by {{
+    step_until(statement(1).call(0).entry);
+    match x {{
+        Option::Some(b) => {{
+            unfold(Option<Box<U>>(x));
+            unfold(Box<U>(b));
+            have separate(Vec<Option<Box<U>>>(v), memory((b as (uint8*))[0..sizeof(U)]));
+            have separate(memory(v), memory((b as (uint8*))[0..sizeof(U)]));
+            have separate(statement(0).region(3).footprint, memory((b as (uint8*))[0..sizeof(U)]));
+            have *b == old(*b);
+            fold(Box<U>(b));
+            fold(Option<Box<U>>(x));
+            step_until(function.exit);
+        }},
+        Option::None => {{ step_until(function.exit); }},
+    }}
+}}
+"
+        );
+        ProgramVerificationSession::new_program_prepared(&sidecar, &prepared).map(|_| ())
+    };
+    check("views *o;").unwrap_or_else(|error| panic!("{error}"));
+    // The same loop does not lend the value's bytes.
+    let error = check("views (o as (const uint8 *))[0u64..sizeof(Option<T>)];").unwrap_err();
+    let rendered = format!("{error:?} {error}");
+    assert!(
+        rendered.contains("not initialized every byte"),
+        "{rendered}"
+    );
+}

@@ -719,6 +719,19 @@ impl<'a> Proof<'a> {
         {
             regions.push(region.clone());
         }
+        // An opened resource body views the memory at this point without
+        // writing it, so the region that wrote is the one that left the
+        // memory it views.
+        if let Some(region) = frame
+            .state
+            .program_point()
+            .path_link()
+            .memory()
+            .and_then(|memory| records.region_writing_memory(&memory))
+            && !regions.contains(region)
+        {
+            regions.push(region.clone());
+        }
         regions
     }
 

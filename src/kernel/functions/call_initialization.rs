@@ -1921,6 +1921,9 @@ pub(in crate::kernel) fn with_opaque_objects_claimed_written(
     if entry.memory().holds_copied_unwritten() {
         return head;
     }
+    // Each is one value at its own type. Asked as bytes, its record still says
+    // they are not known.
+    let at_its_type = ObjectPadding::opaque_of_unknown_size(None);
     let written: Vec<_> = entry
         .resources()
         .facts()
@@ -1930,7 +1933,7 @@ pub(in crate::kernel) fn with_opaque_objects_claimed_written(
         .filter(|range| {
             opaque_object_is_written(entry.memory(), &entry.memory_point(), range, assumptions)
                 == Some(true)
-                && padding_under_clause_is_written(entry, range, None, assumptions)
+                && padding_under_clause_is_written(entry, range, Some(&at_its_type), assumptions)
         })
         .map(|range| range.clone().claimed_written(true))
         .collect();
