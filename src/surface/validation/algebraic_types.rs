@@ -1535,6 +1535,47 @@ pub(in crate::surface) fn validate_query(
     binding: impl Fn(&SurfaceBinder) -> Option<ClickType>,
     program: impl Fn(&str) -> Option<ClickType>,
 ) -> Result<Option<ClickType>, String> {
+    validate_operand(
+        operand,
+        OperandScope {
+            catalog: &definitions.functions.bounds,
+            datatypes: definitions.functions.datatypes()?,
+            type_bounds: definitions.type_bounds,
+            predicates: &definitions.predicates.definitions,
+            definitions: definitions.functions.algebraic_type_definitions.as_ref(),
+            rigid_parameters: true,
+        },
+        "`type_of`",
+        binding,
+        program,
+        |name| {
+            definitions
+                .functions
+                .get(name)
+                .map(super::definition_validation::function_type)
+        },
+    )
+}
+
+/// The declarations needed to type-check an unevaluated expression. Read
+/// only its free bindings and the signatures it actually calls.
+pub(super) struct OperandScope<'a> {
+    pub catalog: &'a bounds::Catalog,
+    pub datatypes: &'a crate::kernel::DatatypeDeclarations,
+    pub type_bounds: &'a TypeBounds,
+    pub predicates: &'a dyn DeclarationMap<PredicateDefinition>,
+    pub definitions: &'a dyn DeclarationMap<AlgebraicTypeDefinition>,
+    pub rigid_parameters: bool,
+}
+
+pub(super) fn validate_operand(
+    operand: &SyntaxTerm,
+    scope: OperandScope<'_>,
+    context: &str,
+    binding: impl Fn(&SurfaceBinder) -> Option<ClickType>,
+    program: impl Fn(&str) -> Option<ClickType>,
+    function: impl Fn(&str) -> Option<ClickFunctionType>,
+) -> Result<Option<ClickType>, String> {
     let mut variables = AlgebraicVariables::default();
     let mut names = BinderSet::new();
     crate::surface::lowering::collect_contract_expression_referenced_binders(operand, &mut names);
@@ -1562,17 +1603,14 @@ pub(in crate::surface) fn validate_query(
         }
         if let AnalysisInput::Term(SyntaxTerm::Call { name, .. }) = input
             && functions.get(name).is_none()
-            && let Some(function) = definitions.functions.get(name)
+            && let Some(signature) = function(name)
         {
-            arities.insert(name.clone(), function.parameters().len());
-            functions.insert(
-                name.clone(),
-                super::definition_validation::function_type(function),
-            );
+            arities.insert(name.clone(), signature.parameters.len());
+            functions.insert(name.clone(), signature);
         }
         input.for_each_child(|child| pending.push(child));
     }
-    super::type_validation::validate_contract_expression_calls(operand, &arities, "`type_of`")
+    super::type_validation::validate_contract_expression_calls(operand, &arities, context)
         .map_err(|error| error.message().to_owned())?;
     for name in names {
         crate::instrumentation::record_deterministic_work(1);
@@ -1583,21 +1621,21 @@ pub(in crate::surface) fn validate_query(
                     .get(&name)
                     .map(|ty| ClickType::Algebraic((*ty).clone()))
             })
-            .ok_or_else(|| format!("unknown operand `{name}` in `type_of`"))?;
+            .ok_or_else(|| format!("unknown operand `{name}` in {context}"))?;
         variables.bind(name, ty);
     }
     // Free names have just been checked. Inner binders are accounted for
     // by the validator as it enters their scopes.
     variables.checking_observation = true;
-    variables.rigid_parameters = true;
+    variables.rigid_parameters = scope.rigid_parameters;
     AlgebraicValidator {
-        catalog: &definitions.functions.bounds,
-        datatypes: definitions.functions.datatypes()?,
-        type_bounds: definitions.type_bounds,
+        catalog: scope.catalog,
+        datatypes: scope.datatypes,
+        type_bounds: scope.type_bounds,
         click_functions: &functions,
-        predicates: &definitions.predicates.definitions,
-        definitions: definitions.functions.algebraic_type_definitions.as_ref(),
-        context: "`type_of`",
+        predicates: scope.predicates,
+        definitions: scope.definitions,
+        context,
     }
     .observed_operand(operand, &mut variables)
     .map_err(|error| error.message().to_owned())

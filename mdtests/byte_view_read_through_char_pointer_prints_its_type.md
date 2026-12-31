@@ -10,24 +10,26 @@ view premise at the recorded copy effect.
 
 ```c filename=c.c
 #include <string.h>
-void copy_c(char *dst, const char *src) { memcpy(dst, src, 4); }
+void copy_c(char *dst, const char *src, unsigned long n) { memcpy(dst, src, n); }
 ```
 
 ```click
 import click::bytes;
 verifying "c.c";
-void copy_c(char* dst, const char* src) {
-    views src[0..4];
-    consumes uninitialized(dst[0..4]);
-    produces uninitialized(dst[0..4]);
-    ensures bytes::equal(dst, 0u64, src, 0u64, 4u64) by {
+void copy_c(char* dst, const char* src, uint64 n) {
+    requires 0u64 < n;
+    requires n < 100u64;
+    views src[0..n];
+    consumes uninitialized(dst[0..n]);
+    produces uninitialized(dst[0..n]);
+    ensures bytes::equal(dst, 0u64, src, 0u64, n) by {
         step();
         step();
-        reveal(bytes::equal(dst, 0u64, old(src), 0u64, 4u64));
-        have forall (k: uint64) { true and k < 4u64 implies *(&dst[0u64 + k] as (uint8 *)) == old(*(&src[0u64 + k] as (uint8 *))) } by {
+        reveal(bytes::equal(dst, 0u64, old(src), 0u64, n));
+        have forall (k: uint64) { true and k < n implies *(&dst[0u64 + k] as (uint8 *)) == old(*(&src[0u64 + k] as (uint8 *))) } by {
             close();
         }
-        have forall (k: uint64) { true and k < 4u64 implies *&dst[0u64 + k] == old(*&src[0u64 + k]) } by {
+        have forall (k: uint64) { true and k < n implies *&dst[0u64 + k] == old(*&src[0u64 + k]) } by {
             close();
         }
         close();
@@ -36,5 +38,5 @@ void copy_c(char* dst, const char* src) {
 ```
 
 ```expect
-fail: forall (k: uint64) { true and k < 4u64 implies at(statement(0).effect, *(&dst[k] as (uint8 *))) == old(*(&src[k] as (uint8 *))) }
+fail: forall (k: uint64) { true and k < n implies at(statement(0).effect, *(&dst[k] as (uint8 *))) == old(*(&src[k] as (uint8 *))) }
 ```

@@ -2957,6 +2957,23 @@ impl PureFactContext {
 
     /// Follow only upper edges in the operand's indexed uint64 order graph.
     /// Each node is visited once; unrelated facts are never read.
+    /// Whether `0 <= operand` is a stated fact, or one the difference graph
+    /// holds for exactly this operand.
+    fn states_nonnegative(
+        &self,
+        format: MachineIntegerType,
+        operand: MachineOperandView<'_>,
+    ) -> bool {
+        let zero = crate::kernel::KernelTerm::written_machine_literal(format, 0);
+        let order = crate::kernel::machine_integer::comparison::condition_for_operand_views(
+            format,
+            CompareRelation::LessEqual,
+            [MachineOperandView::Shared(&zero), operand],
+        );
+        self.exact_written_condition_value(&order) == Some(true)
+            || self.difference_graph.graph().decide_stored(&order) == Some(true)
+    }
+
     fn uint64_small_upper_bound_view(&self, term: MachineOperandView<'_>) -> Option<u64> {
         use crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey as Key;
         let format = MachineIntegerType::UInt64;
@@ -2971,6 +2988,18 @@ impl PureFactContext {
             if let Some(value) = self.wide_constant_from_equalities_view(term.operand_view()) {
                 best = Some(best.map_or(value, |old: u64| old.min(value)));
                 continue;
+            }
+            // A widened signed count known to be nonnegative is at most its
+            // own type's greatest value. The sign is one exact lookup.
+            if let Some((_, source, _, operand)) = term.operand_view().cast()
+                && let Some(greatest) = match source {
+                    MachineIntegerType::Int32 => Some(i32::MAX as u64),
+                    MachineIntegerType::Int64 => Some(i64::MAX as u64),
+                    _ => None,
+                }
+                && self.states_nonnegative(source, operand)
+            {
+                best = Some(best.map_or(greatest, |old: u64| old.min(greatest)));
             }
             if let Some(edges) = self.uint64_order_bounds.get_operand(term.operand_view()) {
                 for (_, upper, strict, forward) in edges.operand_keys() {

@@ -3643,7 +3643,16 @@ contract specialized at the supplied types. A scalar or `Copy` type
 needs no readiness proof. For a known owner the operation expands to
 the value preconditions of its consuming contract, including those of
 the active children described [above](#dropping-owned-elements).
-The operation itself transfers no resources and grants no memory access.
+Rust selects the consuming method while the receiver still has its
+source type. Click checks the argument even when the method has no
+value preconditions. For example, `Destruct::ready<u32>(false)` is a
+type error. The predicate uses the same parsed clauses as a
+[`requires(f)` binding](language/grammar.md#declared-bounds). The
+predicate transfers no resources and grants no memory access. A consuming
+method needing permissions beyond its receiver needs an explicit memory
+contract. Rust supplies `Destruct` evidence in a sidecar. A pure Click
+module can declare a [conditional instance](language/grammar.md#conditional-instances)
+for a logical datatype and forward the payload's bound.
 
 The two clauses specialize independently. At `T = u32`, `consumes T(x)`
 transfers nothing. At an enum with no owned fields but a guarded destructor,

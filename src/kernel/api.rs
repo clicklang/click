@@ -2332,6 +2332,7 @@ fn abstract_execution_state_for_join_across_with_policy(
     let no_facts = PureFactContext::new();
     for sibling in sibling_states {
         abstract_state.keep_maybe_freed_of(sibling);
+        abstract_state.keep_joined_values_of(sibling);
     }
 
     // A local that some arm of an interface join left uninitialized is
@@ -2459,6 +2460,9 @@ fn abstract_execution_state_for_join_across_with_policy(
                 {
                     let block = pointer.address().base.clone();
                     abstract_state.maybe_freed.insert(block, mark);
+                }
+                if let ProgramValue::Pointer(pointer) = &joined {
+                    abstract_state.note_joined_value(pointer.address(), name, sibling_states);
                 }
                 // Or the one an arm holds to a new block.
                 if let ProgramValue::Pointer(pointer) = &joined
@@ -2725,6 +2729,56 @@ pub fn composite_resource_witness_values(
     source: &ExecutionState,
     assumptions: &PureFactContext,
 ) -> Option<Vec<ProgramValue>> {
+    let (definition, arguments, mut state) =
+        composite_witness_frame(composite, definitions, source)?;
+    super::functions::bind_composite_witnesses_with_held(
+        definition,
+        &arguments,
+        &mut state,
+        source.resources(),
+        &symbolic_witness_reads(assumptions),
+    )
+}
+
+/// The witnesses [`composite_resource_witness_values`] can only name afresh.
+pub fn undetermined_composite_resource_witnesses(
+    composite: &ResourceFact,
+    definitions: &[CompositeResourceDefinition],
+    source: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Vec<String> {
+    let Some((definition, arguments, mut state)) =
+        composite_witness_frame(composite, definitions, source)
+    else {
+        return Vec::new();
+    };
+    super::functions::undetermined_composite_witnesses(
+        definition,
+        &arguments,
+        &mut state,
+        source.resources(),
+        &symbolic_witness_reads(assumptions),
+    )
+}
+
+fn symbolic_witness_reads(assumptions: &PureFactContext) -> PureFactContext {
+    assumptions
+        .clone()
+        .allow_symbolic_contract_loads()
+        .prefer_symbolic_external_loads()
+}
+
+/// The definition of `composite`, its arguments, and the state its witnesses
+/// are read in.
+fn composite_witness_frame<'d>(
+    composite: &ResourceFact,
+    definitions: &'d [CompositeResourceDefinition],
+    source: &ExecutionState,
+) -> Option<(
+    &'d CompositeResourceDefinition,
+    Vec<AlgebraicValue>,
+    ExecutionState,
+)> {
     let Resource::Composite { name, arguments } = composite.resource() else {
         return None;
     };
@@ -2745,17 +2799,7 @@ pub fn composite_resource_witness_values(
             parameter.program_type(),
         );
     }
-    let assumptions = assumptions
-        .clone()
-        .allow_symbolic_contract_loads()
-        .prefer_symbolic_external_loads();
-    super::functions::bind_composite_witnesses_with_held(
-        definition,
-        &(arguments).native_values(),
-        &mut state,
-        source.resources(),
-        &assumptions,
-    )
+    Some((definition, arguments.native_values().to_vec(), state))
 }
 
 pub fn program_assign(

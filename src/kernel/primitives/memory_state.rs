@@ -7525,6 +7525,12 @@ impl SymbolicMemory {
                 if holds(&AddressBase::Heap(variable.0)))
     }
 
+    /// Whether the block that starts at `block` is recorded as freed, or as one
+    /// that may be.
+    pub(in crate::kernel) fn is_marked_freed(&self, block: &Address) -> bool {
+        self.heap.deallocated_allocations.contains_key(block)
+    }
+
     /// A freed allocation, if there is any.
     pub(in crate::kernel) fn first_freed_allocation(&self) -> Option<Address> {
         self.heap.deallocated_allocations.keys().next().cloned()
@@ -12972,6 +12978,97 @@ impl ProgramPoint {
     }
 }
 
+/// The most pointers a joined value is followed back to. One of more counts as
+/// freed once a block of the path is.
+const JOINED_VALUES: usize = 64;
+
+/// One of the pointers that a joined value may be.
+#[derive(Clone, Debug)]
+pub(in crate::kernel) struct JoinedPointer {
+    pub(in crate::kernel) pointer: Address,
+    pub(in crate::kernel) held: JoinedWhere,
+    /// The places, among the paths that joined, of those that held it.
+    pub(in crate::kernel) paths: Vec<usize>,
+}
+
+/// What each path that led to a join had freed. A pointer that one path held is as
+/// usable as it was at the end of that path until a block is freed whose name may
+/// stand for another pointer, as one read from a cell that the join left unknown.
+#[derive(Clone, Debug)]
+pub(in crate::kernel) struct JoinedPaths {
+    /// The state the join made.
+    joined: super::SharedMemory,
+    paths: Vec<JoinedPath>,
+}
+
+#[derive(Clone, Debug)]
+pub(in crate::kernel) struct JoinedPath {
+    memory: super::SharedMemory,
+    maybe_freed: PersistentMap<AddressBase, crate::kernel::loops::FreedMark>,
+    joined_paths: PersistentMap<AddressBase, Arc<JoinedPaths>>,
+    told: Option<Arc<ToldFreed>>,
+}
+
+/// The pointers that only the facts of one arm showed to be freed at its end. A path
+/// inside that arm left one of them freed if it freed anything since the arm's start.
+#[derive(Debug)]
+struct ToldFreed {
+    start: super::SharedMemory,
+    pointers: BTreeMap<AddressBase, Vec<(Address, Option<AllocationSize>)>>,
+    /// Those of the arms that this one is inside of.
+    around: Option<Arc<ToldFreed>>,
+}
+
+/// A pointer that a joined value may be, and what the path that held it had
+/// freed, with what was freed since; `None` if that is not known.
+pub(in crate::kernel) struct JoinedCandidate {
+    pub(in crate::kernel) pointer: Address,
+    path: Option<Arc<JoinedPath>>,
+}
+
+/// On which of the paths that joined the local held it.
+#[derive(Clone, Debug)]
+pub(in crate::kernel) enum JoinedWhere {
+    /// On several, or nothing is known of the one.
+    Unknown,
+    /// On the one at this place among them.
+    Arm(usize),
+    /// On the one where each of these conditions had this value.
+    When(Arc<[(StoredConditionTerm, bool)]>),
+}
+
+impl JoinedPaths {
+    /// The path at `index`, inside the arm that `around` tells of, with the blocks
+    /// `since` freed after it.
+    fn path_since(
+        &self,
+        index: usize,
+        since: &[(Address, Option<AllocationSize>)],
+        around: Option<&Arc<ToldFreed>>,
+    ) -> Option<Arc<JoinedPath>> {
+        let mut path = self.paths.get(index)?.clone();
+        path.told = match (path.told, around) {
+            (Some(own), Some(around)) => Some(Arc::new(ToldFreed {
+                start: own.start.clone(),
+                pointers: own.pointers.clone(),
+                around: Some(around.clone()),
+            })),
+            (own, around) => own.or_else(|| around.cloned()),
+        };
+        if !since.is_empty() {
+            let mut memory = path.memory.memory().clone();
+            for block in since {
+                memory = memory.with_possibly_freed_allocation(block.clone());
+            }
+            path.memory = super::intern_memory_ref(&memory);
+        }
+        Some(Arc::new(path))
+    }
+}
+
+/// The most frees since a join that are kept apart from those before it.
+const FREES_SINCE_JOIN: usize = 64;
+
 impl ExecutionState {
     /// The read named by a local that holds an abstract or enum value in
     /// memory. The indexed write supplies its version when available. A
@@ -15339,6 +15436,8 @@ impl ExecutionState {
         self.mint_log = from.mint_log.clone();
         self.kept_since = from.kept_since.clone();
         self.maybe_freed = from.maybe_freed.clone();
+        self.joined_from = from.joined_from.clone();
+        self.joined_paths = from.joined_paths.clone();
         self.held_since = from.held_since.clone();
     }
 
@@ -15385,6 +15484,8 @@ impl ExecutionState {
         self.mint_log = from.mint_log.clone();
         self.kept_since = from.kept_since.clone();
         self.maybe_freed = from.maybe_freed.clone();
+        self.joined_from = from.joined_from.clone();
+        self.joined_paths = from.joined_paths.clone();
         // The resources come from that path too, with the views it opened.
         self.opened_resource_views = from.opened_resource_views.clone();
         self.held_since = from.held_since.clone();
@@ -15494,6 +15595,305 @@ impl ExecutionState {
                 self.maybe_freed.insert(block.clone(), mark);
             }
         }
+    }
+
+    /// Take what `other`, joined with this state, records of the values its own
+    /// joins made. Visits only what the two do not share.
+    pub(in crate::kernel) fn keep_joined_values_of(&mut self, other: &Self) {
+        let own = self.joined_from.clone();
+        for (block, ours, theirs) in own.changed_entries(&other.joined_from) {
+            if let (None, Some(theirs)) = (ours, theirs) {
+                self.joined_from.insert(block.clone(), theirs.clone());
+            }
+        }
+        // One of the two may have freed something since the join.
+        let own = self.joined_paths.clone();
+        for (block, ours, _) in own.changed_entries(&other.joined_paths) {
+            if ours.is_some() {
+                self.joined_paths.remove(block);
+            }
+        }
+    }
+
+    /// [`Self::note_joined_paths`] for the two arms that `start` led to, each with the
+    /// pointers that only its own facts show to be freed. They may be freed after the
+    /// join.
+    #[allow(clippy::type_complexity)]
+    pub(in crate::kernel) fn note_joined_arms(
+        &mut self,
+        start: &Self,
+        arms: [(&Self, Vec<(Address, Option<AllocationSize>)>); 2],
+    ) {
+        if arms.iter().any(|(_, pointers)| !pointers.is_empty()) {
+            let pointers = arms.iter().flat_map(|(_, pointers)| pointers);
+            let memory = pointers.fold(self.memory().clone(), |memory, pointer| {
+                memory.with_possibly_freed_allocation(pointer.clone())
+            });
+            self.stage_memory(memory);
+            self.complete_staged_memory();
+        }
+        let states = [arms[0].0, arms[1].0];
+        let told = arms.map(|(_, pointers)| {
+            if pointers.is_empty() {
+                return None;
+            }
+            let mut by_base: BTreeMap<_, Vec<_>> = BTreeMap::new();
+            for pointer in pointers {
+                let of_base = by_base.entry(pointer.0.base.clone()).or_default();
+                of_base.push(pointer);
+            }
+            Some(Arc::new(ToldFreed {
+                start: super::intern_memory_ref(start.memory()),
+                pointers: by_base,
+                around: None,
+            }))
+        });
+        self.note_joined_paths_told(&states, &told);
+    }
+
+    /// Record what each of `arms` had freed for the values that their join made in
+    /// this state. Visits only the joined values that the first does not have.
+    pub(in crate::kernel) fn note_joined_paths(&mut self, arms: &[impl std::borrow::Borrow<Self>]) {
+        self.note_joined_paths_told(arms, &[]);
+    }
+
+    fn note_joined_paths_told(
+        &mut self,
+        arms: &[impl std::borrow::Borrow<Self>],
+        told: &[Option<Arc<ToldFreed>>],
+    ) {
+        let Some(first) = arms.first() else {
+            return;
+        };
+        let joined = self.joined_from.clone();
+        let made: Vec<_> = first
+            .borrow()
+            .joined_from
+            .changed_entries(&joined)
+            .filter(|(block, theirs, _)| {
+                crate::instrumentation::record_deterministic_work(1);
+                let known = |arm: &Self| arm.joined_from.contains_key(block);
+                theirs.is_none() && !arms[1..].iter().any(|arm| known(arm.borrow()))
+            })
+            .map(|(block, ..)| block.clone())
+            .collect();
+        if made.is_empty() {
+            return;
+        }
+        let paths = arms.iter().enumerate().map(|(index, arm)| {
+            let arm = arm.borrow();
+            JoinedPath {
+                memory: super::intern_memory_ref(arm.memory()),
+                maybe_freed: arm.maybe_freed.clone(),
+                joined_paths: arm.joined_paths.clone(),
+                told: told.get(index).cloned().flatten(),
+            }
+        });
+        let record = Arc::new(JoinedPaths {
+            paths: paths.collect(),
+            joined: super::intern_memory_ref(self.memory()),
+        });
+        for block in made {
+            self.joined_paths.insert(block, record.clone());
+        }
+    }
+
+    /// This state with only what `candidate`'s path had freed, and what was freed since.
+    pub(in crate::kernel) fn as_on_path_of(&self, candidate: &JoinedCandidate) -> Option<Self> {
+        let path = candidate.path.as_ref()?;
+        let mut state = self.clone();
+        let mut memory = path.memory.memory().clone();
+        let mut told = path.told.as_ref();
+        while let Some(arm) = told {
+            crate::instrumentation::record_deterministic_work(1);
+            let named = arm.pointers.get(&candidate.pointer.base);
+            let mut freed = path.memory.memory().blocks_freed_since(arm.start.memory());
+            if let Some(named) = named
+                && freed.next().is_some()
+            {
+                memory = named.iter().fold(memory, |memory, pointer| {
+                    memory.with_possibly_freed_allocation(pointer.clone())
+                });
+            }
+            told = arm.around.as_ref();
+        }
+        state.install_memory(memory);
+        state.maybe_freed = path.maybe_freed.clone();
+        Some(state)
+    }
+
+    /// Record that `joined`, the unknown value a local gets where the paths of
+    /// `arms` join, is one of the pointers it holds there. One entry, and one
+    /// read of the local on each arm.
+    pub(in crate::kernel) fn note_joined_value(
+        &mut self,
+        joined: &Address,
+        name: &BindingName,
+        arms: &[impl std::borrow::Borrow<Self>],
+    ) {
+        let mut held: Vec<JoinedPointer> = Vec::new();
+        for (index, arm) in arms.iter().enumerate() {
+            crate::instrumentation::record_deterministic_work(1);
+            let Some(pointer) = arm
+                .borrow()
+                .locals
+                .get(name)
+                .and_then(|value| value.pointer())
+            else {
+                continue;
+            };
+            let address = pointer.address();
+            if address.shared().is_null() {
+                continue;
+            }
+            match held.iter_mut().find(|other| other.pointer == *address) {
+                Some(other) => {
+                    other.held = JoinedWhere::Unknown;
+                    other.paths.push(index);
+                }
+                None => held.push(JoinedPointer {
+                    pointer: address.clone(),
+                    held: JoinedWhere::Arm(index),
+                    paths: vec![index],
+                }),
+            }
+        }
+        if !held.is_empty() {
+            self.joined_from.insert(joined.base.clone(), held.into());
+        }
+    }
+
+    /// Say of the values that the join of the two `arms` made in this state what
+    /// each arm's branch condition was, `conditions`. Visits only the joined
+    /// values that an arm does not have.
+    pub(in crate::kernel) fn note_joined_when(
+        &mut self,
+        arms: [&Self; 2],
+        conditions: [Vec<(StoredConditionTerm, bool)>; 2],
+    ) {
+        let conditions = conditions.map(Arc::<[_]>::from);
+        let joined = self.joined_from.clone();
+        for (block, theirs, ours) in arms[0].joined_from.changed_entries(&joined) {
+            crate::instrumentation::record_deterministic_work(1);
+            let (None, Some(ours)) = (theirs, ours) else {
+                continue;
+            };
+            if arms[1].joined_from.contains_key(block) {
+                continue;
+            }
+            let held = ours.iter().map(|value| {
+                let held = match &value.held {
+                    JoinedWhere::Arm(arm) => match conditions.get(*arm) {
+                        Some(when) if !when.is_empty() => JoinedWhere::When(when.clone()),
+                        _ => JoinedWhere::Unknown,
+                    },
+                    held => held.clone(),
+                };
+                JoinedPointer {
+                    pointer: value.pointer.clone(),
+                    held,
+                    paths: value.paths.clone(),
+                }
+            });
+            self.joined_from.insert(block.clone(), held.collect());
+        }
+    }
+
+    /// Record that `result`, what a call returned, is `other`, as its contract
+    /// says: a copy the function handed back is freed when the pointer is.
+    pub(in crate::kernel) fn note_returned_pointer(&mut self, result: &Address, other: &Address) {
+        if result.base == other.base || other.shared().is_null() {
+            return;
+        }
+        let mut held = match self.joined_from.get(&result.base) {
+            Some(held) => held.to_vec(),
+            None => Vec::new(),
+        };
+        held.push(JoinedPointer {
+            pointer: other.clone(),
+            held: JoinedWhere::Unknown,
+            paths: Vec::new(),
+        });
+        self.joined_from.insert(result.base.clone(), held.into());
+    }
+
+    /// The pointers that the value `block` stands for may be, back through the
+    /// joins that made it; `None` past [`JOINED_VALUES`] of them. Two lookups for
+    /// each. A path is left out if `refuted` says that one of its conditions had
+    /// another value.
+    pub(in crate::kernel) fn values_joined_in(
+        &self,
+        block: &AddressBase,
+        refuted: &dyn Fn(&StoredConditionTerm, bool) -> bool,
+    ) -> Option<Vec<JoinedCandidate>> {
+        let mut values = Vec::new();
+        let mut pending: Vec<(AddressBase, Option<Arc<JoinedPath>>)> = vec![(block.clone(), None)];
+        let mut followed: Vec<Arc<JoinedPath>> = Vec::new();
+        let mut seen = BTreeSet::new();
+        while let Some((block, path)) = pending.pop() {
+            let (memory, joined_paths) = match &path {
+                Some(path) => (path.memory.memory(), &path.joined_paths),
+                None => (self.memory(), &self.joined_paths),
+            };
+            let around = path.as_ref().and_then(|path| path.told.as_ref());
+            let before = joined_paths.get(&block).and_then(|before| {
+                let mut since = Vec::new();
+                for freed in memory.blocks_freed_since(before.joined.memory()) {
+                    let named = matches!(freed.0.base, AddressBase::Heap(_));
+                    if !named || since.len() == FREES_SINCE_JOIN {
+                        return None;
+                    }
+                    since.push(freed);
+                }
+                Some((before, since))
+            });
+            let mut paths: BTreeMap<usize, Option<Arc<JoinedPath>>> = BTreeMap::new();
+            for value in self
+                .joined_from
+                .get(&block)
+                .into_iter()
+                .flat_map(|held| held.iter())
+            {
+                crate::instrumentation::record_deterministic_work(1);
+                if let JoinedWhere::When(when) = &value.held
+                    && when.iter().any(|(condition, had)| refuted(condition, *had))
+                {
+                    continue;
+                }
+                let on: Vec<_> = match &before {
+                    Some((before, since)) if !value.paths.is_empty() => {
+                        let on = value.paths.iter().map(|index| {
+                            let path = paths.entry(*index);
+                            path.or_insert_with(|| before.path_since(*index, since, around))
+                                .clone()
+                        });
+                        on.collect()
+                    }
+                    _ => vec![path.clone()],
+                };
+                for path in on {
+                    if let Some(path) = &path {
+                        // Kept, so that no other path gets its address.
+                        followed.push(path.clone());
+                    }
+                    if !seen.insert((&value.pointer, path.as_ref().map(Arc::as_ptr))) {
+                        continue;
+                    }
+                    if seen.len() > JOINED_VALUES {
+                        return None;
+                    }
+                    if self.joined_from.contains_key(&value.pointer.base) {
+                        pending.push((value.pointer.base.clone(), path));
+                    } else {
+                        values.push(JoinedCandidate {
+                            pointer: value.pointer.clone(),
+                            path,
+                        });
+                    }
+                }
+            }
+        }
+        Some(values)
     }
 
     /// Whether no pointer value held here can be stale.

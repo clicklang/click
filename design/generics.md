@@ -150,6 +150,24 @@ a predicate or project a program contract's value requirements with
 [`requires(f)`](../mdtests/bound_predicate_requires.md). This works even
 when the caller has no access to the body of `f`.
 
+For [`Destruct<Maybe<T>>`](../mdtests/bound_conditional_instance.md), the
+instance requires `T: Destruct`. The implementing predicate matches on
+the value and calls the member at `T` for a present payload. That call
+stays abstract until the caller supplies evidence for `T`. At
+`Maybe<Maybe<Flag>>` both layers use the same definition. The instance
+checker follows immediate type arguments, merging repeated requirements
+at each argument. Each selected implementation and law proof is checked
+once under its declared parameter bounds.
+
+When checking definitions for cycles, record which member a generic
+helper demands on which parameter. Forward that demand through the
+actual arguments at each use. A call at `Flag` depends only on the
+selected implementation for `Flag`. An unrelated instance such as
+`Maybe<Flag>` can itself call that helper without introducing a cycle.
+Calling the helper on the enclosing value again is a genuine cycle.
+This analysis checks declarations. A proof of a program call continues
+to use only the public contract.
+
 In Rust the compiler selects the consuming operation before a nominal
 owner and a borrowed pointer can acquire the same logical representation.
 The [library](../library/rust/destruct.click) declares the bound
@@ -174,7 +192,9 @@ When a precondition is missing, the drop fails in the implementation.
 When a precondition is stronger than necessary, callers still owe it.
 
 At a known type, [specialization](../src/surface/parser/rust_drop_contracts.rs)
-uses the preconditions of its consuming function. A checked
+selects the consuming function before source type erasure. The
+[contract projection](../src/surface/bounds/preconditions.rs) reads the
+same parsed value requirements as `requires(f)`. A checked
 `Destruct::drop_glue(self)` encapsulates the mutable `Drop::drop` call
 and subsequent field cleanup. For a structural type, follow its fields,
 the active variant or the library's declared owner contract. Retain
@@ -309,11 +329,15 @@ key additionally needs ordering laws and a sorted input. Method names
 alone imply no laws. Only pure operations may appear directly in pure terms.
 
 [Resource bounds](../docs/reference/language/grammar.md#resource-bounds)
-check the type arguments of each use before specialization. A resource
+retain each use and its enclosing binder until the visible instance
+catalog is available. A resource
 can require `Copy` or the weaker `TrivialDrop`. The latter requires no
 automatic destruction of the value. Neither requirement changes what
 the resource owns. An unbounded body must still work for an owner that
-requires cleanup.
+requires cleanup. The [key example](../mdtests/bound_copy_evidence.md)
+forwards `Copy` through a user bound. Its `TrivialDrop` implication
+holds equally for a logical predicate and for a resource application.
+Compiler evidence belongs to the source parameter that introduced it.
 
 The [price example](../mdtests/generic_resource_traits.md) uses a
 user-defined bound on a resource. The parser retains the typed application
@@ -506,8 +530,12 @@ declared resource when the function needs direct record access.
 [Cleanup](../src/surface/parser/rust_drop_contracts.rs) instantiates
 `Destruct::ready` in ordinary function contracts and retains edges to
 the methods responsible for each child.
-A consuming method's value tests are bound on first use. Its callers
-substitute the projected receiver without rereading the method.
+The [selected predicates](../src/surface/parser/program_predicates/selections.rs)
+are constructed in dependency order from the parsed contracts. Callers
+check the typed receiver before applying the usual capture-avoiding
+substitution. The argument can disappear entirely when a guard is
+unconditional, so it gets the same lexical checks as an unevaluated
+operand of `type_of`.
 A deque containing a vector uses `deque::item` to select a row and
 `vec::get` for its elements. Reversing the nesting reverses these
 observations automatically.

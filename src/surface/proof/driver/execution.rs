@@ -492,6 +492,9 @@ fn deferred_region_with_bindings(
             InternalProofNode::Done => {}
             InternalProofNode::Linear { tactics, .. } => {
                 for indexed in tactics {
+                    // An outcome reads its names outside the body.
+                    let outside = indexed.read_in(None).map_err(|_| Decline::Shape)?;
+                    let indexed = outside.as_ref();
                     let tactic = flat_post_execution_tactic(&indexed.tactic)
                         .or_else(|| {
                             // Keep the site of a step written in an outcome
@@ -544,6 +547,8 @@ fn deferred_control(
             else_branch,
             ..
         } => {
+            // An outcome reads its names outside the body.
+            let condition = condition.read_in(None).map_err(|_| Decline::Shape)?;
             let tactic = PostExecutionTactic::If {
                 condition: condition.clone(),
                 disjunction: matches!(node, InternalProofNode::Cases { .. }),
@@ -567,14 +572,20 @@ fn deferred_control(
             proof_match,
             arms,
             ..
-        } => deferred_post_execution_match(*index, *source_index, proof_match, arms, bindings),
+        } => {
+            let proof_match = proof_match.read_in(None).map_err(|_| Decline::Shape)?;
+            deferred_post_execution_match(*index, *source_index, proof_match, arms, bindings)
+        }
         InternalProofNode::Open {
             index,
             source_index,
             resource,
             body,
             ..
-        } => deferred_post_execution_open(*index, *source_index, resource, body, bindings),
+        } => {
+            let resource = resource.read_in(None).map_err(|_| Decline::Shape)?;
+            deferred_post_execution_open(*index, *source_index, resource, body, bindings)
+        }
         InternalProofNode::Branch { .. } | InternalProofNode::SwitchBranch { .. } => {
             Err(Decline::Shape)
         }
@@ -1447,6 +1458,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                 arms,
                 ..
             } => {
+                let proof_match = proof_match.read_at(&proof, *source_index)?;
                 proof = proof.with_execution_tactic_index(*index)?;
                 proof = proof.prepare_execution_match(*source_index)?;
                 let marker = proof.checkpoint();
@@ -1810,6 +1822,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                 else_branch,
                 ..
             } => {
+                let condition = condition.read_at(&proof, *source_index)?;
                 let disjunction = matches!(node, InternalProofNode::Cases { .. });
                 let tactic = if disjunction { "cases" } else { "if" };
                 proof = proof
@@ -2116,6 +2129,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a>(
                 body,
                 ..
             } => {
+                let resource = resource.read_at(&proof, *source_index)?;
                 proof = proof.with_execution_tactic_index(*index)?;
                 let slots = tree.split(&proof, IterationSplit::Scope(resource.clone()))?;
                 let opened =
@@ -3126,6 +3140,7 @@ fn interpret_live_region<'a, 'n>(
                 arms,
                 ..
             } => {
+                let proof_match = proof_match.read_at(&proof, *source_index)?;
                 let prepared = proof
                     .with_execution_tactic_index(*index)?
                     .prepare_execution_match(*source_index)?;
@@ -3233,6 +3248,7 @@ fn interpret_live_region<'a, 'n>(
                 body,
                 ..
             } => {
+                let resource = resource.read_at(&proof, *source_index)?;
                 let opened = proof.with_execution_tactic_index(*index)?;
                 let child = opened.begin_open(resource.clone(), *source_index)?;
                 state = state.replace(opened);
@@ -3288,12 +3304,14 @@ fn interpret_live_region<'a, 'n>(
             }
             InternalProofNode::Cases {
                 index,
+                source_index,
                 disjunction,
                 ensuring,
                 then_branch,
                 else_branch,
                 ..
             } => {
+                let disjunction = disjunction.read_at(&proof, *source_index)?;
                 let proof_at_cases = proof
                     .with_execution_tactic_index(*index)?
                     .prepare_entry_interface()?;
@@ -3325,6 +3343,7 @@ fn interpret_live_region<'a, 'n>(
                 else_branch,
                 ..
             } => {
+                let condition = condition.read_at(&proof, *source_index)?;
                 let proof_at_if = proof
                     .with_execution_tactic_index(*index)?
                     // The split's trace and refusals name the `if` itself, so
