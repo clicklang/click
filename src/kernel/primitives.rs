@@ -10526,6 +10526,34 @@ pub(in crate::kernel) struct FreedPlace {
     pub(in crate::kernel) end: bool,
 }
 
+impl FreedPlace {
+    /// The place of `pointer` in the freed block at `base`, `None` if it lies
+    /// before the block or past its end.
+    fn of(
+        pointer: &Address,
+        base: &Address,
+        size: Option<&AllocationSize>,
+        assumptions: &PureFactContext,
+    ) -> Option<Self> {
+        let by = pointer.offset_from_base(base);
+        let bounds = by
+            .as_ref()
+            .and_then(|by| assumptions.indexed_byte_displacement(by));
+        let bytes = size.and_then(AllocationSize::constant_bytes).map(i64::from);
+        let outside =
+            bounds.is_some_and(|(low, high)| high < 0 || bytes.is_some_and(|size| low > size));
+        (!outside).then(|| Self {
+            start: bounds == Some((0, 0)),
+            end: match (bounds, bytes) {
+                (Some((low, _)), Some(size)) => low >= size,
+                _ => by.is_some_and(|by| {
+                    size.is_some_and(|size| size.is_displacement(&by, assumptions))
+                }),
+            },
+        })
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub(super) struct PendingReallocation {
     pub(super) old_pointer: Address,

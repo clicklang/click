@@ -4233,6 +4233,43 @@ const char* run(char buf[]) {
     assert_every_record_round_trips(&lines);
 }
 
+/// `n - 1u64` narrowed to `uint32` keeps its 64-bit subtraction, and an index
+/// read as `int64` keeps the cast that its `uint64` name lacks.
+#[test]
+fn a_narrowed_difference_and_a_signed_index_round_trip() {
+    let lines = mdtest_audit_lines("mdtests/a_narrowed_difference_is_raised_at_its_own_sign.md");
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("(n - 1u64) as uint32")),
+        "{lines:#?}"
+    );
+    assert_every_record_round_trips(&lines);
+
+    let programs = [(
+        "at.c",
+        "const unsigned char *at(const unsigned char *p, unsigned long k, const unsigned char *q) { return p + k; }",
+    )];
+    let source = r#"verifying "at.c";
+const uint8* at(const uint8* p, uint64 k, const uint8* q) {
+    requires k < 4u64;
+    requires q == p + (k as int64);
+    views p[0..4];
+    ensures result == p + k;
+} by {
+    have p + (k as int64) == q by { rewrite(q, p + (k as int64)); close(); }
+    step_until(function.exit);
+}"#;
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(source, &programs).unwrap();
+    });
+    assert!(
+        lines.iter().any(|line| line.contains("(p + (k as int64))")),
+        "{lines:#?}"
+    );
+    assert_every_record_round_trips(&lines);
+}
+
 fn mdtest_audit_lines(fixture: &str) -> Vec<String> {
     let (source, programs) = super::expansion_tests::mdtest_sources(fixture);
     let programs = crate::source::source_refs(&programs);
