@@ -14655,6 +14655,27 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         let ContractSegmentSurface::Range { .. } = &segment.surface else {
             return None;
         };
+        // The goal's own range may be held as written; then nothing is
+        // narrowed. This asks for that one permission in the current state.
+        if segment.state == ContractSegmentState::Current {
+            let observed = search_input
+                .driver()
+                .apply_step(ProofStep::ObserveResource(ResourceClause::ViewMemory(
+                    segment.clone(),
+                )))
+                .and_then(|proof| {
+                    if proof.focused_discharged() {
+                        Ok(proof)
+                    } else {
+                        proof.driver().apply_step(ProofStep::CloseByFact)
+                    }
+                });
+            if let Ok(proof) = observed
+                && (proof.is_complete() || proof.focused_discharged())
+            {
+                return Some(proof);
+            }
+        }
         let recorded;
         let surfaces = match selected {
             Some(selected) => selected,
