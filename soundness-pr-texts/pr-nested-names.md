@@ -24,7 +24,11 @@ Design check
 - Failure: "use of a pointer into a freed allocation", as before
 ```
 
-OTHERS
+**What is refused now.** Two more sets of programs, written separately and compared with an earlier `master`:
+
+- 227 wrong programs that `master` accepts are refused, and no wrong one is newly accepted.
+- No correct program is lost, including those with a pointer exactly at the end of the block or just before it. 114 programs that `master` accepts are refused; each states an impossible distance of 2^63 bytes between two pointers.
+WORKER2
 
 **Still accepted, on `master` too.** Where only the caller's `requires b->r == b->p` names the block, `b->r` is inside a folded resource, and the function stores to another object of the same struct before the call. About 77 programs tried to get a false `ensures` from this, and none verified. `docs/concepts/undefined-behavior.md` lists it as a gap.
 
