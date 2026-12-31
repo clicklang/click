@@ -5647,8 +5647,11 @@ impl ResourceContext {
         let unit_owner_entries = unit_owner
             .as_ref()
             .and_then(|owner| self.storage.index.exact.get(owner));
-        let entry = if let Some(entries) = self.storage.nonmemory_projections_by_fact.get(required)
-        {
+        let entry = if let Some(entry) = self.entry_of_instance(required) {
+            // Of equal owners, the very one the requirement was copied from:
+            // consuming the requirement takes that one.
+            entry
+        } else if let Some(entries) = self.storage.nonmemory_projections_by_fact.get(required) {
             *entries.iter().next()?
         } else if let Some(entries) = unit_owner_entries {
             // An exact unit owner supplies this exact resource's view.
