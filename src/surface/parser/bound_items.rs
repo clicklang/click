@@ -17,7 +17,7 @@ impl Parser {
     ) -> Result<(), ClickError> {
         self.expect_ident_spelling("bound")?;
         let name = self.expect_ident("bound name")?;
-        if bounds::builtin(&name) && (!self.library_primitives || name == "Packable") {
+        if bounds::automatic(&name) || (!self.library_primitives && bounds::builtin(&name)) {
             return Err(self.error(format!("cannot redefine built-in bound `{name}`")));
         }
         self.expect(Token::LessThan)?;
@@ -125,18 +125,39 @@ impl Parser {
     ) -> Result<(), ClickError> {
         let at = self.here();
         self.expect_ident_spelling("instance")?;
+        let (type_parameters, type_bounds) = self.parse_click_type_parameters()?;
         let name = self.expect_ident("instance bound")?;
-        if bounds::builtin(&name) && (!self.library_primitives || name == "Packable") {
+        generics::validate_type_parameter_list("instance", &name, &type_parameters)?;
+        if bounds::automatic(&name) || (!self.library_primitives && bounds::builtin(&name)) {
             return Err(self.error(format!(
                 "cannot declare an instance of built-in bound `{name}`"
             )));
         }
         if self.peek() != Some(&Token::LessThan) {
-            return Err(self.error("expected a concrete type in `instance Bound<Type>`"));
+            return Err(self.error("expected a type in `instance Bound<Type>`"));
         }
-        let mut types = self.parse_type_arguments(true)?;
+        let outer = self.names.replace(
+            NameKind::TypeParameter,
+            type_parameters.iter().cloned().collect(),
+        );
+        let parsed = self.parse_type_arguments(true);
+        self.names.replace(NameKind::TypeParameter, outer);
+        let mut types = parsed?;
         if types.len() != 1 {
-            return Err(self.error("a bound takes one concrete type argument"));
+            return Err(self.error("a bound takes one type argument"));
+        }
+        if !type_parameters.is_empty() {
+            // One constructor determines the instance. Its argument slots
+            // supply exactly the evidence used by an implementation. No
+            // overlap search, repeated variables or nested patterns.
+            if !matches!(&types[0], ClickType::Algebraic(app) if
+                app.arguments.len() == type_parameters.len() &&
+                app.arguments.iter().zip(&type_parameters).all(|(t,p)| matches!(t, ClickType::Parameter(q) if q == p)))
+            {
+                return Err(self.error(
+                    "a generic instance requires one datatype applied to its distinct parameters in declaration order"
+                ));
+            }
         }
         self.expect(Token::LBrace)?;
         let mut functions = BTreeMap::new();
@@ -160,6 +181,9 @@ impl Parser {
                         self.expect_c_declaration_ident("operation name")?
                     };
                 self.expect(Token::RParen)?;
+                if !type_parameters.is_empty() {
+                    return Err(self.error("requires(operation) needs a concrete program contract"));
+                }
                 catalog.bind_preconditions(&name, &slot, &types[0], operation)
             } else {
                 self.expect_reference_name("implementation name")?
@@ -190,6 +214,8 @@ impl Parser {
         catalog.insert(
             name,
             bounds::Instance {
+                type_parameters,
+                type_bounds,
                 functions,
                 predicates,
                 laws,

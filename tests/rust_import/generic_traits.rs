@@ -656,6 +656,20 @@ fn rust_field_reference_false_postconditions_fail_promptly() {
 const RESOURCE_SIDECAR: &str =
     include_str!("../../design/charon-trial/generic-resources/cells.click");
 
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: raise-lower audit"]
+fn charon_generic_resource_fields_retain_their_entry_names() {
+    let records = check_rust_round_trip("design/charon-trial/generic-resources", "cells.click");
+    // Unfolding consumes the resource. Its abstract value still has an
+    // entry name, even when the program type of the field is a parameter.
+    assert!(
+        records
+            .lines()
+            .any(|row| { row.split('\t').nth(6) == Some("cell->value == old(before.value)") })
+    );
+}
+
 // A generic resource, `cell<T>`, is written out at its own parameter, which
 // checks the generic functions' proofs once for every `T`, and at each type
 // a use names: `set_and_get` calls the instances at `u32` and holds the

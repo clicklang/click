@@ -982,6 +982,12 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         let is_finish = |(_, tactic): &(usize, &ProofTactic)| matches!(tactic, ProofTactic::Finish);
         interpret_script(arm, steps, is_finish, |(index, tactic), event| {
             proof = proof.at_site(&sites[index]);
+            let tactic = match tactic {
+                ProofTactic::Readings(readings) => readings
+                    .select(proof.naming_state())
+                    .map_err(|error| proof.attach_step_diagnostic(error))?,
+                tactic => tactic,
+            };
             if let Some(progress) = arm_end.as_deref_mut()
                 && proof.arm_context_covers_all_cases()
             {

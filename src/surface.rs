@@ -1375,6 +1375,20 @@ pub enum ClickType {
 }
 
 impl ClickType {
+    /// A model field carrying a source parameter remains a program value
+    /// even when its kernel term has an algebraic sort.
+    fn of_model_field(field_type: &crate::kernel::ResourceFieldType) -> Self {
+        match field_type {
+            crate::kernel::ResourceFieldType::Integer => ClickType::Integer,
+            crate::kernel::ResourceFieldType::Program(field_type) => {
+                ClickType::Program(InterfaceType::from(*field_type))
+            }
+            crate::kernel::ResourceFieldType::Algebraic(field_type) => ClickType::Algebraic(
+                crate::surface::proof::surface_synthesis::surface_algebraic_type(field_type),
+            ),
+        }
+    }
+
     fn type_value() -> Self {
         Self::Algebraic(AlgebraicTypeApplication::concrete("type"))
     }
@@ -8831,6 +8845,9 @@ pub enum ProofTactic {
     /// closes its claims. It occupies no source position, so the tactics
     /// the author wrote keep their source indices; indexing unwraps it.
     Synthetic(Box<ProofTactic>),
+    /// One written step read once for each combination of C objects its names
+    /// can mean. The state the step runs in selects the reading.
+    Readings(std::sync::Arc<ProofReadings>),
     SmartExecute,
     ExecuteUntil(ExecutionPoint),
     Reveal(SyntaxProposition),
@@ -8925,6 +8942,141 @@ pub enum ProofTactic {
     /// rejected, and admissions are reported loudly and rejected by
     /// `click audit`, `click expand`, and the gate.
     Sorry,
+}
+
+/// The readings of one proof step that names a C object whose spelling the
+/// function gives to objects of different types.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProofReadings {
+    names: parser::StatementNames,
+    /// The spellings that select a reading.
+    read: BTreeSet<String>,
+    /// Never empty, and at least one parsed.
+    readings: Vec<ProofReading>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct ProofReading {
+    meanings: parser::NameMeanings,
+    tactic: Result<ProofTactic, ClickError>,
+}
+
+impl ProofReadings {
+    /// A reading that parsed. Every reading has the same source text and the
+    /// same nested steps.
+    pub(crate) fn written(&self) -> &ProofTactic {
+        self.readings
+            .iter()
+            .find_map(|reading| reading.tactic.as_ref().ok())
+            .expect("a step keeps readings only when one parsed")
+    }
+
+    /// The reading for the objects `state` binds the names to; without a
+    /// state, the names are read outside the body.
+    pub(crate) fn select(
+        &self,
+        state: Option<&crate::kernel::ExecutionState>,
+    ) -> Result<&ProofTactic, ClickError> {
+        let selected = self.select_index(state)?;
+        self.readings[selected]
+            .tactic
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
+    /// Each reading, or why it does not parse, in the order
+    /// [`Self::select_index`] counts them.
+    pub(crate) fn each(&self) -> impl Iterator<Item = Result<&ProofTactic, &ClickError>> {
+        self.readings.iter().map(|reading| reading.tactic.as_ref())
+    }
+
+    /// Where the reading for `state` is.
+    pub(crate) fn select_index(
+        &self,
+        state: Option<&crate::kernel::ExecutionState>,
+    ) -> Result<usize, ClickError> {
+        let mut meanings = parser::NameMeanings::new();
+        let mut known = true;
+        for name in &self.read {
+            // A parameter is what its name means outside the body too.
+            let declared = state
+                .and_then(|state| state.locals().visible_declaration(name))
+                .filter(|binding| !binding.local_id().is_some_and(|id| id.is_parameter()));
+            if let Some(declared) = declared {
+                match self.names.declaration_type(declared) {
+                    Some(ty) => drop(meanings.insert(name.clone(), ty)),
+                    None => known = false,
+                }
+            }
+        }
+        (self.readings.iter())
+            .position(|reading| known && reading.meanings == meanings)
+            .ok_or_else(|| {
+                ClickError::new(format!(
+                    "Click does not know which objects {} name here",
+                    self.read
+                        .iter()
+                        .map(|name| format!("`{name}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ))
+            })
+    }
+
+    /// The nested steps of every reading.
+    fn bodies_mut(&mut self) -> impl Iterator<Item = &mut Vec<ProofTactic>> {
+        self.readings
+            .iter_mut()
+            .filter_map(|reading| reading.tactic.as_mut().ok())
+            .flat_map(ProofTactic::bodies_mut)
+    }
+
+    /// Transform each reading. One that does not transform is refused only
+    /// where a state selects it. The readings of a step that runs C share
+    /// their nested steps, which are transformed once.
+    pub(crate) fn map(
+        &self,
+        mut transform: impl FnMut(&ProofTactic) -> Result<ProofTactic, ClickError>,
+    ) -> Result<ProofTactic, ClickError> {
+        let mut transform_header = |tactic: &ProofTactic| {
+            let mut header = tactic.clone();
+            for body in header.bodies_mut() {
+                body.clear();
+            }
+            transform(&header)
+        };
+        let mut readings = self
+            .readings
+            .iter()
+            .map(|reading| ProofReading {
+                meanings: reading.meanings.clone(),
+                tactic: reading
+                    .tactic
+                    .clone()
+                    .and_then(|tactic| transform_header(&tactic)),
+            })
+            .collect::<Vec<_>>();
+        let Some(whole) = readings.iter().position(|reading| reading.tactic.is_ok()) else {
+            return readings.swap_remove(0).tactic;
+        };
+        let mut written = self.readings[whole].tactic.clone()?;
+        if !written.bodies_mut().is_empty() {
+            let mut whole = transform(&written)?;
+            let bodies = whole.bodies_mut();
+            for reading in &mut readings {
+                if let Ok(tactic) = &mut reading.tactic {
+                    for (body, whole) in tactic.bodies_mut().into_iter().zip(&bodies) {
+                        body.clone_from(whole);
+                    }
+                }
+            }
+        }
+        Ok(ProofTactic::Readings(std::sync::Arc::new(ProofReadings {
+            names: self.names.clone(),
+            read: self.read.clone(),
+            readings,
+        })))
+    }
 }
 
 /// Whether these tactics are exactly one complete `sorry` body: a whole
@@ -9436,6 +9588,7 @@ impl ProofTactic {
                     .map(|entry| Obligation(Source(&entry.have.proof)))
                     .collect(),
             },
+            Self::Readings(readings) => readings.written().children(),
             Self::Have(have) => vec![Obligation(Source(&have.proof))],
             Self::IntroBlock { body, .. } => vec![Obligation(Script(body))],
             Self::Open(open) => vec![Continuing(Script(&open.tactics))],
@@ -9512,15 +9665,65 @@ impl ProofTactic {
                 hypothesis,
             } => vec![parameter, hypothesis],
             Self::Synthetic(inner) => inner.introduced_names(),
+            Self::Readings(readings) => readings.written().introduced_names(),
             _ => Vec::new(),
         }
     }
 }
 
 impl ProofTactic {
+    /// The nested steps of a step that runs C between its header and them,
+    /// in source order.
+    fn bodies_mut(&mut self) -> Vec<&mut Vec<ProofTactic>> {
+        match self {
+            Self::Open(open) => vec![&mut open.tactics],
+            Self::If(proof_if) => vec![&mut proof_if.then_tactics, &mut proof_if.else_tactics],
+            Self::Match(proof_match) => std::sync::Arc::make_mut(proof_match)
+                .arms
+                .iter_mut()
+                .map(|arm| &mut arm.tactics)
+                .collect(),
+            Self::Cases(cases) => cases.arms.iter_mut().map(|arm| &mut arm.tactics).collect(),
+            Self::SwitchBranch(branch) => std::sync::Arc::make_mut(branch)
+                .arms
+                .iter_mut()
+                .map(|arm| &mut arm.tactics)
+                .collect(),
+            Self::Branch(branch) => vec![&mut branch.then_tactics, &mut branch.else_tactics],
+            Self::CallOutcomes(outcomes) => {
+                vec![&mut outcomes.returned_tactics, &mut outcomes.threw_tactics]
+            }
+            Self::Loop(clause) => {
+                let clause = &mut **clause;
+                [
+                    &mut clause.initialize_proof,
+                    &mut clause.preserve_proof,
+                    &mut clause.otherwise_proof,
+                ]
+                .into_iter()
+                .filter_map(|proof| match proof {
+                    Some(SourceProof::Script(tactics)) => Some(tactics),
+                    _ => None,
+                })
+                .collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// The step itself: a reading that parsed, for a step that keeps several.
+    /// For questions every reading answers alike.
+    pub(crate) fn written(&self) -> &Self {
+        match self {
+            Self::Readings(readings) => readings.written(),
+            tactic => tactic,
+        }
+    }
+
     pub fn class(&self) -> TacticClass {
         match self {
             Self::Synthetic(inner) => inner.class(),
+            Self::Readings(readings) => readings.written().class(),
             Self::PointLet { .. } => TacticClass::Simple(SimpleTactic::PointLet),
             Self::Step | Self::StepBind(_) | Self::StepContract(_) | Self::StepCall(_) => {
                 TacticClass::Simple(SimpleTactic::StatementTransition)
@@ -11624,23 +11827,12 @@ enum MemoryScan {
     Reads,
 }
 
-struct MemoryCalls<'a> {
+struct MemoryCalls {
     mode: MemoryScan,
     names: Vec<String>,
     /// A law can discharge the memory check for an abstract predicate
     /// at each instance. Elsewhere a predicate conservatively reads state.
-    predicate_bindings: Option<&'a bounds::Catalog>,
-}
-
-impl MemoryCalls<'_> {
-    fn record(&mut self, name: &str, arguments: &CallArguments) -> Result<(), ClickError> {
-        let target = match self.predicate_bindings {
-            Some(catalog) => catalog.predicate_dependency(name, arguments)?,
-            None => name,
-        };
-        self.names.push(target.to_owned());
-        Ok(())
-    }
+    allow_predicates: bool,
 }
 
 /// Click functions whose bodies, transitively, read no C memory.
@@ -11687,7 +11879,7 @@ fn memory_independent_click_functions(
         let mut callees = MemoryCalls {
             mode,
             names: Vec::new(),
-            predicate_bindings: None,
+            allow_predicates: false,
         };
         let reads = contract_expression_reads_memory(body, &mut callees);
         let unknown_callee = mode == MemoryScan::Conservative
@@ -11723,10 +11915,7 @@ fn memory_independent_click_functions(
     candidates
 }
 
-fn contract_expression_reads_memory(
-    expression: &SyntaxTerm,
-    callees: &mut MemoryCalls<'_>,
-) -> bool {
+fn contract_expression_reads_memory(expression: &SyntaxTerm, callees: &mut MemoryCalls) -> bool {
     match expression {
         SyntaxTerm::Resource(_)
         | SyntaxTerm::ProgramExpression(
@@ -11790,16 +11979,14 @@ fn contract_expression_reads_memory(
         | SyntaxTerm::Old(_)
         | SyntaxTerm::Exact(_)
         | SyntaxTerm::At { .. } => return true,
-        SyntaxTerm::Call { name, arguments }
+        SyntaxTerm::Call { name, .. }
             // Numeric conversions and exact integer operations are pure;
             // any memory read remains visible in their explicit arguments.
             if !integer_conversions::is_integer_conversion(name)
                 && !integer_truncation::is_integer_truncation(name)
                 && name != "to_nat"
             => {
-                if callees.record(name, arguments).is_err() {
-                    return true;
-                }
+                callees.names.push(name.clone());
             }
         _ => {}
     }
@@ -11808,13 +11995,14 @@ fn contract_expression_reads_memory(
 
 fn click_proposition_reads_memory(
     proposition: &SyntaxProposition,
-    callees: &mut MemoryCalls<'_>,
+    callees: &mut MemoryCalls,
 ) -> bool {
     match proposition {
-        SyntaxProposition::PredicateCall { name, arguments } if name != "ieee_eq" => {
-            if callees.predicate_bindings.is_none() || callees.record(name, arguments).is_err() {
+        SyntaxProposition::PredicateCall { name, .. } if name != "ieee_eq" => {
+            if !callees.allow_predicates {
                 return true;
             }
+            callees.names.push(name.clone());
             input_reads_memory(validation::AnalysisInput::Proposition(proposition), callees)
         }
         // Resource separation, containment, loadability, states, and
@@ -11828,7 +12016,7 @@ fn click_proposition_reads_memory(
     }
 }
 
-fn input_reads_memory(input: validation::AnalysisInput<'_>, callees: &mut MemoryCalls<'_>) -> bool {
+fn input_reads_memory(input: validation::AnalysisInput<'_>, callees: &mut MemoryCalls) -> bool {
     use validation::AnalysisInput;
     input.any_child(|child| match child {
         AnalysisInput::Term(term) => contract_expression_reads_memory(term, callees),

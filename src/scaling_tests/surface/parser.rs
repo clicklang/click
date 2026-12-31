@@ -707,3 +707,122 @@ fn contested_names_build_once_and_resolve_by_statement() {
         assert!(resolve <= 16 * count, "{samples:?}");
     }
 }
+
+/// The work of parsing `script` in a function whose `scopes` blocks hide each
+/// of `names` globals with a local of another struct.
+fn contested_step_work(names: usize, scopes: usize, script: &str) -> usize {
+    contested_object_step_work("struct pair s#;", "struct rev s#;", names, scopes, script)
+}
+
+/// [`contested_step_work`] for objects declared as `global` and `local`, with
+/// `#` for each number.
+fn contested_object_step_work(
+    global: &str,
+    local: &str,
+    names: usize,
+    scopes: usize,
+    script: &str,
+) -> usize {
+    let mut source = String::from("struct pair { int a; int b; }; struct rev { int b; int a; };\n");
+    for name in 0..names {
+        source.push_str(&global.replace('#', &name.to_string()));
+    }
+    source.push_str("int f(void) { int u; u = 0;");
+    for _ in 0..scopes {
+        source.push_str("{ ");
+        for name in 0..names {
+            source.push_str(&local.replace('#', &name.to_string()));
+            source.push_str(" u = 1; ");
+        }
+        source.push_str("} u = 1;");
+    }
+    source.push_str("return u; }");
+    let function = crate::languages::c::syntax::parse_function(&source).unwrap();
+    let mut parser = Parser::new(script).unwrap();
+    parser.reference_binding_function = Some("f".into());
+    parser.locals_by_function =
+        BTreeMap::from([("f".to_owned(), FunctionLocals::for_function(&function))]);
+    let tokens = parser.tokens.len();
+    let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+        while parser.peek().is_some() {
+            parser.parse_proof_tactic().unwrap();
+        }
+    });
+    // The first read finds the names; each meaning then has its own.
+    assert!(work >= 3 * tokens, "{work} for {tokens} tokens");
+    work
+}
+
+/// A step that names contested objects is read once for each combination of
+/// objects, however deeply its proof nests and however many scopes repeat one.
+#[test]
+fn contested_steps_are_read_once_for_each_meaning() {
+    let step = "have s0.a == s0.b by { close(); }";
+    assert_linear(
+        &[16, 32, 64].map(|count| contested_step_work(1, 1, &vec![step; count].join("\n"))),
+    );
+    assert_linear(&[4, 8, 16].map(|depth| {
+        let mut script = String::from("have s0.a == s0.b by { close(); }");
+        for _ in 0..depth {
+            script = format!("have s0.a == s0.b by {{ {script} }}");
+        }
+        contested_step_work(1, 1, &script)
+    }));
+    assert_linear(&[8, 16, 32].map(|scopes| contested_step_work(1, scopes, step)));
+    // A header of a step that runs C is read once for each meaning too, and
+    // its nested steps only once, however deeply they nest.
+    for (open, close) in [
+        ("if s0.a == s0.b {", "} else { }"),
+        ("match s0.a { Kind::Only => {", "} }"),
+        (
+            "cases { s0.a == s0.b => {",
+            "} s0.a == s0.a => { close(); } }",
+        ),
+        (
+            "loop { decreases u; invariant s0.a == s0.b; maintain by {",
+            "} }",
+        ),
+    ] {
+        assert_linear(&[3, 6, 12].map(|depth| {
+            let script = format!("{}{step}{}", open.repeat(depth), close.repeat(depth));
+            contested_step_work(1, 1, &script)
+        }));
+    }
+    let chain =
+        |links: usize| "if s0.a == s0.b { } else { ".repeat(links) + step + &"}".repeat(links);
+    assert_linear(&[4, 8, 16].map(|links| contested_step_work(1, 1, &chain(links))));
+    // The same for statics that hide the global.
+    assert_linear(&[8, 16, 32].map(|scopes| {
+        contested_object_step_work("struct pair s#;", "static struct rev s#;", 1, scopes, step)
+    }));
+    // Locals declared one after another give a step that reads all of them
+    // one combination for each declaration, and a reading of its length for
+    // each combination.
+    let work = [2, 4, 8, 16].map(|names| {
+        let reads = (0..names)
+            .map(|name| format!("s{name}.a == s{name}.b"))
+            .collect::<Vec<_>>()
+            .join(" and ");
+        let step = format!("have {reads} by {{ close(); }}");
+        contested_step_work(names, 1, &step)
+    });
+    for pair in work.windows(2) {
+        assert!(pair[1] <= 4 * pair[0], "{work:?}");
+    }
+    // The same when every reading but one fails to parse, each at another
+    // name: the step reads the first half as locals and the rest as globals.
+    let work = [2, 4, 8, 16].map(|names| {
+        let reads = (0..names)
+            .map(|name| match name < names / 2 {
+                true => format!("s{name}[1].a == 0"),
+                false => format!("s{name}[1] == 0"),
+            })
+            .collect::<Vec<_>>()
+            .join(" and ");
+        let step = format!("have {reads} by {{ close(); }}");
+        contested_object_step_work("int s#[2];", "struct pair s#[2];", names, 1, &step)
+    });
+    for pair in work.windows(2) {
+        assert!(pair[1] <= 4 * pair[0], "{work:?}");
+    }
+}

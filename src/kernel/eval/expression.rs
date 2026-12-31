@@ -1381,7 +1381,8 @@ fn known_reallocating_block_at(
 
 /// The block `known` gives for `address`, or for a pointer that one of the last
 /// writes to the cell it was read from may have left there, as a `memcpy` of a
-/// pointer does. Follows at most [`COPIES_FOLLOWED`] pointers, each through a
+/// pointer does, or for one that a fact states to be the same pointer, as a
+/// contract's `a[1] == old(a[1])` does. Follows at most [`COPIES_FOLLOWED`] pointers, each through a
 /// fixed number of steps; when there are more, `any` block is the answer unless
 /// the pointer is shown live or null.
 fn ended_through_copies(
@@ -1401,14 +1402,22 @@ fn ended_through_copies(
         *shown.get_or_init(|| super::operators::is_shown_live_or_null(state, address, assumptions))
     };
     let mut pending = vec![address.clone()];
-    let mut followed = 0;
+    let mut seen = pending.clone();
     while let Some(read) = pending.pop() {
-        for copied in super::operators::addresses_written_where_read(&read, assumptions) {
-            if followed == COPIES_FOLLOWED {
+        let mut copies = super::operators::addresses_written_where_read(&read, assumptions);
+        let Some(stated) = assumptions.few_stated_same_reads(&read, COPIES_FOLLOWED) else {
+            return any().filter(|_| !shown());
+        };
+        copies.extend(stated.cloned());
+        for copied in copies {
+            if seen.contains(&copied) {
+                continue;
+            }
+            if seen.len() > COPIES_FOLLOWED {
                 // One of the others may be to an ended block.
                 return any().filter(|_| !shown());
             }
-            followed += 1;
+            seen.push(copied.clone());
             if let Some(ended) = known(&copied)
                 && !shown()
                 && !known_different(address, &copied, assumptions)

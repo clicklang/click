@@ -766,7 +766,7 @@ enum InternalProofNode {
     Match {
         index: usize,
         source_index: usize,
-        proof_match: Arc<ProofMatch>,
+        proof_match: HeaderRead<Arc<ProofMatch>>,
         arms: Vec<InternalProofNode>,
         continuation: ProofContinuation,
     },
@@ -777,14 +777,14 @@ enum InternalProofNode {
     Open {
         index: usize,
         source_index: usize,
-        resource: OpenTarget,
+        resource: HeaderRead<OpenTarget>,
         body: Box<InternalProofNode>,
         continuation: ProofContinuation,
     },
     If {
         index: usize,
         source_index: usize,
-        condition: SyntaxProposition,
+        condition: HeaderRead<SyntaxProposition>,
         ensuring: Option<Vec<ProofAssertion>>,
         then_branch: Box<InternalProofNode>,
         else_branch: Box<InternalProofNode>,
@@ -797,7 +797,7 @@ enum InternalProofNode {
     Cases {
         index: usize,
         source_index: usize,
-        disjunction: SyntaxProposition,
+        disjunction: HeaderRead<SyntaxProposition>,
         ensuring: Option<Vec<ProofAssertion>>,
         then_branch: Box<InternalProofNode>,
         else_branch: Box<InternalProofNode>,
@@ -1217,6 +1217,52 @@ impl Drop for InternalProofNode {
     }
 }
 
+/// A part of a control tactic's header that names C objects: one value, or
+/// one for each reading of the header.
+#[derive(Clone)]
+struct HeaderRead<T> {
+    readings: Option<Arc<crate::surface::ProofReadings>>,
+    values: Vec<Result<T, ClickError>>,
+}
+
+impl<T> HeaderRead<T> {
+    /// What `part` takes from each reading of `tactic`'s header.
+    fn of(tactic: &ProofTactic, part: impl Fn(&ProofTactic) -> T) -> Self {
+        match tactic {
+            ProofTactic::Readings(readings) => Self {
+                values: readings
+                    .each()
+                    .map(|reading| reading.map(&part).map_err(Clone::clone))
+                    .collect(),
+                readings: Some(readings.clone()),
+            },
+            tactic => Self {
+                readings: None,
+                values: vec![Ok(part(tactic))],
+            },
+        }
+    }
+
+    /// The part with its names read in `state`, or outside the body.
+    fn read_in(&self, state: Option<&ExecutionState>) -> Result<&T, ClickError> {
+        let selected = match &self.readings {
+            Some(readings) => readings.select_index(state)?,
+            None => 0,
+        };
+        self.values[selected].as_ref().map_err(Clone::clone)
+    }
+
+    /// The part as the tactic at `source_index` reads it where `proof` is.
+    fn read_at(&self, proof: &Proof<'_>, source_index: usize) -> Result<&T, ClickError> {
+        self.read_in(proof.naming_state()).map_err(|error| {
+            proof
+                .clone()
+                .at_source_tactic(source_index)
+                .attach_step_diagnostic(error)
+        })
+    }
+}
+
 /// Each control tactic holds the rest of its script as its continuation, so
 /// a script of N sequential control tactics is a chain N nodes deep. The
 /// chain is built front to back in a loop and linked from the back; only a
@@ -1233,7 +1279,7 @@ fn build_internal_proof_at(
         let Some((control_index, control_tactic)) =
             tactics.iter().enumerate().find(|(_, tactic)| {
                 matches!(
-                    tactic,
+                    tactic.written(),
                     ProofTactic::If(_)
                         | ProofTactic::Cases(_)
                         | ProofTactic::Branch(_)
@@ -1267,7 +1313,7 @@ fn build_internal_proof_at(
                 source_index_offset,
             ));
         }
-        let control = match control_tactic {
+        let control = match control_tactic.written() {
             ProofTactic::Match(proof_match) => {
                 let mut next_source = source_index + 1;
                 let mut arms = Vec::with_capacity(proof_match.arms.len());
@@ -1282,7 +1328,10 @@ fn build_internal_proof_at(
                 InternalProofNode::Match {
                     index,
                     source_index,
-                    proof_match: proof_match.clone(),
+                    proof_match: HeaderRead::of(control_tactic, |tactic| match tactic {
+                        ProofTactic::Match(proof_match) => proof_match.clone(),
+                        _ => unreachable!("every reading of a `match` is one"),
+                    }),
                     arms,
                     continuation: ProofContinuation::end(),
                 }
@@ -1292,7 +1341,10 @@ fn build_internal_proof_at(
                 InternalProofNode::If {
                     index,
                     source_index,
-                    condition: proof_if.condition.clone(),
+                    condition: HeaderRead::of(control_tactic, |tactic| match tactic {
+                        ProofTactic::If(proof_if) => proof_if.condition.clone(),
+                        _ => unreachable!("every reading of an `if` is one"),
+                    }),
                     ensuring: proof_if.ensuring.clone(),
                     then_branch: Box::new(build_internal_proof_at(
                         &proof_if.then_tactics,
@@ -1308,6 +1360,7 @@ fn build_internal_proof_at(
                 }
             }
             ProofTactic::Cases(proof_cases) => build_cases_node(
+                control_tactic,
                 proof_cases.arms(),
                 &proof_cases.ensuring,
                 index,
@@ -1363,7 +1416,10 @@ fn build_internal_proof_at(
             ProofTactic::Open(proof_open) => InternalProofNode::Open {
                 index,
                 source_index,
-                resource: proof_open.resource.clone(),
+                resource: HeaderRead::of(control_tactic, |tactic| match tactic {
+                    ProofTactic::Open(proof_open) => proof_open.resource.clone(),
+                    _ => unreachable!("every reading of a `with` is one"),
+                }),
                 body: Box::new(build_internal_proof_at(
                     &proof_open.tactics,
                     index + 1,
@@ -1385,12 +1441,14 @@ fn build_internal_proof_at(
 /// Builds `cases` over `arms`, whose tactics start at source index
 /// `arms_source_start`, as nested two-way splits: the last arm against the
 /// disjunction of the earlier ones, which split again inside the left arm.
+/// `tactic` is the `cases` with its readings.
 /// Only the outermost split is the written tactic; the inner ones are
 /// numbered past every source position, so no site lookup names them. Each
 /// inner number is taken from the written tactic's `written_source_index` and
 /// the inner split's arm count, which falls by one at each level, so every
 /// level of a wide `cases` has its own.
 fn build_cases_node(
+    tactic: &ProofTactic,
     arms: &[ProofCaseArm],
     ensuring: &Option<Vec<ProofAssertion>>,
     index: usize,
@@ -1412,6 +1470,7 @@ fn build_cases_node(
         // when the outer split's arms do; arms that finish the proof finish
         // it on their own as before.
         build_cases_node(
+            tactic,
             earlier,
             ensuring,
             index + 1,
@@ -1425,7 +1484,12 @@ fn build_cases_node(
     Ok(InternalProofNode::Cases {
         index,
         source_index,
-        disjunction: crate::surface::case_arms_disjunction(arms),
+        disjunction: HeaderRead::of(tactic, |tactic| match tactic {
+            ProofTactic::Cases(proof_cases) => {
+                crate::surface::case_arms_disjunction(&proof_cases.arms()[..arms.len()])
+            }
+            _ => unreachable!("every reading of a `cases` is one"),
+        }),
         ensuring: ensuring.clone(),
         then_branch: Box::new(then_branch),
         else_branch: Box::new(build_internal_proof_at(
@@ -1441,6 +1505,23 @@ fn build_cases_node(
 /// script and every synthetic tactic.
 const SYNTHETIC_CASES_SOURCE_INDEX_BASE: usize = usize::MAX / 4 * 3;
 const MAX_SYNTHETIC_CASES_DEPTH: usize = 1 << 16;
+
+impl IndexedTactic {
+    /// This step with its names read in `state`, or outside the body.
+    fn read_in(
+        &self,
+        state: Option<&ExecutionState>,
+    ) -> Result<std::borrow::Cow<'_, Self>, ClickError> {
+        let ProofTactic::Readings(readings) = &self.tactic else {
+            return Ok(std::borrow::Cow::Borrowed(self));
+        };
+        Ok(std::borrow::Cow::Owned(Self {
+            index: self.index,
+            source_index: self.source_index,
+            tactic: readings.select(state)?.clone(),
+        }))
+    }
+}
 
 fn indexed_linear_tactics(
     tactics: &[ProofTactic],
@@ -1485,7 +1566,7 @@ pub(super) fn source_tactic_count(tactics: &[ProofTactic]) -> usize {
 }
 
 fn source_tactic_width(tactic: &ProofTactic) -> usize {
-    match tactic {
+    match tactic.written() {
         ProofTactic::Synthetic(_) => 0,
         ProofTactic::Match(proof_match) => {
             1 + proof_match
@@ -1652,8 +1733,31 @@ impl<'a> FunctionClaimRef<'a> {
     }
 }
 
-pub(super) fn function_claims(function_block: &FunctionBlock) -> Vec<FunctionClaimRef<'_>> {
-    function_block
+/// Even a contract that only consumes resources needs a proof of safe
+/// execution. Use the same implicit goal for ordinary and one-call bodies.
+pub(super) fn implicit_safety_clause() -> EnsureClause {
+    EnsureClause {
+        refinement: None,
+        proof_bindings: Vec::new(),
+        proof_goal: None,
+        name: None,
+        ensure: Ensure::Proposition(SyntaxProposition::Comparison {
+            left: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
+            operator: ComparisonOperator::Equal,
+            right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
+        }),
+        proof: SourceProof::Tactic(SmartTactic::ImplicitTail),
+        borrowed: false,
+        view_source: None,
+        condition: None,
+    }
+}
+
+pub(super) fn function_claims<'a>(
+    function_block: &'a FunctionBlock,
+    safety: &'a EnsureClause,
+) -> (Vec<FunctionClaimRef<'a>>, bool) {
+    let mut claims: Vec<_> = function_block
         .ensures()
         .iter()
         .enumerate()
@@ -1665,7 +1769,12 @@ pub(super) fn function_claims(function_block: &FunctionBlock) -> Vec<FunctionCla
                 .enumerate()
                 .map(|(index, clause)| FunctionClaimRef::ExceptionalEnsure(index, clause)),
         )
-        .collect()
+        .collect();
+    let has_explicit_claims = !claims.is_empty();
+    if !has_explicit_claims {
+        claims.push(FunctionClaimRef::Ensure(0, safety));
+    }
+    (claims, has_explicit_claims)
 }
 
 /// The entry a function proof was built from, kept with the theorems the

@@ -2725,6 +2725,56 @@ pub fn composite_resource_witness_values(
     source: &ExecutionState,
     assumptions: &PureFactContext,
 ) -> Option<Vec<ProgramValue>> {
+    let (definition, arguments, mut state) =
+        composite_witness_frame(composite, definitions, source)?;
+    super::functions::bind_composite_witnesses_with_held(
+        definition,
+        &arguments,
+        &mut state,
+        source.resources(),
+        &symbolic_witness_reads(assumptions),
+    )
+}
+
+/// The witnesses [`composite_resource_witness_values`] can only name afresh.
+pub fn undetermined_composite_resource_witnesses(
+    composite: &ResourceFact,
+    definitions: &[CompositeResourceDefinition],
+    source: &ExecutionState,
+    assumptions: &PureFactContext,
+) -> Vec<String> {
+    let Some((definition, arguments, mut state)) =
+        composite_witness_frame(composite, definitions, source)
+    else {
+        return Vec::new();
+    };
+    super::functions::undetermined_composite_witnesses(
+        definition,
+        &arguments,
+        &mut state,
+        source.resources(),
+        &symbolic_witness_reads(assumptions),
+    )
+}
+
+fn symbolic_witness_reads(assumptions: &PureFactContext) -> PureFactContext {
+    assumptions
+        .clone()
+        .allow_symbolic_contract_loads()
+        .prefer_symbolic_external_loads()
+}
+
+/// The definition of `composite`, its arguments, and the state its witnesses
+/// are read in.
+fn composite_witness_frame<'d>(
+    composite: &ResourceFact,
+    definitions: &'d [CompositeResourceDefinition],
+    source: &ExecutionState,
+) -> Option<(
+    &'d CompositeResourceDefinition,
+    Vec<AlgebraicValue>,
+    ExecutionState,
+)> {
     let Resource::Composite { name, arguments } = composite.resource() else {
         return None;
     };
@@ -2745,17 +2795,7 @@ pub fn composite_resource_witness_values(
             parameter.program_type(),
         );
     }
-    let assumptions = assumptions
-        .clone()
-        .allow_symbolic_contract_loads()
-        .prefer_symbolic_external_loads();
-    super::functions::bind_composite_witnesses_with_held(
-        definition,
-        &(arguments).native_values(),
-        &mut state,
-        source.resources(),
-        &assumptions,
-    )
+    Some((definition, arguments.native_values().to_vec(), state))
 }
 
 pub fn program_assign(
