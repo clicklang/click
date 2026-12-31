@@ -993,6 +993,11 @@ impl AlphaPureFunctionArgumentKey {
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 enum AlphaProgramValueKey {
     Void,
+    PointerMatch(
+        ProgramType,
+        Canonical<AlphaAlgebraicKey>,
+        Vec<match_keys::Arm<Canonical<AlphaProgramValueKey>>>,
+    ),
     /// A value of a specification type, keyed as the algebraic term it is.
     Parameter(Box<AlphaAlgebraicKey>),
     Scalar(ProgramType, AlphaMachineKey),
@@ -1149,6 +1154,7 @@ enum AlphaPointerOffsetNode {
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 enum AlphaAddressBaseKey {
+    Match(Canonical<AlphaProgramValueKey>),
     ReferenceCarrier(
         std::sync::Arc<crate::kernel::BindingName>,
         crate::kernel::LocalStorageInstance,
@@ -2523,6 +2529,14 @@ fn alpha_address_base_key<const ALLOW_LOADS: bool>(
                     })
                     .collect::<Option<Vec<_>>>()?,
             }
+        }
+        AddressBase::Match(source) => {
+            let AlphaPureFunctionArgumentKey::Value(value) =
+                typed::argument::<ALLOW_LOADS>(source.term(), bindings, next_binder)?
+            else {
+                return None;
+            };
+            AlphaAddressBaseKey::Match(value)
         }
         AddressBase::StaticObject { binding } => AlphaAddressBaseKey::StaticObject(binding.clone()),
         AddressBase::AutomaticLocal { binding, instance } => {

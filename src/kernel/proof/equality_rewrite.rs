@@ -1720,6 +1720,7 @@ fn is_object_pointer_address(address: &Address) -> bool {
                 // their own comparison forms.
                 !application.name().starts_with('$')
             }
+            AddressBase::Match(source) => source.program_type().is_object_pointer(),
             AddressBase::Concrete(_)
             | AddressBase::ExternalArgument
             | AddressBase::ExternalObject(_)

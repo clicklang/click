@@ -3871,9 +3871,8 @@ pub fn check_contract_argument_clauses_lower(
     let mut exit_state = entry_state.clone();
     if function.return_type() != ProgramType::Void {
         // Check the same product that a modular call would supply.
-        // A single opaque variable would make projecting its address
-        // fields require a pointer-valued match. The arguments are
-        // numbered from zero, below these result identities.
+        // Each field of the sole constructor gets its own identity.
+        // The arguments are numbered from zero, below these results.
         let start = u64::from(u32::MAX);
         let ty = function.return_type();
         let product = if let ProgramType::Parameter(name) = ty {
@@ -4047,9 +4046,6 @@ pub(in crate::kernel) fn describe_spec_lowering_limit(what: &str, limit: Executi
         ExecutionLimit::SymbolicPointerConditional => {
             "This operation needs a single pointer. Compare the conditional with `==` or `!=`, or split on its guard first.".to_string()
         }
-        ExecutionLimit::UnsupportedMatchArmResult { pointer: true } => {
-            "a `match` whose arms produce a pointer is not supported yet when the matched value is not a known constructor".to_string()
-        }
         ExecutionLimit::PointerWordCallArgument => {
             "a complete pointer word as a UInt64 call argument is not supported yet".to_string()
         }
@@ -4060,7 +4056,7 @@ pub(in crate::kernel) fn describe_spec_lowering_limit(what: &str, limit: Executi
             "a memory read inside an `int64` reading of an unsigned word is not supported yet"
                 .to_string()
         }
-        ExecutionLimit::UnsupportedMatchArmResult { pointer: false } => {
+        ExecutionLimit::UnsupportedMatchArmResult => {
             "a `match` whose arms produce a value of this type is not supported yet when the matched value is not a known constructor; its arms may produce an integer, a float or a `Bool`".to_string()
         }
         ExecutionLimit::DisjunctionRightUndefined => {

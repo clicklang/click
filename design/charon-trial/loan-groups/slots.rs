@@ -98,6 +98,71 @@ pub fn count_either_mut<T>(v: &mut Vec<Option<Box<T>>>, i: usize, j: usize, left
     v.len()
 }
 
+// Both paths return a bare reference. Only the selected index must be in bounds.
+pub fn lookup<T>(v: &Vec<T>, i: usize, j: usize, left: bool) -> Result<&T, &T> {
+    if left {
+        Ok(&v[i])
+    } else {
+        Err(&v[j])
+    }
+}
+
+pub fn present<T>(v: &Vec<Option<Box<T>>>, i: usize, j: usize, left: bool) -> bool {
+    match lookup(v, i, j, left) {
+        Ok(slot) => match slot {
+            Some(_) => true,
+            None => false,
+        },
+        Err(slot) => match slot {
+            Some(_) => true,
+            None => false,
+        },
+    }
+}
+
+pub fn lookup_mut<T>(v: &mut Vec<T>, i: usize, j: usize, left: bool) -> Result<&mut T, &mut T> {
+    if left {
+        Ok(&mut v[i])
+    } else {
+        Err(&mut v[j])
+    }
+}
+
+pub fn take_selected<T>(
+    v: &mut Vec<Option<Box<T>>>,
+    i: usize,
+    j: usize,
+    left: bool,
+) -> Option<Box<T>> {
+    match lookup_mut(v, i, j, left) {
+        Ok(slot) => slot.take(),
+        Err(slot) => slot.take(),
+    }
+}
+
+pub enum Located<R> {
+    Direct(R),
+    Reported(usize, Result<R, R>),
+}
+
+pub fn label_mut<T>(v: &mut Vec<T>, i: usize, tagged: bool, left: bool) -> Located<&mut T> {
+    let p = &mut v[i];
+    if tagged {
+        if left {
+            Located::Reported(i, Ok(p))
+        } else {
+            Located::Reported(i, Err(p))
+        }
+    } else {
+        Located::Direct(p)
+    }
+}
+
+pub fn drop_label_mut<T>(v: &mut Vec<Option<Box<T>>>, i: usize, tagged: bool, left: bool) -> usize {
+    let _item = label_mut(v, i, tagged, left);
+    v.len()
+}
+
 // The caller need not inspect either tag to expire the selected index.
 pub fn pick_mut<T>(
     v: &mut Vec<T>,

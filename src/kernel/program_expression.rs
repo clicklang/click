@@ -2,6 +2,35 @@
 
 use super::*;
 
+/// Resolve a chain of field selections from its operand's declaration.
+/// The parser, contract checker and evaluator have different sources for
+/// the type of a local or call result. They use the same field rules.
+pub fn projected_value_type(
+    expression: &ProgramExpression,
+    declared: impl FnOnce(&ProgramExpression) -> Option<ProgramType>,
+) -> Option<ProgramType> {
+    use ProgramExpression::*;
+    crate::instrumentation::record_deterministic_work(1);
+    match expression {
+        Value(value) => Some(value.program_type()),
+        EnumConstruct { enum_type, .. } => Some(ProgramType::Parameter(*enum_type)),
+        EnumField {
+            value,
+            variant,
+            index,
+        } => {
+            let ProgramType::Parameter(ty) = projected_value_type(value, declared)? else {
+                return None;
+            };
+            ty.algebraic_type().program_field_type(variant, *index)
+        }
+        EnumProject { value, projection } => {
+            projection.result_type(projected_value_type(value, declared)?)
+        }
+        other => declared(other),
+    }
+}
+
 /// Visit direct children in source order. Callers decide whether to descend
 /// further, e.g. to change how variables are collected under an address.
 pub fn for_each_child<'a>(

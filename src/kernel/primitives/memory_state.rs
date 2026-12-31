@@ -167,6 +167,9 @@ fn write_havoc_block(identity: &mut String, block: AddressBase) {
         AddressBase::PureFunctionApplication(application) => {
             let _ = write!(identity, "bpure{};", application.id());
         }
+        AddressBase::Match(source) => {
+            let _ = write!(identity, "bmatch{};", source.id());
+        }
         AddressBase::Concrete(name) => write_havoc_string(identity, "bc", &name),
         AddressBase::StringLiteral {
             identity: name,

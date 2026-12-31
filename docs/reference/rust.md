@@ -3290,13 +3290,34 @@ check callers that match the tag and callers that let the result
 expire without inspecting it. At most one path can be live in any
 variant, with the same reference type on every such path.
 
-This projection forwards the result of an optional access such as
-`get_mut`. A wrapper can also prove the missing case impossible.
-For example, `either_mut` in the same file returns
-`Result<&mut T, &mut T>` under one bound on the selected index.
-Building an enum directly from a bare indexing reference still
-requires a pointer-valued match that Click cannot evaluate for an
-unknown tag.
+When every variant carries a reference, the match itself can return
+that reference. For example, `lookup_mut` in the same file returns
+`Ok(&mut v[i])` or `Err(&mut v[j])`. Its contract needs a bound only
+on the selected index.
+
+```click
+requires (if left == true { i } else { j }) < v.len();
+ensures *v == old(*v);
+ensures *(match result { Result::Ok(p) => p, Result::Err(q) => q })
+    == vec::get(old(*v), if left == true { i } else { j });
+```
+
+While the tag is unknown, the match denotes one pointer. Matching
+the result lets the caller identify that pointer with the reference
+in the active arm. The ordinary index loan still governs access and
+writeback. For example, `take_selected` proves that taking the value
+from either arm updates just the selected slot in a
+`Vec<Option<Box<T>>>`. Its proof names the returned value `item`.
+The range `memory((match item { Result::Ok(x) => x, Result::Err(y) => y })[0..1])`
+denotes that one cell, with the element width from the return type.
+The shared version, `lookup`, works the same way for reads.
+The reference can also be nested inside another enum,
+as in `label_mut`. A caller can let the loan expire without inspecting
+either tag.
+
+An optional access such as `get_mut` can still be forwarded through
+a result with no missing case. See `either_mut` for a proof that
+rules out the miss.
 
 An enum can also wrap an entire optional result. For example,
 `Ok(v.get(i))` returns a `Result<Option<&T>, usize>` without opening

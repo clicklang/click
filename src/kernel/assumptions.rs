@@ -5512,6 +5512,7 @@ impl PureFactContext {
                             AddressBase::Symbolic(_)
                                 | AddressBase::Load(_)
                                 | AddressBase::PureFunctionApplication(_)
+                                | AddressBase::Match(_)
                         ) {
                             self.equality_graph.admit_open_place(&placed.base, base);
                         }
@@ -10129,9 +10130,11 @@ fn states_a_difference(condition: &StoredConditionTerm, value: bool) -> bool {
     }
     let plain_address = |address: &SharedAddress| {
         address.written().is_ok_and(|address| {
-            !matches!(address.base, AddressBase::PureFunctionApplication(_))
-                && (matches!(address.offset.view(), OffsetView::Constant(_))
-                    || crate::kernel::primitives::memory_base_variable(address).is_some())
+            !matches!(
+                address.base,
+                AddressBase::PureFunctionApplication(_) | AddressBase::Match(_)
+            ) && (matches!(address.offset.view(), OffsetView::Constant(_))
+                || crate::kernel::primitives::memory_base_variable(address).is_some())
         })
     };
     match condition.pointer_equality() {

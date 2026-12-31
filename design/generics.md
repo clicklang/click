@@ -571,8 +571,25 @@ dereference. If a contract leaves a product with a thin pointer field
 unspecified, the [kernel](../src/kernel/spec.rs) binds symbolic fields
 of its sole constructor. The field declaration supplies the pointee
 type. The pointer carries no permission or guarantee of separation.
-These still have to follow from the contract. A result with several
-variants keeps its unknown tag until a match selects an arm.
+These still have to follow from the contract.
+
+For several variants the tag can stay unknown. An exhaustive
+[`match`](../src/kernel/primitives/kernel_term/matches.rs) returning
+a pointer has the same scoping and constructor rule as one returning
+a number. Knowing the constructor identifies the entire pointer,
+including its origin, bounds and slice length. Evaluating the expression
+does not split a path or choose an address using facts.
+
+The [projection](../src/surface/projections.rs) is also a place when
+each arm selects a field of its own pattern, possibly through another
+exhaustive match. For example, given `Result<&mut T, &mut T>`, the
+opening contract can provide the cell at
+`match result { Result::Ok(p) => p, Result::Err(q) => q }`. The
+caller returns that cell at expiry, even when it never inspects the
+tag. Both uses resolve the field types from the instantiated datatype.
+A bare reference has to come from every variant. An opening that
+returns an optional reference can instead recover a missing case using
+the constructor in the opening's contract.
 
 The [call record](../src/surface/tuples/call_fields.rs) keeps the
 projection that introduced each symbolic component. For example, the

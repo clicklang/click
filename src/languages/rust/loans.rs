@@ -139,30 +139,19 @@ pub struct LoanField {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoanVariants {
-    pub nodes: Vec<LoanMatch>,
+    pub nodes: Arc<[crate::kernel::ProjectionNode]>,
     pub carrier: LoanCarrier,
-}
-
-/// The logical name and arities come from the declaration. Each arm
-/// either finishes this loan's projection or enters one child match.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LoanMatch {
-    pub datatype: String,
-    pub variants: Arc<[(String, usize)]>,
-    pub cases: Arc<[crate::kernel::ProjectionCase]>,
 }
 
 /// The original loan's result type, before its payload was put in a
 /// different aggregate. A miss never evaluates a field projection.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LoanCarrier {
+pub struct LoanEnum {
     pub instance: String,
     pub datatype: String,
-    /// A leaf reference needs the original constructor. A field already
-    /// holding the complete opening result passes through unchanged.
-    pub present: String,
-    pub absent: String,
 }
+
+pub type LoanCarrier = crate::kernel::ProjectionOutput<LoanEnum>;
 
 impl<T> LoanResult<T> {
     pub(super) fn members(&self) -> &[T] {

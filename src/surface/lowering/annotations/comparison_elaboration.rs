@@ -1320,13 +1320,8 @@ impl AnnotationLowerer<'_> {
                 let lowered_arms = arms
                     .iter()
                     .map(|arm| {
-                        let fields = scrutinee
-                            .algebraic_type
-                            .variant(&arm.variant)
-                            .map(|variant| variant.fields.clone())
-                            .ok_or_else(|| format!("unknown match variant `{}`", arm.variant))?;
-                        let body_environment =
-                            self.symbolic_match_scope(environment, &arm.bindings, &fields)?;
+                        let (body_environment, fields) =
+                            self.symbolic_match_scope(environment, &scrutinee.algebraic_type, arm)?;
                         Ok(crate::kernel::SpecAlgebraicMatchArm {
                             variant: arm.variant.clone(),
                             bindings: arm
@@ -1845,13 +1840,8 @@ impl AnnotationLowerer<'_> {
                 let scrutinee = self.lower_surface_algebraic(scrutinee, environment)?;
                 let mut lowered_arms = Vec::new();
                 for arm in arms {
-                    let fields = scrutinee
-                        .algebraic_type
-                        .variant(&arm.variant)
-                        .map(|variant| variant.fields.clone())
-                        .ok_or_else(|| format!("unknown match variant `{}`", arm.variant))?;
-                    let body_environment =
-                        self.symbolic_match_scope(environment, &arm.bindings, &fields)?;
+                    let (body_environment, fields) =
+                        self.symbolic_match_scope(environment, &scrutinee.algebraic_type, arm)?;
                     let body = self.lower_surface_integer(&arm.body, &body_environment)?;
                     lowered_arms.push(crate::kernel::SpecIntegerMatchArm {
                         variant: arm.variant.clone(),
@@ -2370,13 +2360,8 @@ impl AnnotationLowerer<'_> {
             let mut lowered_arms = Vec::new();
             let mut result_type = None;
             for arm in arms {
-                let fields = scrutinee
-                    .algebraic_type
-                    .variant(&arm.variant)
-                    .map(|variant| variant.fields.clone())
-                    .ok_or_else(|| format!("unknown match variant `{}`", arm.variant))?;
-                let body_environment =
-                    self.symbolic_match_scope(environment, &arm.bindings, &fields)?;
+                let (body_environment, fields) =
+                    self.symbolic_match_scope(environment, &scrutinee.algebraic_type, arm)?;
                 let body = self.lower_surface_algebraic(&arm.body, &body_environment)?;
                 result_type.get_or_insert_with(|| body.algebraic_type.clone());
                 lowered_arms.push(crate::kernel::SpecAlgebraicResultMatchArm {
@@ -4384,6 +4369,29 @@ impl Elaborator<'_> {
             left,
             right,
         };
+        // A literal zero can take its type from the other arms. Resolve
+        // it here, while the literal is still distinguishable from an
+        // integer expression that happens to evaluate to zero.
+        let mut term = term;
+        if let SyntaxTerm::AlgebraicMatch { arms, .. } = &term
+            && arms
+                .iter()
+                .any(|arm| matches!(&arm.body, SyntaxTerm::IntegerLiteral(n) if n == "0"))
+            && let Some(ClickType::Program(ty)) = self.contract_expression_click_type(&term, typing)
+            && ty.is_thin_pointer()
+            && let SyntaxTerm::AlgebraicMatch { arms, .. } = &mut term
+        {
+            for arm in arms {
+                if crate::surface::lowering::argument_is_null_pointer_constant(&arm.body, ty) {
+                    arm.body = SyntaxTerm::ProgramExpression(
+                        crate::kernel::program_expression::typed_pointer_value(
+                            crate::kernel::Address::null(),
+                            ty.to_kernel_type(),
+                        ),
+                    );
+                }
+            }
+        }
         match term {
             SyntaxTerm::Subtract(left, right) => {
                 // A struct with no known layout steps by no width, which
@@ -6763,21 +6771,14 @@ impl Elaborator<'_> {
     fn surface_match_arms(
         &self,
         arms: Vec<crate::surface::AlgebraicMatchArm>,
-        field_types: Vec<Vec<AlgebraicValueType>>,
+        (datatype, field_types): (AlgebraicType, Vec<Vec<AlgebraicValueType>>),
         typing: &TypingEnvironment<'_>,
         body: impl Fn(&Self, SyntaxTerm, &TypingEnvironment<'_>) -> SurfaceTerm,
     ) -> Vec<crate::surface::SurfaceMatchArm> {
         arms.into_iter()
             .zip(field_types)
             .map(|(arm, fields)| {
-                let arm_typing = typing.with_declared_all(arm.bindings.iter().zip(&fields).map(
-                    |(binding, field)| {
-                        (
-                            binding.clone(),
-                            crate::surface::generics::click_type_from_algebraic_value_type(field),
-                        )
-                    },
-                ));
+                let arm_typing = typing.with_pattern(&datatype, &arm.bindings, &fields);
                 crate::surface::SurfaceMatchArm {
                     body: body(self, arm.body, &arm_typing),
                     variant: arm.variant,
@@ -6797,7 +6798,7 @@ impl Elaborator<'_> {
         scrutinee: &SyntaxTerm,
         arms: &[crate::surface::AlgebraicMatchArm],
         typing: &TypingEnvironment<'_>,
-    ) -> Option<Vec<Vec<AlgebraicValueType>>> {
+    ) -> Option<(AlgebraicType, Vec<Vec<AlgebraicValueType>>)> {
         let kernel = self.match_scrutinee_type(scrutinee, typing)?;
         let mut seen = std::collections::BTreeSet::new();
         let field_types = arms
@@ -6808,7 +6809,7 @@ impl Elaborator<'_> {
                     .then(|| schema.fields.clone())
             })
             .collect::<Option<Vec<_>>>()?;
-        (seen.len() == kernel.variants().len()).then_some(field_types)
+        (seen.len() == kernel.variants().len()).then_some((kernel, field_types))
     }
 
     /// The definition `name(arguments)` applies, instantiated for its

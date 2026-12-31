@@ -70,13 +70,9 @@ impl AlgebraicVariables {
             | SyntaxTerm::At {
                 expression: inner, ..
             } => return self.program_match_type(inner),
-            SyntaxTerm::AlgebraicMatch { scrutinee, arms }
-                if crate::surface::tuples::projected_index(arms).is_some() =>
-            {
-                let tuple = self.program_match_type(scrutinee)?;
-                InterfaceType::from(crate::surface::tuples::projected_program_type(
-                    &tuple, arms,
-                )?)
+            SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
+                let projection = crate::surface::projections::Projection::of(arms)?;
+                InterfaceType::from(projection.result_type(&self.program_match_type(scrutinee)?)?)
             }
             _ => return None,
         };
@@ -2425,8 +2421,13 @@ impl AlgebraicValidator<'_> {
             variables.end(scope);
             if let (Some(expected), Some(actual)) = (&result_type, &arm_type) {
                 let compatible = match (expected, actual) {
-                    // A `match` converts no arm, so two integer types are
-                    // incompatible in either order.
+                    // A match converts no arm. In particular a pointer
+                    // cannot become a Boolean or change pointee type.
+                    (ClickType::Program(expected), ClickType::Program(actual))
+                        if expected.is_pointer() || actual.is_pointer() =>
+                    {
+                        expected == actual
+                    }
                     (ClickType::Program(expected), ClickType::Program(actual)) => {
                         let integer = |ty: &InterfaceType| {
                             crate::kernel::MachineIntegerType::from_program_type(
@@ -2452,6 +2453,18 @@ impl AlgebraicValidator<'_> {
             if result_type.is_none() {
                 result_type = arm_type;
             }
+        }
+        if let Some(ClickType::Program(ty)) = &result_type
+            && ty.is_pointer()
+            && arms.iter().any(|arm| {
+                is_literal_expression(&arm.body)
+                    && !crate::surface::lowering::argument_is_null_pointer_constant(&arm.body, *ty)
+            })
+        {
+            return Err(ClickError::new(format!(
+                "match for `{}` needs a pointer in every arm. Only a literal `0` can denote a null thin pointer in {context}",
+                definition.name(),
+            )));
         }
         let missing = definition
             .variants()
@@ -3197,12 +3210,28 @@ impl AlgebraicValidator<'_> {
             | SyntaxTerm::MemoryLoad { value_type, .. } => Ok(
                 AlgebraicTypeApplication::of_enum_interface_type(InterfaceType::from(*value_type)),
             ),
+            // A projected pointer can refer to a program datatype.
+            // Keep the instance when the read retains the pattern syntax.
+            SyntaxTerm::CUnary {
+                operand,
+                op: CUnaryOp::Load,
+            } => {
+                self.expression(operand, variables)?;
+                Ok(
+                    crate::surface::lowering::contract_expression_as_program_expression(operand)
+                        .and_then(|p| infer_program_expression_type(&p, variables))
+                        .and_then(InterfaceType::pointee)
+                        .and_then(AlgebraicTypeApplication::of_enum_interface_type),
+                )
+            }
             // So does a load through a reference to one, whether
-            // named by a binding or projected from a product.
+            // named by a binding or projected from an enum.
             SyntaxTerm::ProgramExpression(program @ ProgramExpression::Load(pointer))
                 if matches!(
                     pointer.as_ref(),
-                    ProgramExpression::Variable(_) | ProgramExpression::EnumField { .. }
+                    ProgramExpression::Variable(_)
+                        | ProgramExpression::EnumField { .. }
+                        | ProgramExpression::EnumProject { .. }
                 ) =>
             {
                 Ok(infer_program_expression_type(program, variables)

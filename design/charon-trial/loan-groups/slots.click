@@ -236,6 +236,111 @@ fn slots::count_either_mut<T>(v: &mut Vec<Option<Box<T>>>, i: usize, j: usize, l
     }
 }
 
+fn slots::lookup<T>(v: &Vec<T>, i: usize, j: usize, left: bool) -> Result<&T, &T> {
+    requires (if left == true { i } else { j }) < v.len();
+    ensures *(match result { Result::Ok(p) => p, Result::Err(q) => q })
+        == vec::get(old(*v), if left == true { i } else { j });
+} by {
+    if left == true {
+        have (if left == true { i } else { j }) == i;
+        have i < vec::len(old(*v));
+        step_until(function.exit);
+    } else {
+        have (if left == true { i } else { j }) == j;
+        have j < vec::len(old(*v));
+        step_until(function.exit);
+    }
+}
+
+fn slots::present<T>(v: &Vec<Option<Box<T>>>, i: usize, j: usize, left: bool) -> bool {
+    requires (if left == true { i } else { j }) < v.len();
+    ensures result == (match vec::get(old(*v), if left == true { i } else { j }) {
+        Option::None => false,
+        Option::Some(b) => true,
+    });
+}
+
+fn slots::lookup_mut<T>(v: &mut Vec<T>, i: usize, j: usize, left: bool) -> Result<&mut T, &mut T> {
+    requires (if left == true { i } else { j }) < v.len();
+    ensures *v == old(*v);
+    ensures *(match result { Result::Ok(p) => p, Result::Err(q) => q })
+        == vec::get(old(*v), if left == true { i } else { j });
+} by {
+    if left == true {
+        have (if left == true { i } else { j }) == i;
+        have i < vec::len(old(*v));
+        step_until(function.exit);
+    } else {
+        have (if left == true { i } else { j }) == j;
+        have j < vec::len(old(*v));
+        step_until(function.exit);
+    }
+}
+
+fn slots::take_selected<T>(v: &mut Vec<Option<Box<T>>>, i: usize, j: usize, left: bool) -> Option<Box<T>> {
+    requires (if left == true { i } else { j }) < v.len();
+    ensures result == vec::get(old(*v), if left == true { i } else { j });
+    ensures *v == vec::set(old(*v), if left == true { i } else { j }, Option<Box<T>>::None);
+} by {
+    step_until(statement(0).call(0).entry);
+    let { result: item } = step();
+    match item {
+        Result::Ok(slot) => {
+            have (match item { Result::Ok(p) => p, Result::Err(q) => q }) == slot;
+            step_until(statement(0).statement(0).call(0).entry);
+            step();
+            have contains(
+                memory((match item { Result::Ok(x) => x, Result::Err(y) => y })[0..1]),
+                statement(0).statement(0).call(0).footprint
+            );
+            if left == true {
+                have (if left == true { i } else { j }) == i;
+                step_until(function.exit);
+            } else {
+                have (if left == true { i } else { j }) == j;
+                step_until(function.exit);
+            }
+        },
+        Result::Err(slot) => {
+            have (match item { Result::Ok(p) => p, Result::Err(q) => q }) == slot;
+            if left == true {
+                have (if left == true { i } else { j }) == i;
+                step_until(function.exit);
+            } else {
+                have (if left == true { i } else { j }) == j;
+                step_until(function.exit);
+            }
+        },
+    }
+}
+
+fn slots::label_mut<T>(v: &mut Vec<T>, i: usize, tagged: bool, left: bool) -> slots::Located<&mut T> {
+    requires i < v.len();
+    ensures *v == old(*v);
+    ensures *(match result {
+        slots::Located::Direct(slot) => slot,
+        slots::Located::Reported(n, item) => match item {
+            Result::Ok(p) => p,
+            Result::Err(q) => q,
+        },
+    }) == old(v[i]);
+} by {
+    if tagged == true {
+        if left == true {
+            step_until(function.exit);
+        } else {
+            step_until(function.exit);
+        }
+    } else {
+        step_until(function.exit);
+    }
+}
+
+fn slots::drop_label_mut<T>(v: &mut Vec<Option<Box<T>>>, i: usize, tagged: bool, left: bool) -> usize {
+    requires i < v.len();
+    ensures result == vec::len(old(*v));
+} by { step_until(function.exit); }
+
 fn slots::pick_mut<T>(v: &mut Vec<T>, i: usize, j: usize, left: bool) -> Result<Option<&mut T>, Option<&mut T>> {
     owns *v;
     consumes Vec<T>(*v);

@@ -333,6 +333,9 @@ impl TermClasses {
             KernelType::Algebraic(ty) => {
                 (ResultSort::Algebraic(ty.clone()), MatchCarrier::Algebraic)
             }
+            KernelType::Program(ty) if ty.is_pointer() => {
+                (ResultSort::Pointer(*ty), MatchCarrier::Pointer)
+            }
             KernelType::Program(ty)
                 if let Some(format) = KernelFloatType::from_program_type(*ty) =>
             {
@@ -467,7 +470,11 @@ impl TermClasses {
                 }
                 Task::Address(term, role, address) => {
                     let local = scope.bound_base(address.atom());
-                    if local.is_none()
+                    if let AddressBase::Match(source) = address.atom() {
+                        pending.push(Task::FinishAddress(term, role, address, None));
+                        pending.push(Task::Offset(address.offset()));
+                        pending.push(Task::Visit(source.term()));
+                    } else if local.is_none()
                         && !term_rewrite::independent_address_base(address.atom(), |v, sort| {
                             scope.bindings.position(v, sort).is_some()
                         })
@@ -481,7 +488,12 @@ impl TermClasses {
                 }
                 Task::FinishAddress(term, role, address, local) => {
                     let offset = parts.pop().expect("address offset");
-                    parts.push(scope.address_part(self, term, role, address, local, offset));
+                    let base = if matches!(address.atom(), AddressBase::Match(_)) {
+                        parts.pop()
+                    } else {
+                        local.map(|index| scope.bound(self, &scope.bindings.stack[index].1, index))
+                    };
+                    parts.push(scope.address_part(self, term, role, address, base, offset));
                     continue;
                 }
                 Task::Pointer(term, pointer) => {

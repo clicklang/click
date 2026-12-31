@@ -5256,6 +5256,26 @@ fn charon_borrowed_alternatives_and_siblings_retain_their_sources() {
                 "if left == true { j } else { i }) < v.len()",
             ),
             (
+                "slots::lookup",
+                "vec::get(old(*v), if left == true { i } else { j })",
+                "vec::get(old(*v), i)",
+            ),
+            (
+                "slots::lookup_mut",
+                "Result::Err(q) => q",
+                "Result::Err(q) => 0",
+            ),
+            (
+                "slots::take_selected",
+                "vec::set(old(*v), if left == true { i } else { j },",
+                "vec::set(old(*v), j,",
+            ),
+            (
+                "slots::label_mut",
+                "}) == old(v[i]);",
+                "}) == vec::get(old(*v), 0u64);",
+            ),
+            (
                 "slots::consume",
                 "vec::set(old(*v), mid + j,",
                 "vec::set(old(*v), j,",
@@ -8780,6 +8800,30 @@ fn check_project_round_trip(p: &Project, sidecar: &str) -> String {
     assert!(!report.contains(" of 0 facts checked"), "{report}");
     assert!(report.contains("audit: 0 failing of "), "{report}");
     fs::read_to_string(p.root.join("records/raise-lower.tsv")).unwrap()
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: raise-lower audit"]
+fn charon_symbolic_pointer_matches_retain_their_memory_facts() {
+    let records = check_rust_round_trip("design/charon-trial/loan-groups", "slots.click");
+    // Shared reads name a saved call result. The mutable caller gives
+    // the same result a proof name before taking the selected value.
+    for (kind, source) in [
+        ("MemoryLoadable", "match statement("),
+        ("ResourceContains", "match item "),
+    ] {
+        assert!(
+            records.lines().any(|line| {
+                let fields: Vec<_> = line.split('\t').collect();
+                fields[2] == kind
+                    && fields[6].contains(source)
+                    && fields[7].contains("Result::Ok(")
+                    && fields[7].contains("Result::Err(")
+            }),
+            "missing {kind} through a pointer match"
+        );
+    }
 }
 
 #[test]

@@ -109,6 +109,7 @@ pub(super) enum ArgumentTag {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum ResultSort {
     PointerIdentity,
+    Pointer(ProgramType),
     PointerCases(ProgramType),
     Bool,
     Integer,
@@ -713,7 +714,7 @@ impl TermClasses {
     /// A complete pointer is determined by its allocation origin, bounds,
     /// numerical address and optional count. The declared pointee type is
     /// part of the enclosing term, as for `Pointer::identity`.
-    fn intern_pointer_argument(&mut self, pointer: &crate::kernel::Pointer) -> u64 {
+    pub(super) fn intern_pointer_argument(&mut self, pointer: &crate::kernel::Pointer) -> u64 {
         let address = self.numeric_address(pointer.address());
         // Address, allocation origin and selected bounds are
         // distinct congruence operands. Only a complete value

@@ -669,88 +669,117 @@ fn constructors_read_generated_fields_without_visiting_the_environment() {
 /// locals. Growing the declaration adds exactly one body per variant.
 #[test]
 fn projecting_unknown_tags_scales_with_the_selected_declaration() {
-    let mut costs = Vec::new();
-    let mut fixed = Vec::new();
-    for n in [16, 64, 256] {
-        let _session = crate::kernel::VerificationSession::enter();
-        let output = TypeParameterName::of(&maybe_type());
-        let mut state = ExecutionState::new();
-        for i in 0..n {
-            state
-                .locals
-                .set(format!("unrelated{i}"), ProgramValue::bool_constant(true));
+    for direct in [false, true] {
+        let mut costs = Vec::new();
+        let mut fixed = Vec::new();
+        for n in [16, 64, 256] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let output = TypeParameterName::of(&maybe_type());
+            let element = if direct {
+                ProgramType::Int32.ptr()
+            } else {
+                ProgramType::Int32
+            };
+            let mut state = ExecutionState::new();
+            for i in 0..n {
+                state
+                    .locals
+                    .set(format!("unrelated{i}"), ProgramValue::bool_constant(true));
+            }
+            let run = |variants: usize| {
+                let mut cases = (0..variants)
+                    .map(|i| AlgebraicVariantType {
+                        name: format!("Branch{i}"),
+                        fields: if !direct && i % 2 == 0 {
+                            vec![]
+                        } else {
+                            vec![AlgebraicValueType::Program(element)]
+                        },
+                    })
+                    .collect::<Vec<_>>();
+                cases.push(AlgebraicVariantType {
+                    name: "Hit".into(),
+                    fields: vec![AlgebraicValueType::Program(element)],
+                });
+                let input = AlgebraicType::test_definition(
+                    AlgebraicValueType::application(format!("Reply{variants}"), Vec::new()),
+                    cases.into(),
+                );
+                let value =
+                    KernelTerm::variable(KernelType::Algebraic(input.clone()), Variable(998791));
+                let expression = ProgramExpression::EnumProject {
+                    value: Box::new(ProgramExpression::value(SpecValue::Shared(value.clone()))),
+                    projection: std::sync::Arc::new(EnumProjection {
+                        path: vec![ProjectionNode {
+                            datatype: input.name().into(),
+                            variants: input
+                                .variants()
+                                .iter()
+                                .map(|v| (v.name.clone(), v.fields.len()))
+                                .collect(),
+                            cases: (0..=variants)
+                                .map(|i| {
+                                    if direct {
+                                        ProjectionCase::Pass(0)
+                                    } else if i < variants && i % 2 == 0 {
+                                        ProjectionCase::Empty
+                                    } else {
+                                        ProjectionCase::Wrap(0)
+                                    }
+                                })
+                                .collect(),
+                        }]
+                        .into(),
+                        output: if direct {
+                            ProjectionOutput::Field
+                        } else {
+                            ProjectionOutput::Repack {
+                                ty: output,
+                                present: "Some".into(),
+                                absent: "None".into(),
+                            }
+                        },
+                    }),
+                };
+                let (paths, cost) = crate::instrumentation::measure_deterministic_work(|| {
+                    crate::kernel::eval::evaluate_expression_value_paths(
+                        &state,
+                        &expression,
+                        &PureFactContext::new(),
+                        &mut ExecutionBudget::new(),
+                    )
+                    .unwrap()
+                });
+                assert_eq!(paths.len(), 1);
+                let ExpressionOutcome::Value(result) = &paths[0].outcome else {
+                    panic!("a projection must not test the tag")
+                };
+                let root = if direct {
+                    let pointer = result.pointer().unwrap();
+                    assert_eq!(pointer.program_type(), element);
+                    let AddressBase::Match(source) = &pointer.address().base else {
+                        panic!("expected a retained pointer projection");
+                    };
+                    source.term().clone()
+                } else {
+                    result.algebraic().unwrap()
+                };
+                let KernelTermNode::Match(branches) = root.node() else {
+                    panic!("expected a retained match");
+                };
+                assert_eq!(branches.arguments[0], value);
+                assert_eq!(branches.arms.len(), variants + 1);
+                assert!(paths[0].facts.is_empty() && paths[0].obligations.is_empty());
+                cost
+            };
+            fixed.push(run(2));
+            costs.push(run(n));
         }
-        let run = |variants: usize| {
-            let mut cases = (0..variants)
-                .map(|i| AlgebraicVariantType {
-                    name: format!("Branch{i}"),
-                    fields: if i % 2 == 0 {
-                        vec![]
-                    } else {
-                        vec![AlgebraicValueType::Program(ProgramType::Int32)]
-                    },
-                })
-                .collect::<Vec<_>>();
-            cases.push(AlgebraicVariantType {
-                name: "Hit".into(),
-                fields: vec![AlgebraicValueType::Program(ProgramType::Int32)],
-            });
-            let input = AlgebraicType::test_definition(
-                AlgebraicValueType::application(format!("Reply{variants}"), Vec::new()),
-                cases.into(),
-            );
-            let value =
-                KernelTerm::variable(KernelType::Algebraic(input.clone()), Variable(998791));
-            let expression = ProgramExpression::EnumProject {
-                value: Box::new(ProgramExpression::value(SpecValue::Shared(value.clone()))),
-                projection: std::sync::Arc::new(EnumProjection {
-                    path: vec![(
-                        input,
-                        (0..variants)
-                            .map(|i| {
-                                if i % 2 == 0 {
-                                    ProjectionCase::Empty
-                                } else {
-                                    ProjectionCase::Wrap(0)
-                                }
-                            })
-                            .chain([ProjectionCase::Wrap(0)])
-                            .collect(),
-                    )],
-                    output,
-                    wrap: "Some".into(),
-                    otherwise: "None".into(),
-                }),
-            };
-            let (paths, cost) = crate::instrumentation::measure_deterministic_work(|| {
-                crate::kernel::eval::evaluate_expression_value_paths(
-                    &state,
-                    &expression,
-                    &PureFactContext::new(),
-                    &mut ExecutionBudget::new(),
-                )
-                .unwrap()
-            });
-            assert_eq!(paths.len(), 1);
-            let ExpressionOutcome::Value(result) = &paths[0].outcome else {
-                panic!("a projection must not test the tag")
-            };
-            let root = result.algebraic().unwrap();
-            let KernelTermNode::Match(branches) = root.node() else {
-                panic!("expected a retained match");
-            };
-            assert_eq!(branches.arguments[0], value);
-            assert_eq!(branches.arms.len(), variants + 1);
-            assert!(paths[0].facts.is_empty() && paths[0].obligations.is_empty());
-            cost
-        };
-        fixed.push(run(2));
-        costs.push(run(n));
+        for pair in costs.windows(2) {
+            assert!(pair[1] > pair[0] && pair[1] <= 5 * pair[0], "{costs:?}");
+        }
+        assert!(fixed[2] <= fixed[0] + 8, "{fixed:?}");
     }
-    for pair in costs.windows(2) {
-        assert!(pair[1] > pair[0] && pair[1] <= 5 * pair[0], "{costs:?}");
-    }
-    assert!(fixed[2] <= fixed[0] + 8, "{fixed:?}");
 }
 
 /// Allocate exactly the fields of the returned product. Other datatypes

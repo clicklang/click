@@ -421,6 +421,41 @@ mod tests {
     }
 
     #[test]
+    fn rewriting_a_scrutinee_selects_the_pointer_with_its_original_bounds() {
+        for ty in [ProgramType::Int32.ptr(), ProgramType::UInt8.slice().ptr()] {
+            let _session = VerificationSession::enter();
+            let record = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ty)]);
+            let source = KernelTermImport::default().algebraic(&record);
+            let pointer = |id| {
+                let ProgramValue::Pointer(value) = ty.symbolic_binding(Variable(id)).unwrap()
+                else {
+                    unreachable!()
+                };
+                value
+            };
+            let root = |p: &Pointer| KernelTerm::shared_pointer_value(p.shared().clone());
+            let binding = root(&pointer(984_001));
+            let field = pointer(984_002).with_root_bounds();
+            let address = field.address().with_offset(AddressOffset::constant(8));
+            let field = field.with_address(address);
+            let selected = constructor(&record, vec![root(&field)]);
+            let term = single_arm(
+                source.clone(),
+                vec![binding.clone()],
+                BindingNames::default(),
+                binding,
+            )
+            .into_program_result();
+            let from = StoredAlgebraicTerm::from_root(source).unwrap();
+            let to = StoredAlgebraicTerm::from_root(selected).unwrap();
+            let mut rewrite = TermRewrite::for_stored_algebraic(&from, &to);
+            let rewritten = rewrite.rewrite_operand(&term).unwrap();
+            assert_eq!(rewrite.refusal(), None);
+            assert_eq!(rewritten.pointer_payload(), Some(field.shared()));
+        }
+    }
+
+    #[test]
     fn known_machine_match_substitutes_the_exact_retained_wide_field() {
         for format in [MachineIntegerType::Int128, MachineIntegerType::UInt128] {
             let _session = crate::kernel::VerificationSession::enter();

@@ -107,41 +107,23 @@ fn expiry_result(
     let Some(variants) = &path.variants else {
         return Ok(value);
     };
-    let carrier = &variants.carrier;
-    let nodes = &variants.nodes;
-    let InterfaceType::Parameter(source) = scalar_type(result)? else {
-        return Err("expected Rust enum loan result".into());
+    let output = match &variants.carrier {
+        ProjectionOutput::Field => ProjectionOutput::Field,
+        ProjectionOutput::Repack {
+            ty,
+            present,
+            absent,
+        } => ProjectionOutput::Repack {
+            ty: ImportedTypes::get(&ty.instance)?,
+            present: present.clone(),
+            absent: absent.clone(),
+        },
     };
-    let mut types = vec![source.algebraic_type().clone()];
-    let mut fields = Vec::with_capacity(nodes.len());
-    for (id, branch) in nodes.iter().enumerate() {
-        crate::instrumentation::record_deterministic_work(1 + branch.cases.len());
-        let ty = types.get(id).ok_or("missing Rust loan match type")?.clone();
-        if ty.variants().len() != branch.cases.len() {
-            return Err("mismatched Rust loan match declaration".into());
-        }
-        for (variant, case) in ty.variants().iter().zip(branch.cases.iter()) {
-            if let ProjectionCase::Nested { field, node } = *case {
-                if node != types.len() {
-                    return Err("invalid Rust loan match order".into());
-                }
-                let inner = variant
-                    .fields
-                    .get(field)
-                    .and_then(|field| ty.resolve_nested_type(field))
-                    .ok_or("missing Rust loan field type")?;
-                types.push(inner.clone());
-            }
-        }
-        fields.push((ty, branch.cases.clone()));
-    }
     Ok(ProgramExpression::EnumProject {
         value: Box::new(value),
         projection: std::sync::Arc::new(EnumProjection {
-            path: fields,
-            output: ImportedTypes::get(&carrier.instance)?,
-            wrap: carrier.present.clone(),
-            otherwise: carrier.absent.clone(),
+            path: variants.nodes.clone(),
+            output,
         }),
     })
 }

@@ -7642,11 +7642,10 @@ pub(super) fn describe_program_expression(expression: &ProgramExpression) -> Str
             use crate::kernel::ProjectionCase;
             use std::fmt::Write;
             let mut output = format!("match {} {{ ", describe_program_expression(value));
-            let ty = projection.output.name();
             let mut pending = vec![(0usize, 0usize)];
             while let Some((id, index)) = pending.pop() {
-                let (input, cases) = &projection.path[id];
-                let Some(variant) = input.variants().get(index) else {
+                let node = &projection.path[id];
+                let Some((variant, arity)) = node.variants.get(index) else {
                     output.push_str(" }");
                     continue;
                 };
@@ -7654,21 +7653,25 @@ pub(super) fn describe_program_expression(expression: &ProgramExpression) -> Str
                 if index != 0 {
                     output.push_str(", ");
                 }
-                write!(output, "{}::{}", input.name(), variant.name).unwrap();
-                if !variant.fields.is_empty() {
-                    let fields = (0..variant.fields.len())
+                write!(output, "{}::{variant}", node.datatype).unwrap();
+                if *arity != 0 {
+                    let fields = (0..*arity)
                         .map(|i| format!("field_{id}_{i}"))
                         .collect::<Vec<_>>();
                     write!(output, "({})", fields.join(", ")).unwrap();
                 }
                 output.push_str(" => ");
-                match cases[index] {
-                    ProjectionCase::Empty => {
-                        write!(output, "{ty}::{}", projection.otherwise).unwrap()
-                    }
+                match node.cases[index] {
                     ProjectionCase::Pass(i) => write!(output, "field_{id}_{i}").unwrap(),
-                    ProjectionCase::Wrap(i) => {
-                        write!(output, "{ty}::{}(field_{id}_{i})", projection.wrap).unwrap()
+                    case @ (ProjectionCase::Empty | ProjectionCase::Wrap(_)) => {
+                        let (ty, variant) = projection
+                            .output
+                            .constructor(case != ProjectionCase::Empty)
+                            .expect("constructing projection");
+                        write!(output, "{}::{variant}", ty.name()).unwrap();
+                        if let ProjectionCase::Wrap(i) = case {
+                            write!(output, "(field_{id}_{i})").unwrap();
+                        }
                     }
                     ProjectionCase::Nested { field, node } => {
                         write!(output, "match field_{id}_{field} {{ ").unwrap();

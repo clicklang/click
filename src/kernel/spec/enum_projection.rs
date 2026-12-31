@@ -3,6 +3,81 @@
 //! and a pattern binding denotes a value, never a program local.
 use super::*;
 
+struct Resolved<'a> {
+    nodes: Vec<(AlgebraicType, &'a ProjectionNode)>,
+    result: ProgramType,
+}
+
+impl EnumProjection {
+    /// Resolve a path against the actual instantiation. A field's type
+    /// comes from the declaration even when its arm is inactive. The
+    /// same declaration check as ordinary matches enforces coverage.
+    fn resolve(&self, input: &AlgebraicType) -> Option<Resolved<'_>> {
+        use ProjectionCase::*;
+        let mut nodes = vec![(input.clone(), self.path.first()?)];
+        let mut result = match self.output {
+            ProjectionOutput::Field => None,
+            ProjectionOutput::Repack { ty, .. } => Some(ProgramType::Parameter(ty)),
+        };
+        for (id, branch) in self.path.iter().enumerate() {
+            crate::instrumentation::record_deterministic_work(1 + branch.cases.len());
+            let ty = nodes.get(id)?.0.clone();
+            if branch.datatype != ty.name() || branch.variants.len() != branch.cases.len() {
+                return None;
+            }
+            let variants = ty.match_variants(
+                &branch.variants,
+                |(name, _)| name,
+                |(_, arity), variant| variant.fields.len() == *arity,
+            )?;
+            for ((_, declaration), case) in variants.into_iter().zip(branch.cases.iter()) {
+                match *case {
+                    Nested { field, node } => {
+                        if node != nodes.len() {
+                            return None;
+                        }
+                        let nested = ty.resolve_nested_type(declaration.fields.get(field)?)?;
+                        nodes.push((nested, self.path.get(node)?));
+                    }
+                    Pass(field) if matches!(self.output, ProjectionOutput::Field) => {
+                        let (AlgebraicValueType::Program(field_type)
+                        | AlgebraicValueType::ObjectPointer(field_type, _)) =
+                            *declaration.fields.get(field)?
+                        else {
+                            return None;
+                        };
+                        if result
+                            .replace(field_type)
+                            .is_some_and(|old| old != field_type)
+                        {
+                            return None;
+                        }
+                    }
+                    Empty | Wrap(_) if matches!(self.output, ProjectionOutput::Field) => {
+                        return None;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Some(Resolved {
+            nodes,
+            result: result?,
+        })
+    }
+
+    pub fn projected_type(&self, input: &AlgebraicType) -> Option<ProgramType> {
+        Some(self.resolve(input)?.result)
+    }
+
+    pub fn result_type(&self, input: ProgramType) -> Option<ProgramType> {
+        let ProgramType::Parameter(name) = input else {
+            return None;
+        };
+        self.projected_type(&name.algebraic_type())
+    }
+}
+
 pub(in crate::kernel) fn project_enum(
     state: &ExecutionState,
     projection: &EnumProjection,
@@ -11,18 +86,21 @@ pub(in crate::kernel) fn project_enum(
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Option<SpecExpressionPath>> {
     use SpecAlgebraicExpressionNode::{Binding, ProgramValue};
-    let Some((input, ..)) = projection.path.first() else {
+    let ProgramType::Parameter(name) = value.program_type() else {
         return Ok(None);
     };
-    if value.program_type() != ProgramType::Parameter(TypeParameterName::of(input)) {
+    let Some(resolved) = projection.resolve(&name.algebraic_type()) else {
         return Ok(None);
-    }
-    let construct = |variant: &str, fields| {
-        SpecExpression::ProgramExpression(ProgramExpression::EnumConstruct {
-            enum_type: projection.output,
-            variant: variant.into(),
-            fields,
-        })
+    };
+    let construct = |fields: Vec<ProgramExpression>| {
+        let (&enum_type, variant) = projection.output.constructor(!fields.is_empty())?;
+        Some(SpecExpression::ProgramExpression(
+            ProgramExpression::EnumConstruct {
+                enum_type,
+                variant: variant.into(),
+                fields,
+            },
+        ))
     };
     use ProjectionCase::*;
     let matched = |ty: &AlgebraicType, node, arms| SpecExpression::AlgebraicMatch {
@@ -33,10 +111,10 @@ pub(in crate::kernel) fn project_enum(
         arms,
     };
     let arms = ProjectionCase::build_arms(
-        &projection.path,
-        |(ty, cases)| (ty.variants().len() == cases.len()).then_some(cases.as_ref()),
-        |(ty, _), index, case| {
-            let variant = &ty.variants()[index];
+        &resolved.nodes,
+        |(_, branch)| Some(branch.cases.as_ref()),
+        |(ty, branch), index, case| {
+            let variant = ty.variant(&branch.variants[index].0)?;
             crate::instrumentation::record_deterministic_work(variant.fields.len());
             let bindings = (0..variant.fields.len())
                 .map(|_| GeneratedBinderId::fresh().binding_name())
@@ -48,9 +126,9 @@ pub(in crate::kernel) fn project_enum(
                     .map(ProgramExpression::Variable)
             };
             let body = match case {
-                Empty => construct(&projection.otherwise, Vec::new()),
+                Empty => construct(Vec::new())?,
                 Pass(index) => SpecExpression::ProgramExpression(field(index)?),
-                Wrap(index) => construct(&projection.wrap, vec![field(index)?]),
+                Wrap(index) => construct(vec![field(index)?])?,
                 Nested {
                     field,
                     node: ((child, _), arms),
@@ -66,7 +144,7 @@ pub(in crate::kernel) fn project_enum(
     );
     let Some(arms) = arms else { return Ok(None) };
     let expression = matched(
-        input,
+        &resolved.nodes[0].0,
         ProgramValue(Box::new(SpecExpression::value(value.clone()))),
         arms,
     );
@@ -79,8 +157,7 @@ pub(in crate::kernel) fn project_enum(
     )?;
     Ok(match (paths.pop(), paths.is_empty()) {
         (Some(path), true)
-            if path.facts.is_empty()
-                && path.value.program_type() == ProgramType::Parameter(projection.output) =>
+            if path.facts.is_empty() && path.value.program_type() == resolved.result =>
         {
             Some(path)
         }

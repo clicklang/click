@@ -517,50 +517,65 @@ fn observed_origins_index_retained_results_once() {
 fn remapped_loan_paths_share_the_layout_across_forwarding_calls() {
     // A wide flat declaration does not count as repeated expansion.
     for n in [16, 64, 256, 1024] {
-        let mut export = remapped(n);
-        // Half the tags contain a reference, at a different position
-        // from the one constructed in this particular definition.
-        let variants = &mut export.enums.last_mut().unwrap().variants;
+        let mut optional = remapped(n);
+        // An optional result has data-only variants. A direct reference
+        // instead needs a path in each alternative.
+        let variants = &mut optional.enums.last_mut().unwrap().variants;
         let reference = variants[n].fields[1].clone();
         for variant in variants[..n].iter_mut().skip(1).step_by(2) {
             variant.fields.insert(0, reference.clone());
         }
-        for i in 0..n {
-            let mut f = wrapper(&format!("relay{i}"), "reply");
-            f.return_type = export.functions[0].return_type.clone();
-            export.functions.push(f);
-        }
-        let (index, work) = crate::instrumentation::measure_deterministic_work(|| {
-            FunctionIndex::new(&export).unwrap()
-        });
-        let plan = |name: &str| {
-            let LoanProjection::Path(path) =
-                &index.returns[name].result.members()[0].loan.projection
-            else {
-                panic!("expected one path")
+        for (mut export, direct) in [(optional, false), (indexed_reply(n), true)] {
+            for i in 0..n {
+                let mut f = wrapper(&format!("relay{i}"), "reply");
+                f.return_type = export.functions[0].return_type.clone();
+                export.functions.push(f);
+            }
+            let (index, work) = crate::instrumentation::measure_deterministic_work(|| {
+                FunctionIndex::new(&export).unwrap()
+            });
+            let plan = |name: &str| {
+                let LoanProjection::Path(path) =
+                    &index.returns[name].result.members()[0].loan.projection
+                else {
+                    panic!("expected one path")
+                };
+                path.variants.as_ref().expect("a guarded projection")
             };
-            path.variants.as_ref().expect("a guarded projection")
-        };
-        let nodes = &plan("reply").nodes;
-        assert_eq!(nodes.len(), 1);
-        use crate::kernel::ProjectionCase;
-        assert_eq!(nodes[0].cases[n], ProjectionCase::Wrap(1));
-        for (i, case) in nodes[0].cases[..n].iter().enumerate() {
-            assert_eq!(
-                *case,
-                if i % 2 == 0 {
-                    ProjectionCase::Empty
-                } else {
-                    ProjectionCase::Wrap(0)
+            let nodes = &plan("reply").nodes;
+            assert_eq!(nodes.len(), 1);
+            use crate::kernel::ProjectionCase;
+            if direct {
+                assert!(matches!(
+                    plan("reply").carrier,
+                    crate::kernel::ProjectionOutput::Field
+                ));
+                assert_eq!(nodes[0].cases[n], ProjectionCase::Pass(1));
+                assert!(
+                    nodes[0].cases[..n]
+                        .iter()
+                        .all(|c| *c == ProjectionCase::Pass(0))
+                );
+            } else {
+                assert_eq!(nodes[0].cases[n], ProjectionCase::Wrap(1));
+                for (i, case) in nodes[0].cases[..n].iter().enumerate() {
+                    assert_eq!(
+                        *case,
+                        if i % 2 == 0 {
+                            ProjectionCase::Empty
+                        } else {
+                            ProjectionCase::Wrap(0)
+                        }
+                    );
                 }
-            );
+                assert_eq!(
+                    plan("reply").carrier.constructor(true).unwrap().0.instance,
+                    names::option_type_name("&u32")
+                );
+            }
+            assert!(std::sync::Arc::ptr_eq(plan("reply"), plan("relay0")));
+            assert!(work >= 2 * n && work <= 40 * n, "n={n}, work={work}");
         }
-        assert_eq!(
-            plan("reply").carrier.instance,
-            names::option_type_name("&u32")
-        );
-        assert!(std::sync::Arc::ptr_eq(plan("reply"), plan("relay0")));
-        assert!(work >= 2 * n && work <= 40 * n, "n={n}, work={work}");
     }
 }
 
@@ -682,7 +697,13 @@ fn branching_carriers_bound_expansion_before_following_children() {
         let shapes = Shapes::new(&export, &carriers(&export));
         let ty = shapes.reference(&value).unwrap();
         let carrier = shapes
-            .opening(&names::option_type_name("&u32"), ty, &mut BTreeMap::new())
+            .opening(
+                &Type::Enum {
+                    name: names::option_type_name("&u32"),
+                },
+                ty,
+                &mut BTreeMap::new(),
+            )
             .unwrap();
         let (error, work) = crate::instrumentation::measure_deterministic_work(|| {
             shapes.projection(&value, carrier).unwrap_err()

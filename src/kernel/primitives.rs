@@ -351,7 +351,7 @@ pub(crate) use kernel_term::{ErasedRoot, KernelConstructor};
 pub(in crate::kernel) use kernel_term::{
     IntegerReadForm, PredicateWord, WrittenWordSlot, wrap_machine_root,
 };
-pub use kernel_term::{KernelFold, KernelMatch};
+pub use kernel_term::{KernelFold, KernelMatch, PointerMatch};
 // Prepared rewrite interface for the following scoped consumers.
 pub use kernel_term::KernelMatchArm;
 pub(crate) use kernel_term::PointerMetadataKey;
@@ -2796,6 +2796,10 @@ pub enum AddressBase {
     /// and grants neither distinctness nor memory access.
     PureFunctionApplication(SharedPureApplication),
 
+    /// The selected pointer of a retained match. Like a pointer-valued
+    /// call, this is an opaque value, never a fresh block or permission.
+    Match(PointerMatch),
+
     /// A trusted allocation identity. Unlike a symbolic/opaque block, this is
     /// fresh and distinct from every other block identity.
     Heap(u64),
@@ -2894,6 +2898,10 @@ impl std::hash::Hash for AddressBase {
             Self::SliceData(load) => {
                 18u64.hash(state);
                 load.hash(state);
+            }
+            Self::Match(source) => {
+                19u64.hash(state);
+                source.hash(state);
             }
             Self::Heap(identity) => {
                 5u64.hash(state);
@@ -2994,6 +3002,7 @@ impl AddressBase {
 
     pub fn is_function(&self) -> bool {
         matches!(self, Self::Function(_) | Self::FunctionSymbolic(_))
+            || matches!(self, Self::Match(source) if source.program_type().is_function_pointer())
     }
 
     pub(crate) fn starts_with(&self, prefix: &str) -> bool {
@@ -3033,6 +3042,7 @@ impl AddressBase {
             | Self::Load(_)
             | Self::SliceData(_)
             | Self::PureFunctionApplication(_)
+            | Self::Match(_)
             | Self::Heap(_)
             | Self::Temporary(_) => None,
         }
@@ -3170,12 +3180,14 @@ impl AddressBase {
                 | Self::Load(_)
                 | Self::SliceData(_)
                 | Self::PureFunctionApplication(_)
+                | Self::Match(_)
         ) || matches!(
             other,
             Self::Symbolic(_)
                 | Self::Load(_)
                 | Self::SliceData(_)
                 | Self::PureFunctionApplication(_)
+                | Self::Match(_)
         ) {
             return false;
         }
@@ -3315,6 +3327,7 @@ impl std::fmt::Display for AddressBase {
                 application.name(),
                 application.id()
             ),
+            Self::Match(source) => write!(formatter, "match-pointer:{}", source.id()),
             Self::Concrete(name) => formatter.write_str(name),
             Self::StringLiteral { identity, .. } => write!(formatter, "{identity}"),
             Self::Function(name) => write!(formatter, "function:{name}"),
@@ -3630,15 +3643,48 @@ impl ProjectionCase {
     }
 }
 
-/// A tree of exhaustive matches in parent-before-child order. Each node
-/// uses declaration order. A leaf either passes an entire result through
-/// or constructs one of its alternatives from a field or no arguments.
+/// The type recovered by a projection. A field can be returned directly
+/// only when every leaf supplies one. Otherwise rebuild the sum accepted
+/// by the original contract. Both spellings share the same constructor
+/// choice before and after source types have been lowered.
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub enum ProjectionOutput<Sum> {
+    Field,
+    Repack {
+        ty: Sum,
+        present: String,
+        absent: String,
+    },
+}
+
+impl<Sum> ProjectionOutput<Sum> {
+    pub fn constructor(&self, has_field: bool) -> Option<(&Sum, &str)> {
+        match self {
+            Self::Field => None,
+            Self::Repack {
+                ty,
+                present,
+                absent,
+            } => Some((ty, if has_field { present } else { absent })),
+        }
+    }
+}
+
+/// A field path is independent of the types substituted for a datatype's
+/// parameters. Keep the written variant names and arities in arm order.
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub struct ProjectionNode {
+    pub datatype: String,
+    pub variants: Arc<[(String, usize)]>,
+    pub cases: Arc<[ProjectionCase]>,
+}
+
+/// A tree of exhaustive matches in parent-before-child order. A leaf
+/// passes a field through or constructs one alternative of the output.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct EnumProjection {
-    pub path: Vec<(AlgebraicType, Arc<[ProjectionCase]>)>,
-    pub output: TypeParameterName,
-    pub wrap: String,
-    pub otherwise: String,
+    pub path: Arc<[ProjectionNode]>,
+    pub output: ProjectionOutput<TypeParameterName>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
@@ -9085,13 +9131,8 @@ pub enum ExecutionLimit {
     MixedBoolArms,
     /// A symbolic specification conditional whose pointer arms cannot share a value.
     SymbolicPointerConditional,
-    /// A `match` over a value that is not yet a constructor, whose arms
-    /// produce a value the retained match term cannot carry: anything but a
-    /// machine integer, a float, a `Bool` or a type parameter. `pointer`
-    /// says whether that value is a pointer, the case readers meet.
-    UnsupportedMatchArmResult {
-        pointer: bool,
-    },
+    /// The arm result has no retained scalar carrier.
+    UnsupportedMatchArmResult,
     /// A `uint64` call compared natively whose argument is a complete
     /// pointer word, `f(address(p))`: the `uint64` call carrier keeps a
     /// pointer word only through its own checked carrier, which does not
@@ -9207,10 +9248,7 @@ impl ExecutionLimit {
             Self::SymbolicPointerConditional => {
                 "a symbolic choice between distinct pointer values".to_string()
             }
-            Self::UnsupportedMatchArmResult { pointer: true } => {
-                "a `match` whose arms produce a pointer".to_string()
-            }
-            Self::UnsupportedMatchArmResult { pointer: false } => {
+            Self::UnsupportedMatchArmResult => {
                 "a `match` whose arms produce a value of an unsupported type".to_string()
             }
             Self::PointerWordCallArgument => {

@@ -2806,7 +2806,8 @@ pub(in crate::surface) fn resource_argument_match(
 ) -> Result<Option<SyntaxTerm>, ClickError> {
     if !matches!(argument, SyntaxTerm::AlgebraicMatch { arms, .. }
         if crate::surface::tuples::projected_index(arms).is_none())
-        || !matches!(parameter, InterfaceType::Parameter(ty) if ty.is_enum())
+        || !(parameter.is_pointer()
+            || matches!(parameter, InterfaceType::Parameter(ty) if ty.is_enum()))
     {
         return Ok(None);
     }
@@ -2817,6 +2818,11 @@ pub(in crate::surface) fn resource_argument_match(
         match branch {
             SyntaxTerm::AlgebraicMatch { arms, .. } => {
                 pending.extend(arms.iter_mut().map(|arm| &mut arm.body));
+            }
+            _ if argument_is_null_pointer_constant(branch, parameter) => {
+                *branch = SyntaxTerm::ProgramExpression(
+                    resource_argument_to_typed_program_expression(branch, parameter)?,
+                );
             }
             SyntaxTerm::AlgebraicConstructor { algebraic_type, .. } => {
                 // A nullary constructor may leave its parameters implicit.
@@ -3047,16 +3053,10 @@ pub(in crate::surface) fn resource_argument_to_program_expression(
         SyntaxTerm::ResourceField(_) => Err(ClickError::new(
             "resource fields are symbolic Click values, not C arguments",
         )),
-        // A tuple projection is a total field read of the one constructor.
-        // Use the same checked field expression as a program tuple read.
         SyntaxTerm::AlgebraicMatch { scrutinee, arms }
-            if let Some(index) = crate::surface::tuples::projected_index(arms) =>
+            if let Some(projection) = crate::surface::projections::Projection::of(arms) =>
         {
-            Ok(ProgramExpression::EnumField {
-                value: Box::new(resource_argument_to_program_expression(scrutinee)?),
-                variant: arms[0].variant.clone(),
-                index,
-            })
+            Ok(projection.apply(resource_argument_to_program_expression(scrutinee)?))
         }
         SyntaxTerm::Package {..} | SyntaxTerm::TypeValue(_) | SyntaxTerm::TypeOf(_) | SyntaxTerm::AlgebraicVariable { .. }
         | SyntaxTerm::AlgebraicConstructor { .. }

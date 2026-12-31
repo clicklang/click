@@ -162,6 +162,10 @@ impl MemoryStateLabels {
                 self.pointer_value_name(address)
             );
         }
+        if let AddressBase::Match(source) = &pointer.base {
+            let base = surface::source_pointer_match(source, &[], self);
+            return format!("{base} + {}", self.legend_offset(&pointer.offset, 4));
+        }
         // A source alias may name this immutable value, but its recorded
         // pure application explains which model and states produced it.
         if let AddressBase::PureFunctionApplication(application) = &pointer.base {

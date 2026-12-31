@@ -380,9 +380,18 @@ impl TypeScope for NoOuterNames {
     }
 }
 
+/// An imported match field can have a complete datatype even in a
+/// resource fragment with no module definitions. Keep the declaration
+/// in the same lexical entry as its type so shadowing clears both.
+#[derive(Clone)]
+struct BinderType {
+    ty: ClickType,
+    datatype: Option<AlgebraicType>,
+}
+
 pub(super) struct TypingEnvironment<'a> {
     outer: &'a dyn TypeScope,
-    binders: PersistentBinderMap<ClickType>,
+    binders: PersistentBinderMap<BinderType>,
     /// The binders of the term being typed that lowering binds only to a
     /// value, such as a `let` of a native value whose type is not known
     /// here. Such a name is not unbound, though no type answers for it.
@@ -446,7 +455,13 @@ impl<'a> TypingEnvironment<'a> {
         name: impl Into<crate::surface::binders::SurfaceBinder>,
         declared: ClickType,
     ) {
-        self.binders.insert(name.into(), declared);
+        self.binders.insert(
+            name.into(),
+            BinderType {
+                ty: declared,
+                datatype: None,
+            },
+        );
     }
 
     /// Type queries and the elaboration of a binder's body share the same
@@ -493,11 +508,12 @@ impl<'a> TypingEnvironment<'a> {
         inner
     }
 
-    /// This environment with each of `declared` bound at its type, as a
-    /// `match` arm's body sees its bindings.
-    pub(super) fn with_declared_all(
+    /// The variant binds its fields in the scrutinee's own schema.
+    pub(super) fn with_pattern(
         &self,
-        declared: impl IntoIterator<Item = (crate::surface::binders::SurfaceBinder, ClickType)>,
+        datatype: &AlgebraicType,
+        names: &[SurfaceBinder],
+        fields: &[AlgebraicValueType],
     ) -> Self {
         let mut inner = TypingEnvironment {
             outer: self.outer,
@@ -505,10 +521,42 @@ impl<'a> TypingEnvironment<'a> {
             value_binders: self.value_binders.clone(),
             call_result_point: self.call_result_point,
         };
-        for (name, click_type) in declared {
-            inner.declare(name, click_type);
+        for (name, field) in names.iter().zip(fields) {
+            inner.binders.insert(
+                name.clone(),
+                BinderType {
+                    ty: crate::surface::generics::click_type_from_algebraic_value_type(field),
+                    datatype: match field {
+                        AlgebraicValueType::Application(_) => datatype.resolve_nested_type(field),
+                        _ => None,
+                    },
+                },
+            );
         }
         inner
+    }
+
+    fn declared_type<Q: crate::surface::binders::BinderKey + ?Sized>(
+        &self,
+        name: &Q,
+    ) -> Option<&ClickType> {
+        Some(&self.binders.get(name)?.ty)
+    }
+
+    pub(super) fn pattern_datatype(&self, term: &SyntaxTerm) -> Option<AlgebraicType> {
+        let binder = if let Some(id) = term.generated_binder() {
+            self.binders.get(&id)
+        } else {
+            match term {
+                SyntaxTerm::Binding(name)
+                | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                    crate::kernel::BindingName::Named(name),
+                )) => self.binders.get(name.as_str()),
+                SyntaxTerm::AlgebraicVariable { name, .. } => self.binders.get(name),
+                _ => None,
+            }
+        };
+        binder?.datatype.clone()
     }
 
     /// Whether a binder of the term being typed declares `name`.
@@ -524,7 +572,7 @@ impl<'a> TypingEnvironment<'a> {
         &self,
         name: &Q,
     ) -> Option<ClickType> {
-        match self.binders.get(name) {
+        match self.declared_type(name) {
             Some(click_type) => Some(click_type.clone()),
             None if self.value_binders.get(name).is_some() => None,
             None => self.outer.binding_click_type(&name),
@@ -537,7 +585,7 @@ impl<'a> TypingEnvironment<'a> {
         &self,
         name: &Q,
     ) -> Option<ClickType> {
-        match self.binders.get(name) {
+        match self.declared_type(name) {
             Some(click_type @ ClickType::Algebraic(_)) => Some(click_type.clone()),
             Some(_) => None,
             None if self.value_binders.get(name).is_some() => None,
@@ -551,7 +599,7 @@ impl<'a> TypingEnvironment<'a> {
         &self,
         name: &Q,
     ) -> bool {
-        match self.binders.get(name) {
+        match self.declared_type(name) {
             Some(click_type) => *click_type == ClickType::Integer,
             None if self.value_binders.get(name).is_some() => false,
             None => self.outer.is_integer_binding(&name),
@@ -563,7 +611,7 @@ impl<'a> TypingEnvironment<'a> {
         &self,
         name: &Q,
     ) -> bool {
-        match self.binders.get(name) {
+        match self.declared_type(name) {
             Some(click_type) => matches!(click_type, ClickType::Algebraic(_)),
             None if self.value_binders.get(name).is_some() => false,
             None => self.outer.binding_is_algebraic(&name),
@@ -577,7 +625,7 @@ impl<'a> TypingEnvironment<'a> {
         &self,
         name: &Q,
     ) -> Option<ProgramType> {
-        match self.binders.get(name) {
+        match self.declared_type(name) {
             Some(_) => None,
             None => self.outer.bound_array_element_type(&name),
         }
@@ -589,7 +637,7 @@ impl<'a> TypingEnvironment<'a> {
         &self,
         name: &Q,
     ) -> Option<ProgramType> {
-        match self.binders.get(name) {
+        match self.declared_type(name) {
             Some(click_type) => click_type
                 .interface_type()
                 .map(InterfaceType::to_kernel_type)
@@ -605,7 +653,7 @@ impl<'a> TypingEnvironment<'a> {
         &self,
         name: &Q,
     ) -> Option<ProgramType> {
-        match self.binders.get(name) {
+        match self.declared_type(name) {
             Some(click_type) => click_type
                 .interface_type()
                 .map(InterfaceType::to_kernel_type)
@@ -667,7 +715,7 @@ impl<'a> TypingEnvironment<'a> {
         &self,
         name: &crate::kernel::BindingName,
     ) -> Option<ProgramType> {
-        match self.binders.get(name) {
+        match self.declared_type(name) {
             Some(click_type) => click_type
                 .interface_type()
                 .map(InterfaceType::to_kernel_type)
@@ -738,7 +786,7 @@ impl<'a> TypingEnvironment<'a> {
         &self,
         name: &Q,
     ) -> Option<ProgramType> {
-        match self.binders.get(name) {
+        match self.declared_type(name) {
             Some(_) => None,
             None => self.outer.proof_local_pointee_type(&name),
         }
@@ -772,7 +820,7 @@ impl<'a> TypingEnvironment<'a> {
         &self,
         name: &Q,
     ) -> Option<ClickType> {
-        match self.binders.get(name) {
+        match self.declared_type(name) {
             Some(ClickType::Integer | ClickType::Algebraic(_)) => None,
             Some(click_type) => Some(click_type.clone()),
             None if self.value_binders.get(name).is_some() => None,

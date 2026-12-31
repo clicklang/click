@@ -6805,26 +6805,26 @@ impl AnnotationLowerer<'_> {
     fn symbolic_match_scope(
         &mut self,
         environment: &SpecElaborationContext,
-        bindings: &[SurfaceBinder],
-        field_types: &[AlgebraicValueType],
-    ) -> Result<SpecElaborationContext, String> {
+        datatype: &AlgebraicType,
+        arm: &crate::surface::SurfaceMatchArm,
+    ) -> Result<(SpecElaborationContext, Vec<AlgebraicValueType>), String> {
+        let variant = datatype
+            .variant(&arm.variant)
+            .ok_or_else(|| format!("unknown match variant `{}`", arm.variant))?;
         let mut scope = environment.under_lexical_binding();
-        for (binding, field_type) in bindings.iter().zip(field_types) {
+        for (binding, field_type) in arm.bindings.iter().zip(variant.fields.iter()) {
             scope.shadow(binding);
             match field_type {
                 AlgebraicValueType::Program(ty) | AlgebraicValueType::ObjectPointer(ty, _) => {
                     scope.bind_by_name(binding, Some(InterfaceType::from(*ty)));
                 }
                 AlgebraicValueType::Application(_) | AlgebraicValueType::Parameter(_) => {
-                    let algebraic_type = match field_type {
-                        AlgebraicValueType::Application(app) => {
-                            self.spec_definitions.functions.datatypes()?.resolve(app)?
-                        }
-                        AlgebraicValueType::Parameter(name) => {
-                            AlgebraicType::parameter(name.clone())
-                        }
-                        _ => unreachable!(),
-                    };
+                    // A typed scrutinee carries its field declarations, even
+                    // in a resource where no module functions are in scope.
+                    let algebraic_type =
+                        datatype.resolve_nested_type(field_type).ok_or_else(|| {
+                            format!("unknown field type for variant `{}`", arm.variant)
+                        })?;
                     scope.algebraic_values.insert(
                         binding,
                         SpecAlgebraicExpression {
@@ -6847,7 +6847,7 @@ impl AnnotationLowerer<'_> {
                 }
             }
         }
-        Ok(scope)
+        Ok((scope, variant.fields.clone()))
     }
 
     /// Select the monomorphized declaration before lowering its operands.

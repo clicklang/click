@@ -3667,11 +3667,14 @@ pub(in crate::surface) fn contract_c_unary(
 ) -> SyntaxTerm {
     // Keep member syntax through casts so later instantiation can substitute
     // a state value such as old(p) into the authoritative Surface base.
-    // A flattened C fragment cannot represent that substitution.
+    // The same applies to the scoped bindings of a match. A flattened
+    // C fragment cannot represent that substitution.
     if contract_expression_has_explicit_program_result_reference(&operand)
         || matches!(
             &operand,
-            SyntaxTerm::Field { .. } | SyntaxTerm::CUnary { .. }
+            SyntaxTerm::Field { .. }
+                | SyntaxTerm::CUnary { .. }
+                | SyntaxTerm::AlgebraicMatch { .. }
         )
     {
         let (op, _) =
@@ -4801,20 +4804,13 @@ fn convert_program_expression(
                 Box::new(convert(inner)?),
             ))
         }
-        // A tuple projection is a total field read. Its pointer can name
-        // a memory segment or be dereferenced inside a resource argument.
-        SyntaxTerm::AlgebraicMatch { scrutinee, arms }
-            if let Some(index) = crate::surface::tuples::projected_index(arms) =>
-        {
-            Some(ProgramExpression::EnumField {
-                value: Box::new(convert(scrutinee)?),
-                variant: arms[0].variant.clone(),
-                index,
-            })
+        // A total field projection can name a program place. The
+        // scrutinee is evaluated once, even with nested alternatives.
+        SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
+            let projection = crate::surface::projections::Projection::of(arms)?;
+            Some(projection.apply(convert(scrutinee)?))
         }
-        SyntaxTerm::AlgebraicVariable { .. }
-        | SyntaxTerm::AlgebraicConstructor { .. }
-        | SyntaxTerm::AlgebraicMatch { .. } => None,
+        SyntaxTerm::AlgebraicVariable { .. } | SyntaxTerm::AlgebraicConstructor { .. } => None,
         SyntaxTerm::SequenceLiteral(_) | SyntaxTerm::SequenceConcat(_, _) => None,
         SyntaxTerm::QualifiedC {
             lowered: expression,

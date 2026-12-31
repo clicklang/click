@@ -4,7 +4,7 @@
 use super::*;
 use crate::instrumentation::record_deterministic_work as work;
 use crate::kernel::ProjectionCase;
-use crate::languages::rust::loans::{LoanMatch, LoanVariants};
+use crate::languages::rust::loans::{LoanEnum, LoanVariants};
 use crate::languages::rust::{LoanCarrier, schema::Enum};
 use std::{
     cell::{OnceCell, RefCell},
@@ -60,7 +60,7 @@ pub(super) struct Shape<'a> {
     reference: OnceCell<&'a Type>,
     // Specialization is local to this declaration and the original
     // carrier. Forwarding does not rebuild a match or copy all its arms.
-    projections: RefCell<BTreeMap<String, Arc<LoanVariants>>>,
+    projections: RefCell<BTreeMap<Option<String>, Arc<LoanVariants>>>,
 }
 
 pub(super) struct Field<'a> {
@@ -182,10 +182,16 @@ impl<'a> Shapes<'a> {
         carrier: LoanCarrier,
     ) -> Result<Option<Arc<LoanVariants>>, String> {
         let root = self.get(ty)?;
-        if root.declaration.name == carrier.instance {
+        // A shape has one reference type. Only a repacked result needs
+        // the original sum's instance as a further specialization key.
+        let key = match &carrier {
+            LoanCarrier::Field => None,
+            LoanCarrier::Repack { ty, .. } => Some(ty.instance.clone()),
+        };
+        if key.as_ref() == Some(&root.declaration.name) {
             return Ok(None);
         }
-        let cached = root.projections.borrow().get(&carrier.instance).cloned();
+        let cached = root.projections.borrow().get(&key).cloned();
         if let Some(known) = cached {
             return Ok(Some(known));
         }
@@ -211,12 +217,25 @@ impl<'a> Shapes<'a> {
             let mut cases = vec![ProjectionCase::Empty; shape.variants.len()];
             for (name, _) in shape.variants.iter() {
                 let Some(slot) = shape.fields.get(name.as_str()) else {
+                    if key.is_none() {
+                        // A bare reference has no absent constructor.
+                        // Never invent a pointer for a data-only arm.
+                        return Err(NO_ORIGIN.into());
+                    }
                     continue;
                 };
                 let field = slot.index;
                 cases[slot.variant] = match slot.ty {
-                    ty if ty == reference => ProjectionCase::Wrap(field),
-                    Type::Enum { name } if name == &carrier.instance => ProjectionCase::Pass(field),
+                    ty if ty == reference => {
+                        if key.is_some() {
+                            ProjectionCase::Wrap(field)
+                        } else {
+                            ProjectionCase::Pass(field)
+                        }
+                    }
+                    Type::Enum { name } if Some(name) == key.as_ref() => {
+                        ProjectionCase::Pass(field)
+                    }
                     nested @ Type::Enum { .. } => {
                         let child = self.get(nested)?;
                         if !scheduled.insert(child.declaration.name.as_str()) {
@@ -229,15 +248,14 @@ impl<'a> Shapes<'a> {
                     _ => return Err(NO_ORIGIN.into()),
                 };
             }
-            tree.push(LoanMatch {
+            tree.push(ProjectionNode {
                 datatype: shape.datatype(),
                 variants: shape.variants.clone(),
                 cases: cases.into(),
             });
         }
-        let key = carrier.instance.clone();
         let projection = Arc::new(LoanVariants {
-            nodes: tree,
+            nodes: tree.into(),
             carrier,
         });
         root.projections
@@ -246,9 +264,8 @@ impl<'a> Shapes<'a> {
         Ok(Some(projection))
     }
 
-    /// A constructor can enclose the entire previous result without
-    /// inspecting it, as in `Ok(v.get(i))`. Follow the typed field only
-    /// if the inner result still carries its own presence tag.
+    /// Follow the carrying field of a constructor to the entire previous
+    /// result. The projection checks all alternatives at the signature.
     pub(super) fn enclosed<'b>(
         &self,
         ty: &Type,
@@ -270,7 +287,7 @@ impl<'a> Shapes<'a> {
                 return Err(NO_ORIGIN.into());
             };
             let slot = shape.fields.get(variant.as_str()).ok_or(NO_ORIGIN)?;
-            if name != actual || !matches!(slot.ty, Type::Enum { .. }) {
+            if name != actual {
                 return Err(NO_ORIGIN.into());
             }
             value = fields.get(slot.index).ok_or(NO_ORIGIN)?;
@@ -281,16 +298,24 @@ impl<'a> Shapes<'a> {
         }
     }
 
-    /// An expiry accepting an enum expects the original value, including
-    /// its discriminant. It can be recovered from a different carrier if
-    /// it has exactly one reference field and one empty alternative.
+    /// Recover the type that the original expiry accepts. A reference
+    /// needs a total field projection. An enum also needs its presence
+    /// tag, determined by one reference field and one empty alternative.
     pub(super) fn opening(
         &self,
-        source: &str,
+        source: &Type,
         reference: &Type,
         extra: &mut BTreeMap<String, Enum>,
     ) -> Result<LoanCarrier, String> {
-        let shape = self.0.get(source).ok_or(NO_ORIGIN)?;
+        if let Type::Reference { mutable, .. } = source {
+            if source.is_wide_reference()
+                || !matches!(reference, Type::Reference { mutable: m, .. } if m == mutable)
+            {
+                return Err(NO_ORIGIN.into());
+            }
+            return Ok(LoanCarrier::Field);
+        }
+        let shape = self.get(source)?;
         let decl = shape.declaration;
         let slot = shape.fields.first_key_value().ok_or(NO_ORIGIN)?.1;
         let selected = slot.variant;
@@ -319,9 +344,11 @@ impl<'a> Shapes<'a> {
                 specialized
             });
         }
-        Ok(LoanCarrier {
-            instance,
-            datatype: shape.datatype(),
+        Ok(LoanCarrier::Repack {
+            ty: LoanEnum {
+                instance,
+                datatype: shape.datatype(),
+            },
             present: decl.variants[selected].name.clone(),
             absent: decl.variants[1 - selected].name.clone(),
         })

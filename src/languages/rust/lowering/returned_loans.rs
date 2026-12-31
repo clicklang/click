@@ -384,17 +384,18 @@ impl<'a> FunctionIndex<'a> {
         // Recompute the projection at this signature, so forwarding a
         // wrapper never chains the decoders or borrows its MIR.
         let mut companion_type = result.clone();
-        if let Type::Enum { name } = &library.return_type {
+        if matches!(result, Type::Enum { .. }) || matches!(library.return_type, Type::Enum { .. }) {
             let reference = self.shapes.reference(result)?;
-            let carrier = self
-                .shapes
-                .opening(name, reference, &mut self.extra_enums)?;
-            companion_type = Type::Enum {
-                name: carrier.instance.clone(),
+            let carrier =
+                self.shapes
+                    .opening(&library.return_type, reference, &mut self.extra_enums)?;
+            companion_type = match &carrier {
+                ProjectionOutput::Field => reference.clone(),
+                ProjectionOutput::Repack { ty, .. } => Type::Enum {
+                    name: ty.instance.clone(),
+                },
             };
             path.ok_or(NO_ORIGIN)?.variants = self.shapes.projection(result, carrier)?;
-        } else if matches!(result, Type::Enum { .. }) {
-            return Err(NO_ORIGIN.into());
         }
         let mut operation = generic.clone();
         let single = result.slice_handle().is_some();
@@ -1440,6 +1441,77 @@ mod tests {
         mir.blocks.push(arm("Other0", vec![i]));
         export.functions = vec![f, get];
         export
+    }
+
+    // A reference from indexing is the whole result of the opening
+    // call. Every alternative must supply it, even an alternative the
+    // wrapper does not construct in its own body.
+    fn indexed_reply(n: usize) -> RustExport {
+        let mut export = remapped(n);
+        let index = library();
+        let reply = export.enums.last_mut().unwrap();
+        for variant in &mut reply.variants[..n] {
+            variant.fields.insert(0, index.return_type.clone());
+        }
+        let mut f = wrapper("reply", &index.name);
+        f.return_type = Type::Enum {
+            name: reply.name.clone(),
+        };
+        let mir = f.mir.as_mut().unwrap();
+        let T::Call { destination, .. } = &mut mir.blocks[0].terminator else {
+            unreachable!()
+        };
+        *destination = Some("slot".into());
+        mir.blocks[1].statements.push(S::Assign {
+            target: E::Local {
+                name: mir.return_place.clone(),
+            },
+            value: E::EnumConstruct {
+                name: reply.name.clone(),
+                variant: "Item".into(),
+                fields: vec![
+                    E::Local { name: "i".into() },
+                    E::Local {
+                        name: "slot".into(),
+                    },
+                ],
+            },
+        });
+        export.functions = vec![f, index];
+        export
+    }
+
+    #[test]
+    fn an_indexed_loan_requires_a_total_projection_of_the_original_reference() {
+        let mut export = indexed_reply(2);
+        FunctionIndex::new(&export).unwrap();
+        for invalid in [
+            Type::Usize,
+            Type::Reference {
+                mutable: true,
+                pointee: Box::new(Type::U32),
+            },
+            Type::Reference {
+                mutable: false,
+                pointee: Box::new(Type::Usize),
+            },
+        ] {
+            export.enums.last_mut().unwrap().variants[1].fields[0] = invalid;
+            assert!(FunctionIndex::new(&export).is_err());
+        }
+        let mut export = indexed_reply(2);
+        let mir = export.functions[0].mir.as_mut().unwrap();
+        let S::Assign {
+            value: E::EnumConstruct { fields, .. },
+            ..
+        } = &mut mir.blocks[1].statements[0]
+        else {
+            unreachable!()
+        };
+        fields[1] = E::Local {
+            name: "other".into(),
+        };
+        assert!(FunctionIndex::new(&export).is_err());
     }
 
     #[test]

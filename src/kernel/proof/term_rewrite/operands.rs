@@ -320,6 +320,7 @@ impl TermRewrite<'_> {
             // An exact machine source can replace the entire match.
             Head::Match(matched)
                 if matches!(term.ty(), KernelType::Algebraic(_))
+                    || matches!(term.ty(), KernelType::Program(ty) if ty.is_pointer())
                     || (self.bitvector.is_none() || renaming())
                         && matches!(
                             term.ty(),

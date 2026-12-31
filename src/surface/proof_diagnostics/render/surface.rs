@@ -284,6 +284,22 @@ pub(super) fn exact_pointer(pointer: &Address, labels: &mut MemoryStateLabels) -
         .map(|value| value.text)
 }
 
+/// Spell the producer itself, even when a trace assigned the address
+/// a label. Its arms still see the surrounding lexical bindings.
+pub(super) fn source_pointer_match(
+    source: &crate::kernel::PointerMatch,
+    bound: &[(Variable, String)],
+    labels: &mut MemoryStateLabels,
+) -> String {
+    let mut printer = printer(labels, Mode::Source);
+    printer.bound.extend_from_slice(bound);
+    bounded(
+        printer
+            .pointer_match(source, 0)
+            .map_or_else(|| "…".into(), |value| value.text),
+    )
+}
+
 pub(super) fn source_separation(
     left: &Resource,
     right: &Resource,
@@ -2724,6 +2740,28 @@ impl Printer<'_> {
         })
     }
 
+    fn pointer_match(
+        &mut self,
+        source: &crate::kernel::PointerMatch,
+        depth: usize,
+    ) -> Option<Spelled> {
+        let matched = source.matched();
+        let scrutinee = self.algebraic(matched.arguments[0].algebraic_native_term()?, depth + 1)?;
+        let mut arms = Vec::new();
+        for (arm, value) in matched.arms.iter().zip(&matched.arguments[1..]) {
+            let (pattern, bound) =
+                self.arm_pattern(&arm.variant, &arm.written_bindings()?, &arm.binding_names);
+            let body = self.pointer_term(value, depth + 1);
+            self.bound.truncate(self.bound.len() - bound);
+            arms.push(format!("{pattern} => {}", body?.text));
+        }
+        Some(atom(format!(
+            "(match {} {{ {} }})",
+            scrutinee.text,
+            arms.join(", ")
+        )))
+    }
+
     /// An address in source terms.
     fn pointer(&mut self, pointer: &Address, depth: usize) -> Option<Spelled> {
         if pointer == &Address::null() {
@@ -2762,6 +2800,20 @@ impl Printer<'_> {
                 }
             });
         }
+        if let crate::kernel::AddressBase::Symbolic(variable)
+        | crate::kernel::AddressBase::FunctionSymbolic(variable) = &pointer.base
+            && let Some((_, name)) = self.bound.iter().rev().find(|(bound, _)| bound == variable)
+        {
+            let name = name.clone();
+            return Some(
+                if matches!(pointer.offset.view(), OffsetView::Constant(0)) {
+                    atom(name)
+                } else {
+                    let bytes = self.offset(pointer.offset.shared(), depth + 1);
+                    atom(format!("byte_offset({name}, {bytes})"))
+                },
+            );
+        }
         if let Some(name) = self.labels.pointer_sources.get(pointer) {
             // A reference parameter's carrier is spelled `&value`.
             let precedence = if name.starts_with('&') { UNARY } else { ATOM };
@@ -2798,15 +2850,26 @@ impl Printer<'_> {
                 }
             });
         }
-        // The result of a pointer-valued pure call is that call, and an
-        // address past it is that call plus an element offset, or a byte
-        // offset from it.
-        if let crate::kernel::AddressBase::PureFunctionApplication(application) = &pointer.base {
-            let call = self.call(application.name(), application.argument_views(), depth + 1)?;
+        // A symbolic pointer retains its producer even after displacement.
+        let producer = match &pointer.base {
+            crate::kernel::AddressBase::Match(source) => {
+                let ty = source.program_type();
+                Some((
+                    self.pointer_match(source, depth)?,
+                    ty.is_slice_pointer().then_some(ty),
+                    ty.pointee_width().map(i64::from),
+                ))
+            }
+            crate::kernel::AddressBase::PureFunctionApplication(application) => Some((
+                self.call(application.name(), application.argument_views(), depth + 1)?,
+                crate::surface::diagnostics::slice_result_element(application.name()),
+                instance_element_width(application.name()),
+            )),
+            _ => None,
+        };
+        if let Some((call, slice_element, width)) = producer {
             // A slice-valued call is the slice; its data pointer is
             // `f(x).as_ptr()`.
-            let slice_element =
-                crate::surface::diagnostics::slice_result_element(application.name());
             let call = match slice_element {
                 Some(element) => atom(slice_component(
                     "as_ptr",
@@ -2829,7 +2892,7 @@ impl Printer<'_> {
                         .and_then(|element| element.slice_element())
                         .map(|element| i64::from(element.byte_width()))
                         .filter(|width| *width != 0)
-                        .or_else(|| instance_element_width(application.name()))
+                        .or(width)
                         && bytes % width == 0 =>
                 {
                     spelled(format!("{} + {}", operand(call, ADD), bytes / width), ADD)
@@ -3585,6 +3648,13 @@ impl Printer<'_> {
         {
             return Some((atom(name), string));
         }
+        if let crate::kernel::AddressBase::Match(source) = &slice.address().base
+            && matches!(slice.address().offset.view(), OffsetView::Constant(0))
+            && source.program_type().is_slice_pointer()
+            && source.count() == slice.shared().element_count_root()
+        {
+            return Some((self.pointer_match(source, depth)?, string));
+        }
         if let Some(application) = slice.whole_slice_application() {
             let named = crate::surface::diagnostics::slice_result_element(application.name())
                 .map_or(string, |element| {
@@ -3609,6 +3679,11 @@ impl Printer<'_> {
                     let named = self.slice_bound.get(variable).map_or(string, |element| {
                         *element == crate::kernel::ProgramType::Str.ptr()
                     });
+                    if self.slice_bound.contains_key(variable)
+                        && let Some(name) = self.variable_name(*variable)
+                    {
+                        return Some((atom(name), named));
+                    }
                     // A slice a recorded state held is that local, not its
                     // data pointer's spelling.
                     if let Some((name, _)) = self.labels.recorded_slice_name(counted) {
@@ -5545,6 +5620,15 @@ fn binding_variable(binding: &crate::kernel::AlgebraicValue) -> Option<Variable>
     use crate::kernel::AlgebraicValue as V;
     match binding {
         V::Program(value) => match value.numeric_value() {
+            crate::kernel::ProgramValue::Pointer(pointer)
+                if matches!(pointer.address().offset.view(), OffsetView::Constant(0)) =>
+            {
+                match &pointer.address().base {
+                    crate::kernel::AddressBase::Symbolic(variable)
+                    | crate::kernel::AddressBase::FunctionSymbolic(variable) => Some(*variable),
+                    _ => None,
+                }
+            }
             crate::kernel::ProgramValue::Parameter(term) => match term.node {
                 AlgebraicTermNode::Variable(variable) => Some(variable),
                 _ => None,

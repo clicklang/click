@@ -150,14 +150,17 @@ pub(super) fn projected_result(
     if let Some(variants) = &path.variants {
         let nodes = &variants.nodes;
         let carrier = &variants.carrier;
-        let wrap = |variant: &str, arguments| SyntaxTerm::AlgebraicConstructor {
-            algebraic_type: AlgebraicTypeApplication {
-                name: carrier.datatype.clone(),
-                arguments: Vec::new(),
-                rigid: false,
-            },
-            variant: variant.into(),
-            arguments,
+        let wrap = |arguments: Vec<SyntaxTerm>| {
+            let (ty, variant) = carrier.constructor(!arguments.is_empty())?;
+            Some(SyntaxTerm::AlgebraicConstructor {
+                algebraic_type: AlgebraicTypeApplication {
+                    name: ty.datatype.clone(),
+                    arguments: Vec::new(),
+                    rigid: false,
+                },
+                variant: variant.into(),
+                arguments,
+            })
         };
         let matched = |scrutinee, arms| SyntaxTerm::AlgebraicMatch {
             scrutinee: Box::new(scrutinee),
@@ -173,11 +176,9 @@ pub(super) fn projected_result(
                     .map(|_| SurfaceBinder::fresh())
                     .collect::<Vec<_>>();
                 let body = match case {
-                    ProjectionCase::Empty => wrap(&carrier.absent, Vec::new()),
+                    ProjectionCase::Empty => wrap(Vec::new())?,
                     ProjectionCase::Pass(field) => bindings.get(field)?.reference(),
-                    ProjectionCase::Wrap(field) => {
-                        wrap(&carrier.present, vec![bindings.get(field)?.reference()])
-                    }
+                    ProjectionCase::Wrap(field) => wrap(vec![bindings.get(field)?.reference()])?,
                     ProjectionCase::Nested {
                         field,
                         node: (_, arms),
