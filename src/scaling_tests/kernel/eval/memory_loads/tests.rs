@@ -2551,7 +2551,7 @@ fn reads_kept_across_calls_are_dated_in_bounded_work() {
         // A free of what the read holds records its earlier names by the same
         // walk: one for each call it looks back over.
         let (names, naming) = crate::instrumentation::measure_deterministic_work(|| {
-            names_before_kept_calls(read.address(), &ResourceContext::new(), &facts)
+            names_before_kept_calls(read.address(), &facts)
         });
         assert!(!names.contains(read.address()));
         // To show the pointer live, only names it had on every path count.
@@ -2591,41 +2591,45 @@ fn reads_kept_across_calls_are_dated_in_bounded_work() {
     }
 }
 
-/// The names a freed pointer had before the last stores are found by looking up
-/// the owner of each store, whatever else is held and however many stores the
-/// path made.
+/// The names a freed pointer had before the last stores are found by comparing
+/// the place of each store with the cell, however many stores the path made. A
+/// store that surely wrote the cell ends the names.
 #[test]
 fn names_before_stores_beside_a_cell_are_found_in_bounded_work() {
     let samples = [2u64, 32, 128].map(|count| {
         let _session = crate::kernel::VerificationSession::enter();
         let facts = PureFactContext::new();
         let start = |index: u64| Address::symbolic(Variable(995_000 + index));
+        let value = |index| ProgramValue::pointer(Address::symbolic(Variable(994_000 + index)));
+        let mut state = ExecutionState::new().with_memory(SymbolicMemory::new());
+        for index in 1..=count {
+            let next = state.memory().clone().store(start(index), value(index));
+            state = state.with_memory(next);
+        }
+        let read_at =
+            |cell| crate::kernel::Load::at(state.program_point().for_exact_read(), &cell).address();
+        let read = read_at(start(0));
+        let (names, work) = crate::instrumentation::measure_deterministic_work(|| {
+            names_before_kept_calls(&read, &facts)
+        });
+        assert_eq!(names.len(), KEPT_CALLS_CHECKED.min(count as usize));
+        // The last store wrote this cell, so what it held before is not its value.
+        let written = read_at(start(count));
+        assert!(names_before_kept_calls(&written, &facts).is_empty());
+        // To show the pointer live, a store counts only where the cell is held
+        // apart from it.
         let held = (0..=count).fold(ResourceContext::new(), |held, index| {
             held.unchecked_with_fact(ResourceFact::own_memory(
                 crate::kernel::test_terms::int32_width_range(start(index), 0, 1, 8),
             ))
         });
-        let mut state = ExecutionState::new()
-            .with_memory(SymbolicMemory::new())
-            .with_resource_context(held.clone());
-        for index in 1..=count {
-            let value = ProgramValue::pointer(Address::symbolic(Variable(994_000 + index)));
-            let next = state.memory().clone().store(start(index), value);
-            state = state.with_memory(next);
-        }
-        let point = state.program_point();
-        let read = crate::kernel::Load::at(point.for_exact_read(), &start(0)).address();
-        let (names, work) = crate::instrumentation::measure_deterministic_work(|| {
-            names_before_kept_calls(&read, &held, &facts)
+        let (shown, showing) = crate::instrumentation::measure_deterministic_work(|| {
+            names_before_kept_calls_on_every_path(&read, &held, &facts)
         });
-        assert!(!names.is_empty() && names.len() <= KEPT_CALLS_CHECKED);
-        assert_eq!(
-            names_before_kept_calls_on_every_path(&read, &held, &facts),
-            names
-        );
-        // Nothing shows a store apart from the cell where neither is held.
-        assert!(names_before_kept_calls(&read, &ResourceContext::new(), &facts).is_empty());
-        work
+        assert_eq!(shown, names);
+        let nothing_held = ResourceContext::new();
+        assert!(names_before_kept_calls_on_every_path(&read, &nothing_held, &facts).is_empty());
+        work + showing
     });
     assert!(samples[2] <= samples[1] + 48, "{samples:?}");
 }
@@ -3118,11 +3122,11 @@ fn names_before_calls_that_promise_a_cell_are_found_in_bounded_work() {
             facts = facts.assume_proposition(Proposition::condition_is(same, true));
         }
         let (names, work) = crate::instrumentation::measure_deterministic_work(|| {
-            names_before_kept_calls(&held(&state), &ResourceContext::new(), &facts)
+            names_before_kept_calls(&held(&state), &facts)
         });
         assert_eq!(names.len(), KEPT_CALLS_CHECKED.min(calls as usize));
         let nothing_said = PureFactContext::new();
-        let unsaid = names_before_kept_calls(&held(&state), &ResourceContext::new(), &nothing_said);
+        let unsaid = names_before_kept_calls(&held(&state), &nothing_said);
         assert!(unsaid.is_empty());
         work
     });
