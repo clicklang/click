@@ -4,6 +4,7 @@ use super::borrows::{
 };
 use super::functions::with_padding_unwritten;
 use super::prelude::*;
+use super::program_point::{GivenInstances, InstanceOrigin};
 pub use overwritten_locals::LocalsLeftFreed;
 pub(super) use overwritten_locals::{
     FreedMark, local_freed_mark, pointers_only_an_arm_knows_freed,
@@ -4745,6 +4746,7 @@ fn execute_program_loop_exit_paths(
                 // The head already accounts for these writes, and the exit's
                 // record starts there or at a resource they cannot reach.
                 state.continue_held_since(&exit);
+                state.keep_witness_names_of(&exit);
             }
         }
     }
@@ -6653,6 +6655,13 @@ pub(super) fn prepare_loop_top_state(
     // head's models: the clause arguments are the ones at loop entry, and the
     // models are the fresh ones an arbitrary visit carries.
     let mut kept_with_frame = None;
+    let mut renewed = <[Vec<ResourceFact>; 2]>::default();
+    let mut renewed_owners = Vec::new();
+    if resource_specs.is_empty() {
+        let mut resources = top_state.resources().clone();
+        (renewed, renewed_owners) = resources.renew_instances_at_loop_head(None);
+        top_state = top_state.with_resource_context(resources);
+    }
     if let Ok((declared, withheld)) = loop_declared_and_withheld_resources(
         &head_state,
         &ordinary_specs,
@@ -6660,8 +6669,13 @@ pub(super) fn prepare_loop_top_state(
         budget,
         false,
     )? {
+        let mut resources = top_state.resources().clone();
+        if !resource_specs.is_empty() {
+            (renewed, renewed_owners) =
+                resources.renew_instances_at_loop_head(Some((&withheld, &declared)));
+        }
         let refreshed = with_owner_read_authority_rederived(
-            top_state.resources().clone(),
+            resources,
             declared.facts(),
             definitions,
             &top_state,
@@ -6670,6 +6684,71 @@ pub(super) fn prepare_loop_top_state(
         );
         top_state = top_state.with_resource_context(refreshed);
         kept_with_frame = Some(withheld);
+    }
+    // The caller's names for a block one of these hid may be of a block that
+    // an earlier pass gave up, or moved to another of them. An invariant that
+    // names the block shows where it is.
+    let may_end_a_block = statement_may_end_a_block(body, environment);
+    if !renewed[0].is_empty() {
+        let mut given = GivenInstances {
+            instances: (renewed[0].iter())
+                .filter_map(ResourceFact::owned_held_instance)
+                .collect(),
+            ..GivenInstances::default()
+        };
+        let contexts = assume_invariant_checks(
+            &top_state,
+            &entry_state,
+            invariant_checks,
+            &iterations,
+            assumptions,
+            &[],
+            &[],
+            budget,
+        )?;
+        let known: Vec<_> = contexts
+            .iter()
+            .map(|(facts, obligations, _)| {
+                assumptions_with_path_context(assumptions, facts, obligations)
+            })
+            .collect();
+        let blocks = super::functions::hidden_blocks_left_behind(
+            renewed,
+            [&entry_state, &top_state],
+            kept_with_frame.as_ref().unwrap_or(&ResourceContext::new()),
+            definitions,
+            &known,
+            assumptions,
+        );
+        if may_end_a_block {
+            let head = top_state.clone();
+            top_state.note_possibly_freed(blocks.left_behind);
+            top_state.continue_held_since(&head);
+            top_state.path_link_mut().record_ended(blocks.ended);
+        }
+        let link = top_state.path_link_mut();
+        for (now, before) in blocks.continued {
+            link.record_kept_block(now, before);
+        }
+        // What one of them keeps, no other holds.
+        given.names = blocks.names;
+        let origin = InstanceOrigin::Given(std::sync::Arc::new(given), blocks.kept);
+        for instance in renewed_owners {
+            link.record_origin(instance, origin.clone());
+        }
+    }
+    // The body holds none of the resources outside the loop's declarations, so
+    // a loop that declares nothing with a body, only memory and abstract
+    // resources, leaves those hiding what they hid.
+    if !resource_specs.is_empty()
+        && resource_specs.iter().all(|spec| {
+            matches!(
+                spec.family(),
+                ResourceFamily::Memory | ResourceFamily::Token
+            ) || spec.access() != ResourceAccessMode::Own
+        })
+    {
+        top_state.keep_witness_names_of(&entry_state);
     }
     top_state =
         super::functions::without_hidden_written_records(top_state, definitions, assumptions);
@@ -10478,6 +10557,62 @@ fn with_declared_padding_unwritten(
         }
     }
     Ok(with_padding_unwritten(state, &objects, assumptions))
+}
+
+/// Whether running `statement` can end an allocation: it frees, or calls a
+/// function not known to be given none.
+fn statement_may_end_a_block(
+    statement: &ProgramStatement,
+    environment: Option<&ExecutionEnvironment>,
+) -> bool {
+    crate::instrumentation::record_deterministic_work(1);
+    match statement {
+        ProgramStatement::Call {
+            function_name,
+            callee: None,
+            dispatch: crate::kernel::CallDispatch::Direct,
+            ..
+        }
+        | ProgramStatement::CallResult {
+            function_name,
+            callee: None,
+            dispatch: crate::kernel::CallDispatch::Direct,
+            ..
+        } => !environment.is_some_and(|environment| takes_no_block(environment, function_name)),
+        ProgramStatement::CallConstruct { .. }
+        | ProgramStatement::Call { .. }
+        | ProgramStatement::CallResult { .. }
+        | ProgramStatement::HeapFree { .. } => true,
+        _ => any_statement_child(statement, |child| {
+            statement_may_end_a_block(child, environment)
+        }),
+    }
+}
+
+/// Whether a call of `name` is given no block: its contract takes neither an
+/// allocation nor a resource that may hold one, except to look at.
+fn takes_no_block(environment: &ExecutionEnvironment, name: &str) -> bool {
+    environment.declares_no_function_contract()
+        && environment
+            .get_verified_function_rule(name)
+            .map(|rule| &rule.function)
+            .or_else(|| {
+                environment
+                    .get_external_function_rule(name)
+                    .map(|rule| &rule.function)
+            })
+            .is_some_and(|function| {
+                let interface = function.contract_interface();
+                !interface.resource_requires().iter().any(|clause| {
+                    !clause.is_view()
+                        && (clause.declared_name() == Some(ResourceFact::ALLOCATION_RESOURCE_NAME)
+                            || clause.may_hide_a_block(|family| {
+                                interface
+                                    .composite_resource_definition(family)
+                                    .is_none_or(CompositeResourceDefinition::may_hide_a_block)
+                            }))
+                })
+            })
 }
 
 /// Whether a call of `name` can leave no block with its caller: its contract

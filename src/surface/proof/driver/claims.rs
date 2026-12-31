@@ -4045,6 +4045,7 @@ fn fold_produced_resources<'a>(
     path_grouped_surface_closers: &mut Vec<ProofTactic>,
     path_deferred_capture_tactics: &mut Vec<ProofTactic>,
 ) -> Result<(), ClickError> {
+    let mut claimed = std::collections::HashMap::<_, u32>::new();
     for (claim_index, claim) in claims.iter().enumerate() {
         if closures[claim_index].is_closed() {
             continue;
@@ -4077,9 +4078,23 @@ fn fold_produced_resources<'a>(
                 state,
                 value,
             )
-            && state.resources().contains_exact_representation(&held)
         {
-            continue;
+            // Claims of equal units need as many units, held in any grouping.
+            let claims = claimed.entry(held.clone()).or_insert(0);
+            *claims += 1;
+            let resources = state.resources();
+            let holds = match held
+                .owned_quantity()
+                .map(|units| units.checked_mul(*claims))
+            {
+                Some(Some(units)) => resources
+                    .owned_units_of(held.resource())
+                    .is_some_and(|held| held >= units),
+                _ => resources.contains_exact_representation(&held),
+            };
+            if holds {
+                continue;
+            }
         }
         let before = current.checkpoint();
         // Where the whole count does not fold, the units not yet held may.

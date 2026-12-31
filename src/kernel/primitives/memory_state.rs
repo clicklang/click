@@ -7754,6 +7754,11 @@ impl SymbolicMemory {
         );
     }
 
+    /// Whether `block` counts as freed under exactly this name.
+    pub(in crate::kernel) fn is_recorded_freed(&self, block: &Address) -> bool {
+        self.heap.deallocated_allocations.contains_key(block)
+    }
+
     /// Records that `block` may have been freed, so that a pointer into it is
     /// not used. No byte changes, and nothing follows from the record but
     /// refusals.
@@ -16078,6 +16083,84 @@ impl ExecutionState {
         self.state_at_mut().point = self.state_at().point.after_point_writes(writes);
     }
 
+    /// Take the witnesses a fold chose while evaluating its body in
+    /// `evaluation`, a scratch state standing where this one stands.
+    pub(in crate::kernel) fn keep_witness_names_of(&mut self, evaluation: &Self) {
+        self.state_at_mut()
+            .point
+            .keep_witness_names_of(&evaluation.state_at().point);
+    }
+
+    /// See [`super::program_point::PathLink::renew_witness_names`].
+    pub fn renew_witness_names(&mut self) {
+        self.state_at_mut().point.renew_witness_names();
+    }
+
+    /// See [`super::program_point::PathLink::choose_witness`].
+    pub(in crate::kernel) fn choose_witness(&mut self, name: u64, pointer: Address) {
+        self.state_at_mut().point.choose_witness(name, pointer);
+    }
+
+    /// See [`super::program_point::PathLink::record_kept_block`].
+    pub(in crate::kernel) fn record_kept_block(
+        &mut self,
+        now: crate::kernel::Variable,
+        before: Address,
+    ) {
+        self.state_at_mut().point.record_kept_block(now, before);
+    }
+
+    pub(in crate::kernel) fn select_instance(&mut self, key: u64, instance: super::HeldInstance) {
+        self.state_at_mut().point.select_instance(key, instance);
+    }
+
+    pub(in crate::kernel) fn propose_witness(&mut self, key: u64, index: usize, pointer: Address) {
+        self.state_at_mut()
+            .point
+            .propose_witness(key, index, pointer);
+    }
+
+    /// Record that the fold of `outer` put the instance of `inner` at clause
+    /// `index`, when it did: that instance is no longer held on its own.
+    /// Opening `outer` on this stretch of the path exposes it again.
+    ///
+    /// An inner instance that hides nothing, directly or in turn, has nothing
+    /// to remember, and the clause is recorded to hide nothing.
+    pub fn nest_instance(
+        &mut self,
+        outer: &ResourceFact,
+        index: usize,
+        inner: &ResourceFact,
+        definitions: &[super::CompositeResourceDefinition],
+    ) {
+        let hides = inner.instance_mark().hides_pointer;
+        if let (Some(outer), Resource::Composite { .. }) =
+            (outer.owned_held_instance(), inner.resource())
+            && !hides
+            && !super::super::functions::resource_hides_pointer(inner.resource(), definitions)
+            && (inner.owned_held_instance())
+                .is_none_or(|inner| !self.path_link().nests_instances(inner))
+        {
+            self.state_at_mut().point.record_origin(
+                outer.inside(index),
+                super::program_point::InstanceOrigin::New,
+            );
+        }
+        if let (Some(outer), Some(inner)) =
+            (outer.owned_held_instance(), inner.owned_held_instance())
+            && (hides || self.path_link().nests_instances(inner))
+            && !self.resources.holds_instance(inner)
+        {
+            self.state_at_mut().point.nest_instance(outer, index, inner);
+        }
+    }
+
+    /// A folded resource that was held while its body was open is closed again
+    /// as `folded`, a new instance: the body may have changed since.
+    pub fn replace_held_instance(&mut self, folded: &ResourceFact) {
+        self.resources = self.resources.clone().with_held_instance_replaced(folded);
+    }
+
     /// Ends a contract call's value effects: the state moves to the call's
     /// effect point (`call(f, j).effect`) with every staged step, even when
     /// it staged none, so each contract call has one. `created` is the block of
@@ -16153,6 +16236,57 @@ impl ExecutionState {
             super::intern_memory_ref(&self.state_at().memory),
         );
         self.join_held_since(&[left, right]);
+        self.meet_held_instances(&[left, right]);
+    }
+
+    /// Of the resources that hide a pointer, only an instance every arm holds
+    /// is known where they meet.
+    pub(in crate::kernel) fn meet_held_instances(&mut self, arms: &[&Self]) {
+        let mut resources = self.resources.clone();
+        let mut renewed = Vec::new();
+        for arm in arms {
+            renewed.extend(resources.meet_held_instances(&arm.resources));
+        }
+        if !renewed.is_empty() {
+            self.resources = resources;
+            self.succeed_instances(renewed);
+        }
+    }
+
+    /// Records what each renewed instance may have been.
+    pub(in crate::kernel) fn succeed_instances(
+        &mut self,
+        renewed: Vec<super::resource_algebra::RenewedInstance>,
+    ) {
+        for (instance, earlier) in renewed {
+            crate::instrumentation::record_deterministic_work(1);
+            self.record_origin(instance, earlier);
+        }
+    }
+
+    /// See [`super::program_point::PathLink::list_instance`].
+    pub(in crate::kernel) fn list_instance(&mut self, instance: super::HeldInstance) {
+        self.state_at_mut().point.list_instance(instance);
+    }
+
+    /// See [`super::program_point::PathLink::record_origin`].
+    pub(in crate::kernel) fn record_origin(
+        &mut self,
+        instance: super::HeldInstance,
+        origin: super::program_point::InstanceOrigin,
+    ) {
+        self.state_at_mut().point.record_origin(instance, origin);
+    }
+
+    /// Records where what the instances `held` owns hide comes from.
+    pub(in crate::kernel) fn receive_instances(
+        &mut self,
+        held: &ResourceContext,
+        origin: &super::program_point::InstanceOrigin,
+    ) {
+        for instance in held.instances_that_hide_a_pointer() {
+            self.record_origin(instance, origin.clone());
+        }
     }
 
     pub fn prepare_interface_join_point(
@@ -16233,6 +16367,7 @@ impl ExecutionState {
             super::intern_memory_ref(&self.state_at().memory),
         );
         self.join_held_since(exits);
+        self.meet_held_instances(exits);
     }
 
     /// Summarize the installed inputs while establishing an execution entry.

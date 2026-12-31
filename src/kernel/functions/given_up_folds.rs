@@ -51,7 +51,7 @@ fn matched_fold<'a>(
     Some((definition, arms))
 }
 
-fn composite_definition<'a>(
+pub(super) fn composite_definition<'a>(
     definitions: &'a [CompositeResourceDefinition],
     name: &str,
 ) -> Option<&'a CompositeResourceDefinition> {

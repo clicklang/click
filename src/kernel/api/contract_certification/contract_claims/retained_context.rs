@@ -313,13 +313,17 @@ pub(crate) struct RetainedClosingFootprint {
 impl RetainedClosingFootprint {
     pub(in crate::kernel) fn from_transfer(
         transfer: &crate::kernel::functions::CheckedBoundaryResourceTransfer,
+        held: &ResourceContext,
         assumptions: &PureFactContext,
     ) -> Self {
         let function = transfer.checked_function();
         let state = transfer.callee_entry().clone();
-        let resources = function
-            .resource_derived_mutable_frame()
-            .then(|| Arc::<[CheckedResourceFact]>::from(transfer.checked_entry_clauses()));
+        let resources = function.resource_derived_mutable_frame().then(|| {
+            Arc::<[CheckedResourceFact]>::from(crate::kernel::functions::clauses_supplied_by(
+                transfer.checked_entry_clauses(),
+                held,
+            ))
+        });
         Self {
             state,
             resources,

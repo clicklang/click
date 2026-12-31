@@ -1007,6 +1007,9 @@ fn walk_program_function<S: VariableSubstitution + ?Sized>(
             contains_mutex_authority: definition.contains_mutex_authority,
             has_a_view: definition.has_a_view,
             nests_a_view: definition.nests_a_view,
+            hides_pointer: definition.hides_pointer,
+            nests_a_named_hidden_block: definition.nests_a_named_hidden_block,
+            hides_its_own_block: definition.hides_its_own_block,
             authorized: definition.authorized,
             sealed: definition.sealed,
             reaches_population: definition.reaches_population,
@@ -1018,6 +1021,7 @@ fn walk_program_function<S: VariableSubstitution + ?Sized>(
             owns_an_abstract_resource: definition.owns_an_abstract_resource,
             footprint_reads_memory: definition.footprint_reads_memory,
             footprint_reads_only_owned_cells: definition.footprint_reads_only_owned_cells,
+            held_footprint_is_fixed: definition.held_footprint_is_fixed,
             shown_arguments: definition.shown_arguments.clone(),
             fact_source_indices: definition.fact_source_indices.clone(),
             fact_source_spellings: definition.fact_source_spellings.clone(),
@@ -1327,7 +1331,8 @@ fn walk_resource_fields<S: VariableSubstitution + ?Sized>(
                 StoredResourceField::Algebraic(s.stored_algebraic_root(&root))
             }
         }
-    }));
+    }))
+    .with_mark(fields.mark());
     match fields.moment() {
         Some(moment) => walked.with_moment(Some(crate::kernel::primitives::ResourceMoment {
             memory: crate::kernel::intern_memory_ref(&s.memory(moment.memory())),
@@ -2306,6 +2311,7 @@ fn walk_resource_spec<S: VariableSubstitution + ?Sized>(
         ))
     });
     substituted.cell_layout = resource.cell_layout.clone();
+    substituted.hides_pointer = resource.hides_pointer;
     match resource.authority_binding() {
         Some((identity, binder)) => substituted
             .with_authority_binding(identity, binder.to_string())

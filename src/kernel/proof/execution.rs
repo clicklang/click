@@ -2807,6 +2807,9 @@ fn observed_containment_facts(
     children
         .iter()
         .filter_map(ResourceFact::owned_resource)
+        .filter(|child| {
+            crate::kernel::functions::containment_can_be_stated(parent, child, definitions)
+        })
         .map(|child| {
             witnesses.close(Proposition::ResourceContains {
                 parent: described(parent),
@@ -3326,7 +3329,7 @@ impl CheckedFunctionEntry {
             )
         };
         if let (Some(cases), Some(transfer)) = (&cases, &boundary_transfer) {
-            cases.retain_closing_footprint(transfer, &assumptions);
+            cases.retain_closing_footprint(transfer, entry_state.resources(), &assumptions);
         }
         let entry = Self {
             cases,
@@ -4260,6 +4263,9 @@ impl CheckedProofCaseJoin {
             resources.join_unwritten_holdings(arm.reached_state().resources());
         }
         joined_state = joined_state.with_resource_context(resources);
+        for (arm, _) in &arms[1..] {
+            joined_state.meet_held_instances(&[arm.reached_state()]);
+        }
         Ok(Self {
             partition: Some(partition),
             arms: checked,
@@ -4373,6 +4379,7 @@ impl CheckedProofCaseJoin {
             arm_cores,
             arm_facts,
             interface_specs,
+            function,
             interface_resource_specs,
             joined_state,
             successor_facts,
@@ -4869,11 +4876,16 @@ fn construct_interface_abstraction(
     arms: [&ExecutionProofCore; 2],
     arm_facts: [&PureFactStore; 2],
     interface_specs: &[SpecProposition],
+    function: &ProgramFunction,
     interface_resource_specs: &[ResourceSpec],
     joined_state: &ExecutionState,
     successor_facts: &PureFactStore,
     old_reference: Option<&ExecutionState>,
 ) -> Result<CheckedInterfaceAbstraction, &'static str> {
+    let definitions = function.composite_resource_definitions();
+    let mut interface_resource_specs = interface_resource_specs.to_vec();
+    crate::kernel::mark_clauses_hiding_pointers(&mut interface_resource_specs, definitions);
+    let interface_resource_specs = &interface_resource_specs[..];
     let sibling_states = [arms[0].reached_state(), arms[1].reached_state()];
     // Both arms abstract from the same counter, the higher of the two, so
     // the abstraction is the same whichever arm allocated more and neither
@@ -4938,9 +4950,10 @@ fn construct_interface_abstraction(
     // Construct ownership once from the concrete arms and selected
     // interface. The supplied state describes abstract memory and locals;
     // its resource context cannot grant authority to the successor.
-    let constructed_state = joined_state
+    let mut constructed_state = joined_state
         .clone()
         .with_resource_context(expected_resources);
+    constructed_state.meet_held_instances(&sibling_states);
     let joined_state = &constructed_state;
     // `old(...)` in an interface fact names one fixed earlier state. Any
     // state serves, so long as every lowering of the fact below reads the
@@ -5261,6 +5274,7 @@ impl CheckedExecutionBranch {
             arms,
             arm_facts,
             interface_specs,
+            function,
             interface_resource_specs,
             joined_state,
             successor_facts,
@@ -8481,13 +8495,19 @@ impl ExecutionProofCore {
         });
         let footprint_bound = self.last_footprint.as_ref().and_then(|footprint| {
             let bound = footprint.resource_bound.as_ref()?;
-            Some(Proposition::ResourceContains {
+            let child = Resource::Footprint(footprint.clone());
+            crate::kernel::functions::containment_can_be_stated(
+                bound,
+                &child,
+                function.composite_resource_definitions(),
+            )
+            .then(|| Proposition::ResourceContains {
                 // The region's footprint is what the bound covered at its entry.
                 parent: Box::new(bound.described_in(
                     function.composite_resource_definitions(),
                     &footprint.entry_description(),
                 )),
-                child: Box::new(Resource::Footprint(footprint.clone())),
+                child: Box::new(child),
             })
         });
         if let Some(fact) = &footprint_bound {

@@ -12,10 +12,25 @@ pub(in crate::surface::proof) struct MissedObligation {
 enum RequirementMiss {
     SearchDisabled,
     CannotRaise,
+    /// It is about a block that a resource given to a call hides.
+    HiddenBlock,
     CannotOpen(String),
     SafetyRaise,
     SafetyOpen(String),
     Search,
+}
+
+/// Whether `requirement` is that a call keeps a block apart that only a
+/// resource it takes names. No name in the proof is of that block.
+fn is_about_hidden_block(requirement: &UnresolvedRequirement) -> bool {
+    requirement.call_site.is_some()
+        && requirement
+            .proposition
+            .memory_separation()
+            .is_some_and(|(block, _)| {
+                matches!(&block.base().base, crate::kernel::AddressBase::Symbolic(variable)
+                    if variable.producer() == Some(crate::kernel::Producer::ResourceWitness))
+            })
 }
 
 impl MissedObligation {
@@ -29,6 +44,15 @@ impl MissedObligation {
                     "Click could not express the requirement for implicit proof search",
                 )
             }
+            RequirementMiss::HiddenBlock
+                if error.kind() == ClickErrorKind::Proof && error.proof_refusal().is_none() =>
+            {
+                error.with_rewritten_place(|reason| {
+                    Some(format!(
+                        "the call may free a block that a resource it takes hides, and nothing shows that block apart from memory still viewed here\n{reason}"
+                    ))
+                })
+            }
             RequirementMiss::CannotOpen(cause)
                 if error.kind() == ClickErrorKind::Proof && error.proof_refusal().is_none() =>
             {
@@ -36,7 +60,9 @@ impl MissedObligation {
                     "Click could not open the requirement for implicit proof search: {cause}"
                 ))
             }
-            RequirementMiss::CannotRaise | RequirementMiss::CannotOpen(_) => error,
+            RequirementMiss::CannotRaise
+            | RequirementMiss::HiddenBlock
+            | RequirementMiss::CannotOpen(_) => error,
             RequirementMiss::SafetyRaise => error.with_safety_preparation_error(
                 "Click could not raise the generated statement safety obligation",
             ),
@@ -835,6 +861,8 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     index,
                     reason: if requirement.statement_safety {
                         RequirementMiss::SafetyRaise
+                    } else if is_about_hidden_block(requirement) {
+                        RequirementMiss::HiddenBlock
                     } else {
                         RequirementMiss::CannotRaise
                     },

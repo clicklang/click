@@ -89,6 +89,17 @@ impl OpenedExtent {
 /// in the state the body was evaluated in.
 type BodyClause = (bool, Resource);
 
+/// [`opened_key`], or `None` when `resource` hides a pointer. Its description
+/// does not say what it covers, since instances with equal arguments can hide
+/// different pointers, so no fact is stated about it.
+fn stated_key(
+    resource: &Resource,
+    definitions: &[CompositeResourceDefinition],
+) -> Option<OpenedKey> {
+    opened_key(resource)
+        .filter(|(name, _)| !crate::kernel::declared_resource_hides_pointer(name, definitions))
+}
+
 fn opened_key(resource: &Resource) -> Option<OpenedKey> {
     match resource.undescribed() {
         Resource::Composite { name, arguments } => Some((name, arguments)),
@@ -170,7 +181,7 @@ impl ExecutionState {
         definitions: &[CompositeResourceDefinition],
     ) {
         self.keep_held_since_over_rewrite(before);
-        let Some(key) = opened_key(resource) else {
+        let Some(key) = stated_key(resource, definitions) else {
             return;
         };
         let described = resource.described_in(definitions, &before.description());
@@ -204,7 +215,7 @@ impl ExecutionState {
         assumptions: &PureFactContext,
     ) -> Vec<Proposition> {
         self.keep_held_since_over_rewrite(before);
-        let Some((key, opened)) = opened_key(resource).and_then(|key| {
+        let Some((key, opened)) = stated_key(resource, definitions).and_then(|key| {
             before
                 .opened_extent(&key)
                 .cloned()

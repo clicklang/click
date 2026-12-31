@@ -763,6 +763,7 @@ impl FunctionContractInterface {
             opaque_contract_supported: true,
             composite_resource_definitions: Default::default(),
             composite_definitions_need_entry_cases: false,
+            composite_definitions_hide_pointers: false,
             ordinary_abstract_families: Arc::default(),
             predicate_unfoldings: Vec::new(),
             predicate_unfolding_clauses: PredicateUnfoldingClauses::default(),
@@ -1926,6 +1927,7 @@ impl ProgramFunction {
         let interface = Arc::make_mut(&mut self.contract_interface);
         interface.resource_requires = requires;
         interface.resource_ensures = ensures;
+        mark_hidden_pointers(interface);
         let rule =
             super::super::functions::SummaryResourceTransferRule::compile(&self.contract_interface);
         Arc::make_mut(&mut self.contract_interface).resource_transfer_rule = Arc::new(rule);
@@ -2020,6 +2022,7 @@ impl ProgramFunction {
 
     pub fn with_resource_constructors(mut self, constructors: Vec<ResourceSpec>) -> Self {
         Arc::make_mut(&mut self.contract_interface).resource_constructors = constructors;
+        mark_hidden_pointers(Arc::make_mut(&mut self.contract_interface));
         self
     }
 
@@ -2170,7 +2173,9 @@ impl ProgramFunction {
     ) -> Self {
         let interface = Arc::make_mut(&mut self.contract_interface);
         interface.composite_definitions_need_entry_cases = prepared.need_entry_cases;
+        interface.composite_definitions_hide_pointers = prepared.hide_pointers;
         interface.composite_resource_definitions = Arc::clone(&prepared.definitions);
+        mark_hidden_pointers(interface);
         let rule =
             super::super::functions::SummaryResourceTransferRule::compile(&self.contract_interface);
         Arc::make_mut(&mut self.contract_interface).resource_transfer_rule = Arc::new(rule);
@@ -2638,6 +2643,9 @@ impl CompositeResourceDefinition {
             contains_mutex_authority: false,
             has_a_view: false,
             nests_a_view: false,
+            hides_pointer: false,
+            nests_a_named_hidden_block: false,
+            hides_its_own_block: false,
             authorized: false,
             reaches_population: false,
             may_own_allocation: false,
@@ -2648,6 +2656,7 @@ impl CompositeResourceDefinition {
             owns_an_abstract_resource: false,
             footprint_reads_memory: true,
             footprint_reads_only_owned_cells: false,
+            held_footprint_is_fixed: false,
             shown_arguments: Vec::new(),
             facts_claim_liveness: false,
             contains,
@@ -3082,6 +3091,38 @@ impl CompositeResourceDefinition {
     /// an allocation, or an abstract resource a call moved one into.
     pub(crate) fn may_hide_a_block(&self) -> bool {
         self.may_own_allocation || self.owns_an_abstract_resource
+    }
+
+    /// Whether the body itself hides a pointer, and an instance can own a block
+    /// that is not at a place the body says without that pointer, as
+    /// `allocation(b->p, 4)` does. Asked once, for the `hides_its_own_block`
+    /// field.
+    pub(crate) fn hides_a_block_of_its_own(&self) -> bool {
+        let at_a_said_place = |spec: &ResourceSpec| match spec.term() {
+            ResourceTerm::Memory(_) => true,
+            ResourceTerm::Token {
+                name, arguments, ..
+            } if name == ResourceFact::ALLOCATION_RESOURCE_NAME => {
+                arguments.iter().all(|argument| {
+                    crate::instrumentation::record_deterministic_work(1);
+                    let SpecExpression::ProgramExpression(argument) = argument else {
+                        return false;
+                    };
+                    let mut names = std::collections::BTreeSet::new();
+                    crate::kernel::termination::collect_program_expression_variables(
+                        argument, &mut names,
+                    );
+                    (self.witnesses.iter()).all(|witness| !names.contains(witness.binding_name()))
+                })
+            }
+            _ => false,
+        };
+        self.may_own_allocation
+            && !self.witnesses.is_empty()
+            && !(self.matched.is_none()
+                && self.payloads.is_none()
+                && self.children.is_empty()
+                && self.contains.iter().all(at_a_said_place))
     }
 
     pub fn is_thread_confined(&self) -> bool {
@@ -6926,6 +6967,51 @@ impl PopulationEnsureMarks {
 pub struct PreparedCompositeResourceDefinitions {
     definitions: Arc<[CompositeResourceDefinition]>,
     need_entry_cases: bool,
+    hide_pointers: bool,
+}
+
+/// Whether `name` is a resource of `definitions`, sorted by name, that hides a
+/// pointer, in its body or in a resource its body owns.
+pub fn declared_resource_hides_pointer(
+    name: &str,
+    definitions: &[CompositeResourceDefinition],
+) -> bool {
+    definitions
+        .binary_search_by(|definition| {
+            crate::instrumentation::record_deterministic_work(1);
+            definition.name().cmp(name)
+        })
+        .is_ok_and(|index| definitions[index].hides_pointer)
+}
+
+fn clause_hides_pointer(
+    clause: &ResourceSpec,
+    definitions: &[CompositeResourceDefinition],
+) -> bool {
+    clause.family() == ResourceFamily::Composite
+        && clause
+            .declared_name()
+            .is_some_and(|name| declared_resource_hides_pointer(name, definitions))
+}
+
+/// Mark the `clauses` that name a resource of `definitions`, sorted by name,
+/// whose body hides a pointer.
+pub fn mark_clauses_hiding_pointers(
+    clauses: &mut [ResourceSpec],
+    definitions: &[CompositeResourceDefinition],
+) {
+    for clause in clauses {
+        clause.hides_pointer = clause_hides_pointer(clause, definitions);
+    }
+}
+
+/// Mark the contract clauses that name a resource hiding a pointer, once both
+/// the clauses and the definitions are there.
+fn mark_hidden_pointers(interface: &mut FunctionContractInterface) {
+    let definitions = &interface.composite_resource_definitions;
+    mark_clauses_hiding_pointers(&mut interface.resource_requires, definitions);
+    mark_clauses_hiding_pointers(&mut interface.resource_ensures, definitions);
+    mark_clauses_hiding_pointers(&mut interface.resource_constructors, definitions);
 }
 
 impl PreparedCompositeResourceDefinitions {
@@ -6946,9 +7032,13 @@ impl PreparedCompositeResourceDefinitions {
                     .iter()
                     .any(|clause| clause.guard().is_some())
         });
+        let hide_pointers = definitions
+            .iter()
+            .any(|definition| definition.hides_pointer);
         Self {
             definitions: definitions.into(),
             need_entry_cases,
+            hide_pointers,
         }
     }
 }

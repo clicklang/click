@@ -4726,8 +4726,8 @@ void inspect(struct node* p) {
     owns chain(p);
 } by {
     step();
-    have exists (tail: struct node*) { contains(chain(p), chain(tail)) } by {
-        let child = obtain(exists (next: struct node*) { contains(chain(p), chain(next)) });
+    have exists (tail: struct node*) { aligned(tail, 8) and p->word == address(tail) + (p->word & 1u64) and ((p->word & ~1u64) as (struct node*)) == tail } by {
+        let child = obtain(exists (next: struct node*) { aligned(next, 8) and p->word == address(next) + (p->word & 1u64) and ((p->word & ~1u64) as (struct node*)) == next });
         witness(child);
         close();
     }
@@ -4742,8 +4742,8 @@ pass
         assert!(
             records.iter().any(|row| {
                 row[4] == "step"
-                    && row[2] == "exists/ResourceContains"
-                    && row[7].contains("contains(chain(p), chain(next))")
+                    && row[2].starts_with("exists/and/")
+                    && row[7].starts_with("exists (next: struct node*) { aligned(next, 8)")
             }),
             "{records:#?}"
         );
@@ -4768,20 +4768,20 @@ void inspect(struct node* p) {
     owns chain(p);
 } by {
     unfold(chain(p));
-    have contains(chain(p), chain(chain(p).next)) by close();
+    have aligned(chain(p).next, 8) by close();
     fold(chain(p));
 }
 "#;
         let lines = capture(|| {
             crate::surface::verify_c_sources(source, &[("inspect.c", c)]).unwrap();
         });
-        let containment = lines
+        let named = lines
             .iter()
             .map(|line| line.split('\t').collect::<Vec<_>>())
-            .find(|fields| fields[2] == "ResourceContains");
-        let containment = containment.unwrap_or_else(|| panic!("{lines:#?}"));
-        assert_eq!(containment[0], "same", "{containment:#?}");
-        assert_eq!(containment[7], "contains(chain(p), chain(chain(p).next))");
+            .find(|fields| fields[4] == "have" && fields[7].contains("chain(p).next"));
+        let named = named.unwrap_or_else(|| panic!("{lines:#?}"));
+        assert_eq!(named[0], "same", "{named:#?}");
+        assert_eq!(named[7], "aligned(chain(p).next, 8)");
     }
 
     #[test]
@@ -4989,7 +4989,92 @@ void advance(struct holder* list) {
     }
 
     #[test]
-    fn observing_a_private_child_publishes_an_existential_containment_fact() {
+    fn a_call_that_frees_a_hidden_block_states_only_what_its_caller_can_name() {
+        let c = "void end(int *x, unsigned long w, unsigned long v);\n\
+                 void inspect(int *x, unsigned long w, unsigned long v) { end(x, w, v); }\n";
+        let source = r#"
+resource box(x: int32*, w: uint64, v: uint64) {
+    let q: int32* where w == address(q);
+    owns allocation(q, 4);
+    owns q[0..1];
+    fact q == x;
+    fact address(q) < v or v == 0u64;
+}
+verifying "inspect.c";
+extern void end(int32* x, uint64 w, uint64 v) { consumes box(x, w, v); }
+void inspect(int32* x, uint64 w, uint64 v) {
+    consumes box(x, w, v);
+    ensures w == address(x);
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[("inspect.c", c)]).unwrap();
+        });
+        assert!(
+            lines.iter().any(|line| line.contains("address(x)")),
+            "{lines:#?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .all(|line| line.starts_with("same\t") && !line.contains("<pointer A>")),
+            "{lines:#?}"
+        );
+    }
+
+    #[test]
+    fn a_call_ties_a_freed_hidden_block_to_what_its_caller_can_name() {
+        let c = "struct box { int *p; };\n\
+                 void end(struct box *b);\n\
+                 int cell(struct box *b) { end(b); return 0; }\n\
+                 void ends(int *x);\n\
+                 int displaced(int *x) { ends(x); return 0; }\n\
+                 void both(int *x, int *y);\n\
+                 int two(int *x, int *y) { both(x, y); return 0; }\n";
+        let source = r#"
+verifying "inspect.c";
+resource held(b: struct box*) {
+    let q: int32* where b->p == q;
+    owns b->p;
+    owns q[0..1];
+    owns allocation(q, 4);
+}
+resource middle(x: int32*) {
+    let q: int32* where q + 1 == x;
+    owns q[0..2];
+    owns allocation(q, 8);
+}
+resource named_twice(x: int32*, y: int32*) {
+    let r: int32* where r == x;
+    let q: int32* where q == r;
+    fact r == y;
+    owns q[0..1];
+    owns allocation(q, 4);
+}
+extern void end(struct box* b) { consumes held(b); }
+int32 cell(struct box* b) { consumes held(b); }
+extern void ends(int32* x) { consumes middle(x); }
+int32 displaced(int32* x) { consumes middle(x); }
+extern void both(int32* x, int32* y) { consumes named_twice(x, y); }
+int32 two(int32* x, int32* y) { consumes named_twice(x, y); }
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[("inspect.c", c)]).unwrap();
+        });
+        assert!(
+            lines.iter().any(|line| line.contains("y == x")),
+            "{lines:#?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .all(|line| line.starts_with("same\t") && !line.contains("<pointer A> ==")),
+            "{lines:#?}"
+        );
+    }
+
+    #[test]
+    fn observing_a_private_child_publishes_its_existential_body_fact() {
         let c = r#"
 struct node { unsigned long word; };
 void inspect(struct node *p) { }
@@ -5011,9 +5096,9 @@ void inspect(struct node* p) {
     ensures 1 == 1;
 } by {
     observe(chain(p));
-    have exists (child: struct node*) { contains(chain(p), chain(child)) } by close();
-    let child = obtain(exists (link: struct node*) { contains(chain(p), chain(link)) });
-    have contains(chain(p), chain(child)) by close();
+    have exists (child: struct node*) { aligned(child, 8) and p->word == address(child) + (p->word & 1) and ((p->word & ~1) as (struct node *)) == child } by close();
+    let child = obtain(exists (link: struct node*) { aligned(link, 8) and p->word == address(link) + (p->word & 1) and ((p->word & ~1) as (struct node *)) == link });
+    have aligned(child, 8) by close();
 }
 "#;
         let lines = capture(|| {
@@ -5024,9 +5109,9 @@ void inspect(struct node* p) {
                 lines.iter().any(|line| {
                     let fields = line.split('\t').collect::<Vec<_>>();
                     fields[0] == "same"
-                        && fields[2] == "exists/ResourceContains"
+                        && fields[2].starts_with("exists/and/")
                         && fields[4] == tactic
-                        && fields[7].contains("contains(chain(p), chain(")
+                        && fields[7].contains("aligned(")
                 }),
                 "{lines:#?}"
             );

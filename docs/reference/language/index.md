@@ -3543,6 +3543,127 @@ symbolic pointer constrained by the `where` fact, and the program's own cast
 binds it to the recorded origin of the word the `where` fact relates it to, so
 after `node->word = (unsigned long)tail;` the witness is `tail`. A word with no
 recorded origin cannot fold, and the diagnostic names the missing body fact.
+The origin is used only when the `where` equation holds of it, tag included:
+knowing `w == address(q)` does not make `q` the witness of
+`w == address(cell) + n[0]` (`mdtests/a_witness_takes_a_recorded_origin_only_with_the_bodys_tag_rejected.md`).
+Unfolding never uses it, since two pointers can have one address
+(`mdtests/a_witness_is_not_the_pointer_its_word_was_made_from_rejected.md`): state
+`cell == p` in the body when the resource's reader needs the pointer itself.
+
+Where the body states `b->p == q` and another pointer was stored in `b->p` while
+the resource was open, folding takes the pointer stored there
+(`mdtests/two_owners_fold_again_after_their_blocks_are_swapped.md`).
+
+Folding a resource and unfolding it again finds the same witness
+(`mdtests/a_witness_stays_the_same_until_the_resource_is_replaced.md`). The
+witness is a new pointer after anything that could have replaced that resource: a
+call whose contract takes it, alone or inside another resource, a lock, a thread's
+join, or a branch with an arm that folded it or handed it over
+(`mdtests/a_witness_is_new_after_a_call_that_returns_the_resource_rejected.md`).
+Calls, branches and `with` blocks that take only other resources keep it
+(`mdtests/a_hidden_pointer_stays_the_same_beside_another_resource.md`). A resource
+with a `field` promises less: its witness can also be new after a store, a branch
+or a `with` block about something else. A witness is also new after two constructs
+that need not have replaced the resource:
+
+- a loop that owns the resource, or has no `owns` clause. A loop that owns only
+  memory, abstract resources or other resources keeps the witness
+  (`mdtests/a_loop_that_lends_only_memory_leaves_a_hidden_pointer_alone.md`), and
+  an invariant such as `b->p == x` carries it over any loop
+  (`mdtests/a_saved_pointer_is_usable_while_its_box_keeps_the_block.md`);
+- a `branch` whose `ensuring` lists the resource, even when no arm folded it.
+
+A named resource whose body hides a pointer and can own an allocation cannot be
+given to a call, which could not record the block as freed
+(`mdtests/a_call_given_a_named_resource_that_hides_a_block_rejected.md`). Give it
+the parts, or a resource without a name. It can be given when its body, without
+`match`, owns only memory and allocations at places written without the hidden
+pointer, such as `allocation(o->p, 4)`
+(`mdtests/a_pointer_stays_usable_after_a_call_that_keeps_a_block_beside_a_witness.md`).
+
+A witness that is new may still be the block an earlier pointer is into, and
+nothing says which. All that a call or a loop is given may be in each resource it
+gives back. So when the block ends, by a `free`, a call or a loop's passes, every
+pointer saved from any of them may no longer be used. A call
+given `bx(b)` may free its block and leave another there, so `x = b->p; look(b);`
+leaves `x` unusable unless the contract of `look` says that the block stayed, as
+`ensures b->p == old(b->p)` does. After `x = b->p; look(b); end(b);`, where `end`
+frees the block, `x` is refused in either case
+(`mdtests/a_saved_pointer_is_freed_with_its_box_after_the_box_was_lent_rejected.md`).
+So is it after `look(b, c); end(c);`, after `drop(b->p)`, and after an `end` of a
+resource that `bx(b)` was in. A pointer stays usable when
+
+- the function still holds memory there;
+- a contract that both resources went through, or an invariant, says which of
+  them has the block, as `ensures b->p == old(b->p)` does, and that one is still
+  held;
+- the block that ends is in a resource that was folded and never lent, or came
+  from a call given no hidden block.
+
+After a loop whose body may free it, `x` may not be used unless an invariant ties
+it to the resource
+(`mdtests/a_saved_pointer_may_be_freed_in_a_loop_rejected.md`).
+
+When a body and the function each tie a pointer to the same integer, as
+`w == address(q) + 1u64` and `w == address(x) + 4u64` do, `x` may be into the
+hidden block and is not used once that ends, even where the tags would put it
+outside
+(`mdtests/a_pointer_beside_the_block_a_tagged_word_carries_is_not_used_after_a_call.md`).
+A call is not given units of a resource, such as `2 of part(x)`, that hides a block
+and owns only part of its memory while the caller keeps ownership of anything else
+(`mdtests/a_call_is_not_given_units_that_own_part_of_a_hidden_block.md`).
+
+To keep the witness, unfold the resource before the loop or the branch, own what
+it holds across, and fold it afterwards.
+
+Resources that bind a witness are separate instances even when their arguments
+are equal: each `r(0)` has its own pointer, and folding one inside another
+resource keeps it (`mdtests/two_instances_with_equal_arguments_each_keep_their_pointer.md`),
+unless that resource has a `field`: unfolding one with a field gives each
+resource nested in it a new pointer.
+Two of them never have equal witnesses by their arguments alone
+(`mdtests/two_instances_received_with_equal_arguments_hide_different_pointers_rejected.md`).
+`unfold(r(0))` opens the last one folded or received
+(`mdtests/the_last_folded_of_two_equal_instances_opens_first.md`), and a contract
+that names them, `consumes s: r(0); consumes t: r(0);`, lets the proof choose
+(`mdtests/a_name_chooses_which_of_two_equal_instances_opens.md`). A call that
+views one of them can change which is last, so name them where it matters. The same holds
+for a resource whose body owns one that binds a witness, at any depth
+(`mdtests/two_equal_resources_keep_the_pointers_nested_in_them.md`). Units held
+as a count, `3 of r(0)`, have no order: `unfold(r(0))` takes one out, whose
+witness is a new pointer (`mdtests/one_of_several_units_opens_and_closes.md`).
+
+A call that may free the block at a witness leaves unusable each pointer that the
+body may mean by the witness. The body may leave that open: under a condition, in
+an `or`, or with a choice, as `fact n == 1 implies q == x`, `fact q == x or q == y`
+and `fact q == (if n == 1 { x } else { y })` do. Where the facts at the call do not
+decide it, `x` may not be used after the call, whatever is learned later
+(`mdtests/a_pointer_a_condition_may_mean_is_not_used_after_a_call.md`), unless the
+caller still owns or views memory there
+(`mdtests/a_pointer_the_caller_still_owns_is_not_the_one_a_call_freed.md`).
+To use it where it is another pointer, decide that before the call. For a condition,
+use a proof `if n == 1 { ... } else { ... }`
+(`mdtests/a_hidden_block_named_under_a_condition_may_be_freed_once_it_is_decided.md`).
+For the witness itself, unfold the resource, use a proof `if` on the witness, and
+fold it again
+(`mdtests/a_hidden_block_that_is_one_of_two_may_be_freed_once_it_is_known_which.md`).
+
+A `separate`, `contains`, or `viewable` proposition cannot name such a resource,
+by its arguments or by an instance name, nor a resource that owns or views one.
+Neither says what the resource covers, and a fact about it would still be there
+after it was folded around another pointer
+(`mdtests/a_separation_fact_does_not_outlive_a_refold_rejected.md`,
+`mdtests/a_named_resource_does_not_keep_a_fact_about_its_nested_pointer.md`).
+This holds in a proof, contract, loop invariant, predicate, theorem, or body
+`fact`, and refuses true facts too
+(`mdtests/one_of_two_equal_resources_contains_what_it_opened_rejected.md`). Open
+the resource and name what it holds:
+
+<!-- verified-example: mdtests/a_cell_taken_out_of_a_resource_that_hides_its_pointer_is_separate.md -->
+```click
+let { q: x } = unfold(holds(0));
+have separate(cell(x), memory(*b)) by close();
+```
 
 A resource parameter serves the same purpose when the packed pointer is already
 named by the caller. `rb_at(p, parent)` in

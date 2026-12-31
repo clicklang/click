@@ -50,9 +50,10 @@ impl PreparedContractEntryCases {
     pub(crate) fn retain_closing_footprint(
         &self,
         transfer: &crate::kernel::functions::CheckedBoundaryResourceTransfer,
+        held: &ResourceContext,
         assumptions: &PureFactContext,
     ) {
-        let footprint = RetainedClosingFootprint::from_transfer(transfer, assumptions);
+        let footprint = RetainedClosingFootprint::from_transfer(transfer, held, assumptions);
         let _ = self.closing_footprint.set(footprint);
     }
 }
@@ -1929,6 +1930,7 @@ fn program_function_contract_entry_facts(
             &error,
         )
     })?;
+    let required_resources = required_resources.supplied_by(entry_state.resources());
     for bound in body_quantities {
         assumptions = entry_facts.assume(
             assumptions,

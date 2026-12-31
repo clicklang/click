@@ -256,8 +256,10 @@ fn unsupported_existentials_refuse_and_migrated_failures_do_not_retry() {
     );
 }
 
+/// A returned word that equals `address(hidden)` does not say that the callee
+/// closed the body with `hidden`: another pointer can have the same address.
 #[test]
-fn existential_binding_retains_the_recorded_word_origin() {
+fn existential_binding_does_not_take_the_recorded_word_origin() {
     let facts = PureFactContext::new();
     let pointer = Address::symbolic(Variable(8_850_010));
     let hidden = Address::symbolic(Variable(8_850_011));
@@ -293,11 +295,14 @@ fn existential_binding_retains_the_recorded_word_origin() {
         &facts,
     );
     let body = bodies.get(source).unwrap();
+    let [ProgramValue::Pointer(witness)] = body.witnesses[&source].as_slice() else {
+        panic!("one pointer witness");
+    };
+    assert_ne!(witness.address(), &hidden);
     assert_eq!(
-        body.witnesses[&source],
-        vec![crate::kernel::test_terms::int32_pointer(hidden.clone())]
+        body.transfers[1].fact,
+        owner(witness.address().clone(), 0, 1)
     );
-    assert_eq!(body.transfers[1].fact, owner(hidden, 0, 1));
 }
 
 #[test]

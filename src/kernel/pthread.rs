@@ -1025,7 +1025,7 @@ fn join_paths(
                 super::threads::JoinRuntimeAssumption::ValidJoinSucceeds,
                 &current,
             ) {
-                Ok((next, returned)) => {
+                Ok((mut next, returned)) => {
                     call_result = Some(super::primitives::CallReturn {
                         value: ProgramValue::int32_literal(0).into(),
                         completions: returned.map(|worker| {
@@ -1033,6 +1033,9 @@ fn join_paths(
                             [Some(worker.result)].into()
                         }),
                     });
+                    // The worker may have closed a resource it returns with
+                    // other witnesses.
+                    next.renew_witness_names();
                     StatementOutcome::Normal(Box::new(next))
                 }
                 Err(error) => StatementOutcome::RuntimeError(error),

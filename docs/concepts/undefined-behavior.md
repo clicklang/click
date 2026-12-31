@@ -259,6 +259,19 @@ converted. Write `ensures result == x` where it holds
 holds after a loop whose passes make such a call
 (`mdtests/a_pointer_is_not_usable_after_a_loop_that_may_replace_its_block.md`).
 
+A local that a loop body assigns is not tied to what it took there. After
+`while (i < n) { x = p; i = i + 1; }` and `free(p)`, `x` is not refused, which is a
+known unsound gap. It is the same when `x` took the pointer from a box, and a
+call or a later loop then frees or lends the block, and also under an invariant
+that only says `x == w or x == p`.
+
+The call may also give back a resource that owns a block through a pointer its
+body binds, as `pool(7)` does with
+`let q: int32* where 0 == 0; owns allocation(q, 4);`. Then `x` is refused after the
+call (`mdtests/a_block_a_call_may_have_hidden_is_not_used_after_it.md`)
+unless the contract says that the resource holds it, as `ensures b->p == x` does
+(`mdtests/a_block_a_call_hid_is_usable_after_it.md`).
+
 Where branches join, or a loop with several ways out ends, a local that holds a
 different pointer on each path may be any of them. It is freed once one of those
 is, unless this path knows that the two differ, as inside `if (z != p)`
@@ -559,15 +572,12 @@ This does not yet cover:
   resource owns memory through a witness (`let t: … where`). Otherwise the use is refused
   (`mdtests/a_pointer_a_call_returned_is_not_usable_after_another_replaces_its_block.md`);
 - a pointer saved from a cell of a resource that names its block through a witness,
-  when a call, a loop or a joined worker may free the block and no `where` or `fact`
-  equates the witness, or the witness plus or minus a constant, with a value read from
-  the resource outside an `or` and a cast. With `let q: int32* where b->p == q` the
-  use is refused
-  (`mdtests/a_call_may_replace_a_block_its_resource_names_by_a_witness.md`).
-  A resource that owns its allocation at an offset from such a witness, as
-  `owns allocation(q - 1, 8);` does, cannot be read after the call and is refused even
-  in a correct program. Name the block by the cell, `owns allocation(b->p, 8);`
-  (`mdtests/a_witness_block_owned_through_its_cell_survives_a_call_that_may_replace_it.md`);
+  when a call, a loop or a joined worker may free the block and the resource states
+  the link between the two only by `exists`, `forall`, a function or address
+  arithmetic. With `let q: int32* where b->p == q` the use is refused
+  (`mdtests/a_call_may_replace_a_block_its_resource_names_by_a_witness.md`), and
+  also when the equality is under a condition or in an `or`
+  (`mdtests/a_pointer_an_or_may_mean_is_not_used_after_a_loop.md`);
 - a use of a pointer in the pass that frees its block, when the pass then returns
   from the function and frees the block through another local, one that the loop
   assigns;

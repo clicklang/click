@@ -258,6 +258,7 @@ mod contracts;
 pub use contracts::PreparedCompositeResourceDefinitions;
 pub use contracts::{InterfaceDifference, InterfacePart};
 pub(crate) use contracts::{MarkedEnsure, PopulationEnsureMarks};
+pub use contracts::{declared_resource_hides_pointer, mark_clauses_hiding_pointers};
 mod symbolic_layout;
 pub use symbolic_layout::{
     AccessExtent, LayoutOffset, LayoutSize, SymbolicField, SymbolicLayoutName,
@@ -482,7 +483,9 @@ pub use descriptor_values::{
 mod resource_fields;
 pub(crate) use resource_fields::ResourceFieldRoot;
 pub use resource_fields::StoredResourceField;
-pub use resource_fields::{ResourceFieldValue, ResourceFieldValues, ResourceMoment};
+pub use resource_fields::{
+    HeldInstance, InstanceMark, ResourceFieldValue, ResourceFieldValues, ResourceMoment,
+};
 mod resource_algebra;
 pub use resource_algebra::coalesce_written_resource_descriptions;
 #[cfg(any(test, feature = "test-support"))]
@@ -7132,6 +7135,8 @@ pub struct FunctionContractInterface {
     /// Shape summary built with the registered definitions. Substitution
     /// changes operands without changing guard presence or recursion.
     pub(crate) composite_definitions_need_entry_cases: bool,
+    /// Whether any registered definition hides a pointer.
+    pub(crate) composite_definitions_hide_pointers: bool,
     /// Sorted names of the abstract families that are not `authorized`.
     /// Abstract families have no definition here, so only a name on this list
     /// is known to take no part in population accounting.
@@ -7493,6 +7498,20 @@ pub struct CompositeResourceDefinition {
     /// depth. The body's own `views` clauses do not count. Computed when
     /// definitions are installed.
     pub(super) nests_a_view: bool,
+    /// Whether the body binds a pointer its arguments do not say, or owns a
+    /// resource that does, at any depth. Two such resources with equal
+    /// arguments are different instances. Computed when definitions are
+    /// installed.
+    pub(super) hides_pointer: bool,
+    /// Whether the body owns, at any depth, a named resource whose own body
+    /// hides a pointer and can own an allocation. A call does not open a named
+    /// resource, so it could not name the block it may free. Computed when
+    /// definitions are installed.
+    pub(super) nests_a_named_hidden_block: bool,
+    /// Whether the body itself hides a pointer and an instance can own a block
+    /// at a place only that pointer says. Computed when definitions are
+    /// installed.
+    pub(super) hides_its_own_block: bool,
     /// Declared `authorized resource`: only these families take part in
     /// population accounting.
     pub(super) authorized: bool,
@@ -7531,6 +7550,10 @@ pub struct CompositeResourceDefinition {
     /// owns, so that nothing can change it while the instance is held folded.
     /// Computed with `footprint_reads_memory`.
     pub(super) footprint_reads_only_owned_cells: bool,
+    /// The same, taking a pointer the body hides as given: one held instance
+    /// keeps the pointers it hides. Nothing in such a body, at any depth, is a
+    /// `views`, so whatever it shows is memory the instance owns.
+    pub(super) held_footprint_is_fixed: bool,
     /// By argument position, whether owning a folded instance shows that
     /// pointer argument live or null. Computed when definitions are installed
     /// (`owned_footprint_reach`).
@@ -13583,6 +13606,11 @@ impl std::fmt::Debug for PredicateCountPermissions {
 
 type ResourceEntryId = u64;
 type ResourceEntryIds = PersistentSet<ResourceEntryId>;
+
+/// Which held instances a run of clauses has taken: for each fact, the last
+/// entry taken. Entries are taken from the newest down.
+#[derive(Default)]
+pub struct TakenInstances(BTreeMap<ResourceFact, ResourceEntryId>);
 type ResourceOccurrenceIds = PersistentSet<ResourceOccurrenceId>;
 
 /// Identity of an owned resource occurrence, distinct from local entry IDs.
@@ -14041,7 +14069,8 @@ struct InstanceConsumptions {
     witnesses: PersistentMap<Variable, crate::persistent::PersistentSet<(InstanceId, String)>>,
 }
 
-fn resource_witness_pointer(address: &Address) -> Option<Variable> {
+/// The variable naming a pointer a resource body hides, for the pointer itself.
+pub(in crate::kernel) fn resource_witness_pointer(address: &Address) -> Option<Variable> {
     let (AddressBase::Symbolic(variable), OffsetView::Constant(0)) =
         (&address.base, address.offset.view())
     else {
@@ -14100,6 +14129,9 @@ pub(super) struct ResourceContextIndex {
     /// Exclusive occurrence identities: named instances and conditional loop
     /// guard custody. Shape/pointer indexes below contain only named instances.
     pub(super) instances: PersistentMap<InstanceId, ResourceEntryIds>,
+    /// The owned composite each instance identity names. No two entries share
+    /// an identity.
+    pub(super) held_instances: PersistentMap<HeldInstance, ResourceEntryId>,
     /// Only duplicated or malformed mutex authority atoms need a validity check.
     pub(super) suspect_mutex_authorities: PersistentMap<Resource, ()>,
     pub(super) invalid_mutex_authority_access: PersistentMap<Resource, usize>,
@@ -15892,6 +15924,9 @@ pub struct ResourceSpec {
     /// Source spellings for declared-resource arguments, used only when an
     /// argument cannot be evaluated. They do not affect contract identity.
     source_arguments: Option<Arc<[String]>>,
+    /// The clause names a resource whose definition hides a pointer. Read off
+    /// the definitions when they are installed, so no part of equality.
+    pub(in crate::kernel) hides_pointer: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -16027,6 +16062,7 @@ impl ResourceSpec {
         let spec = Self {
             term,
             cell_layout: None,
+            hides_pointer: false,
             authority_binding: None,
             resource_arguments: Arc::from([]),
             access,
@@ -17544,7 +17580,7 @@ impl KernelProposition {
     }
 
     /// The two ranges of a separation between two memory resources.
-    pub(crate) fn memory_separation(&self) -> Option<(&MemoryRange, &MemoryRange)> {
+    pub fn memory_separation(&self) -> Option<(&MemoryRange, &MemoryRange)> {
         match self {
             Self::ResourceSeparate { left, right } => match (&**left, &**right) {
                 (Resource::Memory(left), Resource::Memory(right)) => Some((left, right)),

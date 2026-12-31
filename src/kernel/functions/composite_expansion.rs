@@ -72,6 +72,10 @@ pub(super) fn expand_composite_resource_tree(
     if !context.facts().contains(composite) {
         return Ok(context.clone());
     }
+    // One fact stands for the instance here, so its body, its relations and
+    // its facts name the same pointers.
+    let identified = context.identified(composite, None);
+    let composite = &identified;
     let Resource::Composite { name, .. } = composite.resource() else {
         return Ok(context.clone());
     };
@@ -93,13 +97,32 @@ pub(super) fn expand_composite_resource_tree(
         at,
         assumptions,
     )?;
-    if expanded.facts().contains(composite) {
+    // The body stayed closed when this very instance is still held; an equal
+    // one beside it says nothing about this one.
+    let still_closed = match composite.owned_held_instance() {
+        Some(instance) => expanded.holds_instance(instance),
+        None => expanded.facts().contains(composite),
+    };
+    if still_closed {
         return Ok(expanded);
     }
     composites.push(composite.clone());
     let mut child_ancestors = ancestors.to_vec();
     child_ancestors.push(name.clone());
-    for child in children {
+    for (index, mut child) in children.into_iter().enumerate() {
+        // A child counted by a term is an instance of its own once the count
+        // is known to be one. Every reading of this body names it the same,
+        // apart from the children the clauses count by a literal.
+        let identity = composite
+            .owned_held_instance()
+            .filter(|_| {
+                matches!(child.resource(), Resource::Composite { .. })
+                    && child.owned_quantity() != Some(1)
+            })
+            .map(|outer| outer.inside(definition.contains().len() + index));
+        if let Some((held, unit)) = expanded.with_known_unit(&child, identity, assumptions) {
+            (expanded, child) = (held, unit);
+        }
         if matches!(child.resource(), Resource::Composite { .. }) {
             expanded = expand_composite_resource_tree(
                 &expanded,
@@ -282,7 +305,9 @@ fn expand_composite_body_propositions_at_state(
             let mut relations = vec![Proposition::ResourceComposition(child_context)];
             let described = state.description();
             for child in children {
-                if let Some(owned) = child.owned_resource() {
+                if let Some(owned) = child.owned_resource()
+                    && containment_can_be_stated(composite.resource(), owned, definitions)
+                {
                     relations.push(Proposition::ResourceContains {
                         parent: Box::new(
                             composite.resource().described_in(definitions, &described),
@@ -397,8 +422,9 @@ pub(in crate::kernel) fn checked_evaluate_resource_population_fact_propositions(
             })?;
         bind_composite_witnesses(
             definition,
-            &arguments.native_values(),
+            &arguments,
             &mut population_state,
+            WitnessedBody::Held,
             assumptions,
         )
         .ok_or_else(|| internal("could not bind the resource witnesses"))?;
@@ -629,12 +655,12 @@ fn composite_resource_relation_propositions(
         .locals
         .bind_resource_parameters(definition.parameters(), arguments)
         .ok()?;
-    let held = state.resources().clone();
     bind_composite_witness_values(
         definition,
-        &(arguments).native_values(),
+        arguments,
         &mut state,
-        Some(&held),
+        WitnessedBody::Held,
+        None,
         assumptions,
         None,
         anonymous_witnesses,
@@ -701,6 +727,9 @@ fn composite_resource_relation_propositions(
         propositions.push(Proposition::ResourceComposition(child_context));
     }
     for child in &children {
+        if !containment_can_be_stated(composite.resource(), child, definitions) {
+            continue;
+        }
         propositions.push(Proposition::ResourceContains {
             parent: Box::new(composite.resource().described_in(definitions, described)),
             child: Box::new(child.described_in(definitions, described)),
@@ -734,8 +763,9 @@ pub(in crate::kernel) fn evaluate_composite_resource_memory_ranges(
         .ok()?;
     bind_composite_witnesses(
         definition,
-        &(arguments).native_values(),
+        arguments,
         &mut state,
+        WitnessedBody::Held,
         assumptions,
     )?;
     let mut budget = ExecutionBudget::beside_live_state();
@@ -984,12 +1014,12 @@ pub fn lower_composite_resource_required_facts(
         Resource::Composite { name, arguments } => (name, arguments),
         _ => unreachable!("the parameters were bound for a composite"),
     };
-    let held = state.resources().clone();
     bind_composite_witness_values(
         definition,
-        &arguments.native_values(),
+        arguments,
         &mut state,
-        Some(&held),
+        WitnessedBody::Described,
+        None,
         assumptions,
         None,
         None,
@@ -1087,6 +1117,7 @@ pub fn lower_composite_resource_contained(
                 index + 1
             )
         })?;
+        let child = identify_nested_instance(composite.instance_mark(), index, child, &state);
         state.resources = state
             .resources
             .clone()
@@ -1704,12 +1735,12 @@ fn bind_composite_resource_body<'d>(
     let Resource::Composite { name, arguments } = composite else {
         unreachable!("the parameters were bound for a composite");
     };
-    let held = state.resources().clone();
     bind_composite_witness_values(
         definition,
-        &arguments.native_values(),
+        arguments,
         &mut state,
-        Some(&held),
+        WitnessedBody::Described,
+        None,
         assumptions,
         None,
         None,
@@ -1775,9 +1806,10 @@ fn instantiate_composite_resource_facts_in_state(
         .ok()?;
     bind_composite_witness_values(
         definition,
-        &(arguments).native_values(),
+        arguments,
         &mut state,
-        Some(resources),
+        WitnessedBody::Held,
+        None,
         assumptions,
         None,
         anonymous_witnesses,

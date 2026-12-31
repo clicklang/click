@@ -2888,6 +2888,8 @@ fn evaluate_entry_resource_context(
         resource_environment,
         spec_definitions,
     )?;
+    let mut resource_specs = resource_specs;
+    crate::kernel::mark_clauses_hiding_pointers(&mut resource_specs, definitions);
     let mut assumptions = assumptions;
     let mut budget = ExecutionBudget::for_new_execution();
     let resource_error = |error: crate::kernel::RuntimeError| {
@@ -2975,6 +2977,9 @@ fn evaluate_entry_resource_context(
             diagnostic
         }
     })?;
+    // The entry facts were read from the provisional resources, so these are
+    // the same instances, hiding the same pointers.
+    let evaluated = evaluated.supplied_by(state.resources());
     let state = state.with_resource_context(evaluated);
     // The entry partition (`kernel::contract_entry_partition_facts`): this
     // contract's transferred memory clauses are separate from its borrowed

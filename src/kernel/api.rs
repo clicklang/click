@@ -2731,11 +2731,11 @@ pub fn composite_resource_witness_values(
 ) -> Option<Vec<ProgramValue>> {
     let (definition, arguments, mut state) =
         composite_witness_frame(composite, definitions, source)?;
-    super::functions::bind_composite_witnesses_with_held(
+    super::functions::bind_composite_witnesses(
         definition,
-        &arguments,
+        arguments,
         &mut state,
-        source.resources(),
+        super::functions::WitnessedBody::Described,
         &symbolic_witness_reads(assumptions),
     )
 }
@@ -2754,7 +2754,7 @@ pub fn undetermined_composite_resource_witnesses(
     };
     super::functions::undetermined_composite_witnesses(
         definition,
-        &arguments,
+        arguments,
         &mut state,
         source.resources(),
         &symbolic_witness_reads(assumptions),
@@ -2771,12 +2771,12 @@ fn symbolic_witness_reads(assumptions: &PureFactContext) -> PureFactContext {
 /// The definition of `composite`, its arguments, and the state its witnesses
 /// are read in.
 fn composite_witness_frame<'d>(
-    composite: &ResourceFact,
+    composite: &'d ResourceFact,
     definitions: &'d [CompositeResourceDefinition],
     source: &ExecutionState,
 ) -> Option<(
     &'d CompositeResourceDefinition,
-    Vec<AlgebraicValue>,
+    &'d ResourceArguments,
     ExecutionState,
 )> {
     let Resource::Composite { name, arguments } = composite.resource() else {
@@ -2799,7 +2799,7 @@ fn composite_witness_frame<'d>(
             parameter.program_type(),
         );
     }
-    Some((definition, arguments.native_values().to_vec(), state))
+    Some((definition, arguments, state))
 }
 
 pub fn program_assign(
@@ -4716,6 +4716,8 @@ fn program_function_entry_state_with(
     // entry representation. It is not the modular call ownership transfer.
     entry.instance_field_scope = caller_state.instance_field_scope.clone();
     entry.shared_opening = caller_state.shared_opening;
+    let given = entry.resources().clone();
+    entry.receive_instances(&given, &crate::kernel::program_point::InstanceOrigin::New);
     Ok(entry)
 }
 

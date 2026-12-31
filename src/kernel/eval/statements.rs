@@ -4119,14 +4119,21 @@ fn execute_program_heap_free_paths(
             ));
             continue;
         }
-        let earlier_names =
-            names_before_kept_calls(pointer.address(), &resources, &effective_assumptions);
+        // Read before the free records any of them, and not one of memory still held.
+        let earlier = state
+            .earlier_names_of(
+                [pointer.address().clone()],
+                &effective_assumptions,
+                &[&resources],
+                &resources,
+            )
+            .only(|name| !resources.holds_byte_at(name, &effective_assumptions));
         let (memory, pointer_frames) = working_memory
             .free_heap_block_and_owned_pointer_frames(
                 pointer.address(),
                 &effective_assumptions,
                 &resources,
-                earlier_names,
+                earlier.names,
             )
             .expect("validated live heap base should free");
         // The freed memory is the next state; its reads are made at its point.
@@ -4136,6 +4143,7 @@ fn execute_program_heap_free_paths(
             .with_resource_context(resources);
         let after_point = next.program_point();
         next.note_kept_since(state, &next.resources().clone());
+        next.path_link_mut().record_ended(earlier.ended);
         for (address, value_type) in pointer_frames {
             let point = state.program_point();
             let before = if let Some(version) = point.indexed_typed_version(&address, value_type) {

@@ -1,4 +1,5 @@
 //! Check the resources left behind when a heap block loses its identity.
+use super::given_up_folds::composite_definition;
 use super::*;
 
 enum Retirement<'a> {
@@ -304,11 +305,13 @@ impl RetiredBlock {
                 .owner_projecting_view(resource)
                 .is_some_and(|owner| {
                     owner.has_proven_positive_quantity(assumptions)
-                        && (std::iter::once(owner.resource().clone())
-                            .chain(owner.resource().descriptions_in(described))
-                            .any(|owner| {
-                                assumptions.proves_resource_contains(&owner, resource.resource())
-                            })
+                        && (projects_only_what_it_owns(owner, definitions)
+                            || std::iter::once(owner.resource().clone())
+                                .chain(owner.resource().descriptions_in(described))
+                                .any(|owner| {
+                                    assumptions
+                                        .proves_resource_contains(&owner, resource.resource())
+                                })
                             || opened_owners
                                 .entry(owner.resource())
                                 .or_insert_with(|| {
@@ -321,6 +324,22 @@ impl RetiredBlock {
                                 .is_some())
                 })
     }
+}
+
+/// Whether every view projected from `owner` is of memory it owns, where no
+/// containment fact can say so because the owner hides a pointer.
+fn projects_only_what_it_owns(
+    owner: &ResourceFact,
+    definitions: &[CompositeResourceDefinition],
+) -> bool {
+    crate::instrumentation::record_deterministic_work(1);
+    let name = match owner.resource() {
+        Resource::Composite { name, .. } => name.as_str(),
+        Resource::Instance(instance) => instance.name(),
+        _ => return false,
+    };
+    composite_definition(definitions, name)
+        .is_some_and(|definition| definition.hides_pointer && definition.held_footprint_is_fixed)
 }
 
 /// Whether `lent` owns the allocation's whole byte range `base[0..bytes]`, in

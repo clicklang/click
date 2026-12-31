@@ -14823,6 +14823,262 @@ void run(int32* a) {{
     }
 }
 
+/// A resource whose body binds a pointer, and one function that opens it.
+fn witness_resource_program(body: &str, tactics: &str) -> (String, String) {
+    let c = format!(
+        "void other(int *p) {{ *p = 1; }}\n\
+         int g(unsigned long *n, unsigned long w, int *p) {{ unsigned long a; {body} return 0; }}"
+    );
+    let click = format!(
+        "resource h(n: uint64*, w: uint64) {{
+            owns n[0..2];
+            let cell: int32* where w == address(cell) + n[0] and n[1] == address(cell);
+        }}
+        verifying \"probe.c\";
+        void other(int32* p) {{ owns *p; }}
+        int32 g(uint64* n, uint64 w, int32* p) {{ owns h(n, w); owns *p; }} by {{
+            step(); {tactics} step_until(function.exit); close();
+        }}"
+    );
+    (c, click)
+}
+
+/// Witness names travel with the path. Opening and closing a resource around
+/// each of many calls costs the same every time.
+#[test]
+fn reopening_a_witness_resource_across_calls_is_linear_in_the_calls() {
+    let mut samples = Vec::new();
+    for size in [4, 8, 16, 32] {
+        let (c, click) = witness_resource_program(
+            &"a = n[1]; other(p); ".repeat(size),
+            &"unfold(h(n, w)); step(); fold(h(n, w)); step(other); ".repeat(size),
+        );
+        let (verified, sample) =
+            scaling_sample(size, || verify_c_sources(&click, &[("probe.c", &c)]));
+        verified.unwrap_or_else(|error| panic!("{size} calls: {}", error.message()));
+        samples.push(sample);
+    }
+    assert_near_linear_scaling("witness resources across calls", &samples);
+}
+
+/// Naming the witnesses of a body reads the current point by index: opening the
+/// resource again does not walk the points or memory steps since it closed.
+#[test]
+fn opening_a_witness_resource_does_not_walk_the_path_since_it_closed() {
+    let mut opened = Vec::new();
+    for size in [4, 16, 64] {
+        let stores = (0..size).map(|i| format!("*p = {i}; ")).collect::<String>();
+        let (c, click) = witness_resource_program(
+            &format!("a = n[1]; {stores} a = n[1];"),
+            &format!(
+                "unfold(h(n, w)); step(); fold(h(n, w)); {} \
+                 unfold(h(n, w)); step(); fold(h(n, w));",
+                "step(); ".repeat(size)
+            ),
+        );
+        let (verified, tactics) = crate::instrumentation::collect_tactic_work(|| {
+            verify_c_sources(&click, &[("probe.c", &c)])
+        });
+        verified.unwrap_or_else(|error| panic!("{size} stores: {}", error.message()));
+        let work = tactics
+            .iter()
+            .filter(|tactic| tactic.tactic.tactic_name == "unfold")
+            .map(|tactic| tactic.work)
+            .collect::<Vec<_>>();
+        assert_eq!(work.len(), 2, "{tactics:?}");
+        opened.push(work[1]);
+    }
+    // The indexed lookups deepen by a step or two as the path grows.
+    assert!(opened[2] - opened[0] < 16, "{opened:?}");
+}
+
+/// Instances with equal arguments are told apart by index. Receiving, opening
+/// and closing each of many costs the same, however many are held beside it.
+#[test]
+fn equal_instances_that_hide_pointers_are_linear_in_the_instances() {
+    let mut samples = Vec::new();
+    for size in [4, 8, 16, 32] {
+        let click = format!(
+            "resource cell(p: int32*) {{ owns *p; }}
+            resource r(k: int32) {{ let q: int32* where 0 == 0; owns cell(q); }}
+            verifying \"probe.c\";
+            int32 f() {{ {} ensures result == 0; }} by {{
+                {} step(); close();
+            }}",
+            "consumes r(0); ".repeat(size),
+            "unfold(r(0)); fold(r(0)); ".repeat(size),
+        );
+        let (verified, sample) = scaling_sample(size, || {
+            verify_c_sources(&click, &[("probe.c", "int f(void) { return 0; }")])
+        });
+        verified.unwrap_or_else(|error| panic!("{size} instances: {}", error.message()));
+        samples.push(sample);
+    }
+    assert_near_linear_scaling("equal instances", &samples);
+}
+
+/// Work to verify a call that frees the hidden blocks of `freed` resources,
+/// each at an argument's address through `chain` hidden pointers, beside
+/// `unrelated` resources of the same kind.
+fn freed_hidden_blocks_sample(freed: usize, chain: usize, unrelated: usize) -> ScalingSample {
+    let names = |prefix: &str, count: usize| -> Vec<String> {
+        (0..count).map(|index| format!("{prefix}{index}")).collect()
+    };
+    let listed = |names: &[String], one: &dyn Fn(&str) -> String| {
+        names.iter().map(|name| one(name)).collect::<Vec<_>>()
+    };
+    let (gone, kept) = (names("x", freed), names("k", unrelated));
+    let all = [gone.clone(), kept.clone()].concat();
+    let links = (0..chain)
+        .map(|link| match link {
+            0 => "let q0: int32* where q0 == x; ".to_string(),
+            _ => format!("let q{link}: int32* where q{link} == q{}; ", link - 1),
+        })
+        .collect::<String>();
+    let c_parameters = |names: &[String]| listed(names, &|name| format!("int *{name}")).join(", ");
+    let consumed =
+        |names: &[String]| listed(names, &|name| format!("consumes c({name}); ")).concat();
+    let c = format!(
+        "void drop({}); int f({}) {{ drop({}); return 0; }}",
+        c_parameters(&gone),
+        c_parameters(&all),
+        gone.join(", "),
+    );
+    let click = format!(
+        "resource c(x: int32*) {{ {links} owns allocation(q{last}, 4); owns q{last}[0..1]; }}
+        verifying \"probe.c\";
+        extern void drop({}) {{ {} }}
+        int32 f({}) {{ {} {} ensures result == 0; }} by {{ step(); step(); close(); }}",
+        listed(&gone, &|name| format!("int32* {name}")).join(", "),
+        consumed(&gone),
+        listed(&all, &|name| format!("int32* {name}")).join(", "),
+        consumed(&gone),
+        listed(&kept, &|name| format!("owns c({name}); ")).concat(),
+        last = chain - 1,
+    );
+    let (verified, sample) = scaling_sample(freed.max(chain).max(unrelated), || {
+        verify_c_sources(&click, &[("probe.c", &c)])
+    });
+    verified.unwrap_or_else(|error| panic!("{freed} {chain} {unrelated}: {}", error.message()));
+    sample
+}
+
+/// Freeing a block that a resource hides finds the caller's name for it by
+/// following the body's own equalities, each once.
+#[test]
+fn naming_freed_hidden_blocks_is_linear_in_the_freed_bodies() {
+    let sizes = [1, 2, 4, 8];
+    for (label, sample) in [
+        (
+            "freed blocks",
+            &(|n| freed_hidden_blocks_sample(n, 1, 1)) as &dyn Fn(usize) -> _,
+        ),
+        ("hidden pointers", &|n| freed_hidden_blocks_sample(1, n, 1)),
+        ("unrelated resources", &|n| {
+            freed_hidden_blocks_sample(1, 1, n)
+        }),
+    ] {
+        assert_near_linear_scaling(label, &sizes.map(sample));
+    }
+}
+
+/// Work to return `units` of a resource that owns an allocation, each opened
+/// and folded again first if `reopen`, beside `unrelated` resources.
+fn returned_units_sample(
+    units: usize,
+    unrelated: usize,
+    returned: &str,
+    reopen: bool,
+) -> ScalingSample {
+    let click = format!(
+        "resource cell(p: int32*) {{ owns allocation(p, 4); owns *p; }}
+        resource r(k: int32) {{ let q: int32* where 0 == 0; owns cell(q); }}
+        resource w(k: int32) {{ {} }}
+        verifying \"probe.c\";
+        int32 f() {{ consumes w(0); {} {returned} ensures result == 0; }} by {{
+            unfold(w(0)); {} step(); close();
+        }}",
+        "owns r(k); ".repeat(units),
+        (1..=unrelated)
+            .map(|key| format!("owns r({key}); "))
+            .collect::<String>(),
+        if reopen {
+            "unfold(r(0)); fold(r(0)); ".repeat(units)
+        } else {
+            String::new()
+        },
+    );
+    let (verified, sample) = scaling_sample(units + unrelated, || {
+        verify_c_sources(&click, &[("probe.c", "int f(void) { return 0; }")])
+    });
+    verified.unwrap_or_else(|error| panic!("{units} units, {returned}: {}", error.message()));
+    sample
+}
+
+/// The allocation check at an exit pairs returned units with held ones. Its
+/// work follows the units, however they are written, and what is held beside.
+#[test]
+fn units_returned_as_one_clause_are_linear_in_the_units() {
+    let grouped = [4, 8, 16, 32]
+        .map(|size| returned_units_sample(size, 0, &format!("produces {size} of r(0);"), false));
+    assert_near_linear_scaling("units returned as one clause", &grouped);
+}
+
+#[test]
+fn units_returned_two_by_two_are_linear_in_the_units() {
+    let pairs = [4, 8, 16, 32].map(|size| {
+        returned_units_sample(size, 0, &"produces 2 of r(0); ".repeat(size / 2), false)
+    });
+    assert_near_linear_scaling("units returned two by two", &pairs);
+}
+
+#[test]
+fn returning_units_is_linear_in_the_resources_beside_them() {
+    let unrelated =
+        [4, 8, 16, 32].map(|size| returned_units_sample(4, size, "produces 4 of r(0);", false));
+    assert_near_linear_scaling_at_sampled_sizes("resources beside the units", &unrelated);
+}
+
+/// The same for units whose bodies were opened.
+#[test]
+fn opened_units_returned_as_one_clause_are_linear_in_the_units() {
+    let grouped = [4, 8, 16, 32]
+        .map(|size| returned_units_sample(size, 0, &format!("produces {size} of r(0);"), true));
+    assert_near_linear_scaling("opened units returned as one clause", &grouped);
+}
+
+#[test]
+fn opened_units_returned_one_by_one_are_linear_in_the_units() {
+    let single = [4, 8, 16, 32]
+        .map(|size| returned_units_sample(size, 0, &"produces r(0); ".repeat(size), true));
+    assert_near_linear_scaling("opened units returned one by one", &single);
+}
+
+/// Equal clauses of one body that hide a pointer stay as many resources when
+/// it is opened, and telling them apart does not compare them pairwise.
+#[test]
+fn opening_equal_children_that_hide_pointers_is_linear_in_the_children() {
+    let mut samples = Vec::new();
+    for size in [4, 8, 16, 32] {
+        let click = format!(
+            "resource cell(p: int32*) {{ owns *p; }}
+            resource r(k: int32) {{ let q: int32* where 0 == 0; owns cell(q); }}
+            resource w(k: int32) {{ {} }}
+            verifying \"probe.c\";
+            int32 f() {{ owns w(0); ensures result == 0; }} by {{
+                unfold(w(0)); fold(w(0)); step(); close();
+            }}",
+            "owns r(k); ".repeat(size),
+        );
+        let (verified, sample) = scaling_sample(size, || {
+            verify_c_sources(&click, &[("probe.c", "int f(void) { return 0; }")])
+        });
+        verified.unwrap_or_else(|error| panic!("{size} children: {}", error.message()));
+        samples.push(sample);
+    }
+    assert_near_linear_scaling("equal children", &samples);
+}
+
 /// Each produced claim needs every returned clause to have a meaning at the
 /// exit. The claims of one exit share that evaluation, also when the contract's
 /// returned resources are not established together: here the last is not held.
@@ -16409,6 +16665,214 @@ fn a_call_that_returns_nodes_beside_a_list_reads_only_what_it_is_given() {
         kept[1] <= 2 * kept[0],
         "the record reads the nodes the call is not given: {kept:?}"
     );
+}
+
+/// Work to verify a function that saves the pointer a resource hides, does
+/// `body` `steps` times, frees the block and drops the pointer, beside
+/// `unrelated` resources of the same kind.
+fn renewed_hidden_block_sample(
+    (body, tactic): (&str, &str),
+    steps: usize,
+    unrelated: usize,
+) -> ScalingSample {
+    let others = |one: &dyn Fn(usize) -> String| (0..unrelated).map(one).collect::<String>();
+    let c = format!(
+        "struct box {{ int *p; }};
+        void look(struct box *b); void end(struct box *b);
+        void keep(struct box *b, struct box *o);
+        int f(struct box *b, int k{}) {{ int *x = b->p; {} end(b); return 0; }}",
+        others(&|index| format!(", struct box *u{index}")),
+        body.repeat(steps),
+    );
+    let click = format!(
+        "resource bx(b: struct box*) {{
+            let q: int32* where b->p == q;
+            owns b->p; owns q[0..1]; owns allocation(q, 4); fact q != 0;
+        }}
+        verifying \"probe.c\";
+        extern void look(struct box* b) {{ owns bx(b); }}
+        extern void keep(struct box* b, struct box* o) {{
+            owns bx(b); owns bx(o); ensures b->p == old(b->p);
+        }}
+        extern void end(struct box* b) {{ consumes bx(b); }}
+        int32 f(struct box* b, int32 k{}) {{ consumes bx(b); {} ensures result == 0; }} by {{
+            unfold(bx(b)); step(); step(); fold(bx(b)); {} step_until(function.exit); close();
+        }}",
+        others(&|index| format!(", struct box* u{index}")),
+        others(&|index| format!("owns bx(u{index}); ")),
+        tactic.repeat(steps),
+    );
+    let (verified, sample) = scaling_sample(steps.max(unrelated), || {
+        verify_c_sources(&click, &[("probe.c", &c)])
+    });
+    verified.unwrap_or_else(|error| panic!("{steps} {unrelated}: {}", error.message()));
+    sample
+}
+
+/// Work to verify a function that saves the pointers that `width` resources
+/// hide, lends them all to one call `calls` times, and then frees the blocks
+/// of `freed` of them.
+fn lent_together_sample(calls: usize, width: usize, freed: usize) -> ScalingSample {
+    let each = |one: &dyn Fn(usize) -> String| (0..width).map(one).collect::<String>();
+    let list = |one: &dyn Fn(usize) -> String| (0..width).map(one).collect::<Vec<_>>().join(", ");
+    let ends = |one: &dyn Fn(usize) -> String| (0..freed).map(one).collect::<String>();
+    let boxes = list(&|index| format!("struct box *b{index}"));
+    let look = format!("look({}); ", list(&|index| format!("b{index}")));
+    let c = format!(
+        "struct box {{ int *p; }};
+        void look({boxes}); void end(struct box *b);
+        int f({boxes}) {{ {} {} {} return 0; }}",
+        each(&|index| format!("int *x{index} = b{index}->p; ")),
+        look.repeat(calls),
+        ends(&|index| format!("end(b{index}); ")),
+    );
+    let clicked = list(&|index| format!("struct box* b{index}"));
+    let click = format!(
+        "resource bx(b: struct box*) {{
+            let q: int32* where b->p == q;
+            owns b->p; owns q[0..1]; owns allocation(q, 4); fact q != 0;
+        }}
+        verifying \"probe.c\";
+        extern void look({clicked}) {{ {} }}
+        extern void end(struct box* b) {{ consumes bx(b); }}
+        int32 f({clicked}) {{ {} ensures result == 0; }} by {{
+            {} {} step_until(function.exit); close();
+        }}",
+        each(&|index| format!("owns bx(b{index}); ")),
+        each(&|index| match index < freed {
+            true => format!("consumes bx(b{index}); "),
+            false => format!("owns bx(b{index}); "),
+        }),
+        each(&|index| format!("unfold(bx(b{index})); step(); step(); fold(bx(b{index})); ")),
+        "step(); ".repeat(calls + freed),
+    );
+    let (verified, sample) = scaling_sample(calls.max(freed), || {
+        verify_c_sources(&click, &[("probe.c", &c)])
+    });
+    verified.unwrap_or_else(|error| panic!("{calls} {width} {freed}: {}", error.message()));
+    sample
+}
+
+/// Resources that a call returns may each have any block given to it. They
+/// share one list of what was given, so a free reads each call's list once.
+#[test]
+fn freeing_a_block_lent_beside_others_is_linear_in_the_calls() {
+    lent_together_sample(1, 1, 1);
+    let samples = [1, 2, 4, 8].map(|calls| lent_together_sample(calls, 4, 1));
+    assert_near_linear_scaling("calls that lend four resources", &samples);
+}
+
+/// Each block given is compared with what came back, which its own body names.
+#[test]
+fn lending_hidden_blocks_together_is_linear_in_the_blocks() {
+    lent_together_sample(1, 1, 1);
+    let samples = [1, 2, 4, 8].map(|width| {
+        let sample = lent_together_sample(1, width, 1);
+        ScalingSample {
+            size: width,
+            ..sample
+        }
+    });
+    assert_near_linear_scaling("hidden blocks lent to one call", &samples);
+}
+
+/// Work to give a call two units of each of `blocks` resources that own part of
+/// a hidden block, in a function that keeps `views` views and owns nothing.
+fn partly_owned_units_sample(blocks: usize, views: usize) -> ScalingSample {
+    let each = |count: usize, one: &dyn Fn(usize) -> String| {
+        (0..count).map(one).collect::<Vec<_>>().join(" ")
+    };
+    let given = each(blocks, &|index| format!("consumes 2 of part({index});"));
+    let kept = each(views, &|index| format!("views seen({index});"));
+    let click = format!(
+        "abstract resource seen(k: int32);
+        resource part(k: int32) {{
+            let q: int32* where 0 == 0;
+            owns allocation(q, 8); owns q[0..1];
+        }}
+        verifying \"probe.c\";
+        extern void end() {{ {given} }}
+        int32 f() {{ {given} {kept} ensures result == 0; }}"
+    );
+    let (verified, sample) = scaling_sample(blocks.max(views), || {
+        verify_c_sources(
+            &click,
+            &[(
+                "probe.c",
+                "void end(void); int f(void) { end(); return 0; }",
+            )],
+        )
+    });
+    verified.unwrap_or_else(|error| panic!("{blocks} {views}: {}", error.message()));
+    sample
+}
+
+/// Whether the caller keeps an owner is one lookup, not a walk over what it
+/// keeps for every block it gives away.
+#[test]
+fn giving_partly_owned_units_does_not_read_the_kept_views_for_each_block() {
+    partly_owned_units_sample(1, 1);
+    let samples = [2, 4, 8, 16].map(|blocks| partly_owned_units_sample(blocks, 1));
+    assert_near_linear_scaling("partly owned blocks given away", &samples);
+    let work = |blocks, views| partly_owned_units_sample(blocks, views).work;
+    // What 64 more views cost must not depend on how many blocks are given.
+    let added = [1, 8].map(|blocks| work(blocks, 72) - work(blocks, 8));
+    assert!(added[1] <= added[0] + 64, "{added:?}");
+}
+
+/// The names one free recorded end the search of the next.
+#[test]
+fn freeing_blocks_lent_together_does_not_search_their_calls_again() {
+    lent_together_sample(1, 1, 1);
+    let work = |calls, freed| lent_together_sample(calls, 4, freed).work;
+    let added = [2, 8].map(|calls| work(calls, 4) - work(calls, 1));
+    assert!(added[1] <= 2 * added[0], "{added:?}");
+}
+
+const LENT: (&str, &str) = ("look(b); ", "step(); ");
+const LENT_IN_AN_ARM: (&str, &str) = (
+    "if (k) { look(b); } ",
+    "branch { true => { step(); } false => { } } ",
+);
+
+const KEPT_IN_AN_ARM: (&str, &str) = (
+    "if (k) { keep(b, u0); } ",
+    "branch { true => { step(); } false => { } } ",
+);
+
+/// Each branch shows on one of its arms that a name is of another block. The
+/// arms make twice as many ways back, and the search does not take each.
+#[test]
+fn freeing_a_block_kept_in_an_arm_is_linear_in_the_branches() {
+    renewed_hidden_block_sample(KEPT_IN_AN_ARM, 1, 1);
+    let samples = [2, 4, 8, 16].map(|size| renewed_hidden_block_sample(KEPT_IN_AN_ARM, size, 1));
+    assert_near_linear_scaling("branches that keep the block", &samples);
+}
+
+/// A free follows a block back through every renewal of the resource that
+/// hides it, each once.
+#[test]
+fn freeing_a_block_whose_resource_was_lent_is_linear_in_the_calls() {
+    let samples = [4, 8, 16, 32].map(|size| renewed_hidden_block_sample(LENT, size, 0));
+    assert_near_linear_scaling("calls that lend the resource", &samples);
+}
+
+#[test]
+fn freeing_a_block_whose_resource_met_itself_is_linear_in_the_branches() {
+    let samples = [2, 4, 8, 16].map(|size| renewed_hidden_block_sample(LENT_IN_AN_ARM, size, 0));
+    assert_near_linear_scaling("branches that lend the resource", &samples);
+}
+
+#[test]
+fn lending_a_resource_is_linear_in_the_resources_beside_it() {
+    let samples = [2, 4, 8, 16].map(|size| renewed_hidden_block_sample(LENT, 1, size));
+    assert_near_linear_scaling("resources beside the lent one", &samples);
+}
+
+#[test]
+fn meeting_a_resource_is_linear_in_the_resources_beside_it() {
+    let samples = [2, 4, 8, 16].map(|size| renewed_hidden_block_sample(LENT_IN_AN_ARM, 1, size));
+    assert_near_linear_scaling("resources beside the renewed one", &samples);
 }
 
 /// The work of a call that may return another block than the one it takes, after

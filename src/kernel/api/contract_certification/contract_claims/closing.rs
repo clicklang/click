@@ -156,7 +156,10 @@ impl ContractClosingContext {
                         .map_err(ContractClosingRefusal::Runtime)?;
                         checked
                     };
-                    Some(checked.into())
+                    Some(
+                        crate::kernel::functions::clauses_supplied_by(checked, state.resources())
+                            .into(),
+                    )
                 } else {
                     None
                 };

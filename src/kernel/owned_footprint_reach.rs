@@ -493,16 +493,15 @@ fn footprint_reads_memory(definition: &CompositeResourceDefinition) -> bool {
 /// while it is held folded: the first clause that would differ is read from
 /// cells that are the instance's own. The arm of a `match`, and every field of
 /// a named child, is chosen by the instance's fields, which are part of what is
-/// held. Linear in the body.
+/// held. A pointer the body hides is taken as given. Linear in the body.
 fn body_reads_only_owned_cells(
     definition: &CompositeResourceDefinition,
     names: &BTreeSet<String>,
 ) -> bool {
-    if !definition.witnesses.is_empty()
-        || definition
-            .condition
-            .as_ref()
-            .is_some_and(|condition| !state_free_condition(condition))
+    if definition
+        .condition
+        .as_ref()
+        .is_some_and(|condition| !state_free_condition(condition))
     {
         return false;
     }
@@ -564,7 +563,8 @@ fn clauses_read_only_owned_cells<'a>(
 /// Mark each definition that owns every cell its footprint is read from,
 /// itself and through every family it contains or names as a child. One pass
 /// over the bodies, then each definition is unmarked at most once, so a
-/// recursive family is not unrolled.
+/// recursive family is not unrolled. `held_footprint_is_fixed` differs only in
+/// the bodies that hide a pointer.
 fn propagate_reads_of_owned_cells(
     definitions: &mut [CompositeResourceDefinition],
     dependents: &[Vec<usize>],
@@ -574,17 +574,31 @@ fn propagate_reads_of_owned_cells(
         .map(|definition| definition.name().to_owned())
         .collect();
     for definition in definitions.iter_mut() {
+        definition.held_footprint_is_fixed = body_reads_only_owned_cells(definition, &names);
         definition.footprint_reads_only_owned_cells =
-            body_reads_only_owned_cells(definition, &names);
+            definition.held_footprint_is_fixed && definition.witnesses.is_empty();
     }
+    unmark_dependents(definitions, dependents, |definition| {
+        &mut definition.footprint_reads_only_owned_cells
+    });
+    unmark_dependents(definitions, dependents, |definition| {
+        &mut definition.held_footprint_is_fixed
+    });
+}
+
+/// Clears `mark` on every definition that depends on one without it.
+fn unmark_dependents(
+    definitions: &mut [CompositeResourceDefinition],
+    dependents: &[Vec<usize>],
+    mark: fn(&mut CompositeResourceDefinition) -> &mut bool,
+) {
     let mut reaching: VecDeque<usize> = (0..definitions.len())
-        .filter(|&index| !definitions[index].footprint_reads_only_owned_cells)
+        .filter(|&index| !*mark(&mut definitions[index]))
         .collect();
     while let Some(child) = reaching.pop_front() {
         for &parent in &dependents[child] {
             crate::instrumentation::record_deterministic_work(1);
-            if definitions[parent].footprint_reads_only_owned_cells {
-                definitions[parent].footprint_reads_only_owned_cells = false;
+            if std::mem::take(mark(&mut definitions[parent])) {
                 reaching.push_back(parent);
             }
         }

@@ -118,6 +118,8 @@ pub(crate) struct StepLog {
     only_nonstatic_stores: bool,
     preserves_external_storage: bool,
     preserves_external_arrays: bool,
+    // Every step in this batch is one `keeps_folded_resources` lists.
+    keeps_folded_resources: bool,
 }
 
 /// The end of a log that only finishes a call: changes to allocation claims,
@@ -244,6 +246,10 @@ impl StepLog {
                     crate::instrumentation::record_deterministic_work(1);
                     indexed_local(&range.base().base)
                 })));
+        let keeps_folded_resources = keeps_folded_resources(&step)
+            && previous
+                .as_ref()
+                .is_none_or(|old| old.keeps_folded_resources);
         let earlier_claims = previous.as_ref().and_then(|log| log.claims_start.clone());
         let call_tail = CallTail::after(previous.as_deref(), earlier_claims.as_ref(), &step);
         let claims_start = matches!(
@@ -263,6 +269,7 @@ impl StepLog {
             only_nonstatic_stores,
             preserves_external_storage,
             preserves_external_arrays,
+            keeps_folded_resources,
         })
     }
 
@@ -311,6 +318,28 @@ impl StepLog {
         std::iter::successors(Some(self), |log| log.previous.as_deref())
             .map(|log| (log.step.as_ref(), &log.produced))
     }
+}
+
+/// Whether a folded resource is still the one it was before the step. A step
+/// not listed stands for code that may have replaced it, so it renews the
+/// witness names ([`WitnessNames`]).
+fn keeps_folded_resources(step: &MemoryDerivation) -> bool {
+    matches!(
+        step,
+        MemoryDerivation::Store { .. }
+            | MemoryDerivation::RepresentationWrite { .. }
+            | MemoryDerivation::BlockDeclared { .. }
+            | MemoryDerivation::HeapAllocated { .. }
+            | MemoryDerivation::HeapAllocationPending { .. }
+            | MemoryDerivation::HeapAllocationFailed { .. }
+            | MemoryDerivation::ContractAllocationClaimsChanged { .. }
+            | MemoryDerivation::ContractAllocationRetired { .. }
+            | MemoryDerivation::HeapFreed { .. }
+            | MemoryDerivation::ObjectInitializationRecorded { .. }
+            | MemoryDerivation::CellsForgotten { .. }
+            | MemoryDerivation::CellObserved { .. }
+            | MemoryDerivation::LocalLifetimeEnded { .. }
+    )
 }
 
 /// Whether one recorded step leaves all caller-supplied storage unchanged.
@@ -468,6 +497,8 @@ pub(super) struct PointNode {
     /// Start of the single-predecessor suffix whose writes are all
     /// direct and non-static. This is a path identity, never a memory id.
     nonstatic_origin: ProgramPointId,
+    /// The witness names the path arrived with ([`PathLink::witnesses_since`]).
+    witnesses: Option<Arc<WitnessNames>>,
     /// The number of points before this one on its longest path from the
     /// path's start: one more than its deepest predecessor. A walk back
     /// toward an ancestor stops once it reaches the ancestor's depth.
@@ -975,24 +1006,198 @@ pub(in crate::kernel) mod session_nodes {
 /// It is not part of a state's equality, hashing or order: two states are
 /// equal when they hold the same things, wherever each was reached.
 #[derive(Clone, Default)]
-pub struct PathLink(Option<ProgramPointId>, IndexedView, EntrySetup);
+pub struct PathLink(
+    Option<ProgramPointId>,
+    IndexedView,
+    EntrySetup,
+    Option<Arc<WitnessNames>>,
+);
+
+/// How a resource opened here names a witness its body does not determine.
+///
+/// The name belongs to one stretch of the path, on which a folded resource is
+/// the one the path itself last folded. Its cells are owned, so nothing outside
+/// the path can write them, and its witnesses change only when it is replaced.
+/// That takes another owner, and one can act at only two kinds of place:
+///
+/// - Code this path does not execute step by step: a call, a loop's
+///   iterations, or arms that meet. A path keeps its names across a point only
+///   where every step is one [`keeps_folded_resources`] lists, so an effect
+///   nobody considered here gets new names, which can lose a proof but not
+///   accept a false one. A call takes the caller's names back only when its
+///   contract transfers nothing but memory and abstract resources, which have
+///   no body to close.
+/// - A transfer that may record no memory step: a call by a proof, a lock, a
+///   thread's join and a published payload. Each renews the names where it adds
+///   the resource.
+///
+/// Where the held instance is known ([`super::HeldInstance`]), the name belongs
+/// to it instead, for as long as it is held: whatever replaces an instance, or
+/// may have, gives a new one. So what folds chose for instances outlives a
+/// stretch, and arms that meet keep what each recorded.
+///
+/// Links share one value until a fold or an opening adds to it, so arms that
+/// did neither meet with the names they split with.
+#[derive(Clone, Default)]
+struct WitnessNames {
+    /// The start of the stretch.
+    since: Option<ProgramPointId>,
+    /// The pointers folds on the stretch closed a body with, by name.
+    chosen: imbl::OrdMap<u64, super::Address>,
+    /// The instance a fold or an opening of these arguments last selected: the
+    /// one a clause that names no instance means until the next.
+    selected: imbl::HashMap<u64, super::HeldInstance>,
+    /// The instances a fold put inside another, by the outer instance and the
+    /// position of the clause.
+    nested: imbl::OrdMap<
+        super::HeldInstance,
+        Arc<std::collections::BTreeMap<usize, super::HeldInstance>>,
+    >,
+    /// The pointers last seen in a body of these arguments, by arguments and
+    /// witness position. A fold may propose one, and then owes the body of it.
+    /// No opening reads them, so they outlive the stretch.
+    proposals: imbl::HashMap<(u64, usize), super::Address>,
+    /// The instances this path has named, each with where what it hides comes
+    /// from. Arms that meet keep the records of all.
+    origins: imbl::OrdMap<super::HeldInstance, InstanceOrigin>,
+    /// The instance a fold put each nested one in.
+    within: imbl::OrdMap<super::HeldInstance, super::HeldInstance>,
+    /// What the block of a hidden pointer was called before a call or a loop,
+    /// where a contract or an invariant shows it, and the other way round.
+    kept_from: imbl::OrdMap<super::Variable, Arc<[super::Address]>>,
+    kept_as: imbl::OrdMap<super::Variable, super::Variable>,
+}
+
+/// Everything given where resources change hands: a call, a loop's passes or
+/// arms that meet.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(in crate::kernel) struct GivenInstances {
+    pub(in crate::kernel) instances: Vec<super::HeldInstance>,
+    /// What their blocks were called there, as far as their bodies say.
+    pub(in crate::kernel) names: Vec<super::Address>,
+    /// Whether one of them was no known instance.
+    pub(in crate::kernel) unknown: bool,
+}
+
+/// What the blocks an instance hides may have been, for the end of one: every
+/// pointer the path has seen for them is then of an ended block. An instance
+/// with no record is [`Self::Unknown`], so a place that makes one and does not
+/// say is one whose end reaches every hidden pointer the path has named.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::kernel) enum InstanceOrigin {
+    /// Nothing the path had before it.
+    New,
+    /// A fold closed it over pointers the path names, and the instances it
+    /// recorded at its clauses.
+    Folded,
+    /// Anything given there, except the blocks shown to be in another of those
+    /// that came back.
+    Given(Arc<GivenInstances>, imbl::OrdSet<super::Address>),
+    /// Anything.
+    Unknown,
+    /// Blocks that all count as freed under every name the path had for them.
+    /// The path never takes that back, and a join keeps what one arm says, so
+    /// nothing more is to be found here.
+    Ended,
+}
+
+impl InstanceOrigin {
+    pub(in crate::kernel) fn given(given: GivenInstances) -> Self {
+        Self::Given(Arc::new(given), imbl::OrdSet::new())
+    }
+}
+
+/// `first` with what the others add. Shared parts are not visited.
+fn union_of_arms<K: Clone + Ord, V: Clone + PartialEq>(
+    first: &imbl::OrdMap<K, V>,
+    rest: impl IntoIterator<Item = imbl::OrdMap<K, V>>,
+) -> imbl::OrdMap<K, V> {
+    let mut union = first.clone();
+    for arm in rest {
+        let added: Vec<_> = union
+            .diff(&arm)
+            .filter_map(|item| {
+                crate::instrumentation::record_deterministic_work(1);
+                match item {
+                    imbl::ordmap::DiffItem::Add(key, value) => Some((key.clone(), value.clone())),
+                    _ => None,
+                }
+            })
+            .collect();
+        union.extend(added);
+    }
+    union
+}
+
+impl WitnessNames {
+    fn starting_at(id: ProgramPointId, arms: &[PathLink]) -> Option<Arc<Self>> {
+        let none = Self::default();
+        let mut arms = arms.iter().map(|arm| arm.3.as_deref().unwrap_or(&none));
+        let first = arms.next().unwrap_or(&none);
+        let rest: Vec<_> = arms.collect();
+        Some(Arc::new(Self {
+            since: Some(id),
+            selected: Default::default(),
+            chosen: union_of_arms(&first.chosen, rest.iter().map(|arm| arm.chosen.clone())),
+            nested: union_of_arms(&first.nested, rest.iter().map(|arm| arm.nested.clone())),
+            proposals: first.proposals.clone(),
+            origins: union_of_arms(&first.origins, rest.iter().map(|arm| arm.origins.clone())),
+            within: union_of_arms(&first.within, rest.iter().map(|arm| arm.within.clone())),
+            kept_from: union_of_arms(
+                &first.kept_from,
+                rest.iter().map(|arm| arm.kept_from.clone()),
+            ),
+            kept_as: union_of_arms(&first.kept_as, rest.iter().map(|arm| arm.kept_as.clone())),
+        }))
+    }
+}
 
 /// Whether a link stands at a function entry whose setup is still being
 /// built: the by-value input objects, the loadable cells and the entry
 /// binder's locals. Setup names the entry's contents; it takes no step of
 /// the function, so a transition from such a link stays at the entry point
 /// and views the memory it produced (`design/point-named-reads.md`, F2).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum EntrySetup {
-    #[default]
-    Closed,
-    /// Holds the storage of the latest setup view, once there is one.
-    Open(Option<u32>),
-    /// The storage setup finished with, indexed in the materialized view's
+///
+/// Every read term holds a link inline, so the cases share one word. A
+/// storage's arena index is stored above a bit that says setup is open; the
+/// two smallest words are the cases that have no storage.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct EntrySetup(u32);
+
+impl EntrySetup {
+    const CLOSED: Self = Self(0);
+    /// Setup is open and has no view yet.
+    const OPEN: Self = Self(1);
+
+    /// The storage of a setup view, indexed in the materialized view's
     /// arena: its blocks and objects, with only the cells the entry point
     /// recorded. Loadability quotes it, so a fact holds the input objects
     /// but no cell per owner.
-    Seeded(u32),
+    fn with_storage(storage: u32, open: bool) -> Self {
+        let word = storage
+            .checked_add(1)
+            .and_then(|index| index.checked_mul(2))
+            .expect("too many memory states");
+        Self(word | u32::from(open))
+    }
+
+    fn is_open(self) -> bool {
+        self.0 & 1 == 1
+    }
+
+    fn storage(self) -> Option<u32> {
+        (self.0 >> 1).checked_sub(1)
+    }
+}
+
+impl std::fmt::Debug for EntrySetup {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let state = if self.is_open() { "Open" } else { "Closed" };
+        match self.storage() {
+            Some(storage) => write!(f, "{state}({storage})"),
+            None => f.write_str(state),
+        }
+    }
 }
 
 impl std::fmt::Debug for PathLink {
@@ -1280,11 +1485,7 @@ impl PathLink {
         let recorded = self.node().expect("an entry root has a node");
         let storage = view.memory().with_cells_of(recorded.memory.memory());
         let storage = super::intern_memory(storage).arena_id().1;
-        self.2 = if self.is_entry_setup() {
-            EntrySetup::Open(Some(storage))
-        } else {
-            EntrySetup::Seeded(storage)
-        };
+        self.2 = EntrySetup::with_storage(storage, self.is_entry_setup());
         self
     }
 
@@ -1312,7 +1513,7 @@ impl PathLink {
     /// other memory is its own state. A function entry's setup is no view: the
     /// entry records its memory without the cells setup names. One lookup.
     pub(super) fn state_viewed_as(&self, memory: SharedMemory) -> SharedMemory {
-        if self.1 != IndexedView::Materialized(memory.arena_id()) || self.2 != EntrySetup::Closed {
+        if self.1 != IndexedView::Materialized(memory.arena_id()) || self.2 != EntrySetup::CLOSED {
             return memory;
         }
         self.node().map_or(memory, |node| node.memory.clone())
@@ -1330,7 +1531,7 @@ impl PathLink {
     /// the entry point ([`EntrySetup`]).
     pub(super) fn function_entry_setup(memory: SharedMemory) -> Self {
         let mut link = Self::function_entry(memory);
-        link.2 = EntrySetup::Open(None);
+        link.2 = EntrySetup::OPEN;
         link
     }
 
@@ -1338,9 +1539,9 @@ impl PathLink {
     /// the completed entry's storage until the first execution step.
     pub(super) fn closing_entry_setup(mut self) -> Self {
         assert!(self.is_entry_setup(), "only an open entry setup closes");
-        self.2 = match self.2 {
-            EntrySetup::Open(Some(storage)) => EntrySetup::Seeded(storage),
-            _ => EntrySetup::Closed,
+        self.2 = match self.2.storage() {
+            Some(storage) => EntrySetup::with_storage(storage, false),
+            None => EntrySetup::CLOSED,
         };
         self
     }
@@ -1366,12 +1567,12 @@ impl PathLink {
             PointTransition::FunctionEntry,
             None,
         );
-        link.2 = EntrySetup::Open(None);
+        link.2 = EntrySetup::OPEN;
         link
     }
 
     pub(crate) fn is_entry_setup(&self) -> bool {
-        matches!(self.2, EntrySetup::Open(_))
+        self.2.is_open()
     }
 
     /// The entry point viewing `memory`, when this link is at an entry whose
@@ -1487,6 +1688,200 @@ impl PathLink {
         let log = self.steps()?;
         (log.produced == *after && matches!(&*log.step, MemoryDerivation::CallHavoc { .. }))
             .then(|| log.step.clone())
+    }
+
+    /// Another owner may have replaced a folded resource here, so the
+    /// witnesses of a body opened from now on are new.
+    pub(in crate::kernel) fn renew_witness_names(&mut self) {
+        self.3 = WitnessNames::starting_at(ProgramPointId::fresh(), std::slice::from_ref(self));
+    }
+
+    /// The stretch of the path a witness named here belongs to.
+    pub(in crate::kernel) fn witnesses_since(&self) -> Option<ProgramPointId> {
+        self.3.as_ref()?.since
+    }
+
+    /// The pointer a fold on this stretch of the path closed a body with, for
+    /// the witness `name` names.
+    pub(in crate::kernel) fn chosen_witness(&self, name: u64) -> Option<&super::Address> {
+        self.3.as_ref()?.chosen.get(&name)
+    }
+
+    /// Take the names of `source`: a copy of this link, or the link before a
+    /// call that transferred no resource with a body.
+    pub(super) fn keep_witness_names_of(&mut self, source: &Self) {
+        self.3.clone_from(&source.3);
+    }
+
+    /// Record the pointer a fold closes a body with. Only a fold may: the
+    /// body is checked for `pointer`, so opening it again finds `pointer`.
+    pub(in crate::kernel) fn choose_witness(&mut self, name: u64, pointer: super::Address) {
+        self.witness_names_mut().chosen.insert(name, pointer);
+    }
+
+    fn witness_names_mut(&mut self) -> &mut WitnessNames {
+        Arc::make_mut(self.3.get_or_insert_default())
+    }
+
+    /// The instance a clause with the arguments `key` hashes means.
+    pub(in crate::kernel) fn selected_instance(&self, key: u64) -> Option<super::HeldInstance> {
+        self.3.as_ref()?.selected.get(&key).copied()
+    }
+
+    pub(in crate::kernel) fn select_instance(&mut self, key: u64, instance: super::HeldInstance) {
+        self.witness_names_mut().selected.insert(key, instance);
+    }
+
+    /// The instance a fold on this stretch put at clause `index` of `outer`.
+    pub(in crate::kernel) fn nested_instance(
+        &self,
+        outer: super::HeldInstance,
+        index: usize,
+    ) -> Option<super::HeldInstance> {
+        self.3.as_ref()?.nested.get(&outer)?.get(&index).copied()
+    }
+
+    /// Whether a fold on this stretch put an instance inside `outer`.
+    pub(in crate::kernel) fn nests_instances(&self, outer: super::HeldInstance) -> bool {
+        self.3
+            .as_ref()
+            .is_some_and(|names| names.nested.contains_key(&outer))
+    }
+
+    /// Record where what `instance` hides comes from.
+    pub(in crate::kernel) fn record_origin(
+        &mut self,
+        instance: super::HeldInstance,
+        origin: InstanceOrigin,
+    ) {
+        self.witness_names_mut().origins.insert(instance, origin);
+    }
+
+    /// Record that every name of what `instances` hid counts as freed here.
+    pub(in crate::kernel) fn record_ended(&mut self, instances: Vec<super::HeldInstance>) {
+        for instance in instances {
+            crate::instrumentation::record_deterministic_work(1);
+            self.record_origin(instance, InstanceOrigin::Ended);
+        }
+    }
+
+    /// Lists `instance` among those of this path. Unless its origin was
+    /// recorded, nothing is known about it.
+    pub(in crate::kernel) fn list_instance(&mut self, instance: super::HeldInstance) {
+        let listed = (self.3.as_ref()).is_some_and(|names| names.origins.contains_key(&instance));
+        if !listed && instance.place().is_none() {
+            self.record_origin(instance, InstanceOrigin::Unknown);
+        }
+    }
+
+    /// Whether this path has named an instance.
+    pub(in crate::kernel) fn lists_instances(&self) -> bool {
+        (self.3.as_ref()).is_some_and(|names| !names.origins.is_empty())
+    }
+
+    /// Every instance this path has named.
+    pub(in crate::kernel) fn listed_instances(&self) -> Vec<super::HeldInstance> {
+        self.3.as_ref().map_or_else(Vec::new, |names| {
+            crate::instrumentation::record_deterministic_work(names.origins.len());
+            names.origins.keys().copied().collect()
+        })
+    }
+
+    /// Where what `instance` hides comes from. The one at a clause of another
+    /// has what the other says of that clause.
+    pub(in crate::kernel) fn origin_of(&self, instance: super::HeldInstance) -> InstanceOrigin {
+        crate::instrumentation::record_deterministic_work(1);
+        let recorded = (self.3.as_ref()).and_then(|names| names.origins.get(&instance));
+        if let Some(origin) = recorded {
+            return origin.clone();
+        }
+        let Some((outer, _)) = instance.place() else {
+            return InstanceOrigin::Unknown;
+        };
+        match self.origin_of(outer) {
+            // A fold that did not record what it put there cannot say.
+            InstanceOrigin::Folded => InstanceOrigin::Unknown,
+            origin => origin,
+        }
+    }
+
+    /// The instances folds put directly inside `outer`.
+    pub(in crate::kernel) fn nested_instances(
+        &self,
+        outer: super::HeldInstance,
+    ) -> Vec<super::HeldInstance> {
+        (self.3.as_ref())
+            .and_then(|names| names.nested.get(&outer))
+            .map_or_else(Vec::new, |inner| inner.values().copied().collect())
+    }
+
+    /// Record that the block `before` names is shown to be the one the hidden
+    /// pointer `now` is of.
+    pub(in crate::kernel) fn record_kept_block(
+        &mut self,
+        now: super::Variable,
+        before: super::Address,
+    ) {
+        let names = self.witness_names_mut();
+        if let Some(hidden) = super::super::functions::hidden_pointer_block(&before) {
+            names.kept_as.insert(hidden, now);
+        }
+        let mut blocks = names
+            .kept_from
+            .get(&now)
+            .map_or_else(Vec::new, |blocks| blocks.to_vec());
+        blocks.push(before);
+        names.kept_from.insert(now, blocks.into());
+    }
+
+    /// What the block of the hidden pointer `now` was shown to be called.
+    pub(in crate::kernel) fn kept_from(&self, now: super::Variable) -> &[super::Address] {
+        (self.3.as_ref())
+            .and_then(|names| names.kept_from.get(&now))
+            .map_or(&[], |blocks| blocks)
+    }
+
+    /// The hidden pointer that the block of `before` was last shown to be of.
+    pub(in crate::kernel) fn kept_as(&self, before: super::Variable) -> Option<super::Variable> {
+        self.3.as_ref()?.kept_as.get(&before).copied()
+    }
+
+    /// The instance that a fold put `inner` in.
+    pub(in crate::kernel) fn nested_in(
+        &self,
+        inner: super::HeldInstance,
+    ) -> Option<super::HeldInstance> {
+        self.3.as_ref()?.within.get(&inner).copied()
+    }
+
+    pub(in crate::kernel) fn nest_instance(
+        &mut self,
+        outer: super::HeldInstance,
+        index: usize,
+        inner: super::HeldInstance,
+    ) {
+        let names = self.witness_names_mut();
+        Arc::make_mut(names.nested.entry(outer).or_default()).insert(index, inner);
+        names.within.insert(inner, outer);
+    }
+
+    pub(in crate::kernel) fn proposed_witness(
+        &self,
+        key: u64,
+        index: usize,
+    ) -> Option<&super::Address> {
+        self.3.as_ref()?.proposals.get(&(key, index))
+    }
+
+    pub(in crate::kernel) fn propose_witness(
+        &mut self,
+        key: u64,
+        index: usize,
+        pointer: super::Address,
+    ) {
+        self.witness_names_mut()
+            .proposals
+            .insert((key, index), pointer);
     }
 
     /// The call that produced `after`, apart from the changes to allocation
@@ -1645,10 +2040,19 @@ impl PathLink {
 
     /// The head point of the loop whose head step this point's log holds
     /// last, when it holds one: the point a loop's iterations return to.
-    pub(crate) fn loop_head(&self) -> Option<ProgramPointId> {
+    pub fn loop_head(&self) -> Option<ProgramPointId> {
         let node = self.node()?;
         let log = node.steps.as_deref()?;
-        matches!(*log.step, MemoryDerivation::LoopHavoc { .. }).then_some(node.id)
+        match (&*log.step, &*node.predecessors) {
+            (MemoryDerivation::LoopHavoc { .. }, _) => Some(node.id),
+            // The head may note after that step what a pass may have freed.
+            (MemoryDerivation::ContractAllocationClaimsChanged { .. }, [head]) => {
+                let head = head.node()?;
+                let log = head.steps.as_deref()?;
+                matches!(*log.step, MemoryDerivation::LoopHavoc { .. }).then_some(head.id)
+            }
+            _ => None,
+        }
     }
 
     /// A new point where two arms that split at `split` rejoin with
@@ -1688,9 +2092,21 @@ impl PathLink {
                 .parameter_read_anchor(&AddressBase::ExternalArgument)
                 .or_else(|| predecessor.as_read_anchor())
         });
+        let witnesses = match predecessors.as_ref() {
+            // Arms where no fold chose still share the value they split with.
+            [first, rest @ ..]
+                if rest.iter().all(|arm| {
+                    arm.3.as_ref().map(Arc::as_ptr) == first.3.as_ref().map(Arc::as_ptr)
+                }) =>
+            {
+                first.3.clone()
+            }
+            arms => WitnessNames::starting_at(id, arms),
+        };
         let node = Arc::new(PointNode {
             id,
             nonstatic_origin: id,
+            witnesses: witnesses.clone(),
             touch_index: {
                 let touch = touches::Touch::at(id, path_depth(&predecessors));
                 // An arm without a recorded view restarts history.
@@ -1720,7 +2136,12 @@ impl PathLink {
             point_writes: None,
         });
         session_nodes::register(node);
-        Self(Some(id), IndexedView::Recorded, EntrySetup::Closed)
+        Self(
+            Some(id),
+            IndexedView::Recorded,
+            EntrySetup::CLOSED,
+            witnesses,
+        )
     }
 
     fn reached_from(
@@ -1762,6 +2183,15 @@ impl PathLink {
         let external_read_start = external_read_start(&predecessors, steps.as_deref(), &memory);
         let array_version_after_call =
             array_version_across_call(&predecessors, steps.as_deref(), &memory);
+        let replaced = point_writes.is_some()
+            || matches!(transition, PointTransition::LoopHead(_))
+            || steps
+                .as_ref()
+                .is_some_and(|log| !log.keeps_folded_resources);
+        let witnesses = match predecessors.as_ref() {
+            [parent] if !replaced => parent.3.clone(),
+            arms => WitnessNames::starting_at(id, arms),
+        };
         let node = Arc::new({
             let edge = indexed_transition(&predecessors, steps.as_deref(), &memory, transition);
             let point_read_index = point_read_index(edge, id, transition);
@@ -1796,6 +2226,7 @@ impl PathLink {
             PointNode {
                 id,
                 nonstatic_origin,
+                witnesses: witnesses.clone(),
                 touch_index,
                 depth,
                 function_entry: transition == PointTransition::FunctionEntry,
@@ -1815,7 +2246,12 @@ impl PathLink {
         let id = node.id;
         super::record_memory_occurrence(&node.memory, id);
         session_nodes::register(node);
-        Self(Some(id), IndexedView::Recorded, EntrySetup::Closed)
+        Self(
+            Some(id),
+            IndexedView::Recorded,
+            EntrySetup::CLOSED,
+            witnesses,
+        )
     }
 
     /// The steps the path took from its predecessor to this point.
@@ -1852,7 +2288,7 @@ impl PathLink {
         // recorded. A verified unfold may name more cells, but cannot
         // change that storage. Quote the setup's storage through such unfolds
         // without consulting the chain of earlier materializations.
-        if let EntrySetup::Seeded(storage) | EntrySetup::Open(Some(storage)) = self.2
+        if let Some(storage) = self.2.storage()
             && let IndexedView::Materialized((arena, view)) = self.1
             && (arena, view) == shared.arena_id()
         {
@@ -2039,7 +2475,7 @@ fn external_read_start(
     steps: Option<&StepLog>,
     memory: &SharedMemory,
 ) -> Option<ReadVersionPoint> {
-    let [from @ PathLink(Some(_), view, _)] = predecessors else {
+    let [from @ PathLink(Some(_), view, ..)] = predecessors else {
         return None;
     };
     let point = from.node()?;
@@ -2158,7 +2594,7 @@ fn indexed_transition<'a>(
     memory: &'a SharedMemory,
     transition: PointTransition<'_>,
 ) -> Option<IndexedTransition<'a>> {
-    let [from @ PathLink(Some(_), _, _)] = predecessors else {
+    let [from @ PathLink(Some(_), ..)] = predecessors else {
         return None;
     };
     let source = match steps {
@@ -2703,7 +3139,12 @@ impl ProgramPoint {
     fn of_node(node: &PointNode, read: ReadSelection) -> Self {
         Self {
             memory: PointMemory::OfPoint(node.memory.arena_id()),
-            path: PathLink(Some(node.id), IndexedView::Recorded, EntrySetup::Closed),
+            path: PathLink(
+                Some(node.id),
+                IndexedView::Recorded,
+                EntrySetup::CLOSED,
+                node.witnesses.clone(),
+            ),
             read,
         }
     }
@@ -2725,7 +3166,12 @@ impl ProgramPoint {
         let point = match memory.occurrence() {
             Some(node) => Self {
                 memory: PointMemory::Snapshot(memory.clone()),
-                path: PathLink(Some(node.id), IndexedView::Recorded, EntrySetup::Closed),
+                path: PathLink(
+                    Some(node.id),
+                    IndexedView::Recorded,
+                    EntrySetup::CLOSED,
+                    node.witnesses.clone(),
+                ),
                 read: ReadSelection::Unselected,
             }
             .settled(),

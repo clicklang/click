@@ -64,6 +64,7 @@ fn allocating_call_does_not_expand_the_callers_kept_objects() {
                     &kept,
                     false,
                     &output,
+                    &Default::default(),
                     interface,
                     &PureFactContext::new(),
                     &state,
@@ -174,6 +175,7 @@ fn consuming_call_does_not_expand_unrelated_folded_allocations() {
                 kept,
                 false,
                 &output,
+                &Default::default(),
                 interface,
                 &assumptions,
                 &state,
@@ -212,6 +214,7 @@ fn consuming_call_does_not_expand_unrelated_folded_allocations() {
                 &kept,
                 false,
                 &output,
+                &Default::default(),
                 moving.contract_interface(),
                 &assumptions,
                 &state,
@@ -245,6 +248,7 @@ fn consuming_call_does_not_expand_unrelated_folded_allocations() {
                 &kept,
                 true,
                 &none,
+                &Default::default(),
                 interface,
                 &assumptions,
                 &sealed,
@@ -487,7 +491,8 @@ fn folded_owners_of_a_family_ignore_members_of_other_families() {
         assert_eq!(absent, 0);
         work_by_size.push((work, absence_work));
     }
-    assert_eq!(work_by_size, [(1, 0); 3]);
+    // One step for each of the two families, and one for the member asked for.
+    assert_eq!(work_by_size, [(3, 2); 3]);
 }
 
 /// Freeing a block this function allocated does not visit the others held by
