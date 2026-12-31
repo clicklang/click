@@ -6761,7 +6761,7 @@ impl SymbolicMemory {
         assumptions: &PureFactContext,
         kept: &ResourceContext,
     ) -> Result<Self, InvalidFree> {
-        let names = crate::kernel::eval::names_before_kept_calls(pointer, kept, assumptions);
+        let names = crate::kernel::eval::names_before_kept_calls(pointer, assumptions);
         self.free_heap_block_and_owned_pointer_frames(pointer, assumptions, kept, names)
             .map(|(memory, _)| memory)
     }

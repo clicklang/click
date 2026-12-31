@@ -5975,8 +5975,7 @@ fn execute_verified_function_applications_with_suspension(
                 .consumed_inputs
                 .iter()
                 .chain(&transfer.borrowed_inputs);
-            held_with_given(
-                caller_state.resources(),
+            stated_by_given(
                 given.map(|input| &input.fact),
                 definitions,
                 &entry_state,
@@ -13134,7 +13133,7 @@ pub(in crate::kernel) use given_up_folds::{
     AllocationsByAddress, FoldBlock, KeptByLoop, allocations_given_up, at_equal_fields,
     blocks_by_case, blocks_held, blocks_left_unowned, blocks_no_owner_may_hide,
     blocks_not_shown_held, blocks_of_folds, blocks_others_may_free, describe_after_marks,
-    equal_to_result, folds_given_back, held_with_given, owns_only_definite_blocks, with_fold_facts,
+    equal_to_result, folds_given_back, owns_only_definite_blocks, stated_by_given, with_fold_facts,
     with_names_in_case, with_other_names,
 };
 mod heap_retirement;
@@ -13530,24 +13529,6 @@ fn apply_verified_heap_allocation_delta(
             )
         })
     };
-    // What the caller held before the call: what it keeps, and what the call
-    // was given, opened. A cell that names a freed block is mostly in the
-    // latter, and a store before the call left it alone only beside both.
-    let held_at_entry = std::cell::OnceCell::new();
-    let held_at_entry = || -> &ResourceContext {
-        held_at_entry.get_or_init(|| {
-            crate::instrumentation::measure_operation(
-                "kernel",
-                "verified call",
-                "memory held before a freeing call",
-                || {
-                    preserved_caller_resources
-                        .clone()
-                        .unchecked_with_facts(input.memory_input_facts().keys().cloned())
-                },
-            )
-        })
-    };
     // A call may retire a consumed allocation, so inspect the frame for
     // resources it would leave stale or tokens that continue it. Returned
     // projections affect continuity, but cannot be stale caller resources.
@@ -13855,7 +13836,7 @@ fn apply_verified_heap_allocation_delta(
             "kernel",
             "verified call",
             "other names of a freed block",
-            || named_by_bodies().of(&base, held_at_entry, assumptions),
+            || named_by_bodies().of(&base, assumptions),
         );
         // The caller's retained frame was just checked separate from the
         // allocation's whole extent, so the free keeps what it covers.
