@@ -15010,9 +15010,27 @@ int32 probe(int32* p, uint64 n{parameters}) {{ requires 8 <= n; requires n <= 10
             format!(" owns p[{}..{}];", 200 + 2 * i, 201 + 2 * i)
         });
         let beside = work("", "", &format!("owns p[0..100];{siblings}"));
-        [held, stated, beside]
+        let returned = {
+            let steps = pointers(8, " ", |_| "b = c - 1;".to_string());
+            let c = format!(
+                "int *id(int *p) {{ return p; }} \
+                 int probe(int *p, unsigned long n{c_parameters}) {{ int *r = id(p + n); \
+                 unsigned char *c = (unsigned char *)(void *)r; unsigned char *b = c; {steps} \
+                 return 0; }}\n"
+            );
+            let click = format!(
+                r#"verifying "probe.c";
+int32* id(int32* p) {{ ensures result == p; }}
+int32 probe(int32* p, uint64 n{parameters}) {{ requires 8 <= n; requires n <= 100; owns p[0..100];{ranges} }} by {{
+    step_until(function.exit);
+    close();
+}}"#
+            );
+            verified_work_of(&c, &click, |name| name == "step_until")
+        };
+        [held, stated, beside, returned]
     });
-    eprintln!("held, stated, beside siblings: {samples:?}");
+    eprintln!("held, stated, beside siblings, returned by a call: {samples:?}");
     for (kind, first) in samples[0].into_iter().enumerate() {
         assert!(
             first > 0 && 4 * samples[2][kind] <= 5 * first,
