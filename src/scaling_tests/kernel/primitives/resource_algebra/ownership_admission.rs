@@ -638,3 +638,53 @@ fn legacy_composition_cost_tracks_the_delta_and_written_neighbors() {
         assert!(samples[2] <= samples[0] * 3 + 96, "{axis}: {samples:?}");
     }
 }
+
+#[test]
+fn unfolding_empty_owner_ignores_frame_size_and_endpoint_class_size() {
+    use crate::kernel::test_terms as t;
+    let mut samples = Vec::new();
+    for size in [4_u64, 16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let endpoint = |index| t::int32_variable(8_810_000 + index);
+        let mut facts = PureFactContext::new();
+        for i in 0..size {
+            facts = facts.assume_condition_field(
+                t::root_condition::int32_equal(endpoint(i), endpoint(i + 1)),
+                true,
+            );
+        }
+        let instance = ResourceInstance::new(
+            InstanceId::from_variable(Variable(8_811_000)),
+            "empty".into(),
+            vec![].into(),
+            ResourceFieldSchema::new(vec![]).unwrap(),
+            vec![].into(),
+        )
+        .unwrap();
+        let base = Address::symbolic(Variable(8_811_001));
+        let empty = ResourceFact::own_memory(t::int32_width_range(
+            base.clone(),
+            endpoint(0),
+            endpoint(size),
+            4,
+        ));
+        let frame = ResourceContext::new_with_equalities(&facts)
+            .unchecked_with_fact(ResourceFact::own(Resource::Instance(instance.clone())))
+            .unchecked_with_facts((0..size as u32).map(|i| {
+                ResourceFact::own_memory(t::int32_width_range(base.clone(), i, i + 1, 4))
+            }));
+        frame.admit_memory_input(&facts);
+        let (exit, work) = crate::instrumentation::measure_deterministic_work(|| {
+            frame
+                .unfold_instance_body(&instance, [empty], &facts)
+                .unwrap()
+                .unwrap()
+        });
+        assert_eq!(exit.facts().len(), size as usize);
+        samples.push(work);
+    }
+    assert!(
+        samples.iter().all(|work| *work <= samples[0] + 48),
+        "unfolding empty ownership: {samples:?}"
+    );
+}

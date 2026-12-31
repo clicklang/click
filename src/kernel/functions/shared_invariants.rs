@@ -99,13 +99,20 @@ pub(in crate::kernel) fn open_shared_instance(
         .map_err(|_| "could not allocate a fresh model for this shared opening")?;
     let mut fresh = instance.clone().introduced(site.introduction());
     fresh.fields = fields;
+    let marker = definition
+        .contains
+        .iter()
+        .any(|spec| spec.memory_segment().is_some())
+        .then(|| budget.allocate_kernel_variable())
+        .transpose()
+        .map_err(|_| "could not allocate a fresh shared memory version")?;
     let mut result = rewrite_resource_instance_selecting_children_unspelled(
         state,
         instance,
         definition,
         definitions,
         assumptions,
-        InstanceBodyOperation::OpenShared(&fresh),
+        InstanceBodyOperation::OpenShared(&fresh, marker),
         Some(&[(slot.name.clone(), child)]),
     )?;
     result.state.record_mint(Some(site.mint_id), origins);
