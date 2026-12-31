@@ -258,8 +258,7 @@ impl<'a> FoldCase<'a> {
             std::iter::successors(self.stated.as_deref(), |facts| facts.around.as_deref());
         let bodies: Vec<_> = on_the_way.map(|facts| facts.names(assumptions)).collect();
         // Whoever marks the block looks for what each name was before.
-        let nothing = ResourceContext::new();
-        BlockNamesInBodies::in_any(&bodies, start, || &nothing, assumptions)
+        BlockNamesInBodies::stated_in_any(&bodies, start)
     }
 
     /// The case of `instance`, at `place` in a fold with the case `self`.
@@ -902,9 +901,13 @@ fn read_fold<'a>(
             .map(|argument| position(argument).and_then(|at| values.get(at)?.clone()))
             .collect()
     };
-    // The facts of the body are read the same way, so that a cell has one name
-    // in both: a read does not look through what the body owns.
-    let assumptions = &body_reading(assumptions);
+    // The fold is held, so what its clauses need was shown when it was made: a
+    // read of a cell does not look through what the body owns.
+    let assumptions = &assumptions
+        .clone()
+        .allow_symbolic_contract_loads()
+        .assume_entry_clause_spans()
+        .assume_held_resource_domains();
     // Only the body of `case.instance` itself has known fields.
     let with_fields = case
         .instance

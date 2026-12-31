@@ -71,16 +71,28 @@ impl BlockNamesInBodies {
         held: impl Fn() -> &'a ResourceContext,
         assumptions: &PureFactContext,
     ) -> Vec<Address> {
-        Self::in_any(&[self], base, held, assumptions)
+        Self::in_any(&[self], base, |name| {
+            // Only an address read from a cell had names before.
+            name.as_loaded_value()?;
+            Some(crate::kernel::eval::names_before_kept_calls(
+                name,
+                held(),
+                assumptions,
+            ))
+        })
     }
 
-    /// The same where each of `bodies` was read on its own: one may name the
-    /// block by what another names. One lookup for each name in each of them.
-    pub(in crate::kernel) fn in_any<'a>(
+    /// The other names of the block at `base` that `bodies`, each read on its own,
+    /// state now: one may name the block by what another names. They say where the
+    /// block is, so none is a name from before. One lookup for each name in each.
+    pub(in crate::kernel) fn stated_in_any(bodies: &[&Self], base: &Address) -> Vec<Address> {
+        Self::in_any(bodies, base, |_| None)
+    }
+
+    fn in_any(
         bodies: &[&Self],
         base: &Address,
-        held: impl Fn() -> &'a ResourceContext,
-        assumptions: &PureFactContext,
+        before: impl Fn(&Address) -> Option<Vec<Address>>,
     ) -> Vec<Address> {
         // A name the walk found ends there: its own walk would only go on where
         // this one stopped, past the number of steps it is allowed.
@@ -102,10 +114,7 @@ impl BlockNamesInBodies {
                     found.extend(stated.map(|name| (name.clone(), true)));
                 }
             }
-            // Only an address read from a cell had names before.
-            if walks && name.as_loaded_value().is_some() {
-                let before =
-                    crate::kernel::eval::names_before_kept_calls(&name, held(), assumptions);
+            if walks && let Some(before) = before(&name) {
                 found.extend(before.into_iter().map(|name| (name, false)));
             }
             for (name, walks) in found {

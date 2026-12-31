@@ -362,6 +362,10 @@ where the body of `blk` states `p == q`, also in a case that is not known, and
 `mdtests/a_pointer_a_resource_names_by_its_address_is_not_usable_after_a_call_frees_its_block.md`,
 `mdtests/a_pointer_in_a_later_field_named_in_one_case_is_not_usable_after_a_call_may_free_its_block.md`,
 `mdtests/a_pointer_in_a_later_field_named_in_one_case_stays_usable_after_a_call_that_keeps_it.md`).
+After a loop, a name shows that a block is still held only if the resource held then
+states it
+(`mdtests/a_pointer_a_resource_names_in_one_case_is_not_usable_after_a_loop_may_replace_its_block.md`,
+`mdtests/a_pointer_a_resource_names_in_one_case_stays_usable_after_a_loop_that_keeps_it.md`).
 
 The names the block had before stores to other memory are freed as well, when the
 caller held the cell apart from the bytes written until the call took it
@@ -371,6 +375,10 @@ This holds for the names the `fact`s give too
 (`mdtests/a_pointer_a_field_names_is_not_usable_after_a_store_and_a_call_that_frees_it.md`,
 `mdtests/a_pointer_a_field_names_stays_usable_after_a_store_and_a_call_that_frees_another.md`,
 `mdtests/a_second_name_read_before_a_call_and_a_store_is_not_usable_after_the_free.md`).
+Where only the caller's own `requires b->r == b->p` names the block, and the cell
+`b->r` is inside a folded resource while the function stores to another object of the
+same struct, the link is lost and `b->r` is still accepted after the free. This is a
+gap; unfold the resource before the store.
 
 A `fact` may also say where the block lies from another object, as
 `fact o->r + 1 == o->p` does. A pointer to that object outside the block stays
