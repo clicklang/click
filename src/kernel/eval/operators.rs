@@ -6313,8 +6313,9 @@ fn apply_pointer_formation_guards(
 /// The refused paths `guards` owe on a path with `facts`, without assuming
 /// the guards on that path: one path per guard the facts leave open,
 /// carrying the guard's negation under `refusal`. A guard the facts decide
-/// as required owes nothing. `None` when the facts decide a guard against
-/// its required value, so the path itself is refused.
+/// as required owes nothing, and neither does one whose negation they refute.
+/// `None` when the facts decide a guard against its required value, so the
+/// path itself is refused.
 ///
 /// This differs from a formation guard of a block with a recorded size,
 /// which the normal path assumes: the normal path here keeps exactly the
@@ -6334,13 +6335,18 @@ fn owed_guard_paths(
             Some(_) => return None,
             None => {
                 let mut refused_facts = facts.persistent_facts();
-                add_arithmetic_branch_fact(
+                // Adding a fact can decide more than the query above. A negation
+                // that contradicts the path leaves nothing to refuse there.
+                if add_arithmetic_branch_fact(
                     &mut refused_facts,
                     assumptions,
                     guard.condition,
                     !guard.value,
                 )
-                .expect("an undecided guard's negation should be consistent");
+                .is_none()
+                {
+                    continue;
+                }
                 refused.push(ExpressionPath {
                     outcome: ExpressionOutcome::UndefinedBehavior(refusal.clone()),
                     facts: refused_facts,
