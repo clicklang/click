@@ -221,7 +221,7 @@ impl Elaborator<'_> {
                             crate::surface::diagnostics::describe_contract_expression(expression)
                         ),
                     }
-                } else if let Some(operand) = self.program_operand(expression, typing) {
+                } else if let Some(operand) = self.program_operand(expression, typing, None) {
                     SurfaceProposition::Defined { operand }
                 } else if algebraic_value(expression) {
                     // Lowering reads the operand as a C value, which an
@@ -6428,7 +6428,7 @@ impl Elaborator<'_> {
                             .and_then(|definition| definition.parameters().get(index))
                             .and_then(|parameter| parameter.click_type().interface_type());
                         let Some(ty) = parameter else {
-                            return self.program_operand(argument, typing);
+                            return self.program_operand(argument, typing, None);
                         };
                         // A containment fact can name the entire match
                         // that supplied a resource, even after its tag
@@ -6445,7 +6445,7 @@ impl Elaborator<'_> {
                             let expression = crate::surface::lowering::resource_argument_to_typed_program_expression(argument, ty).ok()?;
                             return Some(SurfaceTerm::Program { expression });
                         }
-                        let term = self.program_operand(argument, typing)?;
+                        let term = self.program_operand(argument, typing, Some(ty))?;
                         Some(self.widened_to(term, argument, ty, typing))
                     })
                     .collect::<Option<Vec<_>>>()?,
@@ -7451,15 +7451,18 @@ impl Elaborator<'_> {
         &self,
         expression: &SyntaxTerm,
         typing: &TypingEnvironment<'_>,
+        parameter: Option<InterfaceType>,
     ) -> Option<SurfaceTerm> {
         if self.enum_program_value_type(expression, typing).is_some() {
             Some(self.native_surface_term(expression.clone(), typing))
-        } else if let SyntaxTerm::Call { name, arguments } = expression
+        } else if let Some(InterfaceType::Parameter(expected)) = parameter
+            && let SyntaxTerm::Call { name, arguments } = expression
             && let Some(definition) = self.plain_algebraic_application(name, arguments, typing)
+            && matches!(definition.signature.as_ref().ok()?.result(),
+                crate::kernel::KernelType::Algebraic(ty) if ty == &expected.algebraic_type())
         {
-            // A program parameter can hold an algebraic value. Keep the
-            // declared result type at the resource boundary, just as for
-            // a variable of that type.
+            // A pure application can supply exactly its declared algebraic
+            // carrier. It cannot stand in for an arbitrary C argument.
             let arguments =
                 self.surface_arguments(&definition.source, arguments.values.clone(), typing);
             Some(SurfaceTerm::NativeApply {

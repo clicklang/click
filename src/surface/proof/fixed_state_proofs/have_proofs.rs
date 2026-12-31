@@ -710,6 +710,7 @@ pub(in crate::surface) fn capture_fixed_state_retained_expression_with_guards(
     );
     let spec = crate::surface::lowering::elaborate_fixed_state_expression_with_algebraic_and_integer_values(
         expression,
+        None,
         states.pointer_types,
         &states.entry_state,
         Some(fixed_state.state),
@@ -1075,6 +1076,7 @@ pub(in crate::surface) fn evaluate_program_expression_through_kernel(
         result.map(FixedStateResult::Native),
         false,
         None,
+        None,
     )
     .map_err(expression_evaluation_error_message)
 }
@@ -1096,6 +1098,7 @@ pub(in crate::surface) fn evaluate_resource_fragment_through_kernel(
         state,
         result,
         true,
+        None,
         None,
     )
     .map_err(expression_evaluation_error_message)
@@ -1132,6 +1135,7 @@ pub(in crate::surface) fn evaluate_resource_argument_through_kernel(
         state,
         result,
         true,
+        None,
         definitions,
     )
 }
@@ -1145,6 +1149,7 @@ pub(in crate::surface) fn evaluate_expression_with_binding_policy(
     state: &ExecutionState,
     result: Option<FixedStateResult<'_>>,
     logical_arguments: bool,
+    parameter: Option<InterfaceType>,
     definitions: Option<SpecDefinitions<'_>>,
 ) -> Result<crate::kernel::ExecutionValue, ClickError> {
     // Bind only the names the fragment reads: a contract evaluates one
@@ -1181,13 +1186,16 @@ pub(in crate::surface) fn evaluate_expression_with_binding_policy(
             StatedForm::ProgramExpression(expression),
         ),
         original => (
-            crate::surface::lowering::elaborate_fixed_state_expression(
+            crate::surface::lowering::elaborate_fixed_state_expression_with_algebraic_and_integer_values(
                 original,
+                parameter,
                 states.pointer_types,
                 &states.entry_state,
                 None,
                 states.entry_values,
                 states.current_values,
+                Default::default(),
+                &PersistentBinderMap::default(),
                 result,
                 &RecordedStates::new(),
                 definitions.unwrap_or(SpecDefinitions::without_structs(

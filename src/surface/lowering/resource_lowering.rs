@@ -2492,6 +2492,7 @@ impl ClauseLowering<'_> {
                             selected,
                             result,
                             true,
+                            Some(*parameter_type),
                             clause_parameters.definitions,
                         )
                     } else {
