@@ -2554,9 +2554,17 @@ fn reads_kept_across_calls_are_dated_in_bounded_work() {
             names_before_kept_calls(read.address(), &ResourceContext::new(), &facts)
         });
         assert!(!names.contains(read.address()));
-        if !in_an_arm {
+        // To show the pointer live, only names it had on every path count.
+        let (shown, showing) = crate::instrumentation::measure_deterministic_work(|| {
+            names_before_kept_calls_on_every_path(read.address(), &ResourceContext::new(), &facts)
+        });
+        if in_an_arm {
+            assert!(shown.is_empty());
+        } else {
             assert_eq!(names.len(), KEPT_CALLS_CHECKED.min(calls as usize));
+            assert_eq!(shown, names);
         }
+        assert!(showing <= naming, "{showing} {naming}");
         let (older, work) = crate::instrumentation::measure_deterministic_work(|| {
             read_predates_unnamed_blocks(read.address(), &facts)
         });
@@ -2611,6 +2619,10 @@ fn names_before_stores_beside_a_cell_are_found_in_bounded_work() {
             names_before_kept_calls(&read, &held, &facts)
         });
         assert!(!names.is_empty() && names.len() <= KEPT_CALLS_CHECKED);
+        assert_eq!(
+            names_before_kept_calls_on_every_path(&read, &held, &facts),
+            names
+        );
         // Nothing shows a store apart from the cell where neither is held.
         assert!(names_before_kept_calls(&read, &ResourceContext::new(), &facts).is_empty());
         work

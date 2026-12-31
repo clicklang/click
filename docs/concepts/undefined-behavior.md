@@ -388,6 +388,11 @@ object there
 `mdtests/a_neighbour_after_a_block_stays_usable_after_a_store_and_a_call_that_frees_it.md`,
 `mdtests/the_end_of_a_block_is_not_usable_after_a_store_and_a_call_that_frees_it.md`,
 `mdtests/a_pointer_inside_a_block_is_not_usable_after_a_store_and_a_call_that_frees_it.md`).
+What shows it may speak of the cell the pointer is read from as it was before a store
+or a call that left the cell alone on every path
+(`mdtests/an_object_at_the_end_of_a_block_stays_usable_when_read_after_a_store_and_the_free.md`,
+`mdtests/the_end_of_a_block_is_not_usable_when_a_call_wrote_the_cell_after_it_held_an_object.md`,
+`mdtests/the_end_of_a_block_is_not_usable_when_an_arm_wrote_the_cell_after_it_held_an_object.md`).
 If only a resource still folded shows it, and the function stored to other memory
 between the read of the pointer and the call, unfold that resource before the store.
 A pointer to the end of a live object is refused where the freed block starts at

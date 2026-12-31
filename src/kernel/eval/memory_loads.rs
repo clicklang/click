@@ -6375,6 +6375,26 @@ pub(in crate::kernel) fn names_before_kept_calls(
     held: &ResourceContext,
     assumptions: &PureFactContext,
 ) -> Vec<Address> {
+    names_before_steps(pointer, held, assumptions, false)
+}
+
+/// Those of [`names_before_kept_calls`] that are one value with `pointer` on
+/// every path to the read, so that what is known of one holds for `pointer`:
+/// the walk ends at a join, and at a loop that may have changed the cell.
+pub(in crate::kernel) fn names_before_kept_calls_on_every_path(
+    pointer: &Address,
+    held: &ResourceContext,
+    assumptions: &PureFactContext,
+) -> Vec<Address> {
+    names_before_steps(pointer, held, assumptions, true)
+}
+
+fn names_before_steps(
+    pointer: &Address,
+    held: &ResourceContext,
+    assumptions: &PureFactContext,
+    on_every_path: bool,
+) -> Vec<Address> {
     let Some(read) = pointer.as_loaded_value() else {
         return Vec::new();
     };
@@ -6405,7 +6425,11 @@ pub(in crate::kernel) fn names_before_kept_calls(
         let Some((point, held_after)) = pending.pop() else {
             break;
         };
-        let before = point.arms_joined_here().unwrap_or_else(|| {
+        let joined = point.arms_joined_here();
+        if on_every_path && joined.is_some() {
+            break;
+        }
+        let before = joined.unwrap_or_else(|| {
             kept_read_source_point(&point, cell, &|kept| kept.is_some_and(&holds))
                 .or_else(|| {
                     // The call may have promised to leave the cell as it was.
@@ -6419,7 +6443,9 @@ pub(in crate::kernel) fn names_before_kept_calls(
                 })
                 .or_else(|| {
                     // The loop may not have run, whatever it changed.
-                    point.loop_entry().filter(|_| !cell.base.is_local_block())
+                    point
+                        .loop_entry()
+                        .filter(|_| !on_every_path && !cell.base.is_local_block())
                 })
                 .or_else(|| {
                     point.before_store(&|written, width| {

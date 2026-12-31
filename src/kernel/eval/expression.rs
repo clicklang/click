@@ -1557,6 +1557,22 @@ fn ended_allocation_at(
         super::points_into_live_object(state, place, freed, assumptions)
             || known_null(place.clone(), assumptions)
     };
+    // What shows the object live may speak of the cell as it was before a store
+    // or a call that kept it. Asked only for the edge of a freed block, and once.
+    let earlier_names = std::cell::OnceCell::new();
+    let known_apart_before = |freed: FreedPlace| {
+        (freed.start || freed.end)
+            && earlier_names
+                .get_or_init(|| {
+                    super::names_before_kept_calls_on_every_path(
+                        address,
+                        state.resources(),
+                        assumptions,
+                    )
+                })
+                .iter()
+                .any(|name| known_apart(name, freed))
+    };
     // A pointer read from a cell the last few steps kept is the one the cell
     // held before them.
     let mut place = Some(address.clone());
@@ -1572,7 +1588,11 @@ fn ended_allocation_at(
         let ended = find(
             memory,
             &earlier,
-            &|freed| known_apart(address, freed) || known_apart(&earlier, freed),
+            &|freed| {
+                known_apart(address, freed)
+                    || known_apart(&earlier, freed)
+                    || known_apart_before(freed)
+            },
             &|| at_entry.is_some() && known_apart(address, FreedPlace::default()),
         );
         if let Some(ended) = ended {
