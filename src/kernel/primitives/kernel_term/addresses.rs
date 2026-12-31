@@ -4,8 +4,8 @@
 //! [`SharedAddress`] is the kernel's view: its equality and hash are exact
 //! producer identity, which kernel-term identity derives from. A block of a
 //! kind with a scalar identity is compared by its atom; every other block by
-//! its interned identity, where a pure call's identity is its payload, not
-//! the logical call. [`Address`] is the written view of the same handle, the
+//! its interned identity, which keeps a call's or match's exact payload.
+//! [`Address`] is the written view of the same handle, the
 //! production address type: its equality, order and hash are logical, by the
 //! block atom and the offset's written syntax, as ordered maps, cell-store
 //! range scans and fact sets require.
@@ -39,13 +39,21 @@ struct BlockData {
     key: AddressBase,
 }
 
-/// Whether two atoms are one exact block: pure calls by payload, every
-/// other block by its atom.
+/// Which blocks can have distinct producers for one logical value.
+fn has_separate_payload(block: &AddressBase) -> bool {
+    matches!(
+        block,
+        AddressBase::PureFunctionApplication(_) | AddressBase::Match(_)
+    )
+}
+
+/// Whether two atoms are one exact block, including source evidence.
 fn exact_block_equal(left: &AddressBase, right: &AddressBase) -> bool {
     match (left, right) {
         (AddressBase::PureFunctionApplication(a), AddressBase::PureFunctionApplication(b)) => {
             a.payload_id() == b.payload_id()
         }
+        (AddressBase::Match(a), AddressBase::Match(b)) => a.term() == b.term(),
         (a, b) => a == b,
     }
 }
@@ -59,6 +67,7 @@ fn exact_block_fingerprint(block: &AddressBase) -> u64 {
             10u64.hash(&mut hash);
             call.payload_creation().hash(&mut hash);
         }
+        AddressBase::Match(source) => source.term().hash(&mut hash),
         block => block.hash(&mut hash),
     }
     hash.finish()
@@ -158,7 +167,7 @@ impl BlockIdentity {
     }
 
     /// The identity a new written address at this block takes. An
-    /// observation key's inline call block (`SharedAddressBase::observation`)
+    /// observation key's inline block (`SharedAddressBase::observation`)
     /// is interned again, as every written address's block is.
     fn written(&self, atom: &AddressBase) -> Self {
         match self {
@@ -190,15 +199,11 @@ impl BlockIdentity {
 
     /// Whether two blocks, each with its atom, are logically one block:
     /// one interned identity is one atom; distinct interned identities of
-    /// kinds other than pure calls are distinct atoms.
+    /// blocks without a separate payload are distinct atoms.
     fn logical_equal(&self, other: &Self, left: &AddressBase, right: &AddressBase) -> bool {
         match (self, other) {
             (Self::Interned(a), Self::Interned(b)) if a.id == b.id => true,
-            (Self::Interned(_), Self::Interned(_))
-                if !matches!(left, AddressBase::PureFunctionApplication(_)) =>
-            {
-                false
-            }
+            (Self::Interned(_), Self::Interned(_)) if !has_separate_payload(left) => false,
             _ => left == right,
         }
     }
@@ -252,11 +257,11 @@ impl SharedAddressBase {
         }
     }
 
-    /// Observation keys use the application's semantic scalar identity.
+    /// Observation keys use the call's or match's semantic identity.
     /// Producer handles continue to retain its exact payload identity.
     pub(crate) fn observation(&self) -> Self {
         match &self.atom {
-            AddressBase::PureFunctionApplication(_) => Self {
+            block if has_separate_payload(block) => Self {
                 atom: self.atom.clone(),
                 identity: BlockIdentity::Inline,
             },
@@ -1250,6 +1255,7 @@ fn base_mentions_binder(base: &AddressBase) -> bool {
         | AddressBase::FunctionSymbolic(variable)
         | AddressBase::ExternalObject(variable) => variable.is_binder(),
         AddressBase::PureFunctionApplication(application) => application.mentions_binder(),
+        AddressBase::Match(source) => source.term().mentions_binder(),
         // TODO(M5): a load base holds a native cell address with no
         // construction-time flag; a binder in it is not seen here.
         AddressBase::Load(_) | AddressBase::SliceData(_) => false,

@@ -84,10 +84,13 @@ impl Scope {
         term: &KernelTerm,
         role: AddressRole,
         address: &'a SharedAddress,
-        local: Option<usize>,
+        source: Option<Part<'a>>,
         offset: Part<'a>,
     ) -> Part<'a> {
-        let first = local.unwrap_or(usize::MAX).min(offset.first());
+        let first = source
+            .as_ref()
+            .map_or(usize::MAX, Part::first)
+            .min(offset.first());
         if first == usize::MAX {
             return Part::FreeAddress(role, address);
         }
@@ -102,8 +105,8 @@ impl Scope {
             };
         }
         let block;
-        let base = if let Some(index) = local {
-            self.bound(graph, &self.bindings.stack[index].1, index)
+        let base = if let Some(part) = source {
+            part
         } else {
             block = Address::new(address.atom().clone(), AddressOffset::constant(0));
             Part::FreeAddress(role, block.shared())

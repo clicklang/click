@@ -112,6 +112,8 @@ fn ranges::mixed<T>(a: &mut Vec<T>, b: &mut Vec<T>, n: usize) -> (&mut [T], &mut
     ensures vec::width_mut<T>(result.0) == n;
     ensures vec::offset_mut<T>(result.1) == n + 1u64;
     ensures vec::width_mut<T>(result.1) == old(b.len()) - (n + 1u64);
+} by {
+    have to_integer(n + 1u64) == to_integer(n) + 1;
 }
 
 fn ranges::take_second<T>(a: &mut Vec<Option<Box<T>>>, b: &mut Vec<Option<Box<T>>>, n: usize) -> Option<Box<T>> {

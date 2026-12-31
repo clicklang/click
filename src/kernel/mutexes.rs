@@ -272,7 +272,8 @@ impl ProvenanceKind {
             AddressBase::Symbolic(_)
             | AddressBase::Load(_)
             | AddressBase::SliceData(_)
-            | AddressBase::PureFunctionApplication(_) => Self::Symbolic,
+            | AddressBase::PureFunctionApplication(_)
+            | AddressBase::Match(_) => Self::Symbolic,
             AddressBase::Function(_)
             | AddressBase::FunctionSymbolic(_)
             | AddressBase::StringLiteral { .. } => Self::Other,
@@ -1149,6 +1150,7 @@ fn may_alias_automatic_storage(block: &super::AddressBase) -> bool {
         | AddressBase::Temporary(_) => false,
         AddressBase::Symbolic(_)
         | AddressBase::PureFunctionApplication(_)
+        | AddressBase::Match(_)
         | AddressBase::Load(_)
         | AddressBase::SliceData(_)
         | AddressBase::FunctionSymbolic(_)

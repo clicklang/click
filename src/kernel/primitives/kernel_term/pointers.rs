@@ -352,19 +352,24 @@ impl SharedPointer {
     pub fn node(&self) -> &KernelPointer {
         &self.0
     }
+    pub(in crate::kernel) fn object_origin_evidence(&self) -> Option<&ObjectTypeEvidence> {
+        self.node()
+            .qualifiers
+            .as_ref()?
+            .object_type_evidence
+            .as_ref()
+    }
+
     /// [`Pointer::supports_object_class`], read in place: a null pointer,
     /// or checked evidence of `class` for the designated object.
     pub(in crate::kernel) fn supports_object_class(
         &self,
         class: &crate::kernel::effective_type::CAccessClass,
     ) -> bool {
-        let value = self.node();
-        value.address.is_null()
-            || value
-                .qualifiers
-                .as_deref()
-                .and_then(|qualifiers| qualifiers.object_type_evidence.as_ref())
-                .is_some_and(|evidence| evidence.checked && evidence.has_class(class))
+        self.node().address.is_null()
+            || self
+                .object_origin_evidence()
+                .is_some_and(|evidence| evidence.has_class(class))
     }
     pub(in crate::kernel) fn retained_nonaddress_metadata(&self) -> RetainedPointerMetadata<'_> {
         let value = self.node();
@@ -420,12 +425,7 @@ impl SharedPointer {
         };
         let evidence_matches = match (&a.object_type_evidence, &b.object_type_evidence) {
             (None, None) => true,
-            (Some(a), Some(b)) => {
-                a.class == b.class
-                    && a.checked == b.checked
-                    && a.premise_fingerprint == b.premise_fingerprint
-                    && a.premises.ptr_eq(&b.premises)
-            }
+            (Some(a), Some(b)) => a.same_source(b),
             _ => false,
         };
         a.object_class == b.object_class && evidence_matches && a.member_cast == b.member_cast

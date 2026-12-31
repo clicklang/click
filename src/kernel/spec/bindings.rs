@@ -69,6 +69,16 @@ impl<'a> Scope<'a> {
                     &mut self.values,
                 );
             }
+            // A constructor field that is itself an enum can be the
+            // scrutinee of another match or the program value returned
+            // by this arm. Use the same lexical binding as for a
+            // retained field, for written and generated names alike.
+            AlgebraicValue::Algebraic(value) if !value.algebraic_type.is_rigid() => {
+                self.values.insert(
+                    name.clone(),
+                    KernelTermImport::for_exact_field_inputs().algebraic(value),
+                );
+            }
             AlgebraicValue::Algebraic(value) => {
                 self.algebraic
                     .to_mut()

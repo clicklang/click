@@ -557,6 +557,9 @@ impl<const LOADS: bool> Keys<'_, LOADS> {
                     .zip(inputs)
                     .map(|(arm, body)| match_keys::retained_arm(arm, body.value()?))
                     .collect::<Option<_>>()?;
+                if ty.is_pointer() {
+                    return Some(value(Value::PointerMatch(*ty, scrutinee, arms)));
+                }
                 let leaf = AlphaBitvectorKey::AlgebraicMatch(scrutinee, arms);
                 value(Value::Scalar(
                     *ty,

@@ -1043,7 +1043,7 @@ fn theorem_statement_error(
         StatedPropositionRefusal::Stopped(
             ExecutionLimit::GuardedConjunctionTooLong
             | ExecutionLimit::SymbolicPointerConditional
-            | ExecutionLimit::UnsupportedMatchArmResult { .. }
+            | ExecutionLimit::UnsupportedMatchArmResult
             | ExecutionLimit::PointerWordCallArgument
             | ExecutionLimit::WidenedMatchOperand
             | ExecutionLimit::MemoryReadInSignedWideReading
@@ -1625,7 +1625,7 @@ fn refinement_preparation_error(
                 | ExecutionLimit::MixedBoolArms => error.with_kind(ClickErrorKind::Type),
                 ExecutionLimit::GuardedConjunctionTooLong
                 | ExecutionLimit::SymbolicPointerConditional
-                | ExecutionLimit::UnsupportedMatchArmResult { .. }
+                | ExecutionLimit::UnsupportedMatchArmResult
                 | ExecutionLimit::PointerWordCallArgument
                 | ExecutionLimit::WidenedMatchOperand
                 | ExecutionLimit::MemoryReadInSignedWideReading => {

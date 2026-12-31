@@ -1161,10 +1161,11 @@ pub(in crate::surface) fn lower_composite_resource_body(
                     .iter()
                     .enumerate()
                     .map(|(index, argument)| {
-                        let steps_a_record = resources
+                        let parameter = resources
                             .get(&child.resource)
                             .and_then(|definition| definition.parameters().get(index))
-                            .and_then(|parameter| parameter.click_type().interface_type())
+                            .and_then(|parameter| parameter.click_type().interface_type());
+                        let steps_a_record = parameter
                             .is_some_and(|ty| resource_argument_steps_a_record(argument, ty));
                         if !steps_a_record
                             && !resource_argument_has_division(argument)
@@ -1174,7 +1175,7 @@ pub(in crate::surface) fn lower_composite_resource_body(
                             return Ok(SpecExpression::ProgramExpression(expression));
                         }
                         lowerer
-                            .lower_written_native_term(argument, &environment)
+                            .lower_program_operand(argument, &environment, parameter)
                             .map_err(resource_fact_type_error)
                     })
                     .collect::<Result<_, _>>()?,
@@ -1184,10 +1185,10 @@ pub(in crate::surface) fn lower_composite_resource_body(
     // Named children and ordinary members share the definition's types,
     // field bindings and match arm. Build no per-member parameter index.
     let lowerer = std::cell::RefCell::new(lowerer);
-    let lower_argument = |argument: &SyntaxTerm, _| {
+    let lower_argument = |argument: &SyntaxTerm, _, parameter| {
         lowerer
             .borrow_mut()
-            .lower_written_native_term(argument, &environment)
+            .lower_program_operand(argument, &environment, Some(parameter))
             .map_err(resource_fact_type_error)
     };
     let contains = body
@@ -2778,6 +2779,7 @@ pub(in crate::surface) fn elaborate_fixed_state_expression_with_algebraic_values
 ) -> Result<SpecExpression, String> {
     elaborate_fixed_state_expression_with_algebraic_and_integer_values(
         expression,
+        None,
         pointer_types,
         entry_state,
         current_state,
@@ -2795,6 +2797,7 @@ pub(in crate::surface) fn elaborate_fixed_state_expression_with_algebraic_values
 #[allow(clippy::too_many_arguments)]
 pub(in crate::surface) fn elaborate_fixed_state_expression_with_algebraic_and_integer_values(
     expression: &SyntaxTerm,
+    parameter: Option<InterfaceType>,
     pointer_types: BTreeMap<String, ProgramType>,
     entry_state: &ExecutionState,
     current_state: Option<&ExecutionState>,
@@ -2845,7 +2848,7 @@ pub(in crate::surface) fn elaborate_fixed_state_expression_with_algebraic_and_in
     // A state the expression enters reads only these names, as for a
     // proposition, rather than every local the state's state binds.
     lowerer.capture_referenced_names = Some(Arc::new(names));
-    lowerer.lower_written_native_term(expression, &context)
+    lowerer.lower_program_operand(expression, &context, parameter)
 }
 
 /// Elaborates one `requires` proposition into the kernel's spec form, exactly
@@ -2969,12 +2972,17 @@ pub(in crate::surface) fn resource_argument_lowerer<'a>(
     function: &'a crate::languages::interface::ImportedFunction,
     entry_state: impl Fn() -> &'a ExecutionState + 'a,
     spec_definitions: SpecDefinitions<'a>,
-) -> impl Fn(&SyntaxTerm, Option<ProgramType>, Option<&str>) -> Result<SpecExpression, ClickError> + 'a
-{
+) -> impl Fn(
+    &SyntaxTerm,
+    Option<ProgramType>,
+    InterfaceType,
+    Option<&str>,
+) -> Result<SpecExpression, ClickError>
++ 'a {
     let entry = std::cell::OnceCell::new();
     let exit = std::cell::OnceCell::new();
     let parameters = std::cell::OnceCell::new();
-    move |expression, result_type, binder| {
+    move |expression, result_type, parameter, binder| {
         // The earlier scalar type pass knows only the function signature.
         // A plain name can also denote a global or an iteration index.
         if let SyntaxTerm::ProgramExpression(value @ ProgramExpression::Variable(binding)) =
@@ -3020,7 +3028,7 @@ pub(in crate::surface) fn resource_argument_lowerer<'a>(
             Arc::make_mut(&mut lowerer.program_parameter_types)
                 .insert(name.to_owned(), ProgramType::Int32);
         }
-        let term = lowerer.lower_written_native_term(expression, &context);
+        let term = lowerer.lower_program_operand(expression, &context, Some(parameter));
         if let Some(name) = binder {
             Arc::make_mut(&mut lowerer.program_parameter_types).remove(name);
         }
@@ -6597,6 +6605,15 @@ impl AnnotationLowerer<'_> {
         expression: &SyntaxTerm,
         environment: &SpecElaborationContext,
     ) -> Result<SpecExpression, String> {
+        self.lower_program_operand(expression, environment, None)
+    }
+
+    fn lower_program_operand(
+        &mut self,
+        expression: &SyntaxTerm,
+        environment: &SpecElaborationContext,
+        parameter: Option<InterfaceType>,
+    ) -> Result<SpecExpression, String> {
         let declarations = self.declarations();
         let scope = declared_scope::DeclaredScope::of_context(
             &declarations,
@@ -6606,7 +6623,7 @@ impl AnnotationLowerer<'_> {
         let typing = TypingEnvironment::in_scope(&scope);
         let surface = self.with_elaborator(|elaborator| {
             elaborator
-                .program_operand(expression, &typing)
+                .program_operand(expression, &typing, parameter)
                 .ok_or_else(|| elaborator.no_c_value_refusal(expression, &typing))
         })?;
         self.lower_surface_native(&surface, environment)
@@ -6788,26 +6805,26 @@ impl AnnotationLowerer<'_> {
     fn symbolic_match_scope(
         &mut self,
         environment: &SpecElaborationContext,
-        bindings: &[SurfaceBinder],
-        field_types: &[AlgebraicValueType],
-    ) -> Result<SpecElaborationContext, String> {
+        datatype: &AlgebraicType,
+        arm: &crate::surface::SurfaceMatchArm,
+    ) -> Result<(SpecElaborationContext, Vec<AlgebraicValueType>), String> {
+        let variant = datatype
+            .variant(&arm.variant)
+            .ok_or_else(|| format!("unknown match variant `{}`", arm.variant))?;
         let mut scope = environment.under_lexical_binding();
-        for (binding, field_type) in bindings.iter().zip(field_types) {
+        for (binding, field_type) in arm.bindings.iter().zip(variant.fields.iter()) {
             scope.shadow(binding);
             match field_type {
                 AlgebraicValueType::Program(ty) | AlgebraicValueType::ObjectPointer(ty, _) => {
                     scope.bind_by_name(binding, Some(InterfaceType::from(*ty)));
                 }
                 AlgebraicValueType::Application(_) | AlgebraicValueType::Parameter(_) => {
-                    let algebraic_type = match field_type {
-                        AlgebraicValueType::Application(app) => {
-                            self.spec_definitions.functions.datatypes()?.resolve(app)?
-                        }
-                        AlgebraicValueType::Parameter(name) => {
-                            AlgebraicType::parameter(name.clone())
-                        }
-                        _ => unreachable!(),
-                    };
+                    // A typed scrutinee carries its field declarations, even
+                    // in a resource where no module functions are in scope.
+                    let algebraic_type =
+                        datatype.resolve_nested_type(field_type).ok_or_else(|| {
+                            format!("unknown field type for variant `{}`", arm.variant)
+                        })?;
                     scope.algebraic_values.insert(
                         binding,
                         SpecAlgebraicExpression {
@@ -6830,7 +6847,7 @@ impl AnnotationLowerer<'_> {
                 }
             }
         }
-        Ok(scope)
+        Ok((scope, variant.fields.clone()))
     }
 
     /// Select the monomorphized declaration before lowering its operands.

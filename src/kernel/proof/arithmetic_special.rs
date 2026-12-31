@@ -62,6 +62,7 @@ fn address_base_payload(block: &AddressBase) -> Option<usize> {
             .checked_add(identity.payload_bytes())?
             .checked_add(bytes.len())?,
         AddressBase::PureFunctionApplication(_)
+        | AddressBase::Match(_)
         | AddressBase::FunctionSymbolic(_)
         | AddressBase::ExternalArgument
         | AddressBase::ExternalObject(_)

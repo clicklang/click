@@ -314,7 +314,7 @@ pub(super) fn returned_loan(function: &super::schema::Function) -> Option<super:
         LoanExpiry::WithoutResult(companion)
     };
     Some(ReturnedLoan {
-        path: Default::default(),
+        projection: Default::default(),
         operation: function.name.clone(),
         receiver: 0,
         arguments: (1..explicit).map(LoanInput::Parameter).collect(),

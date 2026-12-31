@@ -410,6 +410,7 @@ struct SeenTerms {
     // a constructor field that contributes its declarations as well.
     integer_carriers: BTreeSet<u64>,
     pointers: BTreeSet<u64>,
+    pointer_matches: BTreeSet<u64>,
 }
 impl SeenTerms {
     fn insert(&mut self, id: u64) -> bool {
@@ -2777,6 +2778,15 @@ fn collect_pointer_integer_variables(
     {
         WordVariables::Integer(variables, seen).shared_application(application);
     }
+    if let AddressBase::Match(source) = &pointer.base
+        && seen.pointer_matches.insert(source.term().id())
+    {
+        retained_matches::collect_match_variables(
+            source.matched(),
+            retained_folds::FoldVariableRead::IntegerFree,
+            variables,
+        );
+    }
     collect_pointer_offset_integer_variables(&pointer.offset, variables, seen);
 }
 
@@ -4118,6 +4128,11 @@ fn collect_address_base_capture_variables(
     integer_seen: &mut SeenTerms,
 ) {
     match base {
+        AddressBase::Match(source) => {
+            if integer_seen.pointer_matches.insert(source.term().id()) {
+                retained_matches::collect_match_variables(source.matched(), retained_folds::FoldVariableRead::MachineCapture, variables);
+            }
+        }
         AddressBase::PureFunctionApplication(application) => {
             if integer_seen.pointers.insert(application.id()) {
                 WordVariables::Capture(variables, integer_seen).shared_application(application);
@@ -4409,6 +4424,7 @@ impl IntegerScopeSummary {
 enum ScopeNode {
     Integer(u64),
     MachineMatch(u64),
+    PointerMatch(u64),
     Float(u64),
 }
 
@@ -4691,6 +4707,7 @@ fn collect_pointer_scope_summary(
         return IntegerScopeSummary::default();
     }
     let mut summary = match &pointer.base {
+        AddressBase::Match(source) => retained_pointers::match_scope_summary(source, summaries),
         AddressBase::Symbolic(variable)
         | AddressBase::FunctionSymbolic(variable)
         | AddressBase::ExternalObject(variable) => {
@@ -5237,6 +5254,11 @@ impl BinderVariables<'_> {
         {
             WordVariables::Binders(self).shared_application(application);
         }
+        if let AddressBase::Match(source) = &pointer.base
+            && self.seen.pointer_matches.insert(source.term().id())
+        {
+            self.scoped_integer(source.term());
+        }
         self.pointer_offset(&pointer.offset);
     }
 
@@ -5427,6 +5449,13 @@ fn collect_address_base_bitvector_variables(
         }
     });
     match block {
+        AddressBase::Match(source) => {
+            retained_matches::collect_match_variables(
+                source.matched(),
+                retained_folds::FoldVariableRead::MachineCapture,
+                variables,
+            );
+        }
         AddressBase::PureFunctionApplication(application) => {
             WordVariables::Capture(variables, &mut SeenTerms::default())
                 .shared_application(application);
@@ -6183,6 +6212,13 @@ fn collect_block_variables(
         AddressBase::PureFunctionApplication(application) => {
             WordVariables::Capture(variables, &mut SeenTerms::default())
                 .shared_application(application);
+        }
+        AddressBase::Match(source) => {
+            retained_matches::collect_match_variables(
+                source.matched(),
+                retained_folds::FoldVariableRead::MachineCapture,
+                variables,
+            );
         }
         AddressBase::Symbolic(variable)
         | AddressBase::FunctionSymbolic(variable)

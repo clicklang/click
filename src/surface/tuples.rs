@@ -121,38 +121,7 @@ pub(crate) fn projected_index(arms: &[AlgebraicMatchArm]) -> Option<usize> {
         return None;
     };
     arity(&arm.type_name)?;
-    // The last binding of a name is the one the body sees.
-    if let Some(id) = arm.body.generated_binder() {
-        return arm
-            .bindings
-            .iter()
-            .rposition(|binding| *binding == SurfaceBinder::Generated(id));
-    }
-    let body = match &arm.body {
-        SyntaxTerm::Binding(name) | SyntaxTerm::ProgramBinding(name) => name.as_str(),
-        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-            crate::kernel::BindingName::Named(name),
-        )) => name.as_str(),
-        SyntaxTerm::AlgebraicVariable {
-            name: SurfaceBinder::Written(name),
-            ..
-        } => name.as_str(),
-        _ => return None,
-    };
-    arm.bindings
-        .iter()
-        .rposition(|binding| binding.written() == Some(body))
-}
-
-/// A projection only selects part of a saved result. Its pointer still
-/// denotes the recorded value, with the stride of its declared field.
-pub(super) fn recorded_result(mut term: &SyntaxTerm) -> bool {
-    while let SyntaxTerm::AlgebraicMatch { scrutinee, arms } = term
-        && projected_index(arms).is_some()
-    {
-        term = scrutinee;
-    }
-    matches!(term, SyntaxTerm::RegionResult(_))
+    super::projections::bound_field(&arm.bindings, &arm.body)
 }
 
 /// `(a, b)`, `(a,)` or `()` from the spelled components.
@@ -182,17 +151,6 @@ pub(crate) fn spell_projection(tuple: &str, index: usize) -> String {
     } else {
         format!("{tuple}.{index}")
     }
-}
-
-/// A program tuple stores its components at their actual program types.
-/// In particular, the address of a field keeps its declared pointee,
-/// and a selected enum keeps its instantiated variant schema.
-pub(super) fn projected_program_type(
-    tuple: &crate::kernel::AlgebraicType,
-    arms: &[AlgebraicMatchArm],
-) -> Option<ProgramType> {
-    let index = projected_index(arms)?;
-    tuple.program_field_type(&arms[0].variant, index)
 }
 
 /// The tuple datatype `click_type` applies, when it is a tuple: a

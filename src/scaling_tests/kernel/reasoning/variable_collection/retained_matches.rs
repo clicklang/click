@@ -1,6 +1,54 @@
 use super::*;
 use crate::kernel::{KernelIntegerOperator, KernelMatchArm, KernelTerm, KernelTermImport};
 
+// A pointer is present at its address, provenance and bounds owner.
+// Following the same producer once per occurrence at every nesting
+// level would make a chain of projections exponential.
+#[test]
+fn nested_pointer_matches_share_their_scope_summaries() {
+    use crate::kernel::{AlgebraicValueType, ProgramType};
+    let samples = [4, 16, 64].map(|depth| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let ty = ProgramType::Int32.ptr();
+        let pointer = |id| {
+            let crate::kernel::ProgramValue::Pointer(p) =
+                ty.symbolic_binding(Variable(id)).unwrap()
+            else {
+                unreachable!()
+            };
+            KernelTerm::shared_pointer_value(p.shared().clone())
+        };
+        let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![
+            AlgebraicValueType::Program(ty),
+        ]));
+        let mut value = pointer(999_000);
+        for i in 0..depth {
+            value = KernelMatch::test_arm(
+                scrutinee.clone(),
+                vec![pointer(998_000 + i)],
+                Default::default(),
+                value,
+            )
+            .into_program_result();
+        }
+        let p = value.pointer_payload().unwrap().export().unwrap();
+        let ((variables, summary), work) =
+            crate::instrumentation::measure_deterministic_work(|| {
+                let mut variables = BTreeSet::new();
+                collect_pointer_bitvector_variables(p.address(), &mut variables);
+                let summary =
+                    collect_pointer_scope_summary(p.address(), &mut ScopeSummaries::default());
+                (variables, summary)
+            });
+        assert!(variables.contains(&Variable(999_000)));
+        assert_eq!(summary.max, 999_000);
+        work
+    });
+    for [prev, next] in samples.array_windows() {
+        assert!(*prev > 0 && *next <= 5 * prev, "{samples:?}");
+    }
+}
+
 #[test]
 fn match_scope_readers_share_growing_arm_bodies() {
     for size in [8, 32, 128] {

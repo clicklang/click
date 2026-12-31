@@ -4004,7 +4004,7 @@ fn collect_expression_outcome_bound_variables(
 
 fn collect_pointer_bound_variables(pointer: &Address, variables: &mut BTreeSet<Variable>) {
     match &pointer.base {
-        AddressBase::PureFunctionApplication(_) => {
+        AddressBase::PureFunctionApplication(_) | AddressBase::Match(_) => {
             collect_proposition_capture_variables(
                 &Proposition::condition_is(
                     crate::kernel::StoredConditionTerm::written_address_equal(pointer, pointer),
@@ -6684,7 +6684,10 @@ fn map_bit_substitution_address(
     substitution: &BitvectorSubstitution<'_>,
     map_machine: &mut impl FnMut(&KernelTerm, MachineIntegerType) -> Option<SharedMachineIntegerTerm>,
 ) -> Result<SharedAddress, ()> {
-    if matches!(address.atom(), AddressBase::PureFunctionApplication(_)) {
+    if matches!(
+        address.atom(),
+        AddressBase::PureFunctionApplication(_) | AddressBase::Match(_)
+    ) {
         return crate::kernel::proof::term_rewrite::substitute_application_address_bits(
             address,
             substitution.from,
@@ -6975,7 +6978,7 @@ pub(in crate::kernel) fn substitute_pointer_variable_in_common_condition(
     {
         let map = |address: &SharedAddress| {
             let replacement = match address.atom() {
-                AddressBase::PureFunctionApplication(_) => {
+                AddressBase::PureFunctionApplication(_) | AddressBase::Match(_) => {
                     return crate::kernel::proof::term_rewrite::substitute_application_address_pointer(address, from, to);
                 }
                 AddressBase::Symbolic(variable) | AddressBase::FunctionSymbolic(variable)
@@ -7275,7 +7278,10 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_pointer(
     let offset = substitute_bitvector_variable_in_pointer_offset_cow(&pointer.offset, from, to);
     if matches!(
         pointer.base,
-        AddressBase::Load(_) | AddressBase::SliceData(_) | AddressBase::PureFunctionApplication(_)
+        AddressBase::Load(_)
+            | AddressBase::SliceData(_)
+            | AddressBase::PureFunctionApplication(_)
+            | AddressBase::Match(_)
     ) {
         // Rewrite the defining load or call independently of the displacement.
         // Substituting a literal index must fold its scale just as it does
@@ -8048,7 +8054,10 @@ fn substitute_pointer_variable_in_pointer(
 ) -> Address {
     if matches!(
         &pointer.base,
-        AddressBase::PureFunctionApplication(_) | AddressBase::Load(_) | AddressBase::SliceData(_)
+        AddressBase::PureFunctionApplication(_)
+            | AddressBase::Match(_)
+            | AddressBase::Load(_)
+            | AddressBase::SliceData(_)
     ) {
         return rewrite_substitution_address(
             pointer,
@@ -8380,13 +8389,15 @@ fn substitute_pointer_variable_in_block(
     to: &Address,
 ) -> AddressBase {
     match block {
-        AddressBase::PureFunctionApplication(_) => substitute_pointer_variable_in_pointer(
-            &Address::new(block.clone(), AddressOffset::constant(0)),
-            from,
-            to,
-        )
-        .base
-        .clone(),
+        AddressBase::PureFunctionApplication(_) | AddressBase::Match(_) => {
+            substitute_pointer_variable_in_pointer(
+                &Address::new(block.clone(), AddressOffset::constant(0)),
+                from,
+                to,
+            )
+            .base
+            .clone()
+        }
         AddressBase::ExternalObject(variable) if *variable == from => {
             to.object_identity().base.clone()
         }

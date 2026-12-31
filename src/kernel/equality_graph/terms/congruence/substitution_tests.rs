@@ -35,6 +35,10 @@ fn value_node(graph: &mut TermClasses, root: &KernelTerm) -> (u64, MergeRule) {
         KernelType::Program(ty) if KernelFloatType::from_program_type(*ty).is_some() => {
             (graph.intern_float(root), MergeRule::FloatIdentity)
         }
+        KernelType::Program(ty) if ty.is_pointer() => (
+            graph.intern_pointer_argument(&root.pointer_payload().unwrap().export().unwrap()),
+            MergeRule::PointerEquality,
+        ),
         other => panic!("missing test domain {other:?}"),
     };
     // Query entry points close the definitions of nested pointer calls
@@ -273,12 +277,7 @@ fn pointer_match_fields_bind_a_complete_pointer_including_its_slice_length() {
         let _session = crate::kernel::VerificationSession::enter();
         let scrutinee = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ty)]);
         let first = KernelTermImport::default().algebraic(&scrutinee);
-        let pointer = |name| {
-            let ProgramValue::Pointer(value) = ty.symbolic_binding(Variable(name)).unwrap() else {
-                unreachable!()
-            };
-            value
-        };
+        let pointer = |name| match_pointer(ty, name);
         let root = |value: &Pointer| KernelTerm::shared_pointer_value(value.shared().clone());
         let mut args = vec![KernelType::Program(ty), KernelType::Integer];
         if ty.is_slice_pointer() {
@@ -599,6 +598,120 @@ fn a_float_match_reduces_only_with_a_constructor_witness() {
             assert!(graph.add_algebraic_equality(&scrutinee, &witness));
             assert!(graph.knows_bool_value(BooleanOperandView::Shared(&goal), true));
         }
+    }
+}
+
+fn match_pointer(ty: ProgramType, id: u64) -> Pointer {
+    let ProgramValue::Pointer(pointer) = ty.symbolic_binding(Variable(id)).unwrap() else {
+        unreachable!()
+    };
+    pointer
+}
+
+fn pointer_arm(scrutinee: KernelTerm, binding: &Pointer, body: &Pointer) -> KernelTerm {
+    let root = |p: &Pointer| KernelTerm::shared_pointer_value(p.shared().clone());
+    crate::kernel::KernelMatch::test_arm(
+        scrutinee,
+        vec![root(binding)],
+        Default::default(),
+        root(body),
+    )
+    .into_program_result()
+}
+
+#[test]
+fn pointer_matches_select_complete_values_only_with_a_constructor_witness() {
+    use crate::kernel::{
+        AlgebraicTerm, AlgebraicTermNode, AlgebraicValue, AlgebraicValueType, CallbackSignature,
+        KernelMatch,
+    };
+    for ty in [
+        ProgramType::Int32.ptr(),
+        ProgramType::UInt8.slice().ptr(),
+        ProgramType::Function(CallbackSignature::UNSPECIFIED).ptr(),
+    ] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let scrutinee = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ty)]);
+        let [field, binding] = [987_860, 987_861].map(|id| match_pointer(ty, id));
+        let witness = AlgebraicTerm {
+            algebraic_type: scrutinee.algebraic_type.clone(),
+            node: AlgebraicTermNode::Constructor {
+                variant: "Arm".into(),
+                fields: vec![AlgebraicValue::Program(ProgramValue::Pointer(
+                    field.clone(),
+                ))],
+            },
+        };
+        let input = KernelTermImport::default().algebraic(&scrutinee);
+        let term = pointer_arm(input, &binding, &binding);
+        let result = term.pointer_payload().unwrap().export().unwrap();
+        for early in [true, false] {
+            let mut graph = TermClasses::default();
+            if !early {
+                assert!(!graph.pointer_values_equal(&result, &field));
+            }
+            let mut sibling = graph.clone();
+            assert!(graph.add_algebraic_equality(
+                AlgebraicOperand::Written(&scrutinee),
+                AlgebraicOperand::Written(&witness),
+            ));
+            assert!(
+                graph.pointer_values_equal(&result, &field),
+                "{ty:?}, early = {early}"
+            );
+            assert!(!sibling.pointer_values_equal(&result, &field));
+            assert!(!graph.pointer_values_equal(&result, &binding));
+            if !ty.is_function_pointer() {
+                assert!(!graph.pointer_values_equal(&result, &field.clone().with_root_bounds()));
+            }
+            if ty.is_slice_pointer() {
+                let count = KernelTerm::variable(
+                    KernelType::Program(ProgramType::UInt64),
+                    Variable(987_862),
+                );
+                assert!(!graph.pointer_values_equal(
+                    &result,
+                    &field.clone().with_replaced_element_count(count)
+                ));
+            }
+        }
+    }
+}
+
+#[test]
+fn pointer_matches_substitute_free_inputs_and_respect_nested_binders() {
+    use crate::kernel::{AlgebraicTermNode, AlgebraicValueType, KernelMatch};
+    for ty in [ProgramType::Int32.ptr(), ProgramType::UInt8.slice().ptr()] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut term = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ty)]);
+        let mut import = KernelTermImport::default();
+        let x = import.algebraic(&term);
+        term.node = AlgebraicTermNode::Variable(Variable(987_863));
+        let y = import.algebraic(&term);
+        let [p, q, r] = [987_864, 987_865, 987_866].map(|id| match_pointer(ty, id));
+        let (a, b) = (
+            pointer_arm(x.clone(), &p, &p),
+            pointer_arm(y.clone(), &q, &q),
+        );
+        check_substitution([&x, &y], [&a, &b]);
+        let [left, right] = [&p, &q].map(|free| pointer_arm(x.clone(), &r, free));
+        let [u, v] = [&p, &q].map(|p| KernelTerm::shared_pointer_value(p.shared().clone()));
+        check_substitution([&u, &v], [&left, &right]);
+        let outer = |binding: &Pointer, selected: &Pointer| {
+            let inner = pointer_arm(x.clone(), &r, selected);
+            pointer_arm(
+                x.clone(),
+                binding,
+                &inner.pointer_payload().unwrap().export().unwrap(),
+            )
+        };
+        let mut graph = TermClasses::default();
+        let [bound, renamed, free] = [outer(&p, &p), outer(&q, &q), outer(&q, &p)]
+            .each_ref()
+            .map(|root| value_node(&mut graph, root).0);
+        graph.add_pointer_equality(&p, &q);
+        assert_eq!(graph.root(bound), graph.root(renamed));
+        assert_ne!(graph.root(bound), graph.root(free));
     }
 }
 

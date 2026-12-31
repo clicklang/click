@@ -206,6 +206,20 @@ impl Declaration {
             && self.generics == conversion.generics
     }
 
+    /// A descriptor uses the same inputs with a shared receiver.
+    /// Only the actual opening can supply permissions for the product.
+    pub(super) fn describes(&self, opening: &Self) -> bool {
+        let ([view, args @ ..], [Shape::Reference { target, .. }, rest @ ..]) =
+            (&*self.types, &*opening.types)
+        else {
+            return false;
+        };
+        self.generics == opening.generics
+            && args == rest
+            && view.reference(false) == Some(target)
+            && self.result == opening.result
+    }
+
     /// The nested method splits a half produced by this method. Its
     /// handle determines whether the parent pointer travels along too.
     pub(super) fn splits_into(

@@ -5211,6 +5211,96 @@ fn assert_returned_loans(p: &Project, source: &str, mutations: &[(&str, &str, &s
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: multiple borrowed variants and shared backing loans"]
+fn charon_borrowed_alternatives_and_siblings_retain_their_sources() {
+    let source = include_str!("../design/charon-trial/loan-groups/slots.click");
+    let p = Project::from_fixture("design/charon-trial/loan-groups");
+    assert_returned_loans(
+        &p,
+        source,
+        &[
+            (
+                "slots::choose_mut",
+                "Indexed(n, p) => n",
+                "Indexed(n, p) => 0u64",
+            ),
+            (
+                "slots::choose",
+                "Indexed(n, p) => *p",
+                "Indexed(n, p) => vec::get(old(*v), 0u64)",
+            ),
+            (
+                "slots::take",
+                "vec::set(old(*v), i,",
+                "vec::set(old(*v), 0u64,",
+            ),
+            (
+                "slots::pair",
+                "*result.2 == old(v[j])",
+                "*result.2 == old(v[i])",
+            ),
+            ("slots::tagged_pair", "}) == j;", "}) == i;"),
+            (
+                "slots::take_start",
+                "vec::set(old(*v), mid,",
+                "vec::set(old(*v), 0u64,",
+            ),
+            (
+                "slots::pick_mut",
+                "if left == true { i } else { j }, old(*v)",
+                "if left == true { j } else { i }, old(*v)",
+            ),
+            (
+                "slots::either_mut",
+                "if left == true { i } else { j }) < v.len()",
+                "if left == true { j } else { i }) < v.len()",
+            ),
+            (
+                "slots::lookup",
+                "vec::get(old(*v), if left == true { i } else { j })",
+                "vec::get(old(*v), i)",
+            ),
+            (
+                "slots::lookup_mut",
+                "Result::Err(q) => q",
+                "Result::Err(q) => 0",
+            ),
+            (
+                "slots::take_selected",
+                "vec::set(old(*v), if left == true { i } else { j },",
+                "vec::set(old(*v), j,",
+            ),
+            (
+                "slots::label_mut",
+                "}) == old(v[i]);",
+                "}) == vec::get(old(*v), 0u64);",
+            ),
+            (
+                "slots::consume",
+                "vec::set(old(*v), mid + j,",
+                "vec::set(old(*v), j,",
+            ),
+            (
+                "slots::across_mut",
+                "requires j < v.len() - mid;",
+                "requires j < v.len();",
+            ),
+            (
+                "slots::again_mut",
+                "*result.0 == old(v[j])",
+                "*result.0 == old(v[i])",
+            ),
+            (
+                "slots::exchange",
+                "mid + j, old(v[i])",
+                "mid + j, old(v[mid + j])",
+            ),
+        ],
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: returned shared and mutable loans across different result datatypes"]
 fn charon_structural_loan_paths_keep_the_opening_and_writeback() {
     let source = include_str!("../design/charon-trial/structural-loans/slots.click");
@@ -5602,6 +5692,13 @@ fn charon_borrowed_results_require_the_original_reference() {
             *alias = Some(other);
             match item { Some(p) => Some(p), None => None }
         }",
+        "pub enum Slot<R> { Missing, First(R), Other(usize, R) }
+         pub fn bad<'a, T>(v: &'a mut Vec<T>, other: &'a mut T, i: usize, first: bool) -> Slot<&'a mut T> {
+            match v.get_mut(i) {
+                Some(p) => if first { Slot::First(p) } else { Slot::Other(i, other) },
+                None => Slot::Missing,
+            }
+        }",
         "pub fn bad<'a, T>(v: &'a Vec<T>, other: &'a T, i: usize) -> Result<&'a T, &'a T> {
             match v.get(i) { Some(p) => Ok(p), None => Err(other) }
         }",
@@ -5617,10 +5714,10 @@ fn charon_borrowed_results_require_the_original_reference() {
             "each borrowed field of a returned tuple must forward a loan",
         ),
         (
-            "pub fn bad<T>(v: &Vec<T>, i: usize) -> (&T, usize, &T) {
-                (&v[0], i, &v[i])
+            "pub fn bad<'a, T>(v: &'a Vec<T>, other: &'a T, i: usize) -> (&'a T, usize, &'a T) {
+                (&v[0], i, other)
             }",
-            "independent borrowed fields require distinct vector parameters",
+            "each borrowed field of a returned tuple must forward a loan",
         ),
     ] {
         let error = Project::with_crate_roots(source, &["borrow::bad"])
@@ -8703,6 +8800,30 @@ fn check_project_round_trip(p: &Project, sidecar: &str) -> String {
     assert!(!report.contains(" of 0 facts checked"), "{report}");
     assert!(report.contains("audit: 0 failing of "), "{report}");
     fs::read_to_string(p.root.join("records/raise-lower.tsv")).unwrap()
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: raise-lower audit"]
+fn charon_symbolic_pointer_matches_retain_their_memory_facts() {
+    let records = check_rust_round_trip("design/charon-trial/loan-groups", "slots.click");
+    // Shared reads name a saved call result. The mutable caller gives
+    // the same result a proof name before taking the selected value.
+    for (kind, source) in [
+        ("MemoryLoadable", "match statement("),
+        ("ResourceContains", "match item "),
+    ] {
+        assert!(
+            records.lines().any(|line| {
+                let fields: Vec<_> = line.split('\t').collect();
+                fields[2] == kind
+                    && fields[6].contains(source)
+                    && fields[7].contains("Result::Ok(")
+                    && fields[7].contains("Result::Err(")
+            }),
+            "missing {kind} through a pointer match"
+        );
+    }
 }
 
 #[test]

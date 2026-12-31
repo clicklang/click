@@ -155,13 +155,10 @@ pub(in crate::kernel) struct InputData {
         Address,
         crate::persistent::PersistentSet<(ScalarOperandKey, Address)>,
     >,
-    pub(in crate::kernel) algebraic_graph_equalities: crate::persistent::PersistentMap<
-        (
-            crate::kernel::SharedPureApplication,
-            crate::kernel::SharedPureApplication,
-        ),
-        (),
-    >,
+    /// Explicit algebraic equations, indexed at both written endpoints.
+    /// A singleton adjacency can name another exact key for a resource.
+    pub(in crate::kernel) algebraic_graph_equalities:
+        PersistentMap<StoredAlgebraicTerm, crate::persistent::PersistentSet<StoredAlgebraicTerm>>,
     /// Exact defining equations for pointer-typed reads issued on this path,
     /// indexed by their load variable. Producer metadata certifies the C
     /// value's type; the equation supplies its state and address. Both

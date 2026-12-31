@@ -5251,11 +5251,9 @@ pub(in crate::kernel) fn program_expression_pointee_type(
 ) -> Option<ProgramType> {
     match expression {
         ProgramExpression::Value(value) => value.program_type().pointee_type(),
-        ProgramExpression::EnumField {
-            value,
-            variant,
-            index,
-        } => program_expression_field_type(state, value, variant, *index)?.pointee_type(),
+        ProgramExpression::EnumField { .. } | ProgramExpression::EnumProject { .. } => {
+            program_expression_declared_type(state, expression)?.pointee_type()
+        }
         ProgramExpression::Variable(name) => match state.locals.binding(name) {
             Some(LocalBinding::Object { program_type, .. }) => program_type.pointee_type(),
             Some(LocalBinding::UninitializedObject { program_type, .. }) => {
@@ -5305,58 +5303,26 @@ pub(in crate::kernel) fn program_expression_pointee_type(
             ProgramExpression::SliceFromRawParts { data, .. } => {
                 program_expression_pointee_type(state, data)
             }
-            slice => program_expression_slice_element(state, slice),
+            slice => program_expression_declared_type(state, slice)?.slice_element(),
         },
         _ => None,
     }
 }
 
-/// The element type of the slice `expression` names, from its declared type:
-/// a slice local or object read, a slice value, a call's slice result, or a
-/// cast to a slice type. `None` for an expression with no declared slice type.
-fn program_expression_slice_element(
+/// Read the type of a projected value from declarations alone. This is
+/// also the source of the element type for pointer and slice operations,
+/// even before a constructor is known.
+fn program_expression_declared_type(
     state: &ExecutionState,
     expression: &ProgramExpression,
-) -> Option<crate::kernel::ProgramType> {
-    let slice_type = match expression {
-        ProgramExpression::Value(value) => value.program_type(),
-        ProgramExpression::StepResult { step, .. } => state.step_result(*step)?.program_type(),
-        ProgramExpression::Cast { target_type, .. } => *target_type,
-        ProgramExpression::EnumField {
-            value,
-            variant,
-            index,
-        } => program_expression_field_type(state, value, variant, *index)?,
-        expression => program_expression_lvalue_type(state, expression)?,
-    };
-    slice_type.slice_element()
-}
-
-/// The declared program type of field `index` of `variant` of the value
-/// `value` names, a local or a field of one: the type a tuple's `pair.0`
-/// has. `None` for a value whose type is not declared or a field that is
-/// not a program value.
-fn program_expression_field_type(
-    state: &ExecutionState,
-    value: &ProgramExpression,
-    variant: &str,
-    index: usize,
 ) -> Option<ProgramType> {
-    let value_type = match value {
-        ProgramExpression::Value(value) => value.program_type(),
-        ProgramExpression::StepResult { step, .. } => state.step_result(*step)?.program_type(),
-        ProgramExpression::EnumConstruct { enum_type, .. } => ProgramType::Parameter(*enum_type),
-        ProgramExpression::EnumField {
-            value,
-            variant,
-            index,
-        } => program_expression_field_type(state, value, variant, *index)?,
-        value => program_expression_lvalue_type(state, value)?,
-    };
-    let ProgramType::Parameter(name) = value_type else {
-        return None;
-    };
-    name.algebraic_type().program_field_type(variant, index)
+    crate::kernel::program_expression::projected_value_type(expression, |base| match base {
+        ProgramExpression::StepResult { step, .. } => {
+            Some(state.step_result(*step)?.program_type())
+        }
+        ProgramExpression::Cast { target_type, .. } => Some(*target_type),
+        value => program_expression_lvalue_type(state, value),
+    })
 }
 
 pub(in crate::kernel) fn program_expression_lvalue_type(
