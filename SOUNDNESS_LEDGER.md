@@ -5231,3 +5231,4 @@ generated in resource bodies. Speed not measured.
 - 23:49 (real, 12-30): #8313 (fold message) and #8215 (569, 578, 581, block headers, contested names) merged. 330's merged head passes Clippy.
 - 23:56 (real, 12-30): #8315 opened for 330 (0b3131596a); 3: ~5,570 wrong programs, none accepted. 523 = 768cd213c5 + master = 85d98c3c8f, Clippy running, then opened (29 of 171 wrong ones stay). 579: none of 21's 5,807 lost, gate running.
 - 23:56 (real, 12-30): #8316 opened for 523 (85d98c3c8f).
+- 00:01 (real, 12-31): correction by 23: 523 takes correct programs from 1,965 to 1,937 of 2,230 (not 897 to 869); still 28 lost. #8316's text corrected.
