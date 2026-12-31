@@ -2660,6 +2660,26 @@ the node and `nodes(p.next)`. With it, a stack's
 `push`, which takes the head and assigns `Some(Box::new(Node { value, next
 }))`, and `clear`, which assigns `None` and so frees every node, verify.
 
+A field that is a crate enum is dropped like an `Option` field. If a variant
+holds a box, at any depth of nested enums, the struct has drop glue: the glue
+consumes the enum's resource, and a proof folds it before the drop. For
+`struct W { e: E }` with `enum E { A(u32), B(Box<u32>) }`:
+
+```text
+impl Destruct for m::W {
+    fn drop_glue(&mut self) { owns *self; consumes m::E(self.e); }
+}
+fn m::f(v: Box<u32>) { consumes Box<u32>(v); } by {
+    fold(m::E(m::E::B(v)));
+    step_until(function.exit);
+    close();
+}
+```
+
+If a variant holds a vector or a value of a type parameter instead, dropping
+the struct is the abstract drop, `mem::drop<m::W>`, which needs the same fold.
+The same holds for an `Option<T>` field of a generic struct.
+
 A struct holding a box may be owned by value. Its drop calls its glue, and the
 glue's contract takes the resource the caller holds over the struct's box
 fields: the call binds the one instance of that resource the caller owns, so

@@ -715,3 +715,156 @@ fn charon_specialization_can_erase_ownership_but_keep_a_value_guard() {
         error.report()
     );
 }
+
+// A struct drops what an enum field holds. Its owner cannot keep the box or
+// the vector, and the cleanup takes the enum's resource.
+#[test]
+fn charon_a_struct_drops_what_its_enum_field_holds() {
+    const SOURCE: &str = "\
+pub enum E { A(u32), B(Box<u32>) }
+pub struct Inner { pub c: Option<Box<u32>> }
+pub enum Nested { A(u32), B(Inner) }
+pub enum Holder<T> { A(u32), B(T) }
+pub struct Boxed { pub e: E }
+pub struct Deep { pub e: Option<Nested> }
+pub struct Row { pub e: Holder<Vec<u32>> }
+pub struct Wrap<T> { pub e: Option<T> }
+pub struct Part<T> { pub e: Holder<T> }
+pub struct Plain { pub e: Holder<u32>, pub o: Option<u32> }
+pub fn boxed(v: Box<u32>) { let _w = Boxed { e: E::B(v) }; }
+pub fn deep(v: Box<u32>) { let _w = Deep { e: Some(Nested::B(Inner { c: Some(v) })) }; }
+pub fn row(v: Vec<u32>) { let _w = Row { e: Holder::B(v) }; }
+pub fn wrap<T>(v: T) { let _w = Wrap { e: Some(v) }; }
+pub fn part<T>(v: T) { let _w = Part { e: Holder::B(v) }; }
+pub fn plain(v: u32) -> u32 { let _w = Plain { e: Holder::B(v), o: Some(v) }; v }
+";
+    // Each level of the field's enum is one match of the generated cleanup.
+    const DEEP_GLUE: &str = "\
+by { step(); step(); step(); step(); step(); step(); step();
+  match region(6).result {
+    Option::None => { step_until(function.exit); close(); }
+    Option::Some(n) => {
+      unfold(Option<m::Nested>(self.e));
+      match n {
+        m::Nested::A(k) => { step_until(function.exit); close(); }
+        m::Nested::B(i) => { match i { m::Inner::Inner(c) => {
+          unfold(m::Nested(n));
+          match c {
+            Option::None => { unfold(Option<Box<u32>>(c)); step_until(function.exit); close(); }
+            Option::Some(b) => { unfold(Option<Box<u32>>(c)); step_until(function.exit); close(); }
+          } } } }
+      } } } }";
+    let p = Project::isolated("");
+    fs::create_dir(p.root.join("src")).unwrap();
+    fs::write(p.root.join("src/lib.rs"), SOURCE).unwrap();
+    let functions = ["boxed", "deep", "row", "wrap", "part", "plain"];
+    fs::write(
+        p.config(),
+        serde_json::to_vec(&serde_json::json!({
+            "schema":4,"language":"rust","target":"x86_64-unknown-linux-gnu",
+            "source":"src/lib.rs","exporter":std::env::var("CLICK_CHARON").unwrap(),
+            "artifact":"crate.ullbc",
+            "crate":{"name":"m","edition":"2021","features":[],
+                "roots":functions.map(|f| format!("m::{f}")),"files":["src/lib.rs"]}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    p.adopt_config();
+    p.refresh().unwrap();
+    let generic = [
+        ("wrap", "Option<T>(Option::Some(v))"),
+        ("part", "m::Holder<T>(m::Holder::B(v))"),
+    ];
+    let verify = |body: &str| {
+        let mut sidecar = format!("import click::rust::vec;\nverifying \"src/lib.rs\";\n{body}");
+        // An abstract drop needs its function's contract to load.
+        for (name, held) in generic {
+            if !body.contains(&format!("fn m::{name}<T>")) {
+                sidecar.push_str(&format!(
+                    "\nfn m::{name}<T>(v: T) {{ requires Destruct::ready<T>(v); consumes T(v); \
+                     ensures 0 == 0; }} by {{ fold({held}); step_until(function.exit); close(); }}"
+                ));
+            }
+        }
+        ProgramVerificationSession::new_program_prepared(&sidecar, p.prepared().unwrap())
+            .map(|_| ())
+            .map_err(|error| error.report())
+    };
+    let glue = |record: &str, held: &str, proof: &str| {
+        format!(
+            "impl Destruct for m::{record} {{ fn drop_glue(&mut self) {{\
+             owns *self; consumes {held}(self.e); ensures 0 == 0; }} {proof} }}\n"
+        )
+    };
+    let deep_held = "Option<m::Nested>";
+    for (signature, held, glue, folds) in [
+        (
+            "boxed(v: Box<u32>)",
+            "Box<u32>",
+            glue("Boxed", "m::E", ""),
+            "fold(m::E(m::E::B(v)));".to_string(),
+        ),
+        (
+            "deep(v: Box<u32>)",
+            "Box<u32>",
+            glue("Deep", deep_held, DEEP_GLUE),
+            format!(
+                "fold(Option<Box<u32>>(Option::Some(v)));\
+                 fold(m::Nested(m::Nested::B(m::Inner::Inner(Option::Some(v)))));\
+                 fold({deep_held}({deep_held}::Some(m::Nested::B(m::Inner::Inner(Option::Some(v))))));"
+            ),
+        ),
+        (
+            "row(v: Vec<u32>)",
+            "Vec<u32>",
+            String::new(),
+            "fold(m::Holder<Vec<u32>>(m::Holder::B(v)));".into(),
+        ),
+        (
+            "wrap<T>(v: T)",
+            "T",
+            String::new(),
+            "fold(Option<T>(Option::Some(v)));".into(),
+        ),
+        (
+            "part<T>(v: T)",
+            "T",
+            String::new(),
+            "fold(m::Holder<T>(m::Holder::B(v)));".into(),
+        ),
+    ] {
+        let ready = if held == "T" {
+            "requires Destruct::ready<T>(v); "
+        } else {
+            ""
+        };
+        let contract = |clause: &str, proof: &str| {
+            format!(
+                "{glue}fn m::{signature} {{ {ready}{clause} {held}(v); ensures 0 == 0; }}{proof}"
+            )
+        };
+        let proof = format!(" by {{ {folds} step_until(function.exit); close(); }}");
+        verify(&contract("consumes", &proof))
+            .unwrap_or_else(|error| panic!("{signature}: {error}"));
+        let error = verify(&contract("owns", &proof)).unwrap_err();
+        assert!(
+            error.contains("missing resource fact"),
+            "{signature}: {error}"
+        );
+    }
+    // Without a stated cleanup the refusal names the contract to write.
+    let error =
+        verify("fn m::boxed(v: Box<u32>) { owns Box<u32>(v); ensures 0 == 0; }").unwrap_err();
+    assert!(
+        error.contains("Boxed as Destruct>::drop_glue`: the sidecar states no contract for it"),
+        "{error}"
+    );
+    // A cleanup that claims to free nothing is itself refused.
+    verify(
+        "impl Destruct for m::Boxed { fn drop_glue(&mut self) { owns *self; ensures 0 == 0; } }",
+    )
+    .unwrap_err();
+    // An enum of scalars needs no cleanup.
+    verify("fn m::plain(v: u32) -> u32 { ensures result == v; }").unwrap();
+}
