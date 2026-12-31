@@ -5221,9 +5221,15 @@ fn address_base_bounds(
     {
         return Some(guards);
     }
-    // A call's result steps on from the place it was given, so its offset is a
-    // sum. The index is bounded itself; the sum would owe that it fits an int32.
-    if claim && block_size.word32_constant().is_some() {
+    // One byte index from a known place is bounded itself; the sum would owe
+    // that it fits an int32. Two indices may cancel, which the sum shows.
+    if claim
+        && byte_width == 1
+        && block_size.word32_constant().is_some()
+        && let [_] = crate::kernel::reasoning::offset_atoms_and_constant(&pointer.offset)
+            .0
+            .as_slice()
+    {
         return byte_block_bounds(pointer, block_size);
     }
 
