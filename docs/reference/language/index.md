@@ -2853,13 +2853,18 @@ consumes amount of permit();
 ```
 
 The caller proves that an input quantity is nonnegative. The callee may
-assume that bound at entry. The same rule applies inside an owned resource.
+assume that bound at entry. On return the roles reverse. A verified
+[exchange](https://github.com/clicklang/click/blob/master/mdtests/held_resource_quantity_exchange.md)
+with `produces result of payload(data);` gives its caller `0 <= result`
+without a separate `ensures` clause.
+
+The same rule applies [inside an owned resource](https://github.com/clicklang/click/blob/master/mdtests/returned_resource_quantity.md).
 For an active clause `owns n of cell(p);`, a fold must prove `0 <= n` and
-supply the units. Entry and `unfold` recover
+supply the units. Entry, return and `unfold` recover
 [the bound on the original expression](https://github.com/clicklang/click/blob/master/mdtests/held_resource_quantity.md).
-For example, [exchanging a bit](https://github.com/clicklang/click/blob/master/mdtests/held_resource_quantity_exchange.md)
-can transfer as many units as the old bit specifies. Only a positive
-quantity gives access to a unit's memory or facts.
+A caller can pass the resource on even if the count might be zero.
+Only a positive quantity gives access to a unit's memory or facts. A caller
+can [establish this in a branch after the call](https://github.com/clicklang/click/blob/master/mdtests/returned_resource_quantity_observe.md).
 Symbolic coefficients are unavailable on memory, allocation, and recursive
 composite resources.
 

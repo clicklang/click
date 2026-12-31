@@ -1236,7 +1236,7 @@ fn flat_composite_return_carries_its_body_through_frontier_and_projection() {
         .admit(head.clone(), ReturnOwnershipOrigin::Description, &facts)
         .unwrap();
     let bodies = ConstructedReturnBodies::construct(&evaluated, &[definition], &state, &facts);
-    assert_eq!(bodies.0.len(), 2);
+    assert_eq!(bodies.by_source.len(), 2);
     for entry in &evaluated.occurrences {
         let body = bodies.get(entry.source).unwrap();
         assert_eq!(body.frontier.len(), 3);
@@ -1375,19 +1375,15 @@ fn nonunit_memory_returns_refuse_but_token_counts_keep_their_constructed_body() 
             .admit(head.clone(), ReturnOwnershipOrigin::Description, &facts)
             .unwrap();
         let _fast = crate::kernel::search::FastOperationScope::enter("nonunit return family");
-        let bodies = ConstructedReturnBodies::construct(
+        let bodies = ConstructedReturnBodies::try_construct(
             &evaluated,
             &[definition],
             &ExecutionState::new(),
+            ReturnResourceComposition::ValidateDescriptions,
             &facts,
         );
-        let body = bodies.for_return(evaluated.occurrences[0].source, &head);
-        let error = produced_composite_frontier_conflict(
-            &ResourceContext::new_with_equalities(&facts),
-            std::iter::once((&head, body)),
-            &facts,
-        );
-        assert_eq!(error.is_some(), memory);
+        // Refuse before any consumer can see an unscaled body.
+        assert_eq!(bodies.is_none(), memory);
     }
 }
 
@@ -1548,23 +1544,9 @@ fn nonunit_memory_cannot_hide_behind_borrowed_child_custody() {
         &ExecutionState::new(),
         ReturnResourceComposition::ApplyTransfers(&plan),
         &facts,
-    )
-    .unwrap();
-    let body = bodies.get(outputs.occurrences[0].source).unwrap();
+    );
     // An entry-borrow role without a selected input provides no byte custody.
-    assert!(
-        body.boundary
-            .iter()
-            .any(|piece| piece.memory_own_range().is_some())
-    );
-    assert!(
-        produced_composite_frontier_conflict(
-            &ResourceContext::new_with_equalities(&facts),
-            std::iter::once((&head, Some(body))),
-            &facts
-        )
-        .is_some()
-    );
+    assert!(bodies.is_none());
 }
 
 pub(super) fn constructed_flat_return(
@@ -1585,7 +1567,7 @@ pub(super) fn constructed_flat_return(
         &ExecutionState::new(),
         facts,
     );
-    assert_eq!(bodies.0.len(), 1);
+    assert_eq!(bodies.by_source.len(), 1);
     (evaluated, bodies)
 }
 
@@ -1881,6 +1863,72 @@ fn decided_conditional_bodies_and_opaque_guards_are_constructed_once() {
 }
 
 #[test]
+fn counted_return_checks_the_quantity_at_the_child_even_under_a_unit_wrapper() {
+    use crate::kernel::test_terms as t;
+
+    let p = Address::symbolic(Variable(8_819_201));
+    let n = t::int32_variable(8_819_202);
+    let facts = PureFactContext::new().assume_condition_field(
+        t::root_condition::signed_less_equal(t::int32_literal(0), n.clone()),
+        true,
+    );
+    let definitions = counted_return_definitions(2);
+    let construct = |count| {
+        let head = ResourceFact::own_composite(
+            "layer_0001".into(),
+            vec![t::int32_pointer(p.clone()), t::int32_value(count)],
+        );
+        let outputs = EvaluatedReturnResources::new(&facts)
+            .admit(head, ReturnOwnershipOrigin::Description, &facts)
+            .unwrap();
+        ConstructedReturnBodies::try_construct(
+            &outputs,
+            &definitions,
+            &ExecutionState::new(),
+            ReturnResourceComposition::ValidateDescriptions,
+            &facts,
+        )
+        .map(|bodies| {
+            bodies
+                .get(outputs.occurrences[0].source)
+                .unwrap()
+                .boundary
+                .clone()
+        })
+    };
+    let _fast = crate::kernel::search::FastOperationScope::enter("counted return boundary");
+    assert!(construct(t::int32_literal(0)).unwrap().is_empty());
+    assert_eq!(
+        construct(t::int32_literal(1)).unwrap(),
+        vec![owner(p.clone(), 0, 1)]
+    );
+    assert!(construct(t::int32_literal(2)).is_none());
+    // A raw description has no proof that the possibly present cell fits
+    // beside the caller. The verified-call case is exercised separately.
+    assert!(construct(n).is_none());
+}
+
+pub(super) fn counted_return_definitions(depth: usize) -> Vec<CompositeResourceDefinition> {
+    let mut definitions = nested_transfer_function(depth)
+        .contract_interface()
+        .composite_resource_definitions()
+        .to_vec();
+    let outer = definitions.last_mut().unwrap();
+    outer
+        .parameters
+        .push(program_parameter("n", ProgramType::Int32));
+    outer.contains[0] = ResourceSpec::new(
+        outer.contains[0].term().clone(),
+        ResourceAccessMode::Own,
+        ResourceQuantity::Count(crate::kernel::program_expression::variable("n")),
+        ResourceTransferRole::Borrow,
+        ResourceStateSource::Current,
+    )
+    .unwrap();
+    definitions
+}
+
+#[test]
 fn nested_body_normalization_keeps_distinct_child_identities_and_checks_internal_overlap() {
     let facts = PureFactContext::new();
     let pointer = Address::symbolic(Variable(8_819_204));
@@ -2045,7 +2093,7 @@ fn viewed_children_keep_ownership_incremental_without_acquiring_ownership_origin
                 &facts,
             )
             .unwrap();
-            assert!(!bodies.0.is_empty());
+            assert!(!bodies.by_source.is_empty());
             let body = bodies.get(evaluated.occurrences[0].source).unwrap();
             assert_eq!(body.expansion.len(), 2);
             assert!(body.expansion.contains(&owner(own.clone(), 0, 1)));

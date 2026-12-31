@@ -116,10 +116,10 @@ fn sample(unrelated: usize, quantities: usize) -> usize {
         == &Proposition::condition_is(
             crate::kernel::StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
-                CompareRelation::GreaterEqual,
+                CompareRelation::LessEqual,
                 [
-                    roots::view(&roots::int32_literal(4)),
-                    roots::view(&roots::int32_literal(0))
+                    roots::view(&roots::int32_literal(0)),
+                    roots::view(&roots::int32_literal(4))
                 ]
             ),
             true
@@ -241,18 +241,14 @@ fn symbolic_quantity_keeps_the_entry_field_read_through_materialization() {
 
     assert_eq!(
         bound.machine_comparison_kind(),
-        Some((
-            MachineIntegerType::Int32,
-            CompareRelation::GreaterEqual,
-            true
-        ))
+        Some((MachineIntegerType::Int32, CompareRelation::LessEqual, true))
     );
-    let (_, _, [left, right]) = condition.producer_view().comparison().unwrap();
+    let (_, _, [zero, count]) = condition.producer_view().comparison().unwrap();
     assert_eq!(
-        right.written_literal_bits(),
+        zero.written_literal_bits(),
         Some((MachineIntegerType::Int32, 0))
     );
-    let (read, address, kind) = left.written_read_parts().expect("entry read");
+    let (read, address, kind) = count.written_read_parts().expect("entry read");
     let (expected, cell, load) = before.operand_view().written_read_parts().unwrap();
     assert!(read.written_read_key() == expected.written_read_key());
     assert_eq!((address, kind), (cell, load));

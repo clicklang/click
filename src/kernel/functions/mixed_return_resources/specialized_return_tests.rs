@@ -208,7 +208,7 @@ fn named_instances_carry_exact_fields_occurrences_and_projection_without_definit
         .unwrap();
     let state = ExecutionState::new();
     let bodies = ConstructedReturnBodies::construct(&outputs, &[definition], &state, &facts);
-    assert!(!bodies.0.is_empty());
+    assert!(!bodies.by_source.is_empty());
     let mut children = BTreeSet::new();
     for occurrence in &outputs.occurrences {
         let body = bodies.get(occurrence.source).unwrap();

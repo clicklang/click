@@ -18221,8 +18221,8 @@ impl ResourceFact {
     }
 
     /// This piece of one unit's body, as `units` of that unit hold it: a view
-    /// is shared, a count is multiplied. `None` for memory, which has no
-    /// second copy, and for a product with no known value.
+    /// is shared, a count is multiplied. Only declared resources carry
+    /// counts. In particular, memory and exclusive rights have no second copy.
     pub fn in_units(
         &self,
         units: &StoredMachineTerm,
@@ -18233,7 +18233,9 @@ impl ResourceFact {
         };
         match self {
             Self::Own(resource, each) if known(units) != Some(1) => {
-                if matches!(resource, Resource::Memory(_)) {
+                if !matches!(resource, Resource::Token { name, .. } | Resource::Composite { name, .. }
+                    if name != Self::ALLOCATION_RESOURCE_NAME)
+                {
                     return None;
                 }
                 let count = if self.owned_quantity_is_unit() {

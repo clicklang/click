@@ -1880,9 +1880,16 @@ Sealed field-free composites keep their certified finite frontier; seal
 visibility does not erase internal memory boundaries. Iterated ownership is
 carried as one finite descriptor leaf, without enumerating its guarded elements.
 Missing definitions and unsupported field-free shapes refuse before publishing
-a return. Counted bodies without exclusive leaves keep their count semantics;
-a nonunit body exposing exclusive ownership refuses even when its leaves carry
-input custody. Returned views retain their producer's child identities; there
+a return. The producer handles counts at every member, including those inside
+a unit wrapper. A checked output can stay folded when the count might be zero
+or the pieces cannot be scaled. A raw description has to establish its
+boundary. Family validation records how many units can stay opaque for an
+unproved description. A token-only body allows any count. An exclusive
+leaf allows one unit. A count above such a leaf requires an opening, even
+[under another wrapper](https://github.com/clicklang/click/blob/master/mdtests/returned_resource_quantity_guard.md).
+Zero contributes no cells, and a nonunit body cannot repeat exclusive
+memory or the right to free it even when its leaves carry input custody.
+Returned views retain their producer's child identities; there
 is no description-only view receipt. Source guards forbid body production inside
 projection and boundary consumers.
 
@@ -2102,6 +2109,17 @@ allows descent into the member. Checking a population's declared facts also
 requires a positive unit. When a count reads through a [private witness](https://github.com/clicklang/click/blob/master/mdtests/held_resource_quantity_witness.md),
 the count's bound stays local to the opening. A proposed fold or a call input
 still owes the bound.
+
+The same rule applies to a verified call's outputs. The framed return
+producer retains the bounds of the selected output occurrences, including
+the counts in active owned bodies, before normalization can combine equal
+heads. For a folded head the producer uses the entry walk to read visible
+counts without admitting memory again. One positive outer quantity suffices
+to read a unit's bounds, even if the combined count cannot be represented.
+These are facts about the values at return. A function proving its own exit
+still owes its output quantities. A bare external description receives no
+such proof.
+
 Undecided guards, unselected constructors, existential bodies and recursive
 tails retain their conditional or opaque entry assertions; admission does not
 guess a model or union mutually exclusive arms. It never inspects an unrelated
