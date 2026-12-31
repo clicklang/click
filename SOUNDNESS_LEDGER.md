@@ -5253,3 +5253,4 @@ generated in resource bodies. Speed not measured.
 - 02:50 (real, 12-31): loop refusal text = 4386416dc7 + master 40ba349a97 = ce6c0bae69 (my p-loop, Clippy running), text pr-loop-text.md. 444: sweep 686 files same as master; audits running here (output aud-444-*).
 - 02:53 (real, 12-31): 3's repair for #8302's losses = 006c0737a5 (round running; 133 of the 180 neither were accepted by #8301). **New row 590 (documented gap, old):** 504 wrong programs with a non-constant distance (`fact o->p + o->k == o->r`) use a freed pointer; also on #8301; 3 looks for a false ensures for an hour. 3's /t_w5 stays (its session refuses a relayed yes).
 - 02:54 (real, 12-31): #8320 opened for the loop refusal text (ce6c0bae69).
+- 02:57 (real, 12-31): padding again: d12f7a1c9c (view rule; gate, Clippy ok); 23 reruns its 2,015; my p-pad; text updated, SECOND line to fill, then opened. 590: 20 tries by 3, no false ensures: documented.
