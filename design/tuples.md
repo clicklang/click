@@ -281,9 +281,12 @@ Left for later increments:
 - A component borrowing a scalar parameter, `(&x, flag)` for a parameter
   `x`, is refused for the same reason; a local, `let y = x; (&y, flag)`,
   is accepted.
-- Tuple components that are enums, tuples or mutable references, and
-  tuples of references at a function boundary (T3 admits shared and
-  mutable slices there).
+- Nested tuple components, enum components without a loan and
+  tuple parameters containing sized references. T3 admits shared and
+  mutable slices at a function boundary. A returned tuple can also
+  contain [independent loans](generics.md), including an enum with
+  one borrowed field. Each such component carries its own origin and
+  expiry through its position in the tuple.
 
 ### T3: `split_at` as a library contract
 

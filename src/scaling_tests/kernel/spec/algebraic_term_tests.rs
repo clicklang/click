@@ -618,3 +618,189 @@ fn a_single_constructor_path_consumes_each_field_once() {
         assert!(pair[1] <= 5 * pair[0], "{samples:?}");
     }
 }
+
+/// A generated match binder has no program storage. Materializing its
+/// value in a constructor should inspect only the expression's free names.
+#[test]
+fn constructors_read_generated_fields_without_visiting_the_environment() {
+    let mut costs = Vec::new();
+    for n in [16_u32, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut values = crate::persistent::PersistentMap::default();
+        for i in 0..n {
+            values.insert(
+                crate::kernel::GeneratedBinderId::fresh().binding_name(),
+                roots::int32_literal(i),
+            );
+        }
+        let field = crate::kernel::GeneratedBinderId::fresh().binding_name();
+        let value = roots::int32_literal(1042);
+        values.insert(field.clone(), value.clone());
+        let expression = SpecExpression::ProgramExpression(ProgramExpression::EnumConstruct {
+            enum_type: TypeParameterName::of(&maybe_type()),
+            variant: "Some".into(),
+            fields: vec![ProgramExpression::Variable(field)],
+        });
+        let state = ExecutionState::new();
+        let scope = SpecScope {
+            values: Some(&values),
+            ..SpecScope::unbound(&state, None)
+        };
+        let (paths, work) = crate::instrumentation::measure_deterministic_work(|| {
+            evaluate_spec_expression_paths_with_algebraic_bindings_in(
+                scope,
+                &expression,
+                &PureFactContext::new(),
+                &mut SpecEvaluation::logical(&mut ExecutionBudget::new()),
+            )
+            .unwrap()
+        });
+        assert_eq!(paths.len(), 1);
+        let KernelTermNode::Constructor(c) = paths[0].value.shared().unwrap().node() else {
+            panic!("expected a retained constructor");
+        };
+        assert_eq!(c.fields, vec![value]);
+        costs.push(work);
+    }
+    assert!(costs.iter().all(|work| *work <= costs[0] + 8), "{costs:?}");
+}
+
+/// A total projection is one logical match, independent of unrelated
+/// locals. Growing the declaration adds exactly one body per variant.
+#[test]
+fn projecting_unknown_tags_scales_with_the_selected_declaration() {
+    let mut costs = Vec::new();
+    let mut fixed = Vec::new();
+    for n in [16, 64, 256] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let output = TypeParameterName::of(&maybe_type());
+        let mut state = ExecutionState::new();
+        for i in 0..n {
+            state
+                .locals
+                .set(format!("unrelated{i}"), ProgramValue::bool_constant(true));
+        }
+        let run = |variants: usize| {
+            let mut cases = (0..variants)
+                .map(|i| AlgebraicVariantType {
+                    name: format!("Miss{i}"),
+                    fields: vec![],
+                })
+                .collect::<Vec<_>>();
+            cases.push(AlgebraicVariantType {
+                name: "Hit".into(),
+                fields: vec![AlgebraicValueType::Program(ProgramType::Int32)],
+            });
+            let input = AlgebraicType::test_definition(
+                AlgebraicValueType::application(format!("Reply{variants}"), Vec::new()),
+                cases.into(),
+            );
+            let value =
+                KernelTerm::variable(KernelType::Algebraic(input.clone()), Variable(998791));
+            let expression = ProgramExpression::EnumProject {
+                value: Box::new(ProgramExpression::value(SpecValue::Shared(value.clone()))),
+                projection: std::sync::Arc::new(EnumProjection {
+                    path: vec![(input, variants, 0)],
+                    output,
+                    wrap: Some("Some".into()),
+                    otherwise: "None".into(),
+                }),
+            };
+            let (paths, cost) = crate::instrumentation::measure_deterministic_work(|| {
+                crate::kernel::eval::evaluate_expression_value_paths(
+                    &state,
+                    &expression,
+                    &PureFactContext::new(),
+                    &mut ExecutionBudget::new(),
+                )
+                .unwrap()
+            });
+            assert_eq!(paths.len(), 1);
+            let ExpressionOutcome::Value(result) = &paths[0].outcome else {
+                panic!("a projection must not test the tag")
+            };
+            let root = result.algebraic().unwrap();
+            let KernelTermNode::Match(branches) = root.node() else {
+                panic!("expected a retained match");
+            };
+            assert_eq!(branches.arguments[0], value);
+            assert_eq!(branches.arms.len(), variants + 1);
+            assert!(paths[0].facts.is_empty() && paths[0].obligations.is_empty());
+            cost
+        };
+        fixed.push(run(2));
+        costs.push(run(n));
+    }
+    for pair in costs.windows(2) {
+        assert!(pair[1] > pair[0] && pair[1] <= 5 * pair[0], "{costs:?}");
+    }
+    assert!(fixed[2] <= fixed[0] + 8, "{fixed:?}");
+}
+
+/// Allocate exactly the fields of the returned product. Other datatypes
+/// of any arity keep their opaque result and require no field traversal
+/// at the call. Even two different field names may denote one address.
+#[test]
+fn symbolic_pointer_products_bind_fields_without_assuming_separation() {
+    let mut costs = Vec::new();
+    for n in [8, 32, 128] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let pointer = ProgramType::Int32.ptr();
+        let product = |address: bool| {
+            let mut fields = vec![AlgebraicValueType::Program(ProgramType::UInt64); n];
+            if address {
+                fields[n - 2..].fill(AlgebraicValueType::Program(pointer));
+            }
+            let ty = AlgebraicType::test_definition(
+                AlgebraicValueType::application(format!("Product{n}Addr{address}"), Vec::new()),
+                vec![AlgebraicVariantType {
+                    name: "Product".into(),
+                    fields,
+                }]
+                .into(),
+            );
+            TypeParameterName::of(&ty)
+        };
+        let plain = product(false);
+        let name = product(true);
+        let ((value, next), work) = crate::instrumentation::measure_deterministic_work(|| {
+            assert!(
+                symbolic_pointer_product(plain, || panic!("plain product"))
+                    .unwrap()
+                    .is_none()
+            );
+            let mut next = 100_000;
+            let value = symbolic_pointer_product(name, || {
+                crate::instrumentation::record_deterministic_work(1);
+                next += 1;
+                Ok(Variable(next))
+            })
+            .unwrap()
+            .unwrap();
+            (value, next)
+        });
+        assert_eq!(next, 100_000 + n as u64);
+        let ProgramValue::Parameter(term) = value else {
+            panic!("expected a product")
+        };
+        let AlgebraicTermNode::Constructor { fields, .. } = term.node else {
+            panic!("expected fields")
+        };
+        assert_eq!(fields.len(), n);
+        let address = |index: usize| {
+            let AlgebraicValue::Program(ProgramValue::Pointer(value)) = &fields[index] else {
+                panic!("expected an address")
+            };
+            value.address().clone()
+        };
+        let left = address(n - 2);
+        let right = address(n - 1);
+        assert_eq!(left, Address::symbolic(Variable(next - 1)));
+        assert_eq!(right, Address::symbolic(Variable(next)));
+        assert!(!left.base.proven_distinct(&right.base));
+        costs.push(work);
+    }
+    for pair in costs.windows(2) {
+        assert!(pair[1] > pair[0] && pair[1] <= pair[0] * 5, "{costs:?}");
+    }
+}

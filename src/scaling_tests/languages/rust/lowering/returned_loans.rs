@@ -77,7 +77,11 @@ fn borrowed_payloads_flow_outward_without_confusing_boxes_and_references() {
         let (names, work) =
             crate::instrumentation::measure_deterministic_work(|| carriers(&export));
         assert_eq!(names.len(), count);
-        assert!(names.iter().all(|name| name.starts_with("borrow")));
+        assert!(
+            names
+                .iter()
+                .all(|(name, mutable)| *mutable && name.starts_with("borrow"))
+        );
         assert_eq!(work, 3 * count);
     }
 }
@@ -136,6 +140,29 @@ fn conditional_origins_follow_each_arm_once() {
             name: "flag".into(),
         });
         let mut export = return_call_fixture("x");
+        use crate::languages::rust::schema::{Enum, Variant};
+        let reference = Type::Reference {
+            mutable: false,
+            pointee: Box::new(Type::U32),
+        };
+        export.enums.push(Enum {
+            name: names::option_type_name("&u32"),
+            has_drop: false,
+            generic: Some("Option".into()),
+            arguments: vec![reference.clone()],
+            variants: vec![
+                Variant {
+                    name: "None".into(),
+                    fields: vec![],
+                    field_names: vec![],
+                },
+                Variant {
+                    name: "Some".into(),
+                    fields: vec![reference],
+                    field_names: vec![],
+                },
+            ],
+        });
         export.functions = vec![relay, f, get.clone()];
         let (index, work) = crate::instrumentation::measure_deterministic_work(|| {
             FunctionIndex::new(&export).unwrap()
@@ -244,7 +271,10 @@ fn returned_split_paths_visit_each_projection_once() {
             });
         }
         let ((path, origin), work) = crate::instrumentation::measure_deterministic_work(|| {
-            returned_call(&f, &methods).unwrap()
+            trace_result(&f, &methods, &Shapes::default())
+                .unwrap()
+                .pop()
+                .unwrap()
         });
         assert_eq!(origin, root.name);
         assert_eq!(path.nested.len(), n - 1);
@@ -347,8 +377,11 @@ fn split_fields_share_definitions_but_keep_separate_inputs() {
         let (index, work) = crate::instrumentation::measure_deterministic_work(|| {
             FunctionIndex::new(&export).unwrap()
         });
-        let LoanResult::Fields([left, right]) = &index.returns["both"].result else {
-            panic!("two independent fields")
+        let LoanResult::Fields(fields) = &index.returns["both"].result else {
+            panic!("independent fields")
+        };
+        let [left, right] = fields.as_slice() else {
+            panic!("two fields")
         };
         assert_eq!(left.loan.receiver, 0);
         assert_eq!(right.loan.receiver, 2);
@@ -463,7 +496,10 @@ fn observed_origins_index_retained_results_once() {
         };
         mir.blocks.extend([open, exit]);
         let ((call, _), work) = crate::instrumentation::measure_deterministic_work(|| {
-            returned_call(&f, &functions).unwrap()
+            trace_result(&f, &functions, &Shapes::default())
+                .unwrap()
+                .pop()
+                .unwrap()
         });
         assert!(matches!(
             &call.inputs[..],
@@ -474,5 +510,124 @@ fn observed_origins_index_retained_results_once() {
         ));
         assert!(!call.transparent);
         assert!(work >= n && work <= 8 * n + 16, "n={n}, work={work}");
+    }
+}
+
+#[test]
+fn remapped_loan_paths_share_the_layout_across_forwarding_calls() {
+    use crate::languages::rust::LoanStep;
+    for n in [16, 64, 256] {
+        let mut export = remapped(n);
+        for i in 0..n {
+            let mut f = wrapper(&format!("relay{i}"), "reply");
+            f.return_type = export.functions[0].return_type.clone();
+            export.functions.push(f);
+        }
+        let (index, work) = crate::instrumentation::measure_deterministic_work(|| {
+            FunctionIndex::new(&export).unwrap()
+        });
+        let plan = |name: &str| &index.returns[name].result.members()[0].loan.path;
+        let [
+            LoanStep::Variant {
+                selected,
+                variants,
+                index: field,
+                ..
+            },
+        ] = plan("reply").steps.as_slice()
+        else {
+            panic!("expected one guarded projection")
+        };
+        assert_eq!((*selected, *field), (n, 1));
+        assert_eq!(
+            plan("reply").carrier.as_ref().unwrap().instance,
+            names::option_type_name("&u32")
+        );
+        let [
+            LoanStep::Variant {
+                variants: other, ..
+            },
+        ] = plan("relay0").steps.as_slice()
+        else {
+            panic!("expected a forwarded guarded projection")
+        };
+        assert!(std::sync::Arc::ptr_eq(variants, other));
+        assert!(work >= 2 * n && work <= 40 * n, "n={n}, work={work}");
+    }
+}
+
+/// Each switch reads a temporary selected by the previous switch. Checking
+/// its provenance by walking back to the opening each time would be quadratic.
+#[test]
+fn nested_tag_tests_reuse_the_selected_prefix() {
+    for n in [16, 64, 256] {
+        let mut export = remapped(1);
+        let (wrapper, source) = export.functions.split_at_mut(1);
+        let mir = wrapper[0].mir.as_mut().unwrap();
+        let source = &mut source[0];
+        let mut tail = 1;
+        let mut next = E::Local {
+            name: "slot".into(),
+        };
+        let switch = mir.blocks[1].clone();
+        let original = export
+            .enums
+            .iter()
+            .find(|e| e.name == names::option_type_name("&u32"))
+            .unwrap()
+            .clone();
+        for i in 0..n {
+            let mut layer = original.clone();
+            layer.name = format!("Layer{i}");
+            layer.variants[1].fields[0] = source.return_type.clone();
+            layer.arguments[0] = source.return_type.clone();
+            source.return_type = Type::Enum {
+                name: layer.name.clone(),
+            };
+            let base = E::Local {
+                name: format!("outer{i}").into(),
+            };
+            mir.blocks[tail].statements.push(S::Assign {
+                target: next,
+                value: E::EnumField {
+                    base: Box::new(base.clone()),
+                    name: layer.name.clone(),
+                    variant: "Some".into(),
+                    index: 0,
+                },
+            });
+            let mut test = switch.clone();
+            let T::Switch {
+                scrutinee, cases, ..
+            } = &mut test.terminator
+            else {
+                unreachable!()
+            };
+            *scrutinee = base.clone();
+            cases[0].target = tail;
+            next = base;
+            tail = mir.blocks.len();
+            mir.blocks.push(test);
+            export.enums.push(layer);
+        }
+        let T::Call {
+            destination,
+            target,
+            ..
+        } = &mut mir.blocks[0].terminator
+        else {
+            unreachable!()
+        };
+        *target = tail;
+        *destination = local(&next).cloned();
+        let shapes = Shapes::new(&export, &carriers(&export));
+        let source = &export.functions[1];
+        let functions = BTreeMap::from([(source.name.as_str(), source)]);
+        let (paths, work) = crate::instrumentation::measure_deterministic_work(|| {
+            trace_result(&export.functions[0], &functions, &shapes).unwrap()
+        });
+        assert_eq!(paths.len(), 1);
+        assert_eq!(paths[0].0.block, 0);
+        assert!(work >= n && work <= 24 * n + 80, "n={n}, work={work}");
     }
 }

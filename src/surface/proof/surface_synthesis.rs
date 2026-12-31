@@ -2197,13 +2197,28 @@ impl RaisingSite<'_> {
         &self,
         operand: MachineOperandView<'_>,
     ) -> Option<SyntaxTerm> {
+        self.with_operand_scope(|| {
+            raise_written_word(operand, self.parameter_binding, self.state, self.names)
+        })
+    }
+
+    pub(in crate::surface::proof) fn integer_operand(
+        &self,
+        operand: &crate::kernel::SharedIntegerTerm,
+    ) -> Option<SyntaxTerm> {
+        self.with_operand_scope(|| {
+            synthesize_surface_integer(operand, self.parameter_binding, self.state, self.names)
+        })
+    }
+
+    fn with_operand_scope<T>(&self, raise: impl FnOnce() -> T) -> T {
         let _entry = self.entry.map(|entry| {
             SynthesisEntryScope(
                 SYNTHESIS_ENTRY_STATE.with(|slot| slot.replace(Some(entry.clone()))),
             )
         });
         let _scope = SurfaceSynthesisScope::enter();
-        raise_written_word(operand, self.parameter_binding, self.state, self.names)
+        raise()
     }
 
     /// `old(cell)` for an operand that is the read of a cell at entry, by the
@@ -2871,15 +2886,12 @@ fn synthesize_wide_displaced_loadable_segment(
     // An owning call can return a pointer to an object of symbolic
     // size. Its byte view names the recorded result, even if the result
     // has no program local and its pointee has no concrete width.
-    if let Some(region) = SYNTHESIS_RECORDED_POINTS
-        .with(|points| points.borrow().as_ref()?.call_result_naming_pointer(base))
+    if let Some(result) =
+        SYNTHESIS_RECORDED_POINTS.with(|points| points.borrow().as_ref()?.call_address_base(base))
     {
         return Some(SyntaxProposition::ResourceViewable {
             resource: ResourceSubject::SavedMemory {
-                base: synthesize_observation_operand(
-                    SyntaxTerm::RegionResult(region),
-                    element_pointer_type,
-                )?,
+                base: synthesize_observation_operand(result, element_pointer_type)?,
                 start: SyntaxTerm::ProgramExpression(ProgramExpression::value(
                     ProgramValue::uint64_literal(0),
                 )),
@@ -3131,8 +3143,14 @@ fn synthesize_zero_based_loadable_segment(
     let saved_base = SYNTHESIS_RECORDED_POINTS.with(|slot| {
         let slot = slot.borrow();
         let points = slot.as_ref()?;
-        let region = points.call_result_naming_pointer(base)?;
-        let (saved, declared) = recorded_result_range_base(points, &region, base)?;
+        let (saved, declared) = if let Some(region) = points.call_result_naming_pointer(base) {
+            recorded_result_range_base(points, &region, base)?
+        } else {
+            // A pointer the call introduced in a product names the
+            // same range at the component's declared width.
+            let (field, ty) = points.call_address_field(base)?;
+            (field, ty.pointee_width()?)
+        };
         // A pointer cell (for example a box holding another box) is
         // counted at the return type's width, even when the same byte
         // count can also be expressed in four-byte units.
@@ -6836,10 +6854,10 @@ fn raise_machine_variable(
     {
         return result;
     }
-    if let Some(region) = SYNTHESIS_RECORDED_POINTS
-        .with(|slot| slot.borrow().as_ref()?.call_result_naming_integer(view))
+    if let Some(result) =
+        SYNTHESIS_RECORDED_POINTS.with(|slot| slot.borrow().as_ref()?.call_scalar_expression(view))
     {
-        return Some(SyntaxTerm::RegionResult(region));
+        return Some(result);
     }
     if state.population_entry_count(variable).is_some()
         || state.population_with_entry_count(variable).is_some()
@@ -14220,10 +14238,10 @@ fn synthesize_bitvector_holding(
             return Some(result);
         }
     }
-    if let Some(region) = SYNTHESIS_RECORDED_POINTS
-        .with(|slot| slot.borrow().as_ref()?.call_result_naming_integer(term))
+    if let Some(result) =
+        SYNTHESIS_RECORDED_POINTS.with(|slot| slot.borrow().as_ref()?.call_scalar_expression(term))
     {
-        return Some(Some(SyntaxTerm::RegionResult(region)));
+        return Some(Some(result));
     }
     if let Some(field) = synthesize_local_aggregate_field(term, state) {
         return Some(Some(field));
@@ -19628,6 +19646,11 @@ fn synthesize_surface_algebraic_unaudited(
                 .with(|slot| slot.borrow().as_ref()?.call_result_naming_algebraic(term))
             {
                 return Some(SyntaxTerm::RegionResult(region));
+            }
+            if let Some(projection) = SYNTHESIS_RECORDED_POINTS
+                .with(|slot| slot.borrow().as_ref()?.call_algebraic_field(*variable))
+            {
+                return Some(projection);
             }
             // A value a local holds, a Rust local of an enum, a `Vec` or a
             // library iterator, is spelled by that local: now, or at the

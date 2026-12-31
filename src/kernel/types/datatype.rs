@@ -4,9 +4,7 @@
 //! declarations can differ only in the class a pointer field carries.
 use super::TypeApplication;
 use super::intern::{Interned, Key, Pool};
-#[cfg(test)]
-use crate::kernel::ProgramType;
-use crate::kernel::{AlgebraicValueType, ProgramValue, Variable};
+use crate::kernel::{AlgebraicValueType, ProgramType, ProgramValue, Variable};
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -356,6 +354,16 @@ impl AlgebraicType {
     /// Select a constructor in this declaration without scanning its siblings.
     pub fn variant(&self, name: &str) -> Option<&AlgebraicVariantType> {
         Some(&self.variants()[self.variant_index(name)?])
+    }
+
+    /// The declared program carrier of a selected field, including a
+    /// pointer's concrete pointee. This lookup does not inspect a value
+    /// or determine which variant is active.
+    pub fn program_field_type(&self, variant: &str, index: usize) -> Option<ProgramType> {
+        match self.variant(variant)?.fields.get(index)? {
+            AlgebraicValueType::Program(ty) | AlgebraicValueType::ObjectPointer(ty, _) => Some(*ty),
+            _ => None,
+        }
     }
 
     /// Require a nonempty, exhaustive match. Select field declarations

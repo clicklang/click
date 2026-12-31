@@ -3583,6 +3583,18 @@ impl ObjectExtent {
     }
 }
 
+/// A total, pure field projection along a path of variant patterns.
+/// Each triple gives the scrutinee type and the variant and field indices
+/// in declaration order. A hit returns the field or constructs a unary
+/// variant with it. Any miss constructs the same empty alternative.
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub struct EnumProjection {
+    pub path: Vec<(AlgebraicType, usize, usize)>,
+    pub output: TypeParameterName,
+    pub wrap: Option<String>,
+    pub otherwise: String,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum ProgramExpression {
     /// A literal object installed for this function, never a program local.
@@ -3691,6 +3703,12 @@ pub enum ProgramExpression {
         enum_type: TypeParameterName,
         variant: String,
         fields: Vec<ProgramExpression>,
+    },
+    /// An observation of one evaluated operand. Its value is the ordinary
+    /// specification match, even if its discriminant is unknown.
+    EnumProject {
+        projection: Arc<EnumProjection>,
+        value: Box<ProgramExpression>,
     },
     /// Field `index` of an enum value of variant `variant`, which a `match`
     /// arm has established: `(s as Shape::Circle).0`.
@@ -6232,6 +6250,88 @@ impl WrittenPart {
     }
 }
 
+impl MemoryRange {
+    /// The first byte and the number of bytes, where both bounds are constants.
+    pub(in crate::kernel) fn constant_bytes(&self) -> Option<(Address, u32)> {
+        let place = WrittenPart::constant_place;
+        let elements = place(&self.end_bound)?.checked_sub(place(&self.start_bound)?)?;
+        let bytes = u32::try_from(elements)
+            .ok()?
+            .checked_mul(self.element_width)?;
+        (!self.has_holes()).then(|| (self.start_pointer(), bytes))
+    }
+
+    /// What this range still claims written once the bytes in `gaps` may not
+    /// be: spans of offsets into the block its base is in, ascending and apart.
+    /// A window that may reach a gap at no constant place is lost, but for what
+    /// the bounds the facts keep on its end leave of it.
+    fn claim_without_bytes(
+        &self,
+        gaps: &[(i64, i64)],
+        assumptions: &PureFactContext,
+    ) -> WrittenPart {
+        let whole = matches!(self.written, WrittenPart::All);
+        let width = i64::from(self.element_width);
+        let (Some(base), true, true) = (self.base.offset.as_const(), width > 0, !self.has_holes())
+        else {
+            return WrittenPart::Unknown;
+        };
+        let place = |bound: &StoredMachineTerm| WrittenPart::constant_place(bound).map(i64::from);
+        let bound = |element: i64| {
+            let element = u32::try_from(element)
+                .ok()
+                .filter(|at| *at <= i32::MAX as u32)?;
+            StoredMachineTerm::from_root(match self.kind {
+                RangeIndexKind::Int32 => KernelTerm::int32_literal(element),
+                _ => KernelTerm::machine_word(MachineIntegerType::UInt64, element.into()),
+            })
+        };
+        let mut kept = WrittenPart::Unknown;
+        for window in self.claimed_windows() {
+            let (start, end) = (&window.start_bound, &window.end_bound);
+            let (Some(mut from), to) = (place(start), place(end)) else {
+                continue;
+            };
+            // The least the end can be, where it is no constant.
+            let least = to.or_else(|| {
+                (self.kind == RangeIndexKind::Int32)
+                    .then(|| assumptions.signed_interval_view(end.operand_view()))
+                    .flatten()
+                    .map(|(least, _)| least)
+            });
+            let mut from_bound = Some(start.clone());
+            for &(gap, gap_end) in gaps {
+                crate::instrumentation::record_deterministic_work(1);
+                let first = gap.saturating_sub(base).div_euclid(width);
+                let after = -base.saturating_sub(gap_end).div_euclid(width);
+                if after <= from || to.is_some_and(|to| to <= first) {
+                    continue;
+                }
+                // Past the end of the range the claim says nothing, but a
+                // window of a range may itself end before the gap.
+                if from < first
+                    && (whole || least.is_some_and(|least| first <= least))
+                    && let (Some(low), Some(high)) = (&from_bound, bound(first))
+                {
+                    kept = kept.with_window(low, &high);
+                }
+                (from, from_bound) = (after, bound(after));
+            }
+            if from_bound.as_ref() == Some(start) {
+                if whole {
+                    return WrittenPart::All;
+                }
+                kept = kept.with_window(start, end);
+            } else if let (Some(low), true) =
+                (&from_bound, least.is_some_and(|least| from <= least))
+            {
+                kept = kept.with_window(low, end);
+            }
+        }
+        kept
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct MemoryRange {
     pub(super) base: Address,
@@ -7406,6 +7506,9 @@ pub struct CompositeResourceDefinition {
     /// Whether the body has an `uninitialized(...)` clause, itself or through
     /// a contained family. Computed when definitions are installed.
     pub(super) may_hold_unwritten: bool,
+    /// Whether the body has a plain clause over structs with padding, itself
+    /// or through a contained family. Computed when definitions are installed.
+    pub(super) may_leave_padding: bool,
     /// Whether some family of the same definition set may hold unwritten
     /// bytes. Computed when definitions are installed.
     pub(super) beside_unwritten: bool,
@@ -8435,6 +8538,9 @@ pub enum UndefinedBehavior {
     /// operation through `crate::kernel::locate_undefined_behavior`; the
     /// kernel's name for the allocation is not something the reader wrote.
     FreedPointerUse,
+    /// An operation on a pointer read from a cell that held one into a freed
+    /// allocation before a loop. If no pass has run, the cell still does.
+    PossiblyFreedPointerUse,
     /// An allocation this function made or was handed by a call, compared with
     /// a pointer to no object shown live. Were they equal, the pointer would be
     /// one kept from a block since freed.
@@ -8513,6 +8619,11 @@ impl UndefinedBehavior {
                 .to_string(),
             Self::FreedPointerUse => "use of a pointer into a freed allocation: its value is \
                  indeterminate after the free"
+                .to_string(),
+            Self::PossiblyFreedPointerUse => "use of a pointer that may be into a freed \
+                 allocation: the cell it is read from held such a pointer before a loop, which may \
+                 have left it there; state what the cell holds as a loop invariant, such as \
+                 `i < n or a[0] == p`"
                 .to_string(),
             Self::PossiblyStaleConversion => "conversion to an integer of a pointer to a block \
                  that is not shown to be still live: its value is indeterminate once the block is \
@@ -12413,6 +12524,26 @@ pub struct StateAt {
     pub(super) point: program_point::PathLink,
 }
 
+/// What the step to one point left as it was.
+#[derive(Clone, Debug)]
+pub(super) struct KeptSince {
+    pub(super) before: ProgramPoint,
+    /// The resources held across the step.
+    pub(super) kept: ResourceContext,
+    pub(super) step: KeepingStep,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) enum KeepingStep {
+    /// A `free` or a call: no cell kept was changed.
+    Call,
+    /// A store of so many bytes at an address.
+    Store(Address, u32),
+    /// A loop: its head may still hold what the cells held before it, and does
+    /// if no pass has run.
+    Loop,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct ExecutionState {
     pub(super) aggregate_destination: Option<Arc<AggregateDestination>>,
@@ -12451,11 +12582,9 @@ pub struct ExecutionState {
     pub(super) held_since: Option<Arc<HeldSince>>,
     /// For each point a `free`, or a later call or store, made on this path:
     /// the point before it, the resources held across it, and the bytes a
-    /// store wrote. It selects nothing but a refusal.
-    pub(super) kept_since: PersistentMap<
-        program_point::ProgramPointId,
-        Arc<(ProgramPoint, ResourceContext, Option<(Address, u32)>)>,
-    >,
+    /// store wrote. A loop's head has the point before the loop, whose cells it
+    /// may still hold. It selects nothing but a refusal.
+    pub(super) kept_since: PersistentMap<program_point::ProgramPointId, Arc<KeptSince>>,
     /// Blocks standing for a pointer some loop pass may have left freed: the
     /// head's or the exit's unknown value of a local. Using one is refused.
     pub(super) maybe_freed: PersistentMap<AddressBase, super::loops::FreedMark>,

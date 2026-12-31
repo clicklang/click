@@ -1378,6 +1378,13 @@ impl Adapter<'_> {
                     Type::Unit
                 } else if components.len() > crate::program_types::tuples::MAX_ARITY {
                     return Err(unsupported("tuple of more than 12 components"));
+                } else if components.iter().any(|ty| {
+                    matches!(ty, Type::Enum { .. })
+                        && !self.enum_instances.borrow().carries_loan(ty)
+                }) {
+                    return Err(unsupported(
+                        "a tuple component with an unborrowed enum value",
+                    ));
                 } else {
                     Type::Tuple { components }
                 }
@@ -1486,7 +1493,7 @@ impl Adapter<'_> {
                 for ty in &r.generics.types {
                     let argument = self.type_argument(ty)?;
                     self.register_product(ty, &argument)?;
-                    let spelling = argument.resource_type_name().ok_or_else(|| {
+                    let spelling = argument.enum_argument_name().ok_or_else(|| {
                         unsupported("generic enum argument without a resource spelling")
                     })?;
                     super::names::push_type_argument(&mut name, &spelling);
@@ -2076,8 +2083,8 @@ impl Adapter<'_> {
 /// a pair of them, as `split_at` and `split_at_mut` return, crosses a
 /// boundary as a pair of integers does: a write through a mutable one uses
 /// the `owns` its holder has of the range. A tuple holding any other borrow
-/// stays inside a body. Generic split results are checked separately by
-/// returned loan analysis, which requires one vector origin per field.
+/// stays inside a body unless returned loan analysis supplies the
+/// original permission and expiry for every borrowed field.
 fn boundary_tuple(ty: &Type) -> Result<(), String> {
     let component = |component: &Type| {
         component.is_scalar()
@@ -4057,13 +4064,12 @@ pub(super) fn decode_with_interfaces(
             }
             // An enum is a value the sidecar names as a `spec enum`.
             if let a::TypeDeclKind::Enum(_) = &record.kind {
+                // Lifetimes have already been checked by rustc. The
+                // imported field retains its reference type and mutability.
                 if !record.generics.const_generics.is_empty()
-                    || !record.generics.regions.is_empty()
                     || !matches!(record.src, a::TypeSource::Normal)
                 {
-                    return Err(refuse(
-                        "enum with const or lifetime parameters or generated source",
-                    ));
+                    return Err(refuse("enum with const parameters or generated source"));
                 }
                 if !record.generics.types.is_empty()
                     && adapter
@@ -4941,8 +4947,10 @@ pub(super) fn decode_with_interfaces(
             &adapter.core_methods.borrow(),
         )?;
         adapter.nested_splits(&mut blocks, nested)?;
-        temporaries::call_steps(&mut locals, &mut blocks, &temporaries, |name| {
-            adapter
+        temporaries::call_steps(&mut locals, &mut blocks, &temporaries, |name, ty| {
+            ty.is_some_and(|ty| {
+                ty.loan_fields().is_some() || adapter.enum_instances.borrow().carries_loan(ty)
+            }) || adapter
                 .core_methods
                 .borrow()
                 .get(name)
@@ -4953,7 +4961,9 @@ pub(super) fn decode_with_interfaces(
         temporaries::bind_range_payloads(&mut locals, &mut blocks, &temporaries);
         temporaries::bind_slice_payloads(&mut locals, &mut blocks, &temporaries);
         temporaries::bind_copied_slice_elements(&mut locals, &mut blocks, &temporaries);
-        temporaries::return_values(&mut locals, &mut blocks, &return_place);
+        temporaries::return_values(&mut locals, &mut blocks, &return_place, |ty| {
+            adapter.enum_instances.borrow().carries_loan(ty)
+        });
         temporaries::remove_unused(&mut locals, &mut blocks, &temporaries);
         temporaries::fold_try_result_aliases(&mut locals, &mut blocks, &temporaries);
         temporaries::fold_constructor_reborrows(&mut locals, &mut blocks, &temporaries);
@@ -5007,7 +5017,7 @@ pub(super) fn decode_with_interfaces(
             return_type: adapter
                 .ty(&f.signature.output)
                 .and_then(|ty| {
-                    if ty.split_half().is_none() {
+                    if ty.loan_fields().is_none() {
                         boundary_tuple(&ty)?;
                     }
                     Ok(ty)

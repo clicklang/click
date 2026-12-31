@@ -1,0 +1,21 @@
+{
+  "units": {
+    "slots": {
+      "language": "rust",
+      "sources": { "slots.rs": {} },
+      "crate": {
+        "name": "slots",
+        "edition": "2021",
+        "features": [],
+        "roots": [
+          "slots::rebuild", "slots::rebuild_mut",
+          "slots::lookup", "slots::lookup_mut",
+          "slots::find", "slots::find_mut",
+          "slots::occupied", "slots::take",
+          "slots::count", "slots::count_mut"
+        ],
+        "files": ["slots.rs"]
+      }
+    }
+  }
+}

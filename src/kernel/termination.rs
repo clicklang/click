@@ -117,6 +117,10 @@ fn substitute_program_expression_variables(
             observation: observation.clone(),
             value: unary(value),
         },
+        EnumProject { projection, value } => EnumProject {
+            projection: projection.clone(),
+            value: unary(value),
+        },
         EnumConstruct {
             enum_type,
             variant,
@@ -2228,6 +2232,7 @@ fn termination_measure_display(measure: &ProgramExpression) -> String {
         | FloatNegate(_)
         | FloatClassification { .. }
         | Pack { .. }
+        | EnumProject { .. }
         | EnumConstruct { .. }
         | EnumField { .. }
         | EnumIs { .. }
@@ -2796,7 +2801,7 @@ fn ranking_measure_term_unfolded(
             })
         }
         Pack { .. } => Err("termination measures may not read a package".into()),
-        EnumConstruct { .. } | EnumField { .. } | EnumIs { .. } => {
+        EnumProject { .. } | EnumConstruct { .. } | EnumField { .. } | EnumIs { .. } => {
             Err("termination measures may not read Rust enum values".into())
         }
         StepResult { .. } => Err("termination measures may not read a call's result".into()),
