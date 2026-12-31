@@ -4808,6 +4808,32 @@ impl ResourceContext {
         Some((self.occurrence(entry), self.fact(entry)))
     }
 
+    /// A projection can return a reconstructed value equal to the argument
+    /// of its held composite. Only its original occurrence carries the hold.
+    /// Without an exact key, require a singleton (family, name, arity)
+    /// bucket and check the entire head including quantity and argument state.
+    /// Never choose between occurrences by testing which has a useful hold.
+    pub(in crate::kernel) fn unique_equal_composite_occurrence(
+        &self,
+        required: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> Option<ResourceOccurrenceId> {
+        let ResourceFact::Own(wanted @ Resource::Composite { .. }, quantity) = required else {
+            return None;
+        };
+        crate::instrumentation::record_deterministic_work(1);
+        let candidates = self.direct_match_candidate_positions(required)?;
+        if candidates.len() != 1 {
+            return None;
+        }
+        let entry = *candidates.iter().next()?;
+        let ResourceFact::Own(available, held) = self.fact(entry) else {
+            return None;
+        };
+        (quantity == held && exact_resources_proven_equal(available, wanted, assumptions))
+            .then(|| self.occurrence(entry))
+    }
+
     /// Whether exactly one owned occurrence of a fact is held, for a caller
     /// that needs neither its identity nor the retained fact.
     pub(in crate::kernel) fn holds_unique_owned_fact(&self, required: &ResourceFact) -> bool {

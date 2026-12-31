@@ -1637,9 +1637,17 @@ pub fn check_produced_view_source(
         let viewed = if resource.is_view() {
             resource
         } else {
-            let (occurrence, _) = exit
-                .resources()
+            let resources = exit.resources();
+            let occurrence = resources
                 .unique_owned_occurrence_for_fact(resource)
+                .map(|(occurrence, _)| occurrence)
+                .or_else(|| {
+                    if forwarded {
+                        resources.unique_equal_composite_occurrence(resource, assumptions)
+                    } else {
+                        None
+                    }
+                })
                 .ok_or_else(|| {
                     returned_borrow_error(resource, ReturnedBorrowReason::MissingOutput)
                 })?;
@@ -4706,16 +4714,22 @@ fn execute_verified_function_applications_with_suspension(
                 });
             let may_be_empty =
                 fresh && returned_block_may_be_empty(interface, &entry_state, budget)?;
-            let result = stated
-                .unwrap_or_else(|| {
-                    symbolic_contract_result_with_freshness(
-                        interface,
-                        result_identity,
-                        fresh,
-                        may_be_empty,
-                    )
-                })
-                .with_pointer_object_class(interface.return_object_type_guarantee.clone());
+            let result = if let Some(stated) = stated {
+                stated
+            } else if let ProgramType::Parameter(name) = interface.return_type()
+                && let Some(product) =
+                    super::spec::symbolic_pointer_product(name, || variables.next_in(budget))?
+            {
+                product
+            } else {
+                symbolic_contract_result_with_freshness(
+                    interface,
+                    result_identity,
+                    fresh,
+                    may_be_empty,
+                )
+            }
+            .with_pointer_object_class(interface.return_object_type_guarantee.clone());
             if let ProgramValue::Pointer(mut pointer) = result {
                 let (all_null, evidence) = super::spec::pure_pointer_result_class_from(
                     application.pointer_result,

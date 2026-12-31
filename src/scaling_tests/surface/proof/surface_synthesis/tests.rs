@@ -2055,3 +2055,64 @@ fn unsigned_index_equality_reads_its_scoped_binder() {
         assert_eq!(folds::program_binder_type(k), Some(ProgramType::Int64));
     }
 }
+
+#[test]
+fn symbolic_tuple_fields_keep_their_call_and_projection_as_history_grows() {
+    use crate::kernel::{
+        Address, AlgebraicTerm, AlgebraicTermNode, AlgebraicValue, ExecutionValue, KernelTermImport,
+    };
+    use crate::surface::tuples;
+    let _session = crate::kernel::VerificationSession::enter();
+    let pointer = ProgramType::Int32.ptr();
+    let ty = tuples::program_kernel_type(&[ProgramType::UInt64, pointer]);
+    let address = |i| Address::symbolic(Variable(200_001 + 2 * i));
+    let product = |i| AlgebraicTerm {
+        algebraic_type: ty.clone(),
+        node: AlgebraicTermNode::Constructor {
+            variant: tuples::type_name(2),
+            fields: vec![
+                AlgebraicValue::Program(t::uint64_variable_value(200_000 + 2 * i)),
+                AlgebraicValue::Program(ProgramValue::typed_pointer(address(i), pointer)),
+            ],
+        },
+    };
+    let field = |call, index| {
+        tuples::projection(
+            SyntaxTerm::RegionResult(CodeRegionRef::Region(call)),
+            2,
+            index,
+        )
+    };
+    let number = t::uint64_variable_value(200_000);
+    let (_, term) = number.written_integer_operand().unwrap();
+    for n in [16, 64, 256] {
+        let mut recorded = RecordedStates::new();
+        for i in 0..n {
+            recorded.record_call_result(
+                i,
+                Some(ProgramValue::Parameter(Box::new(product(i as u64)))),
+            );
+        }
+        let retained = KernelTermImport::for_exact_field_inputs().algebraic(&product(0));
+        let mut branch = recorded.clone();
+        branch.record_retained_call_result(n, Some(ExecutionValue::Shared(retained).into()));
+        branch.record_call_result(0, None);
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            for (points, call) in [(&recorded, 0), (&branch, n)] {
+                assert_eq!(
+                    points.call_result_type_naming_integer(term),
+                    Some(ProgramType::UInt64)
+                );
+                assert_eq!(points.call_scalar_expression(term), Some(field(call, 0)));
+                assert_eq!(
+                    points.call_result_address_expression(&address(0)),
+                    Some(field(call, 1))
+                );
+            }
+        });
+        assert!((1..=64).contains(&work), "n={n}, work={work}");
+        branch.record_call_result(n, None);
+        assert_eq!(branch.call_scalar_expression(term), None);
+        assert_eq!(branch.call_result_address_expression(&address(0)), None);
+    }
+}

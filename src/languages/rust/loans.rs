@@ -69,45 +69,81 @@ impl LoanInput {
     }
 }
 
-/// One whole result can itself be a pair of siblings from a single
-/// operation. Only independent origins require two field projections.
-/// A choice has one result and only the selected arm expires.
+/// Which origins expire together. Siblings from one split can form a
+/// whole result. Independent fields each keep their own path, which can
+/// skip non-borrowing data. A boolean choice expires only its selected arm.
 #[derive(Clone, Debug)]
 pub enum LoanResult<T = ReturnedLoan> {
     Whole(T),
-    Fields([T; 2]),
+    Fields(Vec<T>),
     Choice { guard: usize, arms: [T; 2] },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LoanPath {
-    Whole,
-    Field(usize),
+/// How to recover the value expected by an opening contract and its
+/// expiry from the actual return value. The empty path is the identity.
+/// A field projects unconditionally. A variant projects only on a hit,
+/// and any miss rebuilds the empty case of the original loan.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LoanPath {
+    pub steps: Vec<LoanStep>,
+    pub carrier: Option<LoanCarrier>,
+}
+
+impl LoanPath {
+    /// Independent product loans are kept in this order.
+    pub(super) fn field(&self) -> Option<usize> {
+        match self.steps.first() {
+            Some(LoanStep::Field { index, .. }) => Some(*index),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LoanStep {
+    Field {
+        arity: usize,
+        index: usize,
+    },
+    Variant {
+        /// The logical name used in a match, independent of the particular
+        /// type arguments at which a caller instantiates this wrapper.
+        datatype: String,
+        variants: Arc<[(String, usize)]>,
+        selected: usize,
+        index: usize,
+    },
+}
+
+/// The original loan's result type, before its payload was put in a
+/// different aggregate. A miss never evaluates a field projection.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoanCarrier {
+    pub instance: String,
+    pub datatype: String,
+    /// A leaf reference needs the original constructor. A field already
+    /// holding the complete opening result passes through unchanged.
+    pub present: Option<String>,
+    pub absent: String,
 }
 
 impl<T> LoanResult<T> {
     pub(super) fn members(&self) -> &[T] {
         match self {
             Self::Whole(loan) => std::slice::from_ref(loan),
-            Self::Fields(fields) | Self::Choice { arms: fields, .. } => fields,
+            Self::Fields(fields) => fields,
+            Self::Choice { arms, .. } => arms,
         }
     }
 
     pub(super) fn map<U>(self, mut f: impl FnMut(T) -> U) -> LoanResult<U> {
         match self {
             Self::Whole(loan) => LoanResult::Whole(f(loan)),
-            Self::Fields(fields) => LoanResult::Fields(fields.map(f)),
+            Self::Fields(fields) => LoanResult::Fields(fields.into_iter().map(f).collect()),
             Self::Choice { guard, arms } => LoanResult::Choice {
                 guard,
                 arms: arms.map(f),
             },
-        }
-    }
-
-    pub(super) fn path(&self, index: usize) -> LoanPath {
-        match self {
-            Self::Fields(_) => LoanPath::Field(index),
-            _ => LoanPath::Whole,
         }
     }
 }
@@ -116,16 +152,13 @@ impl LoanResult {
     /// Shared alternatives have one common receiver and projection.
     /// A conditional transfer needs explicit resources for the selected
     /// loan and the untouched owners. Never emit both arms unconditionally.
-    pub fn contract_bindings(&self) -> impl Iterator<Item = (LoanPath, &ReturnedLoan)> {
+    pub fn contract_bindings(&self) -> impl Iterator<Item = &ReturnedLoan> {
         let bindings = match self {
             Self::Choice { arms, .. } if arms[0].snapshot().is_some() => &[][..],
             Self::Choice { arms, .. } => &arms[..1],
             _ => self.members(),
         };
-        bindings
-            .iter()
-            .enumerate()
-            .map(|(i, loan)| (self.path(i), loan))
+        bindings.iter()
     }
 }
 
@@ -135,6 +168,7 @@ impl LoanResult {
 #[derive(Clone, Debug)]
 pub struct ReturnedLoan {
     pub operation: String,
+    pub path: LoanPath,
     pub receiver: usize,
     pub arguments: Vec<LoanInput>,
     pub backing: LoanBacking,

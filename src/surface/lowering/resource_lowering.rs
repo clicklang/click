@@ -2477,14 +2477,15 @@ impl ClauseLowering<'_> {
                     resource_arguments.iter().zip(parameter_types).enumerate()
                 {
                     let (inner, source) = resource_argument_source(argument);
-                    let value = if resource_argument_has_call(inner) {
+                    let typed = resource_argument_match(inner, *parameter_type)?;
+                    let value = if typed.is_some() || resource_argument_has_call(inner) {
                         let selected = match source {
                             crate::kernel::ResourceStateSource::Entry => entry_state,
                             crate::kernel::ResourceStateSource::Current
                             | crate::kernel::ResourceStateSource::Post => state,
                         };
                         crate::surface::proof::evaluate_expression_with_binding_policy(
-                            inner,
+                            typed.as_ref().unwrap_or(inner),
                             &assumptions,
                             ContractEnvironment::new(values, array_refs),
                             entry_state,
@@ -2793,6 +2794,46 @@ pub(in crate::surface) fn argument_is_null_pointer_constant(
 ) -> bool {
     parameter_type.is_thin_pointer()
         && matches!(argument, SyntaxTerm::IntegerLiteral(text) if text == "0")
+}
+
+/// Give a match's result constructors their declared program carrier before
+/// lowering the match. Each arm is checked against the same resource parameter.
+/// Retain the match (and its binders) even if the variant is still unknown.
+pub(in crate::surface) fn resource_argument_match(
+    argument: &SyntaxTerm,
+    parameter: InterfaceType,
+) -> Result<Option<SyntaxTerm>, ClickError> {
+    if !matches!(argument, SyntaxTerm::AlgebraicMatch { arms, .. }
+        if crate::surface::tuples::projected_index(arms).is_none())
+        || !matches!(parameter, InterfaceType::Parameter(ty) if ty.is_enum())
+    {
+        return Ok(None);
+    }
+    let mut term = argument.clone();
+    let mut pending = vec![&mut term];
+    while let Some(branch) = pending.pop() {
+        crate::instrumentation::record_deterministic_work(1);
+        match branch {
+            SyntaxTerm::AlgebraicMatch { arms, .. } => {
+                pending.extend(arms.iter_mut().map(|arm| &mut arm.body));
+            }
+            SyntaxTerm::AlgebraicConstructor { algebraic_type, .. } => {
+                // A nullary constructor may leave its parameters implicit.
+                if algebraic_type.arguments.is_empty()
+                    && let Some(expected) =
+                        AlgebraicTypeApplication::of_enum_interface_type(parameter)
+                    && expected.name == algebraic_type.name
+                {
+                    *algebraic_type = expected;
+                }
+                *branch = SyntaxTerm::ProgramExpression(
+                    resource_argument_to_typed_program_expression(branch, parameter)?,
+                );
+            }
+            _ => {}
+        }
+    }
+    Ok(Some(term))
 }
 
 /// `resource_argument_to_program_expression` with the declared parameter type in
