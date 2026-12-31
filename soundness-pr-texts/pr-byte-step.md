@@ -28,6 +28,7 @@ Design check
 - Generated wrong programs: 5,527, none accepted. 3,588 of them try to reach a far position by wrapping a 32-bit sum.
 - Generated correct programs: 2,820, compared with an earlier `master`. 53 are gained and none is lost.
 - Audits: fact-stability has 0 failing of 594,401. Raise-lower has 22 failing of 215,464, none from this change.
+- 688 `design/` and `examples/` files give the same result as an earlier `master`.
 SECOND
 
 **Not run.** The nightly suite.

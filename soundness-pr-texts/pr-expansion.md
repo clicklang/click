@@ -22,7 +22,7 @@ Design check
 
 - `scripts/check.sh` passes (11,706 + 5 tests; it ran past the ten-minute budget), and Clippy and `rustfmt` pass. The claims named above expand.
 - `click audit expansion` on the 1,454 mdtests that define a function or tactic or use a step map, against `master` without the fix, on the commit before #8327 was merged in: three went from fail to pass (the first two above and the new fixture) and none got worse. `stdlib_every_symbol.md` hit a 120 s limit on both builds, so it was not compared.
-SECOND
+- 688 `design/` and `examples/` files give the same result as an earlier `master`.
 
 **Not fixed.** Two claims of `cpp_a_byte_of_a_generic_value_is_named_by_its_offset.md` still have an expansion that does not parse: it casts to a pointer to a template's type parameter, `this as (T **)`, which has no Surface syntax yet.
 
