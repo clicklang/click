@@ -2598,14 +2598,15 @@ fn names_before_stores_beside_a_cell_are_found_in_bounded_work() {
             let next = state.memory().clone().store(start(index), value(index));
             state = state.with_memory(next);
         }
-        let point = state.program_point();
-        let read = crate::kernel::Load::at(point.for_exact_read(), &start(0)).address();
+        let read_at =
+            |cell| crate::kernel::Load::at(state.program_point().for_exact_read(), &cell).address();
+        let read = read_at(start(0));
         let (names, work) = crate::instrumentation::measure_deterministic_work(|| {
             names_before_kept_calls(&read, &facts)
         });
         assert_eq!(names.len(), KEPT_CALLS_CHECKED.min(count as usize));
         // The last store wrote this cell, so what it held before is not its value.
-        let written = crate::kernel::Load::at(point.for_exact_read(), &start(count)).address();
+        let written = read_at(start(count));
         assert!(names_before_kept_calls(&written, &facts).is_empty());
         work
     });
