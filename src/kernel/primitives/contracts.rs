@@ -1130,11 +1130,16 @@ impl FunctionContractInterface {
         &self.resource_requires
     }
 
+    /// Whether it may copy unwritten bytes over memory it borrows.
+    pub(crate) fn has_raw_outputs(&self) -> bool {
+        !self.resource_transfer_rule.raw_outputs.is_empty()
+    }
+
     /// Whether some memory is borrowed as `uninitialized(...)` by a contract
     /// that takes no initialization away, so its caller still counts on what
     /// it wrote there. One that also borrows a raw view may take it away.
     pub fn borrows_memory_its_caller_may_have_written(&self) -> bool {
-        self.resource_transfer_rule.raw_outputs.is_empty()
+        !self.has_raw_outputs()
             && self.resource_requires.iter().any(|resource| {
                 resource.role() == ResourceTransferRole::Borrow
                     && !resource.is_view()
@@ -2637,6 +2642,7 @@ impl CompositeResourceDefinition {
             reaches_population: false,
             may_own_allocation: false,
             may_hold_unwritten: false,
+            may_leave_padding: false,
             beside_unwritten: false,
             owned_footprint_unnamed: false,
             owns_an_abstract_resource: false,
@@ -3058,6 +3064,12 @@ impl CompositeResourceDefinition {
     /// the `may_hold_unwritten` field.
     pub(crate) fn may_hold_unwritten(&self) -> bool {
         self.may_hold_unwritten
+    }
+
+    /// Whether the body promises structs without their padding at any depth:
+    /// see the `may_leave_padding` field.
+    pub(crate) fn may_leave_padding(&self) -> bool {
+        self.may_leave_padding
     }
 
     /// Whether an instance can own a heap allocation: see the

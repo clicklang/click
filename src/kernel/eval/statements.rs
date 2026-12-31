@@ -2173,6 +2173,12 @@ fn execute_program_aggregate_copy_paths(
                 // Its reads are kept from the point the copy reaches.
                 state.complete_staged_memory();
                 state.note_kept_by_store(before, target_pointer.address().clone(), bytes);
+                state = crate::kernel::functions::without_claims_an_assignment_ended(
+                    state,
+                    target_pointer.address(),
+                    layout,
+                    &copy_assumptions,
+                );
             }
             paths.push(StatementExecutionPath::new(
                 StatementOutcome::Normal(Box::new(state)),

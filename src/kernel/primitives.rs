@@ -6250,6 +6250,88 @@ impl WrittenPart {
     }
 }
 
+impl MemoryRange {
+    /// The first byte and the number of bytes, where both bounds are constants.
+    pub(in crate::kernel) fn constant_bytes(&self) -> Option<(Address, u32)> {
+        let place = WrittenPart::constant_place;
+        let elements = place(&self.end_bound)?.checked_sub(place(&self.start_bound)?)?;
+        let bytes = u32::try_from(elements)
+            .ok()?
+            .checked_mul(self.element_width)?;
+        (!self.has_holes()).then(|| (self.start_pointer(), bytes))
+    }
+
+    /// What this range still claims written once the bytes in `gaps` may not
+    /// be: spans of offsets into the block its base is in, ascending and apart.
+    /// A window that may reach a gap at no constant place is lost, but for what
+    /// the bounds the facts keep on its end leave of it.
+    fn claim_without_bytes(
+        &self,
+        gaps: &[(i64, i64)],
+        assumptions: &PureFactContext,
+    ) -> WrittenPart {
+        let whole = matches!(self.written, WrittenPart::All);
+        let width = i64::from(self.element_width);
+        let (Some(base), true, true) = (self.base.offset.as_const(), width > 0, !self.has_holes())
+        else {
+            return WrittenPart::Unknown;
+        };
+        let place = |bound: &StoredMachineTerm| WrittenPart::constant_place(bound).map(i64::from);
+        let bound = |element: i64| {
+            let element = u32::try_from(element)
+                .ok()
+                .filter(|at| *at <= i32::MAX as u32)?;
+            StoredMachineTerm::from_root(match self.kind {
+                RangeIndexKind::Int32 => KernelTerm::int32_literal(element),
+                _ => KernelTerm::machine_word(MachineIntegerType::UInt64, element.into()),
+            })
+        };
+        let mut kept = WrittenPart::Unknown;
+        for window in self.claimed_windows() {
+            let (start, end) = (&window.start_bound, &window.end_bound);
+            let (Some(mut from), to) = (place(start), place(end)) else {
+                continue;
+            };
+            // The least the end can be, where it is no constant.
+            let least = to.or_else(|| {
+                (self.kind == RangeIndexKind::Int32)
+                    .then(|| assumptions.signed_interval_view(end.operand_view()))
+                    .flatten()
+                    .map(|(least, _)| least)
+            });
+            let mut from_bound = Some(start.clone());
+            for &(gap, gap_end) in gaps {
+                crate::instrumentation::record_deterministic_work(1);
+                let first = gap.saturating_sub(base).div_euclid(width);
+                let after = -base.saturating_sub(gap_end).div_euclid(width);
+                if after <= from || to.is_some_and(|to| to <= first) {
+                    continue;
+                }
+                // Past the end of the range the claim says nothing, but a
+                // window of a range may itself end before the gap.
+                if from < first
+                    && (whole || least.is_some_and(|least| first <= least))
+                    && let (Some(low), Some(high)) = (&from_bound, bound(first))
+                {
+                    kept = kept.with_window(low, &high);
+                }
+                (from, from_bound) = (after, bound(after));
+            }
+            if from_bound.as_ref() == Some(start) {
+                if whole {
+                    return WrittenPart::All;
+                }
+                kept = kept.with_window(start, end);
+            } else if let (Some(low), true) =
+                (&from_bound, least.is_some_and(|least| from <= least))
+            {
+                kept = kept.with_window(low, end);
+            }
+        }
+        kept
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct MemoryRange {
     pub(super) base: Address,
@@ -7424,6 +7506,9 @@ pub struct CompositeResourceDefinition {
     /// Whether the body has an `uninitialized(...)` clause, itself or through
     /// a contained family. Computed when definitions are installed.
     pub(super) may_hold_unwritten: bool,
+    /// Whether the body has a plain clause over structs with padding, itself
+    /// or through a contained family. Computed when definitions are installed.
+    pub(super) may_leave_padding: bool,
     /// Whether some family of the same definition set may hold unwritten
     /// bytes. Computed when definitions are installed.
     pub(super) beside_unwritten: bool,

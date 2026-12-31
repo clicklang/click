@@ -5306,6 +5306,14 @@ fn execute_verified_function_applications_with_suspension(
             .as_ref()
             .expect("the checked transition records post outputs")
             .clone();
+        let (return_resources, claims_ended) = call_initialization::without_claims_a_call_ended(
+            return_resources,
+            initialization.as_ref(),
+            &effective_assumptions,
+        );
+        if !claims_ended {
+            post_state.stage_memory(post_state.memory().clone().distrusting_written_claims());
+        }
 
         // Lower the ensures before reconciling allocation ownership so the
         // transition can prove exact continuity when the contract states it.
@@ -28682,18 +28690,22 @@ mod unwritten_overlap;
 #[cfg(test)]
 mod verified_call_initialization_tests;
 pub(super) use call_initialization::bind_raw_outputs;
+#[cfg(test)]
+use call_initialization::clause_can_be_folded_as_written;
 pub(in crate::kernel) use call_initialization::opened_padding;
 pub use call_initialization::{
     borrowed_range_keeps_initialization, held_range_is_written, range_is_stated_defined,
     returned_range_is_initialized, with_unwritten_range,
 };
 pub(in crate::kernel) use call_initialization::{
-    clause_can_be_folded_as_written, dropped_memory_is_written_again, every_value_is_written,
-    family_hides_unwritten_bytes, handed_over_bytes, holds_unwritten_clause,
+    clause_can_be_folded_as_at_head, dropped_memory_is_written_again, every_value_is_written,
+    family_hides_unwritten_bytes, handed_over_bytes, has_padded_clause, holds_unwritten_clause,
     iterated_elements_are_written, loop_body_keeps_written_records,
     new_marks_touch_only_folded_memory, owns_hidden_unwritten_bytes, segment_claims_whole_cells,
-    with_folded_body_initialization, with_opaque_objects_claimed_written,
-    without_drops_written_again, without_given_written_records, without_hidden_written_records,
+    with_bytes_written_as_in, with_folded_body_initialization, with_folded_body_records,
+    with_folded_padding_unwritten, with_opaque_objects_claimed_written, with_padding_unwritten,
+    without_claims_an_assignment_ended, without_drops_written_again, without_given_written_records,
+    without_hidden_written_records,
 };
 pub(in crate::kernel) use unwritten_overlap::{
     base_spellings, bytes_are_unwritten_through_an_alias, bytes_are_written_through_an_alias,
