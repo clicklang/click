@@ -170,6 +170,17 @@ pub(crate) fn spell_projection(tuple: &str, index: usize) -> String {
     }
 }
 
+/// A program tuple stores its components at their actual program types.
+/// In particular, the address of a field keeps its declared pointee,
+/// and a selected enum keeps its instantiated variant schema.
+pub(super) fn projected_program_type(
+    tuple: &crate::kernel::AlgebraicType,
+    arms: &[AlgebraicMatchArm],
+) -> Option<ProgramType> {
+    let index = projected_index(arms)?;
+    tuple.program_field_type(&arms[0].variant, index)
+}
+
 /// The tuple datatype `click_type` applies, when it is a tuple: a
 /// specification tuple's own application, or the one a tuple program
 /// value's type stands for, `(u32, u32)` of a Rust `fn` parameter, whose

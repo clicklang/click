@@ -17,6 +17,8 @@ pub(in crate::kernel) use shared_machine::{
     execution_narrow_binary, execution_narrow_not, execution_rust_shift,
     execution_rust_shift_with_uint64_count, logical_int64_binary, promoted_machine_operands,
 };
+mod enum_projection;
+pub(super) use enum_projection::project_enum;
 mod operation_defined;
 mod pointer_index;
 pub(in crate::kernel) mod pointer_word_cast;
@@ -139,15 +141,20 @@ impl<'a> SpecScope<'a> {
     /// specification variable reads use the shared value directly below.
     fn native_expression_state(
         self,
-        expression: &ProgramExpression,
+        expression: &mut std::borrow::Cow<'_, ProgramExpression>,
     ) -> std::borrow::Cow<'a, ExecutionState> {
         let mut state = std::borrow::Cow::Borrowed(self.state);
         if let Some(values) = self.values.filter(|values| !values.is_empty()) {
+            let mut logical = false;
             let mut names = BTreeSet::new();
             crate::kernel::loops::collect_variable_names(expression, &mut names);
             for name in names {
                 crate::instrumentation::record_deterministic_work(1);
                 if let Some(value) = values.get(&name) {
+                    if matches!(name, BindingName::Generated(_)) {
+                        logical = true;
+                        continue;
+                    }
                     state
                         .to_mut()
                         .locals
@@ -160,6 +167,28 @@ impl<'a> SpecScope<'a> {
                             false,
                             false,
                         );
+                }
+            }
+            if logical {
+                // Generated match binders have values but no storage. A
+                // native constructor containing such a field reads the
+                // retained value just like a bare spec variable does.
+                let mut pending = vec![expression.to_mut()];
+                while let Some(node) = pending.pop() {
+                    crate::instrumentation::record_deterministic_work(1);
+                    if let ProgramExpression::Variable(name @ BindingName::Generated(_)) = node
+                        && let Some(value) = values.get(&*name)
+                    {
+                        *node = ProgramExpression::value(SpecValue::Shared(value.clone()));
+                    } else {
+                        let Ok(()) = crate::kernel::program_expression::try_for_each_child_mut(
+                            node,
+                            |child| {
+                                pending.push(child);
+                                Ok::<_, std::convert::Infallible>(())
+                            },
+                        );
+                    }
                 }
             }
         }
@@ -4046,6 +4075,27 @@ fn symbolic_algebraic_case_witnesses_in(
     })
 }
 
+/// A product has only one constructor. Bind its fields at the call,
+/// where free identities can be introduced. Reading a pointer field
+/// then needs no pointer-valued symbolic match. Symbolic addresses
+/// grant neither separation nor ownership.
+pub(super) fn symbolic_pointer_product(
+    name: TypeParameterName,
+    allocate: impl FnMut() -> ExecutionResult<Variable>,
+) -> ExecutionResult<Option<ProgramValue>> {
+    let Some((ty, constructor)) = name.pointer_product() else {
+        return Ok(None);
+    };
+    let fields = symbolic_algebraic_fields(ty, constructor, allocate)?;
+    Ok(Some(ProgramValue::Parameter(Box::new(AlgebraicTerm {
+        algebraic_type: ty.clone(),
+        node: AlgebraicTermNode::Constructor {
+            variant: constructor.name.clone(),
+            fields,
+        },
+    }))))
+}
+
 fn symbolic_algebraic_fields(
     algebraic_type: &AlgebraicType,
     variant: &AlgebraicVariantType,
@@ -7896,6 +7946,17 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                 obligations: Vec::new(),
             }]
         }
+        // The selected field of a match can itself be an enum. A
+        // symbolic constructor binds that field in the algebraic scope.
+        SpecExpression::ProgramExpression(ProgramExpression::Variable(
+            name @ BindingName::Generated(_),
+        )) if let Some(value) = scope.algebraic_bindings.get(name) => {
+            vec![SpecExpressionPath {
+                value: ProgramValue::Parameter(Box::new(value.clone())).into(),
+                facts: ExecutionFacts::new(),
+                obligations: Vec::new(),
+            }]
+        }
         // An object that holds one value of a library or enum type, a
         // borrowed Rust `Vec` or iterator, is read as that value, as the
         // program reads it.
@@ -10238,8 +10299,9 @@ fn evaluate_spec_program_expression_paths_in(
         );
     }
     let _specification = crate::kernel::eval::SpecificationReadScope::enter();
-    let native_state = scope.native_expression_state(expression);
-    let paths = evaluate_expression_value_paths(&native_state, expression, assumptions, budget)?;
+    let mut expression = std::borrow::Cow::Borrowed(expression);
+    let native_state = scope.native_expression_state(&mut expression);
+    let paths = evaluate_expression_value_paths(&native_state, &expression, assumptions, budget)?;
     let retain_results = !budget.machine_result_production_disabled;
     Ok(spec_execution_value_paths_in(
         paths.into_iter().map(|path| {

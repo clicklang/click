@@ -2172,8 +2172,9 @@ pub struct FunctionSignature {
 }
 
 /// Source names of imported applications, indexed once for the sidecar.
-/// For example, the size term for `Option<uint32>` names `Option<u32>` in Rust.
-type RustLayoutNames = std::sync::Arc<BTreeMap<&'static str, String>>;
+/// A signature shares the index and records the source spelling of any
+/// layout it uses differently, such as `Option<Box<T>>` and `Option<&T>`.
+type RustLayoutNames = PersistentMap<&'static str, String>;
 
 /// Presentation details for a Rust sidecar. The declared types themselves
 /// distinguish slices from thin pointers, independently of the spelling.

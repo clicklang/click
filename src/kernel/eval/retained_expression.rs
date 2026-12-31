@@ -194,6 +194,16 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
             budget.check_path_width(paths.len())?;
             return Ok(paths);
         }
+        ProgramExpression::EnumProject { projection, value } => {
+            budget.consume_expression_step()?;
+            return super::expression::evaluate_program_enum_project_paths(
+                state,
+                projection,
+                value,
+                assumptions,
+                budget,
+            );
+        }
         ProgramExpression::Pack { observation, value } => {
             budget.consume_expression_step()?;
             return super::expression::evaluate_program_pack_paths(

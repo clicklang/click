@@ -3513,6 +3513,18 @@ impl ObjectExtent {
     }
 }
 
+/// A total, pure field projection along a path of variant patterns.
+/// Each triple gives the scrutinee type and the variant and field indices
+/// in declaration order. A hit returns the field or constructs a unary
+/// variant with it. Any miss constructs the same empty alternative.
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub struct EnumProjection {
+    pub path: Vec<(AlgebraicType, usize, usize)>,
+    pub output: TypeParameterName,
+    pub wrap: Option<String>,
+    pub otherwise: String,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum ProgramExpression {
     /// A literal object installed for this function, never a program local.
@@ -3621,6 +3633,12 @@ pub enum ProgramExpression {
         enum_type: TypeParameterName,
         variant: String,
         fields: Vec<ProgramExpression>,
+    },
+    /// An observation of one evaluated operand. Its value is the ordinary
+    /// specification match, even if its discriminant is unknown.
+    EnumProject {
+        projection: Arc<EnumProjection>,
+        value: Box<ProgramExpression>,
     },
     /// Field `index` of an enum value of variant `variant`, which a `match`
     /// arm has established: `(s as Shape::Circle).0`.

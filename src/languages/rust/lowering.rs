@@ -109,94 +109,81 @@ impl ImportedTypes {
         // A local and a library enum can each hold the other. The
         // importer supplies the dependencies of either kind first.
         for declared in &export.enums {
-            // A library instance keeps the same logical application in a
-            // field and in its type arguments. An enum contributes its
-            // constructors, an opaque value just its declared identity.
-            let mut nested = Vec::new();
-            let value_type = |ty: &Type| match ty {
-                Type::Record { name } => Self::get(name).map(InterfaceType::Parameter),
-                _ => scalar_type(ty),
-            };
-            let mut payload_type = |ty: InterfaceType| {
-                if let InterfaceType::Parameter(carrier) = ty
-                    && !carrier.is_type_parameter()
-                {
-                    let schema = carrier.algebraic_type();
-                    let application = schema.value_type();
-                    nested.push(schema);
-                    return application;
-                }
-                ty.algebraic_value_type()
-            };
-            let variants: std::sync::Arc<[AlgebraicVariantType]> = declared
-                .variants
-                .iter()
-                .map(|variant| {
-                    Ok(AlgebraicVariantType {
-                        name: variant.name.clone(),
-                        fields: variant
-                            .fields
-                            .iter()
-                            .map(|field| {
-                                // The library's `Option` of a borrowed slice,
-                                // which a chunk iterator's `next()` returns,
-                                // holds that slice, one wide pointer
-                                // (`design/rust-slice-values.md`).
-                                if declared.generic.as_deref() == Some("Option")
-                                    && let Some(slice) = shared_slice_type(field)?
-                                {
-                                    return Ok(AlgebraicValueType::Program(slice));
-                                }
-                                let interface_type = value_type(field)?;
-                                // The library's `Option` of a borrowed
-                                // reference, which a slice iterator's
-                                // `next()` returns, holds that reference.
-                                let reference_payload = matches!(field, Type::Box { .. })
-                                    || (declared.generic.as_deref() == Some("Option")
-                                        && matches!(field, Type::Reference { .. }));
-                                if interface_type == InterfaceType::Void
-                                    || (interface_type.is_thin_pointer() && !reference_payload)
-                                {
-                                    return Err(
-                                        "Rust enum fields must be integers or booleans".to_string()
-                                    );
-                                }
-                                Ok(payload_type(interface_type))
-                            })
-                            .collect::<Result<_, String>>()?,
-                    })
-                })
-                .collect::<Result<Vec<_>, String>>()?
-                .into();
-            // An instance of a library enum is that `spec enum` at its
-            // arguments: `Option<u32>` is `Option` at `u32`.
-            let spec_name = declared.generic.as_ref().unwrap_or(&declared.name);
-            let arguments = declared
-                .arguments
-                .iter()
-                .map(|argument| {
-                    if let Some(slice) = shared_slice_type(argument)? {
-                        return Ok(AlgebraicValueType::Program(slice));
-                    }
-                    Ok(payload_type(value_type(argument)?))
-                })
-                .collect::<Result<Vec<_>, String>>()?;
-            let algebraic_type =
-                AlgebraicType::with_imports(spec_name.clone(), arguments, variants, nested)?;
-            let duplicate = VALUE_TYPES.with(|known| {
-                known
-                    .borrow_mut()
-                    .insert(
-                        declared.name.clone(),
-                        TypeParameterName::of(&algebraic_type),
-                    )
-                    .is_some()
-            });
-            if duplicate {
-                return Err("duplicate Rust enum".into());
-            }
+            Self::declare(declared)?;
         }
         Ok(guard)
+    }
+
+    fn declare(declared: &super::schema::Enum) -> Result<(), String> {
+        // A library instance keeps the same logical application in a
+        // field and in its type arguments. An enum contributes its
+        // constructors, an opaque value just its declared identity.
+        let mut nested = Vec::new();
+        let mut payload_type = |field: &Type| -> Result<_, String> {
+            // Shared slices and strings remain wide pointers. A thin
+            // reference and a box can use the same pointer representation,
+            // but their ownership still comes from their source types.
+            if let Some(slice) = shared_slice_type(field)? {
+                return Ok(AlgebraicValueType::Program(slice));
+            }
+            let ty = match field {
+                Type::Record { name } => InterfaceType::Parameter(Self::get(name)?),
+                _ => scalar_type(field)?,
+            };
+            if ty == InterfaceType::Void
+                || (ty.is_thin_pointer()
+                    && !matches!(field, Type::Box { .. } | Type::Reference { .. }))
+            {
+                return Err("unsupported Rust enum payload type".into());
+            }
+            if let InterfaceType::Parameter(carrier) = ty
+                && !carrier.is_type_parameter()
+            {
+                let schema = carrier.algebraic_type();
+                let application = schema.value_type();
+                nested.push(schema);
+                return Ok(application);
+            }
+            Ok(ty.algebraic_value_type())
+        };
+        let variants: std::sync::Arc<[AlgebraicVariantType]> = declared
+            .variants
+            .iter()
+            .map(|variant| {
+                Ok(AlgebraicVariantType {
+                    name: variant.name.clone(),
+                    fields: variant
+                        .fields
+                        .iter()
+                        .map(&mut payload_type)
+                        .collect::<Result<_, _>>()?,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?
+            .into();
+        // An instance of a library enum is that `spec enum` at its
+        // arguments: `Option<u32>` is `Option` at `u32`.
+        let spec_name = declared.generic.as_ref().unwrap_or(&declared.name);
+        let arguments = declared
+            .arguments
+            .iter()
+            .map(payload_type)
+            .collect::<Result<Vec<_>, _>>()?;
+        let algebraic_type =
+            AlgebraicType::with_imports(spec_name.clone(), arguments, variants, nested)?;
+        let duplicate = VALUE_TYPES.with(|known| {
+            known
+                .borrow_mut()
+                .insert(
+                    declared.name.clone(),
+                    TypeParameterName::of(&algebraic_type),
+                )
+                .is_some()
+        });
+        if duplicate {
+            return Err("duplicate Rust enum".into());
+        }
+        Ok(())
     }
 
     // Keep the source instance when lowering an opaque type. The carrier
@@ -908,6 +895,9 @@ pub(super) fn lower_with_types(
         .map(|target| (target.contract_name(), target))
         .collect::<BTreeMap<_, _>>();
     let function_index = returned_loans::FunctionIndex::new(export)?;
+    for declaration in function_index.extra_enums.values() {
+        ImportedTypes::declare(declaration)?;
+    }
     let layouts = std::sync::Arc::new(layouts);
     let mut functions = Vec::new();
     for f in export
@@ -952,7 +942,11 @@ pub(super) fn lower_with_types(
         loan_companions: function_index.companions.into_keys().collect(),
         ..Default::default()
     };
-    for declaration in &export.enums {
+    for declaration in export
+        .enums
+        .iter()
+        .chain(function_index.extra_enums.values())
+    {
         let value_type = ImportedTypes::get(&declaration.name)?;
         types.enums.insert(
             declaration.name.clone(),
@@ -1385,7 +1379,7 @@ struct Context<'a> {
     layouts: &'a BTreeMap<String, RecordLayout>,
     records: &'a BTreeMap<&'a str, &'a Record>,
     functions: &'a BTreeMap<&'a str, &'a Function>,
-    loan_carriers: &'a BTreeSet<&'a str>,
+    loan_carriers: &'a BTreeMap<&'a str, bool>,
     returned_loans: &'a BTreeMap<String, returned_loans::Resolution<'a>>,
 }
 impl<'ctx> Context<'ctx> {

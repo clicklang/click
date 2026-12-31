@@ -1829,6 +1829,12 @@ pub(super) fn evaluate_native_expression_paths(
                 .map(ExpressionPath::into_native)
                 .collect()
         }
+        ProgramExpression::EnumProject { projection, value } => {
+            evaluate_program_enum_project_paths(state, projection, value, assumptions, budget)?
+                .into_iter()
+                .map(ExpressionPath::into_native)
+                .collect()
+        }
         ProgramExpression::Pack { observation, value } => {
             evaluate_program_pack_paths(state, observation, value, assumptions, budget)?
                 .into_iter()
@@ -2899,6 +2905,41 @@ pub(super) fn evaluate_program_enum_construct_paths(
         });
     }
     budget.check_path_width(paths.len())?;
+    Ok(paths)
+}
+
+/// A projection evaluates its operand once. Its exhaustive match is one
+/// value, with the operand's path and any constructor obligations intact.
+pub(super) fn evaluate_program_enum_project_paths(
+    state: &ExecutionState,
+    projection: &crate::kernel::EnumProjection,
+    operand: &ProgramExpression,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Vec<ExpressionPath<crate::kernel::execution_value::ExecutionValue>>> {
+    let mut paths = super::retained_expression::evaluate_expression_value_paths(
+        state,
+        operand,
+        assumptions,
+        budget,
+    )?;
+    for path in &mut paths {
+        if let ExpressionOutcome::Value(value) = &path.outcome {
+            path.outcome = match crate::kernel::spec::project_enum(
+                state,
+                projection,
+                value,
+                assumptions,
+                budget,
+            )? {
+                Some(result) => {
+                    path.obligations.extend(result.obligations);
+                    ExpressionOutcome::Value(result.value)
+                }
+                None => ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch),
+            };
+        }
+    }
     Ok(paths)
 }
 
@@ -5074,6 +5115,11 @@ pub(in crate::kernel) fn program_expression_pointee_type(
 ) -> Option<ProgramType> {
     match expression {
         ProgramExpression::Value(value) => value.program_type().pointee_type(),
+        ProgramExpression::EnumField {
+            value,
+            variant,
+            index,
+        } => program_expression_field_type(state, value, variant, *index)?.pointee_type(),
         ProgramExpression::Variable(name) => match state.locals.binding(name) {
             Some(LocalBinding::Object { program_type, .. }) => program_type.pointee_type(),
             Some(LocalBinding::UninitializedObject { program_type, .. }) => {
@@ -5161,6 +5207,9 @@ fn program_expression_field_type(
     index: usize,
 ) -> Option<ProgramType> {
     let value_type = match value {
+        ProgramExpression::Value(value) => value.program_type(),
+        ProgramExpression::StepResult { step, .. } => state.step_result(*step)?.program_type(),
+        ProgramExpression::EnumConstruct { enum_type, .. } => ProgramType::Parameter(*enum_type),
         ProgramExpression::EnumField {
             value,
             variant,
@@ -5171,14 +5220,7 @@ fn program_expression_field_type(
     let ProgramType::Parameter(name) = value_type else {
         return None;
     };
-    let algebraic_type = name.algebraic_type();
-    let declared = algebraic_type.variant(variant)?;
-    match declared.fields.get(index)? {
-        AlgebraicValueType::Program(field) | AlgebraicValueType::ObjectPointer(field, _) => {
-            Some(*field)
-        }
-        _ => None,
-    }
+    name.algebraic_type().program_field_type(variant, index)
 }
 
 pub(in crate::kernel) fn program_expression_lvalue_type(

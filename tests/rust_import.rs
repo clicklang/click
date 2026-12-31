@@ -61,6 +61,23 @@ impl Project {
         .unwrap();
         p
     }
+    #[cfg(not(feature = "fast-gate"))]
+    fn with_crate_roots(source: &str, roots: &[&str]) -> Self {
+        let p = Self::isolated(source);
+        let project = serde_json::json!({"units": {"borrow": {
+            "language": "rust",
+            "sources": {"borrow.rs": {}},
+            "crate": {
+                "name": "borrow",
+                "edition": "2021",
+                "features": [],
+                "roots": roots,
+                "files": ["borrow.rs"]
+            }
+        }}});
+        fs::write(p.project_file(), serde_json::to_vec(&project).unwrap()).unwrap();
+        p
+    }
     /// Where a test writes an import description in the per-sidecar config
     /// format of earlier releases, for [`Project::adopt_config`] to translate.
     fn config(&self) -> PathBuf {
@@ -5168,6 +5185,403 @@ fn charon_optional_vector_loans_keep_bounds_and_backing() {
     assert!(error.contains("forwarded optional element loan"), "{error}");
 }
 
+#[cfg(not(feature = "fast-gate"))]
+fn assert_returned_loans(p: Project, source: &str, mutations: &[(&str, &str, &str)]) {
+    fs::write(p.root.join("borrow.click"), source).unwrap();
+    let prepared = p.prepared().unwrap();
+    ProgramVerificationSession::new_program_prepared(source, &prepared)
+        .unwrap_or_else(|error| panic!("{}", error.report()));
+
+    for &(function, before, after) in mutations {
+        let head = format!("fn {function}<");
+        let start = source.find(&head).unwrap();
+        let at = start + source[start..].find(before).unwrap();
+        let mut changed = source.to_owned();
+        changed.replace_range(at..at + before.len(), after);
+        let error = verify_rust_proof_after(&changed, &prepared, &head)
+            .expect_err("the tag, projected resource and original index must agree");
+        assert_eq!(
+            error.kind(),
+            click::surface::ClickErrorKind::Proof,
+            "{function}: {}",
+            error.report()
+        );
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: returned shared and mutable loans across different result datatypes"]
+fn charon_structural_loan_paths_keep_the_opening_and_writeback() {
+    let source = include_str!("../design/charon-trial/structural-loans/slots.click");
+    let p = Project::from_fixture("design/charon-trial/structural-loans");
+    assert_returned_loans(
+        p,
+        source,
+        &[
+            ("slots::lookup", "ensures", "views *v; ensures"),
+            ("slots::find_mut", "ensures", "owns *v; ensures"),
+            (
+                "slots::lookup_mut",
+                "Result::Err(n) => n",
+                "Result::Err(n) => 0u64",
+            ),
+            (
+                "slots::occupied",
+                "v.len() <= i implies result == false",
+                "v.len() <= i implies result == true",
+            ),
+            (
+                "slots::take",
+                "old(v.len()) <= i implies *v == old(*v)",
+                "old(v.len()) <= i implies *v != old(*v)",
+            ),
+            (
+                "slots::take",
+                "vec::set(old(*v), i,",
+                "vec::set(old(*v), 0u64,",
+            ),
+        ],
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: nested optional loans and expiry before a tag is inspected"]
+fn charon_borrowed_result_wrappers_preserve_unopened_slots() {
+    let p = Project::with_crate_roots(
+        r#"pub fn enclose<T>(v: &Vec<T>, i: usize) -> Result<Option<&T>, usize> {
+               Ok(v.get(i))
+           }
+           pub fn unpack<T>(v: &Vec<T>, i: usize) -> Option<&T> {
+               match enclose(v, i) { Ok(Some(p)) => Some(p), _ => None }
+           }
+           pub fn count<T>(v: &Vec<Option<Box<T>>>, i: usize) -> usize {
+               let _slot = enclose(v, i);
+               v.len()
+           }
+           pub fn enclose_mut<T>(v: &mut Vec<T>, i: usize) -> Result<Option<&mut T>, usize> {
+               Ok(v.get_mut(i))
+           }
+           pub fn unpack_mut<T>(v: &mut Vec<T>, i: usize) -> Option<&mut T> {
+               match enclose_mut(v, i) { Ok(Some(p)) => Some(&mut *p), _ => None }
+           }
+           pub fn count_mut<T>(v: &mut Vec<Option<Box<T>>>, i: usize) -> usize {
+               let _slot = enclose_mut(v, i);
+               v.len()
+           }"#,
+        &[
+            "borrow::count",
+            "borrow::count_mut",
+            "borrow::unpack",
+            "borrow::unpack_mut",
+        ],
+    );
+    p.refresh().unwrap();
+    assert_returned_loans(
+        p,
+        r#"import click::rust::vec;
+           verifying "borrow.rs";
+           fn borrow::enclose<T>(v: &Vec<T>, i: usize) -> Result<Option<&T>, usize> {
+               ensures (match result {
+                   Result::Ok(r) => match r { Option::None => false, Option::Some(x) => true },
+                   Result::Err(n) => false,
+               }) implies i < vec::len(old(*v));
+           } by { step_until(function.exit); }
+           fn borrow::unpack<T>(v: &Vec<T>, i: usize) -> Option<&T> {
+               ensures (match result { Option::None => false, Option::Some(x) => true })
+                   implies i < vec::len(old(*v));
+           } by {
+               step_until(statement(0).call(0).entry);
+               let { result: slot } = step();
+               match slot {
+                   Result::Ok(inside) => {
+                       match inside {
+                           Option::None => { step_until(function.exit); },
+                           Option::Some(selected) => { step_until(function.exit); },
+                       }
+                   },
+                   Result::Err(n) => { step_until(function.exit); },
+               }
+           }
+           fn borrow::count<T>(v: &Vec<Option<Box<T>>>, i: usize) -> usize {
+               ensures result == vec::len(old(*v));
+           } by { step_until(function.exit); }
+           fn borrow::enclose_mut<T>(v: &mut Vec<T>, i: usize) -> Result<Option<&mut T>, usize> {
+               ensures *v == old(*v);
+               ensures (match result {
+                   Result::Ok(r) => match r { Option::None => false, Option::Some(x) => true },
+                   Result::Err(n) => false,
+               }) implies i < vec::len(old(*v));
+           } by { step_until(function.exit); }
+           fn borrow::unpack_mut<T>(v: &mut Vec<T>, i: usize) -> Option<&mut T> {
+               ensures *v == old(*v);
+               ensures (match result { Option::None => false, Option::Some(x) => true })
+                   implies i < vec::len(old(*v));
+           } by {
+               step_until(statement(0).call(0).entry);
+               let { result: slot } = step();
+               match slot {
+                   Result::Ok(inside) => {
+                       match inside {
+                           Option::None => { step_until(function.exit); },
+                           Option::Some(selected) => { step_until(function.exit); },
+                       }
+                   },
+                   Result::Err(n) => { step_until(function.exit); },
+               }
+           }
+           fn borrow::count_mut<T>(v: &mut Vec<Option<Box<T>>>, i: usize) -> usize {
+               ensures result == vec::len(old(*v));
+           } by { step_until(function.exit); }"#,
+        &[
+            ("borrow::unpack", "implies i <", "implies i >="),
+            ("borrow::unpack_mut", "implies i <", "implies i >="),
+        ],
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: a named borrowed field inside a returned tuple"]
+fn charon_projected_result_keeps_the_instantiated_field_schema() {
+    let p = Project::with_crate_roots(
+        r#"pub enum Entry<'a, T> {
+               Other(usize),
+               Present { label: usize, at: &'a mut T },
+               Empty,
+           }
+           pub fn lookup<T>(v: &mut Vec<T>, i: usize) -> Entry<'_, T> {
+               match v.get_mut(i) {
+                   Some(at) => Entry::Present { label: i, at },
+                   None => Entry::Other(i),
+               }
+           }
+           pub fn tagged<T>(v: &mut Vec<T>, i: usize) -> (usize, Entry<'_, T>) {
+               (i, lookup(v, i))
+           }
+           pub fn relay<T>(v: &mut Vec<T>, i: usize) -> (usize, Entry<'_, T>) {
+               tagged(v, i)
+           }
+           pub fn count<T>(v: &mut Vec<Option<Box<T>>>, i: usize) -> usize {
+               let _guard = relay(v, i);
+               v.len()
+           }"#,
+        &["borrow::count"],
+    );
+    p.refresh().unwrap();
+    assert_returned_loans(
+        p,
+        r#"import click::rust::vec;
+           verifying "borrow.rs";
+           fn borrow::lookup<T>(v: &mut Vec<T>, i: usize) -> borrow::Entry<T> {
+               ensures *v == old(*v);
+               ensures (match result {
+                   borrow::Entry::Other(n) => false,
+                   borrow::Entry::Present(k, p) => true,
+                   borrow::Entry::Empty => false,
+               }) implies i < vec::len(old(*v));
+           } by {
+               step_until(statement(0).call(0).entry);
+               let { result: item } = step();
+               match item {
+                   Option::None => { step_until(function.exit); },
+                   Option::Some(projected) => { step_until(function.exit); },
+               }
+           }
+           fn borrow::tagged<T>(v: &mut Vec<T>, i: usize) -> (usize, borrow::Entry<T>) {
+               ensures *v == old(*v);
+               ensures result.0 == i;
+               ensures (match result.1 {
+                   borrow::Entry::Other(n) => false,
+                   borrow::Entry::Present(k, p) => true,
+                   borrow::Entry::Empty => false,
+               }) implies i < vec::len(old(*v));
+           } by { step_until(function.exit); }
+           fn borrow::relay<T>(v: &mut Vec<T>, i: usize) -> (usize, borrow::Entry<T>) {
+               ensures *v == old(*v);
+               ensures result.0 == i;
+               ensures (match result.1 {
+                   borrow::Entry::Other(n) => false,
+                   borrow::Entry::Present(k, p) => true,
+                   borrow::Entry::Empty => false,
+               }) implies i < vec::len(old(*v));
+           } by { step_until(function.exit); }
+           fn borrow::count<T>(v: &mut Vec<Option<Box<T>>>, i: usize) -> usize {
+               ensures result == vec::len(old(*v));
+           } by { step_until(function.exit); }"#,
+        &[
+            ("borrow::tagged", "implies i <", "implies i >="),
+            ("borrow::relay", "result.0 == i", "result.0 == 0u64"),
+        ],
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: using a reference in a returned product"]
+fn charon_tuple_reference_result_retains_its_pointee() {
+    let p = Project::with_crate_roots(
+        r#"pub fn lookup<T>(a: &Vec<T>, i: usize) -> (usize, &T) { (i, &a[i]) }
+           pub fn occupied<T>(a: &Vec<Option<Box<T>>>, i: usize) -> bool {
+               let (_position, slot) = lookup(a, i);
+               match slot { Some(_) => true, None => false }
+           }
+
+           pub fn lookup_mut<T>(a: &mut Vec<T>, i: usize) -> (usize, &mut T) { (i, &mut a[i]) }
+           pub fn take<T>(a: &mut Vec<Option<Box<T>>>, i: usize) -> Option<Box<T>> {
+               let (_position, slot) = lookup_mut(a, i);
+               slot.take()
+           }"#,
+        &["borrow::occupied", "borrow::take"],
+    );
+    p.refresh().unwrap();
+    assert_returned_loans(
+        p,
+        r#"import click::rust::vec;
+           verifying "borrow.rs";
+
+           fn borrow::lookup<T>(a: &Vec<T>, i: usize) -> (usize, &T) {
+               requires i < a.len();
+               ensures *result.1 == old(a[i]);
+               ensures result.0 == i;
+           } by { step_until(function.exit); }
+
+           fn borrow::occupied<T>(a: &Vec<Option<Box<T>>>, i: usize) -> bool {
+               requires i < a.len();
+               ensures a[i] == Option<Box<T>>::None implies result == false;
+               ensures a[i] != Option<Box<T>>::None implies result == true;
+           }
+
+           fn borrow::lookup_mut<T>(a: &mut Vec<T>, i: usize) -> (usize, &mut T) {
+               requires i < a.len();
+               ensures *result.1 == old(a[i]);
+               ensures result.0 == i;
+               ensures *a == old(*a);
+           } by { step_until(function.exit); }
+
+           fn borrow::take<T>(a: &mut Vec<Option<Box<T>>>, i: usize) -> Option<Box<T>> {
+               requires i < a.len();
+               ensures result == old(a[i]);
+               ensures *a == vec::set(old(*a), i, Option<Box<T>>::None);
+           }"#,
+        &[
+            ("borrow::lookup", "result.0 == i", "result.0 == 0u64"),
+            (
+                "borrow::occupied",
+                "implies result == true",
+                "implies result == false",
+            ),
+            (
+                "borrow::take",
+                "vec::set(old(*a), i,",
+                "vec::set(old(*a), 0u64,",
+            ),
+        ],
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: independent tuple loans at non-consecutive fields"]
+fn charon_product_loan_paths_skip_data_and_keep_their_element_types() {
+    let p = Project::with_crate_roots(
+        r#"pub fn assemble<'a, T, U>(
+               a: &'a mut Vec<T>, b: &'a mut Vec<U>, c: &'a mut Vec<T>, i: usize
+           ) -> (&'a mut [T], usize, &'a mut [U], &'a mut [T]) {
+               (a.split_at_mut(i).1, i, b.split_at_mut(i).0, c.split_at_mut(i).1)
+           }
+           pub fn take<T, U>(
+               a: &mut Vec<Option<Box<T>>>, b: &mut Vec<U>, c: &mut Vec<Option<Box<T>>>, i: usize
+           ) -> Option<Box<T>> {
+               let (_, _, _, tail) = assemble(a, b, c, i);
+               let item = &mut tail[0];
+               item.take()
+           }"#,
+        &["borrow::take"],
+    );
+    p.refresh().unwrap();
+    assert_returned_loans(
+        p,
+        r#"import click::rust::vec;
+           verifying "borrow.rs";
+           fn borrow::assemble<T, U>(a: &mut Vec<T>, b: &mut Vec<U>, c: &mut Vec<T>, i: usize)
+               -> (&mut [T], usize, &mut [U], &mut [T]) {
+               requires i <= a.len();
+               requires i <= b.len();
+               requires i <= c.len();
+               ensures *a == old(*a);
+               ensures *b == old(*b);
+               ensures *c == old(*c);
+               ensures result.1 == i;
+               ensures vec::offset_mut<T>(result.0) == i;
+               ensures vec::offset_mut<U>(result.2) == 0u64;
+               ensures vec::offset_mut<T>(result.3) == i;
+               ensures vec::width_mut<T>(result.3) == old(c.len()) - i;
+           } by { step_until(function.exit); }
+           fn borrow::take<T, U>(a: &mut Vec<Option<Box<T>>>, b: &mut Vec<U>, c: &mut Vec<Option<Box<T>>>, i: usize)
+               -> Option<Box<T>> {
+               requires i <= a.len();
+               requires i <= b.len();
+               requires i < c.len();
+               ensures *a == old(*a);
+               ensures *b == old(*b);
+               ensures result == old(c[i]);
+               ensures *c == vec::set(old(*c), i, Option<Box<T>>::None);
+           }"#,
+        &[(
+            "borrow::take",
+            "vec::set(old(*c), i,",
+            "vec::set(old(*c), 0u64,",
+        )],
+    );
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: returned references need a unique origin and a matching tag"]
+fn charon_borrowed_results_require_the_original_reference() {
+    for source in [
+        "pub fn bad<T>(v: &Vec<T>, i: usize) -> Option<&T> {
+            match v.get(i) { Some(_) => None, None => None }
+        }",
+        "pub fn bad<'a, T>(v: &'a mut Vec<T>, other: &'a mut T, i: usize) -> Result<&'a mut T, usize> {
+            match v.get_mut(i) { Some(_) => Ok(other), None => Err(i) }
+        }",
+        "pub fn bad<'a, T>(v: &'a mut Vec<T>, other: &'a mut T, i: usize) -> Option<&'a mut T> {
+            let mut item = v.get_mut(i);
+            let alias = &mut item;
+            *alias = Some(other);
+            match item { Some(p) => Some(p), None => None }
+        }",
+        "pub fn bad<'a, T>(v: &'a Vec<T>, other: &'a T, i: usize) -> Result<&'a T, &'a T> {
+            match v.get(i) { Some(p) => Ok(p), None => Err(other) }
+        }",
+    ] {
+        let error = Project::with_crate_roots(source, &["borrow::bad"]).refresh().unwrap_err();
+        assert!(error.contains("forwarded optional element loan"), "{error}");
+    }
+    for (source, diagnostic) in [
+        (
+            "pub fn bad<'a, T>(v: &'a Vec<T>, other: &'a T, i: usize) -> (usize, &'a T) {
+                (i, other)
+            }",
+            "each borrowed field of a returned tuple must forward a loan",
+        ),
+        (
+            "pub fn bad<T>(v: &Vec<T>, i: usize) -> (&T, usize, &T) {
+                (&v[0], i, &v[i])
+            }",
+            "independent borrowed fields require distinct vector parameters",
+        ),
+    ] {
+        let error = Project::with_crate_roots(source, &["borrow::bad"])
+            .refresh()
+            .unwrap_err();
+        assert!(error.contains(diagnostic), "{error}");
+    }
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: expand and replay the two live mutable iterator items"]
@@ -8237,6 +8651,30 @@ fn check_rust_round_trip(directory: &str, sidecar: &str) -> String {
     assert!(!report.contains(" of 0 facts checked"), "{report}");
     assert!(report.contains("audit: 0 failing of "), "{report}");
     fs::read_to_string(p.root.join("records/raise-lower.tsv")).unwrap()
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: raise-lower audit"]
+fn charon_borrowed_result_containment_round_trips_through_a_match() {
+    let records = check_rust_round_trip("design/charon-trial/structural-loans", "slots.click");
+    // The same crate also returns Option<&T>. Its pointer layout must
+    // not replace the caller's Option<Box<T>> in a raised constructor.
+    assert!(
+        records
+            .lines()
+            .filter_map(|row| row.split('\t').nth(7))
+            .any(|raised| raised.contains("Option<*mut Option<Box<T>>>::Some(x)"))
+    );
+    assert!(
+        records
+            .lines()
+            .filter_map(|row| row.split('\t').nth(6))
+            .any(|fact| {
+                fact.starts_with("contains(write_item<Option<Box<T>>>(match item")
+                    && fact.ends_with(", write_slot<Option<Box<T>>>(x))")
+            })
+    );
 }
 
 #[test]

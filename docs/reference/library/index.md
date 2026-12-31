@@ -12359,8 +12359,8 @@ fn Vec::last_mut::on_expiry<T>(v: &mut Vec<T>, slot: Option<&mut T>, before: Vec
 ```
 
 **Verified use:** [Optional loans](https://github.com/clicklang/click/blob/master/design/charon-trial/optional-loans/slots.rs),
+[Borrowed fields in other enums](https://github.com/clicklang/click/blob/master/design/charon-trial/structural-loans/slots.rs),
 [Conditional loans](https://github.com/clicklang/click/blob/master/design/charon-trial/conditional-loans/pick.rs)
-, [Conditional loans](https://github.com/clicklang/click/blob/master/design/charon-trial/conditional-loans/pick.rs)
 and [Rust import tests](https://github.com/clicklang/click/blob/master/tests/rust_import.rs).
 
 ### Split vector loans

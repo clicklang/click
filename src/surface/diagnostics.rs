@@ -7546,6 +7546,49 @@ pub(super) fn describe_program_expression(expression: &ProgramExpression) -> Str
                 _ => format!("pack({text})"),
             }
         }
+        ProgramExpression::EnumProject { value, projection } => {
+            let mut output = String::new();
+            let mut field = describe_program_expression(value);
+            let mut tails = Vec::new();
+            let ty = projection.output.name();
+            for (depth, (input, selected, index)) in projection.path.iter().enumerate() {
+                output.push_str(&format!("match {field} {{ "));
+                field = format!("field_{depth}_{index}");
+                let mut tail = String::new();
+                for (i, variant) in input.variants().iter().enumerate() {
+                    let text = if i > *selected {
+                        &mut tail
+                    } else {
+                        &mut output
+                    };
+                    if i > 0 {
+                        text.push_str(", ");
+                    }
+                    text.push_str(&format!("{}::{}", input.name(), variant.name));
+                    if !variant.fields.is_empty() {
+                        let fields = (0..variant.fields.len())
+                            .map(|j| format!("field_{depth}_{j}"))
+                            .collect::<Vec<_>>();
+                        text.push_str(&format!("({})", fields.join(", ")));
+                    }
+                    text.push_str(" => ");
+                    if i != *selected {
+                        text.push_str(&format!("{ty}::{}", projection.otherwise));
+                    }
+                }
+                tail.push_str(" }");
+                tails.push(tail);
+            }
+            if let Some(wrap) = &projection.wrap {
+                output.push_str(&format!("{ty}::{wrap}({field})"));
+            } else {
+                output.push_str(&field);
+            }
+            for tail in tails.into_iter().rev() {
+                output.push_str(&tail);
+            }
+            output
+        }
         ProgramExpression::EnumConstruct {
             enum_type,
             variant,
@@ -7569,10 +7612,14 @@ pub(super) fn describe_program_expression(expression: &ProgramExpression) -> Str
             value,
             variant,
             index,
-        } => format!(
-            "({} as {variant}).{index}",
-            describe_program_expression(value)
-        ),
+        } => {
+            let value = describe_program_expression(value);
+            if crate::surface::tuples::arity(variant).is_some() {
+                crate::surface::tuples::spell_projection(&value, *index)
+            } else {
+                format!("({value} as {variant}).{index}")
+            }
+        }
         ProgramExpression::EnumIs { value, variant } => {
             format!("{} is {variant}", describe_program_expression(value))
         }
