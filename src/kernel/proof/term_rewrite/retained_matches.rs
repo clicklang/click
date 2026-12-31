@@ -422,20 +422,32 @@ mod tests {
 
     #[test]
     fn rewriting_a_scrutinee_selects_the_pointer_with_its_original_bounds() {
-        for ty in [
-            ProgramType::Int32.ptr(),
-            ProgramType::UInt8.slice().ptr(),
-            ProgramType::Function(crate::kernel::CallbackSignature::UNSPECIFIED).ptr(),
+        use crate::kernel::effective_type::{CAccessClass, CScalarClass};
+        for (ty, class) in [
+            (ProgramType::Int32.ptr(), None),
+            (
+                ProgramType::Int32.ptr(),
+                Some(CAccessClass::Scalar(CScalarClass::Int)),
+            ),
+            (ProgramType::UInt8.slice().ptr(), None),
+            (
+                ProgramType::Function(crate::kernel::CallbackSignature::UNSPECIFIED).ptr(),
+                None,
+            ),
         ] {
             let _session = VerificationSession::enter();
-            let record = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ty)]);
+            let declaration = match &class {
+                Some(class) => AlgebraicValueType::ObjectPointer(ty, class.clone()),
+                None => AlgebraicValueType::Program(ty),
+            };
+            let record = KernelMatch::test_scrutinee(vec![declaration]);
             let source = KernelTermImport::default().algebraic(&record);
             let pointer = |id| {
                 let ProgramValue::Pointer(value) = ty.symbolic_binding(Variable(id)).unwrap()
                 else {
                     unreachable!()
                 };
-                value
+                value.with_object_class(class.clone())
             };
             let root = |p: &Pointer| KernelTerm::shared_pointer_value(p.shared().clone());
             let binding = root(&pointer(984_001));

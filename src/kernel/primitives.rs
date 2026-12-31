@@ -2517,7 +2517,7 @@ impl Pointer {
     }
 
     pub(crate) fn object_origin_evidence(&self) -> Option<&ObjectTypeEvidence> {
-        self.qualifiers()?.object_type_evidence.as_ref()
+        self.shared().object_origin_evidence()
     }
     pub(crate) fn object_type_evidence(&self) -> Option<&ObjectTypeEvidence> {
         self.object_origin_evidence()

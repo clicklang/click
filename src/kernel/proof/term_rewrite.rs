@@ -5704,11 +5704,20 @@ impl<'a> TermRewrite<'a> {
         if let AddressBase::Match(source) = &value.address().base
             && source.is_whole_result(value.shared())
         {
-            let selected = self.rewrite_match_root(source.term(), source.matched())?;
-            return selected.pointer_payload()?.export().ok();
+            let rewritten = self.rewrite_match_root(source.term(), source.matched())?;
+            if let Some(selected) = rewritten.pointer_payload() {
+                return selected.export().ok();
+            }
+            // A substituted arm can change the common object-type
+            // evidence even when the scrutinee remains symbolic.
+            if &rewritten == source.term() {
+                return None;
+            }
+            return Some(source.rewritten(rewritten)?.pointer());
         }
         let values = self.typed_variables.as_ref()?;
-        let variable = crate::kernel::primitives::structure::plain_pointer_name(value.shared())?;
+        let variable =
+            crate::kernel::primitives::structure::pointer_declaration_name(value.shared())?;
         if self.scope.program_values.contains_key(&variable) {
             return None;
         }
@@ -5716,6 +5725,13 @@ impl<'a> TermRewrite<'a> {
         else {
             return None;
         };
+        // A typed binder's class is a requirement on its replacement.
+        // A cast or an unchecked annotation cannot discharge it.
+        if value.qualifiers().is_some()
+            && !field.supports_object_class(&value.object_type_evidence()?.class)
+        {
+            return None;
+        }
         (value.program_type() == field.program_type()).then(|| field.clone())
     }
 

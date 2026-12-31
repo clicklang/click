@@ -360,7 +360,7 @@ pub(in crate::kernel) fn plain_pointer_name(value: &SharedPointer) -> Option<Var
 /// A datatype can declare a pointer to a specific C object class. Its
 /// annotation belongs to the declaration and survives renaming. A member
 /// cast, displacement, different owner or independent count is an expression.
-fn pointer_declaration_name(value: &SharedPointer) -> Option<Variable> {
+pub(in crate::kernel) fn pointer_declaration_name(value: &SharedPointer) -> Option<Variable> {
     use crate::kernel::KernelArrayObject as Array;
     let p = value.node();
     if p.qualifiers

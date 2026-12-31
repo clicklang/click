@@ -30,6 +30,8 @@ pub struct PointerMatch {
     // evidence, substitution and printing.
     identity: KernelTerm,
     count: Option<KernelTerm>,
+    // Proof metadata comes from the exact arms, never their logical key.
+    origin: Option<Arc<ObjectTypeEvidence>>,
 }
 
 impl std::fmt::Debug for PointerMatch {
@@ -104,11 +106,20 @@ impl PointerMatch {
         use crate::kernel::KernelArrayObject as Array;
         let p = value.node();
         if p.program_type != self.program_type()
-            || p.qualifiers.is_some()
             || !matches!(p.address.offset().node(), KernelAddressOffset::Constant(0))
             || value.element_count_root() != self.count()
         {
             return false;
+        }
+        match (p.qualifiers.as_deref(), self.origin.as_deref()) {
+            (None, None) => {}
+            (Some(q), Some(origin))
+                if q.member_cast.is_none()
+                    && q.object_class.as_ref() == Some(&origin.class)
+                    && q.object_type_evidence
+                        .as_ref()
+                        .is_some_and(|e| e.same_source(origin)) => {}
+            _ => return false,
         }
         if p.program_type.is_function_pointer() {
             p.provenance.is_null() && matches!(p.array, Array::Allocation)
@@ -124,8 +135,15 @@ impl PointerMatch {
             term,
             identity,
             count: None,
+            origin: None,
         };
-        if source.program_type().is_slice_pointer() {
+        if source.program_type().is_object_pointer() {
+            let arms = source.matched().arguments[1..]
+                .iter()
+                .map(KernelTerm::pointer_payload);
+            let (_, origin) = ObjectTypeEvidence::common_origin(None, arms);
+            source.origin = origin.map(Arc::new);
+        } else if source.program_type().is_slice_pointer() {
             // Project the count under the very same binders as the data.
             source.count = Some(
                 source
@@ -158,7 +176,9 @@ impl PointerMatch {
             Some(count) => Pointer::new(address, ty.slice_data_type())
                 .with_element_count(count.clone())
                 .with_type(ty),
-            None => Pointer::new(address, ty),
+            None => {
+                Pointer::new(address, ty).with_object_type_evidence(self.origin.as_deref().cloned())
+            }
         }
     }
 }

@@ -9040,35 +9040,18 @@ pub(super) fn pure_pointer_result_class_from<'a>(
     if result.classes.len() > 1 {
         return (false, None);
     }
-    let mut class = result
+    let class = result
         .classes
         .first()
         .cloned()
         .map(ObjectTypeEvidence::from);
-    let mut all_null = class.is_none();
-    for index in &result.arguments {
+    let sources = result.arguments.iter().map(|index| {
         let Some(ProgramValue::Pointer(pointer)) = argument(*index) else {
-            return (false, None);
+            return None;
         };
-        if pointer.is_null() {
-            continue;
-        }
-        all_null = false;
-        let Some(argument_class) = pointer.object_origin_evidence().cloned() else {
-            return (false, None);
-        };
-        if class
-            .as_ref()
-            .is_some_and(|class| class.class != argument_class.class)
-        {
-            return (false, None);
-        }
-        class = Some(match class {
-            Some(class) => class.merge(&argument_class),
-            None => argument_class,
-        });
-    }
-    (all_null, class)
+        Some(pointer.shared())
+    });
+    ObjectTypeEvidence::common_origin(class, sources)
 }
 
 fn proves_null_argument(facts: &PureFactContext, pointer: &Address) -> bool {

@@ -124,6 +124,9 @@ Kernel files:
   Its logical key uses the existing observation of the scrutinee, arm
   binders and bodies. Separately evaluating the same match therefore
   names the same memory, even with fresh handles for the bound pointers.
+  As for pure returns, the result retains original object-type evidence
+  common to all non-null sources, with the union of their premises.
+  This evidence belongs to the exact pointer, outside its logical key.
   The equality graph connects the match to the complete pointer value
   on first use. A constructor witness selects a body under its own
   binders and equates the complete values, including provenance,

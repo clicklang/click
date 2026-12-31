@@ -1,5 +1,5 @@
 //! Object-type requirements belong to declarations. Pointer origins only
-//! transfer existing evidence through checked return summaries and words.
+//! transfer existing evidence through checked returns, matches and words.
 use super::effective_type;
 use super::prelude::*;
 use std::sync::Arc;
@@ -100,6 +100,36 @@ fn origin_fingerprint(scope: u64, parameter: usize) -> u64 {
 }
 
 impl ObjectTypeEvidence {
+    /// Every possible non-null source must support the same object class.
+    /// Keep the premises of all such sources. A missing or untyped source
+    /// cannot establish either a class or that the result is always null.
+    pub(super) fn common_origin<'a>(
+        mut class: Option<Self>,
+        alternatives: impl IntoIterator<Item = Option<&'a SharedPointer>>,
+    ) -> (bool, Option<Self>) {
+        for pointer in alternatives {
+            crate::instrumentation::record_deterministic_work(1);
+            let Some(pointer) = pointer else {
+                return (false, None);
+            };
+            if pointer.node().address.is_null() {
+                continue;
+            }
+            let Some(origin) = pointer.object_origin_evidence() else {
+                return (false, None);
+            };
+            class = Some(match class {
+                Some(current) if current.class != origin.class => return (false, None),
+                Some(current) if current.premises.len() < origin.premises.len() => {
+                    origin.clone().merge(&current)
+                }
+                Some(current) => current.merge(origin),
+                None => origin.clone(),
+            });
+        }
+        (class.is_none(), class)
+    }
+
     pub(super) fn parameter(
         class: effective_type::CAccessClass,
         parameter: usize,
@@ -123,9 +153,20 @@ impl ObjectTypeEvidence {
         self.checked && &self.class == class
     }
 
+    /// Recognizing an unchanged pointer view must not walk its premises.
+    pub(super) fn same_source(&self, other: &Self) -> bool {
+        self.class == other.class
+            && self.checked == other.checked
+            && self.premise_fingerprint == other.premise_fingerprint
+            && self.premises.ptr_eq(&other.premises)
+    }
+
     pub(super) fn merge(mut self, other: &Self) -> Self {
         debug_assert_eq!(self.class, other.class);
         self.checked &= other.checked;
+        if self.premises.ptr_eq(&other.premises) {
+            return self;
+        }
         for (index, premise) in &other.premises {
             crate::instrumentation::record_deterministic_work(1);
             if !self.premises.contains_key(index) {
@@ -321,6 +362,38 @@ mod tests {
     fn class() -> CAccessClass {
         CAccessClass::Struct(CStructClass::opaque("node"))
     }
+
+    #[test]
+    fn common_pointer_evidence_requires_every_nonnull_source() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let ty = ProgramType::Int32.ptr();
+        let parameter = |i, checked| {
+            Pointer::new(Address::symbolic(Variable(i as u64)), ty).with_object_type_evidence(Some(
+                ObjectTypeEvidence::parameter(class(), i, 7, checked),
+            ))
+        };
+        let left = parameter(0, true);
+        let right = parameter(1, true);
+        let null = Pointer::new(Address::null(), ty);
+        let common = |p: &Pointer, q: &Pointer| {
+            ObjectTypeEvidence::common_origin(None, [Some(p.shared()), Some(q.shared())])
+        };
+        assert_eq!(common(&null, &null), (true, None));
+        assert_eq!(
+            common(&null, &left),
+            (false, left.object_origin_evidence().cloned())
+        );
+        let (all_null, evidence) = common(&left, &right);
+        assert!(!all_null);
+        let evidence = evidence.unwrap();
+        assert!(evidence.has_class(&class()));
+        assert_eq!(evidence.premises.len(), 2);
+        let (_, unchecked) = common(&left, &parameter(1, false));
+        assert!(!unchecked.unwrap().has_class(&class()));
+        let unknown = Pointer::new(Address::symbolic(Variable(3)), ty);
+        assert_eq!(common(&left, &unknown), (false, None));
+    }
+
     #[test]
     fn declared_provenance_supply_type_evidence_without_changing_pointer_views() {
         let object = Address::new("declared_node".into(), AddressOffset::constant(0));
