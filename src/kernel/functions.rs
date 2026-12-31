@@ -7964,7 +7964,10 @@ fn prepare_verified_function_call<'a>(
             let source = requirement_source.get_or_insert_with(&mut make_requirement_source);
             // Path checks can already share this record. Give the clause
             // its own origin without changing the checks or their site.
-            if clause_guards.is_some() && source.source_requirement_ordinal.is_some() {
+            // Whether this is the whole clause is independent of whether
+            // it was written. Generated definedness clauses have a contract
+            // position but no written requirement ordinal.
+            if clause_guards.is_some() {
                 std::sync::Arc::make_mut(source).source_clause_guards = clause_guards;
             }
             source.clone()

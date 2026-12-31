@@ -11342,10 +11342,10 @@ pub struct CallRequirementSource {
     pub site: std::sync::Arc<CallRequirementSite>,
     pub requirement_ordinal: usize,
     pub source_requirement_ordinal: Option<usize>,
-    /// A single instantiated source clause, under this many separate
-    /// prerequisite checks. Its body and introductions belong to the clause.
-    /// A check emitted while evaluating it shares the source ordinal, but
-    /// has no clause body of its own. Neither does one path of a split.
+    /// A single instantiated contract clause, written or generated, under
+    /// this many separate prerequisite checks. Its body and introductions
+    /// belong to the clause. An evaluation check shares its contract ordinal,
+    /// but has no clause body of its own. Neither does one path of a split.
     pub source_clause_guards: Option<usize>,
     /// The checked resource clause that requires a symbolic range's bytes
     /// to be initialized at the call.

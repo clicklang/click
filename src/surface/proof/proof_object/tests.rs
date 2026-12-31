@@ -2392,6 +2392,36 @@ fn have_scope_rejects_unreachable_universal_introduction() {
 }
 
 #[test]
+fn a_kernel_safety_implication_has_no_written_introduction_list() {
+    // A guarded divisor check in unsigned multiplication can require
+    // `y != 0 implies y != 0`. No source lowering introduced the guard.
+    let atom = SyntaxProposition::Comparison {
+        left: SyntaxTerm::IntegerLiteral("1".into()),
+        operator: ComparisonOperator::NotEqual,
+        right: SyntaxTerm::IntegerLiteral("0".into()),
+    };
+    let root = pure_have_presentation_root(SyntaxProposition::Implies(
+        Box::new(atom.clone()),
+        Box::new(atom),
+    ));
+    let goal = root.goal().unwrap();
+    assert!(matches!(goal, Proposition::Implies(..)));
+    let error = root
+        .step_error("safety")
+        .with_statement_safety_goal(goal.clone());
+    let requirement = error.unresolved_requirement().unwrap();
+    let (scope, lowerings) = crate::surface::proof::surface_lowering::count_lowerings(|| {
+        let spelling = root
+            .requirement_surface(requirement, &ProofStep::Step)
+            .unwrap()
+            .unwrap();
+        spelling.open_observed(requirement).1.unwrap()
+    });
+    assert_eq!(lowerings, 0);
+    assert_eq!(scope.goal(), Some(goal));
+}
+
+#[test]
 fn have_scope_with_no_reported_introductions_is_presentation_noop() {
     let surface = SyntaxProposition::Comparison {
         left: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32_value(1))),
