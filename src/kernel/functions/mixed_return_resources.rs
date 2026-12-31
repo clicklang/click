@@ -1335,6 +1335,7 @@ impl ConstructedReturnBodies {
                         ),
                 })
         };
+        let mut state = std::borrow::Cow::Borrowed(state);
         let mut bodies = BTreeMap::new();
         let mut families = ReturnFamilies {
             definitions,
@@ -1366,7 +1367,7 @@ impl ConstructedReturnBodies {
                     occurrence.source,
                     occurrence.clause,
                     definitions,
-                    state,
+                    &state,
                     composition,
                     composition.body_return().is_some()
                         || occurrence.origin == ReturnOwnershipOrigin::EntryBorrow
@@ -1394,7 +1395,7 @@ impl ConstructedReturnBodies {
                         instance,
                         definition,
                         definitions,
-                        state,
+                        &state,
                         assumptions,
                     )
                 {
@@ -1437,7 +1438,7 @@ impl ConstructedReturnBodies {
                     support,
                     occurrence.source,
                     &mut families,
-                    state,
+                    &mut state,
                     composition,
                     assumptions,
                     &mut occurrence.clause.into_iter().collect(),
@@ -1470,7 +1471,7 @@ impl ConstructedReturnBodies {
         support: &ResourceFact,
         source: ResourceOccurrenceId,
         families: &mut ReturnFamilies<'_>,
-        state: &ExecutionState,
+        state: &mut std::borrow::Cow<'_, ExecutionState>,
         composition: ReturnResourceComposition,
         assumptions: &PureFactContext,
         path: &mut Vec<usize>,
@@ -1537,7 +1538,7 @@ impl ConstructedReturnBodies {
         selected: ResourceOccurrenceId,
         parent: ResourceOccurrenceId,
         families: &mut ReturnFamilies<'_>,
-        state: &ExecutionState,
+        state: &mut std::borrow::Cow<'_, ExecutionState>,
         composition: ReturnResourceComposition,
         assumptions: &PureFactContext,
         path: &mut Vec<usize>,
@@ -1583,6 +1584,15 @@ impl ConstructedReturnBodies {
             );
             crate::instrumentation::record_deterministic_work(body.witnesses.len());
             witnesses.insert(parent, body.witnesses);
+            // The next opening of an equal resource shows another pointer.
+            if support.is_own()
+                && let Resource::Composite { arguments, .. } = support.resource()
+            {
+                state.to_mut().open_witnesses(
+                    witness_key(definition, &arguments.native_values()),
+                    std::iter::empty(),
+                );
+            }
         }
         let parameters = definition
             .parameters()
