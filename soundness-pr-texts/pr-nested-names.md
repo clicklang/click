@@ -24,13 +24,15 @@ Design check
 - Failure: "use of a pointer into a freed allocation", as before
 ```
 
-**What is refused now.** Two more sets of programs, written separately and compared with an earlier `master`:
+**What is refused now.** Two more groups of programs, written separately and compared with earlier versions of `master`:
 
-- 227 wrong programs that `master` accepts are refused, and no wrong one is newly accepted.
-- No correct program is lost, including those with a pointer exactly at the end of the block or just before it. 114 programs that `master` accepts are refused; each states an impossible distance of 2^63 bytes between two pointers.
-WORKER2
+- In the first, 227 wrong programs that `master` accepts are refused. The correct ones stay accepted, including those with a pointer exactly at the end of the block or just before it. 114 more programs are refused; each states an impossible distance of 2^63 bytes between two pointers.
+- In the second (12,403 programs), 776 more wrong ones are refused. 128 correct ones are refused too, all of one kind: a pointer one past the end of a live object, stated to be where the freed block starts. `docs/concepts/undefined-behavior.md` lists that limit, and `master` refuses such a program already where the resource states the fact directly.
+- No wrong program is newly accepted in either.
 
 **Still accepted, on `master` too.** Where only the caller's `requires b->r == b->p` names the block, `b->r` is inside a folded resource, and the function stores to another object of the same struct before the call. About 77 programs tried to get a false `ensures` from this, and none verified. `docs/concepts/undefined-behavior.md` lists it as a gap.
+
+A name stated only by address at a distance, as `address(o->r) == address(o->p) + 4u64`, is not followed either.
 
 **Tests.** Eight mdtests: five wrong programs that a build of #8325 accepts, and three correct ones that stay accepted.
 
