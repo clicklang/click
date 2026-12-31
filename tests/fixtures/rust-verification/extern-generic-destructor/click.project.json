@@ -1,0 +1,22 @@
+{
+  "units": {
+    "keeping": {
+      "language": "rust",
+      "sources": {
+        "keep.rs": {}
+      },
+      "crate": {
+        "name": "keeping",
+        "edition": "2021",
+        "features": [],
+        "roots": [
+          "keeping::keep",
+          "keeping::hand_over"
+        ],
+        "files": [
+          "keep.rs"
+        ]
+      }
+    }
+  }
+}

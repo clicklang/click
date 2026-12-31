@@ -2051,7 +2051,7 @@ impl RecordLayout {
         self.rust_drop_glue
     }
 
-    pub(crate) fn with_rust_field_type(mut self, field: &str, ty: String) -> Self {
+    pub fn with_rust_field_type(mut self, field: &str, ty: String) -> Self {
         if let Some(record_field) = self.fields.get_mut(field) {
             record_field.rust_type = Some(ty);
         }
