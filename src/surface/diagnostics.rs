@@ -1724,6 +1724,75 @@ pub(in crate::surface) fn describe_undefined_behavior_condition_site(
     ))
 }
 
+/// For a use of a freed pointer, the note that a loop the path went through may
+/// have replaced the block, or nothing. It says which resource held the block
+/// where the loop was entered and the invariant that says no pass replaces it.
+///
+/// The recorded points tell whether a loop did: its exit has the block as
+/// possibly freed and its entry does not.
+pub(in crate::surface) fn describe_block_a_loop_may_have_replaced(
+    state: &ExecutionState,
+    statement: &ProgramStatement,
+    assumptions: &crate::kernel::PureFactContext,
+    kind: &crate::kernel::UndefinedBehavior,
+    recorded: &RecordedStates,
+    function: &crate::kernel::ProgramFunction,
+    binding: ParameterBinding<'_>,
+) -> String {
+    let note = || {
+        if *kind != crate::kernel::UndefinedBehavior::FreedPointerUse {
+            return None;
+        }
+        let site = crate::kernel::locate_undefined_behavior(state, statement, assumptions, kind)?;
+        let crate::kernel::UndefinedBehaviorSite::Expression(site) = site else {
+            return None;
+        };
+        let (used, address) = crate::kernel::locate_freed_pointer(state, &site, assumptions)?;
+        let freed_at = |state| crate::kernel::is_known_freed_at(state, &address, assumptions);
+        recorded.keys_newest_first().find_map(|selector| {
+            let ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                region: CodeRegionRef::Loop(index),
+                kind: ProgramPointKind::Exit,
+            }) = selector
+            else {
+                return None;
+            };
+            let point = |kind| {
+                ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                    region: CodeRegionRef::Loop(*index),
+                    kind,
+                })
+            };
+            let entry = recorded.get(&point(ProgramPointKind::Entry))?;
+            if freed_at(entry) || !freed_at(recorded.get(selector)?) {
+                return None;
+            }
+            let (held, instance, field) = crate::kernel::owned_field_holding(
+                entry,
+                &address,
+                function.composite_resource_definitions(),
+                assumptions,
+            )?;
+            let before = recorded.scope_binder_at(&point(ProgramPointKind::Entry), instance)?;
+            let inside = recorded.scope_binder_at(&point(ProgramPointKind::Head), instance)?;
+            let held = crate::surface::proof_diagnostics::render::render_resource_fact_diagnostic(
+                held, binding,
+            );
+            let held = held
+                .strip_prefix("owns ")
+                .filter(|held| !held.contains('\n'));
+            Some(format!(
+                "\n  note: the loop before this may have replaced the block in `{}`, which \
+                 `{}` was read from; if no pass does, state it in the loop: \
+                 invariant {inside}.{field} == at(loop({index}).entry, {before}.{field});",
+                held.unwrap_or(before),
+                without_enclosing_parentheses(&describe_program_expression(used)),
+            ))
+        })
+    };
+    note().unwrap_or_default()
+}
+
 fn describe_located_undefined_behavior(
     site: Option<crate::kernel::UndefinedBehaviorSite>,
 ) -> String {
@@ -7569,6 +7638,49 @@ pub(super) fn describe_program_expression(expression: &ProgramExpression) -> Str
                 _ => format!("pack({text})"),
             }
         }
+        ProgramExpression::EnumProject { value, projection } => {
+            let mut output = String::new();
+            let mut field = describe_program_expression(value);
+            let mut tails = Vec::new();
+            let ty = projection.output.name();
+            for (depth, (input, selected, index)) in projection.path.iter().enumerate() {
+                output.push_str(&format!("match {field} {{ "));
+                field = format!("field_{depth}_{index}");
+                let mut tail = String::new();
+                for (i, variant) in input.variants().iter().enumerate() {
+                    let text = if i > *selected {
+                        &mut tail
+                    } else {
+                        &mut output
+                    };
+                    if i > 0 {
+                        text.push_str(", ");
+                    }
+                    text.push_str(&format!("{}::{}", input.name(), variant.name));
+                    if !variant.fields.is_empty() {
+                        let fields = (0..variant.fields.len())
+                            .map(|j| format!("field_{depth}_{j}"))
+                            .collect::<Vec<_>>();
+                        text.push_str(&format!("({})", fields.join(", ")));
+                    }
+                    text.push_str(" => ");
+                    if i != *selected {
+                        text.push_str(&format!("{ty}::{}", projection.otherwise));
+                    }
+                }
+                tail.push_str(" }");
+                tails.push(tail);
+            }
+            if let Some(wrap) = &projection.wrap {
+                output.push_str(&format!("{ty}::{wrap}({field})"));
+            } else {
+                output.push_str(&field);
+            }
+            for tail in tails.into_iter().rev() {
+                output.push_str(&tail);
+            }
+            output
+        }
         ProgramExpression::EnumConstruct {
             enum_type,
             variant,
@@ -7592,10 +7704,14 @@ pub(super) fn describe_program_expression(expression: &ProgramExpression) -> Str
             value,
             variant,
             index,
-        } => format!(
-            "({} as {variant}).{index}",
-            describe_program_expression(value)
-        ),
+        } => {
+            let value = describe_program_expression(value);
+            if crate::surface::tuples::arity(variant).is_some() {
+                crate::surface::tuples::spell_projection(&value, *index)
+            } else {
+                format!("({value} as {variant}).{index}")
+            }
+        }
         ProgramExpression::EnumIs { value, variant } => {
             format!("{} is {variant}", describe_program_expression(value))
         }
@@ -8143,7 +8259,8 @@ fn describe_indexed_place(base: &str, index: &str, explicit_local: bool) -> Stri
 }
 
 fn describe_indexed_pointer(base: &str, index: &str) -> String {
-    if base.starts_with(['&', '*', '-', '!', '~']) {
+    // The brackets select from the result of the entire match.
+    if base.starts_with(['&', '*', '-', '!', '~']) || base.starts_with("match ") {
         format!("({base})[{index}]")
     } else {
         format!("{base}[{index}]")

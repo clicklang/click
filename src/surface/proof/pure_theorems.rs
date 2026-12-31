@@ -534,6 +534,10 @@ pub(super) struct PureInductionSetup {
     pub(super) parameter: String,
     pub(super) hypothesis: String,
     pub(super) surface_requires: Vec<SyntaxProposition>,
+    /// The conclusion at the original theorem bindings. `induct` checks
+    /// this exact goal, even after steps that introduce new local bindings.
+    pub(super) original_goal: Proposition,
+    /// Instantiating the hypothesis uses its own bindings and requirements.
     pub(super) surface_goal: SyntaxProposition,
     /// Present for algebraic induction; applications may instantiate all parameters.
     pub(super) structural_parameters: Option<Vec<FunctionParameter>>,
@@ -741,7 +745,8 @@ pub(super) fn pure_induction_hypothesis(
 
 fn prepare_pure_induction_setup(
     theorem: &TheoremDefinition,
-    goal: &SyntaxProposition,
+    surface_goal: &SyntaxProposition,
+    original_goal: &Proposition,
     tactics: &[ProofTactic],
     context: &PureTheoremContext,
     spec_definitions: SpecDefinitions<'_>,
@@ -848,7 +853,8 @@ fn prepare_pure_induction_setup(
         parameter: parameter.clone(),
         hypothesis: hypothesis.clone(),
         surface_requires,
-        surface_goal: goal.clone(),
+        original_goal: original_goal.clone(),
+        surface_goal: surface_goal.clone(),
         structural_root,
         structural_parameters: structural.then(|| theorem.parameters().to_vec()),
         theorem_name: theorem.name().to_string(),
@@ -1462,6 +1468,7 @@ fn verify_theorem_ensure(
             let setup = prepare_pure_induction_setup(
                 theorem,
                 surface_goal,
+                &goal,
                 tactics,
                 context,
                 spec_definitions,
@@ -3559,6 +3566,30 @@ mod tests {
             let expanded = crate::surface::claim_labels::expand_claim(source, &[], label);
             crate::surface::verify_c_sources(&expanded, &[]).unwrap();
         }
+    }
+
+    #[test]
+    fn induction_checks_the_original_goal_without_lowering_it_again() {
+        let source = "theorem original(n: uint64, m: uint64) {
+            requires n == m;
+            ensures n == n by { let ih = induct(n); close(); }
+        }";
+        let (result, lowerings) = super::super::surface_lowering::count_lowerings(|| {
+            verify_instantiation_theorem(source)
+        });
+        result.unwrap();
+        assert_eq!(lowerings, 0);
+
+        let changed = source.replace("let ih", "rewrite(n, m); let ih");
+        let error = verify_instantiation_theorem(&changed)
+            .expect_err("a rewrite changed the focused goal before induction");
+        assert!(
+            error
+                .message()
+                .contains("requires the original theorem goal"),
+            "{}",
+            error.report()
+        );
     }
 
     #[test]

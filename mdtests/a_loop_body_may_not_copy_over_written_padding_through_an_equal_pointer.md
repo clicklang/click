@@ -1,7 +1,7 @@
 # A loop body may not copy over written padding through an equal pointer
 
 `q` is `d`, so each pass may put the unwritten padding of `*s` over `p[1]`.
-The loop head holds that byte as written.
+So that byte is not written after the loop.
 
 ```c filename=a.c
 #include <string.h>
@@ -56,5 +56,5 @@ int32 f(struct record* d, struct record* q, const struct record* s, int32 n) {
 ```
 
 ```expect
-fail: the loop body leaves memory uninitialized that was initialized at the loop head
+fail: read of uninitialized storage
 ```

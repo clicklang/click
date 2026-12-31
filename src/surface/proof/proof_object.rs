@@ -3854,6 +3854,15 @@ impl<'a> Proof<'a> {
         self.with_structural_raising(|site| site.machine_operand(operand))
     }
 
+    /// Raise an Integer argument with the same bindings, states and read
+    /// identities as the goal, including its machine observation format.
+    pub(in crate::surface::proof) fn integer_operand_spelling(
+        &self,
+        operand: &crate::kernel::SharedIntegerTerm,
+    ) -> Option<SyntaxTerm> {
+        self.with_structural_raising(|site| site.integer_operand(operand))
+    }
+
     /// The goal `result == old(cell)` spelled by its cell, where a local
     /// that holds the cell's entry value would otherwise name it.
     pub(in crate::surface::proof) fn returned_entry_read_goal(

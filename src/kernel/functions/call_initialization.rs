@@ -357,6 +357,26 @@ pub(in crate::kernel) fn clause_can_be_folded_as_written(
     held_bytes_are_written(state, &lender, range, None, None, assumptions)
 }
 
+/// [`clause_can_be_folded_as_written`] for a range the loop `head` holds,
+/// asked of its fields alone where the head does not know its padding written:
+/// a pass that leaves that padding unwritten takes nothing the head has.
+pub(in crate::kernel) fn clause_can_be_folded_as_at_head(
+    head: &ExecutionState,
+    end: &ExecutionState,
+    range: &MemoryRange,
+    definitions: &[CompositeResourceDefinition],
+    assumptions: &PureFactContext,
+) -> bool {
+    let padding = (!padding_under_clause_is_written(head, range, assumptions))
+        .then(|| head.memory().padding_at(&range.start_pointer()))
+        .flatten();
+    if padding.is_none() {
+        return clause_can_be_folded_as_written(end, range, definitions, assumptions);
+    }
+    let lender = Lender::new(end, definitions);
+    held_bytes_are_written(end, &lender, range, None, padding, assumptions)
+}
+
 /// Whether the elements in `range`, which the state holds by a clause of its
 /// own and an iterated clause is to take, are written.
 pub(in crate::kernel) fn iterated_elements_are_written(
@@ -531,8 +551,44 @@ pub(in crate::kernel) fn with_evaluated_body_clause(
 /// never opened, and every read through a folded resource asks the memory. One
 /// level: what a nested resource holds is recorded when its owner is opened.
 /// Cost is the clauses of the owners, and none where no definition has an
-/// `uninitialized(...)` clause.
+/// `uninitialized(...)` clause or a struct with padding.
 pub(in crate::kernel) fn with_folded_body_initialization<'a>(
+    state: ExecutionState,
+    owners: impl Iterator<Item = &'a ResourceFact> + Clone,
+    definitions: &[CompositeResourceDefinition],
+    assumptions: &PureFactContext,
+) -> ExecutionState {
+    let state = with_folded_padding_unwritten(state, owners.clone(), definitions, assumptions);
+    with_folded_body_records(state, owners, definitions, assumptions)
+}
+
+/// `state` with the padding of the structs its folded `owners` hold recorded
+/// as unwritten, at each level a folded resource can be read through: the fold
+/// that made each promised the fields and nothing about the padding.
+pub(in crate::kernel) fn with_folded_padding_unwritten<'a>(
+    state: ExecutionState,
+    owners: impl Iterator<Item = &'a ResourceFact>,
+    definitions: &[CompositeResourceDefinition],
+    assumptions: &PureFactContext,
+) -> ExecutionState {
+    // The fold that made each owner checked its clauses.
+    let established = super::reading_returned_clauses(assumptions).assume_entry_clause_spans();
+    let mut padding = Vec::new();
+    for owner in owners.filter(|fact| fact.is_own()) {
+        super::composite_expansion::folded_body_padding(
+            owner.resource(),
+            definitions,
+            &state,
+            &established,
+            &mut Vec::new(),
+            &mut padding,
+        );
+    }
+    state.opening_object_padding(padding)
+}
+
+/// [`with_folded_body_initialization`] without the padding.
+pub(in crate::kernel) fn with_folded_body_records<'a>(
     mut state: ExecutionState,
     owners: impl Iterator<Item = &'a ResourceFact> + Clone,
     definitions: &[CompositeResourceDefinition],
@@ -842,17 +898,24 @@ fn folded_unwritten_ranges<'a>(
 /// Whether a clause of `definition`'s own body, in any arm, is
 /// `uninitialized(...)`.
 pub(in crate::kernel) fn holds_unwritten_clause(definition: &CompositeResourceDefinition) -> bool {
+    memory_clauses_in_any_arm(definition).any(MemorySegment::is_uninitialized)
+}
+
+/// Whether a clause of `definition`'s own body, in any arm, names structs with
+/// padding.
+pub(in crate::kernel) fn has_padded_clause(definition: &CompositeResourceDefinition) -> bool {
+    memory_clauses_in_any_arm(definition).any(|segment| segment.padding().is_some())
+}
+
+fn memory_clauses_in_any_arm(
+    definition: &CompositeResourceDefinition,
+) -> impl Iterator<Item = &MemorySegment> {
     let arms = definition.matched.iter().flat_map(|body| &body.arms);
     definition
         .contains()
         .iter()
         .chain(arms.flat_map(|arm| &arm.contains))
-        .any(|clause| {
-            clause
-                .term()
-                .memory_segment()
-                .is_some_and(MemorySegment::is_uninitialized)
-        })
+        .filter_map(|clause| clause.term().memory_segment())
 }
 
 /// Whether the unwritten marks a loop body added concern only memory it folded
@@ -1000,6 +1063,110 @@ fn padding_under_clause_is_written(
         None,
         assumptions,
     )
+}
+
+/// `resources` without the claims that the bytes a call left unwritten in a
+/// local or heap block are written, and whether no clause can still make one.
+/// A claim lasts while its clause holds the bytes, so a copy of unwritten ones
+/// has to end it.
+pub(super) fn without_claims_a_call_ended(
+    mut resources: ResourceContext,
+    initialization: Option<&CallInitialization>,
+    assumptions: &PureFactContext,
+) -> (ResourceContext, bool) {
+    let mut ended = true;
+    let mut end = |start: &Address, gaps: &dyn Fn(i64) -> Vec<(i64, i64)>| {
+        ended &= end_claims_over(&mut resources, start, gaps, assumptions);
+    };
+    let mut change = initialization;
+    while let Some(initialization) = change.take() {
+        match initialization {
+            CallInitialization::Forget(spans) => {
+                for (start, bytes) in spans {
+                    end(start, &|at| vec![(at, at + i64::from(*bytes))]);
+                }
+            }
+            CallInitialization::Padding { objects, rest } => {
+                for (start, count, padding) in objects {
+                    end(start, &|at| padding.gaps_from(at, *count));
+                }
+                change = rest.as_deref();
+            }
+        }
+    }
+    (resources, ended)
+}
+
+/// Ends the claims that the bytes in `gaps`, asked at the offset of `start`,
+/// are written, where `start` is in a local or heap block. False where a clause
+/// may still claim one.
+fn end_claims_over(
+    resources: &mut ResourceContext,
+    start: &Address,
+    gaps: impl Fn(i64) -> Vec<(i64, i64)>,
+    assumptions: &PureFactContext,
+) -> bool {
+    if !start.base.is_local_block() && !matches!(start.base, AddressBase::Heap(_)) {
+        return true;
+    }
+    // An index may put them anywhere in the block.
+    let gaps = start
+        .offset
+        .as_const()
+        .map_or_else(|| vec![(i64::MIN, i64::MAX)], gaps);
+    resources.end_claims_in_block(start, &gaps, assumptions)
+}
+
+/// `state`, a loop head, with the padding of `objects` unwritten and no clause
+/// claiming it written.
+pub(in crate::kernel) fn with_padding_unwritten(
+    state: ExecutionState,
+    objects: &[(Address, Option<u32>, ObjectPadding)],
+    assumptions: &PureFactContext,
+) -> ExecutionState {
+    if objects.is_empty() {
+        return state;
+    }
+    let mut resources = state.resources().clone();
+    let mut ended = true;
+    for (start, count, padding) in objects {
+        let gaps = |at| padding.gaps_from(at, *count);
+        ended &= end_claims_over(&mut resources, start, gaps, assumptions);
+    }
+    let state = state.with_resource_context(resources);
+    let state = match ended {
+        true => state,
+        false => state.with_same_bytes(SymbolicMemory::distrusting_written_claims),
+    };
+    state.opening_object_padding(objects.iter().cloned())
+}
+
+/// `state`, where a struct assignment left the padding of the object at
+/// `start` unwritten, with no clause claiming it written.
+pub(in crate::kernel) fn without_claims_an_assignment_ended(
+    state: ExecutionState,
+    start: &Address,
+    layout: &AggregateLayout,
+    assumptions: &PureFactContext,
+) -> ExecutionState {
+    let gaps = super::padding_gaps(layout);
+    if gaps.is_empty() {
+        return state;
+    }
+    let mut resources = state.resources().clone();
+    let gaps_from = |at| {
+        let spans = gaps.iter().map(|&(gap, length)| {
+            let gap = at + i64::from(gap);
+            (gap, gap + i64::from(length))
+        });
+        spans.collect()
+    };
+    let ended = end_claims_over(&mut resources, start, gaps_from, assumptions);
+    let state = state.with_resource_context(resources);
+    match ended {
+        true => state,
+        false => state.with_same_bytes(SymbolicMemory::distrusting_written_claims),
+    }
 }
 
 /// Whether what the state holds shows every byte of `range` written: the
@@ -1714,8 +1881,31 @@ pub(in crate::kernel) fn with_opaque_objects_claimed_written(
     head.with_resource_context(resources)
 }
 
+/// `state` with each of `ranges` written that `known` shows written.
+pub(in crate::kernel) fn with_bytes_written_as_in(
+    state: ExecutionState,
+    known: &ExecutionState,
+    ranges: &[(Address, u32)],
+    assumptions: &PureFactContext,
+) -> ExecutionState {
+    let mut memory = state.memory().clone();
+    for (start, bytes) in ranges {
+        let range = MemoryRange::of_access(start, crate::kernel::AccessExtent::Bytes(*bytes));
+        let point = known.memory_point();
+        if memory_range_is_initialized(known.memory(), &point, &range, None, None, assumptions) {
+            memory = memory
+                .with_padding_written_under_every_name(start, *bytes, assumptions)
+                .with_initialized_object(start, *bytes);
+        }
+    }
+    state.viewing_memory_at_point(memory)
+}
+
 /// Whether every byte the first state records as written still is in the
-/// second, by its record, by the clause that holds it, or by a stated fact.
+/// second, by its record, by the clause that holds it, or by a stated fact. A
+/// local's record says all but the last: a struct assignment that leaves its
+/// padding unwritten ends the record and not the claim of a clause that lends
+/// the local.
 pub(in crate::kernel) fn loop_body_keeps_written_records(
     head: &ExecutionState,
     end: &ExecutionState,
@@ -1728,7 +1918,7 @@ pub(in crate::kernel) fn loop_body_keeps_written_records(
                 KernelTerm::machine_word(MachineIntegerType::UInt64, u128::from(value))
             };
             let range = MemoryRange::new_wide(start.clone(), &literal(0), &literal(bytes), 1);
-            one_clause_claims_written(end, &range, assumptions)
+            !start.base.is_local_block() && one_clause_claims_written(end, &range, assumptions)
                 || every_value_is_written(end.memory(), &point, start, bytes, assumptions)
         })
 }

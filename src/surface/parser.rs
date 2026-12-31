@@ -1363,6 +1363,8 @@ pub(super) enum Token {
     /// A computed loan origin, already bound to the entry parameters.
     /// Its reads do not transfer authority over those parameters.
     RustLoanInput(std::sync::Arc<rust_generic_functions::BoundInput>),
+    /// Structural recovery of an opening contract's result.
+    RustLoanResult(std::sync::Arc<crate::languages::rust::LoanPath>),
     /// An intact move through a compiler-identified forwarding body.
     RustLoanMove,
     /// A private composite family selected by a shared Rust binding.
@@ -1523,6 +1525,7 @@ impl Token {
             Self::SharedObjectView => "shared object view",
             Self::RustLoanSource(_) => "returned loan source",
             Self::RustLoanInput(_) => "returned loan argument",
+            Self::RustLoanResult(_) => "returned loan projection",
             Self::RustLoanMove => "produces",
             Self::RustSharedReferenceLoan(_) => "Rust shared reference loan",
             Self::CppVirtualInterface => "virtual method interface",
@@ -1887,6 +1890,7 @@ struct Parser {
     rust_declared_implementations: BTreeMap<String, String>,
     /// See [`ProgramLayouts::rust_bodies`].
     rust_bodies: BTreeSet<String>,
+    rust_returned_loans: std::sync::Arc<BTreeMap<String, crate::languages::rust::LoanResult>>,
     cpp_dispatches: BTreeSet<String>,
     cpp_receiver_calls: BTreeMap<String, Vec<crate::languages::interface::CppReceiverCall>>,
     /// The crate traits whose objects carry state, by importer name: the
@@ -1931,6 +1935,7 @@ struct Parser {
     /// See [`ProgramLayouts::rust_enum_types`].
     rust_enum_types: BTreeMap<String, crate::kernel::TypeParameterName>,
     rust_layout_names: RustLayoutNames,
+    rust_signature_layout_names: Option<RustLayoutNames>,
     /// A typed load in an expanded proof names the logical application,
     /// not the source type (which may also carry ownership information).
     rust_load_types: std::collections::HashMap<
@@ -2621,9 +2626,10 @@ impl Parser {
                 parser.rust_element_types.insert(carrier, ty);
             }
         }
-        parser.rust_layout_names = layout_names.into();
+        parser.rust_layout_names = layout_names.into_iter().collect();
         parser.rust_copy_parameters = layouts.rust_copy_parameters;
         parser.rust_bodies = layouts.rust_bodies;
+        parser.rust_returned_loans = layouts.rust_returned_loans.clone();
         parser.recursion_peers_by_function = layouts.recursion_peers;
         parser.boolean_objects_by_function = layouts.boolean_objects;
         parser
@@ -3094,6 +3100,7 @@ impl Parser {
             rust_trait_implementations: Vec::new(),
             rust_declared_implementations: BTreeMap::new(),
             rust_bodies: BTreeSet::new(),
+            rust_returned_loans: Default::default(),
             cpp_dispatches: BTreeSet::new(),
             cpp_receiver_calls: BTreeMap::new(),
             tokens,
@@ -3113,6 +3120,7 @@ impl Parser {
             struct_value_types: BTreeMap::new(),
             rust_enum_types: BTreeMap::new(),
             rust_layout_names: Default::default(),
+            rust_signature_layout_names: None,
             rust_load_types: Default::default(),
             rust_element_types: Default::default(),
             union_layouts,
@@ -15525,7 +15533,7 @@ impl Parser {
                 self.error("memory segment base must be a current C pointer expression")
             })?;
             (expression, base)
-        } else if self.at_typed_load() {
+        } else if self.at_typed_load() || matches!(self.peek(), Some(Token::RustLoanResult(_))) {
             let expression = self.parse_contract_primary()?;
             let base = contract_expression_as_program_expression(&expression).ok_or_else(|| {
                 self.error("memory segment base must be a current C pointer expression")
@@ -16120,9 +16128,17 @@ impl Parser {
             // `*p` of a value of an abstract type is its whole object: the
             // `sizeof(T)` bytes from `p`, a size the type fixes and Click
             // does not know.
-            if let ProgramExpression::Variable(binding) = &base
-                && let Some(parameter) = self.abstract_referent(binding)
-            {
+            let abstract_type = match &base {
+                ProgramExpression::Variable(binding) => self.abstract_referent(binding),
+                ProgramExpression::EnumField { .. } => place_type
+                    .and_then(InterfaceType::pointee)
+                    .and_then(|ty| match ty {
+                        InterfaceType::Parameter(ty) if ty.has_abstract_size() => Some(ty),
+                        _ => None,
+                    }),
+                _ => None,
+            };
+            if let Some(parameter) = abstract_type {
                 let start = crate::kernel::program_expression::uint64_literal(0);
                 let end = parameter.size_expression();
                 return Ok(vec![ContractSegment {
@@ -17501,6 +17517,15 @@ impl Parser {
             SyntaxTerm::Call { name, arguments } if self.verifies_rust() => {
                 self.rust_call_value_type(name, arguments)
             }
+            SyntaxTerm::AlgebraicMatch { scrutinee, arms }
+                if crate::surface::tuples::projected_index(arms).is_some() =>
+            {
+                let InterfaceType::Parameter(ty) = self.contract_place_type(scrutinee)? else {
+                    return None;
+                };
+                crate::surface::tuples::projected_program_type(&ty.algebraic_type(), arms)
+                    .map(InterfaceType::from)
+            }
             // `&name` points to the object `name` declares.
             SyntaxTerm::ProgramExpression(ProgramExpression::AddressOf(target))
                 if let ProgramExpression::Variable(binding) = target.as_ref() =>
@@ -18194,9 +18219,10 @@ impl Parser {
     // assignments. Casting it or offsetting its address needs no `at` scope.
     fn is_recorded_pointer_source(expression: &SyntaxTerm) -> bool {
         match expression {
-            SyntaxTerm::RegionAllocation(_)
-            | SyntaxTerm::RegionResult(_)
-            | SyntaxTerm::RegionParameter { .. } => true,
+            SyntaxTerm::RegionAllocation(_) | SyntaxTerm::RegionParameter { .. } => true,
+            SyntaxTerm::RegionResult(_) | SyntaxTerm::AlgebraicMatch { .. } => {
+                crate::surface::tuples::recorded_result(expression)
+            }
             SyntaxTerm::MemoryLoad {
                 pointer,
                 value_type,
@@ -19050,6 +19076,23 @@ impl Parser {
                         && let Some(Token::Number(index)) = self.tokens.get(self.position + 1)
                         && !struct_name.is_some_and(|name| self.struct_layouts.contains_key(name))
                     {
+                        // The schema of a program tuple is already known.
+                        // Resolve it here so `*result.1` can name a place
+                        // before method resolution.
+                        if self.verifies_rust()
+                            && let Some(InterfaceType::Parameter(ty)) =
+                                self.contract_place_type(&expression)
+                            && let Some(arity) = crate::surface::tuples::arity(ty.name())
+                            && (*index as usize) < arity
+                        {
+                            expression = crate::surface::tuples::projection(
+                                expression,
+                                arity,
+                                *index as usize,
+                            );
+                            self.position += 2;
+                            continue;
+                        }
                         let method = crate::surface::tuples::projection_method(*index);
                         self.position += 2;
                         expression = SyntaxTerm::MethodCall {
@@ -20466,6 +20509,7 @@ impl Parser {
                 }
             }
             Some(Token::RustLoanInput(input)) => input.term(self),
+            Some(Token::RustLoanResult(path)) => rust_generic_functions::projected_result(self, &path),
             // Keep unsuffixed specification numerals contextual until typing.
             // A surrounding conversion or Integer-valued expression may supply
             // that context even when the enclosing theorem has only C params.

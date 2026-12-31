@@ -118,6 +118,88 @@ impl BoundInput {
     }
 }
 
+/// Express the same projection as the expiry in ordinary contract terms.
+/// Fresh pattern binders cannot capture a wrapper parameter. Specializing
+/// a generic contract changes the types of the fields, never their paths.
+pub(super) fn projected_result(
+    parser: &mut Parser,
+    path: &crate::languages::rust::LoanPath,
+) -> Result<SyntaxTerm, ClickError> {
+    use crate::languages::rust::LoanStep;
+
+    // Build a total match around each guarded projection. A missing
+    // variant returns the empty value without consulting any inner tag.
+    let mut value = parser.c_variable_expression("result".into())?;
+    let mut matches = Vec::new();
+    for step in &path.steps {
+        crate::instrumentation::record_deterministic_work(1);
+        match step {
+            LoanStep::Field { arity, index } => {
+                value = crate::surface::tuples::projection(value, *arity, *index);
+            }
+            LoanStep::Variant {
+                datatype,
+                variants,
+                selected,
+                index,
+            } => {
+                let mut arms = Vec::with_capacity(variants.len());
+                for (variant, arity) in variants.iter() {
+                    crate::instrumentation::record_deterministic_work(1 + arity);
+                    let bindings = (0..*arity)
+                        .map(|_| SurfaceBinder::fresh())
+                        .collect::<Vec<_>>();
+                    arms.push((datatype, variant, bindings));
+                }
+                let field = arms[*selected].2[*index].reference();
+                matches.push((value, *selected, arms));
+                value = field;
+            }
+        }
+    }
+    if matches.is_empty() {
+        return Ok(value);
+    }
+    let carrier = path
+        .carrier
+        .as_ref()
+        .ok_or_else(|| parser.error("missing loan result type"))?;
+    let wrap = |variant: &str, arguments| SyntaxTerm::AlgebraicConstructor {
+        algebraic_type: AlgebraicTypeApplication {
+            name: carrier.datatype.clone(),
+            arguments: Vec::new(),
+            rigid: false,
+        },
+        variant: variant.into(),
+        arguments,
+    };
+    if let Some(present) = &carrier.present {
+        value = wrap(present, vec![value]);
+    }
+    for (scrutinee, selected, variants) in matches.into_iter().rev() {
+        let mut hit = Some(value);
+        let arms = variants
+            .into_iter()
+            .enumerate()
+            .map(|(i, (datatype, variant, bindings))| AlgebraicMatchArm {
+                type_name: datatype.clone(),
+                variant: variant.clone(),
+                bindings,
+                body: if i == selected {
+                    hit.take().expect("one selected variant")
+                } else {
+                    wrap(&carrier.absent, Vec::new())
+                },
+            })
+            .collect();
+        value = SyntaxTerm::AlgebraicMatch {
+            scrutinee: Box::new(scrutinee),
+            arms,
+        };
+    }
+    Ok(value)
+}
+
 /// Write the resources of a returned loan into the *definition*, before
 /// specialization. Parameter names come from the user's head. Reuse the
 /// originating interface's type substitution and leave the user's own
@@ -127,7 +209,7 @@ pub(super) fn write_returned_loans(
     positions: Vec<SourcePosition>,
     loans: &BTreeMap<String, crate::languages::rust::LoanResult>,
 ) -> Result<(Vec<Token>, Vec<SourcePosition>), ClickError> {
-    use crate::languages::rust::{LoanPath, names, standard_library};
+    use crate::languages::rust::{LoanStep, names, standard_library};
     if loans.is_empty() {
         return Ok((tokens, positions));
     }
@@ -197,7 +279,8 @@ pub(super) fn write_returned_loans(
         let stated = rust_reference_authority::StatedAuthority::read(&clauses);
         // The resolved result selects the default contracts and gives
         // each projected result and private view label the same path.
-        for (path, loan) in result.contract_bindings() {
+        for loan in result.contract_bindings() {
+            let path = &loan.path;
             let (generic, arguments) = names::split_type_arguments(&loan.operation);
             let block = library
                 .get(&generic)
@@ -266,14 +349,17 @@ pub(super) fn write_returned_loans(
                     _ => continue,
                 }
                 for (mut token, _) in clause {
-                    if let LoanPath::Field(field) = path {
-                        if let Token::RustLoanSource(label) = &mut token {
-                            label.push_str(&field.to_string());
-                        }
-                        if matches!(&token, Token::Ident(name) if name == "result") {
-                            output.push((token, position.clone()));
-                            output.push((Token::Dot, position.clone()));
-                            token = Token::Number(field as u32);
+                    if !path.steps.is_empty()
+                        && matches!(&token, Token::Ident(name) if name == "result")
+                    {
+                        token = Token::RustLoanResult(Arc::new(path.clone()));
+                    }
+                    if let Token::RustLoanSource(label) = &mut token {
+                        for step in &path.steps {
+                            if let LoanStep::Field { index, .. } = step {
+                                label.push('.');
+                                label.push_str(&index.to_string());
+                            }
                         }
                     }
                     output.push((token, position.clone()));

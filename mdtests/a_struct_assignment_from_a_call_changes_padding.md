@@ -1,6 +1,6 @@
 # A struct assignment from a call changes padding
 
-The source is the value a function returned.
+The source is the value a function returned, whose padding is not written.
 
 ```c filename=copy.c
 #include <string.h>
@@ -44,5 +44,5 @@ int32 f(struct s* d, const uint8* q) {
 ```
 
 ```expect
-fail: `ensures result == 1` failed
+fail: read of uninitialized storage
 ```

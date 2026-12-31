@@ -193,6 +193,7 @@ impl Parser {
         }
         self.expect(Token::LParen)?;
         let mut parameters = Vec::new();
+        self.rust_signature_layout_names = Some(self.rust_layout_names.clone());
         // The importer encodes a method's receiver type and declaration path
         // in its identity. Its receiver is the first parameter, named `self`.
         let name = match self.rust_impl_type.clone() {
@@ -349,7 +350,13 @@ impl Parser {
                 }
             } else {
                 let type_start = self.position;
-                let parsed = self.parse_rust_type()?;
+                let product = self.peek() == Some(&Token::LParen)
+                    && matches!(
+                        self.rust_returned_loans
+                            .get(&crate::languages::rust::names::split_type_arguments(&name).0),
+                        Some(crate::languages::rust::LoanResult::Fields(_))
+                    );
+                let parsed = self.parse_rust_type_with_products(product)?;
                 self.record_rust_declared_value("result", type_start);
                 self.record_rust_indexed_param("result", parsed.interface_type);
                 parsed
@@ -388,7 +395,9 @@ impl Parser {
                 declared_loadable_bytes: Vec::new(),
                 rust_spelling: super::RustSignatureSpelling::rust(
                     self.rust_declared_values.clone(),
-                    self.rust_layout_names.clone(),
+                    self.rust_signature_layout_names
+                        .take()
+                        .expect("Rust signature"),
                 ),
             },
             reference_params: BTreeSet::new(),
@@ -974,7 +983,7 @@ impl Parser {
         } else {
             Vec::new()
         };
-        Ok(rust_type_instance_name(&path, &arguments))
+        Ok(self.rust_spelled_instance(&path, &arguments))
     }
 
     /// A type argument as a diagnostic prints it, `u32`, `box_fields::Cell`
@@ -1005,7 +1014,25 @@ impl Parser {
             self.position += 1;
             (arguments, closes_enclosing) = self.rust_nested_type_arguments()?;
         }
-        Ok((rust_type_instance_name(&path, &arguments), closes_enclosing))
+        Ok((
+            self.rust_spelled_instance(&path, &arguments),
+            closes_enclosing,
+        ))
+    }
+
+    /// Pointer layouts erase ownership. Retain the type actually used in
+    /// this signature, including nested arguments, for expansion and replay.
+    fn rust_spelled_instance(&mut self, path: &[String], arguments: &[String]) -> String {
+        let name = rust_type_instance_name(path, arguments);
+        if let Some(layouts) = &mut self.rust_signature_layout_names
+            && let Some(ty) = self.rust_enum_types.get(&name)
+        {
+            let key = ty.term_name();
+            if layouts.get(key) != Some(&name) {
+                layouts.insert(key, name.clone());
+            }
+        }
+        name
     }
 
     /// The type arguments after a list's `<`, each as
@@ -2160,6 +2187,10 @@ impl Parser {
     }
 
     pub(super) fn parse_rust_type(&mut self) -> Result<ParsedType, ClickError> {
+        self.parse_rust_type_with_products(false)
+    }
+
+    fn parse_rust_type_with_products(&mut self, product: bool) -> Result<ParsedType, ClickError> {
         let scalar = |interface_type| ParsedType {
             interface_type,
             constant: false,
@@ -2184,8 +2215,14 @@ impl Parser {
                 {
                     return Ok(Some(slice.to_kernel_type()));
                 }
+                let reference = parser.peek() == Some(&Token::Amp);
                 let component = parser.parse_rust_type()?;
                 let interface_type = component.interface_type;
+                // Only a resolved product supplies authority and expiry for
+                // a sized reference or an enum containing one.
+                if product && (reference || matches!(interface_type, InterfaceType::Parameter(ty) if ty.is_enum())) {
+                    return Ok(Some(interface_type.to_kernel_type()));
+                }
                 // A borrowed library slice is one opaque program value.
                 let slice_handle = matches!(interface_type, InterfaceType::Parameter(ty)
                     if !ty.is_type_parameter() && standard_library::is_range_handle(ty.algebraic_type().name()));

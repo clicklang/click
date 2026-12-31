@@ -2,6 +2,8 @@
 //! Trace copies, reborrows and range conversions, then resolve the call chain
 //! once per definition/instance. A crate item's name never grants a loan.
 mod inputs;
+mod repack;
+mod shapes;
 use super::*;
 use crate::languages::rust::{
     LoanInput, LoanResult, ReturnedLoan, charon, names,
@@ -9,6 +11,7 @@ use crate::languages::rust::{
     standard_library,
 };
 use inputs::Inputs;
+use shapes::{Shapes, carriers};
 
 /// Permissions to close at one split on the path to the returned slice.
 #[derive(Clone)]
@@ -42,6 +45,8 @@ impl<'a> Origin<'a> {
 pub(super) struct Resolution<'a> {
     pub result: LoanResult<Origin<'a>>,
     pub retired: BTreeMap<usize, Retire>,
+    /// The local assigned on disjoint paths of a checked match.
+    pub rebuilt: Option<MirLocalId>,
 }
 
 impl<'a> Resolution<'a> {
@@ -49,61 +54,34 @@ impl<'a> Resolution<'a> {
         Self {
             result,
             retired: BTreeMap::new(),
+            rebuilt: None,
         }
     }
 }
 
 pub(super) struct FunctionIndex<'a> {
-    pub carriers: BTreeSet<&'a str>,
+    pub carriers: BTreeMap<&'a str, bool>,
+    shapes: Shapes<'a>,
+    pub extra_enums: BTreeMap<String, super::super::schema::Enum>,
     pub functions: BTreeMap<&'a str, &'a Function>,
     pub returns: BTreeMap<String, Resolution<'a>>,
     pub companions: BTreeMap<String, Function>,
 }
 
-/// Index borrowed fields from the source types before boxes and
-/// references are lowered to identical pointer types. Follow reverse
-/// containment edges so declaration order and nesting do not matter.
-fn carriers(export: &RustExport) -> BTreeSet<&str> {
-    let mut parents = BTreeMap::<&str, Vec<&str>>::new();
-    let mut pending = Vec::new();
-    for item in &export.enums {
-        for field in item.variants.iter().flat_map(|v| &v.fields) {
-            crate::instrumentation::record_deterministic_work(1);
-            match field {
-                Type::Reference { .. } if !field.is_wide_reference() => {
-                    pending.push(item.name.as_str())
-                }
-                Type::Enum { name } => parents.entry(name).or_default().push(&item.name),
-                _ => {}
-            }
-        }
-    }
-    let mut result = BTreeSet::new();
-    while let Some(name) = pending.pop() {
-        crate::instrumentation::record_deterministic_work(1);
-        if result.insert(name)
-            && let Some(outer) = parents.remove(name)
-        {
-            pending.extend(outer);
-        }
-    }
-    result
-}
-
 impl<'a> FunctionIndex<'a> {
     pub fn new(export: &'a RustExport) -> Result<Self, String> {
+        let carriers = carriers(export);
         let mut index = Self {
-            carriers: carriers(export),
+            shapes: Shapes::new(export, &carriers),
+            carriers,
+            extra_enums: BTreeMap::new(),
             functions: BTreeMap::new(),
             returns: BTreeMap::new(),
             companions: BTreeMap::new(),
         };
         for f in &export.functions {
-            // Resolve split pairs and optional references below. Other
-            // aggregates cannot forward a loan.
             if f.core_method.is_none()
-                && (matches!(&f.return_type, Type::Borrowed {constructor, ..} if standard_library::handle(constructor).is_none())
-                    || matches!(&f.return_type, Type::Enum {name} if index.carriers.contains(name.as_str()) && f.return_type.optional_loan_element().is_none()))
+                && matches!(&f.return_type, Type::Borrowed {constructor, ..} if standard_library::handle(constructor).is_none())
             {
                 return Err(located(
                     &export.logical_source,
@@ -139,22 +117,18 @@ impl<'a> FunctionIndex<'a> {
             if (matches!(
                 f.return_type,
                 Type::Reference { .. } | Type::Borrowed { .. }
-            ) || f.return_type.split_half().is_some()
-                || f.return_type.optional_loan_element().is_some())
+            ) || f.return_type.loan_fields().is_some()
+                || index.carries_loan(&f.return_type))
                 && !f.return_type.is_wide_reference()
                 && f.core_method.is_none()
                 && !index.returns.contains_key(&f.name)
             {
-                index.resolve(f).map_err(|e| {
-                    let message = if e == NO_ORIGIN
-                        && (f.return_type.slice_handle().is_some() || f.return_type.split_half().is_some())
-                    {
-                        "unsupported Rust construct: each returned split field must have a vector origin and a captured midpoint".into()
-                    } else if e == NO_ORIGIN && matches!(f.return_type, Type::Borrowed { .. }) {
-                        "unsupported Rust construct: a returned iterator must forward a single loan with its original arguments".into()
-                    } else if e == NO_ORIGIN && f.return_type.optional_loan_element().is_some() {
-                        OPTIONAL_ORIGIN.into()
-                    } else { e };
+                index.resolve(f).map_err(|error| {
+                    let message = if error == NO_ORIGIN {
+                        index.missing_origin(&f.return_type).into()
+                    } else {
+                        error
+                    };
                     located(&export.logical_source, f, message)
                 })?;
             }
@@ -162,10 +136,32 @@ impl<'a> FunctionIndex<'a> {
         Ok(index)
     }
 
+    fn missing_origin(&self, ty: &Type) -> &'static str {
+        if ty.slice_handle().is_some()
+            || ty
+                .loan_fields()
+                .is_some_and(|fields| fields.iter().any(|field| field.slice_handle().is_some()))
+        {
+            "unsupported Rust construct: each returned split field must have a vector origin and a captured midpoint"
+        } else if ty.loan_fields().is_some() {
+            "unsupported Rust construct: each borrowed field of a returned tuple must forward a loan with a recoverable origin"
+        } else if matches!(ty, Type::Borrowed { .. }) {
+            "unsupported Rust construct: a returned iterator must forward a single loan with its original arguments"
+        } else if self.carries_loan(ty) {
+            OPTIONAL_ORIGIN
+        } else {
+            NO_ORIGIN
+        }
+    }
+
+    fn carries_loan(&self, ty: &Type) -> bool {
+        matches!(ty, Type::Enum { name } if self.carriers.contains_key(name.as_str()))
+    }
+
     /// Index a direct two-arm return before resolving generic instances.
     /// Each arm must write the return place and go straight to the exit.
     fn choice(&mut self, f: &'a Function) -> Result<(), String> {
-        if f.return_type.optional_loan_element().is_none() {
+        if !self.carries_loan(&f.return_type) {
             return Ok(());
         }
         let Some(mir) = &f.mir else { return Ok(()) };
@@ -205,7 +201,8 @@ impl<'a> FunctionIndex<'a> {
                             return Err(NO_ORIGIN.into());
                         }
                         let call = Forwarding {
-                            component: false,
+                            field: None,
+                            rebuilt: None,
                             projection: None,
                             nested: Vec::new(),
                             block,
@@ -257,7 +254,7 @@ impl<'a> FunctionIndex<'a> {
         enum Task<'a> {
             Visit(&'a Function),
             Forward(&'a Function, Option<Forwarding>, &'a str),
-            Pair(&'a Function, (Forwarding, &'a str), (Forwarding, &'a str)),
+            Fields(&'a Function, Vec<(Forwarding, &'a str)>),
         }
         let mut pending = vec![Task::Visit(f)];
         let mut seen = BTreeSet::new();
@@ -274,18 +271,19 @@ impl<'a> FunctionIndex<'a> {
                     let (call, source) = match f.instance_of.as_deref() {
                         Some(generic) => (None, generic),
                         None => {
-                            let (call, source) = returned_call(f, &self.functions)?;
-                            if call.component {
-                                let (right, other) = trace_result(f, &self.functions, 1)?;
-                                pending.push(Task::Pair(f, (call, source), (right, other)));
-                                pending.push(Task::Visit(
-                                    *self.functions.get(other).ok_or(NO_ORIGIN)?,
-                                ));
-                                pending.push(Task::Visit(
-                                    *self.functions.get(source).ok_or(NO_ORIGIN)?,
-                                ));
+                            let mut paths = trace_result(f, &self.functions, &self.shapes)?;
+                            if paths.first().is_some_and(|(call, _)| call.field.is_some()) {
+                                let targets = paths
+                                    .iter()
+                                    .map(|(_, name)| {
+                                        self.functions.get(name).copied().ok_or(NO_ORIGIN)
+                                    })
+                                    .collect::<Result<Vec<_>, _>>()?;
+                                pending.push(Task::Fields(f, paths));
+                                pending.extend(targets.into_iter().rev().map(Task::Visit));
                                 continue;
                             }
+                            let (call, source) = paths.pop().ok_or(NO_ORIGIN)?;
                             (Some(call), source)
                         }
                     };
@@ -301,17 +299,43 @@ impl<'a> FunctionIndex<'a> {
                     pending.push(Task::Visit(callee));
                     continue;
                 }
-                Task::Pair(f, (call, source), (right, other)) => {
+                Task::Fields(f, calls) => {
                     let mut retired = BTreeMap::new();
-                    let left = self.component(f, call, source, &mut retired)?;
-                    let right = self.component(f, right, other, &mut retired)?;
-                    if left.block == right.block || left.loan.receiver == right.loan.receiver {
-                        return Err("unsupported Rust construct: returned split fields require distinct vector parameters".into());
+                    let mut fields = Vec::with_capacity(calls.len());
+                    let mut blocks = BTreeSet::new();
+                    let mut receivers = BTreeSet::new();
+                    let types = f.return_type.loan_fields().ok_or(NO_ORIGIN)?;
+                    for (call, name) in calls {
+                        crate::instrumentation::record_deterministic_work(1);
+                        let index = call.field.ok_or(NO_ORIGIN)?;
+                        let callee = *self.functions.get(name).ok_or(NO_ORIGIN)?;
+                        let LoanResult::Whole(origin) =
+                            &self.returns.get(name).ok_or(NO_ORIGIN)?.result
+                        else {
+                            return Err(NO_ORIGIN.into());
+                        };
+                        if !call.matches(f, callee) {
+                            return Err(NO_ORIGIN.into());
+                        }
+                        let mut source = origin.clone();
+                        self.forward(f, &mut source, Some(&call), &types[index], &mut retired)?;
+                        if !blocks.insert(source.block) || !receivers.insert(source.loan.receiver) {
+                            return Err("unsupported Rust construct: independent borrowed fields require distinct vector parameters".into());
+                        }
+                        source.loan.path.steps.insert(
+                            0,
+                            super::super::LoanStep::Field {
+                                arity: types.len(),
+                                index,
+                            },
+                        );
+                        fields.push(source);
                     }
                     self.returns.insert(
                         f.name.clone(),
                         Resolution {
-                            result: LoanResult::Fields([left, right]),
+                            result: LoanResult::Fields(fields),
+                            rebuilt: None,
                             retired,
                         },
                     );
@@ -321,8 +345,9 @@ impl<'a> FunctionIndex<'a> {
             };
             let result = self.returns.get(source).ok_or(NO_ORIGIN)?.result.clone();
             let mut resolved = Resolution::new(result);
-            let (origins, result_type) = match &mut resolved.result {
-                LoanResult::Whole(origin) => (std::slice::from_mut(origin), &f.return_type),
+            resolved.rebuilt = forwarding.as_ref().and_then(|c| c.rebuilt.clone());
+            let origins = match &mut resolved.result {
+                LoanResult::Whole(origin) => std::slice::from_mut(origin),
                 LoanResult::Fields(fields) => {
                     if forwarding
                         .as_ref()
@@ -330,50 +355,35 @@ impl<'a> FunctionIndex<'a> {
                     {
                         return Err(NO_ORIGIN.into());
                     }
-                    (
-                        fields.as_mut_slice(),
-                        f.return_type.split_half().ok_or(NO_ORIGIN)?,
-                    )
+                    fields.as_mut_slice()
                 }
                 LoanResult::Choice { guard, arms } => {
                     if let Some(call) = &forwarding {
                         *guard = parameter_at(&call.inputs, *guard)?;
                     }
-                    (arms.as_mut_slice(), &f.return_type)
+                    arms.as_mut_slice()
                 }
             };
             for origin in origins {
+                let result = if let Some(index) = origin.loan.path.field() {
+                    let Type::Tuple { components } = &f.return_type else {
+                        return Err(NO_ORIGIN.into());
+                    };
+                    components.get(index).ok_or(NO_ORIGIN)?
+                } else {
+                    &f.return_type
+                };
                 self.forward(
                     f,
                     origin,
                     forwarding.as_ref(),
-                    result_type,
+                    result,
                     &mut resolved.retired,
                 )?;
             }
             self.returns.insert(f.name.clone(), resolved);
         }
         Ok(())
-    }
-
-    fn component(
-        &mut self,
-        f: &Function,
-        call: Forwarding,
-        name: &str,
-        retired: &mut BTreeMap<usize, Retire>,
-    ) -> Result<Origin<'a>, String> {
-        let callee = *self.functions.get(name).ok_or(NO_ORIGIN)?;
-        let LoanResult::Whole(origin) = &self.returns.get(name).ok_or(NO_ORIGIN)?.result else {
-            return Err(NO_ORIGIN.into());
-        };
-        if !call.matches(f, callee) || origin.library.return_type.split_half().is_none() {
-            return Err(NO_ORIGIN.into());
-        }
-        let mut source = origin.clone();
-        let result = f.return_type.split_half().ok_or(NO_ORIGIN)?;
-        self.forward(f, &mut source, Some(&call), result, retired)?;
-        Ok(source)
     }
 
     /// Compose one arm's argument map at this link. Callers never have
@@ -394,7 +404,7 @@ impl<'a> FunctionIndex<'a> {
             return Err("unsupported Rust construct: returning a loan inside a value with a detached backing".into());
         }
         let (generic, arguments) = names::split_type_arguments(&library.name);
-        if arguments != [element(library)?] {
+        if arguments != [element(&library.return_type, &self.shapes)?] {
             return Err(NO_ORIGIN.into());
         }
         source.block = call.map(|c| c.nested.first().map_or(c.block, |&(block, _)| block));
@@ -402,7 +412,21 @@ impl<'a> FunctionIndex<'a> {
             loan.transparent &= call.transparent;
             loan.rebind(&call.inputs)?;
         }
-        let ty = element(f)?;
+        let ty = element(result, &self.shapes)?;
+        // The original interface continues to take its own result type.
+        // Recompute the projection at this signature, so forwarding a
+        // wrapper never chains the decoders or borrows its MIR.
+        let mut companion_type = result.clone();
+        if let Type::Enum { name } = &library.return_type {
+            let slot = self.shapes.path(result)?;
+            let carrier = self
+                .shapes
+                .opening(name, slot.reference, &mut self.extra_enums)?;
+            companion_type = Type::Enum {
+                name: carrier.instance.clone(),
+            };
+            slot.project_into(&mut loan.path, carrier);
+        }
         let mut operation = generic.clone();
         let single = result.slice_handle().is_some();
         if single {
@@ -530,7 +554,7 @@ impl<'a> FunctionIndex<'a> {
         } else {
             self.companions.entry(expiry.to_owned()).or_insert_with(|| {
                 let mut instance = library.clone();
-                instance.return_type = result.clone();
+                instance.return_type = companion_type;
                 if single {
                     instance.core_method.as_mut().unwrap().push_str("::half");
                 }
@@ -626,22 +650,22 @@ fn accepts(expected: &Type, input: &Type) -> bool {
          Type::Reference { mutable: true, pointee }) if target == pointee)
 }
 
-fn element(f: &Function) -> Result<String, String> {
-    let pointee = match &f.return_type {
+fn element(result: &Type, shapes: &Shapes<'_>) -> Result<String, String> {
+    let pointee = match result {
         Type::Reference { pointee, .. } => pointee.as_ref(),
         Type::Borrowed { element, .. } => element.as_ref(),
         Type::Tuple { .. } => {
-            f.return_type
+            result
                 .split_half()
                 .and_then(Type::slice_handle)
                 .ok_or(NO_ORIGIN)?
                 .0
         }
         Type::Enum { .. } => {
-            return f
-                .return_type
-                .optional_loan_element()
-                .ok_or_else(|| NO_ORIGIN.into());
+            let Type::Reference { pointee, .. } = shapes.path(result)?.reference else {
+                return Err(NO_ORIGIN.into());
+            };
+            pointee.as_ref()
         }
         _ => return Err(NO_ORIGIN.into()),
     };
@@ -656,18 +680,22 @@ enum Definition<'a> {
 /// Only a copy or move of the handle or a reborrow of its whole referent
 /// identifies the same slot. Reading through it, or taking a field
 /// address, does not transfer the loan to the result.
-pub(super) fn local(mut expr: &E) -> Option<&MirLocalId> {
+pub(super) fn local(expr: &E) -> Option<&MirLocalId> {
+    match reborrowed(expr) {
+        E::Local { name } => Some(name),
+        _ => None,
+    }
+}
+
+fn reborrowed(mut expr: &E) -> &E {
     loop {
         crate::instrumentation::record_deterministic_work(1);
-        match expr {
-            E::Local { name } => return Some(name),
-            E::Borrow { place, .. } => {
-                let E::Deref { reference, .. } = place.as_ref() else {
-                    return None;
-                };
-                expr = reference;
-            }
-            _ => return None,
+        if let E::Borrow { place, .. } = expr
+            && let E::Deref { reference, .. } = place.as_ref()
+        {
+            expr = reference;
+        } else {
+            return expr;
         }
     }
 }
@@ -697,7 +725,8 @@ fn split_source<'a>(
 }
 
 struct Forwarding {
-    component: bool,
+    rebuilt: Option<MirLocalId>,
+    field: Option<usize>,
     projection: Option<usize>,
     /// Innermost first. Each entry records the block and the selected
     /// child, or neither child when returning the final pair intact.
@@ -718,18 +747,11 @@ impl Forwarding {
     }
 }
 
-fn returned_call<'a>(
-    f: &'a Function,
-    functions: &BTreeMap<&str, &Function>,
-) -> Result<(Forwarding, &'a str), String> {
-    trace_result(f, functions, 0)
-}
-
 fn trace_result<'a>(
     f: &'a Function,
     functions: &BTreeMap<&str, &Function>,
-    field: usize,
-) -> Result<(Forwarding, &'a str), String> {
+    shapes: &Shapes<'_>,
+) -> Result<Vec<(Forwarding, &'a str)>, String> {
     let mir = f.mir.as_ref().ok_or(NO_ORIGIN)?;
     let mut definitions = BTreeMap::new();
     let mut results = BTreeMap::new();
@@ -745,7 +767,7 @@ fn trace_result<'a>(
     let mut transparent = true;
     let mut calls = 0;
     let mut pending = Vec::new();
-    let mut borrowed = Vec::new();
+    let mut borrowed = BTreeSet::new();
     for (block, node) in mir.blocks.iter().enumerate() {
         crate::instrumentation::record_deterministic_work(1);
         for statement in &node.statements {
@@ -799,102 +821,160 @@ fn trace_result<'a>(
             } = expr
                 && let E::Local { name } = place.as_ref()
             {
-                borrowed.push(name);
+                borrowed.insert(name);
             }
             pending.extend(charon::expression_children(expr));
         }
     }
-    let mut name = &mir.return_place;
-    let mut expected = &f.return_type;
-    // Walk each definition once, retaining the split edges up to the
-    // vector origin. Only the root arguments survive at the caller.
-    let mut nested = Vec::new();
-    let mut projected = None;
-    let mut component = false;
-    let (block, callee, arguments) = loop {
-        crate::instrumentation::record_deterministic_work(1);
-        match definitions.remove(name).flatten().ok_or(NO_ORIGIN)? {
-            Definition::Call(block) => {
-                // slice::iter reuses its input loan. Follow the actual MIR
-                // operand back to the call that suspended the vector.
-                let T::Call {
-                    function: MirCallee::Direct(target),
-                    arguments,
-                    ..
-                } = &mir.blocks[block].terminator
-                else {
+    // Index the body once even for an aggregate of independent loans.
+    // Removing a visited definition both detects cycles and prevents two
+    // fields from independently forwarding the same opening.
+    let mut paths = Vec::new();
+    let mut fields = vec![(None, &mir.return_place, &f.return_type, None)];
+    'field: while let Some((field, mut name, mut expected, mut projected)) = fields.pop() {
+        let mut nested = Vec::new();
+        let mut rebuilt = None;
+        let (block, callee, arguments) = loop {
+            crate::instrumentation::record_deterministic_work(1);
+            if matches!(expected, Type::Enum { .. }) {
+                if borrowed.contains(name) {
                     return Err(NO_ORIGIN.into());
-                };
-                let method = functions.get(target.as_str()).ok_or(NO_ORIGIN)?;
-                if standard_library::is_nested_split(method) {
-                    let half = method.return_type.split_half().ok_or(NO_ORIGIN)?;
-                    let selected = if projected.is_some() {
-                        half
-                    } else {
-                        &method.return_type
+                }
+                match definitions.get(name) {
+                    Some(Some(Definition::Call(_))) => {}
+                    Some(Some(Definition::Copy(value))) if local(value).is_some() => {}
+                    Some(Some(Definition::Copy(value @ E::EnumConstruct { .. }))) => {
+                        let inner = shapes.enclosed(expected, value)?;
+                        definitions.remove(name);
+                        (expected, name) = inner;
+                        continue;
+                    }
+                    _ => {
+                        let block = repack::opening(
+                            mir,
+                            functions,
+                            shapes,
+                            (name, expected),
+                            &definitions,
+                            &borrowed,
+                        )?;
+                        let T::Call {
+                            function: MirCallee::Direct(target),
+                            arguments,
+                            ..
+                        } = &mir.blocks[block].terminator
+                        else {
+                            return Err(NO_ORIGIN.into());
+                        };
+                        rebuilt = Some(name.clone());
+                        break (block, target.as_str(), arguments);
+                    }
+                }
+            }
+            match definitions.remove(name).flatten().ok_or(NO_ORIGIN)? {
+                Definition::Call(block) => {
+                    // slice::iter reuses its input loan. Follow the actual MIR
+                    // operand back to the call that suspended the vector.
+                    let T::Call {
+                        function: MirCallee::Direct(target),
+                        arguments,
+                        ..
+                    } = &mir.blocks[block].terminator
+                    else {
+                        return Err(NO_ORIGIN.into());
                     };
-                    if selected != expected {
+                    let method = functions.get(target.as_str()).ok_or(NO_ORIGIN)?;
+                    if standard_library::is_nested_split(method) {
+                        let half = method.return_type.split_half().ok_or(NO_ORIGIN)?;
+                        let selected = if projected.is_some() {
+                            half
+                        } else {
+                            &method.return_type
+                        };
+                        if selected != expected {
+                            return Err(NO_ORIGIN.into());
+                        }
+                        let [receiver, _] = arguments.as_slice() else {
+                            return Err(NO_ORIGIN.into());
+                        };
+                        nested.push((block, projected.take()));
+                        expected = half;
+                        name = split_source(receiver, expected, &mut projected).ok_or(NO_ORIGIN)?;
+                        continue;
+                    }
+                    if projected.is_some() {
+                        if method.return_type.split_half() != Some(expected) {
+                            return Err(NO_ORIGIN.into());
+                        }
+                        break (block, target.as_str(), arguments);
+                    }
+                    if &method.return_type != expected {
                         return Err(NO_ORIGIN.into());
                     }
-                    let [receiver, _] = arguments.as_slice() else {
+                    if !standard_library::forwards_range(method) {
+                        break (block, target.as_str(), arguments);
+                    }
+                    let ([receiver], [parameter]) =
+                        (arguments.as_slice(), method.parameters.as_slice())
+                    else {
                         return Err(NO_ORIGIN.into());
                     };
-                    nested.push((block, projected.take()));
-                    expected = half;
-                    name = split_source(receiver, expected, &mut projected).ok_or(NO_ORIGIN)?;
-                    continue;
+                    expected = &parameter.value_type;
+                    name = local(receiver).ok_or(NO_ORIGIN)?;
                 }
-                if projected.is_some() {
-                    if method.return_type.split_half() != Some(expected) {
-                        return Err(NO_ORIGIN.into());
+                Definition::Copy(E::TupleConstruct {
+                    components,
+                    fields: values,
+                }) if field.is_none()
+                    && components.len() == values.len()
+                    && expected.loan_fields() == Some(components.as_slice()) =>
+                {
+                    for (index, (component, value)) in
+                        components.iter().zip(values).enumerate().rev()
+                    {
+                        crate::instrumentation::record_deterministic_work(1);
+                        if component.is_scalar() {
+                            continue;
+                        }
+                        let mut selected = None;
+                        let source =
+                            split_source(value, component, &mut selected).ok_or(NO_ORIGIN)?;
+                        fields.push((Some(index), source, component, selected));
                     }
-                    break (block, target.as_str(), arguments);
+                    continue 'field;
                 }
-                if &method.return_type != expected {
-                    return Err(NO_ORIGIN.into());
+                Definition::Copy(value) => {
+                    name = split_source(value, expected, &mut projected).ok_or(NO_ORIGIN)?
                 }
-                if !standard_library::forwards_range(method) {
-                    break (block, target.as_str(), arguments);
-                }
-                let ([receiver], [parameter]) =
-                    (arguments.as_slice(), method.parameters.as_slice())
-                else {
-                    return Err(NO_ORIGIN.into());
-                };
-                expected = &parameter.value_type;
-                name = local(receiver).ok_or(NO_ORIGIN)?;
             }
-            Definition::Copy(E::TupleConstruct { components, fields })
-                if !component
-                    && fields.len() == 2
-                    && matches!(expected, Type::Tuple {components: types} if types == components) =>
-            {
-                expected = expected.split_half().ok_or(NO_ORIGIN)?;
-                component = true;
-                name = split_source(&fields[field], expected, &mut projected).ok_or(NO_ORIGIN)?;
-            }
-            Definition::Copy(value) => {
-                name = split_source(value, expected, &mut projected).ok_or(NO_ORIGIN)?
-            }
-        }
-    };
+        };
+        paths.push((
+            Forwarding {
+                rebuilt,
+                block,
+                field,
+                inputs: Vec::new(),
+                projection: projected,
+                nested,
+                transparent: transparent && calls == 1,
+            },
+            callee,
+            arguments,
+        ));
+    }
     // Invalidate only the inputs used for substitution. The loan checker
     // still needs the opening call to diagnose exchanged result handles.
     for name in borrowed {
         definitions.insert(name, None);
     }
-    let inputs = Inputs::new(f, functions, definitions, results).arguments(arguments)?;
-    Ok((
-        Forwarding {
-            block,
-            inputs,
-            component,
-            projection: projected,
-            nested,
-            transparent: transparent && calls == 1,
-        },
-        callee,
-    ))
+    let mut inputs = Inputs::new(f, functions, definitions, results);
+    paths
+        .into_iter()
+        .map(|(mut trace, callee, arguments)| {
+            trace.inputs = inputs.arguments(arguments)?;
+            Ok((trace, callee))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -1002,6 +1082,133 @@ mod tests {
                 .unwrap()
                 .contains(NO_ORIGIN)
         );
+    }
+
+    fn remapped(n: usize) -> RustExport {
+        use crate::languages::rust::schema::{Enum, SwitchCase, SwitchLabel, Variant};
+        let mut export = return_call_fixture("x");
+        let mut get = library();
+        get.core_method = Some("Vec::get".into());
+        get.name = names::path_name(&["Vec", "get"]);
+        names::push_type_argument(&mut get.name, "u32");
+        let reference = get.return_type.clone();
+        let original = names::option_type_name("&u32");
+        get.return_type = Type::Enum {
+            name: original.clone(),
+        };
+        let variant = |name: &str, fields| Variant {
+            name: name.into(),
+            fields,
+            field_names: vec![],
+        };
+        export.enums.push(Enum {
+            name: original.clone(),
+            has_drop: false,
+            generic: Some("Option".into()),
+            arguments: vec![reference.clone()],
+            variants: vec![
+                variant("None", vec![]),
+                variant("Some", vec![reference.clone()]),
+            ],
+        });
+        let mut variants = (0..n)
+            .map(|i| variant(&format!("Other{i}"), vec![Type::Usize]))
+            .collect::<Vec<_>>();
+        variants.push(variant("Item", vec![Type::Usize, reference]));
+        export.enums.push(Enum {
+            name: "Reply".into(),
+            has_drop: false,
+            generic: None,
+            arguments: vec![],
+            variants,
+        });
+        let mut f = wrapper("reply", &get.name);
+        f.return_type = Type::Enum {
+            name: "Reply".into(),
+        };
+        let mir = f.mir.as_mut().unwrap();
+        let T::Call { destination, .. } = &mut mir.blocks[0].terminator else {
+            unreachable!()
+        };
+        *destination = Some("slot".into());
+        let slot = E::Local {
+            name: "slot".into(),
+        };
+        mir.blocks[1].terminator = T::Switch {
+            scrutinee: slot.clone(),
+            cases: vec![SwitchCase {
+                label: SwitchLabel::Variant {
+                    name: "Some".into(),
+                },
+                target: 2,
+            }],
+            otherwise: Some(3),
+        };
+        let arm = |variant: &str, fields| MirBlock {
+            statements: vec![S::Assign {
+                target: E::Local {
+                    name: mir.return_place.clone(),
+                },
+                value: E::EnumConstruct {
+                    name: "Reply".into(),
+                    variant: variant.into(),
+                    fields,
+                },
+            }],
+            terminator: T::Return,
+            terminator_site: None,
+        };
+        let i = E::Local { name: "i".into() };
+        mir.blocks.push(arm(
+            "Item",
+            vec![
+                i.clone(),
+                E::EnumField {
+                    base: Box::new(slot),
+                    name: original,
+                    variant: "Some".into(),
+                    index: 0,
+                },
+            ],
+        ));
+        mir.blocks.push(arm("Other0", vec![i]));
+        export.functions = vec![f, get];
+        export
+    }
+
+    #[test]
+    fn a_remapped_loan_requires_the_matching_tag_and_exact_payload() {
+        for mutation in 0..3 {
+            let mut export = remapped(2);
+            let mir = export.functions[0].mir.as_mut().unwrap();
+            if mutation == 0 {
+                mir.blocks.swap(2, 3);
+            } else {
+                let S::Assign {
+                    value: E::EnumConstruct { fields, .. },
+                    ..
+                } = &mut mir.blocks[2].statements[0]
+                else {
+                    unreachable!()
+                };
+                let E::EnumField { base, index, .. } = &mut fields[1] else {
+                    unreachable!()
+                };
+                if mutation == 1 {
+                    **base = E::Local {
+                        name: "other".into(),
+                    };
+                } else {
+                    *index = 1;
+                }
+            }
+            assert!(
+                FunctionIndex::new(&export)
+                    .err()
+                    .unwrap()
+                    .contains(OPTIONAL_ORIGIN)
+            );
+        }
     }
 
     mod scaling_tests {

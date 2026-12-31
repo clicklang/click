@@ -1012,6 +1012,7 @@ fn walk_program_function<S: VariableSubstitution + ?Sized>(
             reaches_population: definition.reaches_population,
             may_own_allocation: definition.may_own_allocation,
             may_hold_unwritten: definition.may_hold_unwritten,
+            may_leave_padding: definition.may_leave_padding,
             beside_unwritten: definition.beside_unwritten,
             owned_footprint_unnamed: definition.owned_footprint_unnamed,
             owns_an_abstract_resource: definition.owns_an_abstract_resource,
@@ -5981,6 +5982,10 @@ fn walk_program_expression<S: VariableSubstitution + ?Sized>(
         }
         ProgramExpression::Pack { observation, value } => ProgramExpression::Pack {
             observation: observation.clone(),
+            value: boxed(value),
+        },
+        ProgramExpression::EnumProject { projection, value } => ProgramExpression::EnumProject {
+            projection: projection.clone(),
             value: boxed(value),
         },
         ProgramExpression::EnumConstruct {
