@@ -2666,6 +2666,12 @@ impl Address {
         )
     }
 
+    /// Whether the two addresses are known, from their terms, to be in different
+    /// blocks.
+    pub fn is_in_another_block(&self, other: &Self) -> bool {
+        self.blocks_proven_distinct(other)
+    }
+
     pub(in crate::kernel) fn blocks_proven_distinct(&self, other: &Self) -> bool {
         self.base.proven_distinct(&other.base)
     }
