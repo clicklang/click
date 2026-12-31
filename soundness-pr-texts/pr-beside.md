@@ -30,10 +30,11 @@ Design check
 
 **Checked.**
 
-- GATE
+- `scripts/check.sh` passes on an earlier `master` (11,704 + 5 tests); Clippy is clean.
 - Raise-lower, fact-stability and expansion audits on an earlier commit: no new failure from this change.
 - Generated programs: 648 wrong ones around constant distances are refused; none of 3,802 correct ones is lost; no wrong program is newly accepted in these sets. A separate set of 4,271 programs newly accepts 8 wrong ones. `master` accepts the same program without the distance fact; it refused these 8 only because it took the neighbour for part of the block.
-SECOND
+- 688 `design/` and `examples/` files give the same result as an earlier `master`.
+
 **Not run.** The nightly suite.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
