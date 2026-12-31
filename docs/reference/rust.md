@@ -3291,16 +3291,12 @@ expire without inspecting it. At most one path can be live in any
 variant, with the same reference type on every such path.
 
 When every variant carries a reference, the match itself can return
-that reference. For example, `lookup_mut` in the same file returns
-`Ok(&mut v[i])` or `Err(&mut v[j])`. Its contract needs a bound only
-on the selected index.
-
-```click
-requires (if left == true { i } else { j }) < v.len();
-ensures *v == old(*v);
-ensures *(match result { Result::Ok(p) => p, Result::Err(q) => q })
-    == vec::get(old(*v), if left == true { i } else { j });
-```
+that reference. For example, `lookup_mut` returns `Ok(&mut v[i])` or
+`Err(&mut v[j])`. Its [checked contract](https://github.com/clicklang/click/blob/master/design/charon-trial/loan-groups/slots.click#L263-L268)
+requires only the selected index to be in bounds. It promises that
+the vector is unchanged at return and that dereferencing
+`match result { Result::Ok(p) => p, Result::Err(q) => q }` gives
+the element at that index on entry.
 
 While the tag is unknown, the match denotes one pointer. Matching
 the result lets the caller identify that pointer with the reference

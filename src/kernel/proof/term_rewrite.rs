@@ -5694,6 +5694,31 @@ impl<'a> TermRewrite<'a> {
         result.filter(|_| rewrite.refusal().is_none())
     }
 
+    /// A whole typed input carries the selected producer's access
+    /// evidence too. Rewriting its components separately would discard
+    /// that evidence, even when the addresses come out the same.
+    fn whole_pointer_replacement(&mut self, value: &Pointer) -> Option<Pointer> {
+        if self.pointer_addresses_only || self.pointer_exact.is_some() {
+            return None;
+        }
+        if let AddressBase::Match(source) = &value.address().base
+            && source.is_whole_result(value.shared())
+        {
+            let selected = self.rewrite_match_root(source.term(), source.matched())?;
+            return selected.pointer_payload()?.export().ok();
+        }
+        let values = self.typed_variables.as_ref()?;
+        let variable = crate::kernel::primitives::structure::plain_pointer_name(value.shared())?;
+        if self.scope.program_values.contains_key(&variable) {
+            return None;
+        }
+        let TypedProgramValueReplacement::Pointer(field) = values.program_values.get(&variable)?
+        else {
+            return None;
+        };
+        (value.program_type() == field.program_type()).then(|| field.clone())
+    }
+
     fn value(&mut self, v: &ProgramValue) -> ProgramValue {
         if self.checked_work_exhausted() {
             return exhausted_program_value(v);
@@ -5773,6 +5798,10 @@ impl<'a> TermRewrite<'a> {
                     })
                 {
                     return ProgramValue::Pointer(v.clone());
+                }
+                if let Some(whole) = self.whole_pointer_replacement(v) {
+                    self.changed = true;
+                    return ProgramValue::Pointer(whole);
                 }
                 let shifted_source = self.pointer_value_exact.filter(|(from, to)| {
                     !self.source_disabled
@@ -7158,7 +7187,7 @@ impl<'a> TermRewrite<'a> {
                     return address.with_offset(AddressOffset::add(address.offset.clone(), offset));
                 }
                 let rewritten = source.rewritten(term).expect("retained pointer match");
-                (rewritten != *source).then_some(AddressBase::Match(rewritten))
+                (rewritten.term() != source.term()).then_some(AddressBase::Match(rewritten))
             }
             AddressBase::PureFunctionApplication(application) => {
                 self.charge_rewrite_work(1);

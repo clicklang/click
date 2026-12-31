@@ -97,6 +97,27 @@ impl PointerMatch {
         self.count.as_ref()
     }
 
+    /// The address already names this match. Only the original value
+    /// can be replaced as a whole. A cast, displacement, narrowed array
+    /// or independently supplied length must keep its own view.
+    pub(in crate::kernel) fn is_whole_result(&self, value: &SharedPointer) -> bool {
+        use crate::kernel::KernelArrayObject as Array;
+        let p = value.node();
+        if p.program_type != self.program_type()
+            || p.qualifiers.is_some()
+            || !matches!(p.address.offset().node(), KernelAddressOffset::Constant(0))
+            || value.element_count_root() != self.count()
+        {
+            return false;
+        }
+        if p.program_type.is_function_pointer() {
+            p.provenance.is_null() && matches!(p.array, Array::Allocation)
+        } else {
+            p.provenance == p.address
+                && matches!(&p.array, Array::Opaque(Some(owner)) if owner == &p.address)
+        }
+    }
+
     fn new(term: KernelTerm) -> Self {
         let identity = crate::kernel::primitives::integer::observation_identity::normalize(&term);
         let mut source = Self {

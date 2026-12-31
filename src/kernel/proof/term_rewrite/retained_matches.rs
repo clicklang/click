@@ -422,7 +422,11 @@ mod tests {
 
     #[test]
     fn rewriting_a_scrutinee_selects_the_pointer_with_its_original_bounds() {
-        for ty in [ProgramType::Int32.ptr(), ProgramType::UInt8.slice().ptr()] {
+        for ty in [
+            ProgramType::Int32.ptr(),
+            ProgramType::UInt8.slice().ptr(),
+            ProgramType::Function(crate::kernel::CallbackSignature::UNSPECIFIED).ptr(),
+        ] {
             let _session = VerificationSession::enter();
             let record = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ty)]);
             let source = KernelTermImport::default().algebraic(&record);
@@ -436,8 +440,12 @@ mod tests {
             let root = |p: &Pointer| KernelTerm::shared_pointer_value(p.shared().clone());
             let binding = root(&pointer(984_001));
             let field = pointer(984_002).with_root_bounds();
-            let address = field.address().with_offset(AddressOffset::constant(8));
-            let field = field.with_address(address);
+            let field = if ty.is_function_pointer() {
+                field
+            } else {
+                let address = field.address().with_offset(AddressOffset::constant(8));
+                field.with_address(address)
+            };
             let selected = constructor(&record, vec![root(&field)]);
             let term = single_arm(
                 source.clone(),
@@ -451,7 +459,47 @@ mod tests {
             let mut rewrite = TermRewrite::for_stored_algebraic(&from, &to);
             let rewritten = rewrite.rewrite_operand(&term).unwrap();
             assert_eq!(rewrite.refusal(), None);
-            assert_eq!(rewritten.pointer_payload(), Some(field.shared()));
+            assert_eq!(rewritten.pointer_payload(), Some(field.shared()), "{ty:?}");
+
+            // Offsets and views acquired after matching belong to the
+            // occurrence. They cannot disappear with the scrutinee.
+            if ty == ProgramType::Int32.ptr() {
+                let narrowed = term
+                    .pointer_payload()
+                    .unwrap()
+                    .with_subobject_width(12)
+                    .export()
+                    .unwrap();
+                let displaced = narrowed.address().with_offset(AddressOffset::constant(4));
+                let mut rewrite = TermRewrite::for_stored_algebraic(&from, &to);
+                let view = rewrite
+                    .rewrite_operand(&root(&narrowed.with_address(displaced)))
+                    .unwrap();
+                assert_eq!(rewrite.refusal(), None);
+                let view = view.pointer_payload().unwrap().export().unwrap();
+                assert_eq!(
+                    view.address(),
+                    &field.address().with_offset(AddressOffset::constant(12))
+                );
+                assert_eq!(view.provenance(), field.provenance());
+                let bounds = view.bounds().unwrap();
+                assert_eq!(bounds.start(), field.address());
+                assert_eq!(bounds.width(), &KernelTerm::int32_literal(12));
+            } else if ty.is_slice_pointer() {
+                let count = KernelTerm::machine_word(MachineIntegerType::UInt64, 7);
+                let resized = term
+                    .pointer_payload()
+                    .unwrap()
+                    .export()
+                    .unwrap()
+                    .with_replaced_element_count(count.clone());
+                let mut rewrite = TermRewrite::for_stored_algebraic(&from, &to);
+                let view = rewrite.rewrite_operand(&root(&resized)).unwrap();
+                assert_eq!(rewrite.refusal(), None);
+                let view = view.pointer_payload().unwrap().export().unwrap();
+                assert_eq!(view.as_ptr(), field.as_ptr());
+                assert_eq!(view.element_count(), Some(&count));
+            }
         }
     }
 
