@@ -4126,6 +4126,7 @@ fn execute_program_heap_free_paths(
                 &effective_assumptions,
                 &[&resources],
                 &resources,
+                &imbl::OrdSet::new(),
             )
             .only(|name| !resources.holds_byte_at(name, &effective_assumptions));
         let (memory, pointer_frames) = working_memory

@@ -201,7 +201,8 @@ impl ExecutionState {
     /// The path says of each instance which it may have been
     /// ([`InstanceOrigin`]), and where it does not say, that is any the path
     /// has named. A name is left out only when the block it was last shown to
-    /// be is one that `held` still has. A name that already counts as freed
+    /// be is one that `held` still has, or one of `kept`, the names of the blocks
+    /// that the call or the loop is shown to keep. A name that already counts as freed
     /// ends the search, as its own earlier names were recorded with it.
     ///
     /// The work is one visit for each instance the blocks' may have been since
@@ -213,9 +214,10 @@ impl ExecutionState {
         assumptions: &PureFactContext,
         held: &[&ResourceContext],
         held_before: &ResourceContext,
+        kept: &imbl::OrdSet<Address>,
     ) -> EarlierNames {
         let blocks = blocks.into_iter().map(Earlier::Block).collect();
-        self.earlier_names(blocks, assumptions, held, held_before)
+        self.earlier_names(blocks, assumptions, held, held_before, kept)
     }
 
     /// Every name of what `instances` hide.
@@ -225,9 +227,10 @@ impl ExecutionState {
         assumptions: &PureFactContext,
         held: &[&ResourceContext],
         held_before: &ResourceContext,
+        kept: &imbl::OrdSet<Address>,
     ) -> EarlierNames {
         let all = instances.iter().copied().map(Earlier::In).collect();
-        self.earlier_names(all, assumptions, held, held_before)
+        self.earlier_names(all, assumptions, held, held_before, kept)
     }
 
     /// The names of the pointer that `block` names, in the instance it is of.
@@ -239,15 +242,21 @@ impl ExecutionState {
     }
 
     /// Whether the block that `variable` hid is shown to be in something `held`
-    /// has.
-    fn is_kept_in(&self, variable: Variable, held: &[&ResourceContext]) -> bool {
+    /// has, or to be one of `kept`.
+    fn is_kept_in(
+        &self,
+        variable: Variable,
+        held: &[&ResourceContext],
+        kept: &imbl::OrdSet<Address>,
+    ) -> bool {
         let link = self.path_link();
         let mut next = Some(variable);
         let mut seen = BTreeSet::new();
         while let Some(variable) = next.filter(|variable| seen.insert(*variable)) {
             crate::instrumentation::record_deterministic_work(1);
-            if witness_of(variable)
-                .is_some_and(|witness| is_still_held(link, witness.instance, held))
+            if kept.contains(&Address::symbolic(variable))
+                || witness_of(variable)
+                    .is_some_and(|witness| is_still_held(link, witness.instance, held))
             {
                 return true;
             }
@@ -262,6 +271,7 @@ impl ExecutionState {
         assumptions: &PureFactContext,
         held: &[&ResourceContext],
         held_before: &ResourceContext,
+        kept: &imbl::OrdSet<Address>,
     ) -> EarlierNames {
         let link = self.path_link();
         let first: BTreeSet<_> = asked.iter().cloned().collect();
@@ -294,8 +304,9 @@ impl ExecutionState {
                             continue;
                         }
                         if not.contains(&address)
+                            || kept.contains(&address)
                             || hidden_pointer_block(&address)
-                                .is_some_and(|variable| self.is_kept_in(variable, held))
+                                .is_some_and(|variable| self.is_kept_in(variable, held, kept))
                         {
                             left_one_out = true;
                             continue;

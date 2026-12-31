@@ -14348,13 +14348,13 @@ pub(in crate::kernel) fn hidden_blocks_left_behind(
     };
     for (size, blocks) in earlier_names::blocks_by_size(given_up) {
         end(
-            entry.earlier_names_of(blocks, assumptions, &[outside], &at_entry),
+            entry.earlier_names_of(blocks, assumptions, &[outside], &at_entry, &kept_names),
             Some(&size),
         );
     }
     if !shows_all {
         end(
-            entry.names_hidden_in(&instances, assumptions, &[outside], &at_entry),
+            entry.names_hidden_in(&instances, assumptions, &[outside], &at_entry, &kept_names),
             None,
         );
     }
@@ -14781,6 +14781,7 @@ fn apply_verified_heap_allocation_delta(
                             &block.known,
                             &[preserved_caller_resources, output_resources],
                             held_at_entry(),
+                            &imbl::OrdSet::new(),
                         )
                         .only(|name| *name != block.base)
                         .names,
@@ -15063,16 +15064,18 @@ fn apply_verified_heap_allocation_delta(
     for &(fact, pointer, ref bytes) in &input_allocations {
         let base = pointer.address().clone();
         // What the bodies say here of the block's names is not known later.
-        let called: Vec<Address> = {
+        let shown: Vec<Address> = {
             let (names, spellings) = hidden_pointers.names_of(&base);
             (names.into_iter().map(|name| name.address))
                 .chain(spellings)
-                .chain(hidden_pointers.possible_names_of(&base, &[]))
                 .chain(std::iter::once(base.clone()))
                 .collect()
         };
+        // One that only may be the block's is not shown to come back with it.
+        let possible = hidden_pointers.possible_names_of(&base, &[]);
+        let called: Vec<Address> = shown.iter().cloned().chain(possible).collect();
         let came_back = |exchange: &mut HiddenBlockExchange| {
-            for name in &called {
+            for name in &shown {
                 exchange.came_back.insert(name.clone());
                 (exchange.came_back).extend(mutex_state.names_of_same_witness(name));
             }
@@ -15465,7 +15468,13 @@ fn apply_verified_heap_allocation_delta(
     for (blocks, own_names) in [(ended, BTreeSet::new()), (given_away, own_names)] {
         for (bytes, blocks) in earlier_names::blocks_by_size(blocks) {
             let earlier = mutex_state
-                .earlier_names_of(blocks, &allocation_assumptions, &held, held_at_entry())
+                .earlier_names_of(
+                    blocks,
+                    &allocation_assumptions,
+                    &held,
+                    held_at_entry(),
+                    &exchange.came_back,
+                )
                 .only(|name| {
                     !own_names.contains(name)
                         && !exchange.came_back.contains(name)
