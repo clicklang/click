@@ -18040,6 +18040,25 @@ impl Parser {
         }))
     }
 
+    /// The bytes of the array `load<T[N]>` names; a struct element has its
+    /// declared layout's size. `None` for another load.
+    fn typed_load_array_width(&self, value_type: ProgramType) -> Option<u32> {
+        let ProgramType::Array(..) = value_type else {
+            return None;
+        };
+        let mut element = value_type;
+        let mut count = 1u32;
+        while let ProgramType::Array(inner, length) = element {
+            count = count.checked_mul(length)?;
+            element = inner.get();
+        }
+        let width = element.checked_byte_width().or_else(|| {
+            let layout = self.struct_layouts.get(element.record_name()?)?;
+            Some(layout.size_bytes())
+        })?;
+        count.checked_mul(width).filter(|width| *width > 0)
+    }
+
     /// The bounds of `load<T[N]>`, outermost first as C declares them. Like
     /// an array member, the load designates the array's storage and decays to
     /// its first element's address; no element is read.
@@ -20248,8 +20267,19 @@ impl Parser {
         }) = self.take_typed_load_head()?
         {
             self.expect(Token::LParen)?;
-            let pointer = self.parse_contract_expression()?;
+            let mut pointer = self.parse_contract_expression()?;
             self.expect(Token::RParen)?;
+            // The array is its own subobject, as an array member's place is
+            // narrowed to the member.
+            if let Some(width) = self.typed_load_array_width(value_type) {
+                pointer = SyntaxTerm::CUnary {
+                    operand: Box::new(pointer),
+                    op: CUnaryOp::Subobject {
+                        width,
+                        record: None,
+                    },
+                };
+            }
             let source_pointer = pointer.clone();
             if let Some(pointer) = contract_expression_as_program_expression(&pointer) {
                 return Ok(crate::surface::lowering::contract_c_unary(

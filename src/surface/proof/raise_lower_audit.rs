@@ -2931,6 +2931,7 @@ fail: `have` failed for `n->right == saved`
     fn void_pointer_arithmetic_raises_as_a_pointer_sum() {
         let source = r#"verifying "prev.c";
 void *prev(void *q) {
+    views (q as (uint8*))[-1..0];
     ensures result == q - 1;
 } by {
     have q - 1 == q - 1 by close();

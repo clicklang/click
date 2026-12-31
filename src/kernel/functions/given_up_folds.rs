@@ -5,6 +5,7 @@
 //! freed. The record only refuses uses of pointers into the block.
 
 use super::*;
+use crate::kernel::WrittenPointerEquality;
 use crate::persistent::PersistentMap;
 
 /// Where a block starts, and how large it is if that can be read. A size may
@@ -1642,6 +1643,44 @@ pub(in crate::kernel) fn describe_after_marks(
     *facts = restated;
 }
 
+/// The pointers that `facts` say `result` is, or may be, as `result == q or
+/// result == 0` does, each beside `result`. One look at each part of a fact.
+pub(in crate::kernel) fn equal_to_result(
+    result: &Address,
+    facts: &ExecutionFacts,
+) -> Vec<(Address, Address)> {
+    let mut equal = Vec::new();
+    let mut parts: Vec<_> = facts.fact_iter().map(|fact| fact.proposition()).collect();
+    while let Some(part) = parts.pop() {
+        crate::instrumentation::record_deterministic_work(1);
+        let condition = match part {
+            Proposition::ConditionIs(condition, true) => condition,
+            Proposition::And(left, right) | Proposition::Or(left, right) => {
+                parts.extend([&**left, &**right]);
+                continue;
+            }
+            Proposition::Implies(_, then) => {
+                parts.push(then);
+                continue;
+            }
+            _ => continue,
+        };
+        let pair = condition.with_written_pointer_equality(|pair| match pair {
+            WrittenPointerEquality::Address(pair) => Some(pair.map(Address::clone)),
+            WrittenPointerEquality::Pointer(pair) => {
+                Some(pair.map(|pointer| pointer.address().clone()))
+            }
+            WrittenPointerEquality::Offset(_) => None,
+        });
+        match pair.flatten() {
+            Some([left, right]) if left == *result => equal.push((left, right)),
+            Some([left, right]) if right == *result => equal.push((right, left)),
+            _ => {}
+        }
+    }
+    equal
+}
+
 /// `proposition` with every resource it describes at `before` described at
 /// `after`, or `None` if there is none.
 fn described_after(
@@ -1807,6 +1846,11 @@ impl ExecutionState {
     ) {
         if blocks.is_empty() {
             return;
+        }
+        // A block that is marked already does not show that it was freed again.
+        let marked = |(block, _): &(Address, _)| self.memory().is_marked_freed(block);
+        if !self.joined_paths.is_empty() && blocks.iter().any(marked) {
+            self.joined_paths = Default::default();
         }
         let memory = blocks
             .into_iter()

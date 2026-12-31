@@ -5937,6 +5937,13 @@ fn execute_verified_function_applications_with_suspension(
                 .map(ExecutionPureFact::certified),
             );
         }
+        if let Some(returned) = result.pointer()
+            && let Some(added) = facts.appended_since(&before_bodies)
+        {
+            for (result, other) in equal_to_result(returned.address(), &added) {
+                post_state.note_returned_pointer(&result, &other);
+            }
+        }
         // A fold the call takes and gives nothing back for may have been freed
         // with it, whichever arm it was in. The ensures may show that a fold it
         // gives back is empty.
@@ -13064,8 +13071,9 @@ mod given_up_folds;
 pub(in crate::kernel) use given_up_folds::{
     AllocationsByAddress, KeptByLoop, allocations_given_up, at_equal_fields, blocks_by_case,
     blocks_held, blocks_left_unowned, blocks_no_owner_may_hide, blocks_not_shown_held,
-    blocks_of_folds, blocks_others_may_free, describe_after_marks, folds_given_back,
-    held_with_given, owns_only_definite_blocks, with_fold_facts, with_other_names,
+    blocks_of_folds, blocks_others_may_free, describe_after_marks, equal_to_result,
+    folds_given_back, held_with_given, owns_only_definite_blocks, with_fold_facts,
+    with_other_names,
 };
 mod heap_retirement;
 pub(in crate::kernel) use heap_retirement::{
