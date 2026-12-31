@@ -21,7 +21,7 @@ Design check
 
 - `scripts/check.sh` passes on this commit (11,709 + 5 tests); Clippy and `rustfmt` pass.
 - Audits over all mdtests, with an earlier version of the test: raise-lower goes from 22 to 19 failing lines, none new. Expansion has 4 claim failures in 24,385 sites, and all 4 also fail without this change.
-SECOND
+- 688 `design/` and `examples/` files give the same result as an earlier `master`.
 
 **Not run.** The raise-lower audit of `design/` and `examples/`, and the nightly suite.
 
