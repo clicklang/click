@@ -529,6 +529,8 @@ Some correct loops are refused:
   of every such struct the loop owns unwritten. Leave a struct the loop does not
   change out of its `owns` clauses
   ([example](https://github.com/clicklang/click/blob/master/mdtests/a_struct_left_out_of_a_loops_owns_clauses_keeps_its_padding_written.md)).
+  A function that only `views` the struct leaves its padding as it was
+  ([example](https://github.com/clicklang/click/blob/master/mdtests/a_loop_that_lends_a_struct_to_be_viewed_keeps_its_padding_written.md)).
 - A struct held in a folded resource has unwritten padding at the head. Keep the
   resource unfolded across the loop
   ([example](https://github.com/clicklang/click/blob/master/mdtests/a_struct_held_unfolded_across_a_loop_keeps_the_padding_a_field_copy_leaves.md)).

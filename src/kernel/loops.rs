@@ -10397,7 +10397,8 @@ fn resource_body_may(
 }
 
 /// Whether a clause of the contract of `name` names a struct with padding,
-/// itself or in the body of a resource.
+/// itself or in the body of a resource. A clause that only views the struct
+/// gives no authority to write it; a viewed resource may still hand some out.
 fn may_handle_a_padded_struct(environment: Option<&ExecutionEnvironment>, name: &str) -> bool {
     contract_may(environment, name, |interface| {
         let taken = interface.resource_requires().iter();
@@ -10410,7 +10411,7 @@ fn may_handle_a_padded_struct(environment: Option<&ExecutionEnvironment>, name: 
                         CompositeResourceDefinition::may_leave_padding,
                     )
                 },
-                |segment| segment.padding().is_some(),
+                |segment| segment.padding().is_some() && !clause.is_view(),
             )
         })
     })
