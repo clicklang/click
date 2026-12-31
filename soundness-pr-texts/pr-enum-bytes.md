@@ -5,6 +5,7 @@
 **Fix.** Storing such a value, or holding one in a local or a by-value input, records the span of bytes whose contents Click does not know. The value itself still counts as initialized. A clause over its bytes needs `defined` evidence for each byte, or a call that wrote them (`memset`, `memcpy`, or a contract that produces them as written).
 
 - **Loops.** A pass that puts such a value over bytes the loop head holds as written is refused. Declaring the memory at the value's type in the loop (`owns *p;`) is the way to write it.
+- **At the value's own type.** In a loop, `views *o` at the value's own type asks for the value and not for its bytes, and `*b == old(*b)` is still found after a call between.
 - **Generic C++ classes.** Click knows no byte offsets there, so the layout's own rule keeps the plain fields apart: after `value = v`, `count` in `struct Box { T value; int count; }` can still be lent.
 - **Fills.** The second commit remembers which constant byte ranges a call wrote over such a value, so `memset(p, 0, 8); look(p);` still verifies.
 
@@ -34,9 +35,9 @@ Each of these stated a byte claim that this change no longer accepts:
 
 ## Checks
 
-- 97 wrong programs that `master` accepts are refused, and no wrong one is newly accepted. 30 correct ones are lost, all of the kinds above.
-- The full gate passed before two one-line Clippy edits; Clippy, and the changed mdtests on the merge with `master`, pass after them.
-SECOND
+- 97 of 202 wrong programs aimed at such byte claims are accepted by `master` and refused here; none of the 202 is accepted. 30 of the 92 correct ones are lost, all of the kinds above.
+- The fast gate passes on this head (11,726 tests); so do Clippy and `rustfmt`.
+- `design/` and `examples/`: every file gives the same result as `master`, with no proof edited.
 - Not run: the nightly suite.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
