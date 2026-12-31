@@ -25,6 +25,8 @@ Design check
 
 **Changes to existing scaling tests.** `a_call_that_frees_reads_only_what_it_consumes` no longer measures the memory held before a freeing call, since it is no longer collected; the bounds on the other two parts are unchanged. In `names_before_stores_beside_a_cell_are_found_in_bounded_work` the check "nothing held, so no names" stated the old rule; it is now "the store wrote the cell, so no names".
 
+**Newly refused although correct.** A store overwrites the cell at an index that equals the cell's only by arithmetic (`x = a[i]; a[k] = y;` with `i <= k` and `k <= i`), a call frees `a[i]`, and `x` is used afterwards, known to be another block only by `a[i] != y`. `have k == i by { close(); }` before the call makes it verify. Nothing is lost where the function owns what `x` points to.
+
 **Still accepted, as documented.** A pointer that contracts move from one folded box to another and that is freed through the second.
 
 **Checked.**
