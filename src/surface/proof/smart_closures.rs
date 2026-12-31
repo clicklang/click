@@ -1186,6 +1186,17 @@ type OperationIdentity = (
     Proposition,
 );
 
+/// The identities [`ProofSearch::prove_operation_identities`] proved.
+pub(in crate::surface::proof) struct ProvedIdentities<'a> {
+    proof: Proof<'a>,
+    /// The identities and their bounds, each as the fact its `have` added. An
+    /// identity of two observations in one format is added as their machine
+    /// comparison, so do not look here for the ones that were asked for.
+    established: Vec<(Proposition, SyntaxProposition)>,
+    /// The products whose bounds missed.
+    left_out: Vec<Proposition>,
+}
+
 /// The identities `to_integer(a op b) == to_integer(a) op to_integer(b)` of
 /// the machine `+`, `-` and `*` among `observations`, and `to_integer((T)x) ==
 /// to_integer(x)` of their integral casts. An operand of an observed

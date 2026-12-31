@@ -336,8 +336,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         // expressions must not introduce extra overflow obligations.
         let identities = operation_identities(machine_observations(goal, &[]));
         let identities = identities.iter().collect::<Vec<_>>();
-        let Ok((proof, established)) =
-            Self::prove_operation_identities(input, &identities, Some(premises))?
+        let Ok(ProvedIdentities {
+            proof, established, ..
+        }) = Self::prove_operation_identities(input, &identities, Some(premises))?
         else {
             return Ok(None);
         };

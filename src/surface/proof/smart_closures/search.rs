@@ -2695,11 +2695,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(None);
         }
         let identities = direct.iter().collect::<Vec<_>>();
-        if let Ok((proof, _)) = crate::surface::proof::ProofSearch::prove_operation_identities(
-            search_input,
-            &identities,
-            None,
-        )? {
+        if let Ok(ProvedIdentities { proof, .. }) =
+            crate::surface::proof::ProofSearch::prove_operation_identities(
+                search_input,
+                &identities,
+                None,
+            )?
+        {
             return attempt::candidate_outcome(proof.driver().apply_step(ProofStep::CloseByFact));
         }
         Ok(None)
@@ -2968,14 +2970,15 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 &used,
                 None,
             )? {
-                Ok((proof, established)) => {
-                    // A cited product whose bounds missed is left out; plan
-                    // again without it, as for any identity that missed.
-                    if let Some((_, _, skipped)) = used.iter().find(|(_, _, identity)| {
-                        !established.iter().any(|(fact, _)| fact == identity)
-                    }) {
-                        let skipped = skipped.clone();
-                        identities.retain(|(_, _, identity)| identity != &skipped);
+                Ok(ProvedIdentities {
+                    proof,
+                    established,
+                    left_out,
+                }) => {
+                    // Plan again without a cited product whose bounds missed,
+                    // as for any identity that missed.
+                    if !left_out.is_empty() {
+                        identities.retain(|(_, _, identity)| !left_out.contains(identity));
                         continue;
                     }
                     return crate::surface::proof::ProofSearch::selected_arithmetic(
@@ -2995,20 +2998,20 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// by `close()` for written operators, retaining selected normalization for
     /// identities that require the read-over-write adapter. Each
     /// operand was found after its operation, so the reverse order proves
-    /// the innermost identity first. Returns the proof with the identities
-    /// established and their spellings, or the identity that missed.
+    /// the innermost identity first. Returns the identities proved, or the one
+    /// that missed.
     pub(in crate::surface::proof) fn prove_operation_identities(
         search_input: &Proof<'a>,
         identities: &[&OperationIdentity],
         listed: Option<&[CitedPremise]>,
-    ) -> Result<Result<(Proof<'a>, Vec<(Proposition, SyntaxProposition)>), Proposition>, ClickError>
-    {
+    ) -> Result<Result<ProvedIdentities<'a>, Proposition>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("prove_operation_identities");
         use crate::kernel::{IntegerNode, IntegerTerm, KernelIntegerOperator};
         let mut proof = search_input.clone();
         let mut operands = ArithmeticOperands::new(search_input);
         let mut established: Vec<(Proposition, SyntaxProposition)> = Vec::new();
+        let mut left_out = Vec::new();
         'identities: for (observed, value, failed) in identities.iter().rev().copied() {
             let Some(machine) = observed.machine() else {
                 return Ok(Err(failed.clone()));
@@ -3027,7 +3030,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             // A product whose bounds miss is left out rather than failing the
             // others: before products were planned its identity was never
             // proved, and an identity over it still needs its own bounds.
-            // A caller that cited it sees it missing from `established`.
             let product = matches!(operation, Some((KernelIntegerOperator::Multiply, left, right))
                 if left.as_constant().is_none() && right.as_constant().is_none());
             let before_product = proof.clone();
@@ -3231,6 +3233,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 let Some(closed) = closed else {
                     if product {
                         proof = before_product;
+                        left_out.push(failed.clone());
                         continue 'identities;
                     }
                     return Ok(Err(failed.clone()));
@@ -3317,7 +3320,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     .map(|fact| (fact.clone(), identity_surface.clone())),
             );
         }
-        Ok(Ok((proof, established)))
+        Ok(Ok(ProvedIdentities {
+            proof,
+            established,
+            left_out,
+        }))
     }
 
     /// A bound `target <= a * b` (`lower`) or `a * b <= target` on a product
@@ -3424,7 +3431,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 None,
             )?
             .ok()
-            .map(|(proof, _)| proof),
+            .map(|proved| proved.proof),
         )
     }
 
@@ -14510,12 +14517,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(None);
         }
         let identities = identities.iter().collect::<Vec<_>>();
-        let Ok((proof, established)) =
-            crate::surface::proof::ProofSearch::prove_operation_identities(
-                search_input,
-                &identities,
-                Some(cited),
-            )?
+        let Ok(ProvedIdentities {
+            proof, established, ..
+        }) = crate::surface::proof::ProofSearch::prove_operation_identities(
+            search_input,
+            &identities,
+            Some(cited),
+        )?
         else {
             return Ok(None);
         };
