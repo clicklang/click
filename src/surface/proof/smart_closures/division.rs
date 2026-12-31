@@ -377,24 +377,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 }
             }
         }
-        // The goal's other side is spelled from its kernel term over the
-        // goal's raised sides and the premises' written operands.
-        let vocabulary = input
-            .goal_spelling()
-            .as_ref()
-            .and_then(integer_composition::canonical_surface)
-            .and_then(|goal| match goal {
-                SyntaxProposition::Comparison { left, right, .. } => Some([left, right]),
-                _ => None,
-            })
-            .into_iter()
-            .flatten()
-            .chain(
-                sources
-                    .iter()
-                    .flat_map(|(_, wa, wb, _, _)| [wa.clone(), wb.clone()]),
-            )
-            .collect::<Vec<_>>();
+        let mut operands = ArithmeticOperands::new(input);
         let mut steps = Vec::new();
         // The two-premise positive-divisor rule also supports symbolic bounds.
         if !rem {
@@ -412,8 +395,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         continue;
                     }
                     let wn = if lower { wb } else { wa };
-                    let Some(written_target) = input.spell_integer_observation(target, &vocabulary)
-                    else {
+                    let Some(written_target) = operands.spelling(target) else {
                         continue;
                     };
                     let nz = ne(wd.clone(), lit(0));

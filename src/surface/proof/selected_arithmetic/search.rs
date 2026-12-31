@@ -667,7 +667,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             Some(_) => search_input.clone(),
             None => match crate::surface::proof::ProofSearch::with_goal_operation_identities(
                 search_input,
-                &observed,
             )? {
                 // A goal that is one of the identities needs no bounds.
                 Some(identities) => {

@@ -2576,7 +2576,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 .into_iter()
                 .next();
             let Some(surface) =
-                search_input.spell_integer_comparison(reading.as_ref().unwrap_or(goal), &[])
+                ArithmeticOperands::new(search_input).comparison(reading.as_ref().unwrap_or(goal))
             else {
                 return Ok(None);
             };
@@ -2605,8 +2605,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_native_goal_by_integer_reading");
-        let goal_spelling = search_input.goal_spelling();
-        let (Some(goal), Some(surface_goal)) = (search_input.goal(), goal_spelling.as_ref()) else {
+        let Some(goal) = search_input.goal() else {
             return Ok(None);
         };
         // A plain 32-bit equality reads as an Integer equality, which
@@ -2629,9 +2628,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         if readings.is_empty() {
             return Ok(None);
         }
-        let written = written_integer_observations(std::iter::once(surface_goal));
+        let mut operands = ArithmeticOperands::new(search_input);
         for reading in readings {
-            let Some(spelled) = search_input.spell_integer_comparison(&reading, &written) else {
+            let Some(spelled) = operands.comparison(&reading) else {
                 continue;
             };
             let Ok(scope) = search_input.driver().open_have(spelled) else {
@@ -2660,8 +2659,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_direct_operation_identity");
-        let goal_spelling = search_input.goal_spelling();
-        let (Some(goal), Some(surface)) = (search_input.goal(), goal_spelling.as_ref()) else {
+        let Some(goal) = search_input.goal() else {
             return Ok(None);
         };
         fn integer_equation(
@@ -2696,12 +2694,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         if !direct.iter().any(|(_, _, identity)| equivalent(identity)) {
             return Ok(None);
         }
-        let written = written_integer_observations(std::iter::once(surface));
         let identities = direct.iter().collect::<Vec<_>>();
         if let Ok((proof, _)) = crate::surface::proof::ProofSearch::prove_operation_identities(
             search_input,
             &identities,
-            &written,
             None,
         )? {
             return attempt::candidate_outcome(proof.driver().apply_step(ProofStep::CloseByFact));
@@ -2826,7 +2822,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 &candidates,
                 &near_sources,
                 spelled,
-                surface_goal,
                 &spellings,
             )
             && let Some(proof) = attempt::candidate_outcome(Self::apply_integer_composition(
@@ -2850,7 +2845,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 &candidates,
                 &near_sources,
                 spelled,
-                surface_goal,
                 &spellings,
             ) {
                 Spelling::Spelled(pairs, ranges) => Some((certificate, pairs, ranges)),
@@ -2882,7 +2876,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                                 &candidates,
                                 &extended_sources,
                                 spelled,
-                                surface_goal,
                                 &spellings,
                             );
                             match outcome {
@@ -2904,9 +2897,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         IntegerRefutation::Counterexample(_) if identities => {
                             return crate::surface::proof::ProofSearch::try_operation_identity_closure(search_input,
                                 goal,
-                                surface_goal,
                                 &extended,
-                                &candidates,
                             );
                         }
                         _ => return Ok(None),
@@ -2940,18 +2931,13 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     pub(in crate::surface::proof) fn try_operation_identity_closure(
         search_input: &Proof<'a>,
         goal: &Proposition,
-        surface_goal: &SyntaxProposition,
         candidates: &[Proposition],
-        written_facts: &[Proposition],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_operation_identity_closure");
         let mut identities = operation_identities(machine_observations(goal, candidates));
-        // A refutation may cite an identity that nothing written spells, or
-        // one whose spelling proves a different identity, such as the signed
-        // reading of an unsigned narrowing's word, which spells as the
-        // unsigned cast. That identity is dropped and the refutation planned
-        // again, so each identity costs at most one more plan.
+        // Each miss removes an identity. The proof attempt itself spells
+        // the selected operands and reports the identity it could not use.
         loop {
             if identities.is_empty() {
                 return Ok(None);
@@ -2977,70 +2963,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             if used.is_empty() {
                 return Ok(None);
             }
-            // Spell each identity from the goal and the facts the refutation
-            // cited.
-            let mut surfaces = vec![surface_goal.clone()];
-            for premise in &premises {
-                if identities
-                    .iter()
-                    .any(|(_, _, identity)| identity == premise)
-                {
-                    continue;
-                }
-                // A native comparison read as an Integer one has no spelling
-                // of its own; the goal and the other facts spell the
-                // identities.
-                if let Some((_, surface)) =
-                    crate::surface::proof::ProofSearch::resolve_solve_premises(
-                        search_input,
-                        std::slice::from_ref(premise),
-                        &[],
-                    )
-                    .and_then(|mut spelled| spelled.pop())
-                {
-                    surfaces.push(surface);
-                }
-            }
-            let mut written = written_integer_observations(surfaces.iter());
-            // An operand the cited facts do not spell, such as a capacity the
-            // refutation bounds only through a native comparison, may still
-            // be spelled by another connected fact as written, such as the
-            // native `capacity == used + available` behind a cited Integer
-            // reading. Look there only on a miss.
-            let spells = |written: &[SyntaxTerm], (observed, value, _): &OperationIdentity| {
-                let Some(operands) = identity_operands(value) else {
-                    return false;
-                };
-                std::iter::once(observed).chain(&operands).all(|term| {
-                    search_input
-                        .spell_integer_observation(term, written)
-                        .is_some()
-                })
-            };
-            if !used.iter().all(|identity| spells(&written, identity)) {
-                for premise in written_facts.iter().take(MAX_SOLVER_SPELLING_FACTS) {
-                    if let Some((_, surface)) =
-                        crate::surface::proof::ProofSearch::resolve_solve_premises(
-                            search_input,
-                            std::slice::from_ref(premise),
-                            &[],
-                        )
-                        .and_then(|mut spelled| spelled.pop())
-                    {
-                        surfaces.push(surface);
-                    }
-                }
-                written = written_integer_observations(surfaces.iter());
-            }
-            if let Some(unspelled) = used.iter().find(|identity| !spells(&written, identity)) {
-                let unspelled = unspelled.2.clone();
-                identities.retain(|(_, _, identity)| identity != &unspelled);
-                continue;
-            }
             match crate::surface::proof::ProofSearch::prove_operation_identities(
                 search_input,
                 &used,
-                &written,
                 None,
             )? {
                 Ok((proof, established)) => {
@@ -3065,8 +2990,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     }
 
     /// Prove each of `identities`, `to_integer(a op b) == to_integer(a) op
-    /// to_integer(b)` or `to_integer((T)x) == to_integer(x)`, spelled from
-    /// `written`: its two type-range bounds by selected-premise arithmetic, then the identity
+    /// to_integer(b)` or `to_integer((T)x) == to_integer(x)`. Spell only
+    /// the selected operands. Prove the two bounds by arithmetic, then the identity
     /// by `close()` for written operators, retaining selected normalization for
     /// identities that require the read-over-write adapter. Each
     /// operand was found after its operation, so the reverse order proves
@@ -3075,7 +3000,6 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     pub(in crate::surface::proof) fn prove_operation_identities(
         search_input: &Proof<'a>,
         identities: &[&OperationIdentity],
-        written: &[SyntaxTerm],
         listed: Option<&[CitedPremise]>,
     ) -> Result<Result<(Proof<'a>, Vec<(Proposition, SyntaxProposition)>), Proposition>, ClickError>
     {
@@ -3083,37 +3007,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         crate::kernel::search::record_discovery("prove_operation_identities");
         use crate::kernel::{IntegerNode, IntegerTerm, KernelIntegerOperator};
         let mut proof = search_input.clone();
-        let mut written = written.to_vec();
-        // Keep the names supplied for observations, including narrow carriers.
-        // Only newly introduced intermediate operations allocate an expression
-        // from their operands; an existing source name retains its exact type.
-        let mut sources = std::collections::HashMap::new();
-        for source in &written {
-            let probe = SyntaxProposition::Comparison {
-                left: source.clone(),
-                operator: ComparisonOperator::LessEqual,
-                right: SyntaxTerm::IntegerLiteral("0".into()),
-            };
-            let Ok(lowered) =
-                search_input.lower_integer_surface_proposition(&probe, "operation source")
-            else {
-                continue;
-            };
-            let mut readings = crate::kernel::machine_integer::comparison::integer_observations_of_native_comparison(&lowered);
-            if readings.is_empty() {
-                readings.push(lowered);
-            }
-            for reading in readings {
-                if let Some((Op::LessEqual, [value, _], true)) =
-                    reading.written_integer_comparison()
-                {
-                    sources
-                        .entry(value.read_through())
-                        .or_insert_with(|| source.clone());
-                }
-            }
-        }
-
+        let mut operands = ArithmeticOperands::new(search_input);
         let mut established: Vec<(Proposition, SyntaxProposition)> = Vec::new();
         'identities: for (observed, value, failed) in identities.iter().rev().copied() {
             let Some(machine) = observed.machine() else {
@@ -3143,40 +3037,18 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             .is_some();
             let mut unsigned_sum = None;
             let (spelled_observed, spelled_value, signed_operation) = match (&node, operation) {
-                // The conversion's operand as the observation itself writes
-                // it, `E` of `to_integer(to_T(E))`: lowering is fact-stable,
-                // so `E` lowers to the operand `z`, and the kernel checks it.
                 _ if conversion => {
-                    let Some(spelled_observed) =
-                        search_input.spell_integer_observation(observed, &written)
+                    let (Some(observed), Some(value)) =
+                        (operands.spelling(observed), operands.spelling(value))
                     else {
                         return Ok(Err(failed.clone()));
                     };
-                    let SyntaxTerm::Call { name, arguments } = &spelled_observed else {
-                        return Ok(Err(failed.clone()));
-                    };
-                    let [
-                        SyntaxTerm::Call {
-                            arguments: converted,
-                            ..
-                        },
-                    ] = arguments.as_slice()
-                    else {
-                        return Ok(Err(failed.clone()));
-                    };
-                    let [operand] = converted.as_slice() else {
-                        return Ok(Err(failed.clone()));
-                    };
-                    if name != "to_integer" {
-                        return Ok(Err(failed.clone()));
-                    }
-                    (spelled_observed.clone(), operand.clone(), None)
+                    (observed, value, None)
                 }
                 (_, Some((operation, left, right))) => {
-                    let (Some(spelled_left), Some(spelled_right)) = (
-                        search_input.spell_integer_observation(left, &written),
-                        search_input.spell_integer_observation(right, &written),
-                    ) else {
+                    let (Some(spelled_left), Some(spelled_right)) =
+                        (operands.spelling(left), operands.spelling(right))
+                    else {
                         return Ok(Err(failed.clone()));
                     };
                     // Introduce each intermediate operation with a source expression
@@ -3215,10 +3087,18 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         name: "to_integer".into(),
                         arguments: vec![native(&written_operation)].into(),
                     };
-                    let observed = sources
-                        .entry(observed.read_through())
-                        .or_insert_with(|| written_operation.clone())
-                        .clone();
+                    // A stored result may have its own name. An intermediate
+                    // operation without one is written from its typed operands.
+                    let observed = operands.spelling(observed).unwrap_or_else(|| {
+                        operands.raised.insert(
+                            observed.id(),
+                            Operand {
+                                term: observed.clone(),
+                                surface: written_operation.clone(),
+                            },
+                        );
+                        written_operation.clone()
+                    });
                     let signed_operation = (machine.ty() == MachineIntegerType::Int32
                         && operation != KernelIntegerOperator::Multiply
                         && observed != written_operation)
@@ -3232,19 +3112,16 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                     (observed, value, signed_operation)
                 }
                 (IntegerNode::Machine(_), None) => {
-                    let Some(spelled) = search_input.spell_integer_observation(value, &written)
-                    else {
+                    let Some(spelled) = operands.spelling(value) else {
                         return Ok(Err(failed.clone()));
                     };
-                    let Some(observed) = search_input.spell_integer_observation(observed, &written)
-                    else {
+                    let Some(observed) = operands.spelling(observed) else {
                         return Ok(Err(failed.clone()));
                     };
                     (observed, spelled, None)
                 }
                 _ => return Ok(Err(failed.clone())),
             };
-            written.push(spelled_observed.clone());
             let identity = SyntaxProposition::Comparison {
                 left: spelled_observed.clone(),
                 operator: ComparisonOperator::Equal,
@@ -3521,12 +3398,10 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     /// Establish the in-range machine `+` and `-` identities of the
     /// operations this goal observes, and those of their operands, before
     /// an equality is split into its two bounds, so both bounds read them
-    /// rather than each proving them inside its own `have`. Only the goal's
-    /// own spelling is read; an identity it cannot spell, or a bound the
-    /// arithmetic misses, leaves the proof unchanged.
+    /// rather than each proving them inside its own `have`. An unspellable
+    /// identity or a missing bound leaves the proof unchanged.
     pub(in crate::surface::proof) fn with_goal_operation_identities(
         search_input: &Proof<'a>,
-        surface_goal: &SyntaxProposition,
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("with_goal_operation_identities");
@@ -3541,13 +3416,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             return Ok(None);
         }
         check_verification_deadline()?;
-        let written = written_integer_observations(std::iter::once(surface_goal));
         let identities = identities.iter().collect::<Vec<_>>();
         Ok(
             crate::surface::proof::ProofSearch::prove_operation_identities(
                 search_input,
                 &identities,
-                &written,
                 None,
             )?
             .ok()
@@ -14626,8 +14499,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_cited_operation_identities");
-        let goal_spelling = search_input.goal_spelling();
-        let (Some(goal), Some(surface_goal)) = (search_input.goal(), goal_spelling.as_ref()) else {
+        let Some(goal) = search_input.goal() else {
             return Ok(None);
         };
         if integer_affine_claim(goal).is_none() {
@@ -14641,15 +14513,11 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         if identities.is_empty() {
             return Ok(None);
         }
-        let written = written_integer_observations(
-            std::iter::once(surface_goal).chain(cited.iter().map(|premise| &premise.spelling)),
-        );
         let identities = identities.iter().collect::<Vec<_>>();
         let Ok((proof, established)) =
             crate::surface::proof::ProofSearch::prove_operation_identities(
                 search_input,
                 &identities,
-                &written,
                 Some(cited),
             )?
         else {
