@@ -1,0 +1,48 @@
+# Take padding that a copy, a call or a loop pass may leave unwritten as unwritten
+
+A struct assignment may leave the padding of its destination unwritten. Padding that `memset` had cleared was kept as written in several places where it may no longer be, so a proof could read an unwritten byte:
+
+- after a call that owns the struct, also through a folded resource;
+- after a loop whose pass assigns, copies over or lends the struct;
+- in a local or a heap block, after a struct assignment, a `memcpy` from a struct with unwritten padding, or a call that moves unwritten bytes in.
+
+Such padding now counts as unwritten. A pass that writes the bytes again on every path back to the head keeps them written, through `if`, `switch`, `break` and `continue`. All the ways out of a loop share what any of them left unwritten; before, exits that lent a struct under different names refused the loop.
+
+**What it costs a proof.** Three correct generated programs that `master` accepts are refused, all of one shape: a loop owns two structs and calls a function on one of them, and the padding of both counts as unwritten at the head. Leave the struct the loop does not change out of its `owns` clauses: `owns two;` in place of `owns one; owns two;`.
+
+By the rule, these are refused too:
+
+- A struct held in a folded resource across the loop. Keep it unfolded.
+- A pass that leaves padding unwritten by `memcpy` over a struct written before the loop. Assign the struct instead.
+- Bytes written again inside a C++ `try` do not count as written on every path. No way round is known. This comes from reading the code; no program shows it.
+
+`docs/concepts/memory-model.md` lists them.
+
+**Existing tests changed.** All three are still refused, now where the byte is read:
+
+- `a_loop_body_may_not_copy_over_a_members_written_padding.md` and `a_loop_body_may_not_copy_over_written_padding_through_an_equal_pointer.md`: the loop itself is accepted, and the read after it is refused.
+- `a_struct_assignment_from_a_call_changes_padding.md`: the read is refused, not the claim about its value.
+
+```text
+Design check
+- Part: checking C steps, calls and loop heads (fast)
+- Why this part: every struct copy, call and loop head must know which padding bytes are still written
+- Fast: a call looks up its contract by name; a claim is found by the struct's base; a loop body is walked once at its head. Tests: `asking_whether_a_loop_loses_padding_is_linear_in_its_body` (16, 64, 256 calls; 8, 64, 512 functions), `opening_the_padding_a_loop_assigns_is_linear_in_the_assignments` (8, 32, 128 assignments; 8, 64, 512 other structs), `joining_the_arms_of_a_pass_is_linear_in_the_branches` (4, 8, 16, 64), `sharing_the_padding_loop_exits_leave_unwritten_is_linear_in_what_differs` (8, 32, 128 lent; 8, 64, 512 others)
+- Slow: no new search
+- Fact-stable: no lowered term changes; a read of a byte that may be unwritten is refused
+- Failure: `read of uninitialized storage`
+```
+
+**Checked.** Merged with `master` before #8318: the gate passes (11,685 unit tests, all mdtests). It ran past its ten-minute budget, with other work on the machine. Clippy and `rustfmt` pass on this head. On earlier bases, with the same change:
+
+- The raise-lower and fact-stability audits have no new failure; 538 `design/` and `examples/` files give the same result.
+- Generated padding programs: no wrong one accepted, where `master` accepted 208 of the first 363 and 34 of a later set.
+- 305 correct programs from earlier work on written bytes: none lost. 13,805 random programs on other subjects: no verdict differs.
+- Work over 170 examples: 0.30% more, at most 5.7% (`allocated-linked-list`). Four json-c integrations pass.
+- Scaling tests of the nightly profile: 584 of 585. `mixed_width_owned_entry_work_is_independent_of_segment_length` fails, as on `master`.
+SECOND
+**Not run.** The rest of the nightly suite.
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+https://claude.ai/code/session_011RV43HNHuPH2Uscyn7LTH8
