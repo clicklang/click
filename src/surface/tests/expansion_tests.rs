@@ -33714,6 +33714,25 @@ fn expansions_around_byte_copies_replay() {
              by { step(memmove, { before: 4u64, after: 0u64 }); }",
             "requires defined(((((a + 1) as Pointer) as (uint8 *)) + 4u64))",
         ),
+        // `close()` follows each copy to its source and writes the laws it used.
+        (
+            "struct pair { char tag; int value; }; \
+             int f(int v) { struct pair a; struct pair b; struct pair c; a.value = v; \
+             memcpy(&b, &a, sizeof(struct pair)); memcpy(&c, &b, sizeof(struct pair)); \
+             return c.value; }",
+            "int32 f(int32 v) { ensures result == v; } by { step_until(call(memcpy, 1).entry); \
+             step(); have defined(c.value) by { close(); } }",
+            "apply(bytes::representation_part(at(region(4).exit,",
+        ),
+        (
+            "struct pair { char tag; unsigned long wide; }; \
+             void f(struct pair *d, const struct pair *s) { memcpy(d, s, sizeof(*d)); }",
+            "void f(struct pair* d, const struct pair* s) { owns *d; views *s; \
+             ensures d->wide == old(s->wide); } by { step(); \
+             have defined(d->tag) by { close(); } have defined(d->wide) by { close(); } \
+             step(); close(); }",
+            "apply(bytes::decode_unsigned(",
+        ),
         // An array member of an indexed struct has no `->` place to name it.
         (
             "struct p { int y; int x[4]; }; \

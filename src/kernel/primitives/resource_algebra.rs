@@ -4346,6 +4346,24 @@ impl ResourceContext {
                 && !self.storage.index.memory_by_block.contains_key(block))
     }
 
+    /// The facts [`Self::memory_facts_in_block`] gives whose range is based at
+    /// exactly `base`, from the base index. Charges one work unit for the
+    /// lookup and one per fact, whatever else the block holds.
+    pub(in crate::kernel) fn memory_facts_with_base<'a>(
+        &'a self,
+        base: &Address,
+    ) -> impl Iterator<Item = &'a ResourceFact> + use<'a> {
+        crate::instrumentation::record_deterministic_work(1);
+        self.storage
+            .index
+            .memory_by_base
+            .get(base)
+            .into_iter()
+            .flat_map(ResourceEntryIds::iter)
+            .map(|entry| self.fact(*entry))
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+    }
+
     /// The memory facts based in `block`, from the block index: the `owns`
     /// and `views` ranges a pointer formed in that block can lie in. SymbolicMemory
     /// in other blocks, composite, iterated, token and instance facts are
@@ -8471,6 +8489,15 @@ impl ResourceContext {
         };
         next.capture_empty_memory_input(assumptions);
         for fact in body {
+            // An empty owner contributes no bytes. Publishing it beside a
+            // live range at the same start would make the supplier ambiguous
+            // when a later fold asks for a symbolic extent.
+            if fact
+                .memory_own_range()
+                .is_some_and(|range| memory_range_is_proven_empty(range, assumptions))
+            {
+                continue;
+            }
             let entry = next.storage.next_entry_id;
             next.insert_fact(fact.clone());
             if fact.is_own()
@@ -15230,6 +15257,72 @@ fn wide_memory_range_in_element_width(
         .then(|| with_constant_windows_of(respelled.range, source))
 }
 
+/// The count a 64-bit range bound was converted from, where the conversion
+/// kept its value: contracts state their bounds of that count.
+fn count_before_extension(
+    count: MachineOperandView<'_>,
+    holds: impl Fn(&StoredConditionTerm) -> bool,
+) -> (MachineIntegerType, MachineOperandView<'_>) {
+    if let KernelTermNode::MachineCast {
+        source, operand, ..
+    } = count.root().node()
+        && matches!(
+            source,
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32 | MachineIntegerType::Int64
+        )
+    {
+        let operand = MachineOperandView::Shared(operand);
+        let nonnegative = *source == MachineIntegerType::UInt32
+            || IntegerTerm::from_machine(*source, operand).is_some_and(|value| {
+                holds(
+                    &IntegerComparisonOperator::LessEqual
+                        .condition(IntegerTerm::constant_i64(0), value),
+                )
+            });
+        if nonnegative {
+            return (*source, operand);
+        }
+    }
+    (MachineIntegerType::UInt64, count)
+}
+
+/// A byte position in a range of wider elements that starts at its base and is
+/// counted in 64 bits. Its length in bytes must fit an object. An empty range
+/// shows only its own base, which `address` then already is.
+pub(in crate::kernel) fn byte_position_in_wide_range(
+    position: &Address,
+    address: &Address,
+    range: &MemoryRange,
+    assumptions: &PureFactContext,
+) -> bool {
+    let width = range.element_width();
+    let holds = |condition: &StoredConditionTerm| assumptions.decide(condition) == Some(true);
+    let Some((start, end)) = range.wide_bound_operands() else {
+        return false;
+    };
+    let limit = uint64_literal_root(i64::MAX as u64 / u64::from(width));
+    let ordered = |relation, left, right| {
+        holds(&StoredConditionTerm::written_unsigned_word64_order_views(
+            relation, left, right,
+        ))
+    };
+    width > 1
+        && start.written_unsigned64_constant() == Some(0)
+        && (address == range.base() || ordered(CompareRelation::LessThan, start, end))
+        && ordered(
+            CompareRelation::LessEqual,
+            end,
+            MachineOperandView::Shared(&limit),
+        )
+        && crate::kernel::eval::byte_position_in_range(
+            position,
+            range.base(),
+            count_before_extension(end, holds),
+            width,
+            holds,
+        ) == Some(true)
+}
+
 /// Bounds geometry shared by held ranges and opaque-domain coverage facts.
 /// This constructs no read authority and includes the one-past position.
 pub(in crate::kernel) fn pointer_formation_in_range(
@@ -17350,14 +17443,36 @@ pub(in crate::kernel) fn contract_entry_memory_overlap(
             .any(|range| range.is_empty_under(assumptions))
 }
 
-/// Whether one range is based on a local whose address the function never takes
-/// and the other on a different object. No pointer value reaches such a local,
+/// Whether one range lies in a local whose address the function never takes
+/// and the other in a different object. No pointer value reaches such a local,
 /// so it can be thought of as lying far from every other object, before and
-/// after either one ends.
+/// after either one ends. Its range must be at a constant distance from it, and
+/// the other may be at one that 32 bits hold: a 64-bit index passes over every
+/// address.
 pub(in crate::kernel) fn hidden_local_is_apart(left: &MemoryRange, right: &MemoryRange) -> bool {
-    let hidden =
-        |range: &MemoryRange| super::block_is_never_address_taken_local(&range.base().base);
-    (hidden(left) || hidden(right)) && left.base().blocks_proven_distinct(right.base())
+    let nearby = |range: &MemoryRange| {
+        range.kind() == RangeIndexKind::Int32 && !has_wide_index(&range.start_pointer().offset)
+    };
+    (lies_near_hidden_local(left) && nearby(right) || lies_near_hidden_local(right) && nearby(left))
+        && left.base().blocks_proven_distinct(right.base())
+}
+
+/// Whether `range` is at a constant distance from a local whose address the
+/// function never takes.
+pub(in crate::kernel) fn lies_near_hidden_local(range: &MemoryRange) -> bool {
+    super::block_is_never_address_taken_local(&range.base().base)
+        && range.constant_byte_count().is_some()
+        && range.start_pointer().offset.as_const().is_some()
+}
+
+/// Whether a 64-bit index is part of `offset`. Costs its written size.
+fn has_wide_index(offset: &AddressOffset) -> bool {
+    crate::instrumentation::record_deterministic_work(1);
+    match offset.view() {
+        OffsetView::Constant(_) | OffsetView::Variable(_) | OffsetView::Int32Scaled { .. } => false,
+        OffsetView::Int64Scaled { .. } => true,
+        OffsetView::Add(left, right) => has_wide_index(left) || has_wide_index(right),
+    }
 }
 
 /// Exact geometry in a shared coordinate system. None means the bases or

@@ -43,9 +43,11 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 continue;
             }
             let spelling = if self.proof.named_fact(fact).is_some() {
-                current.structural_goal_spelling(lowered).ok_or_else(|| {
-                    current.step_error("cannot spell the captured implication antecedent here")
-                })?
+                current
+                    .structural_proposition_candidate(lowered)
+                    .ok_or_else(|| {
+                        current.step_error("cannot spell the captured implication antecedent here")
+                    })?
             } else {
                 antecedent.clone()
             };

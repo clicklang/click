@@ -6197,17 +6197,10 @@ fn retained_integer_comparison(
     operator: IntegerComparisonOperator,
     right: &IntegerResult,
 ) -> (StoredConditionTerm, bool) {
-    let arguments = [left.clone().into_kernel(), right.clone().into_kernel()];
-    if let Some(result) = crate::kernel::machine_integer::comparison::stored_machine_spelling(
+    crate::kernel::machine_integer::comparison::retained_integer_comparison(
         operator,
-        arguments.each_ref(),
-    ) {
-        return result;
-    }
-    let root = KernelTerm::integer_comparison(operator, arguments).expect("Integer operands");
-    (
-        StoredConditionTerm::from_root(root).expect("logical comparison"),
-        true,
+        crate::kernel::SharedIntegerTerm::from_root(left.clone().into_kernel()),
+        crate::kernel::SharedIntegerTerm::from_root(right.clone().into_kernel()),
     )
 }
 
@@ -9753,6 +9746,8 @@ fn apply_spec_arithmetic_with(
         apply_held_resource_domain_policy(&mut path.obligations[obligations.len()..], assumptions);
         return vec![path];
     }
+    // A written sum only names an address; executed C owes its bounds.
+    let _specification = crate::kernel::eval::SpecificationAccessScope::enter();
     apply(left, right, facts, obligations, assumptions)
 }
 

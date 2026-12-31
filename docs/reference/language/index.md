@@ -2555,9 +2555,10 @@ A cast written in a place keeps its meaning: `bytes[index as int32]` is the
 element at the truncated index, which is not the element the code reads at
 `bytes[index]` (`mdtests/a_cast_in_a_place_reads_the_truncated_index.md`).
 A cast written in a range bound does the same: `bytes[0..length as int32]` is
-the range up to the truncated length, read through 32-bit indices, and does
-not hold the element the code reads at a 64-bit index
-(`mdtests/a_cast_in_a_range_bound_truncates_the_bound.md`).
+the range up to the truncated length. It holds the element the code reads at
+a 64-bit index when the length is shown to fit 32 bits
+(`mdtests/a_cast_in_a_range_bound_truncates_the_bound.md`), and is refused
+otherwise (`mdtests/a_cast_range_bound_must_be_shown_to_cover_the_read.md`).
 
 <!-- verified-example: mdtests/a_64_bit_range_needs_no_bound_on_its_length.md -->
 ```click
@@ -2619,7 +2620,15 @@ and none when it is zero. Exchanging zero for the old bit releases
 `result` permits to the caller. Restoring one requires a permit.
 The coefficient and token arguments must be independent of memory loads.
 See the [spinlock](https://github.com/clicklang/click/blob/master/design/spinlock/spin.click).
-This form does not transfer protected memory or split the loan between threads.
+A narrowly supported shared invariant can also hold one initialized
+`int32` prefix at a fixed pointer, with its length given by the sampled
+atomic field. `owns data[0..c.value];` transfers the integer when the
+bit changes from one to zero. A caller that already owns the first
+element cannot obtain a second owner from the loan. The opening forgets
+old values of that memory, and a folded shared input grants no direct
+read access. See [the protected integer example](https://github.com/clicklang/click/blob/master/design/protected-int/guard.click).
+This rule does not yet cover arbitrary memory layouts or split the loan
+between threads.
 
 ### Uninitialized memory
 
@@ -2834,8 +2843,8 @@ other memory in one is false, and Click does not refuse it when the body names
 some memory.
 
 Repeated owned clauses denote a quantity rather than a duplicate-ownership
-error. Omitting a coefficient transfers one unit. An owned user-declared
-token may instead transfer an `int32` quantity explicitly:
+error. Omitting a coefficient transfers one unit. An owned token or
+nonrecursive composite can carry an explicit `int32` quantity.
 
 <!-- verified-example: mdtests/symbolic_token_quantity_contracts.md -->
 ```click
@@ -2843,9 +2852,16 @@ owns amount of permit();
 consumes amount of permit();
 ```
 
-The coefficient must be provably nonnegative at the contract's point. Zero is
-the resource identity and grants no authority. Symbolic coefficients are not
-accepted on memory, allocation, or recursively defined composite resources.
+The caller proves that an input quantity is nonnegative. The callee may
+assume that bound at entry. The same rule applies inside an owned resource.
+For an active clause `owns n of cell(p);`, a fold must prove `0 <= n` and
+supply the units. Entry and `unfold` recover
+[the bound on the original expression](https://github.com/clicklang/click/blob/master/mdtests/held_resource_quantity.md).
+For example, [exchanging a bit](https://github.com/clicklang/click/blob/master/mdtests/held_resource_quantity_exchange.md)
+can transfer as many units as the old bit specifies. Only a positive
+quantity gives access to a unit's memory or facts.
+Symbolic coefficients are unavailable on memory, allocation, and recursive
+composite resources.
 
 ### Populations
 

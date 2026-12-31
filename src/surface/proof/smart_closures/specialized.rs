@@ -122,7 +122,8 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 result,
             } => (vec![*finite], result, false),
             SignedDefined { width, .. } => {
-                return Self::try_signed_definedness_bounds(proof, *width, plan.premises.clone());
+                let premises = proof.cite_premises(&plan.premises, "interval premise")?;
+                return Self::try_signed_definedness_bounds(proof, *width, premises);
             }
         };
         let Some(premises) = indices

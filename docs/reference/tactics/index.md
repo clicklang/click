@@ -2337,6 +2337,17 @@ call that is refused, so state the separation before it
 ([`solve_proves_elements_separate_from_their_indices.md`](https://github.com/clicklang/click/blob/master/mdtests/solve_proves_elements_separate_from_their_indices.md),
 [`solve_does_not_prove_elements_separate_when_the_indices_may_be_equal.md`](https://github.com/clicklang/click/blob/master/mdtests/solve_does_not_prove_elements_separate_when_the_indices_may_be_equal.md)).
 
+A value read from copied bytes is followed to its source. For `defined(b.value)`,
+or a comparison with `b.value` on one side, `close()` finds a fact
+`representation(b, 0, n) == representation(a, 0, n)`, states the goal for the
+value in `a` and proves it with `close()`, then applies
+`bytes::representation_part` and the `bytes::decode_...` laws. The position must
+be constant. The implicit tail does this for a statement that reads the value, so
+copying a struct and reading a field needs no proof line. Expansion writes the
+`have` and each `apply`
+([`close_follows_a_copied_value_to_its_source.md`](https://github.com/clicklang/click/blob/master/mdtests/close_follows_a_copied_value_to_its_source.md),
+[`close_does_not_prove_a_copy_of_unwritten_bytes.md`](https://github.com/clicklang/click/blob/master/mdtests/close_does_not_prove_a_copy_of_unwritten_bytes.md)).
+
 **Failure, checking, and tools:**
 
 A 64-bit sum or difference the listed premises do not keep in range is refused

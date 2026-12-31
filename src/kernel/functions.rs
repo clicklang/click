@@ -5951,6 +5951,13 @@ fn execute_verified_function_applications_with_suspension(
                 .map(ExecutionPureFact::certified),
             );
         }
+        if let Some(returned) = result.pointer()
+            && let Some(added) = facts.appended_since(&before_bodies)
+        {
+            for (result, other) in equal_to_result(returned.address(), &added) {
+                post_state.note_returned_pointer(&result, &other);
+            }
+        }
         // A fold the call takes and gives nothing back for may have been freed
         // with it, whichever arm it was in. The ensures may show that a fold it
         // gives back is empty.
@@ -10909,8 +10916,7 @@ fn open_plain_instance_body(
         .allow_symbolic_contract_loads()
         .prefer_symbolic_external_loads()
         // This opens a held body's established footprint, as unfold does.
-        .assume_entry_clause_spans()
-        .assume_held_resource_domains();
+        .project_held_resource_body();
     evaluated_plain_body(&evaluation, definition, definitions, &assumptions).or_else(|| {
         let assumptions = with_held_clause_domains(
             &evaluation,
@@ -13078,8 +13084,9 @@ mod given_up_folds;
 pub(in crate::kernel) use given_up_folds::{
     AllocationsByAddress, KeptByLoop, allocations_given_up, at_equal_fields, blocks_by_case,
     blocks_held, blocks_left_unowned, blocks_no_owner_may_hide, blocks_not_shown_held,
-    blocks_of_folds, blocks_others_may_free, describe_after_marks, folds_given_back,
-    held_with_given, owns_only_definite_blocks, with_fold_facts, with_other_names,
+    blocks_of_folds, blocks_others_may_free, describe_after_marks, equal_to_result,
+    folds_given_back, held_with_given, owns_only_definite_blocks, with_fold_facts,
+    with_other_names,
 };
 mod heap_retirement;
 pub(in crate::kernel) use heap_retirement::{
@@ -16908,6 +16915,12 @@ fn initialize_produced_memory(
     let mut word_outputs = Vec::new();
     let mut symbolic_initialized_bytes = Vec::new();
     // Every range whose initialization this sets, conservatively.
+    let has_shared_input = std::cell::LazyCell::new(|| {
+        interface
+            .resource_requires()
+            .iter()
+            .any(|input| input.instance_access() == super::InstanceAccess::Shared)
+    });
     let mut produced_ranges = Vec::new();
     let mut unwritten_starts = Vec::new();
     // Unwritten ranges first: one of unknown length also drops what a written
@@ -16960,6 +16973,17 @@ fn initialize_produced_memory(
         let byte_span = range.constant_byte_count();
         if byte_span == Some(0) {
             continue;
+        }
+        // A loan may return a freshly sampled resource, but cannot
+        // duplicate a cell the caller kept across the operation.
+        if *has_shared_input
+            && byte_span.is_some_and(|bytes| {
+                kept.permits_memory_read(&range.start_pointer(), bytes, assumptions)
+            })
+        {
+            return Ok(Err(RuntimeError::FunctionContract(
+                "a shared call cannot produce memory still held by its caller".into(),
+            )));
         }
         produced_ranges.push(range.clone().claimed_written(segment_claims_whole_cells(
             output_resource_state,
@@ -19483,7 +19507,7 @@ pub(in crate::kernel) use shared_invariants::{
 };
 
 enum InstanceBodyOperation<'a> {
-    OpenShared(&'a ResourceInstance),
+    OpenShared(&'a ResourceInstance, Option<Variable>),
     CloseShared,
     Create,
     Destroy,
@@ -19553,14 +19577,14 @@ fn rewrite_resource_instance_selecting_children_unspelled(
         InstanceBodyOperation::Unfold | InstanceBodyOperation::UnfoldNamingCells => "unfold",
         InstanceBodyOperation::Fold => "fold",
         InstanceBodyOperation::Observe => "observe",
-        InstanceBodyOperation::OpenShared(_) => "open shared invariant",
+        InstanceBodyOperation::OpenShared(..) => "open shared invariant",
         InstanceBodyOperation::CloseShared => "close shared invariant",
     };
     let observe = matches!(operation, InstanceBodyOperation::Observe);
     if state.is_shared_input(instance.identity())
         && !matches!(
             operation,
-            InstanceBodyOperation::OpenShared(_) | InstanceBodyOperation::CloseShared
+            InstanceBodyOperation::OpenShared(..) | InstanceBodyOperation::CloseShared
         )
     {
         return Err("a shared input can only be opened by `with` for one atomic operation".into());
@@ -19597,7 +19621,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
     // Consume the actual folded occurrence, but evaluate the invariant at
     // the arbitrary model for this opening. No fact relates two openings.
     let instance = match operation {
-        InstanceBodyOperation::OpenShared(fresh) => fresh,
+        InstanceBodyOperation::OpenShared(fresh, _) => fresh,
         _ => instance,
     };
     // Capture the caller's closed graph before opening adds temporary facts.
@@ -19852,60 +19876,9 @@ fn rewrite_resource_instance_selecting_children_unspelled(
     } else {
         &[]
     };
-    // An owned instance contains well-formed owned quantities. Opening it
-    // may therefore expose their nonnegativity, just as it exposes owned
-    // memory bounds. A proposed fold has no such authority: its quantities
-    // must be proved nonnegative and actually consumed below.
     let entry_assumptions = assumptions;
     let mut opening_assumptions = assumptions.clone();
     let mut opening_facts = Vec::new();
-    if unfold {
-        for resource in body_specs {
-            let ResourceQuantity::Count(quantity) = resource.quantity() else {
-                continue;
-            };
-            // A false clause guard owns no quantity at all. Decide the
-            // guard before deriving anything from this clause, using the
-            // same checked selection as ordinary resource evaluation.
-            if !resource_spec_guard_is_active(
-                &evaluation,
-                &evaluation,
-                resource,
-                &opening_assumptions,
-                &mut budget,
-            )
-            .map_err(|_| "instance quantity guard evaluation exceeded its budget")?
-            .map_err(|error| {
-                ResourceRewriteRefusal::OwnedMessage(format!(
-                    "instance quantity requires a proved clause guard case: {}",
-                    super::api::describe_certification_runtime_error(&error)
-                ))
-            })? {
-                continue;
-            }
-            let value = evaluate_loop_effect_segment_value(
-                &evaluation,
-                quantity,
-                &opening_assumptions,
-                "instance body quantity",
-                &mut budget,
-            )
-            .map_err(|_| "instance body quantity evaluation exceeded its budget")?
-            .map_err(|message| {
-                ResourceRewriteRefusal::OwnedMessage(format!(
-                    "could not evaluate instance body quantity: {message}"
-                ))
-            })?;
-            let ProgramValue::Int32(quantity) = value else {
-                return Err("instance body quantity must have type int32".into());
-            };
-            let fact = resource_quantity_nonnegativity(MachineOperandView::Shared(
-                quantity.operand_root(),
-            ));
-            opening_assumptions = opening_assumptions.assume_proposition(fact.clone());
-            opening_facts.push(fact);
-        }
-    }
     // The exclusively owned parent already establishes these direct pointer
     // aliases. Retain them before choosing the spelling of its memory body
     // and child arguments, so opening and later closing the same arm agree.
@@ -20000,10 +19973,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
     // pointers of unseen formation included (`assume_entry_clause_spans`);
     // folding checks them.
     let body_assumptions = if unfold {
-        assumptions
-            .clone()
-            .assume_entry_clause_spans()
-            .assume_held_resource_domains()
+        assumptions.clone().project_held_resource_body()
     } else {
         assumptions.clone()
     };
@@ -20025,6 +19995,54 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             super::api::describe_certification_runtime_error(&error)
         ))
     })?;
+    // Use precisely the active members and retained reads of this opening.
+    // A new fold proved the bounds while evaluating its proposed body.
+    if unfold {
+        for member in &evaluated {
+            if let Some(bound) = member.fact.symbolic_quantity_bound() {
+                opening_assumptions = opening_assumptions.assume_proposition(bound.clone());
+                opening_facts.push(bound);
+            }
+        }
+    }
+    let assumptions = &opening_assumptions;
+    // The environment can change the bytes held inside an invariant, but
+    // cannot change the participant's disjoint frame. A live owner of the
+    // first element rules out every nonempty prefix on this opening.
+    let refreshed;
+    let separated;
+    let (state, assumptions) = if let InstanceBodyOperation::OpenShared(_, Some(marker)) = operation
+        && let Some(range) = body.facts().iter().find_map(ResourceFact::memory_own_range)
+    {
+        if state
+            .resources
+            .memory_write_range(range.base(), range.element_width(), assumptions)
+            .is_some()
+        {
+            let empty = Proposition::condition_is(
+                StoredConditionTerm::word32_compare_views(
+                    MachineIntegerType::Int32,
+                    CompareRelation::Equal,
+                    [range.start_operand(), range.end_operand()],
+                ),
+                true,
+            );
+            separated = assumptions.clone().assume_proposition(empty.clone());
+            opening_facts.push(empty);
+            (state, &separated)
+        } else {
+            let ranges = std::slice::from_ref(range);
+            let memory =
+                state
+                    .memory()
+                    .clone()
+                    .with_call_memory_havoc(marker, ranges, assumptions, None);
+            refreshed = state.clone().with_memory(memory);
+            (&refreshed, assumptions)
+        }
+    } else {
+        (state, assumptions)
+    };
     if !unfold
         && call_initialization::unwritten_body_range(
             state,
@@ -20266,7 +20284,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             }
             child_instance = actual.clone();
         }
-        if let InstanceBodyOperation::OpenShared(fresh) = operation {
+        if let InstanceBodyOperation::OpenShared(fresh, _) = operation {
             child_instance = child_instance.introduced(fresh.introduction.clone());
         }
         resource_bindings.insert_instance(child.binding, identity);
@@ -20409,7 +20427,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
         }
     }
     // What a fold consumes is what holding the folded instance lets C read.
-    let folded_cells = if unfold {
+    let folded_cells = if unfold || matches!(operation, InstanceBodyOperation::CloseShared) {
         Vec::new()
     } else {
         body.facts()
@@ -21108,14 +21126,20 @@ fn construct_composite_resource_body_with_source(
     )
     .ok_or_else(|| internal("could not bind the resource witnesses"))?;
     let mut budget = ExecutionBudget::beside_live_state();
-    // Opening a held composite assumes the body its fold established
-    // (`assume_entry_clause_spans`).
     let evaluation_assumptions = assumptions
         .clone()
         .allow_symbolic_contract_loads()
-        .prefer_symbolic_external_loads()
-        .assume_entry_clause_spans()
-        .assume_held_resource_domains();
+        .prefer_symbolic_external_loads();
+    // A requested head assembled from pieces still owes its quantities.
+    let evaluation_assumptions = if assumptions.owes_clause_places()
+        || matches!(source_kind, CompositeBodySource::Description(_))
+    {
+        evaluation_assumptions
+            .assume_entry_clause_spans()
+            .assume_held_resource_domains()
+    } else {
+        evaluation_assumptions.project_held_resource_body()
+    };
     let mut child_facts = Vec::new();
     let Some(body_active) = evaluate_composite_resource_body_condition(
         definition,
@@ -23580,6 +23604,9 @@ pub fn unmatched_instance_body_views(
     let Resource::Instance(instance) = fact.resource() else {
         return Vec::new();
     };
+    if state.is_shared_input(instance.identity()) {
+        return Vec::new();
+    }
     let Ok(index) =
         definitions.binary_search_by(|definition| definition.name().cmp(instance.name()))
     else {
@@ -23629,8 +23656,7 @@ fn resource_clause_memory_views(
         .allow_symbolic_contract_loads()
         .prefer_symbolic_external_loads()
         // These are the established clauses of the held instance.
-        .assume_entry_clause_spans()
-        .assume_held_resource_domains();
+        .project_held_resource_body();
     let evaluation = &composite_expansion::with_body_clauses_written(
         evaluation.clone(),
         contains,
@@ -25282,15 +25308,19 @@ fn evaluate_function_resource_spec_with_entry_and_selected_loads(
                     Ok(quantity) => quantity,
                     Err(error) => return Ok(Err(error)),
                 };
-                if !quantity_comparison_holds_views(
-                    assumptions,
-                    MachineIntegerType::Int32,
-                    CompareRelation::GreaterEqual,
-                    [
-                        quantity.operand_view(),
-                        MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
-                    ],
-                ) {
+                // Only a held body's symbolic quantity comes with its bound.
+                // Keep the count itself, including a possible zero.
+                if (!assumptions.projects_held_resource_body() || quantity.as_const().is_some())
+                    && !quantity_comparison_holds_views(
+                        assumptions,
+                        MachineIntegerType::Int32,
+                        CompareRelation::GreaterEqual,
+                        [
+                            quantity.operand_view(),
+                            MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
+                        ],
+                    )
+                {
                     return Ok(Err(RuntimeError::FunctionContract(
                         "declared resource quantity is not known nonnegative; state that the \
                          quantity expression is at least 0 as a requirement, an invariant, or a \
@@ -25489,6 +25519,18 @@ fn resource_quantity_nonnegativity(quantity: MachineOperandView<'_>) -> Proposit
         ),
         true,
     )
+}
+
+impl ResourceFact {
+    /// The implicit bound of a held member, at the exact read used to name
+    /// its quantity. Literal quantities carry their bound directly.
+    pub fn symbolic_quantity_bound(&self) -> Option<Proposition> {
+        let quantity = self.owned_quantity_stored()?;
+        quantity
+            .as_const()
+            .is_none()
+            .then(|| resource_quantity_nonnegativity(quantity.operand_view()))
+    }
 }
 
 /// Lowers the nonnegativity conditions implicit in quantified resource

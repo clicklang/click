@@ -94,6 +94,7 @@ try_constructor_evaluation_closure
 try_constructor_guard_refutation
 try_constructor_join_closure
 try_constructor_witness_exists_closure
+try_copied_value
 try_definedness_by_bounds
 try_definition_condition_closure
 try_direct_logical_closure

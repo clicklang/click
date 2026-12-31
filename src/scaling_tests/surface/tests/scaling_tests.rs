@@ -7395,6 +7395,73 @@ fn applying_a_decoding_law_does_not_scan_unrelated_state() {
     }
 }
 
+/// `close()` proves a copied value from one stated byte equality. Finding it
+/// visits each stated fact once: unrelated comparisons leave the work nearly
+/// flat, and equalities about other bytes add a constant each.
+#[test]
+fn following_a_copied_value_visits_each_stated_fact_once() {
+    use crate::instrumentation::{VerificationEvent, collect};
+    let measure = |facts: usize, copies: usize| {
+        let parameters = (0..facts)
+            .map(|k| format!(", int32 x{k}"))
+            .chain((0..copies).map(|k| format!(", uint8* p{k}")))
+            .collect::<String>();
+        let c_parameters = parameters
+            .replace("int32", "int")
+            .replace("uint8", "unsigned char");
+        let clauses = (1..facts)
+            .map(|k| format!("requires x{} != x{k};\n", k - 1))
+            .chain((0..copies).map(|k| {
+                format!(
+                    "views uninitialized(p{k}[0..16]);
+                     requires representation(p{k}, 0u64, 8u64)
+                         == representation(p{k} + 8, 0u64, 8u64);\n"
+                )
+            }))
+            .collect::<String>();
+        let source = format!(
+            "verifying \"f.c\";
+             int32 f(int32 v{parameters}) {{ {clauses} ensures result == v; }} by {{
+                 step_until(call(memcpy, 0).entry); step();
+                 have defined(b.value) by {{ close(); }}
+                 step(); close(); }}"
+        );
+        let c = format!(
+            "#include <string.h>
+             struct pair {{ char tag; int value; }};
+             int f(int v{c_parameters}) {{ struct pair a; struct pair b; a.value = v;
+                 memcpy(&b, &a, sizeof(struct pair)); return b.value; }}"
+        );
+        let (verified, events) = collect(|| verify_c_sources(&source, &[("f.c", &c)]));
+        verified
+            .unwrap_or_else(|error| panic!("{facts} facts, {copies} copies: {}", error.report()));
+        events
+            .into_iter()
+            .filter_map(|event| match event {
+                VerificationEvent::TacticFinished { tactic, work, .. }
+                    if tactic.tactic_name == "close" =>
+                {
+                    Some(work)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let by_facts = [8, 24, 72].map(|size| measure(size, 1));
+    let by_copies = [2, 6, 14].map(|size| measure(8, size));
+    for close in 0..2 {
+        let [small, _, large] = [0, 1, 2].map(|size| by_facts[size][close]);
+        assert!(large <= small + small / 4, "unrelated facts: {by_facts:?}");
+        // The search before this step already reads each byte equality, so
+        // the whole is linear in them.
+        let [few, some, many] = [0, 1, 2].map(|size| by_copies[size][close]);
+        assert!(
+            (many - some) / 8 <= 2 * (some - few) / 4,
+            "unrelated byte equalities: {by_copies:?}"
+        );
+    }
+}
+
 /// A call that copies part of a borrowed buffer looks up what its contract states:
 /// the written bytes of its source, the piece it was given, and the pieces beside
 /// that. None of its work grows with other facts, cells or owned ranges, nor does
@@ -14902,6 +14969,56 @@ fn verified_work_of(c: &str, click: &str, named: impl Fn(&str) -> bool) -> usize
 
 fn pointers(count: usize, separator: &str, item: impl Fn(usize) -> String) -> String {
     (0..count).map(item).collect::<Vec<_>>().join(separator)
+}
+
+/// A byte pointer's step is checked against the range at its own base, a
+/// containing range found by index, or a stated position: neither the ranges
+/// of other parameters nor more ranges of the same object are read.
+#[test]
+fn a_byte_pointers_step_does_not_ask_unrelated_ranges() {
+    let steps = pointers(8, " ", |_| "b = c + n * 4;".to_string());
+    let work = |parameters: &str, c_parameters: &str, clauses: &str| {
+        let c = format!(
+            "int probe(int *p, unsigned long n{c_parameters}) {{ \
+             unsigned char *c = (unsigned char *)(void *)p; unsigned char *b = c; {steps} \
+             return 0; }}\n"
+        );
+        let click = format!(
+            r#"verifying "probe.c";
+int32 probe(int32* p, uint64 n{parameters}) {{ requires 8 <= n; requires n <= 100; {clauses} }} by {{
+    step_until(function.exit);
+    close();
+}}"#
+        );
+        verified_work_of(&c, &click, |name| name == "step_until")
+    };
+    let samples = [4, 16, 64].map(|count| {
+        let parameters = pointers(count, "", |i| format!(", int32* u{i}"));
+        let c_parameters = pointers(count, "", |i| format!(", int *u{i}"));
+        let ranges = pointers(count, "", |i| format!(" owns u{i}[0..4];"));
+        let stated = work(
+            &parameters,
+            &c_parameters,
+            &format!("requires defined((p as (uint8*)) + n * 4);{ranges}"),
+        );
+        let held = work(
+            &parameters,
+            &c_parameters,
+            &format!("owns p[0..100];{ranges}"),
+        );
+        let siblings = pointers(count, "", |i| {
+            format!(" owns p[{}..{}];", 200 + 2 * i, 201 + 2 * i)
+        });
+        let beside = work("", "", &format!("owns p[0..100];{siblings}"));
+        [held, stated, beside]
+    });
+    eprintln!("held, stated, beside siblings: {samples:?}");
+    for (kind, first) in samples[0].into_iter().enumerate() {
+        assert!(
+            first > 0 && 4 * samples[2][kind] <= 5 * first,
+            "a byte pointer's step asked unrelated ranges: {samples:?}"
+        );
+    }
 }
 
 /// A separation outlives a refold whatever else is held.

@@ -5324,6 +5324,12 @@ fn boolean_calls_conditionals_and_equalities_round_trip_in_both_polarities() {
     let chosen = KernelTerm::fixture_call(KernelType::Bool, "choose".into(), vec![flag.clone(), x]);
     let yes = KernelTerm::boolean_literal(true);
     let no = KernelTerm::boolean_literal(false);
+    // Only the two Boolean literals live for the entire process. Another
+    // proof may have populated their native readings before this test.
+    let cached_literals = [yes.clone(), no.clone()]
+        .into_iter()
+        .filter(KernelTerm::has_cached_native_argument)
+        .collect::<Vec<_>>();
     let negated = KernelTerm::boolean_if_raw([positive.clone(), no.clone(), yes.clone()]);
     for root in [
         yes.clone(),
@@ -5343,7 +5349,11 @@ fn boolean_calls_conditionals_and_equalities_round_trip_in_both_polarities() {
             let surface =
                 synthesize_surface_proposition(&retained, ParameterBinding::default(), &state)
                     .expect("retained Bool fact spelling");
-            assert!(!root.has_cached_native_argument());
+            assert_eq!(
+                root.has_cached_native_argument(),
+                cached_literals.contains(&root),
+                "raising {surface:?} populated a native argument"
+            );
             let lowered = crate::surface::proof::fixed_state_proofs::lower_fixed_state_proposition_retaining_requirements(
                 &surface, &PureFactContext::new(), ContractEnvironment::new(&ProgramValueBindings::new(), &BTreeMap::new()),
                 FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
