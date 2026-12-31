@@ -1102,6 +1102,11 @@ struct WitnessNames {
     openings: imbl::HashMap<u64, u32>,
 }
 
+/// The witness names of one path position, to go back to with the resources
+/// held there ([`PathLink::restore_witness_names`]).
+#[derive(Clone)]
+pub(in crate::kernel) struct HeldWitnessNames(Option<Arc<WitnessNames>>);
+
 impl WitnessNames {
     fn starting_at(id: ProgramPointId, before: Option<&PathLink>) -> Option<Arc<Self>> {
         Some(Arc::new(Self {
@@ -1737,6 +1742,16 @@ impl PathLink {
     /// call that transferred only memory and abstract resources.
     pub(super) fn keep_witness_names_of(&mut self, source: &Self) {
         self.2.clone_from(&source.2);
+    }
+
+    pub(in crate::kernel) fn held_witness_names(&self) -> HeldWitnessNames {
+        HeldWitnessNames(self.2.clone())
+    }
+
+    /// Take back the names that belong to resources put back from an earlier
+    /// position: what was folded since is no longer held.
+    pub(in crate::kernel) fn restore_witness_names(&mut self, held: &HeldWitnessNames) {
+        self.2.clone_from(&held.0);
     }
 
     /// Record the pointer a fold closes a body with. Only a fold may: the
