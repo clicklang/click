@@ -124,9 +124,9 @@ struct FoldCase<'a> {
     stated: Option<std::rc::Rc<CaseFacts<'a>>>,
 }
 
-/// The facts of an arm that is one of several, or of a body whose condition is
-/// not known to hold. They hold if the fold owns a block in that case, so they
-/// may name the block, and nothing else.
+/// The facts of an arm that is one of several, of a body whose condition is not
+/// known to hold, or of a resource inside a body. They hold if the fold owns a
+/// block in that case, so they may name the block, and nothing else.
 struct CaseFacts<'a> {
     /// Those of the bodies around it.
     around: Option<std::rc::Rc<CaseFacts<'a>>>,
@@ -251,17 +251,14 @@ impl<'a> FoldCase<'a> {
     }
 
     /// The other names that what is stated only in this case gives the block at
-    /// `start`: one lookup for each body on the way with a case left open.
+    /// `start`: one lookup for each name in each body on the way that is owned
+    /// only in this case.
     fn names_of(&self, start: &Address, assumptions: &PureFactContext) -> Vec<Address> {
-        let mut names = Vec::new();
-        let mut stated = self.stated.as_deref();
-        while let Some(facts) = stated {
-            // Whoever marks the block looks for what each name was before.
-            let nothing = ResourceContext::new();
-            names.extend(facts.names(assumptions).of(start, || &nothing, assumptions));
-            stated = facts.around.as_deref();
-        }
-        names
+        let on_the_way =
+            std::iter::successors(self.stated.as_deref(), |facts| facts.around.as_deref());
+        let bodies: Vec<_> = on_the_way.map(|facts| facts.names(assumptions)).collect();
+        // Whoever marks the block looks for what each name was before.
+        BlockNamesInBodies::stated_in_any(&bodies, start)
     }
 
     /// The case of `instance`, at `place` in a fold with the case `self`.
@@ -280,6 +277,13 @@ impl<'a> FoldCase<'a> {
                 .conditions
                 .iter()
                 .all(|condition| condition.undecided.is_none())
+    }
+
+    /// Whether what the body being read states is among the caller's facts: it is
+    /// that of a resource with known fields, and the fold is known to be in this
+    /// case. The body of a resource inside it is not opened to the caller.
+    fn is_open_to_the_caller(&self) -> bool {
+        self.at_instance && self.is_known()
     }
 
     /// The case of a resource at `place` in the body being read.
@@ -943,11 +947,19 @@ fn read_fold<'a>(
             undecided: undecided.clone(),
         });
     }
-    if undecided.is_some() {
+    // A parameter whose argument is not known names nothing.
+    let unknown: Vec<_> = definition
+        .parameters
+        .iter()
+        .zip(&values)
+        .filter(|(_, value)| value.is_none())
+        .map(|(parameter, _)| parameter.binding_name().clone())
+        .collect();
+    if !case.is_open_to_the_caller() {
         case = case.stating(
             definition,
             (&definition.contains, &definition.facts),
-            Vec::new(),
+            unknown.clone(),
             &unread,
         );
     }
@@ -958,8 +970,9 @@ fn read_fold<'a>(
             let mut every = definition.matched.iter().flat_map(|matched| &matched.arms);
             let place = every.position(|other| std::ptr::eq(other, arm));
             let mut case = case.in_arm(place.unwrap_or_default(), open);
-            if open {
-                let bound = arm.bindings.iter().map(BindingName::from).collect();
+            if !case.is_open_to_the_caller() {
+                let bound = arm.bindings.iter().map(BindingName::from);
+                let bound = bound.chain(unknown.iter().cloned()).collect();
                 case = case.stating(definition, (&arm.contains, &arm.facts), bound, &unread);
             }
             (arm, case)
@@ -1207,14 +1220,6 @@ pub(in crate::kernel) fn blocks_left_unowned<'a>(
         .collect()
 }
 
-/// What the resource bodies with a case or a witness own and state, with those
-/// of the named resources inside them.
-#[derive(Default)]
-struct ReadBodies {
-    memory: Vec<ResourceFact>,
-    facts: Vec<Proposition>,
-}
-
 /// `assumptions` with the facts that the bodies of `folds`, and of the named
 /// resources inside them, state at `state`, for bodies with no case or condition
 /// left to choose. They say which pointer a cell holds. A fact that names a
@@ -1230,14 +1235,14 @@ pub(in crate::kernel) fn with_fold_facts<'a>(
     read_bodies_of(assumptions, folds, definitions, state, &mut None)
 }
 
-/// [`with_fold_facts`], adding what each body read with a case or a witness owns
-/// and states to `read`, if it is given.
+/// [`with_fold_facts`], adding what each body read with a case or a witness
+/// states to `read`, if it is given.
 fn read_bodies_of<'a>(
     mut assumptions: PureFactContext,
     folds: impl IntoIterator<Item = &'a ResourceFact>,
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
-    read: &mut Option<&mut ReadBodies>,
+    read: &mut Option<&mut Vec<Proposition>>,
 ) -> PureFactContext {
     let mut pending: Vec<_> = folds
         .into_iter()
@@ -1246,7 +1251,7 @@ fn read_bodies_of<'a>(
         .collect();
     while let Some((fold, inside)) = pending.pop() {
         let mut stated = Vec::new();
-        let (owned, matched) = instance_body_and_matched_children(
+        let (_, matched) = instance_body_and_matched_children(
             &fold,
             definitions,
             state,
@@ -1258,8 +1263,7 @@ fn read_bodies_of<'a>(
         if let Some(read) = read
             && !inside.is_empty()
         {
-            read.memory.extend(owned);
-            read.facts.extend(stated.iter().cloned());
+            read.extend(stated.iter().cloned());
         }
         assumptions = stated
             .into_iter()
@@ -1307,9 +1311,7 @@ fn read_bodies_of<'a>(
                 &assumptions,
             );
             if let Some(read) = read {
-                read.memory
-                    .extend(evaluation.resources.facts().iter().cloned());
-                read.facts.extend(stated.iter().cloned());
+                read.extend(stated.iter().cloned());
             }
             let body = body_reading(&assumptions);
             let children = children.iter().filter_map(|child| {
@@ -1366,16 +1368,28 @@ fn read_body(
     (evaluation, stated)
 }
 
-/// Whether `side` of a fact is a value, a field, a C expression or a cell at one
-/// of these, that names none of `bound`. No field shares a name with one.
+/// Whether `side` of a fact is a value, a field, a C expression, or a cell, an
+/// address, a cast or a sum of these, that names none of `bound`. No field shares
+/// a name with one.
 fn names_none_of(side: &SpecExpression, bound: &[BindingName]) -> bool {
     match side {
         SpecExpression::Value(_) | SpecExpression::ResourceField { .. } => true,
         SpecExpression::ProgramExpression(expression) => !bound
             .iter()
             .any(|name| program_expression_mentions_variable(expression, name)),
-        SpecExpression::MemoryLoad { pointer, .. } | SpecExpression::Subobject { pointer, .. } => {
-            names_none_of(pointer, bound)
+        SpecExpression::MemoryLoad { pointer, .. }
+        | SpecExpression::Subobject { pointer, .. }
+        | SpecExpression::PointerCoercion(pointer, _)
+        | SpecExpression::Cast(pointer, _) => names_none_of(pointer, bound),
+        SpecExpression::ObjectAddress(address) => names_none_of(&address.base, bound),
+        SpecExpression::PointerOffset {
+            pointer: left,
+            elements: right,
+            ..
+        }
+        | SpecExpression::Add(left, right)
+        | SpecExpression::Subtract(left, right) => {
+            names_none_of(left, bound) && names_none_of(right, bound)
         }
         _ => false,
     }
@@ -1833,7 +1847,7 @@ pub(in crate::kernel) fn blocks_others_may_free(
                 at_equal_fields(unshown, [released], &known),
                 || {
                     let given = std::iter::once(released);
-                    held_with_given(before.resources(), given, definitions, before, assumptions)
+                    stated_by_given(given, definitions, before, assumptions)
                 },
                 Some(after.resources()),
                 &known,
@@ -2043,14 +2057,14 @@ fn described_after(
 
 /// `blocks`, each also under its other names: those that the facts of the
 /// resources given up state, and those its start had before the last calls,
-/// stores and loops that kept the cell it was read from. A pointer known by
-/// either is to the same block. `opened` is what the function held when it gave
-/// the blocks up, asked for once. An address is left out where `kept`, which the
+/// stores and loops that may have kept the cell it was read from. A pointer known
+/// by either may be to the same block. `stated` gives those facts, and is asked
+/// for once. An address is left out where `kept`, which the
 /// function owned all along beside what it gave up, owns it. The walk back is of
 /// a fixed length for each block, and the rest is one lookup for each name.
 pub(in crate::kernel) fn with_other_names(
     blocks: Vec<(Address, Option<AllocationSize>)>,
-    opened: impl FnOnce() -> HeldWithGiven,
+    stated: impl FnOnce() -> Vec<Proposition>,
     kept: Option<&ResourceContext>,
     assumptions: &PureFactContext,
 ) -> Vec<(Address, Option<AllocationSize>)> {
@@ -2062,11 +2076,10 @@ pub(in crate::kernel) fn with_other_names(
         "given up blocks",
         "other names of given up blocks",
         || {
-            let opened = opened();
-            let stated = BlockNamesInBodies::stated_by(&opened.facts, assumptions);
+            let stated = BlockNamesInBodies::stated_by(&stated(), assumptions);
             let mut named = Vec::with_capacity(blocks.len());
             for (start, size) in blocks {
-                let mut names = stated.of(&start, || &opened.memory, assumptions);
+                let mut names = stated.of(&start, assumptions);
                 names.push(start);
                 names.retain(|name| {
                     kept.and_then(|kept| {
@@ -2081,27 +2094,18 @@ pub(in crate::kernel) fn with_other_names(
     )
 }
 
-/// What a function held where it gave up some resources, with those opened.
-pub(in crate::kernel) struct HeldWithGiven {
-    memory: ResourceContext,
-    /// What the bodies opened state.
-    facts: Vec<Proposition>,
-}
-
-/// The memory of `kept` and of `given`, opened: what a function held at `state`,
-/// where it gave up `given`. The cell that names a block is mostly inside the
-/// fold that owns it, and a store left that cell alone only beside both.
-pub(in crate::kernel) fn held_with_given<'a>(
-    kept: &ResourceContext,
+/// What the bodies of `given`, which a function gave up at `state`, state with
+/// those resources opened.
+pub(in crate::kernel) fn stated_by_given<'a>(
     given: impl Iterator<Item = &'a ResourceFact>,
     definitions: &[CompositeResourceDefinition],
     state: &ExecutionState,
     assumptions: &PureFactContext,
-) -> HeldWithGiven {
+) -> Vec<Proposition> {
     let mut facts = Vec::new();
     let given: Vec<_> = given.collect();
     // A body with a case or a witness is not opened below.
-    let mut read = ReadBodies::default();
+    let mut read = Vec::new();
     read_bodies_of(
         assumptions.clone(),
         given.iter().copied(),
@@ -2112,7 +2116,7 @@ pub(in crate::kernel) fn held_with_given<'a>(
     let given = given.into_iter();
     let given =
         ResourceContext::new_with_equalities(assumptions).unchecked_with_facts(given.cloned());
-    let (opened, _) = with_instances_opened(
+    with_instances_opened(
         &given,
         definitions,
         CompositeResourceDefinition::may_own_allocation,
@@ -2120,15 +2124,8 @@ pub(in crate::kernel) fn held_with_given<'a>(
         assumptions,
         Some(&mut facts),
     );
-    let opened =
-        expand_composites_for_frame(&opened, definitions, &state.program_point(), assumptions)
-            .unwrap_or(opened);
-    let memory = kept
-        .clone()
-        .unchecked_with_facts(opened.memory_input_facts().keys().cloned())
-        .unchecked_with_facts(read.memory);
-    facts.extend(read.facts);
-    HeldWithGiven { memory, facts }
+    facts.extend(read);
+    facts
 }
 
 impl ExecutionState {

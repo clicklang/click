@@ -6304,8 +6304,8 @@ pub(in crate::kernel) fn may_be_a_new_block(pointer: &Address, memory: &Symbolic
     memory.may_be_an_unnamed_new_block(pointer)
 }
 
-/// The most calls, branch joins and loops a read looks back over for memory the
-/// caller kept.
+/// The most calls, branch joins, loops and stores a read looks back over for
+/// memory the caller kept.
 const KEPT_CALLS_CHECKED: usize = 16;
 
 /// Whether the pointer read at `load` was already in memory before every call
@@ -6366,13 +6366,12 @@ pub(in crate::kernel) fn read_predates_unnamed_blocks(
 /// function kept the cell across, which its own name does not follow: inside a
 /// folded resource, or at a place only `assumptions` give. Passes a call that
 /// took the cell where `assumptions` say that it holds the same value after it,
-/// a store to memory `held`, what the function holds, owns apart from the cell,
-/// and every loop, as it may not have run. Each is one value with `pointer` on
-/// some path to the read, so they serve to refuse uses of a freed block. Looks
-/// back over a fixed number of calls, joins, loops and stores.
+/// a store not shown to write the cell, as it may have left it alone, and every
+/// loop, as it may not have run. Each may be one value with `pointer`, so they
+/// serve to refuse uses of a freed block. Looks back over a fixed number of
+/// calls, joins, loops and stores.
 pub(in crate::kernel) fn names_before_kept_calls(
     pointer: &Address,
-    held: &ResourceContext,
     assumptions: &PureFactContext,
 ) -> Vec<Address> {
     let Some(read) = pointer.as_loaded_value() else {
@@ -6423,14 +6422,9 @@ pub(in crate::kernel) fn names_before_kept_calls(
                 })
                 .or_else(|| {
                     point.before_store(&|written, width| {
-                        held.member_keeping_access(
-                            cell,
-                            crate::kernel::AccessExtent::Bytes(bytes),
-                            Some((written, width)),
-                            None,
-                            assumptions,
-                        )
-                        .is_some()
+                        !pointers_proven_equal_for_memory_resolution(written, cell, assumptions)
+                            && access_byte_overlap(written, width, cell, bytes, assumptions)
+                                != AccessByteOverlap::Overlaps
                     })
                 })
                 .into_iter()
