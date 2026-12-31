@@ -15871,6 +15871,82 @@ fn work_of_a_call_lent_open_cases(given: usize, blocks: usize, kept: usize) -> u
     )
 }
 
+/// The same where a resource inside the arm owns each block and names it.
+fn work_of_a_call_lent_inner_names(given: usize, blocks: usize, kept: usize) -> usize {
+    work_of_a_call_lent_blocks(
+        given,
+        blocks,
+        kept,
+        |_| String::new(),
+        |_| {
+            let owned: String = (0..blocks)
+                .map(|index| format!("owns blk(b->p{index}, q{index}); "))
+                .collect();
+            format!(
+                "match m {{ Maybe::None => {{ owns *b; }}, Maybe::Some => {{ owns *b; {owned} }}, }}"
+            )
+        },
+    )
+}
+
+/// The work of a call lent a resource that owns a block in one arm, inside
+/// `depth` others, each of which states one more name for it.
+fn work_of_a_call_lent_a_nested_name(depth: usize) -> usize {
+    use crate::instrumentation::{VerificationEvent, collect};
+
+    let levels: String = (0..depth)
+        .map(|level| {
+            let inner = match level {
+                0 => "owns *p; owns allocation(p, 4);".to_owned(),
+                _ => format!("owns level{}(p, q);", level - 1),
+            };
+            format!(
+                "resource level{level}(p: struct item*, q: struct item*) {{ {inner} fact p == q; }}\n"
+            )
+        })
+        .collect();
+    let source = format!(
+        r#"verifying "t.c";
+spec enum Maybe {{ None, Some }}
+{levels}
+resource held(b: struct box*) {{
+    field m: Maybe;
+    field q: struct item*;
+    match m {{
+        Maybe::None => {{ owns *b; }},
+        Maybe::Some => {{ owns *b; owns level{}(b->p, q); }},
+    }}
+}}
+extern void may(struct box* b) {{
+    owns h: held(b);
+}}
+void f(struct box* b) {{
+    owns h: held(b);
+    ensures 0 == 0;
+}} by {{
+    step(may, {{ h: h }});
+    step_until(function.exit);
+    close();
+}}
+"#,
+        depth - 1
+    );
+    let c = "struct item { int v; };\nstruct box { struct item *p; };\nvoid may(struct box *b);\nvoid f(struct box *b) {\n    may(b);\n}\n";
+    let (verified, events) = collect(|| verify_c_sources(&source, &[("t.c", c)]));
+    verified.unwrap_or_else(|error| panic!("depth {depth}: {}", error.message()));
+    events
+        .iter()
+        .filter_map(|event| match event {
+            VerificationEvent::OperationFinished { name, work, .. }
+                if name == "verified call replaced blocks" =>
+            {
+                Some(*work)
+            }
+            _ => None,
+        })
+        .sum()
+}
+
 /// The same with no case, where each field names its block through a witness.
 fn work_of_a_call_lent_witnesses(given: usize, blocks: usize, kept: usize) -> usize {
     let witness = |index| {
@@ -15926,6 +16002,7 @@ fn work_of_a_call_lent_blocks(
     let source = format!(
         r#"verifying "t.c";
 spec enum Maybe {{ None, Some }}
+resource blk(p: struct item*, q: struct item*) {{ owns *p; owns allocation(p, 4); fact p == q; }}
 resource held(b: struct box*) {{
     field m: Maybe;
 {}    {}{}
@@ -15994,6 +16071,30 @@ fn the_names_an_open_case_gives_blocks_cost_what_the_call_is_lent() {
     assert!(
         kept[2] <= kept[0] + kept[0] / 4,
         "the names are looked for in what the call is not lent: {kept:?}"
+    );
+}
+
+#[test]
+fn the_names_resources_inside_a_case_give_cost_what_the_call_is_lent() {
+    let given = [2, 8, 32].map(|size| work_of_a_call_lent_inner_names(size, 1, 0));
+    assert!(
+        given[0] > 0 && given.windows(2).all(|pair| pair[1] <= 5 * pair[0]),
+        "the names grow faster than the resources lent: {given:?}"
+    );
+    let blocks = [2, 8, 32].map(|size| work_of_a_call_lent_inner_names(1, size, 0));
+    assert!(
+        blocks.windows(2).all(|pair| pair[1] <= 5 * pair[0]),
+        "the names grow faster than the resources in the arm: {blocks:?}"
+    );
+    let kept = [2, 8, 32].map(|size| work_of_a_call_lent_inner_names(1, 1, size));
+    assert!(
+        kept[2] <= kept[0] + kept[0] / 4,
+        "the names are looked for in what the call is not lent: {kept:?}"
+    );
+    let depth = [2, 8, 32].map(work_of_a_call_lent_a_nested_name);
+    assert!(
+        depth.windows(2).all(|pair| pair[1] <= 5 * pair[0]),
+        "the names grow faster than the bodies around the block: {depth:?}"
     );
 }
 
