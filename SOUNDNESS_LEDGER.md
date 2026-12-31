@@ -5287,3 +5287,4 @@ generated in resource bodies. Speed not measured.
 - 07:37 (real, 12-31): #8329 opened (separation search, 0cfb548fad; Clippy ok, 688 same). #8328 green, in the queue.
 - 07:42 (real, 12-31): byte step text final (pr-byte-step.md; SECOND = sweep + 23's rerun).
 - 07:50 (real, 12-31): #8330 opened (expansion repair b47b069bdb). p-byte (c1663173d9) clean: Clippy ok, 688 same; opens on 23's word. #8328, #8329 in the queue.
+- 07:58 (real, 12-31): #8328 merged; #8329, #8330 green, in the queue. 7 told to merge master and run 3's sets.
