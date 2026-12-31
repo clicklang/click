@@ -3626,7 +3626,9 @@ resource nested in it a new pointer.
 Two of them never have equal witnesses by their arguments alone
 (`mdtests/two_instances_received_with_equal_arguments_hide_different_pointers_rejected.md`).
 `unfold(r(0))` opens the last one folded or received
-(`mdtests/the_last_folded_of_two_equal_instances_opens_first.md`), and a contract
+(`mdtests/the_last_folded_of_two_equal_instances_opens_first.md`), a call that takes
+`r(0)` or `2 of r(0)` takes the last ones
+(`mdtests/a_call_that_is_lent_a_count_leaves_the_other_units.md`), and a contract
 that names them, `consumes s: r(0); consumes t: r(0);`, lets the proof choose
 (`mdtests/a_name_chooses_which_of_two_equal_instances_opens.md`). A call that
 views one of them can change which is last, so name them where it matters. The same holds

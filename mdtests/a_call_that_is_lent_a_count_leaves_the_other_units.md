@@ -1,13 +1,13 @@
 # A call that is lent a count leaves the pointers of the other units
 
-The caller holds three units and lends two. It keeps the third, folded last,
-so `two` cannot free `d`.
+The caller holds three units and lends two. The call takes the last two
+folded, so it cannot free `a`.
 
 ```c filename=t.c
 void two(void);
 int f(int *a, int *b, int *d) {
     two();
-    return d == 0;
+    return a == 0;
 }
 ```
 

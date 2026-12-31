@@ -12323,8 +12323,9 @@ impl ResourceContext {
     /// and one that opened and folded one of `k` holds `k - 1` beside `1`;
     /// a context only merges them when it normalizes, which consumption
     /// deliberately does not do first. The units are those the consumption
-    /// already selected by key, summed with the family's own pair rule in
-    /// their index order until their total covers `fact`. Memory keeps
+    /// already selected by key, summed with the family's own pair rule until
+    /// their total covers `fact`, the last taken in first, as for one unit
+    /// ([`Self::take_held_instance`]). Memory keeps
     /// its own supplier composition, and a unit with a borrow, support,
     /// projection or witness keeps its identity.
     fn consume_fact_from_merged_units(
@@ -12341,7 +12342,7 @@ impl ResourceContext {
         let mut merged: Option<ResourceFact> = None;
         let mut used = Vec::new();
         let mut seen = BTreeSet::new();
-        for &entry in candidates {
+        for &entry in candidates.iter().rev() {
             crate::instrumentation::record_deterministic_work(1);
             let unit = self.fact(entry);
             if !seen.insert(entry)
