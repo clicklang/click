@@ -10,7 +10,10 @@ void absent(int *p, int n, int count) { }
 ```click
 verifying "quantity.c";
 resource cell(p: int32*) { owns *p; }
-resource bundle(p: int32*, n: int32) { owns n of cell(p); }
+resource bundle(p: int32*, n: int32) {
+    owns n of cell(p);
+    fact n == 0 or n == 1;
+}
 resource guarded(p: int32*, n: int32) {
     if n > 0 { owns n of cell(p); }
 }

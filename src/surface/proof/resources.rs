@@ -1737,8 +1737,7 @@ fn record_observed_composite_surface_facts<F: ResourcePureFacts>(
         &available_pure_facts
             .assumptions()
             .clone()
-            .assume_entry_clause_spans()
-            .assume_held_resource_domains(),
+            .project_held_resource_body(),
     )?;
     for (contained, lowered) in clauses.iter().zip(children) {
         if matches!(contained, ResourceClause::Iterated(_)) {
