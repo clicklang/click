@@ -5359,3 +5359,4 @@ generated in resource bodies. Speed not measured.
 - 19:58 (real, 12-31): 23's fix of 596 = 4b32f43917 (claude/soundness-23-enum-field-drop), read, my checks running on master f09ce07813; text pr-enum-field-drop; costs one fold line where a drop was ignored.
 - 20:13 (real, 12-31): PR #8341 = fix of 596 (Clippy 0, sweep clean), auto-merge on. Memcpy's prerequisite #8340 merged. 14: last full round after 4 repaired failures; 9 of 1,524 both-refused now accepted (2 correct, 7 only by the freed value): give those 7 to 23 for the comparison rule.
 - 20:31 (real, 12-31): #8341 merged (row 596 closed), master 0dd05ec389. Waiting: 14's 594 fix (last round).
+- 20:42 (real, 12-31): 23's baseline attack for the comparison rule (1,638 C, 258 C++, 238 proof attempts; tracking off): no false result but the let hole (594). Waits for hashes of 14 and Memcpy. Asked it to try p == q with provenance against the C comparison.
