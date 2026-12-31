@@ -435,7 +435,17 @@ states its authority itself, and nothing is derived for it: `views
 parent.right` on a `&mut Pair` promises the caller the field is not written.
 `owns` through a shared reference is refused. A trait method, an explicit
 `extern` or `contract` declaration and a reference to a struct containing a
-box, pointer or array keep their written clauses. Click specializes a generic
+box, pointer or array keep their written clauses. Click trusts an
+`extern fn`, so it must have a clause naming each owning value it takes: a
+`Box`, `Vec`, owning enum or struct, or a type parameter without a `Copy`
+bound. Without one the caller would keep what it moved. Write
+`consumes Box<u64>(b);`, or for a struct with a destructor contract a clause
+at each owning field
+([`extern-owned-arguments`](https://github.com/clicklang/click/blob/master/tests/fixtures/rust-verification/extern-owned-arguments/handover.click)).
+A generic `extern fn` cannot take such a struct by value, since
+`consumes T(x);` states nothing about its fields; a verified generic function
+can.
+Click specializes a generic
 function's transfers at the type arguments of each call.
 Lifetimes may be written or
 left out, `fn pick<'a>(value: &'a u32) -> u32`; the contract does not use
