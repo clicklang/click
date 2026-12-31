@@ -74,7 +74,7 @@ pub(super) fn needs_distribution(goal: &SyntaxProposition) -> bool {
 impl<'a> crate::surface::proof::ProofSearch<'a> {
     pub(in crate::surface::proof) fn apply_specialized_composition(
         proof: &Proof<'a>,
-        plan: &SpecializedCompositionPlan,
+        plan: &SpecializedCompositionPlan<(Proposition, SyntaxProposition)>,
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("apply_specialized_composition");
@@ -122,21 +122,20 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 result,
             } => (vec![*finite], result, false),
             SignedDefined { width, .. } => {
-                let premises = proof.cite_premises(&plan.premises, "interval premise")?;
+                let premises = plan.premises.iter().map(CitedPremise::from_pair).collect();
                 return Self::try_signed_definedness_bounds(proof, *width, premises);
             }
         };
         let Some(premises) = indices
             .iter()
-            .map(|i| plan.premises.get(*i).cloned())
+            .map(|i| plan.premises.get(*i).map(CitedPremise::from_pair))
             .collect::<Option<Vec<_>>>()
         else {
             return Ok(None);
         };
         if matches!(node, PointerTranslation { .. }) {
-            return Self::try_pointer_translation_using(proof, &premises);
+            return Self::try_pointer_translation_using(proof, &CitedPremise::spellings(&premises));
         }
-        let premises = proof.cite_premises(&premises, "planned premise")?;
         if matches!(node, UnsignedSumBound { .. }) {
             return Self::try_widened_unsigned_sum_using(proof, &premises);
         }
