@@ -10582,9 +10582,9 @@ fn synthesize_resource_argument(
     {
         return Some(result);
     }
-    if let Some(member) = retained
-        .and_then(|value| value.value().pointer())
-        .and_then(|pointer| synthesize_member_array_pointer(pointer, parameter_binding, state))
+    if let Some(member) = arguments
+        .pointer(index)
+        .and_then(|pointer| synthesize_resource_member_pointer(pointer, parameter_binding, state))
     {
         return Some(member);
     }
@@ -12132,10 +12132,10 @@ fn synthesize_member_array_range(
     None
 }
 
-/// A pointer to a whole scalar array member of a struct the call names, as
-/// `p->data` decays to one: the member's bounds are the pointer's own, which
-/// a byte offset from `p` would not carry.
-fn synthesize_member_array_pointer(
+/// A resource argument can name a member directly, as in `&p->value`, or
+/// through array decay, as in `p->data`. Both keep the member's own bounds
+/// which a byte offset from `p` would discard.
+fn synthesize_resource_member_pointer(
     pointer: &crate::kernel::Pointer,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
@@ -12154,13 +12154,17 @@ fn synthesize_member_array_pointer(
                 .shared_element_index_from_base_with_width(&owner.pointer, 1)?
                 .operand_view()
                 .word32_constant()?;
-            let (name, field) = owner.layout.fields().iter().find(|(_, field)| {
+            if let Some((name, field)) = owner.layout.fields().iter().find(|(_, field)| {
                 field.offset_bytes() == offset
                     && field.byte_width() == width
                     && scalar_array_field_element_type(field)
                         .is_some_and(|element| element.ptr() == pointer.program_type())
-            })?;
-            Some(scalar_array_member_place(&owner.base, name, field, field.offset()).1)
+            }) {
+                return Some(scalar_array_member_place(&owner.base, name, field, field.offset()).1);
+            }
+            synthesize_member_address_in(pointer.address(), width, pointer.program_type(), || {
+                [owner]
+            })
         })
 }
 
