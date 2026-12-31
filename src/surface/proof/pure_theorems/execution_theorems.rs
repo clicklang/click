@@ -426,7 +426,8 @@ pub(super) fn verify_execution_theorem(
     // entry model fields read as `old(k.revision)` like a verified
     // function's own binders.
     crate::surface::lowering::register_entry_model_fields(&block);
-    let claims = function_claims(&block);
+    let safety = implicit_safety_clause();
+    let (claims, _) = function_claims(&block, &safety);
     let verified = prove_claims_by_grouped_script(
         None,
         "",

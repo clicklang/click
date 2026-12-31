@@ -2,6 +2,73 @@
 use super::*;
 
 #[test]
+fn unconditional_program_predicates_check_only_their_receiver_and_its_bindings() {
+    use crate::instrumentation::measure_deterministic_work;
+    use SyntaxTerm as T;
+    let _session = crate::kernel::VerificationSession::enter();
+    let word = ClickType::Program(InterfaceType::UInt32);
+    let mut costs = Vec::new();
+    for size in [16, 64, 256] {
+        let mut types = ConstructorTypes::new([], [], [], []);
+        let declarations = Arc::get_mut(&mut types.declarations).unwrap();
+        let member = "Release::valid";
+        declarations.predicates.insert(
+            member.into(),
+            Signature {
+                forwards_members: false,
+                type_parameters: vec!["T".into()],
+                parameters: vec![ClickType::Parameter("T".into())],
+                result: Some(ClickType::Program(InterfaceType::Bool)),
+            },
+        );
+        let projections = Arc::make_mut(&mut Arc::make_mut(&mut declarations.bounds).projections);
+        for index in 0..size {
+            projections.insert(
+                format!("op{index}"),
+                bounds::preconditions::Projection {
+                    member: member.into(),
+                    receiver: "x".into(),
+                    body: None,
+                },
+            );
+        }
+        types.enter_declaration(
+            (0..size).map(|i| (format!("x{i}"), word.clone())),
+            &NO_TYPE_BOUNDS,
+        );
+        let check = |arg| {
+            let mut args = CallArguments::typed(Box::new([word.clone()]), vec![arg]);
+            types.projection("op0", &mut args)
+        };
+        let sum = |name: &str| {
+            T::Add(
+                Box::new(T::Binding(name.into())),
+                Box::new(T::IntegerLiteral("1".into())),
+            )
+        };
+        let (result, work) = measure_deterministic_work(|| check(sum("x0")));
+        assert!(result.unwrap().is_some());
+        costs.push(work);
+        assert!(check(sum("missing")).is_err());
+        assert!(check(T::Add(Box::new(bool_literal(false)), Box::new(sum("x0")))).is_err());
+        // The condition is constant, but both branches need the domain
+        // supplied by the explicit argument of the member.
+        assert!(
+            check(T::If {
+                condition: Box::new(bool_truth(bool_literal(true))),
+                then_branch: Box::new(T::Binding("x0".into())),
+                else_branch: Box::new(bool_literal(false)),
+            })
+            .is_err()
+        );
+    }
+    assert!(
+        costs[0] > 0 && costs.windows(2).all(|pair| pair[0] == pair[1]),
+        "{costs:?}"
+    );
+}
+
+#[test]
 fn inferred_sums_and_aliases_validate_in_source_order() {
     let _session = crate::kernel::VerificationSession::enter();
     let mut costs = Vec::new();
@@ -50,6 +117,7 @@ fn machine_context_resolves_only_the_selected_calls_and_restores_shadowed_types(
         let mut types = ConstructorTypes::new([], [], [], []);
         let functions = &mut Arc::get_mut(&mut types.declarations).unwrap().functions;
         let signature = || Signature {
+            forwards_members: false,
             type_parameters: vec!["T".into()],
             parameters: vec![ClickType::Parameter("T".into())],
             result: Some(ClickType::Parameter("T".into())),
@@ -116,6 +184,7 @@ fn deferred_arithmetic_uses_only_the_selected_arguments_and_lexical_types() {
         let functions = &mut Arc::get_mut(&mut types.declarations).unwrap().functions;
         let parameter = ClickType::Parameter("T".into());
         let signature = |arity| Signature {
+            forwards_members: false,
             type_parameters: vec!["T".into()],
             parameters: vec![parameter.clone(); arity],
             result: Some(parameter.clone()),

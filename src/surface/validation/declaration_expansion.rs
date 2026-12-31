@@ -1228,9 +1228,9 @@ fn expand_declarations(
             .clone()
             .flat_map(ClickFile::click_function_definitions),
         visible.clone().flat_map(ClickFile::predicate_definitions),
-        visible.flat_map(ClickFile::theorem_definitions),
+        visible.clone().flat_map(ClickFile::theorem_definitions),
     )
-    .with_bounds(&file, imports);
+    .with_bounds(&file, imports, visible);
     let resource_definitions = DeclaredResourceScope {
         family_rules,
         definitions: resource_definitions.into(),
@@ -1859,6 +1859,8 @@ fn expand_declared_resource_tactic(
     resource_definitions: &DeclaredResourceScope,
 ) -> Result<ProofTactic, ClickError> {
     match tactic {
+        ProofTactic::Readings(readings) => readings
+            .map(|reading| expand_declared_resource_tactic(reading.clone(), resource_definitions)),
         tactic @ (ProofTactic::ApplyTheorem(_)
         | ProofTactic::Witness(_)
         | ProofTactic::ApplyInduction { .. }
@@ -3435,9 +3437,15 @@ fn expand_declared_resource_proposition_one(
             )?),
         }),
         SyntaxProposition::PredicateCall { name, arguments } => {
-            let arguments = arguments.try_map_values(|argument| {
+            let mut arguments = arguments.try_map_values(|argument| {
                 expand_declared_resource_expression(argument, resource_definitions)
             })?;
+            if let Some(guard) = resource_definitions
+                .constructors
+                .projection(&name, &mut arguments)?
+            {
+                return expand_proposition_as(guard, resource_definitions, kind);
+            }
             resource_definitions
                 .constructors
                 .resolve_predicate(kind, name, arguments)
@@ -4128,6 +4136,12 @@ fn expand_declared_resource_expression_children(
         }
         SyntaxTerm::Call { name, arguments } => {
             let mut arguments = arguments.try_map_values(recurse)?;
+            if let Some(guard) = resource_definitions
+                .constructors
+                .projection(&name, &mut arguments)?
+            {
+                return recurse(proposition_bool_value(guard).map_err(ClickError::new)?);
+            }
             resource_definitions.constructors.resolve_call(
                 CallKind::Function,
                 &name,

@@ -7445,6 +7445,29 @@ pub(in crate::surface) fn describe_operator_kind(
     }
 }
 
+/// The pointer written in `load<T>(p)`. An array's own bounds are implied by
+/// its type: the parser narrows `load<T[N]>(p)` to the array. The type alone
+/// does not size a struct element.
+fn typed_load_address(pointer: &SyntaxTerm, value_type: ProgramType) -> &SyntaxTerm {
+    match pointer {
+        SyntaxTerm::CUnary {
+            operand,
+            op:
+                CUnaryOp::Subobject {
+                    width,
+                    record: None,
+                },
+        } if matches!(value_type, ProgramType::Array(..))
+            && value_type
+                .checked_byte_width()
+                .is_none_or(|bytes| bytes == *width) =>
+        {
+            operand
+        }
+        _ => pointer,
+    }
+}
+
 /// The type argument `T` of a typed load `load<T>(p)`, as the parser reads
 /// it back: the C type in Click's spelling, `volatile` for a volatile
 /// access, and `const` for a pointer whose pointee is `const`.
@@ -9055,9 +9078,16 @@ fn describe_expression_in_context(
         } => format!(
             "load<{}>({})",
             typed_load_type_argument(*value_type, *volatile, *pointee_constant),
-            describe_contract_expression_grouping_casts(pointer, false)
+            describe_contract_expression_grouping_casts(
+                typed_load_address(pointer, *value_type),
+                false
+            )
         ),
         SyntaxTerm::CUnary { operand, op } => {
+            let operand = match op {
+                CUnaryOp::TypedLoad(shape) => typed_load_address(operand, shape.value_type),
+                _ => operand.as_ref(),
+            };
             // load<T>(...) already delimits the entire pointer cast.
             let operand = describe_contract_expression_grouping_casts(
                 operand,

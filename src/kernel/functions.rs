@@ -5937,6 +5937,13 @@ fn execute_verified_function_applications_with_suspension(
                 .map(ExecutionPureFact::certified),
             );
         }
+        if let Some(returned) = result.pointer()
+            && let Some(added) = facts.appended_since(&before_bodies)
+        {
+            for (result, other) in equal_to_result(returned.address(), &added) {
+                post_state.note_returned_pointer(&result, &other);
+            }
+        }
         // A fold the call takes and gives nothing back for may have been freed
         // with it, whichever arm it was in. The ensures may show that a fold it
         // gives back is empty.
@@ -13105,8 +13112,9 @@ mod given_up_folds;
 pub(in crate::kernel) use given_up_folds::{
     AllocationsByAddress, KeptByLoop, allocations_given_up, at_equal_fields, blocks_by_case,
     blocks_held, blocks_left_unowned, blocks_no_owner_may_hide, blocks_not_shown_held,
-    blocks_of_folds, blocks_others_may_free, describe_after_marks, folds_given_back,
-    held_with_given, owns_only_definite_blocks, with_fold_facts, with_other_names,
+    blocks_of_folds, blocks_others_may_free, describe_after_marks, equal_to_result,
+    folds_given_back, held_with_given, owns_only_definite_blocks, with_fold_facts,
+    with_other_names,
 };
 mod heap_retirement;
 pub(in crate::kernel) use heap_retirement::{
@@ -18458,7 +18466,32 @@ pub(super) fn bind_composite_witnesses_with_held(
         assumptions,
         None,
         None,
+        None,
     )
+}
+
+/// The witnesses that [`bind_composite_witnesses_with_held`] finds no pointer
+/// for, neither from a recorded word nor from a held child, and so names
+/// afresh. For the message of a fold that needs one of them.
+pub(super) fn undetermined_composite_witnesses(
+    definition: &CompositeResourceDefinition,
+    arguments: &[AlgebraicValue],
+    state: &mut ExecutionState,
+    held: &ResourceContext,
+    assumptions: &PureFactContext,
+) -> Vec<String> {
+    let mut undetermined = Vec::new();
+    let _ = bind_composite_witness_values(
+        definition,
+        arguments,
+        state,
+        Some(held),
+        assumptions,
+        None,
+        None,
+        Some(&mut undetermined),
+    );
+    undetermined
 }
 
 pub(super) struct AnonymousResourceWitness {
@@ -18492,6 +18525,7 @@ fn bind_composite_witness_values(
     assumptions: &PureFactContext,
     instance_scope: Option<(&ResourceInstance, Option<ResourceOccurrenceId>)>,
     mut anonymous: Option<&mut Vec<AnonymousResourceWitness>>,
+    mut undetermined: Option<&mut Vec<String>>,
 ) -> Option<Vec<ProgramValue>> {
     if definition.witnesses().is_empty() {
         return Some(Vec::new());
@@ -18544,6 +18578,11 @@ fn bind_composite_witness_values(
                     held_child_witness(definition, witness.name(), arguments, held, assumptions)
                 })
             });
+        if origin.is_none()
+            && let Some(undetermined) = undetermined.as_deref_mut()
+        {
+            undetermined.push(witness.name().to_owned());
+        }
         // A witness with no recorded origin is named by the content of the
         // instance that introduces it: the definition, the witness position,
         // the argument values, and the word's own value term. The word term
@@ -19736,6 +19775,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             None,
             &witness_assumptions,
             Some((instance, occurrence)),
+            None,
             None,
         )
         .ok_or("could not bind the instance body's witnesses")?
@@ -21099,6 +21139,7 @@ fn construct_composite_resource_body_with_source(
         None,
         matches!(&source_kind, CompositeBodySource::Opening { .. })
             .then_some(&mut anonymous_witnesses),
+        None,
     )
     .ok_or_else(|| internal("could not bind the resource witnesses"))?;
     let mut budget = ExecutionBudget::beside_live_state();

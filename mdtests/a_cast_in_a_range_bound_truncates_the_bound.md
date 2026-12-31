@@ -1,14 +1,13 @@
 # A cast in a range bound truncates the bound
 
 `bytes[0..length as int32]` is legal and means what it says: the range up to
-the length truncated to 32 bits, read through 32-bit indices. The C reads
-`bytes[index]` at the 64-bit index, which that range is not shown to hold,
-even with the length known to fit: an index is never narrowed to meet a
-range. This is the rule for a cast in a place,
-`a_cast_in_a_place_reads_the_truncated_index.md`.
+the length truncated to 32 bits. `length <= 2147483647` says the truncation
+changes nothing, so the range holds every byte below `length`. The C reads
+`bytes[index]` at the 64-bit index, and `index < length` puts that byte in
+the range. The index is compared as the integer it is, never narrowed.
 
-Write the bound as the C has it, as
-`a_64_bit_range_needs_no_bound_on_its_length.md` does.
+Without the bound on `length` the read is refused, as
+`a_cast_range_bound_must_be_shown_to_cover_the_read.md` shows.
 
 ```c filename=a_cast_in_a_range_bound_truncates_the_bound.c
 unsigned char read(const unsigned char *bytes, unsigned long length, unsigned long index) {
@@ -27,5 +26,5 @@ uint8 read(const uint8* bytes, uint64 length, uint64 index) {
 ```
 
 ```expect
-fail: pointer arithmetic left the pointed-to object
+pass
 ```

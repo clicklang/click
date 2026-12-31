@@ -1017,6 +1017,9 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize, follow
     match tactic {
         // A synthetic tactic was never written; it prints as what it wraps.
         ProofTactic::Synthetic(inner) => write_tactic(output, inner, indent, followed),
+        ProofTactic::Readings(readings) => {
+            write_tactic(output, readings.written(), indent, followed);
+        }
         ProofTactic::PointLet { name, point } => line(
             output,
             &prefix,

@@ -14,17 +14,13 @@ int answer(void) {
 ```
 
 ```click
-import click::bytes;
 verifying "copy.c";
 
 int32 answer() {
     ensures result == 5;
 } by {
     step_until(call(memcpy, 0).entry);
-    apply(bytes::decode_signed(&y));
-    have defined((&y)[0]) by { close(); }
     step();
-    apply(bytes::decode_signed(&x));
     have defined((&x)[0]) by { close(); }
     step();
     close();

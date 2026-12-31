@@ -356,7 +356,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         // the two operands of the equality in the current proof context.
         let spelling = if self.proof.named_fact(&premise.spelling).is_some() {
             self.proof
-                .structural_goal_spelling(&premise.kernel)
+                .structural_proposition_candidate(&premise.kernel)
                 .ok_or_else(|| {
                     self.proof
                         .step_error("cannot spell the cited equality as a rewrite here")

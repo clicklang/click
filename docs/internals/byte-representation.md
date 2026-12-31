@@ -112,8 +112,22 @@ have defined((&y)[0]) by { close(); }
 ```
 
 The two snapshots are equal, so the values are, and so is what was written.
-`close()` does not apply these laws; the proof names them. The scalar, struct,
-byte range and borrowed cases are in
+`close()` applies them for one value at a constant position. For
+`defined(b.value)` or `b.value == v` it finds a fact
+`representation(b, 0, n) == representation(a, 0, n)`, proves the same of the
+value in `a`, and writes the laws, so a proof can leave them out
+([`close_follows_a_copied_value_to_its_source.md`](https://github.com/clicklang/click/blob/master/mdtests/close_follows_a_copied_value_to_its_source.md)).
+The equality may come from any call or clause. The proof names the laws for:
+
+- a range, or a position that is not constant;
+- a pointer's value (its `defined` is found), a promoted value such as
+  `b.tag as int32`, and the types below that have no law;
+- a value the block's other bytes were written around after the copy;
+- a local copied into whole and then read, and a struct the function returns
+  initialized: state `have defined(...) by { close(); }` for the local or for
+  each field, since neither check asks `close()`.
+
+The scalar, struct, byte range and borrowed cases with the laws written out are in
 [the regression for any function](https://github.com/clicklang/click/blob/master/mdtests/any_function_can_copy_bytes_like_memcpy.md),
 and [the members of a struct](https://github.com/clicklang/click/blob/master/mdtests/decode_reads_the_members_of_a_copied_struct.md)
 have their own.

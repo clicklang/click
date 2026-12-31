@@ -1,5 +1,6 @@
 use super::prelude::*;
 
+pub(in crate::kernel) mod byte_position;
 mod byte_view;
 pub(super) mod expression;
 mod retained_expression;

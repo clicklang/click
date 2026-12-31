@@ -954,7 +954,7 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                 operator: ComparisonOperator::Equal,
                 right,
             }) = input
-                .structural_goal_spelling(original_goal)
+                .structural_proposition_candidate(original_goal)
                 .as_ref()
                 .and_then(integer_composition::canonical_surface)
             else {

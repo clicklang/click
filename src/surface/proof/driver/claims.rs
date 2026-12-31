@@ -246,7 +246,7 @@ fn deferred_binding_scope_ends(tactics: &[ProofTactic]) -> BTreeMap<usize, usize
             }
             *position += 1;
             if matches!(
-                tactic,
+                tactic.written(),
                 ProofTactic::Open(_)
                     | ProofTactic::If(_)
                     | ProofTactic::Cases(_)
@@ -2568,7 +2568,7 @@ fn entry_type_resource_split(
 pub(super) fn with_implicit_tail(tactics: &[ProofTactic]) -> (Vec<ProofTactic>, bool) {
     let mut tactics = tactics.to_vec();
     let ends_linearly = !matches!(
-        tactics.last(),
+        tactics.last().map(ProofTactic::written),
         None | Some(
             ProofTactic::ImplicitSolve
                 | ProofTactic::Match(_)

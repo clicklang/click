@@ -1203,19 +1203,15 @@ impl MemoryStateLabels {
         variable: Variable,
         term: &AlgebraicTerm,
     ) -> Option<String> {
-        use crate::kernel::ResourceFieldValue;
         let holder = self.model_field_origin(variable)?.current_holder();
         let instance = self
             .current_state
             .as_ref()?
             .resource_instance_fields(holder.identity)?;
-        let held = match instance.fields().get(holder.field_index)? {
-            ResourceFieldValue::Algebraic(value) => value,
-            ResourceFieldValue::Program(crate::kernel::ProgramValue::Parameter(value)) => {
-                value.as_ref()
-            }
-            _ => return None,
-        };
+        let held = instance
+            .fields()
+            .get(holder.field_index)?
+            .as_algebraic_term()?;
         if held != term {
             return None;
         }

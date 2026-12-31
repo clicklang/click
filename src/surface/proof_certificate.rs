@@ -630,7 +630,7 @@ impl ProofStep {
     }
 
     pub(super) fn from_validated_tactic(tactic: &ProofTactic) -> Self {
-        match tactic {
+        match tactic.written() {
             ProofTactic::CloseInvariantsBy(body) => {
                 Self::CloseInvariantsBy(Box::new(ProofCertificate::from_validated_steps(
                     body.iter().map(Self::from_validated_tactic).collect(),
@@ -1482,6 +1482,7 @@ pub(super) fn validate_certificate_tactics(
     path: &mut Vec<CertificatePathSegment>,
 ) -> Result<(), CertificateError> {
     for (index, tactic) in tactics.iter().enumerate() {
+        let tactic = tactic.written();
         path.push(CertificatePathSegment::Tactic(index));
         // Preserve the parser/source compatibility of arithmetic using in
         // preplanned pure certificates; interactive proof-object execution
