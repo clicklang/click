@@ -437,6 +437,10 @@ them may have freed counts as freed
 `mdtests/a_pointer_stays_usable_after_a_loop_that_keeps_its_block_on_its_way_out.md`,
 `mdtests/a_loop_may_replace_a_block_on_its_way_out.md`,
 `mdtests/a_loop_that_frees_a_list_may_have_two_ways_out.md`).
+If the resource has a field that holds the pointer, the refusal gives the invariant to
+state when no pass replaces the block
+(`mdtests/a_use_after_a_loop_names_the_invariant_that_keeps_its_block.md`,
+`mdtests/a_loop_that_states_it_keeps_a_block_leaves_its_pointer_usable.md`).
 
 A pointer read from a cell is still followed to its block when the cell was
 inside a folded resource that later calls were not given. When `b->p` is freed,

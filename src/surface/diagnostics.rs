@@ -1724,6 +1724,75 @@ pub(in crate::surface) fn describe_undefined_behavior_condition_site(
     ))
 }
 
+/// For a use of a freed pointer, the note that a loop the path went through may
+/// have replaced the block, or nothing. It says which resource held the block
+/// where the loop was entered and the invariant that says no pass replaces it.
+///
+/// The recorded points tell whether a loop did: its exit has the block as
+/// possibly freed and its entry does not.
+pub(in crate::surface) fn describe_block_a_loop_may_have_replaced(
+    state: &ExecutionState,
+    statement: &ProgramStatement,
+    assumptions: &crate::kernel::PureFactContext,
+    kind: &crate::kernel::UndefinedBehavior,
+    recorded: &RecordedStates,
+    function: &crate::kernel::ProgramFunction,
+    binding: ParameterBinding<'_>,
+) -> String {
+    let note = || {
+        if *kind != crate::kernel::UndefinedBehavior::FreedPointerUse {
+            return None;
+        }
+        let site = crate::kernel::locate_undefined_behavior(state, statement, assumptions, kind)?;
+        let crate::kernel::UndefinedBehaviorSite::Expression(site) = site else {
+            return None;
+        };
+        let (used, address) = crate::kernel::locate_freed_pointer(state, &site, assumptions)?;
+        let freed_at = |state| crate::kernel::is_known_freed_at(state, &address, assumptions);
+        recorded.keys_newest_first().find_map(|selector| {
+            let ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                region: CodeRegionRef::Loop(index),
+                kind: ProgramPointKind::Exit,
+            }) = selector
+            else {
+                return None;
+            };
+            let point = |kind| {
+                ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                    region: CodeRegionRef::Loop(*index),
+                    kind,
+                })
+            };
+            let entry = recorded.get(&point(ProgramPointKind::Entry))?;
+            if freed_at(entry) || !freed_at(recorded.get(selector)?) {
+                return None;
+            }
+            let (held, instance, field) = crate::kernel::owned_field_holding(
+                entry,
+                &address,
+                function.composite_resource_definitions(),
+                assumptions,
+            )?;
+            let before = recorded.scope_binder_at(&point(ProgramPointKind::Entry), instance)?;
+            let inside = recorded.scope_binder_at(&point(ProgramPointKind::Head), instance)?;
+            let held = crate::surface::proof_diagnostics::render::render_resource_fact_diagnostic(
+                held, binding,
+            );
+            let held = held
+                .strip_prefix("owns ")
+                .filter(|held| !held.contains('\n'));
+            Some(format!(
+                "\n  note: the loop before this may have replaced the block in `{}`, which \
+                 `{}` was read from; if no pass does, state it in the loop: \
+                 invariant {inside}.{field} == at(loop({index}).entry, {before}.{field});",
+                held.unwrap_or(before),
+                without_enclosing_parentheses(&describe_program_expression(used)),
+            ))
+        })
+    };
+    note().unwrap_or_default()
+}
+
 fn describe_located_undefined_behavior(
     site: Option<crate::kernel::UndefinedBehaviorSite>,
 ) -> String {
