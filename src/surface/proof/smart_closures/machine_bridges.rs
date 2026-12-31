@@ -335,51 +335,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
         // Only the goal's operations need identities; unrelated cited
         // expressions must not introduce extra overflow obligations.
         let identities = operation_identities(machine_observations(goal, &[]));
-        let observed = observed_native_surface_comparison(goal, surface);
-        let mut written = written_integer_observations(
-            premises
-                .iter()
-                .map(|premise| &premise.spelling)
-                .chain(std::iter::once(&observed)),
-        );
-        // A returned scalar can name the entire sum without writing either
-        // widening. Raise its two operands from the retained program state.
-        // No read identities, program points, or version points are changed.
-        if let Some(view) = input.premise_fixed_state_view() {
-            let _recorded = super::super::surface_synthesis::SynthesisRecordedPointsScope::enter(
-                view.fixed_state.recorded_states,
-            );
-            let query = crate::kernel::machine_integer::comparison::comparison_field_view(
-                condition.producer_view(),
-                true,
-            )
-            .expect("recognized widened sum comparison");
-            let (_, _, operands) = query.operands[0]
-                .operand_view()
-                .binary()
-                .expect("recognized widened sum operation");
-            for operand in operands {
-                let operand = operand.retain(MachineIntegerType::Int64);
-                let root = operand.shared_operand().ok_or_else(|| {
-                    input.step_error("widened unsigned sum operand has no shared term")
-                })?;
-                let source = super::super::surface_synthesis::raise_kernel_term(
-                    root,
-                    view.parameter_binding,
-                    view.fixed_state.state,
-                    &BTreeMap::new(),
-                )
-                .ok_or_else(|| {
-                    input.step_error(
-                        "cannot raise a widened unsigned sum operand from its retained source",
-                    )
-                })?;
-                written.push(observe(source));
-            }
-        }
         let identities = identities.iter().collect::<Vec<_>>();
         let Ok((proof, established)) =
-            Self::prove_operation_identities(input, &identities, &written, Some(premises))?
+            Self::prove_operation_identities(input, &identities, Some(premises))?
         else {
             return Ok(None);
         };
