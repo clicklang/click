@@ -4744,6 +4744,7 @@ fn execute_program_loop_exit_paths(
                 // The head already accounts for these writes, and the exit's
                 // record starts there or at a resource they cannot reach.
                 state.continue_held_since(&exit);
+                state.keep_witness_names_of(&exit);
             }
         }
     }
@@ -6383,6 +6384,11 @@ pub(super) fn prepare_loop_top_state(
                 top_state.maybe_freed.insert(block, mark);
             }
         }
+    }
+    // The body holds nothing outside the loop's declarations, so a loop that
+    // declares only resources with no body leaves the others as they are.
+    if !resource_specs.is_empty() && !resource_specs.iter().any(crate::kernel::may_fold_a_body) {
+        top_state.keep_witness_names_of(entry_state);
     }
     if statement_may_write_memory(entry_state, body) {
         let mut resources = top_state.resources().clone();

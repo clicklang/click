@@ -118,6 +118,8 @@ pub(crate) struct StepLog {
     only_nonstatic_stores: bool,
     preserves_external_storage: bool,
     preserves_external_arrays: bool,
+    // Every step in this batch is one `keeps_folded_resources` lists.
+    keeps_folded_resources: bool,
 }
 
 /// The end of a log that only finishes a call: changes to allocation claims,
@@ -251,6 +253,10 @@ impl StepLog {
             MemoryDerivation::ContractAllocationClaimsChanged { .. }
         )
         .then(|| earlier_claims.unwrap_or_else(|| step.base().clone()));
+        let keeps_folded_resources = keeps_folded_resources(&step)
+            && previous
+                .as_ref()
+                .is_none_or(|old| old.keeps_folded_resources);
         Arc::new(Self {
             step,
             produced,
@@ -263,6 +269,7 @@ impl StepLog {
             only_nonstatic_stores,
             preserves_external_storage,
             preserves_external_arrays,
+            keeps_folded_resources,
         })
     }
 
@@ -311,6 +318,28 @@ impl StepLog {
         std::iter::successors(Some(self), |log| log.previous.as_deref())
             .map(|log| (log.step.as_ref(), &log.produced))
     }
+}
+
+/// Whether a folded resource is still the one it was before the step. A step
+/// not listed stands for code that may have replaced it, so it renews the
+/// witness names ([`WitnessNames`]).
+fn keeps_folded_resources(step: &MemoryDerivation) -> bool {
+    matches!(
+        step,
+        MemoryDerivation::Store { .. }
+            | MemoryDerivation::RepresentationWrite { .. }
+            | MemoryDerivation::BlockDeclared { .. }
+            | MemoryDerivation::HeapAllocated { .. }
+            | MemoryDerivation::HeapAllocationPending { .. }
+            | MemoryDerivation::HeapAllocationFailed { .. }
+            | MemoryDerivation::ContractAllocationClaimsChanged { .. }
+            | MemoryDerivation::ContractAllocationRetired { .. }
+            | MemoryDerivation::HeapFreed { .. }
+            | MemoryDerivation::ObjectInitializationRecorded { .. }
+            | MemoryDerivation::CellsForgotten { .. }
+            | MemoryDerivation::CellObserved { .. }
+            | MemoryDerivation::LocalLifetimeEnded { .. }
+    )
 }
 
 /// Whether one recorded step leaves all caller-supplied storage unchanged.
@@ -468,6 +497,8 @@ pub(super) struct PointNode {
     /// Start of the single-predecessor suffix whose writes are all
     /// direct and non-static. This is a path identity, never a memory id.
     nonstatic_origin: ProgramPointId,
+    /// The witness names the path arrived with ([`PathLink::witnesses_since`]).
+    witnesses: Option<Arc<WitnessNames>>,
     /// The number of points before this one on its longest path from the
     /// path's start: one more than its deepest predecessor. A walk back
     /// toward an ancestor stops once it reaches the ancestor's depth.
@@ -752,7 +783,7 @@ impl ArrayBlockVersions {
             generation: node.id,
             static_entry: Some(ReadVersionPoint {
                 point: node.id,
-                view: path.1.clone(),
+                view: path.1.view(),
                 memory: memory.clone(),
             }),
             writes: PersistentMap::default(),
@@ -975,7 +1006,113 @@ pub(in crate::kernel) mod session_nodes {
 /// It is not part of a state's equality, hashing or order: two states are
 /// equal when they hold the same things, wherever each was reached.
 #[derive(Clone, Default)]
-pub struct PathLink(Option<ProgramPointId>, IndexedView, EntrySetup);
+pub struct PathLink(Option<ProgramPointId>, LinkView, Option<Arc<WitnessNames>>);
+
+/// A link's [`IndexedView`] and [`EntrySetup`], packed: every read term holds
+/// its link inline, and as two enums they would pad it past what it may hold.
+#[derive(Clone, Copy, Default)]
+struct LinkView {
+    materialized: (u32, u32),
+    storage: u32,
+    view: ViewTag,
+    setup: SetupTag,
+}
+
+#[derive(Clone, Copy, Default)]
+enum ViewTag {
+    #[default]
+    Recorded,
+    Materialized,
+    Unverified,
+}
+
+#[derive(Clone, Copy, Default)]
+enum SetupTag {
+    #[default]
+    Closed,
+    Open,
+    OpenWithStorage,
+    Seeded,
+}
+
+impl LinkView {
+    fn view(self) -> IndexedView {
+        match self.view {
+            ViewTag::Recorded => IndexedView::Recorded,
+            ViewTag::Materialized => IndexedView::Materialized(self.materialized),
+            ViewTag::Unverified => IndexedView::Unverified,
+        }
+    }
+
+    fn set_view(&mut self, view: IndexedView) {
+        (self.view, self.materialized) = match view {
+            IndexedView::Recorded => (ViewTag::Recorded, (0, 0)),
+            IndexedView::Materialized(view) => (ViewTag::Materialized, view),
+            IndexedView::Unverified => (ViewTag::Unverified, (0, 0)),
+        };
+    }
+
+    fn setup(self) -> EntrySetup {
+        match self.setup {
+            SetupTag::Closed => EntrySetup::Closed,
+            SetupTag::Open => EntrySetup::Open(None),
+            SetupTag::OpenWithStorage => EntrySetup::Open(Some(self.storage)),
+            SetupTag::Seeded => EntrySetup::Seeded(self.storage),
+        }
+    }
+
+    fn set_setup(&mut self, setup: EntrySetup) {
+        (self.setup, self.storage) = match setup {
+            EntrySetup::Closed => (SetupTag::Closed, 0),
+            EntrySetup::Open(None) => (SetupTag::Open, 0),
+            EntrySetup::Open(Some(storage)) => (SetupTag::OpenWithStorage, storage),
+            EntrySetup::Seeded(storage) => (SetupTag::Seeded, storage),
+        };
+    }
+}
+
+/// How a resource opened here names a witness its body does not determine.
+///
+/// The name belongs to one stretch of the path, on which a folded resource is
+/// the one the path itself last folded. Its cells are owned, so nothing outside
+/// the path can write them, and its witnesses change only when it is replaced.
+/// That takes another owner, and one can act at only two kinds of place:
+///
+/// - Code this path does not execute step by step: a call, a loop's
+///   iterations, or arms that meet. A path keeps its names across a point only
+///   where every step is one [`keeps_folded_resources`] lists, so an effect
+///   nobody considered here gets new names, which can lose a proof but not
+///   accept a false one. A call takes the caller's names back only when its
+///   contract transfers only memory and abstract resources.
+/// - A transfer that may record no memory step: a call by a proof, a lock, a
+///   thread's join and a published payload. Each renews the names where it adds
+///   the resource.
+///
+/// `since` identifies the start of the stretch. `chosen` holds the pointers
+/// folds on it closed a body with, by name. `opened` holds what the last opening
+/// of a body showed, for a later fold to propose: no opening reads it, so it
+/// outlives the stretch. `openings` counts the openings of the same arguments on
+/// the stretch: each uses up its name, so equal resources share none. Links
+/// share one value until a fold or an opening adds to it.
+#[derive(Clone, Default)]
+struct WitnessNames {
+    since: Option<ProgramPointId>,
+    chosen: imbl::HashMap<u64, super::Address>,
+    opened: imbl::HashMap<(u64, usize), super::Address>,
+    openings: imbl::HashMap<u64, u32>,
+}
+
+impl WitnessNames {
+    fn starting_at(id: ProgramPointId, before: Option<&PathLink>) -> Option<Arc<Self>> {
+        Some(Arc::new(Self {
+            since: Some(id),
+            opened: before
+                .and_then(|link| Some(link.2.as_ref()?.opened.clone()))
+                .unwrap_or_default(),
+            ..Self::default()
+        }))
+    }
+}
 
 /// Whether a link stands at a function entry whose setup is still being
 /// built: the by-value input objects, the loadable cells and the entry
@@ -1000,8 +1137,18 @@ impl std::fmt::Debug for PathLink {
     /// it links to ([`PointNode`]'s `Debug`).
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match &self.0 {
-            Some(id) => write!(f, "PathLink({id:?}, {:?}, {:?})", self.1, self.2),
-            None => write!(f, "PathLink(None, {:?}, {:?})", self.1, self.2),
+            Some(id) => write!(
+                f,
+                "PathLink({id:?}, {:?}, {:?})",
+                self.1.view(),
+                self.1.setup()
+            ),
+            None => write!(
+                f,
+                "PathLink(None, {:?}, {:?})",
+                self.1.view(),
+                self.1.setup()
+            ),
         }
     }
 }
@@ -1025,7 +1172,7 @@ enum PointTransition<'a> {
 
 /// Which view may use the execution point's versions. Proof-local views may
 /// differ between copies of a path, so this is held on the link, not the node.
-#[derive(Clone, Debug, Default, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 enum IndexedView {
     #[default]
     Recorded,
@@ -1260,7 +1407,7 @@ impl PathLink {
     }
 
     pub(in crate::kernel) fn matches_indexed_view(&self, memory: &SharedMemory) -> bool {
-        match self.1 {
+        match self.1.view() {
             IndexedView::Recorded => self
                 .node()
                 .is_some_and(|node| node.memory.arena_id() == memory.arena_id()),
@@ -1276,15 +1423,15 @@ impl PathLink {
             self.node()
                 .is_some_and(|point| { point.predecessors.is_empty() && point.steps.is_none() })
         );
-        self.1 = IndexedView::Materialized(view.arena_id());
+        self.1.set_view(IndexedView::Materialized(view.arena_id()));
         let recorded = self.node().expect("an entry root has a node");
         let storage = view.memory().with_cells_of(recorded.memory.memory());
         let storage = super::intern_memory(storage).arena_id().1;
-        self.2 = if self.is_entry_setup() {
+        self.1.set_setup(if self.is_entry_setup() {
             EntrySetup::Open(Some(storage))
         } else {
             EntrySetup::Seeded(storage)
-        };
+        });
         self
     }
 
@@ -1295,9 +1442,9 @@ impl PathLink {
         verified: bool,
     ) -> Self {
         if !verified || !self.matches_indexed_view(source) {
-            self.1 = IndexedView::Unverified;
+            self.1.set_view(IndexedView::Unverified);
         } else if source.arena_id() != view.arena_id() {
-            self.1 = IndexedView::Materialized(view.arena_id());
+            self.1.set_view(IndexedView::Materialized(view.arena_id()));
             // A verified materialization names more cells of the same
             // state: it is that point's state too.
             if let Some(id) = self.0 {
@@ -1312,7 +1459,9 @@ impl PathLink {
     /// other memory is its own state. A function entry's setup is no view: the
     /// entry records its memory without the cells setup names. One lookup.
     pub(super) fn state_viewed_as(&self, memory: SharedMemory) -> SharedMemory {
-        if self.1 != IndexedView::Materialized(memory.arena_id()) || self.2 != EntrySetup::Closed {
+        if self.1.view() != IndexedView::Materialized(memory.arena_id())
+            || self.1.setup() != EntrySetup::Closed
+        {
             return memory;
         }
         self.node().map_or(memory, |node| node.memory.clone())
@@ -1330,7 +1479,7 @@ impl PathLink {
     /// the entry point ([`EntrySetup`]).
     pub(super) fn function_entry_setup(memory: SharedMemory) -> Self {
         let mut link = Self::function_entry(memory);
-        link.2 = EntrySetup::Open(None);
+        link.1.set_setup(EntrySetup::Open(None));
         link
     }
 
@@ -1338,10 +1487,10 @@ impl PathLink {
     /// the completed entry's storage until the first execution step.
     pub(super) fn closing_entry_setup(mut self) -> Self {
         assert!(self.is_entry_setup(), "only an open entry setup closes");
-        self.2 = match self.2 {
+        self.1.set_setup(match self.1.setup() {
             EntrySetup::Open(Some(storage)) => EntrySetup::Seeded(storage),
             _ => EntrySetup::Closed,
-        };
+        });
         self
     }
 
@@ -1366,12 +1515,12 @@ impl PathLink {
             PointTransition::FunctionEntry,
             None,
         );
-        link.2 = EntrySetup::Open(None);
+        link.1.set_setup(EntrySetup::Open(None));
         link
     }
 
     pub(crate) fn is_entry_setup(&self) -> bool {
-        matches!(self.2, EntrySetup::Open(_))
+        matches!(self.1.setup(), EntrySetup::Open(_))
     }
 
     /// The entry point viewing `memory`, when this link is at an entry whose
@@ -1567,6 +1716,64 @@ impl PathLink {
         })
     }
 
+    /// Another owner may have replaced a folded resource here, so the
+    /// witnesses of a body opened from now on are new.
+    pub(in crate::kernel) fn renew_witness_names(&mut self) {
+        self.2 = WitnessNames::starting_at(ProgramPointId::fresh(), Some(self));
+    }
+
+    /// The stretch of the path a witness named here belongs to.
+    pub(in crate::kernel) fn witnesses_since(&self) -> Option<ProgramPointId> {
+        self.2.as_ref()?.since
+    }
+
+    /// The pointer a fold on this stretch of the path closed a body with, for
+    /// the witness `name` names.
+    pub(in crate::kernel) fn chosen_witness(&self, name: u64) -> Option<&super::Address> {
+        self.2.as_ref()?.chosen.get(&name)
+    }
+
+    /// Take the names of `source`: a copy of this link, or the link before a
+    /// call that transferred only memory and abstract resources.
+    pub(super) fn keep_witness_names_of(&mut self, source: &Self) {
+        self.2.clone_from(&source.2);
+    }
+
+    /// Record the pointer a fold closes a body with. Only a fold may: the
+    /// body is checked for `pointer`, so opening it again finds `pointer`.
+    pub(in crate::kernel) fn choose_witness(&mut self, name: u64, pointer: super::Address) {
+        let names = Arc::make_mut(self.2.get_or_insert_default());
+        names.chosen.insert(name, pointer);
+    }
+
+    /// How many bodies with the arguments `key` hashes the stretch has opened.
+    pub(in crate::kernel) fn openings(&self, key: u64) -> u32 {
+        let count = |names: &Arc<WitnessNames>| names.openings.get(&key).copied();
+        self.2.as_ref().and_then(count).unwrap_or(0)
+    }
+
+    /// The pointer the last opening of `key` showed for witness `index`.
+    pub(in crate::kernel) fn opened_witness(
+        &self,
+        key: u64,
+        index: usize,
+    ) -> Option<&super::Address> {
+        self.2.as_ref()?.opened.get(&(key, index))
+    }
+
+    /// Record an opening of `key` that showed `witnesses`.
+    pub(in crate::kernel) fn open_witnesses(
+        &mut self,
+        key: u64,
+        witnesses: impl Iterator<Item = (usize, super::Address)>,
+    ) {
+        let names = Arc::make_mut(self.2.get_or_insert_default());
+        *names.openings.entry(key).or_insert(0) += 1;
+        for (index, pointer) in witnesses {
+            names.opened.insert((key, index), pointer);
+        }
+    }
+
     /// Whether this is a contract call's effect point.
     pub(crate) fn is_call_effect(&self) -> bool {
         self.node().is_some_and(|node| node.call_effect)
@@ -1688,9 +1895,21 @@ impl PathLink {
                 .parameter_read_anchor(&AddressBase::ExternalArgument)
                 .or_else(|| predecessor.as_read_anchor())
         });
+        let witnesses = match predecessors.as_ref() {
+            // Arms where no fold chose still share the value they split with.
+            [first, rest @ ..]
+                if rest.iter().all(|arm| {
+                    arm.2.as_ref().map(Arc::as_ptr) == first.2.as_ref().map(Arc::as_ptr)
+                }) =>
+            {
+                first.2.clone()
+            }
+            _ => WitnessNames::starting_at(id, predecessors.first()),
+        };
         let node = Arc::new(PointNode {
             id,
             nonstatic_origin: id,
+            witnesses: witnesses.clone(),
             touch_index: {
                 let touch = touches::Touch::at(id, path_depth(&predecessors));
                 // An arm without a recorded view restarts history.
@@ -1720,7 +1939,7 @@ impl PathLink {
             point_writes: None,
         });
         session_nodes::register(node);
-        Self(Some(id), IndexedView::Recorded, EntrySetup::Closed)
+        Self(Some(id), LinkView::default(), witnesses)
     }
 
     fn reached_from(
@@ -1762,6 +1981,15 @@ impl PathLink {
         let external_read_start = external_read_start(&predecessors, steps.as_deref(), &memory);
         let array_version_after_call =
             array_version_across_call(&predecessors, steps.as_deref(), &memory);
+        let replaced = point_writes.is_some()
+            || matches!(transition, PointTransition::LoopHead(_))
+            || steps
+                .as_ref()
+                .is_some_and(|log| !log.keeps_folded_resources);
+        let witnesses = match predecessors.as_ref() {
+            [parent] if !replaced => parent.2.clone(),
+            _ => WitnessNames::starting_at(id, predecessors.first()),
+        };
         let node = Arc::new({
             let edge = indexed_transition(&predecessors, steps.as_deref(), &memory, transition);
             let point_read_index = point_read_index(edge, id, transition);
@@ -1796,6 +2024,7 @@ impl PathLink {
             PointNode {
                 id,
                 nonstatic_origin,
+                witnesses: witnesses.clone(),
                 touch_index,
                 depth,
                 function_entry: transition == PointTransition::FunctionEntry,
@@ -1815,7 +2044,7 @@ impl PathLink {
         let id = node.id;
         super::record_memory_occurrence(&node.memory, id);
         session_nodes::register(node);
-        Self(Some(id), IndexedView::Recorded, EntrySetup::Closed)
+        Self(Some(id), LinkView::default(), witnesses)
     }
 
     /// The steps the path took from its predecessor to this point.
@@ -1852,8 +2081,8 @@ impl PathLink {
         // recorded. A verified unfold may name more cells, but cannot
         // change that storage. Quote the setup's storage through such unfolds
         // without consulting the chain of earlier materializations.
-        if let EntrySetup::Seeded(storage) | EntrySetup::Open(Some(storage)) = self.2
-            && let IndexedView::Materialized((arena, view)) = self.1
+        if let EntrySetup::Seeded(storage) | EntrySetup::Open(Some(storage)) = self.1.setup()
+            && let IndexedView::Materialized((arena, view)) = self.1.view()
             && (arena, view) == shared.arena_id()
         {
             return super::C_MEMORY_ARENA.with(|current| {
@@ -2039,7 +2268,7 @@ fn external_read_start(
     steps: Option<&StepLog>,
     memory: &SharedMemory,
 ) -> Option<ReadVersionPoint> {
-    let [from @ PathLink(Some(_), view, _)] = predecessors else {
+    let [from @ PathLink(Some(_), view, ..)] = predecessors else {
         return None;
     };
     let point = from.node()?;
@@ -2060,7 +2289,7 @@ fn external_read_start(
     point.external_read_start.clone().or_else(|| {
         Some(ReadVersionPoint {
             point: point.id,
-            view: view.clone(),
+            view: view.view(),
             memory: source.clone(),
         })
     })
@@ -2110,7 +2339,7 @@ fn external_array_anchor(path: &PathLink, memory: &SharedMemory) -> Option<ReadV
     if is_external_array_origin(&node) {
         return Some(ReadVersionPoint {
             point: node.id,
-            view: path.1.clone(),
+            view: path.1.view(),
             memory: memory.clone(),
         });
     }
@@ -2158,7 +2387,7 @@ fn indexed_transition<'a>(
     memory: &'a SharedMemory,
     transition: PointTransition<'_>,
 ) -> Option<IndexedTransition<'a>> {
-    let [from @ PathLink(Some(_), _, _)] = predecessors else {
+    let [from @ PathLink(Some(_), ..)] = predecessors else {
         return None;
     };
     let source = match steps {
@@ -2552,19 +2781,19 @@ impl std::hash::Hash for ReadKey {
 /// fingerprint hashes this key, and must not depend on which sessions ran
 /// before it.
 #[derive(Eq, PartialEq)]
-pub(in crate::kernel) struct WrittenReadKey<'a> {
+pub(in crate::kernel) struct WrittenReadKey {
     seen: (u32, u32),
     point: Option<ProgramPointId>,
-    view: &'a IndexedView,
+    view: IndexedView,
     read: std::mem::Discriminant<ReadSelection>,
     write: Option<u32>,
 }
 
-impl std::hash::Hash for WrittenReadKey<'_> {
+impl std::hash::Hash for WrittenReadKey {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         self.seen.1.hash(state);
         self.point.hash(state);
-        std::mem::discriminant(self.view).hash(state);
+        std::mem::discriminant(&self.view).hash(state);
         if let IndexedView::Materialized((_, view)) = self.view {
             view.hash(state);
         }
@@ -2703,7 +2932,7 @@ impl ProgramPoint {
     fn of_node(node: &PointNode, read: ReadSelection) -> Self {
         Self {
             memory: PointMemory::OfPoint(node.memory.arena_id()),
-            path: PathLink(Some(node.id), IndexedView::Recorded, EntrySetup::Closed),
+            path: PathLink(Some(node.id), LinkView::default(), node.witnesses.clone()),
             read,
         }
     }
@@ -2725,7 +2954,7 @@ impl ProgramPoint {
         let point = match memory.occurrence() {
             Some(node) => Self {
                 memory: PointMemory::Snapshot(memory.clone()),
-                path: PathLink(Some(node.id), IndexedView::Recorded, EntrySetup::Closed),
+                path: PathLink(Some(node.id), LinkView::default(), node.witnesses.clone()),
                 read: ReadSelection::Unselected,
             }
             .settled(),
@@ -2927,7 +3156,7 @@ impl ProgramPoint {
     /// its node recorded. Every point is built through here.
     fn settled(mut self) -> Self {
         if let PointMemory::Snapshot(memory) = &self.memory
-            && matches!(self.path.1, IndexedView::Recorded)
+            && matches!(self.path.1.view(), IndexedView::Recorded)
             && let Some(node) = self.path.node()
             && node.memory.arena_id() == memory.arena_id()
         {
@@ -3012,7 +3241,7 @@ impl ProgramPoint {
 
     /// A retained read can be raised back into a proof with its producer's
     /// view, place and selection. Two such reads can still name the same value.
-    pub(in crate::kernel) fn written_read_key(&self) -> WrittenReadKey<'_> {
+    pub(in crate::kernel) fn written_read_key(&self) -> WrittenReadKey {
         let write = match &self.read {
             ReadSelection::IndexedWrite(step) => Some(*step),
             _ => None,
@@ -3020,7 +3249,7 @@ impl ProgramPoint {
         WrittenReadKey {
             seen: self.seen_memory_arena_id(),
             point: self.path.id(),
-            view: &self.path.1,
+            view: self.path.1.view(),
             read: std::mem::discriminant(&self.read),
             write,
         }
@@ -3224,10 +3453,10 @@ impl ProgramPoint {
         // point is built through [`Self::settled`], which makes a snapshot
         // of that state `OfPoint`.
         let seen = self.seen_memory_arena_id();
-        let recorded = match (&self.memory, &self.path.1) {
+        let recorded = match (&self.memory, self.path.1.view()) {
             (PointMemory::OfPoint(_), IndexedView::Recorded) => true,
             (PointMemory::Snapshot(_), IndexedView::Recorded) => false,
-            (_, IndexedView::Materialized(view)) => *view == seen,
+            (_, IndexedView::Materialized(view)) => view == seen,
             (_, IndexedView::Unverified) => false,
         };
         if recorded {
@@ -3332,7 +3561,7 @@ impl ProgramPoint {
     fn as_read_anchor(&self) -> Option<ReadVersionPoint> {
         Some(ReadVersionPoint {
             point: self.path.node()?.id,
-            view: self.path.1.clone(),
+            view: self.path.1.view(),
             memory: self.seen_memory(),
         })
     }

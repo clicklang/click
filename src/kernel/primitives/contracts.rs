@@ -728,6 +728,16 @@ impl StringLiteral {
     }
 }
 
+/// Whether whoever is given or returns `spec` may fold it, or a resource inside
+/// it, around other pointers. Memory and abstract resources have no body.
+pub(in crate::kernel) fn may_fold_a_body(spec: &ResourceSpec) -> bool {
+    spec.access() == ResourceAccessMode::Own
+        && !matches!(
+            spec.family(),
+            ResourceFamily::Memory | ResourceFamily::Token
+        )
+}
+
 impl FunctionContractInterface {
     pub(crate) fn new(return_type: ProgramType, parameters: Vec<ProgramParameter>) -> Self {
         Self {

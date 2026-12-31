@@ -629,12 +629,11 @@ fn composite_resource_relation_propositions(
         .locals
         .bind_resource_parameters(definition.parameters(), arguments)
         .ok()?;
-    let held = state.resources().clone();
     bind_composite_witness_values(
         definition,
         &(arguments).native_values(),
         &mut state,
-        Some(&held),
+        None,
         assumptions,
         None,
         anonymous_witnesses,
@@ -984,12 +983,11 @@ pub fn lower_composite_resource_required_facts(
         Resource::Composite { name, arguments } => (name, arguments),
         _ => unreachable!("the parameters were bound for a composite"),
     };
-    let held = state.resources().clone();
     bind_composite_witness_values(
         definition,
         &arguments.native_values(),
         &mut state,
-        Some(&held),
+        None,
         assumptions,
         None,
         None,
@@ -1704,12 +1702,11 @@ fn bind_composite_resource_body<'d>(
     let Resource::Composite { name, arguments } = composite else {
         unreachable!("the parameters were bound for a composite");
     };
-    let held = state.resources().clone();
     bind_composite_witness_values(
         definition,
         &arguments.native_values(),
         &mut state,
-        Some(&held),
+        None,
         assumptions,
         None,
         None,
@@ -1777,7 +1774,7 @@ fn instantiate_composite_resource_facts_in_state(
         definition,
         &(arguments).native_values(),
         &mut state,
-        Some(resources),
+        None,
         assumptions,
         None,
         anonymous_witnesses,

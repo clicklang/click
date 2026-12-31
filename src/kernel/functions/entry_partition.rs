@@ -186,11 +186,10 @@ pub fn admit_declared_entry_resources(
                     );
                 }
                 if !definition.witnesses.is_empty()
-                    && bind_composite_witnesses_with_held(
+                    && bind_composite_witnesses(
                         definition,
                         &arguments.native_values(),
                         &mut evaluation,
-                        &ResourceContext::default(),
                         &body_assumptions,
                     )
                     .is_none()

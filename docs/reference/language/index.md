@@ -3551,6 +3551,22 @@ recorded origin cannot fold, and the diagnostic names the missing body fact.
 The origin is used only when the `where` equation holds of it, tag included:
 knowing `w == address(q)` does not make `q` the witness of
 `w == address(cell) + n[0]` (`mdtests/a_witness_takes_a_recorded_origin_only_with_the_bodys_tag_rejected.md`).
+When a fact of the body equates the witness with a pointer, as `b->p == q` does, `fold`
+takes the value that pointer has then
+(`mdtests/a_fold_takes_the_pointer_its_body_equates_with_a_cell.md`).
+
+Folding a resource and unfolding it again finds the same witness
+(`mdtests/a_witness_stays_the_same_until_the_resource_is_replaced.md`). The
+witness is a new pointer after anything that could have replaced the resource: a
+call or a loop that owns a resource with a body, a lock, a thread's join, or a
+branch with an arm that folded it with another witness
+(`mdtests/a_witness_is_new_after_a_call_that_returns_the_resource_rejected.md`).
+A call that owns only memory and abstract resources keeps it; one that takes any
+other resource with a body does not. What the body says of the new witness is
+known once the resource is unfolded, so when a proof needs `q == x` after a call,
+for example to show that the next call does not write some other block, add
+`unfold(c(x)); fold(c(x));` between them. An equation with owned memory, such as
+`b->p == q`, and what the contract ensures of that memory give the rest.
 
 A resource parameter serves the same purpose when the packed pointer is already
 named by the caller. `rb_at(p, parent)` in

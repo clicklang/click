@@ -2758,6 +2758,16 @@ pub(super) fn unfold_composite_resource_for_proof_with_access(
         &mut unfolded.state,
         facts.assumptions(),
     );
+    crate::kernel::record_opened_witnesses(
+        &unfolded.selected,
+        crate::surface::verification::compiled_composite_resource_definitions(
+            resource_environment,
+            spec_definitions,
+        )?,
+        &before_state,
+        &mut unfolded.state,
+        facts.assumptions(),
+    );
     Ok(CheckedResourceUnfold {
         witnesses: unfolded.witnesses,
         published_facts: facts.published,
@@ -3778,6 +3788,32 @@ fn fold_composite_resources_on_outcome_with_facts(
             }
         }
         let resource = &frozen_resource;
+        if !composite_body.witnesses().is_empty() {
+            let resource = match resource {
+                ResourceClause::Quantified { resource, .. } => resource.as_ref(),
+                _ => resource,
+            };
+            let target = lower_resource_clause_at_state_with_assumptions(
+                resource,
+                parameter_binding,
+                current,
+                result,
+                pure_facts.assumptions(),
+                Some(spec_definitions),
+            )?;
+            let held = current.resources().clone();
+            crate::kernel::choose_fold_witnesses(
+                &target,
+                crate::surface::verification::compiled_composite_resource_definitions(
+                    resource_environment,
+                    spec_definitions,
+                )?,
+                current,
+                &held,
+                pure_facts.assumptions(),
+            );
+        }
+        let state = &*current;
         let mut substitutions =
             resource_argument_substitutions(definition, resource, claim_label, path_index)?;
         extend_substitutions_with_witnesses(
@@ -4246,7 +4282,7 @@ fn fold_composite_resources_on_outcome_with_facts(
                     );
                     return Err(ClickError::new(match undetermined.first() {
                         Some(witness) => format!(
-                            "`fold({})` cannot tell which pointer `{witness}` is; it finds a `let` pointer only from a stored integer word (`word == address({witness})`) or from a resource held for it",
+                            "`fold({})` cannot tell which pointer `{witness}` is; it finds a `let` pointer only from a stored integer word (`word == address({witness})`), a pointer the body equates it with (`p == {witness}`), or a resource held for it",
                             describe_resource_clause(spelling_resource)
                         ),
                         None => "fold body requirement has no source spelling".to_owned(),

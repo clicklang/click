@@ -256,6 +256,7 @@ mod allocation_size_tests;
 mod bool_sort;
 mod contracts;
 pub use contracts::PreparedCompositeResourceDefinitions;
+pub(in crate::kernel) use contracts::may_fold_a_body;
 pub use contracts::{InterfaceDifference, InterfacePart};
 pub(crate) use contracts::{MarkedEnsure, PopulationEnsureMarks};
 mod symbolic_layout;
@@ -14051,7 +14052,8 @@ struct InstanceConsumptions {
     witnesses: PersistentMap<Variable, crate::persistent::PersistentSet<(InstanceId, String)>>,
 }
 
-fn resource_witness_pointer(address: &Address) -> Option<Variable> {
+/// The variable naming a pointer a resource body hides, for the pointer itself.
+pub(in crate::kernel) fn resource_witness_pointer(address: &Address) -> Option<Variable> {
     let (AddressBase::Symbolic(variable), OffsetView::Constant(0)) =
         (&address.base, address.offset.view())
     else {
