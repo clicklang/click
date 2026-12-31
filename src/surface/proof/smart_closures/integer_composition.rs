@@ -41,15 +41,6 @@ impl Form {
     }
 }
 
-/// An Integer argument already selected by the plan and the spelling to
-/// emit in the ordinary proof. Arithmetic builds both in the same operation.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Operand {
-    // Retain the interned term for as long as its id keys a source operand.
-    term: SharedIntegerTerm,
-    surface: SyntaxTerm,
-}
-
 /// The plan's atoms, indexed in order of first appearance in the plan walk.
 /// A form lists its atoms in this order, never in interner-id order: an id
 /// depends on which terms other live verifications interned first, so it
@@ -1827,9 +1818,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             },
         }
         .cited();
-        let (term, excluded) = match (a.as_constant(), b.as_constant()) {
-            (None, Some(value)) => (&a, value),
-            (Some(value), None) => (&b, value),
+        let (term, surface_term, excluded) = match (a.as_constant(), b.as_constant()) {
+            (None, Some(value)) => (&a, left, value),
+            (Some(value), None) => (&b, right, value),
             _ => return Ok(None),
         };
         for (premise, surface) in premises {
@@ -1861,14 +1852,9 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
             if (lower && excluded >= endpoint) || (!lower && excluded <= endpoint) {
                 continue;
             }
-            let Some(spelling) =
-                input.spell_written_integer_observation(term, &[left.clone(), right.clone()])
-            else {
-                continue;
-            };
             let term = Operand {
                 term: term.clone(),
-                surface: spelling,
+                surface: surface_term.clone(),
             };
             let endpoint = literal(endpoint);
             let excluded = literal(excluded);
@@ -2011,23 +1997,17 @@ impl<'a> crate::surface::proof::ProofSearch<'a> {
                         | IntegerArithmeticNode::ExcludedTypeBound { .. }
                 )
             }) {
-            let written = written_integer_observations(
-                std::iter::once(surface_goal).chain(pairs.iter().map(|(_, surface)| surface)),
-            );
-            let mut spelled = proof
-                .spell_type_ranges(plan, &written)
+            let mut operands = ArithmeticOperands::new(proof);
+            let mut spelled = operands
+                .type_ranges(plan)
                 .map_err(|_| proof.step_error("Integer type range has no source spelling"))?;
             let kernels = pairs
                 .iter()
                 .map(|(kernel, _)| kernel.clone())
                 .collect::<Vec<_>>();
-            spelled.extend(
-                proof
-                    .spell_derived_bounds(plan, &kernels, &written)
-                    .ok_or_else(|| {
-                        proof.step_error("Integer operation bound has no source spelling")
-                    })?,
-            );
+            spelled.extend(operands.derived_bounds(plan, &kernels).ok_or_else(|| {
+                proof.step_error("Integer operation bound has no source spelling")
+            })?);
             owned_ranges = spelled;
             owned_ranges.as_slice()
         } else {

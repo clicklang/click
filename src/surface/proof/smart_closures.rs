@@ -255,53 +255,6 @@ fn surface_comparison_with_anchored_operands(proposition: &SyntaxProposition) ->
     }
 }
 
-fn collect_signed_surface_proposition_terms<'a>(
-    proposition: &'a SyntaxProposition,
-    terms: &mut Vec<&'a SyntaxTerm>,
-) {
-    use crate::surface::validation::AnalysisInput::{Proposition, Resource, Term};
-    let mut pending = vec![Proposition(proposition)];
-    while let Some(input) = pending.pop() {
-        if let Term(term) = input {
-            terms.push(term);
-        }
-        match input {
-            Term(SyntaxTerm::Lambda { .. } | SyntaxTerm::ResourceCount(_))
-            | Proposition(SyntaxProposition::PredicateCall { .. })
-            | Resource(_) => continue,
-            // The condition is visited first, then the else and then arms.
-            Term(SyntaxTerm::If {
-                condition,
-                then_branch,
-                else_branch,
-            }) => {
-                pending.push(Term(then_branch));
-                pending.push(Term(else_branch));
-                pending.push(Proposition(condition));
-                continue;
-            }
-            _ => {}
-        }
-        let first = pending.len();
-        input.for_each_child(|child| pending.push(child));
-        // Argument lists and match arms have historically been popped
-        // last-to-first. Other inputs are visited in written order.
-        if !matches!(
-            input,
-            Term(
-                SyntaxTerm::Apply { .. }
-                    | SyntaxTerm::MethodCall { .. }
-                    | SyntaxTerm::Call { .. }
-                    | SyntaxTerm::SequenceLiteral(_)
-                    | SyntaxTerm::AlgebraicConstructor { .. }
-                    | SyntaxTerm::AlgebraicMatch { .. }
-            )
-        ) {
-            pending[first..].reverse();
-        }
-    }
-}
-
 /// The spelling of a certificate's `int32` atom by a source expression that
 /// names it. An 8- or 16-bit value's atom is its `int32` widening, so an
 /// expression of the narrow value is spelled with its explicit cast,
@@ -895,11 +848,6 @@ fn integer_surface_strict_from_disequal(bound: &SyntaxProposition) -> Option<Syn
     })
 }
 
-/// The connected facts an identity closure reads for operand spellings when
-/// the goal and the cited facts spell none.
-const MAX_SOLVER_SPELLING_FACTS: usize = 32;
-
-/// The outcome of spelling a refutation for its source certificate.
 /// Source spellings a selected-premise arithmetic closure resolved, by fact.
 type SpellingCache = std::cell::RefCell<
     std::collections::BTreeMap<Proposition, Option<(Proposition, SyntaxProposition)>>,
@@ -1113,214 +1061,65 @@ enum Spelling {
     UnspelledBound,
 }
 
-/// `written`, with `to_integer(a)` added for each written
-/// `to_integer(a / b)`, `to_integer(a % b)`, and `to_integer(a >> b)`: the
-/// operand an operation bound reads. One pass over `written`.
-fn with_operation_operands(written: &[SyntaxTerm]) -> Vec<SyntaxTerm> {
-    let mut extended = written.to_vec();
-    for expression in written {
-        let SyntaxTerm::Call { name, arguments } = expression else {
-            continue;
-        };
-        let [argument] = arguments.as_slice() else {
-            continue;
-        };
-        if name != "to_integer" {
-            continue;
-        }
-        let operand = match argument {
-            SyntaxTerm::Divide(operand, _)
-            | SyntaxTerm::Remainder(operand, _)
-            | SyntaxTerm::ShiftRight(operand, _)
-            | SyntaxTerm::RustShiftRight(operand, _) => operand.as_ref().clone(),
-            SyntaxTerm::ProgramExpression(
-                ProgramExpression::Divide(operand, _)
-                | ProgramExpression::Remainder(operand, _)
-                | ProgramExpression::ShiftRight(operand, _)
-                | ProgramExpression::RustShiftRight(operand, _),
-            ) => SyntaxTerm::ProgramExpression(operand.as_ref().clone()),
-            _ => continue,
-        };
-        let observed = SyntaxTerm::Call {
-            name: "to_integer".into(),
-            arguments: vec![operand].into(),
-        };
-        if !extended.contains(&observed) {
-            extended.push(observed);
-        }
-    }
-    extended
+/// A plan operand keeps its kernel identity, including the observation's
+/// format and memory version. Only expansion needs the source expression.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Operand {
+    term: crate::kernel::SharedIntegerTerm,
+    surface: SyntaxTerm,
 }
 
-/// The distinct `to_integer(...)` expressions written in `surfaces`.
-fn written_integer_observations<'s>(
-    surfaces: impl Iterator<Item = &'s SyntaxProposition>,
-) -> Vec<SyntaxTerm> {
-    written_integer_observations_with_entry(surfaces, true)
+/// Spell just the operands a plan asks for. The proof's raising site supplies
+/// the same names, old states and casts as the goal. Keep each term alive
+/// while its id indexes this plan, and never choose a name by iterating the map.
+struct ArithmeticOperands<'p, 'a> {
+    proof: &'p Proof<'a>,
+    raised: std::collections::HashMap<u64, Operand>,
 }
 
-fn written_integer_observations_with_entry<'s>(
-    surfaces: impl Iterator<Item = &'s SyntaxProposition>,
-    include_entry: bool,
-) -> Vec<SyntaxTerm> {
-    let mut written: Vec<SyntaxTerm> = Vec::new();
-    for surface in surfaces {
-        // A native comparison such as `amount <= count(...)` spells the
-        // Integer observations of its operands; one read at a state, as a
-        // precondition `at(entry, 1u64 <= x)`, spells them at that state.
-        let (selector, comparison) = match surface {
-            SyntaxProposition::At {
-                selector,
-                proposition,
-            } => (Some(selector), proposition.as_ref()),
-            surface => (None, surface),
-        };
-        // A negated comparison names the same operands, including when
-        // its retained kernel condition needs no separate native reading.
-        let comparison = match comparison {
-            SyntaxProposition::Not(inner)
-                if matches!(inner.as_ref(), SyntaxProposition::Comparison { .. }) =>
-            {
-                inner.as_ref()
-            }
-            comparison => comparison,
-        };
-        if let SyntaxProposition::Comparison { left, right, .. } = comparison {
-            for side in [left, right] {
-                if matches!(side, SyntaxTerm::IntegerLiteral(_)) || observed_integer(side) {
-                    continue;
-                }
-                let side = match selector {
-                    Some(selector) => SyntaxTerm::At {
-                        selector: selector.clone(),
-                        expression: Box::new(side.clone()),
-                    },
-                    None => side.clone(),
-                };
-                // Preserve an observation's state selector. Observing an
-                // already observed Integer again hides the native operand
-                // from explicit definedness proofs.
-                let observed = if integer_composition::observed_argument(&side).is_some() {
-                    side
-                } else if observes_exact_value(&side) {
-                    continue;
-                } else {
-                    SyntaxTerm::Call {
-                        name: "to_integer".into(),
-                        arguments: vec![side].into(),
-                    }
-                };
-                if !written.contains(&observed) {
-                    written.push(observed);
-                }
-            }
+impl<'p, 'a> ArithmeticOperands<'p, 'a> {
+    fn new(proof: &'p Proof<'a>) -> Self {
+        Self {
+            proof,
+            raised: Default::default(),
         }
-        crate::surface::proof::fixed_state_proofs::conversion_conditions::walk_written_expressions_in_proposition(
-            surface,
-            &mut |expression| {
-                if matches!(
-                    expression,
-                    SyntaxTerm::Call { name, arguments }
-                        if name == "to_integer" && arguments.len() == 1
-                ) && !written.contains(expression)
-                {
-                    written.push(expression.clone());
-                }
-            },
-        );
     }
-    // The observation of a written machine sum or difference spells its
-    // operands too: `to_integer(n - k)` names `to_integer(n)` and
-    // `to_integer(k)`, which an operation identity over it cites.
-    fn operand_observations(expression: &SyntaxTerm, native: bool) -> Vec<SyntaxTerm> {
-        match expression {
-            SyntaxTerm::At {
-                selector,
-                expression,
-            } => operand_observations(expression, native)
-                .into_iter()
-                .map(|expression| SyntaxTerm::At {
-                    selector: selector.clone(),
-                    expression: Box::new(expression),
+
+    fn get(&mut self, term: &crate::kernel::SharedIntegerTerm) -> Option<&Operand> {
+        use std::collections::hash_map::Entry;
+        Some(match self.raised.entry(term.id()) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => {
+                let surface = match term.as_constant() {
+                    Some(value) => surface_signed_integer_literal(value),
+                    None => self.proof.integer_operand_spelling(term)?,
+                };
+                entry.insert(Operand {
+                    term: term.clone(),
+                    surface,
                 })
-                .collect(),
-            SyntaxTerm::Old(expression) => operand_observations(expression, native)
-                .into_iter()
-                .map(|expression| SyntaxTerm::Old(Box::new(expression)))
-                .collect(),
-            SyntaxTerm::Call { name, arguments }
-                if !native && name == "to_integer" && arguments.len() == 1 =>
-            {
-                operand_observations(&arguments[0], true)
             }
-            expression if native => {
-                let operands = match expression {
-                    SyntaxTerm::Add(left, right) | SyntaxTerm::Subtract(left, right) => {
-                        vec![left.as_ref().clone(), right.as_ref().clone()]
-                    }
-                    SyntaxTerm::CUnary {
-                        operand,
-                        op: CUnaryOp::Cast(CastShape { .. }),
-                    } => vec![operand.as_ref().clone()],
-                    SyntaxTerm::ProgramExpression(ProgramExpression::Cast {
-                        expression, ..
-                    }) => vec![SyntaxTerm::ProgramExpression(expression.as_ref().clone())],
-                    _ => Vec::new(),
-                };
-                operands
-                    .into_iter()
-                    .map(|operand| SyntaxTerm::Call {
-                        name: "to_integer".into(),
-                        arguments: vec![operand].into(),
-                    })
-                    .collect()
-            }
-            _ => Vec::new(),
-        }
-    }
-    let mut index = 0;
-    while index < written.len() {
-        // A scoped operation's operands are read at the same program point.
-        for observed in operand_observations(&written[index], false) {
-            if !written.contains(&observed) {
-                written.push(observed);
-            }
-        }
-        index += 1;
-    }
-    if !include_entry {
-        return written;
-    }
-    // A value the proof has since replaced, such as a population count
-    // before a consumption, is often spelled only at function entry.
-    let entry: Vec<SyntaxTerm> = written
-        .iter()
-        .filter_map(|expression| {
-            let SyntaxTerm::Call { arguments, .. } = expression else {
-                return None;
-            };
-            let mut retained_state = false;
-            crate::surface::proof::fixed_state_proofs::conversion_conditions::walk_written_expressions(
-                &arguments[0],
-                &mut |inner| {
-                    retained_state |= matches!(
-                        inner,
-                        SyntaxTerm::Old(_) | SyntaxTerm::At { .. }
-                    );
-                },
-            );
-            (!retained_state).then(|| SyntaxTerm::Call {
-                name: "to_integer".into(),
-                arguments: vec![SyntaxTerm::Old(Box::new(arguments[0].clone()))].into(),
-            })
         })
-        .collect();
-    for expression in entry {
-        if !written.contains(&expression) {
-            written.push(expression);
-        }
     }
-    written
+
+    fn spelling(&mut self, term: &crate::kernel::SharedIntegerTerm) -> Option<SyntaxTerm> {
+        Some(self.get(term)?.surface.clone())
+    }
+
+    /// An int32 plan reads a word at its signed format. A word equality
+    /// alone cannot distinguish that reading from the uint32 one.
+    fn signed(&mut self, root: &crate::kernel::KernelTerm) -> Option<SyntaxTerm> {
+        let word = MachineOperandView::Shared(root);
+        if let Some(value) = word.written_word32() {
+            return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                int32(value),
+            )));
+        }
+        let term = word.observe(MachineIntegerType::Int32)?.into();
+        let operand = self.get(&term)?;
+        let native = integer_composition::observed_argument(&operand.surface)?;
+        Some(int32_widening_spelling(word, native))
+    }
 }
 
 /// The Integer readings of a native fact: a native comparison read as an
@@ -1785,120 +1584,6 @@ pub(in crate::surface::proof) enum LinearScriptDecline {
 }
 
 impl<'a> Proof<'a> {
-    fn signed_surface_term(
-        &self,
-        root: &crate::kernel::KernelTerm,
-        candidates: &[&SyntaxTerm],
-    ) -> Option<SyntaxTerm> {
-        let term = crate::kernel::MachineOperandView::Shared(root);
-        // Generated interval nodes can introduce a small machine constant
-        // (for example the `+ 1` in a bump function) that has no separate
-        // source occurrence. Retain its int32 type and bits; a negative
-        // decimal IntegerLiteral is not a native expression.
-        if let Some(value) = term.written_word32() {
-            return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                int32(value),
-            )));
-        }
-        // Prefer the most local/int32 source occurrence.  A uint32 cast of
-        // the same variable may lower to the same raw bitvector term, but is
-        // not a valid typed witness for an int32 interval node.
-        for candidate in candidates.iter().rev() {
-            if let Some(value) = &term.written_word32_bits()
-                && let SyntaxTerm::IntegerLiteral(literal) = *candidate
-                && literal.parse::<u32>().ok() == Some(constant_u32(*value))
-            {
-                return Some((*candidate).clone());
-            }
-            let probe = SyntaxProposition::Comparison {
-                left: (*candidate).clone(),
-                operator: ComparisonOperator::Equal,
-                right: SyntaxTerm::IntegerLiteral("0".into()),
-            };
-            let Ok(lowered) = self.lower_surface_proposition(&probe, "signed arithmetic step term")
-            else {
-                continue;
-            };
-            let Proposition::ConditionIs(condition, true) = lowered else {
-                continue;
-            };
-            let Some(view) =
-                crate::kernel::machine_integer::comparison::structural_boolean_comparison_view(
-                    condition.producer_view(),
-                )
-            else {
-                continue;
-            };
-            if !matches!(
-                view.format,
-                MachineIntegerType::Int32 | MachineIntegerType::UInt32
-            ) || view.relation != crate::kernel::CompareRelation::Equal
-                || view.negated
-            {
-                continue;
-            }
-            let [left, right] = view
-                .operands
-                .each_ref()
-                .map(|operand| operand.operand_view());
-            let equal = |operand| {
-                use crate::kernel::proof::signed_arithmetic::SignedArithmeticAtom as Atom;
-                Atom::from_canonical_operand(operand)
-                    .zip(Atom::from_canonical_operand(term))
-                    .is_some_and(|(left, right)| left == right)
-            };
-            let names_term = (right.word32_constant() == Some(0) && equal(left))
-                || (left.word32_constant() == Some(0) && equal(right));
-            if names_term && self.signed_surface_term_is_int32(candidate, root) {
-                return Some(int32_widening_spelling(term, (*candidate).clone()));
-            }
-        }
-        None
-    }
-
-    /// Whether `candidate` reads `term` as an `int32`, so a certificate node
-    /// that names the signed atom re-lowers to that atom. Equality cannot
-    /// tell: `n as uint32 == 0` lowers to the same raw bitvector equality as
-    /// `n == 0`, while `n as uint32 <= 2147483647` is an unsigned comparison of
-    /// another typed value. A signed order does tell, since only an `int32`
-    /// operand lowers `candidate < 0` to a signed comparison of that term.
-    fn signed_surface_term_is_int32(
-        &self,
-        candidate: &SyntaxTerm,
-        term: &crate::kernel::KernelTerm,
-    ) -> bool {
-        let probe = SyntaxProposition::Comparison {
-            left: candidate.clone(),
-            operator: ComparisonOperator::LessThan,
-            right: SyntaxTerm::IntegerLiteral("0".into()),
-        };
-        let Ok(Proposition::ConditionIs(condition, true)) =
-            self.lower_surface_proposition(&probe, "signed arithmetic step term")
-        else {
-            return false;
-        };
-        let Some(view) =
-            crate::kernel::machine_integer::comparison::structural_boolean_comparison_view(
-                condition.producer_view(),
-            )
-        else {
-            return false;
-        };
-        if view.format != MachineIntegerType::Int32
-            || view.relation != crate::kernel::CompareRelation::LessThan
-            || view.negated
-        {
-            return false;
-        }
-        use crate::kernel::proof::signed_arithmetic::SignedArithmeticAtom as Atom;
-        view.operands[1].operand_view().word32_constant() == Some(0)
-            && Atom::from_canonical_operand(view.operands[0].operand_view())
-                .zip(Atom::from_canonical_operand(
-                    crate::kernel::MachineOperandView::Shared(term),
-                ))
-                .is_some_and(|(left, right)| left == right)
-    }
-
     pub(super) fn signed_plan_to_surface(
         &self,
         plan: &crate::kernel::proof::signed_arithmetic::SignedArithmeticPlan,
@@ -1983,12 +1668,8 @@ impl<'a> Proof<'a> {
             .iter()
             .map(|(_, surface)| surface_comparison_with_anchored_operands(surface))
             .collect();
-        let mut terms: Vec<&SyntaxTerm> = Vec::new();
-        collect_signed_surface_proposition_terms(surface_goal, &mut terms);
-        for surface in &rendered_premises {
-            collect_signed_surface_proposition_terms(surface, &mut terms);
-        }
-        let term = |term: &crate::kernel::KernelTerm| self.signed_surface_term(term, &terms);
+        let mut operands = ArithmeticOperands::new(self);
+        let mut term = |root: &crate::kernel::KernelTerm| operands.signed(root);
         let generated_goal;
         let surface_goal = if integer_surface_ordered_parts(
             &surface_comparison_with_anchored_operands(surface_goal),
@@ -2672,9 +2353,8 @@ impl<'a> Proof<'a> {
     }
 
     /// Spell a refutation's cited premises and type ranges. A cited fact
-    /// uses `spelled` or its resolved source spelling; a native comparison
-    /// read as an Integer one, and a type range, are spelled from the goal's
-    /// and cited facts' written observations.
+    /// uses `spelled` or its resolved source spelling. A native reading or
+    /// bound gets its operands directly from the kernel plan.
     fn spell_refutation(
         &self,
         certificate: &IntegerArithmeticPlan,
@@ -2682,7 +2362,6 @@ impl<'a> Proof<'a> {
         candidates: &[Proposition],
         lifted_sources: &BTreeMap<Proposition, Proposition>,
         spelled: &[(Proposition, SyntaxProposition)],
-        surface_goal: &SyntaxProposition,
         spellings: &SpellingCache,
     ) -> Spelling {
         // The source spelling of a fact, resolved once per closure:
@@ -2739,95 +2418,30 @@ impl<'a> Proof<'a> {
             };
             pairs.push(Some(pair));
         }
-        let mut written = written_integer_observations(
-            std::iter::once(surface_goal).chain(pairs.iter().flatten().map(|(_, surface)| surface)),
-        );
-        // A native comparison read as an Integer one is also spelled by the
-        // native fact's own written operands: `old(*pool) >= 1` spells
-        // `to_integer(old(*pool))`.
-        for (premise, pair) in premises.iter().zip(&pairs) {
-            if candidates.contains(premise) {
-                continue;
-            }
-            let Some((_, source)) = pair.clone() else {
-                continue;
-            };
-            // `defined(a + b)` spells by its operation's operands, and a
-            // fact spelled at a state keeps that state on each.
-            let (selector, source) = match source {
-                SyntaxProposition::At {
-                    selector,
-                    proposition,
-                } => (Some(selector), *proposition),
-                source => (None, source),
-            };
-            // A negated comparison, such as the else arm of a proof `if`,
-            // `not ((b >> 32) != 0u64)`, names the same operands.
-            let source = match source {
-                SyntaxProposition::Not(inner)
-                    if matches!(inner.as_ref(), SyntaxProposition::Comparison { .. }) =>
-                {
-                    *inner
-                }
-                source => source,
-            };
-            let (left, right) = match source {
-                SyntaxProposition::Comparison { left, right, .. } => (left, right),
-                SyntaxProposition::Defined {
-                    expression:
-                        SyntaxTerm::Add(left, right)
-                        | SyntaxTerm::Subtract(left, right)
-                        | SyntaxTerm::Multiply(left, right),
-                } => (*left, *right),
-                _ => continue,
-            };
-            let at = |side: SyntaxTerm| match &selector {
-                Some(selector) => SyntaxTerm::At {
-                    selector: selector.clone(),
-                    expression: Box::new(side),
-                },
-                None => side,
-            };
-            let (left, right) = (at(left), at(right));
-            for side in [left, right] {
-                if matches!(side, SyntaxTerm::IntegerLiteral(_)) {
-                    continue;
-                }
-                let observed = SyntaxTerm::Call {
-                    name: "to_integer".into(),
-                    arguments: vec![side].into(),
-                };
-                if !written.contains(&observed) {
-                    written.push(observed);
-                }
-            }
-        }
+        let mut operands = ArithmeticOperands::new(self);
         for (premise, pair) in premises.iter().zip(pairs.iter_mut()) {
             if pair.is_none() {
-                let Some(surface) = self.spell_integer_comparison(premise, &written) else {
+                let Some(surface) = operands.comparison(premise) else {
                     return Spelling::UnspelledReading(premise.clone());
                 };
                 *pair = Some((premise.clone(), surface));
             }
         }
         let pairs: Vec<(Proposition, SyntaxProposition)> = pairs.into_iter().flatten().collect();
-        let mut ranges = match self.spell_type_ranges(certificate, &written) {
+        let mut ranges = match operands.type_ranges(certificate) {
             Ok(ranges) => ranges,
             Err(value) => return Spelling::UnspelledRange(value),
         };
-        match self.spell_derived_bounds(certificate, premises, &written) {
+        match operands.derived_bounds(certificate, premises) {
             Some(bounds) => ranges.extend(bounds),
             None => return Spelling::UnspelledBound,
         }
         Spelling::Spelled(pairs, ranges)
     }
+}
 
-    /// Spell an Integer comparison of two observations from `written`.
-    fn spell_integer_comparison(
-        &self,
-        proposition: &Proposition,
-        written: &[SyntaxTerm],
-    ) -> Option<SyntaxProposition> {
+impl ArithmeticOperands<'_, '_> {
+    fn comparison(&mut self, proposition: &Proposition) -> Option<SyntaxProposition> {
         use crate::kernel::IntegerComparisonOperator as Op;
         let (operator, [left, right], truth) = proposition.written_integer_comparison()?;
         let operator = match (operator, truth) {
@@ -2836,153 +2450,18 @@ impl<'a> Proof<'a> {
             (operator, true) => operator.into(),
         };
         Some(SyntaxProposition::Comparison {
-            left: self.spell_integer_observation(&left, written)?,
+            left: self.spelling(&left)?,
             operator,
-            right: self.spell_integer_observation(&right, written)?,
+            right: self.spelling(&right)?,
         })
-    }
-
-    /// The written expression of `term` among `written`, its literal when
-    /// it is a constant, or, for `+`, `-`, `*` and negation, the same
-    /// operation over its spelled operands. The checked step that cites the
-    /// spelling lowers it again, so a spelling that names another term is
-    /// refused there.
-    fn spell_integer_observation(
-        &self,
-        term: &crate::kernel::SharedIntegerTerm,
-        written: &[SyntaxTerm],
-    ) -> Option<SyntaxTerm> {
-        use crate::kernel::{IntegerNode, KernelIntegerOperator as Op};
-        if let Some(value) = term.as_constant() {
-            return Some(surface_signed_integer_literal(value));
-        }
-        if let Some(spelled) = self.spell_written_integer_observation(term, written) {
-            return Some(spelled);
-        }
-        // An observation nothing written names, such as a population's
-        // count at entry, is spelled from its value at the proof's state.
-        if let Some(machine) = term.machine()
-            && matches!(
-                machine.ty(),
-                crate::kernel::MachineIntegerType::Int32
-                    | crate::kernel::MachineIntegerType::UInt32
-            )
-            && let Some(view) = self.premise_fixed_state_view()
-        {
-            // An operation under a stored narrowing refers to the counter's
-            // previous value. Its introduction already has a recorded name;
-            // keep that naming index in scope while spelling the operation.
-            let _recorded =
-                crate::surface::proof::surface_synthesis::SynthesisRecordedPointsScope::enter(
-                    view.fixed_state.recorded_states,
-                );
-            let unsigned = machine.ty() == crate::kernel::MachineIntegerType::UInt32;
-            let root = machine.producer();
-            let value = if unsigned {
-                crate::kernel::RetainedUInt32::from_exact_root(root).map(ProgramValue::UInt32)
-            } else {
-                crate::kernel::RetainedInt32::from_exact_root(root).map(ProgramValue::Int32)
-            };
-            if let Some(value) = value
-                && let Some(value) =
-                    crate::surface::proof::surface_synthesis::synthesize_surface_value(
-                        &value,
-                        view.parameter_binding,
-                        view.fixed_state.state,
-                    )
-            {
-                return Some(SyntaxTerm::Call {
-                    name: "to_integer".into(),
-                    arguments: vec![if unsigned {
-                        native_uint32_split_operand(value)
-                    } else {
-                        native_int32_split_operand(value)
-                    }]
-                    .into(),
-                });
-            }
-        }
-        let operand = |inner: &crate::kernel::SharedIntegerTerm| {
-            self.spell_integer_observation(inner, written).map(Box::new)
-        };
-        match term.node() {
-            IntegerNode::Binary(Op::Add, left, right) => {
-                Some(SyntaxTerm::Add(operand(&left)?, operand(&right)?))
-            }
-            IntegerNode::Binary(Op::Subtract, left, right) => {
-                Some(SyntaxTerm::Subtract(operand(&left)?, operand(&right)?))
-            }
-            IntegerNode::Binary(Op::Multiply, left, right) => {
-                Some(SyntaxTerm::Multiply(operand(&left)?, operand(&right)?))
-            }
-            IntegerNode::Negate(inner) => Some(SyntaxTerm::Negate(operand(&inner)?)),
-            _ => None,
-        }
-    }
-
-    /// The written expression among `written` that lowers to `term`, else,
-    /// for the observation of a narrow value's widening, one that lowers to
-    /// the narrow value's observation, the same value (rule W): the planner
-    /// reads a native narrow comparison through its `int32` widenings
-    /// (rule K8), whose observations are the narrow ones written. Each
-    /// written expression is lowered at most once.
-    fn spell_written_integer_observation(
-        &self,
-        term: &crate::kernel::SharedIntegerTerm,
-        written: &[SyntaxTerm],
-    ) -> Option<SyntaxTerm> {
-        let mut observed = Vec::with_capacity(written.len());
-        for expression in written {
-            let probe = SyntaxProposition::Comparison {
-                left: expression.clone(),
-                operator: ComparisonOperator::LessEqual,
-                right: SyntaxTerm::IntegerLiteral("0".into()),
-            };
-            // The probe of an exact observation lowers to its native
-            // comparison, which is read back as the Integer one. Zero is the
-            // probe's upper side because `0 <= v` of an unsigned `v` folds to
-            // true.
-            let Ok(lowered) = self.lower_integer_surface_proposition(&probe, "integer observation")
-            else {
-                continue;
-            };
-            let lowered =
-                crate::kernel::machine_integer::comparison::integer_observations_of_native_comparison(&lowered)
-                    .into_iter()
-                    .next()
-                    .unwrap_or(lowered);
-            let Some((crate::kernel::IntegerComparisonOperator::LessEqual, [value, _], true)) =
-                lowered.written_integer_comparison()
-            else {
-                continue;
-            };
-            if value.same_node(term) {
-                return Some(expression.clone());
-            }
-            observed.push((expression, value));
-        }
-        // Only on a miss, and only a widening of a narrow value, is read
-        // through: the observation the planner reads a native narrow
-        // comparison by.
-        let read = term.observation_value_reading()?;
-        if !read.machine().is_some_and(|narrow| narrow.ty().bits() < 32) {
-            return None;
-        }
-        observed
-            .into_iter()
-            .find(|(_, value)| value.value_reading_or_self().same_node(&read))
-            .map(|(expression, _)| expression.clone())
     }
 
     /// Spell the type range of each machine observation a `TypeRange` node
     /// of `certificate` cites, as `MIN <= to_integer(v)` or
-    /// `to_integer(v) <= MAX`. The observation is spelled by a written
-    /// `to_integer(...)` in the goal or a cited premise that lowers to it;
-    /// `None` when one has no such spelling.
-    fn spell_type_ranges(
-        &self,
+    /// `to_integer(v) <= MAX`.
+    fn type_ranges(
+        &mut self,
         certificate: &IntegerArithmeticPlan,
-        written: &[SyntaxTerm],
     ) -> Result<Vec<SpelledBound>, crate::kernel::SharedIntegerTerm> {
         let wanted: Vec<(&crate::kernel::SharedIntegerTerm, bool)> = certificate
             .nodes
@@ -2992,33 +2471,12 @@ impl<'a> Proof<'a> {
                 _ => None,
             })
             .collect();
-        let mut spelled: Vec<(crate::kernel::SharedIntegerTerm, SyntaxTerm)> = Vec::new();
         let mut ranges = Vec::with_capacity(wanted.len());
-        let mut operands = None;
         for (value, upper) in wanted {
             let Some(machine) = value.machine() else {
                 return Err(value.clone());
             };
-            let spelling = match spelled
-                .iter()
-                .find(|(observed, _)| observed.same_node(value))
-            {
-                Some((_, spelling)) => spelling.clone(),
-                None => {
-                    let Some(spelling) =
-                        self.spell_integer_observation(value, written).or_else(|| {
-                            self.spell_integer_observation(
-                                value,
-                                operands.get_or_insert_with(|| with_operation_operands(written)),
-                            )
-                        })
-                    else {
-                        return Err(value.clone());
-                    };
-                    spelled.push((value.clone(), spelling.clone()));
-                    spelling
-                }
-            };
+            let spelling = self.spelling(value).ok_or_else(|| value.clone())?;
             let (min, max) = crate::kernel::machine_integer::range::observation_range(&machine);
             let bound =
                 CitedPremise::integer_bound(value, spelling, if upper { max } else { min }, upper);
@@ -3027,19 +2485,14 @@ impl<'a> Proof<'a> {
         Ok(ranges)
     }
 
-    /// The spellings of the certificate's operation bounds and excluded
-    /// type bounds, each spelled side by side from `written`, or `None` when
-    /// one has no spelling. An operation's operand is spelled from the
-    /// operation's own written spelling: `to_integer(a >> 32)` gives
-    /// `to_integer(a)`. Work is one spelling per bound node.
-    fn spell_derived_bounds(
-        &self,
+    /// Spell the operand of a derived bound at the format and point of
+    /// the kernel observation that the bound names.
+    fn derived_bounds(
+        &mut self,
         certificate: &IntegerArithmeticPlan,
         premises: &[Proposition],
-        written: &[SyntaxTerm],
     ) -> Option<Vec<SpelledBound>> {
         let mut bounds = Vec::new();
-        let mut operands: Option<Vec<SyntaxTerm>> = None;
         for node in &certificate.nodes {
             let (source, value, upper, bound) = match node {
                 IntegerArithmeticNode::OperationBound { value, upper, .. } => {
@@ -3069,9 +2522,8 @@ impl<'a> Proof<'a> {
             else {
                 return None;
             };
-            let operands = operands.get_or_insert_with(|| with_operation_operands(written));
-            let left = self.spell_integer_observation(&left, operands)?;
-            let right = self.spell_integer_observation(&right, operands)?;
+            let left = self.spelling(&left)?;
+            let right = self.spelling(&right)?;
             bounds.push((
                 source,
                 value,
@@ -3088,7 +2540,9 @@ impl<'a> Proof<'a> {
         }
         Some(bounds)
     }
+}
 
+impl<'a> Proof<'a> {
     /// The premise raiser's spelling of a goal a search states, as
     /// `Proof::spelled_goal` spells a refined one, without its exemption for
     /// a smart tactic: the search writes a `have` of it.
@@ -5843,6 +5297,109 @@ fn selected_premise_contains_goal(premise: &Proposition, goal: &Proposition) -> 
 #[cfg(test)]
 mod native_observation_tests {
     use super::*;
+    use crate::surface::proof::surface_lowering::count_lowerings;
+
+    fn with_goal(source: &str, test: impl FnOnce(&Proof<'_>, &[CitedPremise])) {
+        use crate::surface::proof::pure_theorems::{
+            lower_pure_theorem_proposition, pure_theorem_context, theorem_requirement_propositions,
+        };
+        let file = crate::surface::parse(source).unwrap();
+        let theorem = &file.theorem_definitions()[0];
+        let predicates = PredicateEnvironment::new(&[]);
+        let functions = ClickFunctionEnvironment::new(&[]);
+        let definitions = SpecDefinitions::new(&predicates, &functions);
+        let theorems = TheoremEnvironment::new(&[]);
+        let context = pure_theorem_context(theorem, definitions).unwrap();
+        let Ensure::Proposition(surface) = theorem.ensures()[0].ensure() else {
+            unreachable!()
+        };
+        let goal = lower_pure_theorem_proposition(
+            theorem.name(),
+            surface,
+            context.contract_environment(),
+            &context.point,
+            definitions,
+        )
+        .unwrap();
+        let root = Proof::for_pure_surface_goal(
+            crate::surface::ClaimId::test(theorem.name()),
+            &context.requires,
+            goal,
+            surface.clone(),
+            &context,
+            definitions,
+            &theorems,
+        );
+        let premises = CitedPremise::pairs(
+            context.requires.clone(),
+            theorem_requirement_propositions(theorem).unwrap(),
+        );
+        test(&root, &premises);
+    }
+
+    #[test]
+    fn a_conditional_rewrite_reuses_the_checked_arm_even_when_already_known() {
+        with_goal(
+            "theorem branch(flag: Bool, x: int32, y: int32) {
+            requires flag;
+            requires (if flag {x} else {y}) == x;
+            ensures (if flag {x} else {y}) < 17;
+        }",
+            |root, premises| {
+                let (result, count) = count_lowerings(|| {
+                    ProofSearch::rewrite_conditional_arms_using(root, &premises[..1])
+                });
+                let (rewritten, sources) = result.unwrap().expect("the first arm is selected");
+                assert_eq!(count, 2, "only the guard and the original have");
+                assert_eq!(sources[1].kernel, premises[1].kernel);
+                assert_ne!(rewritten.goal(), root.goal());
+                assert!(matches!(
+                    rewritten.certificate().steps(),
+                    [ProofStep::Have { .. }, ProofStep::Rewrite(_)]
+                ));
+            },
+        );
+    }
+
+    #[test]
+    fn a_word_keeps_both_observation_formats_without_comparison_probes() {
+        with_goal(
+            "theorem formats(x: int32) { ensures x < 17; }",
+            |root, _| {
+                let Proposition::ConditionIs(condition, _) = root.goal().unwrap() else {
+                    unreachable!()
+                };
+                let (_, _, [word, _]) = condition.producer_view().comparison().unwrap();
+                let mut operands = ArithmeticOperands::new(root);
+                let ((signed, unsigned), count) = count_lowerings(|| {
+                    let unsigned = word.observe(MachineIntegerType::UInt32).unwrap().into();
+                    let observed = operands.spelling(&unsigned).unwrap();
+                    (
+                        operands.signed(word.root()).unwrap(),
+                        integer_composition::observed_argument(&observed).unwrap(),
+                    )
+                });
+                assert_eq!(count, 0);
+                for (left, expected) in [
+                    (signed, MachineIntegerType::Int32),
+                    (unsigned, MachineIntegerType::UInt32),
+                ] {
+                    let written = SyntaxProposition::Comparison {
+                        left,
+                        operator: ComparisonOperator::LessThan,
+                        right: SyntaxTerm::IntegerLiteral("17".into()),
+                    };
+                    let replay = root
+                        .lower_surface_proposition(&written, "replay operand")
+                        .unwrap();
+                    assert_eq!(
+                        replay.machine_comparison_kind(),
+                        Some((expected, CompareRelation::LessThan, true))
+                    );
+                }
+            },
+        );
+    }
 
     fn observed() -> SyntaxTerm {
         SyntaxTerm::Call {

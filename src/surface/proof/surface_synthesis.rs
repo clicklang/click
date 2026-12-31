@@ -2197,13 +2197,28 @@ impl RaisingSite<'_> {
         &self,
         operand: MachineOperandView<'_>,
     ) -> Option<SyntaxTerm> {
+        self.with_operand_scope(|| {
+            raise_written_word(operand, self.parameter_binding, self.state, self.names)
+        })
+    }
+
+    pub(in crate::surface::proof) fn integer_operand(
+        &self,
+        operand: &crate::kernel::SharedIntegerTerm,
+    ) -> Option<SyntaxTerm> {
+        self.with_operand_scope(|| {
+            synthesize_surface_integer(operand, self.parameter_binding, self.state, self.names)
+        })
+    }
+
+    fn with_operand_scope<T>(&self, raise: impl FnOnce() -> T) -> T {
         let _entry = self.entry.map(|entry| {
             SynthesisEntryScope(
                 SYNTHESIS_ENTRY_STATE.with(|slot| slot.replace(Some(entry.clone()))),
             )
         });
         let _scope = SurfaceSynthesisScope::enter();
-        raise_written_word(operand, self.parameter_binding, self.state, self.names)
+        raise()
     }
 
     /// `old(cell)` for an operand that is the read of a cell at entry, by the
