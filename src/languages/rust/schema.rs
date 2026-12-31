@@ -203,6 +203,29 @@ impl Type {
         }
     }
 
+    /// A returned product can interleave loan handles with plain data.
+    /// Only the former need origins. A split operation still produces
+    /// exactly two sibling slices of the same type.
+    pub(super) fn loan_fields(&self) -> Option<&[Type]> {
+        let Self::Tuple { components } = self else {
+            return None;
+        };
+        let mut borrowed = false;
+        for component in components {
+            if component.slice_handle().is_some()
+                || matches!(component, Type::Reference { .. } if !component.is_wide_reference())
+                || matches!(component, Type::Enum { .. })
+            {
+                // The importer only admits enum components that carry a
+                // loan. The resolver checks each specific opening and path.
+                borrowed = true;
+            } else if !component.is_scalar() {
+                return None;
+            }
+        }
+        borrowed.then_some(components)
+    }
+
     /// A split returns two handles with identical element type and mutability.
     pub(super) fn split_half(&self) -> Option<&Type> {
         let Self::Tuple { components } = self else {
@@ -230,29 +253,16 @@ impl Type {
         matches!(self, Self::Reference { mutable: false, pointee } if **pointee == Self::Str)
     }
 
-    /// Whether this is `Option<&T>`, which can hold no mutable loan.
-    pub(crate) fn is_optional_shared_reference(&self) -> bool {
-        self.optional_loan_element().is_some()
-            && matches!(self, Self::Enum { name }
-                if !super::names::split_type_arguments(name).1[0].starts_with("&mut "))
-    }
-
-    /// Borrowed Option instances keep the reference spelling in their
-    /// importer identity, even when the lowered pointer looks like a box.
-    pub(crate) fn optional_loan_element(&self) -> Option<String> {
-        let Self::Enum { name } = self else {
-            return None;
-        };
-        let (path, args) = super::names::split_type_arguments(name);
-        let [arg] = args.as_slice() else {
-            return None;
-        };
-        if path != super::names::path_name(&["core", "option", "Option"]) || arg == "&str" {
-            return None;
+    /// Spelling for a datatype application. A reference is a valid
+    /// argument even though it has no independent ownership resource.
+    pub(super) fn enum_argument_name(&self) -> Option<String> {
+        match self {
+            Type::Reference { mutable, pointee } if !self.is_wide_reference() => {
+                let element = pointee.resource_type_name()?;
+                Some(format!("&{}{element}", if *mutable { "mut " } else { "" }))
+            }
+            _ => self.resource_type_name(),
         }
-        arg.strip_prefix("&mut ")
-            .or_else(|| arg.strip_prefix('&'))
-            .map(str::to_owned)
     }
 
     pub fn is_wide_reference(&self) -> bool {

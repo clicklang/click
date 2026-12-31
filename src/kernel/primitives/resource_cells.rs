@@ -312,7 +312,7 @@ impl ExecutionState {
 
     /// This state seeing `memory`, which records more about the same program
     /// memory, at the point where it stands.
-    pub(super) fn viewing_memory_at_point(&self, mut memory: SymbolicMemory) -> Self {
+    pub(in crate::kernel) fn viewing_memory_at_point(&self, mut memory: SymbolicMemory) -> Self {
         let mut state = self.clone();
         let source = super::intern_memory_ref(self.memory());
         let view = super::intern_memory_ref(&memory);

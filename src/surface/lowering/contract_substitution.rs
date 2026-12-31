@@ -3477,14 +3477,17 @@ pub(in crate::surface) fn pure_function_result_value(
 /// [`pure_function_parameter_argument`] for an argument whose type is
 /// known: an argument already of the parameter's type needs no conversion,
 /// so the instantiated body reads it as written, `cd(n - 1)` rather than
-/// `cd(n as int32 - 1)`. The conversion is a no-op there, so the lowered body
-/// is the same either way; only its spelling differs.
+/// `cd(n as int32 - 1)`. An argument that does arithmetic keeps the
+/// conversion: the parameter is a machine value, and `(n - 1) as int32 <= 0`
+/// compares that value, while `n - 1 <= 0` compares Integers.
 pub(in crate::surface) fn pure_function_parameter_argument_of_type(
     parameter: &FunctionParameter,
     argument: &SyntaxTerm,
     argument_type: Option<&crate::surface::ClickType>,
 ) -> SyntaxTerm {
-    if argument_type.is_some_and(|argument_type| argument_type == parameter.click_type()) {
+    if argument_type.is_some_and(|argument_type| argument_type == parameter.click_type())
+        && !crate::surface::parser::has_arithmetic_spine(argument)
+    {
         return argument.clone();
     }
     // A `uint8` byte parameter reads unsigned bytes through a signed
@@ -4500,6 +4503,12 @@ pub(in crate::surface) fn substitute_program_expression_in(
             observation: observation.clone(),
             value: boxed(value)?,
         }),
+        ProgramExpression::EnumProject { projection, value } => {
+            Ok(ProgramExpression::EnumProject {
+                projection: projection.clone(),
+                value: boxed(value)?,
+            })
+        }
         ProgramExpression::EnumConstruct {
             enum_type,
             variant,
@@ -4794,6 +4803,17 @@ fn convert_program_expression(
                 Box::new(crate::kernel::program_expression::int32_literal(0)),
                 Box::new(convert(inner)?),
             ))
+        }
+        // A tuple projection is a total field read. Its pointer can name
+        // a memory segment or be dereferenced inside a resource argument.
+        SyntaxTerm::AlgebraicMatch { scrutinee, arms }
+            if let Some(index) = crate::surface::tuples::projected_index(arms) =>
+        {
+            Some(ProgramExpression::EnumField {
+                value: Box::new(convert(scrutinee)?),
+                variant: arms[0].variant.clone(),
+                index,
+            })
         }
         SyntaxTerm::AlgebraicVariable { .. }
         | SyntaxTerm::AlgebraicConstructor { .. }

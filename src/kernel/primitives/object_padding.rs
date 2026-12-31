@@ -24,6 +24,25 @@ pub struct ObjectPadding {
 }
 
 impl ObjectPadding {
+    /// The gaps of `count` objects from `start` on, as spans. Those of more
+    /// objects than are worth telling apart, or of an unknown number, are one.
+    pub(in crate::kernel) fn gaps_from(&self, start: i64, count: Option<u32>) -> Vec<(i64, i64)> {
+        const OBJECT_LIMIT: u32 = 4;
+        let (stride, first) = (i64::from(self.stride), start + i64::from(self.gaps[0].0));
+        match count {
+            Some(count) if count <= OBJECT_LIMIT => (0..i64::from(count))
+                .flat_map(|object| {
+                    self.gaps.iter().map(move |&(gap, length)| {
+                        let gap = start + object * stride + i64::from(gap);
+                        (gap, gap + i64::from(length))
+                    })
+                })
+                .collect(),
+            Some(count) => vec![(first, start + i64::from(count) * stride)],
+            None => vec![(first, i64::MAX)],
+        }
+    }
+
     /// The gaps `runs`, the bytes that hold values, leave in `stride` bytes.
     /// `None` when they leave none.
     pub fn outside_runs(stride: u32, runs: impl IntoIterator<Item = (u32, u32)>) -> Option<Self> {
@@ -545,6 +564,36 @@ fn intersection(left: &[(i64, i64)], right: &[(i64, i64)]) -> Arc<[(i64, i64)]> 
 }
 
 impl ExecutionState {
+    /// Gives each of `states` the padded objects of all, as
+    /// [`join_padded_objects`] does: a state only forgets padding by it.
+    pub(in crate::kernel) fn share_padded_objects(states: Vec<&mut Self>) {
+        let Some((first, others)) = states.split_first() else {
+            return;
+        };
+        let objects = |state: &Self| state.memory().heap.padded_objects.clone();
+        let of_first = objects(first);
+        let of_others = others.iter().map(|state| objects(state));
+        let of_others = of_others.collect::<Vec<_>>();
+        // The maps share what no exit changed, which a difference skips.
+        let same = |left: &PaddedObjectMap, right| left.diff(right).next().is_none();
+        if of_others.iter().all(|other| same(&of_first, other)) {
+            return;
+        }
+        let joined = join_padded_objects(&of_first, of_others.iter());
+        for state in states {
+            if same(&state.memory().heap.padded_objects, &joined) {
+                continue;
+            }
+            let mut memory = state.memory().clone();
+            let base = intern_derivation_base(&mut memory);
+            Arc::make_mut(&mut memory.heap).padded_objects = joined.clone();
+            record_memory_derivation(&mut memory, MemoryDerivation::CellObserved { base });
+            let shared = state.viewing_memory_at_point(memory);
+            let before = std::mem::replace(state, shared);
+            state.continue_held_since(&before);
+        }
+    }
+
     /// This entry with the padding of the objects each clause names unwritten,
     /// under every name `assumptions` gives them.
     pub fn with_clause_padding(
@@ -716,6 +765,55 @@ impl SymbolicMemory {
             .padded_objects
             .insert(key, entries.into());
         true
+    }
+
+    /// The object a struct assignment to `target`, laid out with `padding`,
+    /// may leave the padding of unwritten, where `target` is in a local or a
+    /// heap block this memory has. An index may put it at any element, so there
+    /// it is all of them, as where `indexed` says one was left out of `target`.
+    pub(in crate::kernel) fn assigned_struct_in_own_block(
+        &self,
+        target: &Address,
+        indexed: bool,
+        padding: ObjectPadding,
+    ) -> Option<(Address, Option<u32>, ObjectPadding)> {
+        let own = target.base.is_local_block() || matches!(target.base, AddressBase::Heap(_));
+        if !own || !self.has_block(&target.base) {
+            return None;
+        }
+        if !indexed && target.offset.as_const().is_some() {
+            return Some((target.clone(), Some(1), padding));
+        }
+        let (_, constant) = offset_atoms_and_constant(&target.offset);
+        let first = constant.rem_euclid(i64::from(padding.stride));
+        let first = Address::new(target.base.clone(), AddressOffset::constant(first));
+        Some((first, None, padding))
+    }
+
+    /// The padded objects opened clauses named here, but for a local's.
+    pub(in crate::kernel) fn padded_clause_objects(
+        &self,
+    ) -> Vec<(Address, Option<u32>, ObjectPadding)> {
+        let held = self.heap.padded_objects.iter();
+        held.flat_map(|(_, objects)| objects.iter())
+            .map(|objects| {
+                crate::instrumentation::record_deterministic_work(1);
+                (
+                    objects.start.clone(),
+                    objects.count,
+                    objects.padding.clone(),
+                )
+            })
+            .collect()
+    }
+
+    /// The one gap layout of the padded objects `pointer` lies in.
+    pub(in crate::kernel) fn padding_at(&self, pointer: &Address) -> Option<&ObjectPadding> {
+        let held = self.heap.padded_objects.get(&pointer.object_base())?;
+        let first = &held.first()?.padding;
+        held.iter()
+            .all(|objects| objects.padding == *first)
+            .then_some(first)
     }
 
     pub(in crate::kernel) fn has_padded_objects(&self) -> bool {

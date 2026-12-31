@@ -10,6 +10,7 @@ use super::*;
 pub(super) struct EnumInstances {
     pub(super) names: BTreeSet<String>,
     active: BTreeSet<a::TypeDeclId>,
+    borrowed: BTreeSet<String>,
     pub(super) ordered: Vec<out::Enum>,
     /// A type can be imported before the function implementing its Drop.
     pub(super) consuming: Vec<(a::TypeDeclId, String)>,
@@ -17,6 +18,27 @@ pub(super) struct EnumInstances {
 }
 
 impl EnumInstances {
+    pub(super) fn carries_loan(&self, ty: &Type) -> bool {
+        matches!(ty, Type::Enum { name } if self.borrowed.contains(name))
+    }
+
+    fn push(&mut self, declaration: out::Enum) {
+        // Children have already been registered. Retain temporaries that
+        // loan lowering will need even when a caller only tests their tag.
+        if declaration
+            .variants
+            .iter()
+            .flat_map(|v| &v.fields)
+            .any(|field| {
+                matches!(field, Type::Reference { .. } if !field.is_wide_reference())
+                    || self.carries_loan(field)
+            })
+        {
+            self.borrowed.insert(declaration.name.clone());
+        }
+        self.ordered.push(declaration);
+    }
+
     fn record(&mut self, name: &str, generic: &str, arguments: Vec<Type>) {
         if !self.names.insert(name.into()) {
             return;
@@ -31,7 +53,7 @@ impl EnumInstances {
             ("Result", [ok, err]) => vec![variant("Ok", Some(ok)), variant("Err", Some(err))],
             _ => unreachable!("only the library enum adapters use record"),
         };
-        self.ordered.push(out::Enum {
+        self.push(out::Enum {
             name: name.into(),
             has_drop: false,
             generic: Some(generic.into()),
@@ -111,7 +133,7 @@ impl Adapter<'_> {
         for field in fields.iter() {
             crate::instrumentation::record_deterministic_work(1);
             let ty = self.enum_field_type(&field.ty)?;
-            if ty.resource_type_name().is_none() || matches!(ty, Type::Borrowed { .. }) {
+            if ty.enum_argument_name().is_none() || matches!(ty, Type::Borrowed { .. }) {
                 return Err(unsupported("enum field without a supported value type"));
             }
             types.push(ty);
@@ -180,7 +202,7 @@ impl Adapter<'_> {
                 .or_else(|| self.generic_records.get(&id))
                 .cloned()
         };
-        instances.ordered.push(out::Enum {
+        instances.push(out::Enum {
             name: name.into(),
             has_drop: self.drop_types.explicit.contains(&id),
             generic,
@@ -233,16 +255,7 @@ impl Adapter<'_> {
     pub(super) fn option_enum(&self, payload: Type) -> Result<Type, String> {
         let argument = match &payload {
             ty if ty.is_str_ref() => "&str".to_owned(),
-            // A borrowed payload is distinct from an owning box, even when
-            // both lower to the same program pointer. Keep this spelling
-            // local to the enum: references have no standalone owner.
-            Type::Reference { mutable, pointee } if !payload.is_wide_reference() => {
-                let ty = pointee
-                    .resource_type_name()
-                    .ok_or_else(|| unsupported("unnamed borrowed payload"))?;
-                format!("&{}{ty}", if *mutable { "mut " } else { "" })
-            }
-            _ => payload.resource_type_name().ok_or_else(|| {
+            _ => payload.enum_argument_name().ok_or_else(|| {
                 unsupported(
                     "Option of a type other than a type parameter, a supported enum or record, \
                      a vector, a box, a supported reference or a scalar",
@@ -259,10 +272,10 @@ impl Adapter<'_> {
     /// the import declares the instance.
     pub(super) fn result_enum(&self, ok: Type, err: Type) -> Result<Type, String> {
         let spell = |payload: &Type| {
-            payload.resource_type_name().ok_or_else(|| {
+            payload.enum_argument_name().ok_or_else(|| {
                 unsupported(
                     "Result of a type other than a type parameter, a supported enum or record, \
-                     a vector, a box or a supported scalar",
+                     a vector, a box, a supported reference or a scalar",
                 )
             })
         };

@@ -1264,7 +1264,7 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
     {
         return Some(UndefinedBehavior::ReallocatedPointerUse);
     }
-    freed_allocation_at(state, &address, assumptions)
+    freed_allocation_reached(state, &address, assumptions)
         .or_else(|| freed_allocation_holding_open_place(state, &address, assumptions))
         .or_else(|| {
             crate::instrumentation::measure_operation(
@@ -1274,7 +1274,10 @@ pub(in crate::kernel) fn freed_shared_pointer_use(
                 || freed_allocation_told_by_folded_owner(state, &address, assumptions),
             )
         })
-        .map(|_| UndefinedBehavior::FreedPointerUse)
+        .map(|(_, across_a_loop)| match across_a_loop {
+            true => UndefinedBehavior::PossiblyFreedPointerUse,
+            false => UndefinedBehavior::FreedPointerUse,
+        })
 }
 
 /// Whether `address` is known to equal a pointer into one local whose lifetime
@@ -1310,7 +1313,7 @@ fn freed_allocation_holding_open_place(
     state: &ExecutionState,
     address: &Address,
     assumptions: &PureFactContext,
-) -> Option<Address> {
+) -> Option<(Address, bool)> {
     let object = assumptions.equality_graph.open_place(address)?;
     let anywhere = FreedPlace {
         start: true,
@@ -1322,7 +1325,7 @@ fn freed_allocation_holding_open_place(
     })
 }
 
-/// [`freed_allocation_at`] for a pointer read from a cell of a folded resource,
+/// [`freed_allocation_reached`] for a pointer read from a cell of a folded resource,
 /// under what that resource states about its own cells. Its facts are read for
 /// this question only and stay out of the proof.
 ///
@@ -1332,7 +1335,7 @@ fn freed_allocation_told_by_folded_owner(
     state: &ExecutionState,
     address: &Address,
     assumptions: &PureFactContext,
-) -> Option<Address> {
+) -> Option<(Address, bool)> {
     let read = address.as_loaded_value()?;
     let extent = crate::kernel::AccessExtent::Bytes(crate::kernel::C_POINTER_BYTE_WIDTH);
     let resources = state.resources();
@@ -1348,7 +1351,7 @@ fn freed_allocation_told_by_folded_owner(
     let told = stated
         .into_iter()
         .fold(assumptions.clone(), PureFactContext::assume_proposition);
-    freed_allocation_at(state, address, &told)
+    freed_allocation_reached(state, address, &told)
 }
 
 /// Whether one of the pointers that `address`, the unknown value of a join,
@@ -1414,12 +1417,26 @@ pub(in crate::kernel) fn freed_allocation_at(
     address: &Address,
     assumptions: &PureFactContext,
 ) -> Option<Address> {
+    freed_allocation_reached(state, address, assumptions).map(|(freed, _)| freed)
+}
+
+/// [`freed_allocation_at`], and whether a loop's head is between the read and
+/// the free, so that the pointer is into the block only if the passes left
+/// alone the cell it was read from.
+fn freed_allocation_reached(
+    state: &ExecutionState,
+    address: &Address,
+    assumptions: &PureFactContext,
+) -> Option<(Address, bool)> {
     ended_through_copies(
         state,
         address,
         assumptions,
         &|pointer| known_freed_allocation_at(state, pointer, assumptions),
-        &|| state.memory().first_freed_allocation(),
+        &|| {
+            let any = state.memory().first_freed_allocation()?;
+            Some((any, false))
+        },
     )
 }
 
@@ -1433,9 +1450,10 @@ fn known_reallocating_block_at(
     if state.memory().is_in_reallocating_block(address) {
         return Some(address.clone());
     }
-    ended_allocation_at(state, address, assumptions, |memory, place, is_live| {
+    ended_allocation_at(state, address, assumptions, |memory, place, is_live, _| {
         memory.reallocating_block_equal_to(place, assumptions, is_live)
     })
+    .map(|(block, _)| block)
 }
 
 /// The block `known` gives for `address`, or for a pointer that one of the last
@@ -1444,13 +1462,13 @@ fn known_reallocating_block_at(
 /// contract's `a[1] == old(a[1])` does. Follows at most [`COPIES_FOLLOWED`] pointers, each through a
 /// fixed number of steps; when there are more, `any` block is the answer unless
 /// the pointer is shown live or null.
-fn ended_through_copies(
+fn ended_through_copies<Ended>(
     state: &ExecutionState,
     address: &Address,
     assumptions: &PureFactContext,
-    known: &dyn Fn(&Address) -> Option<Address>,
-    any: &dyn Fn() -> Option<Address>,
-) -> Option<Address> {
+    known: &dyn Fn(&Address) -> Option<Ended>,
+    any: &dyn Fn() -> Option<Ended>,
+) -> Option<Ended> {
     let ended = known(address);
     if ended.is_some() || !matches!(address.base, AddressBase::Load(_)) {
         return ended;
@@ -1495,27 +1513,43 @@ fn known_different(left: &Address, right: &Address, assumptions: &PureFactContex
     decide_stored_with_facts(assumptions, &ExecutionFacts::new(), &equal) == Some(false)
 }
 
-/// The freed allocation that `address` is known to point into, if any.
+/// The freed allocation that `address` is known to point into, if any, and
+/// whether a loop's head is between the read and the free.
 pub(in crate::kernel) fn known_freed_allocation_at(
     state: &ExecutionState,
     address: &Address,
     assumptions: &PureFactContext,
-) -> Option<Address> {
-    ended_allocation_at(state, address, assumptions, |memory, place, is_live| {
-        memory
-            .deallocated_heap_allocation_holding(place, assumptions)
-            .or_else(|| memory.deallocated_heap_allocation_equal_to(place, assumptions, is_live))
-    })
+) -> Option<(Address, bool)> {
+    ended_allocation_at(
+        state,
+        address,
+        assumptions,
+        |memory, place, is_live, replaced| {
+            memory
+                .deallocated_heap_allocation_holding(place, assumptions)
+                .filter(|_| !replaced())
+                .or_else(|| {
+                    memory.deallocated_heap_allocation_equal_to(place, assumptions, is_live)
+                })
+        },
+    )
 }
 
 /// The allocation `find` gives for `address`, or for the pointer it was read
-/// as before the last few steps. `find` takes a test for a live place.
+/// as before the last few steps, and whether one of those was a loop's head.
+/// `find` takes a test for a live place, and one for a cell that is shown to
+/// hold another pointer than before the loop.
 fn ended_allocation_at(
     state: &ExecutionState,
     address: &Address,
     assumptions: &PureFactContext,
-    find: impl Fn(&SymbolicMemory, &Address, &dyn Fn(FreedPlace) -> bool) -> Option<Address>,
-) -> Option<Address> {
+    find: impl Fn(
+        &SymbolicMemory,
+        &Address,
+        &dyn Fn(FreedPlace) -> bool,
+        &dyn Fn() -> bool,
+    ) -> Option<Address>,
+) -> Option<(Address, bool)> {
     // A live object, or its end, can have the address of the freed block's
     // end, or a new block that of its start. A null pointer is on a path where
     // the two are not equal.
@@ -1527,15 +1561,28 @@ fn ended_allocation_at(
     // held before them.
     let mut place = Some(address.clone());
     let mut member = None;
+    // Past a loop's head, only what was freed before the loop counts: a pass may
+    // have changed the cell before it freed another block.
+    let mut at_entry: Option<crate::kernel::primitives::SharedMemory> = None;
     for _ in 0..=KEPT_STEPS {
         let earlier = place?;
-        let ended = find(state.memory(), &earlier, &|freed| {
-            known_apart(address, freed) || known_apart(&earlier, freed)
-        });
-        if ended.is_some() {
-            return ended;
+        let memory = at_entry
+            .as_ref()
+            .map_or(state.memory(), |entry| entry.memory());
+        let ended = find(
+            memory,
+            &earlier,
+            &|freed| known_apart(address, freed) || known_apart(&earlier, freed),
+            &|| at_entry.is_some() && known_apart(address, FreedPlace::default()),
+        );
+        if let Some(ended) = ended {
+            return Some((ended, at_entry.is_some()));
         }
-        place = state.read_before_kept(&earlier, &mut member, assumptions);
+        let (before, entered) = state.read_before_kept(&earlier, &mut member, assumptions)?;
+        if let Some(entered) = entered {
+            at_entry = Some(entered.seen_memory());
+        }
+        place = Some(before);
     }
     None
 }
@@ -1914,6 +1961,12 @@ pub(super) fn evaluate_native_expression_paths(
         }
         ProgramExpression::FloatNegate(expression) => {
             super::retained_expression::float_negate_paths(state, expression, assumptions, budget)?
+                .into_iter()
+                .map(ExpressionPath::into_native)
+                .collect()
+        }
+        ProgramExpression::EnumProject { projection, value } => {
+            evaluate_program_enum_project_paths(state, projection, value, assumptions, budget)?
                 .into_iter()
                 .map(ExpressionPath::into_native)
                 .collect()
@@ -2988,6 +3041,41 @@ pub(super) fn evaluate_program_enum_construct_paths(
         });
     }
     budget.check_path_width(paths.len())?;
+    Ok(paths)
+}
+
+/// A projection evaluates its operand once. Its exhaustive match is one
+/// value, with the operand's path and any constructor obligations intact.
+pub(super) fn evaluate_program_enum_project_paths(
+    state: &ExecutionState,
+    projection: &crate::kernel::EnumProjection,
+    operand: &ProgramExpression,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Vec<ExpressionPath<crate::kernel::execution_value::ExecutionValue>>> {
+    let mut paths = super::retained_expression::evaluate_expression_value_paths(
+        state,
+        operand,
+        assumptions,
+        budget,
+    )?;
+    for path in &mut paths {
+        if let ExpressionOutcome::Value(value) = &path.outcome {
+            path.outcome = match crate::kernel::spec::project_enum(
+                state,
+                projection,
+                value,
+                assumptions,
+                budget,
+            )? {
+                Some(result) => {
+                    path.obligations.extend(result.obligations);
+                    ExpressionOutcome::Value(result.value)
+                }
+                None => ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch),
+            };
+        }
+    }
     Ok(paths)
 }
 
@@ -5163,6 +5251,11 @@ pub(in crate::kernel) fn program_expression_pointee_type(
 ) -> Option<ProgramType> {
     match expression {
         ProgramExpression::Value(value) => value.program_type().pointee_type(),
+        ProgramExpression::EnumField {
+            value,
+            variant,
+            index,
+        } => program_expression_field_type(state, value, variant, *index)?.pointee_type(),
         ProgramExpression::Variable(name) => match state.locals.binding(name) {
             Some(LocalBinding::Object { program_type, .. }) => program_type.pointee_type(),
             Some(LocalBinding::UninitializedObject { program_type, .. }) => {
@@ -5250,6 +5343,9 @@ fn program_expression_field_type(
     index: usize,
 ) -> Option<ProgramType> {
     let value_type = match value {
+        ProgramExpression::Value(value) => value.program_type(),
+        ProgramExpression::StepResult { step, .. } => state.step_result(*step)?.program_type(),
+        ProgramExpression::EnumConstruct { enum_type, .. } => ProgramType::Parameter(*enum_type),
         ProgramExpression::EnumField {
             value,
             variant,
@@ -5260,14 +5356,7 @@ fn program_expression_field_type(
     let ProgramType::Parameter(name) = value_type else {
         return None;
     };
-    let algebraic_type = name.algebraic_type();
-    let declared = algebraic_type.variant(variant)?;
-    match declared.fields.get(index)? {
-        AlgebraicValueType::Program(field) | AlgebraicValueType::ObjectPointer(field, _) => {
-            Some(*field)
-        }
-        _ => None,
-    }
+    name.algebraic_type().program_field_type(variant, index)
 }
 
 pub(in crate::kernel) fn program_expression_lvalue_type(

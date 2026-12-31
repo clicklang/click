@@ -2172,8 +2172,9 @@ pub struct FunctionSignature {
 }
 
 /// Source names of imported applications, indexed once for the sidecar.
-/// For example, the size term for `Option<uint32>` names `Option<u32>` in Rust.
-type RustLayoutNames = std::sync::Arc<BTreeMap<&'static str, String>>;
+/// A signature shares the index and records the source spelling of any
+/// layout it uses differently, such as `Option<Box<T>>` and `Option<&T>`.
+type RustLayoutNames = PersistentMap<&'static str, String>;
 
 /// Presentation details for a Rust sidecar. The declared types themselves
 /// distinguish slices from thin pointers, independently of the spelling.
@@ -4416,6 +4417,7 @@ struct RecordedStates {
     join_dropped_points: crate::persistent::PersistentMap<ProgramPointSelector, JoinDroppedPoint>,
     stepped_loops: SteppedLoops,
     call_result_points: crate::persistent::PersistentMap<(RecordedScalar, usize), ()>,
+    call_fields: tuples::CallFields,
     /// A typed program expression must lower to the recorded carrier as well as the word.
     machine_call_results: crate::persistent::PersistentMap<(StoredProgramValue, usize), ()>,
     read_event_results: crate::persistent::PersistentMap<(usize, usize), RetainedProgramValue>,
@@ -4705,6 +4707,7 @@ impl Default for RecordedStates {
             join_dropped_points: crate::persistent::PersistentMap::default(),
             stepped_loops: SteppedLoops::default(),
             call_result_points: crate::persistent::PersistentMap::default(),
+            call_fields: tuples::CallFields::default(),
             machine_call_results: Default::default(),
             read_event_results: Default::default(),
             read_event_counts: Default::default(),
@@ -5817,6 +5820,7 @@ impl RecordedStates {
                 }
             }
             if let Some(previous) = &old.result {
+                self.call_fields.record(index, previous, false);
                 if previous.value().written_machine().is_some() {
                     self.machine_call_results
                         .remove(&(previous.clone().into(), index));
@@ -5850,6 +5854,7 @@ impl RecordedStates {
                 }
             }
             if let Some(value) = &call.result {
+                self.call_fields.record(index, value, true);
                 if value.value().written_machine().is_some() {
                     self.machine_call_results
                         .insert((value.clone().into(), index), ());
@@ -6246,8 +6251,8 @@ impl RecordedStates {
         &self,
         term: crate::kernel::MachineOperandView<'_>,
     ) -> Option<ProgramType> {
-        let CodeRegionRef::Region(index) = self.call_region_naming_integer(term)? else {
-            return None;
+        let Some(CodeRegionRef::Region(index)) = self.call_region_naming_integer(term) else {
+            return self.call_field_type(term);
         };
         Some(self.call_results.get(&index)?.value().program_type())
     }
@@ -7369,13 +7374,8 @@ impl RecordedStates {
         &self,
         pointer: &crate::kernel::Address,
     ) -> Option<SyntaxTerm> {
-        if let Some(region) = self.call_result_naming_pointer(pointer) {
-            return Some(SyntaxTerm::RegionResult(region));
-        }
-        Self::displaced_result_address(pointer, |base| {
-            Some(SyntaxTerm::RegionResult(
-                self.call_result_naming_pointer(base)?,
-            ))
+        self.call_address_base(pointer).or_else(|| {
+            Self::displaced_result_address(pointer, |base| self.call_address_base(base))
         })
     }
 
@@ -10421,13 +10421,12 @@ pub enum SignedArithmeticStep {
     },
 }
 
-/// Checked pointer and finite-float arithmetic rules. The premise vector is
-/// the exact source premise slice consumed by the certificate; node indices
-/// refer only to that vector and the flat node list as documented by the
-/// parser/printer.
+/// Premise indices refer to the selected inputs in this plan. A surface
+/// plan stores spellings. During search, select the checked propositions
+/// and their spellings together so renumbering cannot separate them.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SpecializedCompositionPlan {
-    pub premises: Vec<SyntaxProposition>,
+pub struct SpecializedCompositionPlan<P = SyntaxProposition> {
+    pub premises: Vec<P>,
     pub nodes: Vec<SpecialArithmeticNode>,
     pub conclusion: usize,
 }
