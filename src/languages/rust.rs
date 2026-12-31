@@ -6,8 +6,8 @@ mod crate_inputs;
 mod import;
 mod loans;
 pub use loans::{
-    LoanBacking, LoanCalculation, LoanExpiry, LoanInput, LoanOperator, LoanPath, LoanResult,
-    ReturnedLoan,
+    LoanBacking, LoanCalculation, LoanCarrier, LoanExpiry, LoanInput, LoanOperator, LoanPath,
+    LoanResult, LoanStep, ReturnedLoan,
 };
 pub(crate) mod lowering;
 pub mod names;
@@ -140,6 +140,21 @@ fn enum_declarations(export: &schema::RustExport) -> Result<String, String> {
                     .fields
                     .iter()
                     .map(|field| {
+                        if let schema::Type::Reference { mutable, pointee } = field {
+                            // A spec field holds a pointer value. Only the
+                            // loan contract supplies permission to read it.
+                            if let schema::Type::Parameter { name } = pointee.as_ref() {
+                                return Ok(format!("{name}*"));
+                            }
+                            let ty = pointee
+                                .resource_type_name()
+                                .ok_or("unnamed Rust reference field")?;
+                            let qualifier = if *mutable { "mut" } else { "const" };
+                            return Ok(format!(
+                                "*{qualifier} {}",
+                                names::contract_type_argument(&ty)
+                            ));
+                        }
                         let ty = field
                             .resource_type_name()
                             .ok_or("unnamed Rust enum field")?;

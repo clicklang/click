@@ -2182,7 +2182,7 @@ mod tests {
                 records: &records,
                 functions: &functions,
                 returned_loans: &BTreeMap::new(),
-                loan_carriers: &BTreeSet::new(),
+                loan_carriers: &BTreeMap::new(),
             };
             let nodes = (0..mir.blocks.len())
                 .map(|i| {

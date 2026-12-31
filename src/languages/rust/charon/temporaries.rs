@@ -2271,11 +2271,12 @@ pub(super) fn return_values(
     locals: &mut Vec<Place>,
     blocks: &mut [MirBlock],
     return_place: &MirLocalId,
+    carries_loan: impl FnOnce(&super::super::schema::Type) -> bool,
 ) {
     let Some(place) = locals.iter().find(|local| &local.name == return_place) else {
         return;
     };
-    if !returned_directly(&place.value_type) || place.value_type.optional_loan_element().is_some() {
+    if !returned_directly(&place.value_type) || carries_loan(&place.value_type) {
         return;
     }
     // The one place that writes the return place: a statement, or a call.
@@ -3506,7 +3507,7 @@ pub(super) fn call_steps(
     locals: &mut Vec<Place>,
     blocks: &mut [MirBlock],
     temporaries: &BTreeSet<MirLocalId>,
-    returns_loan: impl Fn(&str) -> bool,
+    returns_loan: impl Fn(&str, Option<&super::super::schema::Type>) -> bool,
 ) {
     let mut reads = BTreeMap::<MirLocalId, (usize, usize)>::new();
     let mut named = BTreeSet::<MirLocalId>::new();
@@ -3592,10 +3593,7 @@ pub(super) fn call_steps(
         // A companion needs the original local even if the source tests
         // and projects the result immediately. Loan analysis saves it.
         if let MirCallee::Direct(name) = function
-            && (returns_loan(name)
-                || types
-                    .get(destination)
-                    .is_some_and(|ty| ty.optional_loan_element().is_some()))
+            && returns_loan(name, types.get(destination).copied())
         {
             continue;
         }
@@ -5607,7 +5605,7 @@ mod tests {
                 },
             ];
             let temporaries = BTreeSet::from(["t1".into()]);
-            super::call_steps(&mut locals, &mut blocks, &temporaries, |_| false);
+            super::call_steps(&mut locals, &mut blocks, &temporaries, |_, _| false);
             assert!(locals.iter().all(|local| local.name != "t1"));
             assert!(matches!(
                 blocks[0].terminator,
@@ -5684,7 +5682,7 @@ mod tests {
         let temporaries = BTreeSet::from(["t1".into(), "t2".into()]);
         let mut locals = vec![typed("b"), typed("c"), typed("t1"), typed("t2")];
         let mut blocks = body(Vec::new());
-        super::call_steps(&mut locals, &mut blocks, &temporaries, |_| false);
+        super::call_steps(&mut locals, &mut blocks, &temporaries, |_, _| false);
         assert!(
             locals
                 .iter()
@@ -5713,7 +5711,7 @@ mod tests {
         // the call's result initializes.
         let mut locals = vec![typed("b"), typed("c"), typed("t1"), typed("t2")];
         let mut blocks = body(vec![assign("c", local("t2"))]);
-        super::call_steps(&mut locals, &mut blocks, &temporaries, |_| false);
+        super::call_steps(&mut locals, &mut blocks, &temporaries, |_, _| false);
         assert!(locals.iter().any(|local| local.name == "t2"));
         assert!(matches!(
             blocks[1].statements.as_slice(),
@@ -6205,7 +6203,7 @@ mod tests {
                 &mut locals,
                 &mut blocks,
                 &BTreeSet::from(["t1".into()]),
-                |_| false,
+                |_, _| false,
             );
             let discarded = !pointer_call && !other_write;
             assert_eq!(locals.is_empty(), discarded);
@@ -6298,7 +6296,7 @@ mod tests {
     /// Runs the return-place pass over `blocks`, with locals `_0` and `x`.
     fn returned(mut blocks: Vec<MirBlock>) -> (Vec<MirLocalId>, Vec<MirBlock>) {
         let mut locals = ["result", "x"].map(place).to_vec();
-        super::return_values(&mut locals, &mut blocks, &"result".into());
+        super::return_values(&mut locals, &mut blocks, &"result".into(), |_| false);
         (locals.into_iter().map(|local| local.name).collect(), blocks)
     }
 

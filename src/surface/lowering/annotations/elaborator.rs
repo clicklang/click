@@ -526,10 +526,11 @@ impl Elaborator<'_> {
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),
             )) => self.enum_program_name_type(name.as_str(), typing),
-            // A materialized Rust constructor has a declaration identity,
-            // even when no source variable names its storage.
+            // The resolved result in a resource clause and a materialized
+            // Rust constructor both have a declaration identity, even
+            // when no source variable names their storage.
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
-                name @ crate::kernel::BindingName::Local(_),
+                name @ (crate::kernel::BindingName::Local(_) | crate::kernel::BindingName::ContractResult),
             )) => self.enum_program_name_type(name, typing),
             // A load through a recorded result (including a step binder)
             // has the same pointee type as a native dereference.
@@ -587,6 +588,19 @@ impl Elaborator<'_> {
             SyntaxTerm::Old(inner) | SyntaxTerm::Exact(inner) => {
                 self.enum_program_value_type(inner, typing)
             }
+            // A program tuple stores its enum field as a program type. A
+            // projection can itself be the scrutinee of another match.
+            SyntaxTerm::AlgebraicMatch { scrutinee, arms }
+                if crate::surface::tuples::projected_index(arms).is_some() =>
+            {
+                let tuple = self.match_scrutinee_type(scrutinee, typing)?;
+                let ProgramType::Parameter(ty) =
+                    crate::surface::tuples::projected_program_type(&tuple, arms)?
+                else {
+                    return None;
+                };
+                crate::surface::holds_spec_value(ty).then_some(ty)
+            }
             // The enum value a call returned.
             SyntaxTerm::RegionResult(region) => {
                 match self
@@ -630,6 +644,17 @@ impl Elaborator<'_> {
         }
     }
 
+    fn tuple_pointee(
+        &self,
+        scrutinee: &SyntaxTerm,
+        arms: &[crate::surface::AlgebraicMatchArm],
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<ProgramType> {
+        crate::surface::tuples::projected_index(arms)?;
+        let tuple = self.match_scrutinee_type(scrutinee, typing)?;
+        crate::surface::tuples::projected_program_type(&tuple, arms)?.pointee_type()
+    }
+
     pub(super) fn contract_pointer_element_type(
         &self,
         expression: &SyntaxTerm,
@@ -646,6 +671,9 @@ impl Elaborator<'_> {
             return ty.to_kernel_type().subscript_type();
         }
         match expression {
+            SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
+                self.tuple_pointee(scrutinee, arms, typing)
+            }
             SyntaxTerm::MemoryLoad { value_type, .. } => value_type.subscript_type(),
             // Use the body's pointer rules in the binding's scope. A cast
             // supplies the stride of a saved raw read, and a generic call
@@ -1027,6 +1055,9 @@ impl Elaborator<'_> {
                 .program_type()
                 .pointee_type(),
             SyntaxTerm::ProgramBinding(name) => self.named_pointee_element_type(name, typing),
+            SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
+                self.tuple_pointee(scrutinee, arms, typing)
+            }
             SyntaxTerm::MemoryLoad { value_type, .. } => value_type.subscript_type(),
             SyntaxTerm::CUnary { operand, op } => match op {
                 CUnaryOp::Cast(shape) => shape.target_type.pointee_type(),
@@ -1167,7 +1198,7 @@ impl Elaborator<'_> {
         {
             return self.saved_memory_element_width(expression, &typing.at_call(selector));
         }
-        if matches!(base, SyntaxTerm::RegionResult(_))
+        if crate::surface::tuples::recorded_result(base)
             && let Some(ProgramType::Parameter(name)) =
                 self.contract_pointer_element_type(base, typing)
             && !name.has_abstract_size()

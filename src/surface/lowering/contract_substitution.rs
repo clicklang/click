@@ -4500,6 +4500,12 @@ pub(in crate::surface) fn substitute_program_expression_in(
             observation: observation.clone(),
             value: boxed(value)?,
         }),
+        ProgramExpression::EnumProject { projection, value } => {
+            Ok(ProgramExpression::EnumProject {
+                projection: projection.clone(),
+                value: boxed(value)?,
+            })
+        }
         ProgramExpression::EnumConstruct {
             enum_type,
             variant,
@@ -4794,6 +4800,17 @@ fn convert_program_expression(
                 Box::new(crate::kernel::program_expression::int32_literal(0)),
                 Box::new(convert(inner)?),
             ))
+        }
+        // A tuple projection is a total field read. Its pointer can name
+        // a memory segment or be dereferenced inside a resource argument.
+        SyntaxTerm::AlgebraicMatch { scrutinee, arms }
+            if let Some(index) = crate::surface::tuples::projected_index(arms) =>
+        {
+            Some(ProgramExpression::EnumField {
+                value: Box::new(convert(scrutinee)?),
+                variant: arms[0].variant.clone(),
+                index,
+            })
         }
         SyntaxTerm::AlgebraicVariable { .. }
         | SyntaxTerm::AlgebraicConstructor { .. }

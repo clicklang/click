@@ -5983,6 +5983,10 @@ fn walk_program_expression<S: VariableSubstitution + ?Sized>(
             observation: observation.clone(),
             value: boxed(value),
         },
+        ProgramExpression::EnumProject { projection, value } => ProgramExpression::EnumProject {
+            projection: projection.clone(),
+            value: boxed(value),
+        },
         ProgramExpression::EnumConstruct {
             enum_type,
             variant,

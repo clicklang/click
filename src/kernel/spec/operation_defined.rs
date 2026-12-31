@@ -544,7 +544,9 @@ fn fragment_operands(fragment: &ProgramExpression) -> Vec<Operand<'_>> {
         P::TypedLoad { pointer, .. }
         | P::PointerOffsetBytes { pointer, .. }
         | P::Subobject { pointer, .. } => vec![Operand::Fragment(pointer)],
-        P::Pack { value, .. } | P::EnumField { value, .. } => vec![Operand::Fragment(value)],
+        P::Pack { value, .. } | P::EnumProject { value, .. } | P::EnumField { value, .. } => {
+            vec![Operand::Fragment(value)]
+        }
         P::EnumConstruct { fields, .. } => fields.iter().map(Operand::Fragment).collect(),
         // A variable base names the object read; only the index is a value.
         P::Index(base, index) => {
@@ -660,6 +662,10 @@ fn replace_fragment(
         },
         P::Pack { observation, .. } => P::Pack {
             observation: observation.clone(),
+            value: next(),
+        },
+        P::EnumProject { projection, .. } => P::EnumProject {
+            projection: projection.clone(),
             value: next(),
         },
         P::EnumField { variant, index, .. } => P::EnumField {

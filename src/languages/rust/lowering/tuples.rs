@@ -5,34 +5,23 @@
 //! the datatype's one constructor and a component read its field.
 use super::*;
 
-/// The kernel type of component `component` of a tuple: a scalar, a
-/// slice of scalars, shared or mutable, one wide value, or a shared
-/// reference to an integer, a plain address that owns nothing. A mutable
-/// slice is the address and length of the range it borrows, as a mutable
-/// slice local is; a write through it uses the `owns` its holder has.
+/// A tuple stores the same typed handle as the corresponding standalone
+/// value. The indexed loans supply the authority to use its borrowed fields.
 fn component_type(component: &Type) -> Result<ProgramType, String> {
     if let Some(slice) = slice_program_type(component)? {
         return Ok(slice);
     }
-    if let Type::Reference {
-        mutable: false,
-        pointee,
-    } = component
-        && pointee.is_integer()
-    {
+    if matches!(component, Type::Reference { .. } | Type::Enum { .. }) {
         return Ok(scalar_type(component)?.to_kernel_type());
     }
     let interface_type = scalar_type(component)?;
     if interface_type == InterfaceType::Void
         || interface_type.is_thin_pointer()
-        || matches!(
-            component,
-            Type::Tuple { .. } | Type::Enum { .. } | Type::Collection { .. }
-        )
+        || matches!(component, Type::Tuple { .. } | Type::Collection { .. })
     {
         return Err(
             "unsupported Rust construct: a tuple component other than an integer, a `bool`, \
-             a slice or a shared reference to an integer"
+             a slice or a borrowed value"
                 .into(),
         );
     }
@@ -73,8 +62,8 @@ impl Context<'_> {
         for ((component, field), ty) in components.iter().zip(fields).zip(types) {
             let (field_checks, value) = if slice_program_type(component)?.is_some() {
                 self.slice_operand(field, component)?
-            } else if matches!(component, Type::Reference { .. }) {
-                // A reference is the address it holds, already of its type.
+            } else if matches!(component, Type::Reference { .. } | Type::Enum { .. }) {
+                // The result already has the field's exact type.
                 self.prepared_expr(field)?
             } else {
                 let (field_checks, value) = self.prepared_expr(field)?;
