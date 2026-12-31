@@ -5242,3 +5242,4 @@ generated in resource bodies. Speed not measured.
 - 01:23 (real, 12-31): #8318 (579) merged; master cef0f91cef. (444 is the freed pointer in a cell after a loop; I had described it wrongly to the user, corrected.)
 - 01:40 (real, 12-31): padding = 83f762f432 (gate, Clippy ok; merged with cef0f91cef as 82a50f3f4c in my p-pad, Clippy running); text pr-padding.md has a SECOND line to fill with 23's counts; opened after them.
 - 02:00 (real, 12-31): 589 fixed locally by 1 (~15 lines in eval/operators.rs, 4 mdtests; drops an int32 demand that 330 made needless), round ~2 h, then claude/soundness-01-byte-step-bounds, then sets by 3 and 23. 444 = 93b3e442b3 (all 19 lost ones have a way round; recount after padding).
+- 02:00 (real, 12-31): 520 dropped (refuses a correct program only; session 13's patch: 3 files, ~25 lines, relaxes a loop check, half a day); on the final list. 1 is done after 589.
