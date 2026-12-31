@@ -1204,6 +1204,63 @@ fn definedness_round_trips_at_distinct_points_after_unfold_names_a_cell() {
     }
 }
 
+/// A containment fact names a resource by its arguments. Those of one that hides
+/// a pointer, itself or in a child, do not say what it covers, so the fact would
+/// outlive a fold around another pointer.
+#[test]
+fn an_unfold_records_containment_only_of_a_resource_that_hides_no_pointer() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let containments = |body: &str| {
+        let file = crate::surface::parse(&format!(
+            "resource cell(p: int32*) {{ owns *p; }}\n\
+             resource hiding(p: int32*) {{ let q: int32* where p == q; owns cell(q); }}\n\
+             resource outer(p: int32*) {{ {body} }}\n\
+             int32 read(int32* p) {{ owns outer(p); ensures true; }}"
+        ))
+        .unwrap();
+        let [Requirement::Resource(resource)] = file.function_blocks()[0].requires() else {
+            panic!("expected the outer resource as the only requirement");
+        };
+        let parsed = syntax::parse_function("int32 read(int32* p) { return 0; }").unwrap();
+        let resources = ResourceEnvironment::new(file.resource_definitions());
+        let predicates = PredicateEnvironment::new(&[]);
+        let functions = ClickFunctionEnvironment::new(&[]);
+        let pointer = Address::symbolic(Variable(981_305));
+        let value = ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int32.ptr());
+        let arguments = [ProgramExpression::value(value.clone())];
+        let state = ExecutionState::new()
+            .with_memory(SymbolicMemory::new().with_block(pointer.base.clone(), 4))
+            .with_local("p", value.clone())
+            .with_resource_context(
+                ResourceContext::new()
+                    .unchecked_with_fact(ResourceFact::own_composite("outer".into(), vec![value])),
+            );
+        super::super::resources::unfold_composite_resource_for_proof(
+            &resources,
+            None,
+            resource,
+            resource,
+            ParameterBinding::new(parsed.parameters(), &arguments),
+            state,
+            crate::kernel::proof::PureFactStore::default(),
+            &mut SurfacePropositionMap::default(),
+            SpecDefinitions::new(&predicates, &functions),
+            "unfold",
+            0,
+            &[],
+            true,
+        )
+        .unwrap()
+        .added_facts
+        .iter()
+        .filter(|fact| matches!(fact, Proposition::ResourceContains { .. }))
+        .count()
+    };
+    assert_eq!(containments("owns cell(p);"), 1);
+    assert_eq!(containments("let q: int32* where p == q; owns cell(q);"), 0);
+    assert_eq!(containments("owns hiding(p);"), 0);
+}
+
 #[test]
 fn ordinary_entry_cell_read_round_trips_after_overwrite() {
     let _session = crate::kernel::VerificationSession::enter();

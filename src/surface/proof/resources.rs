@@ -2368,6 +2368,7 @@ fn body_containment_facts(
     let described = |resource: &Resource| Box::new(resource.described_in(definitions, &state));
     body.iter()
         .filter_map(ResourceFact::owned_resource)
+        .filter(|child| crate::kernel::containment_can_be_stated(parent, child, definitions))
         .map(|child| Proposition::ResourceContains {
             parent: described(parent),
             child: described(child),

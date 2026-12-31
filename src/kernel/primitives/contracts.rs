@@ -2653,6 +2653,7 @@ impl CompositeResourceDefinition {
             may_own_allocation: false,
             may_hold_unwritten: false,
             may_leave_padding: false,
+            hides_pointer: false,
             beside_unwritten: false,
             owned_footprint_unnamed: false,
             owns_an_abstract_resource: false,
@@ -3080,6 +3081,17 @@ impl CompositeResourceDefinition {
     /// see the `may_leave_padding` field.
     pub(crate) fn may_leave_padding(&self) -> bool {
         self.may_leave_padding
+    }
+
+    /// Whether the resource `name` of `definitions`, sorted by name, hides a
+    /// pointer: see the `hides_pointer` field.
+    pub(in crate::kernel) fn named_hides_pointer(definitions: &[Self], name: &str) -> bool {
+        definitions
+            .binary_search_by(|definition| {
+                crate::instrumentation::record_deterministic_work(1);
+                definition.name().cmp(name)
+            })
+            .is_ok_and(|index| definitions[index].hides_pointer)
     }
 
     /// Whether an instance can own a heap allocation: see the

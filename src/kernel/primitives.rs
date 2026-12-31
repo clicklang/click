@@ -7511,6 +7511,10 @@ pub struct CompositeResourceDefinition {
     /// Whether the body has a plain clause over structs with padding, itself
     /// or through a contained family. Computed when definitions are installed.
     pub(super) may_leave_padding: bool,
+    /// Whether the body binds a pointer no argument gives, itself or through a
+    /// contained family, so that the arguments do not say what an instance
+    /// covers. Computed when definitions are installed.
+    pub(super) hides_pointer: bool,
     /// Whether some family of the same definition set may hold unwritten
     /// bytes. Computed when definitions are installed.
     pub(super) beside_unwritten: bool,

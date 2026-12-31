@@ -18621,6 +18621,22 @@ pub(super) fn bind_composite_witnesses(
     )
 }
 
+/// Whether a `contains` fact can name `parent` and `child`. One that hides a
+/// pointer covers what no name of it says, and a fact about it would outlive a
+/// fold around another pointer, so none is recorded.
+pub fn containment_can_be_stated(
+    parent: &Resource,
+    child: &Resource,
+    definitions: &[CompositeResourceDefinition],
+) -> bool {
+    let hides = |name| CompositeResourceDefinition::named_hides_pointer(definitions, name);
+    [parent, child].iter().all(|resource| match resource {
+        Resource::Composite { name, .. } => !hides(name),
+        Resource::Instance(instance) => !hides(instance.name()),
+        _ => true,
+    })
+}
+
 /// Pick the witnesses a `fold` of `composite` at `state` closes its body with,
 /// so that every later evaluation of the body at `state` finds them: a word's
 /// recorded origin, the pointer a fact of the body equates it with, or the one

@@ -3562,11 +3562,36 @@ call or a loop that owns a resource with a body, a lock, a thread's join, or a
 branch with an arm that folded it with another witness
 (`mdtests/a_witness_is_new_after_a_call_that_returns_the_resource_rejected.md`).
 A call that owns only memory and abstract resources keeps it; one that takes any
-other resource with a body does not. What the body says of the new witness is
+other resource with a body does not, and then every folded resource has a new
+witness, also one the call or loop was not given. Keep a resource open across it
+to keep its witness. What the body says of the new witness is
 known once the resource is unfolded, so when a proof needs `q == x` after a call,
 for example to show that the next call does not write some other block, add
 `unfold(c(x)); fold(c(x));` between them. An equation with owned memory, such as
 `b->p == q`, and what the contract ensures of that memory give the rest.
+At the function's exit, a resource opened after a call folds again only when
+the opening names its witness: `let { q: x } = unfold(c(b)); fold(c(b));`.
+After several calls that each replace such a resource, a call that returns two
+of them, such as one that swaps their pointers, can be refused with `could not
+expand ensured composite resources after call`: the witness of one is not shown
+separate from the memory of the other. No way round is known.
+
+A `separate`, `contains`, or `viewable` proposition cannot name such a resource,
+by its arguments or by an instance name, nor a resource that owns or views one.
+Neither says what the resource covers, and a fact about it would still be there
+after it was folded around another pointer
+(`mdtests/a_separation_fact_does_not_outlive_a_refold_rejected.md`,
+`mdtests/a_named_resource_does_not_keep_a_fact_about_its_nested_pointer.md`).
+This holds in a proof, contract, loop invariant, predicate, theorem, or body
+`fact`, and refuses true facts too
+(`mdtests/one_of_two_equal_resources_contains_what_it_opened_rejected.md`). Open
+the resource and name what it holds:
+
+<!-- verified-example: mdtests/a_cell_taken_out_of_a_resource_that_hides_its_pointer_is_separate.md -->
+```click
+let { q: x } = unfold(holds(0));
+have separate(cell(x), memory(*b)) by close();
+```
 
 A resource parameter serves the same purpose when the packed pointer is already
 named by the caller. `rb_at(p, parent)` in
