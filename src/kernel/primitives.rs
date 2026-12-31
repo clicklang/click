@@ -18772,8 +18772,8 @@ impl ReasoningPolicy {
     /// Evaluate the subtraction `defined(b - a)` claims: one fact, however the
     /// two pointers are written.
     pub(super) const CLAIM_POINTER_DISTANCE: Self = Self(1 << 18);
-    /// Read the members of an established resource, including their quantities.
-    pub(super) const PROJECT_HELD_RESOURCE_BODY: Self = Self(1 << 19);
+    /// The producer of these resource clauses established their quantities.
+    pub(super) const ASSUME_HELD_RESOURCE_QUANTITIES: Self = Self(1 << 19);
 
     pub(super) fn contains(self, choice: Self) -> bool {
         self.0 & choice.0 != 0

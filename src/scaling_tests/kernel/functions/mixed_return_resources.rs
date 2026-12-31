@@ -1139,7 +1139,7 @@ fn flat_return_body_consumers_scale_with_output_and_ignore_ambient_state() {
             let state = ExecutionState::new();
             let bodies =
                 ConstructedReturnBodies::construct(&evaluated, &definitions, &state, &facts);
-            assert_eq!(bodies.0.len(), 1);
+            assert_eq!(bodies.by_source.len(), 1);
             let prepared = evaluated
                 .restore_entry_borrows(
                     frame,
@@ -1774,7 +1774,7 @@ fn existential_return_construction_scales_with_its_body_and_ignores_ambient_stat
                 ConstructedReturnBodies::construct(&evaluated, &definitions, &state, &facts)
             });
             assert_eq!(
-                bodies.0.len(),
+                bodies.by_source.len(),
                 if axis == "returns" { count as usize } else { 1 }
             );
             for occurrence in &evaluated.occurrences {
@@ -2069,7 +2069,7 @@ fn specialized_return_producers_ignore_retained_state_and_scale_with_their_bodie
                             );
                             return;
                         };
-                        assert!(!bodies.0.is_empty());
+                        assert!(!bodies.by_source.is_empty());
                         let body = bodies.get(source).unwrap();
                         assert!(body.specialized.is_some());
                         assert_eq!(
@@ -2328,6 +2328,84 @@ fn multiple_returned_witnesses_and_nested_children_scale_with_the_selected_body(
         }
         if grow_body {
             assert!(samples[2] <= samples[0] * 24 + 128, "{samples:?}");
+        } else {
+            assert!(
+                samples.iter().all(|work| *work <= samples[0] + 64),
+                "{samples:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn counted_returns_follow_the_selected_body_and_ignore_the_frame() {
+    use crate::kernel::test_terms as t;
+
+    for grow_body in [false, true] {
+        let mut samples = Vec::new();
+        for size in [4_usize, 16, 64] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let rule = super::summary_transfer_tests::opaque_pointer_return_rule();
+            let transfers = ConsumedCellReturns::default();
+            let composition = ReturnResourceComposition::for_rule(
+                Some(FramedCallRule::Verified { _rule: &rule }),
+                &transfers,
+            );
+            let depth = if grow_body { size } else { 2 };
+            let definitions = super::tests::counted_return_definitions(depth);
+            let p = Address::symbolic(Variable(8_895_000));
+            let n = t::int32_variable(8_895_001);
+            let mut facts = PureFactContext::new();
+            if grow_body {
+                facts = facts.assume_condition_field(
+                    t::root_condition::int32_equal(n.clone(), t::int32_literal(1)),
+                    true,
+                );
+            }
+            let mut frame = ResourceContext::new();
+            for index in 0..size as u64 {
+                let address = Address::symbolic(Variable(8_896_000 + index));
+                frame = frame.unchecked_with_fact(ResourceFact::own_memory(
+                    t::int32_literal_range(address, 0, 1),
+                ));
+                facts = facts.assume_condition_field(
+                    t::root_condition::int32_equal(n.clone(), t::int32_variable(8_897_000 + index)),
+                    true,
+                );
+            }
+            let output = ResourceFact::own_composite(
+                definitions.last().unwrap().name().to_owned(),
+                vec![t::int32_pointer(p), t::int32_value(n)],
+            );
+            let outputs = EvaluatedReturnResources::for_composition(composition, &facts)
+                .construct_clause(
+                    output,
+                    ReturnOwnershipOrigin::Description,
+                    Some(0),
+                    composition,
+                    rule.function.contract_interface(),
+                    &facts,
+                )
+                .unwrap();
+            let state = ExecutionState::new().with_resource_context(frame);
+            let (bodies, work) = crate::instrumentation::measure_deterministic_work(|| {
+                let _fast = crate::kernel::search::FastOperationScope::enter("counted return");
+                ConstructedReturnBodies::try_construct(
+                    &outputs,
+                    &definitions,
+                    &state,
+                    composition,
+                    &facts,
+                )
+                .unwrap()
+            });
+            assert_eq!(bodies.quantity_bounds.len(), 1);
+            let body = bodies.get(outputs.occurrences[0].source).unwrap();
+            assert_eq!(body.transfers.len(), if grow_body { depth } else { 1 });
+            samples.push(work);
+        }
+        if grow_body {
+            assert!(samples[2] <= samples[0] * 32 + 128, "{samples:?}");
         } else {
             assert!(
                 samples.iter().all(|work| *work <= samples[0] + 64),

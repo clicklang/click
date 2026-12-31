@@ -5256,6 +5256,7 @@ fn execute_verified_function_applications_with_suspension(
         let ContractReturnResources {
             produced_authorities,
             produced_composites,
+            quantity_bounds,
             output_allocations,
             output_resources,
             return_resources,
@@ -5291,6 +5292,11 @@ fn execute_verified_function_applications_with_suspension(
                 continue;
             }
         };
+        facts.extend(
+            quantity_bounds
+                .into_iter()
+                .map(ExecutionPureFact::certified),
+        );
         transfer.returned_entry_partition = returned_entry_partition;
         transfer.candidate_output_views = returned_views;
         transfer.produced_borrowing_pieces = produced_borrowing_pieces;
@@ -6950,6 +6956,7 @@ fn exceptional_direct_function_path(
     let ContractReturnResources {
         output_resources,
         return_resources,
+        quantity_bounds,
         escrow_boundary,
         ensured_views,
         produced_borrowing_pieces,
@@ -6980,6 +6987,11 @@ fn exceptional_direct_function_path(
         }
     };
     let mut transfer = transfer.clone();
+    facts.extend(
+        quantity_bounds
+            .into_iter()
+            .map(ExecutionPureFact::certified),
+    );
     transfer.returned_entry_partition = returned_entry_partition;
     transfer.candidate_output_views = ensured_views;
     transfer.produced_borrowing_pieces = produced_borrowing_pieces;
@@ -17518,6 +17530,12 @@ fn evaluate_contract_return_resource_context(
             fact
         }
     };
+    // A framed call supplies established outputs. Checking a function's own
+    // exit, a proposed refinement or an external description still owes
+    // each quantity. Scope this to the returned clause, never its inputs.
+    let established = composition
+        .frames_outputs()
+        .then(|| assumptions.clone().assume_held_resource_quantities());
     let mut evaluate_returned = |clause_index: usize,
                                  resource: &ResourceSpec,
                                  returned: &[ResourceFact],
@@ -17585,7 +17603,7 @@ fn evaluate_contract_return_resource_context(
             &entry_state_for_argument_reads,
             &evaluation_state,
             resource,
-            assumptions,
+            established.as_ref().unwrap_or(assumptions),
             budget,
         )? {
             Ok(resource) => resource,
@@ -18024,6 +18042,19 @@ fn evaluate_contract_return_resources(
     let mut output_borrow_sources = BTreeMap::new();
     let mut produced_authorities = BTreeMap::new();
     let mut produced_composites = BTreeMap::new();
+    let shared_frame = std::cell::LazyCell::new(|| {
+        interface
+            .resource_requires()
+            .iter()
+            .any(|input| input.instance_access() == super::InstanceAccess::Shared)
+            .then(|| {
+                call_kept_ownership(
+                    caller_resources_after_requirements,
+                    &interface.composite_resource_definitions,
+                    assumptions,
+                )
+            })
+    });
     for occurrence in &evaluated.occurrences {
         if let Some(index) = occurrence.clause {
             let spec = &interface.resource_ensures()[index];
@@ -18043,6 +18074,19 @@ fn evaluate_contract_return_resources(
                     && let Some(fact) =
                         ensured_resources.owned_fact_for_occurrence(occurrence.source)
                 {
+                    if let Some(kept) = &*shared_frame
+                        && let Some(body) = return_bodies.for_return(occurrence.source, fact)
+                        && let Err(error) = shared_invariants::check_returned_memory(
+                            caller_resources_after_requirements,
+                            kept,
+                            body,
+                            interface,
+                            post_state,
+                            assumptions,
+                        )
+                    {
+                        return Ok(Err(error));
+                    }
                     produced_composites.insert(index, fact.clone());
                 }
             }
@@ -18264,6 +18308,7 @@ fn evaluate_contract_return_resources(
         } else {
             AllocationCheck::General
         },
+        quantity_bounds: return_bodies.quantity_bounds,
         output_resources: evaluated.resources,
         return_resources,
         escrow_boundary,
@@ -18280,6 +18325,8 @@ pub(crate) struct ContractReturnResources {
     /// These members are bound only after the ordinary output clause has
     /// selected its occurrence in the post-state, which can mention result.
     produced_composites: BTreeMap<usize, ResourceFact>,
+    /// Bounds of active, visible quantities established by the callee.
+    quantity_bounds: Vec<Proposition>,
     /// The explicit output delta, without the caller's unrelated frame.
     returned_entry_partition: Option<mixed_return_resources::ReturnedEntryPartition>,
     /// Only the callee's checked output delta can establish this, never the caller frame.
@@ -18317,12 +18364,12 @@ fn produced_composite_frontier_conflict<'a>(
 ) -> Option<RuntimeError> {
     let mut destination = destination.fork_with_equalities(assumptions);
     for (produced, body) in ensured {
-        let name = match produced.resource() {
-            Resource::Composite { name, .. } => name.as_str(),
-            Resource::Instance(instance) => instance.name(),
-            _ => continue,
-        };
-        if !produced.is_own() {
+        if !produced.is_own()
+            || !matches!(
+                produced.resource(),
+                Resource::Composite { .. } | Resource::Instance(_)
+            )
+        {
             continue;
         }
         let body = body.expect("returned family dispatch must carry a finite body");
@@ -18347,18 +18394,6 @@ fn produced_composite_frontier_conflict<'a>(
             })
         {
             continue;
-        }
-        // The frontier was evaluated for one unit, and an ordinary composite
-        // has no population-wide body to install instead: every unit owns the
-        // same bytes this one does. Two such units are already two owners of
-        // one range, and a symbolic count is not a quantity the check below
-        // could compare against the destination at all. Refuse rather than
-        // check one unit and call the rest checked.
-        if produced.owned_quantity() != Some(1) {
-            return Some(RuntimeError::FunctionContract(format!(
-                "a produced quantity of `{name}` other than one owns memory in its \
-                 body, so its units would own the same range more than once"
-            )));
         }
         // Construction established the body's internal partition. Only its
         // boundary with the retained caller frame is new information.
@@ -20041,22 +20076,60 @@ fn rewrite_resource_instance_selecting_children_unspelled(
     let assumptions = &opening_assumptions;
     // The environment can change the bytes held inside an invariant, but
     // cannot change the participant's disjoint frame. A live owner of the
-    // first element rules out every nonempty prefix on this opening.
+    // first element excludes a nonempty prefix. For a counted member,
+    // each unit needs the entire footprint, so any overlap excludes it.
     let refreshed;
     let separated;
     let (state, assumptions) = if let InstanceBodyOperation::OpenShared(_, Some(marker)) = operation
-        && let Some(range) = body.facts().iter().find_map(ResourceFact::memory_own_range)
-    {
-        if state
-            .resources
-            .memory_write_range(range.base(), range.element_width(), assumptions)
-            .is_some()
-        {
+        && let Some(member) = body.facts().iter().find(|fact| {
+            matches!(
+                fact.resource(),
+                Resource::Memory(_) | Resource::Composite { .. }
+            )
+        }) {
+        let zero = KernelTerm::int32_literal(0);
+        let (ranges, bounds, excluded) = if let Some(range) = member.memory_own_range() {
+            (
+                vec![range.clone()],
+                [range.start_operand(), range.end_operand()],
+                state
+                    .resources
+                    .memory_write_range(range.base(), range.element_width(), assumptions)
+                    .is_some(),
+            )
+        } else {
+            let count = member
+                .owned_quantity_stored()
+                .ok_or("a shared member must be owned")?;
+            let ranges = checked_owned_memory_ranges(member, definitions, state, assumptions)
+                .filter(|ranges| {
+                    !ranges.is_empty() && !ranges.iter().any(MemoryRange::is_unnamed_footprint)
+                })
+                .ok_or("a shared member requires a known footprint")?;
+            let frontier: Vec<_> = ranges
+                .iter()
+                .cloned()
+                .map(ResourceFact::own_memory)
+                .collect();
+            let excluded = shared_invariants::excludes_unit(
+                &state.resources,
+                &frontier,
+                definitions,
+                state,
+                assumptions,
+            )?;
+            (
+                ranges,
+                [count.operand_view(), MachineOperandView::Shared(&zero)],
+                excluded,
+            )
+        };
+        if excluded {
             let empty = Proposition::condition_is(
                 StoredConditionTerm::word32_compare_views(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    [range.start_operand(), range.end_operand()],
+                    bounds,
                 ),
                 true,
             );
@@ -20064,12 +20137,11 @@ fn rewrite_resource_instance_selecting_children_unspelled(
             opening_facts.push(empty);
             (state, &separated)
         } else {
-            let ranges = std::slice::from_ref(range);
             let memory =
                 state
                     .memory()
                     .clone()
-                    .with_call_memory_havoc(marker, ranges, assumptions, None);
+                    .with_call_memory_havoc(marker, &ranges, assumptions, None);
             refreshed = state.clone().with_memory(memory);
             (&refreshed, assumptions)
         }
@@ -21102,10 +21174,9 @@ fn construct_composite_resource_body_with_source(
             "the number of arguments differs from the definition",
         ));
     }
-    // A possibly empty owned head supplies no body cell. Empty token
-    // populations have no body authority to expose, so their symbolic
-    // quantities still participate in ordinary transfer planning.
-    if !definition.contains().is_empty()
+    // A possibly empty owned head supplies neither cells nor pure facts.
+    // Only a completely empty body can be projected without a unit.
+    if (!definition.contains().is_empty() || !definition.facts().is_empty())
         && !composite.is_view()
         && !composite.has_proven_positive_quantity(assumptions)
     {
@@ -21257,9 +21328,9 @@ fn construct_composite_resource_body_with_source(
         );
         child_facts.push(child);
     }
-    // The clauses are one unit's; `n` units hold `n` of each. Units whose
-    // pieces have no stated count, or each name their own witness, stay
-    // folded; a return still shows the memory it may not repeat.
+    // The clauses are one unit's; `n` units hold `n` of each. A held head
+    // can stay folded when the pieces cannot represent that product. A raw
+    // return description must establish its boundary at *each* nesting level.
     if let Some(units) = composite.owned_quantity_stored()
         && assumptions.signed_constant_known_equal_view(units.operand_view()) != Some(1)
     {
@@ -21270,7 +21341,9 @@ fn construct_composite_resource_body_with_source(
             .filter(|_| definition.witnesses().is_empty());
         match scaled {
             Some(scaled) => child_facts = scaled,
-            None if matches!(source_kind, CompositeBodySource::Description(_)) => {}
+            None if matches!(source_kind, CompositeBodySource::Description(_)) => {
+                return Err(internal("cannot repeat a returned resource's body"));
+            }
             None => return Ok(CompositeBodyConstruction::opaque(context)),
         }
     }
@@ -25341,9 +25414,10 @@ fn evaluate_function_resource_spec_with_entry_and_selected_loads(
                     Ok(quantity) => quantity,
                     Err(error) => return Ok(Err(error)),
                 };
-                // Only a held body's symbolic quantity comes with its bound.
+                // The bound accompanies an established symbolic quantity.
                 // Keep the count itself, including a possible zero.
-                if (!assumptions.projects_held_resource_body() || quantity.as_const().is_some())
+                if (!assumptions.assumes_held_resource_quantities()
+                    || quantity.as_const().is_some())
                     && !quantity_comparison_holds_views(
                         assumptions,
                         MachineIntegerType::Int32,
@@ -25541,13 +25615,15 @@ fn evaluate_declared_quantity(
 }
 
 fn resource_quantity_nonnegativity(quantity: MachineOperandView<'_>) -> Proposition {
+    // Use the same orientation as the exact witness checked by `observe`.
+    // Preserve the original read, including its program point.
     Proposition::condition_is(
         StoredConditionTerm::written_machine_comparison_with_raw_reads(
             MachineIntegerType::Int32,
-            CompareRelation::GreaterEqual,
+            CompareRelation::LessEqual,
             [
-                quantity,
                 MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
+                quantity,
             ],
         ),
         true,
@@ -27352,6 +27428,7 @@ fn function_outcome_from_body_with_resource_transfer(
     let ContractReturnResources {
         produced_authorities: _,
         produced_composites: _,
+        quantity_bounds: _,
         output_allocations: _,
         output_resources,
         return_resources,

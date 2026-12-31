@@ -7199,12 +7199,18 @@ impl PureFactContext {
     pub fn project_held_resource_body(self) -> Self {
         self.assume_entry_clause_spans()
             .assume_held_resource_domains()
-            .with_reasoning_policy(ReasoningPolicy::PROJECT_HELD_RESOURCE_BODY)
+            .assume_held_resource_quantities()
     }
 
-    pub(crate) fn projects_held_resource_body(&self) -> bool {
+    /// An established call output carries the same quantity bound as a held
+    /// member. This alone gives no extra read authority or pointer bounds.
+    pub(in crate::kernel) fn assume_held_resource_quantities(self) -> Self {
+        self.with_reasoning_policy(ReasoningPolicy::ASSUME_HELD_RESOURCE_QUANTITIES)
+    }
+
+    pub(in crate::kernel) fn assumes_held_resource_quantities(&self) -> bool {
         self.reasoning_policy
-            .contains(ReasoningPolicy::PROJECT_HELD_RESOURCE_BODY)
+            .contains(ReasoningPolicy::ASSUME_HELD_RESOURCE_QUANTITIES)
     }
 
     pub(crate) fn check_written_claims(self) -> Self {

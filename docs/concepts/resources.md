@@ -1008,10 +1008,14 @@ A clause without a coefficient transfers one unit: consuming one
 `object_ref(object)` from a quantity of two leaves one unit behind. An owned
 user-declared resource may use `owns amount of object_ref(object)`,
 `consumes amount of ...`, or `produces amount of ...` to transfer a runtime
-`int32` quantity algebraically. The coefficient must be proved nonnegative at
-the contract's point, and zero grants no authority. It grants no body facts
-either: a composite's body facts describe each instance a quantity counts, so
-they are available only where the quantity is known to be positive
+`int32` quantity algebraically. The supplier proves that the count is
+nonnegative. The recipient can use that bound, including when a
+[verified helper returns a bundle](https://github.com/clicklang/click/blob/master/mdtests/returned_resource_quantity.md)
+that contains the counted resource. This also works when the count is a
+[field of a named child](https://github.com/clicklang/click/blob/master/mdtests/returned_resource_quantity_field.md).
+
+Zero grants no authority. A composite's body facts describe each instance,
+so they are available only where the quantity is known to be positive
 ([`owning_zero_of_a_composite_grants_no_body_fact.md`](https://github.com/clicklang/click/blob/master/mdtests/owning_zero_of_a_composite_grants_no_body_fact.md)).
 The same holds for its memory: C may read a cell of the body, and a proof may
 take it to be written, only where the count is known to be positive. A view of a
