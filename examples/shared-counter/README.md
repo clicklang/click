@@ -26,6 +26,13 @@ forever, so those functions declare `diverges`. Each acquisition samples
 fresh state. The invariant carries no record of completed increments, so
 the proof makes no claim about the final integer.
 
+The [mutex counter](../../design/concurrency-probes/mutex_counter.click)
+proves the final value by relating it to a count of completed contributions.
+Its protected resource also owns the authority to change that count.
+A shared spinlock can transfer the memory payload used here. Transferring
+a population authority with it would require tracking which participant
+can change the count and when a previous observation expires.
+
 ## Native check
 
 On Linux, run these commands in this directory with a linker supporting

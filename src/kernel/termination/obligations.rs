@@ -104,6 +104,7 @@ impl TerminationObligations {
     ) -> Result<Self, TerminationError> {
         let partial_rules = &inputs.rules;
         let TerminationCallGraph {
+            runtime,
             functions,
             calls,
             mut taken_addresses,
@@ -161,6 +162,17 @@ impl TerminationObligations {
             let height = height_of(name)?;
             levels.entry(height).or_default().push(name.clone());
             let diverging_objects = diverging_contract_objects(function, diverging_contracts);
+            // A collector allowing divergence accepts a completion whose
+            // worker has no termination evidence. Its runtime join only
+            // promises success on return. Other calls retain their own
+            // progress assumptions, including ordinary joins in a spawner.
+            let accepts_blocking = runtime.is_some()
+                && function.contract_interface().diverges()
+                && function
+                    .contract_interface()
+                    .consumed_completions()
+                    .next()
+                    .is_some();
             let mut requirements = Vec::new();
             let mut recursive_callees = BTreeSet::new();
             for callee in &calls[name] {
@@ -229,7 +241,13 @@ impl TerminationObligations {
                 } else {
                     requirements.push(TerminationCallObligation::External {
                         callee: callee.clone(),
-                        assumed: assumed_terminating.contains(callee),
+                        assumed: assumed_terminating.contains(callee)
+                            && !(accepts_blocking
+                                && runtime
+                                    .and_then(|binding| binding.interface(callee))
+                                    .is_some_and(|interface| {
+                                        interface.consumed_completions().next().is_some()
+                                    })),
                     });
                 }
             }

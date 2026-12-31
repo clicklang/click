@@ -1541,8 +1541,12 @@ worker's actual inputs.
     }
 ```
 
-A collecting helper takes `consumes task: completion(h)`. The handle may
-come from memory. A helper using `completion(*slot)` supplies a separate
+A collecting helper takes `consumes task: completion(h)`. By default
+it accepts a job with termination evidence. A collector declared
+`diverges` also accepts a potentially blocking worker
+(`mdtests/worker_diverges_collect.md`). If it passes that right to another
+collector, the next collector must allow divergence too.
+The handle may come from memory. A helper using `completion(*slot)` supplies a separate
 `views *slot` for the read (`mdtests/completion_slot_input.md`). The caller in
 `mdtests/completion_helpers.md` can read the worker's result after that call.
 `mdtests/completion_helper_early_read.md` rejects a read before collection.

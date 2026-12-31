@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use crate::persistent::{PersistentMap, PersistentSet};
+use crate::persistent::PersistentMap;
 
 #[cfg(test)]
 use super::Proposition;
@@ -36,6 +36,27 @@ pub(super) use super::ThreadHandleId as ThreadHandle;
 #[derive(Clone, Copy, Debug)]
 pub(super) enum JoinRuntimeAssumption {
     ValidJoinSucceeds,
+}
+
+impl super::FunctionContractInterface {
+    pub(super) fn consumed_completions(&self) -> impl Iterator<Item = &super::ResourceSpec> {
+        self.resource_requires().iter().filter(|input| {
+            input.family() == super::ResourceFamily::Completion
+                && input.role() == super::ResourceTransferRole::Consume
+        })
+    }
+}
+
+/// A concrete job carries its worker's progress promise. In a collector's
+/// independent proof it carries the weakest promise the caller may supply.
+fn check_collection_progress(
+    may_block: bool,
+    collector: Option<&super::FunctionContractInterface>,
+) -> Result<(), &'static str> {
+    if may_block && collector.is_some_and(|helper| !helper.diverges()) {
+        return Err("a terminating collector cannot join a worker declared `diverges`");
+    }
+    Ok(())
 }
 
 /// Constructed only by the shared verified-call engine, before synchronous
@@ -572,8 +593,9 @@ struct ThreadLedgerStorage {
     /// owned completion resource authorizes its collection.
     workers: PersistentMap<ThreadHandle, Arc<WorkerCompletion>>,
     /// Obligations in an independent body proof. Recording an obligation
-    /// never supplies the resource needed to discharge it.
-    to_collect: PersistentSet<StoredMachineTerm>,
+    /// never supplies the resource needed to discharge it. Each handle
+    /// records whether its worker may block, including across delegation.
+    to_collect: PersistentMap<StoredMachineTerm, bool>,
     launch: Option<Arc<Launch>>,
     borrow_trace: Option<ThreadBorrowTrace>,
     local_views: PersistentMap<ResourceFact, BorrowBinding>,
@@ -604,7 +626,7 @@ impl ThreadLedger {
             storage: Arc::new(ThreadLedgerStorage {
                 state: Self::fresh_state(),
                 workers: PersistentMap::default(),
-                to_collect: PersistentSet::default(),
+                to_collect: PersistentMap::default(),
                 launch: None,
                 borrow_trace: None,
                 local_views: PersistentMap::default(),
@@ -623,13 +645,17 @@ impl ThreadLedger {
     pub(super) fn require_collection(
         &mut self,
         handle: &StoredMachineTerm,
+        may_block: bool,
     ) -> Result<(), RuntimeError> {
-        if self.storage.to_collect.contains(handle) {
+        if self.storage.to_collect.contains_key(handle) {
             return Err(RuntimeError::FunctionContract(
                 "a completion may only be consumed once".into(),
             ));
         }
-        self.update().to_collect = self.storage.to_collect.with_value(handle.clone());
+        self.update().to_collect = self
+            .storage
+            .to_collect
+            .with_inserted(handle.clone(), may_block);
         Ok(())
     }
 
@@ -961,14 +987,7 @@ impl ExecutionState {
             .dependent_transfers()
             .iter()
             .any(|t| t.source.is_invocation());
-        let consumed = contract
-            .resource_requires()
-            .iter()
-            .filter(|s| {
-                s.family() == super::ResourceFamily::Completion
-                    && s.role() == super::ResourceTransferRole::Consume
-            })
-            .count();
+        let consumed = contract.consumed_completions().count();
         if !launch && consumed == 0 {
             return Ok(());
         }
@@ -1086,16 +1105,16 @@ impl ExecutionState {
             return Ok((next.parent, Some(result)));
         }
         let mut next = self.clone().with_resource_context(resources);
-        let ledger = next
-            .thread_ledger
-            .as_mut()
-            .filter(|ledger| ledger.storage.to_collect.contains(word))
-            .ok_or_else(|| {
-                RuntimeError::FunctionContract(
-                    "modeled-pthread join handle does not name a live child".into(),
-                )
-            })?;
-        ledger.update().to_collect = ledger.storage.to_collect.without_value(word);
+        let missing = || {
+            RuntimeError::FunctionContract(
+                "modeled-pthread join handle does not name a live child".into(),
+            )
+        };
+        let ledger = next.thread_ledger.as_mut().ok_or_else(missing)?;
+        let may_block = ledger.storage.to_collect.get(word).ok_or_else(missing)?;
+        check_collection_progress(*may_block, collector)
+            .map_err(|reason| RuntimeError::FunctionContract(reason.into()))?;
+        ledger.update().to_collect = ledger.storage.to_collect.without_key(word);
         Ok((next, None))
     }
 }
@@ -1712,9 +1731,7 @@ impl ThreadContext {
             .ok_or("no live completion right for this handle")?;
         // A direct join runs under the spawning body's promise. A modular
         // collector has its own promise, checked against the supplied job.
-        if completion.returned.may_block && collector.is_some_and(|helper| !helper.diverges()) {
-            return Err("a terminating collector cannot join a worker declared `diverges`");
-        }
+        check_collection_progress(completion.returned.may_block, collector)?;
         let ledger = self.parent.borrow_ledger().expect("parent ledger");
         if self.parent.borrow_participant() != Some(completion.plan.caller_participant()) {
             return Err("completion right belongs to a different parent");

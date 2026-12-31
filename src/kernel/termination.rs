@@ -4162,6 +4162,7 @@ fn static_storage_address_taken(function: &ProgramFunction, taken: &mut BTreeSet
 /// verified rule and stays that node; only the contract-less ones are added,
 /// only the ones the verified bodies actually reach, and each is read once.
 struct TerminationCallGraph<'a> {
+    runtime: Option<&'a ThreadRuntimeBinding>,
     functions: BTreeMap<String, &'a ProgramFunction>,
     calls: BTreeMap<String, BTreeSet<CallDependency>>,
     taken_addresses: BTreeMap<String, BTreeSet<String>>,
@@ -4170,7 +4171,7 @@ struct TerminationCallGraph<'a> {
 fn termination_call_graph<'a>(
     partial_rules: &'a [VerifiedFunctionRule],
     inline_bodies: &[&'a ProgramFunction],
-    runtime: Option<&ThreadRuntimeBinding>,
+    runtime: Option<&'a ThreadRuntimeBinding>,
 ) -> TerminationCallGraph<'a> {
     let mut taken_addresses = BTreeMap::new();
     let mut functions = partial_rules
@@ -4250,6 +4251,7 @@ fn termination_call_graph<'a>(
         calls.insert(name, found);
     }
     TerminationCallGraph {
+        runtime,
         functions,
         calls,
         taken_addresses,
