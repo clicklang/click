@@ -2562,6 +2562,12 @@ theorem use_borrowed_ranges(s: SliceRef<uint32>, m: SliceMut<uint32>, r: Iter<ui
     ensures vec::remaining_mut(w) >= 0u64;
 }
 
+theorem use_partitions(v: Vec<uint32>, w: Vec<uint32>, mid: uint64) {
+    requires v == w;
+    ensures vec::partition(v, mid, 0u64) == vec::partition(w, mid, 0u64);
+    ensures vec::partition_mut(v, mid, 1u64) == vec::partition_mut(w, mid, 1u64);
+}
+
 theorem use_vec(v: Vec<uint32>, w: Vec<uint32>, x: uint32, i: uint64, j: uint64) {
     requires vec::len(v) < 18446744073709551615u64;
     requires i < vec::len(v);

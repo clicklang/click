@@ -6,8 +6,8 @@ mod crate_inputs;
 mod import;
 mod loans;
 pub use loans::{
-    LoanBacking, LoanCalculation, LoanCarrier, LoanExpiry, LoanInput, LoanOperator, LoanPath,
-    LoanResult, LoanStep, ReturnedLoan,
+    LoanBacking, LoanCalculation, LoanCarrier, LoanComponent, LoanExpiry, LoanField, LoanInput,
+    LoanOperator, LoanPath, LoanProduct, LoanProjection, LoanResult, Reborrow, ReturnedLoan,
 };
 pub(crate) mod lowering;
 pub mod names;

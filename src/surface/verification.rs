@@ -8341,7 +8341,7 @@ fn resource_clause_to_resource_spec_with_metadata(
                         {
                             lower(&typed, result_type)?
                         }
-                        (_, scope) if resource_argument_has_call(inner) => {
+                        (_, scope) if resource_argument_needs_contract(inner) => {
                             let Some(Contract(lower)) = scope else {
                                 return Err(ClickError::new(
                                     "specification calls in resource arguments require a function contract",

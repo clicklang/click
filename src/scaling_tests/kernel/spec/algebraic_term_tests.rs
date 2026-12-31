@@ -683,8 +683,12 @@ fn projecting_unknown_tags_scales_with_the_selected_declaration() {
         let run = |variants: usize| {
             let mut cases = (0..variants)
                 .map(|i| AlgebraicVariantType {
-                    name: format!("Miss{i}"),
-                    fields: vec![],
+                    name: format!("Branch{i}"),
+                    fields: if i % 2 == 0 {
+                        vec![]
+                    } else {
+                        vec![AlgebraicValueType::Program(ProgramType::Int32)]
+                    },
                 })
                 .collect::<Vec<_>>();
             cases.push(AlgebraicVariantType {
@@ -700,9 +704,21 @@ fn projecting_unknown_tags_scales_with_the_selected_declaration() {
             let expression = ProgramExpression::EnumProject {
                 value: Box::new(ProgramExpression::value(SpecValue::Shared(value.clone()))),
                 projection: std::sync::Arc::new(EnumProjection {
-                    path: vec![(input, variants, 0)],
+                    path: vec![(
+                        input,
+                        (0..variants)
+                            .map(|i| {
+                                if i % 2 == 0 {
+                                    ProjectionCase::Empty
+                                } else {
+                                    ProjectionCase::Wrap(0)
+                                }
+                            })
+                            .chain([ProjectionCase::Wrap(0)])
+                            .collect(),
+                    )],
                     output,
-                    wrap: Some("Some".into()),
+                    wrap: "Some".into(),
                     otherwise: "None".into(),
                 }),
             };

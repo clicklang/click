@@ -7639,45 +7639,42 @@ pub(super) fn describe_program_expression(expression: &ProgramExpression) -> Str
             }
         }
         ProgramExpression::EnumProject { value, projection } => {
-            let mut output = String::new();
-            let mut field = describe_program_expression(value);
-            let mut tails = Vec::new();
+            use crate::kernel::ProjectionCase;
+            use std::fmt::Write;
+            let mut output = format!("match {} {{ ", describe_program_expression(value));
             let ty = projection.output.name();
-            for (depth, (input, selected, index)) in projection.path.iter().enumerate() {
-                output.push_str(&format!("match {field} {{ "));
-                field = format!("field_{depth}_{index}");
-                let mut tail = String::new();
-                for (i, variant) in input.variants().iter().enumerate() {
-                    let text = if i > *selected {
-                        &mut tail
-                    } else {
-                        &mut output
-                    };
-                    if i > 0 {
-                        text.push_str(", ");
+            let mut pending = vec![(0usize, 0usize)];
+            while let Some((id, index)) = pending.pop() {
+                let (input, cases) = &projection.path[id];
+                let Some(variant) = input.variants().get(index) else {
+                    output.push_str(" }");
+                    continue;
+                };
+                pending.push((id, index + 1));
+                if index != 0 {
+                    output.push_str(", ");
+                }
+                write!(output, "{}::{}", input.name(), variant.name).unwrap();
+                if !variant.fields.is_empty() {
+                    let fields = (0..variant.fields.len())
+                        .map(|i| format!("field_{id}_{i}"))
+                        .collect::<Vec<_>>();
+                    write!(output, "({})", fields.join(", ")).unwrap();
+                }
+                output.push_str(" => ");
+                match cases[index] {
+                    ProjectionCase::Empty => {
+                        write!(output, "{ty}::{}", projection.otherwise).unwrap()
                     }
-                    text.push_str(&format!("{}::{}", input.name(), variant.name));
-                    if !variant.fields.is_empty() {
-                        let fields = (0..variant.fields.len())
-                            .map(|j| format!("field_{depth}_{j}"))
-                            .collect::<Vec<_>>();
-                        text.push_str(&format!("({})", fields.join(", ")));
+                    ProjectionCase::Pass(i) => write!(output, "field_{id}_{i}").unwrap(),
+                    ProjectionCase::Wrap(i) => {
+                        write!(output, "{ty}::{}(field_{id}_{i})", projection.wrap).unwrap()
                     }
-                    text.push_str(" => ");
-                    if i != *selected {
-                        text.push_str(&format!("{ty}::{}", projection.otherwise));
+                    ProjectionCase::Nested { field, node } => {
+                        write!(output, "match field_{id}_{field} {{ ").unwrap();
+                        pending.push((node, 0));
                     }
                 }
-                tail.push_str(" }");
-                tails.push(tail);
-            }
-            if let Some(wrap) = &projection.wrap {
-                output.push_str(&format!("{ty}::{wrap}({field})"));
-            } else {
-                output.push_str(&field);
-            }
-            for tail in tails.into_iter().rev() {
-                output.push_str(&tail);
             }
             output
         }

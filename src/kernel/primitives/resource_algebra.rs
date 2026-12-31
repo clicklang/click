@@ -4808,10 +4808,84 @@ impl ResourceContext {
         Some((self.occurrence(entry), self.fact(entry)))
     }
 
+    /// Use one stated equation on a resource argument as a key, never
+    /// as authority. With several siblings a name and arity alone cannot
+    /// nominate a supplier. A second exact lookup is possible when one
+    /// argument has a single explicitly equated neighbor. Neither owners
+    /// nor alternative substitutions are tried. Callers check the complete
+    /// resource against the original request, including its moment.
+    fn equated_owned_entry(
+        &self,
+        required: &ResourceFact,
+        assumptions: &PureFactContext,
+    ) -> Option<ResourceEntryId> {
+        let ResourceFact::Own(resource, quantity) = required else {
+            return None;
+        };
+        let (Resource::Composite { arguments, .. } | Resource::Token { arguments, .. }) = resource
+        else {
+            return None;
+        };
+        let mut equation = None;
+        for (index, field) in arguments.roots().enumerate() {
+            crate::instrumentation::record_deterministic_work(1);
+            let (root, program) = match field {
+                ResourceFieldRoot::Program(value)
+                    if matches!(value.program_type(), ProgramType::Parameter(_)) =>
+                {
+                    (value.value().algebraic()?, true)
+                }
+                ResourceFieldRoot::Algebraic(root) => (root.clone(), false),
+                ResourceFieldRoot::Input(ResourceFieldValue::Program(ProgramValue::Parameter(
+                    t,
+                ))) => (
+                    KernelTermImport::for_exact_field_inputs().algebraic(t),
+                    true,
+                ),
+                ResourceFieldRoot::Input(ResourceFieldValue::Algebraic(t)) => (
+                    KernelTermImport::for_exact_field_inputs().algebraic(t),
+                    false,
+                ),
+                _ => continue,
+            };
+            if let Some(peer) = assumptions.single_algebraic_neighbor(&root)
+                && equation.replace((index, peer, program)).is_some()
+            {
+                return None;
+            }
+        }
+        let (index, peer, program) = equation?;
+        let replacement = if program {
+            StoredResourceField::from_program(ExecutionValue::Shared(
+                KernelTerm::program_parameter(peer),
+            ))
+        } else {
+            StoredResourceField::Algebraic(peer)
+        };
+        let fields = (0..arguments.len()).map(|i| {
+            if i == index {
+                replacement.clone()
+            } else {
+                arguments.stored_field(i).expect("resource field")
+            }
+        });
+        let updated =
+            ResourceArguments::from_stored(fields).with_moment(arguments.moment().cloned());
+        let mut alternate = resource.clone();
+        let (Resource::Composite { arguments, .. } | Resource::Token { arguments, .. }) =
+            &mut alternate
+        else {
+            unreachable!()
+        };
+        *arguments = updated;
+        let alternate = ResourceFact::Own(alternate, quantity.clone());
+        self.unique_owned_entry_for_fact(&alternate)
+    }
+
     /// A projection can return a reconstructed value equal to the argument
     /// of its held composite. Only its original occurrence carries the hold.
-    /// Without an exact key, require a singleton (family, name, arity)
-    /// bucket and check the entire head including quantity and argument state.
+    /// Require a singleton (family, name, arity) bucket or an exact key
+    /// named by an equation. Check quantity and argument state in full.
     /// Never choose between occurrences by testing which has a useful hold.
     pub(in crate::kernel) fn unique_equal_composite_occurrence(
         &self,
@@ -4823,10 +4897,15 @@ impl ResourceContext {
         };
         crate::instrumentation::record_deterministic_work(1);
         let candidates = self.direct_match_candidate_positions(required)?;
-        if candidates.len() != 1 {
+        let entry = if candidates.len() == 1 {
+            *candidates.iter().next()?
+        } else if self.storage.index.exact.get(required).is_some() {
+            // The caller checks the exact occurrence first. An equation
+            // cannot resolve duplicate occurrences of that same fact.
             return None;
-        }
-        let entry = *candidates.iter().next()?;
+        } else {
+            self.equated_owned_entry(required, assumptions)?
+        };
         let ResourceFact::Own(available, held) = self.fact(entry) else {
             return None;
         };
@@ -5175,9 +5254,10 @@ impl ResourceContext {
         } else if let Some(entries) = self.storage.index.by_resource.get(required.resource()) {
             nominated(entries)?
         } else if let Some(entries) = self.class_shape_candidates(required, assumptions) {
-            nominated(&entries)?
+            nominated(&entries).or_else(|| self.equated_owned_entry(required, assumptions))?
         } else {
-            nominated(self.direct_match_candidate_positions(required)?)?
+            nominated(self.direct_match_candidate_positions(required)?)
+                .or_else(|| self.equated_owned_entry(required, assumptions))?
         };
         let candidate = self.fact(entry);
         if !resource_fact_entails(candidate, required, assumptions) {
@@ -11330,6 +11410,16 @@ impl ResourceContext {
             self.consume_fact_from_candidates(fact, assumptions, entries.iter().copied())
         }) {
             return Some(self);
+        }
+        // Keep consumption on the same occurrence as the support check.
+        // In particular, an explicitly equated argument does not require
+        // trying every sibling of this resource shape.
+        if exact_resource_entries.is_none()
+            && let Some(entry) = self.equated_owned_entry(fact, assumptions)
+        {
+            return self
+                .consume_fact_from_candidates(fact, assumptions, [entry])
+                .then_some(self);
         }
         let shape_entries = self.direct_match_candidate_positions(fact).cloned();
         for entries in exact_resource_entries.into_iter() {

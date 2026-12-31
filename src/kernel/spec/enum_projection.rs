@@ -24,44 +24,52 @@ pub(in crate::kernel) fn project_enum(
             fields,
         })
     };
-    let mut node = ProgramValue(Box::new(SpecExpression::value(value.clone())));
-    let mut pending = Vec::new();
-    for (ty, selected, index) in &projection.path {
-        crate::instrumentation::record_deterministic_work(1);
-        let mut arms = Vec::with_capacity(ty.variants().len());
-        for variant in ty.variants() {
-            crate::instrumentation::record_deterministic_work(1 + variant.fields.len());
-            arms.push(SpecAlgebraicMatchArm {
-                variant: variant.name.clone(),
-                binding_types: variant.fields.clone(),
-                bindings: (0..variant.fields.len())
-                    .map(|_| GeneratedBinderId::fresh().binding_name())
-                    .collect(),
-                body: construct(&projection.otherwise, Vec::new()),
-            });
-        }
-        let Some(binding) = arms.get(*selected).and_then(|arm| arm.bindings.get(*index)) else {
-            return Ok(None);
-        };
-        let scrutinee = Box::new(SpecAlgebraicExpression {
+    use ProjectionCase::*;
+    let matched = |ty: &AlgebraicType, node, arms| SpecExpression::AlgebraicMatch {
+        scrutinee: Box::new(SpecAlgebraicExpression {
             algebraic_type: ty.clone(),
             node,
-        });
-        node = Binding(binding.clone());
-        pending.push((scrutinee, arms, *selected));
-    }
-    let Binding(field) = node else {
-        return Ok(None);
+        }),
+        arms,
     };
-    let field = ProgramExpression::Variable(field);
-    let mut expression = match &projection.wrap {
-        None => SpecExpression::ProgramExpression(field),
-        Some(variant) => construct(variant, vec![field]),
-    };
-    for (scrutinee, mut arms, selected) in pending.into_iter().rev() {
-        arms[selected].body = expression;
-        expression = SpecExpression::AlgebraicMatch { scrutinee, arms };
-    }
+    let arms = ProjectionCase::build_arms(
+        &projection.path,
+        |(ty, cases)| (ty.variants().len() == cases.len()).then_some(cases.as_ref()),
+        |(ty, _), index, case| {
+            let variant = &ty.variants()[index];
+            crate::instrumentation::record_deterministic_work(variant.fields.len());
+            let bindings = (0..variant.fields.len())
+                .map(|_| GeneratedBinderId::fresh().binding_name())
+                .collect::<Vec<_>>();
+            let field = |index: usize| {
+                bindings
+                    .get(index)
+                    .cloned()
+                    .map(ProgramExpression::Variable)
+            };
+            let body = match case {
+                Empty => construct(&projection.otherwise, Vec::new()),
+                Pass(index) => SpecExpression::ProgramExpression(field(index)?),
+                Wrap(index) => construct(&projection.wrap, vec![field(index)?]),
+                Nested {
+                    field,
+                    node: ((child, _), arms),
+                } => matched(child, Binding(bindings.get(field)?.clone()), arms),
+            };
+            Some(SpecAlgebraicMatchArm {
+                variant: variant.name.clone(),
+                binding_types: variant.fields.clone(),
+                bindings,
+                body,
+            })
+        },
+    );
+    let Some(arms) = arms else { return Ok(None) };
+    let expression = matched(
+        input,
+        ProgramValue(Box::new(SpecExpression::value(value.clone()))),
+        arms,
+    );
     let mut paths = evaluate_spec_expression_paths_with_bindings(
         state,
         &expression,

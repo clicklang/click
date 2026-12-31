@@ -16,7 +16,7 @@ fn loan_contracts_are_indexed_once_and_instantiated_for_the_matching_heads() {
             loans.insert(
                 function.clone(),
                 LoanResult::Whole(ReturnedLoan {
-                    path: Default::default(),
+                    projection: Default::default(),
                     operation: operation.clone(),
                     receiver: 0,
                     arguments: vec![if i % 2 == 0 {

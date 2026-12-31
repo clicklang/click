@@ -3583,15 +3583,61 @@ impl ObjectExtent {
     }
 }
 
-/// A total, pure field projection along a path of variant patterns.
-/// Each triple gives the scrutinee type and the variant and field indices
-/// in declaration order. A hit returns the field or constructs a unary
-/// variant with it. Any miss constructs the same empty alternative.
+/// One arm of a total projection. A variant can have data beside the
+/// selected field. A nested arm opens only that field's own match.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub enum ProjectionCase<Child = usize> {
+    Empty,
+    Pass(usize),
+    Wrap(usize),
+    Nested { field: usize, node: Child },
+}
+
+impl ProjectionCase {
+    /// Build the same exhaustive match at a contract and at expiry. Each
+    /// client supplies its own declarations, binders and expression type.
+    /// A child must follow its parent and be taken exactly once. This also
+    /// refuses cycles, shared subtrees and unreachable nodes without
+    /// recursion or copying any of the completed arms.
+    pub fn build_arms<N, A>(
+        nodes: &[N],
+        cases: impl Fn(&N) -> Option<&[Self]>,
+        mut arm: impl FnMut(&N, usize, ProjectionCase<(&N, Vec<A>)>) -> Option<A>,
+    ) -> Option<Vec<A>> {
+        let mut built = (0..nodes.len())
+            .map(|_| None)
+            .collect::<Vec<Option<Vec<A>>>>();
+        for (id, input) in nodes.iter().enumerate().rev() {
+            let cases = cases(input)?;
+            crate::instrumentation::record_deterministic_work(1 + cases.len());
+            let mut arms = Vec::with_capacity(cases.len());
+            for (index, case) in cases.iter().enumerate() {
+                let case = match *case {
+                    Self::Empty => ProjectionCase::Empty,
+                    Self::Wrap(field) => ProjectionCase::Wrap(field),
+                    Self::Pass(field) => ProjectionCase::Pass(field),
+                    Self::Nested { field, node } => ProjectionCase::Nested {
+                        field,
+                        node: (nodes.get(node)?, built.get_mut(node)?.take()?),
+                    },
+                };
+                arms.push(arm(input, index, case)?);
+            }
+            built[id] = Some(arms);
+        }
+        let root = built.first_mut()?.take()?;
+        built.iter().all(Option::is_none).then_some(root)
+    }
+}
+
+/// A tree of exhaustive matches in parent-before-child order. Each node
+/// uses declaration order. A leaf either passes an entire result through
+/// or constructs one of its alternatives from a field or no arguments.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct EnumProjection {
-    pub path: Vec<(AlgebraicType, usize, usize)>,
+    pub path: Vec<(AlgebraicType, Arc<[ProjectionCase]>)>,
     pub output: TypeParameterName,
-    pub wrap: Option<String>,
+    pub wrap: String,
     pub otherwise: String,
 }
 

@@ -2478,7 +2478,7 @@ impl ClauseLowering<'_> {
                 {
                     let (inner, source) = resource_argument_source(argument);
                     let typed = resource_argument_match(inner, *parameter_type)?;
-                    let value = if typed.is_some() || resource_argument_has_call(inner) {
+                    let value = if typed.is_some() || resource_argument_needs_contract(inner) {
                         let selected = match source {
                             crate::kernel::ResourceStateSource::Entry => entry_state,
                             crate::kernel::ResourceStateSource::Current
@@ -2924,20 +2924,20 @@ pub(in crate::surface) fn resource_argument_to_typed_program_expression(
     resource_argument_to_program_expression(argument)
 }
 
-/// A pure function can supply an operand of a machine calculation just
+/// A pure function or conditional can supply an operand of a calculation just
 /// as it can supply the entire argument. Keep the calculation together
 /// for specification lowering at both definition and call sites.
-pub(in crate::surface) fn resource_argument_has_call(argument: &SyntaxTerm) -> bool {
+pub(in crate::surface) fn resource_argument_needs_contract(argument: &SyntaxTerm) -> bool {
     crate::instrumentation::record_deterministic_work(1);
     match argument {
-        SyntaxTerm::Call { .. } => true,
-        SyntaxTerm::Old(inner) => resource_argument_has_call(inner),
+        SyntaxTerm::Call { .. } | SyntaxTerm::If { .. } => true,
+        SyntaxTerm::Old(inner) => resource_argument_needs_contract(inner),
         SyntaxTerm::Add(left, right)
         | SyntaxTerm::Subtract(left, right)
         | SyntaxTerm::Multiply(left, right)
         | SyntaxTerm::Divide(left, right)
         | SyntaxTerm::Remainder(left, right) => {
-            resource_argument_has_call(left) || resource_argument_has_call(right)
+            resource_argument_needs_contract(left) || resource_argument_needs_contract(right)
         }
         _ => false,
     }

@@ -515,9 +515,16 @@ fn observed_origins_index_retained_results_once() {
 
 #[test]
 fn remapped_loan_paths_share_the_layout_across_forwarding_calls() {
-    use crate::languages::rust::LoanStep;
-    for n in [16, 64, 256] {
+    // A wide flat declaration does not count as repeated expansion.
+    for n in [16, 64, 256, 1024] {
         let mut export = remapped(n);
+        // Half the tags contain a reference, at a different position
+        // from the one constructed in this particular definition.
+        let variants = &mut export.enums.last_mut().unwrap().variants;
+        let reference = variants[n].fields[1].clone();
+        for variant in variants[..n].iter_mut().skip(1).step_by(2) {
+            variant.fields.insert(0, reference.clone());
+        }
         for i in 0..n {
             let mut f = wrapper(&format!("relay{i}"), "reply");
             f.return_type = export.functions[0].return_type.clone();
@@ -526,32 +533,33 @@ fn remapped_loan_paths_share_the_layout_across_forwarding_calls() {
         let (index, work) = crate::instrumentation::measure_deterministic_work(|| {
             FunctionIndex::new(&export).unwrap()
         });
-        let plan = |name: &str| &index.returns[name].result.members()[0].loan.path;
-        let [
-            LoanStep::Variant {
-                selected,
-                variants,
-                index: field,
-                ..
-            },
-        ] = plan("reply").steps.as_slice()
-        else {
-            panic!("expected one guarded projection")
+        let plan = |name: &str| {
+            let LoanProjection::Path(path) =
+                &index.returns[name].result.members()[0].loan.projection
+            else {
+                panic!("expected one path")
+            };
+            path.variants.as_ref().expect("a guarded projection")
         };
-        assert_eq!((*selected, *field), (n, 1));
+        let nodes = &plan("reply").nodes;
+        assert_eq!(nodes.len(), 1);
+        use crate::kernel::ProjectionCase;
+        assert_eq!(nodes[0].cases[n], ProjectionCase::Wrap(1));
+        for (i, case) in nodes[0].cases[..n].iter().enumerate() {
+            assert_eq!(
+                *case,
+                if i % 2 == 0 {
+                    ProjectionCase::Empty
+                } else {
+                    ProjectionCase::Wrap(0)
+                }
+            );
+        }
         assert_eq!(
-            plan("reply").carrier.as_ref().unwrap().instance,
+            plan("reply").carrier.instance,
             names::option_type_name("&u32")
         );
-        let [
-            LoanStep::Variant {
-                variants: other, ..
-            },
-        ] = plan("relay0").steps.as_slice()
-        else {
-            panic!("expected a forwarded guarded projection")
-        };
-        assert!(std::sync::Arc::ptr_eq(variants, other));
+        assert!(std::sync::Arc::ptr_eq(plan("reply"), plan("relay0")));
         assert!(work >= 2 * n && work <= 40 * n, "n={n}, work={work}");
     }
 }
@@ -629,5 +637,57 @@ fn nested_tag_tests_reuse_the_selected_prefix() {
         assert_eq!(paths.len(), 1);
         assert_eq!(paths[0].0.block, 0);
         assert!(work >= n && work <= 24 * n + 80, "n={n}, work={work}");
+    }
+}
+
+/// An n-field product with just one backing must not compare each
+/// opening with all the others. Every field has its own result path.
+#[test]
+fn shared_fields_index_the_same_backing_once_per_opening() {
+    for n in [16, 64, 256] {
+        let export = repeated(n, false);
+        let (index, work) = crate::instrumentation::measure_deterministic_work(|| {
+            FunctionIndex::new(&export).unwrap()
+        });
+        let LoanResult::Fields(fields) = &index.returns["repeat"].result else {
+            panic!("expected fields")
+        };
+        assert_eq!(fields.len(), n);
+        for (i, origin) in fields.iter().enumerate() {
+            assert_eq!(origin.loan.projection.first_field(), Some(i));
+            assert_eq!(origin.loan.receiver, 0);
+        }
+        assert!(work >= n && work <= 36 * n, "n={n}, work={work}");
+    }
+}
+
+/// Repeated occurrences of an inner type branch exponentially in the
+/// expanded match. Refuse before allocating the expanded tree.
+#[test]
+fn branching_carriers_bound_expansion_before_following_children() {
+    for n in [16, 64, 256] {
+        let mut export = remapped(1);
+        let mut layer = export.enums.last().unwrap().clone();
+        let mut value = layer.variants[1].fields[1].clone();
+        for i in 0..n {
+            layer.name = format!("Layer{i}");
+            for arm in &mut layer.variants {
+                arm.fields = vec![value.clone()];
+            }
+            value = Type::Enum {
+                name: layer.name.clone(),
+            };
+            export.enums.push(layer.clone());
+        }
+        let shapes = Shapes::new(&export, &carriers(&export));
+        let ty = shapes.reference(&value).unwrap();
+        let carrier = shapes
+            .opening(&names::option_type_name("&u32"), ty, &mut BTreeMap::new())
+            .unwrap();
+        let (error, work) = crate::instrumentation::measure_deterministic_work(|| {
+            shapes.projection(&value, carrier).unwrap_err()
+        });
+        assert!(error.contains("expanded match limit"), "{error}");
+        assert!(work <= 2 * n + 1024, "n={n}, work={work}");
     }
 }

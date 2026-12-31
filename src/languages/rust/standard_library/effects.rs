@@ -292,6 +292,11 @@ impl Catalog {
                 return Err(format!("incomplete split protocol for {parent}"));
             }
             let header = |name: &str| &out.declarations[&key(name)];
+            if let Some(snapshot) = out.declarations.get(&key(&format!("{parent}::snapshot")))
+                && !snapshot.describes(header(parent))
+            {
+                return Err(format!("incompatible split snapshot for {parent}"));
+            }
             if !header(parent).splits_into(
                 header(child),
                 header(&half),
@@ -373,6 +378,21 @@ mod tests {
         let wrong = "fn C::at::on_expiry<T>(c: &mut C<T>, i: usize, slot: &mut T, before: D<T>) {";
         for files in [vec![incomplete], vec![incomplete, wrong]] {
             assert!(Catalog::read(&files, "loan C::at mutable result;").is_err());
+        }
+    }
+
+    #[test]
+    fn a_descriptor_observes_the_parent_and_preserves_all_component_types() {
+        let method = |head| Declaration::read("", head).unwrap().1;
+        let opening = method("C::split<T>(v: &mut C<T>, i: usize) -> (A<T>, B<T>) {");
+        assert!(method("C::observe<U>(v: &C<U>, i: usize) -> (A<U>, B<U>) {").describes(&opening));
+        for wrong in [
+            "C::observe<U>(v: &mut C<U>, i: usize) -> (A<U>, B<U>) {",
+            "C::observe<U>(v: &D<U>, i: usize) -> (A<U>, B<U>) {",
+            "C::observe<U>(v: &C<U>) -> (A<U>, B<U>) {",
+            "C::observe<U>(v: &C<U>, i: usize) -> (B<U>, A<U>) {",
+        ] {
+            assert!(!method(wrong).describes(&opening));
         }
     }
 

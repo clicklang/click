@@ -78,6 +78,12 @@ function source_mut<T>(it: IterMut<T>) -> Vec<T>;
 function position<T>(it: Iter<T>) -> uint64;
 function position_mut<T>(it: IterMut<T>) -> uint64;
 
+// Logical descriptions of split components. These names carry no
+// permission. The opening contract transfers the corresponding
+// permissions and specifies the coordinates of each component.
+function partition<T>(v: Vec<T>, mid: uint64, side: uint64) -> SliceRef<T>;
+function partition_mut<T>(v: Vec<T>, mid: uint64, side: uint64) -> SliceMut<T>;
+
 // Split handles use coordinates in the original sequence.
 function offset<T>(s: SliceRef<T>) -> uint64;
 function width<T>(s: SliceRef<T>) -> uint64;

@@ -3620,11 +3620,19 @@ id = "library.rust.Vec::split_at"
 path = "reference/library/index.md#split-vector-loans"
 
 [[item]]
+id = "library.rust.Vec::split_at::snapshot"
+path = "reference/library/index.md#split-vector-loans"
+
+[[item]]
 id = "library.rust.Vec::split_at::on_expiry"
 path = "reference/library/index.md#split-vector-loans"
 
 [[item]]
 id = "library.rust.Vec::split_at_mut"
+path = "reference/library/index.md#split-vector-loans"
+
+[[item]]
+id = "library.rust.Vec::split_at_mut::snapshot"
 path = "reference/library/index.md#split-vector-loans"
 
 [[item]]
@@ -3648,7 +3656,15 @@ id = "library.rust.SliceMut::index_mut::on_expiry"
 path = "reference/library/index.md#split-vector-loans"
 
 [[item]]
+id = "library.function.vec::partition"
+path = "reference/library/index.md#split-vector-loans"
+
+[[item]]
 id = "library.function.vec::offset"
+path = "reference/library/index.md#split-vector-loans"
+
+[[item]]
+id = "library.function.vec::partition_mut"
 path = "reference/library/index.md#split-vector-loans"
 
 [[item]]

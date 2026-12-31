@@ -79,40 +79,77 @@ pub enum LoanResult<T = ReturnedLoan> {
     Choice { guard: usize, arms: [T; 2] },
 }
 
-/// How to recover the value expected by an opening contract and its
-/// expiry from the actual return value. The empty path is the identity.
-/// A field projects unconditionally. A variant projects only on a hit,
-/// and any miss rebuilds the empty case of the original loan.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct LoanPath {
-    pub steps: Vec<LoanStep>,
-    pub carrier: Option<LoanCarrier>,
+/// Exactly one recipe recovers the value expected by the opening
+/// contract and its expiry. An independent loan follows one path. A
+/// product opening must recover all its components before expiring.
+#[derive(Clone, Debug)]
+pub enum LoanProjection {
+    Path(LoanPath),
+    Product(Box<LoanProduct>),
 }
 
-impl LoanPath {
-    /// Independent product loans are kept in this order.
-    pub(super) fn field(&self) -> Option<usize> {
-        match self.steps.first() {
-            Some(LoanStep::Field { index, .. }) => Some(*index),
-            _ => None,
+impl Default for LoanProjection {
+    fn default() -> Self {
+        Self::Path(LoanPath::default())
+    }
+}
+
+impl LoanProjection {
+    pub(super) fn first_field(&self) -> Option<usize> {
+        match self {
+            Self::Path(path) => Some(path.fields.first()?.index),
+            Self::Product(_) => None,
+        }
+    }
+
+    pub(super) fn product(&self) -> Option<&LoanProduct> {
+        match self {
+            Self::Product(product) => Some(product),
+            Self::Path(_) => None,
         }
     }
 }
 
+/// A field projects unconditionally. Any final match must be exhaustive
+/// and carry the information needed to rebuild the opening's own type.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LoanPath {
+    pub fields: Vec<LoanField>,
+    pub variants: Option<Arc<LoanVariants>>,
+}
+
+impl LoanPath {
+    pub fn field(arity: usize, index: usize) -> Self {
+        Self {
+            fields: vec![LoanField { arity, index }],
+            variants: None,
+        }
+    }
+
+    pub fn is_identity(&self) -> bool {
+        self.fields.is_empty() && self.variants.is_none()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum LoanStep {
-    Field {
-        arity: usize,
-        index: usize,
-    },
-    Variant {
-        /// The logical name used in a match, independent of the particular
-        /// type arguments at which a caller instantiates this wrapper.
-        datatype: String,
-        variants: Arc<[(String, usize)]>,
-        selected: usize,
-        index: usize,
-    },
+pub struct LoanField {
+    pub arity: usize,
+    pub index: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoanVariants {
+    pub nodes: Vec<LoanMatch>,
+    pub carrier: LoanCarrier,
+}
+
+/// The logical name and arities come from the declaration. Each arm
+/// either finishes this loan's projection or enters one child match.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoanMatch {
+    pub datatype: String,
+    pub variants: Arc<[(String, usize)]>,
+    pub cases: Arc<[crate::kernel::ProjectionCase]>,
 }
 
 /// The original loan's result type, before its payload was put in a
@@ -123,7 +160,7 @@ pub struct LoanCarrier {
     pub datatype: String,
     /// A leaf reference needs the original constructor. A field already
     /// holding the complete opening result passes through unchanged.
-    pub present: Option<String>,
+    pub present: String,
     pub absent: String,
 }
 
@@ -149,12 +186,17 @@ impl<T> LoanResult<T> {
 }
 
 impl LoanResult {
-    /// Shared alternatives have one common receiver and projection.
-    /// A conditional transfer needs explicit resources for the selected
-    /// loan and the untouched owners. Never emit both arms unconditionally.
+    /// One operation on one receiver can select its scalar inputs by the
+    /// saved guard. Different exclusive protocols or owners need explicit
+    /// conditional resources. Never emit both transfers unconditionally.
     pub fn contract_bindings(&self) -> impl Iterator<Item = &ReturnedLoan> {
         let bindings = match self {
-            Self::Choice { arms, .. } if arms[0].snapshot().is_some() => &[][..],
+            Self::Choice { arms: [a, b], .. }
+                if a.snapshot().is_some()
+                    && (a.receiver != b.receiver || a.operation != b.operation) =>
+            {
+                &[][..]
+            }
             Self::Choice { arms, .. } => &arms[..1],
             _ => self.members(),
         };
@@ -168,13 +210,40 @@ impl LoanResult {
 #[derive(Clone, Debug)]
 pub struct ReturnedLoan {
     pub operation: String,
-    pub path: LoanPath,
+    pub projection: LoanProjection,
     pub receiver: usize,
     pub arguments: Vec<LoanInput>,
     pub backing: LoanBacking,
     pub expiry: LoanExpiry,
     /// The original call is the only effect on the entire forwarding path.
     pub transparent: bool,
+}
+
+/// The components are in the opening operation's order. Each is either
+/// returned under its new field number or lent once more to that field.
+/// Only the child lends its result. The parent still expires once.
+#[derive(Clone, Debug)]
+pub struct LoanProduct {
+    pub arity: usize,
+    pub components: Vec<LoanComponent>,
+    pub handles: Type,
+    pub snapshot: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct LoanComponent {
+    pub field: usize,
+    pub child: Option<Reborrow>,
+}
+
+/// The receiver is the parent component. An inherited backing argument
+/// comes from the same owner as the product's own expiry.
+#[derive(Clone, Debug)]
+pub struct Reborrow {
+    pub operation: String,
+    pub arguments: Vec<LoanInput>,
+    pub expiry: String,
+    pub inherited: bool,
 }
 
 /// Where the loan gets the storage it must restore. An inherited pointer
@@ -208,14 +277,19 @@ impl LoanExpiry {
     }
 }
 
+pub(super) fn specialize_operation(operation: &mut String, element: &str) -> String {
+    let mut companion = operation.clone();
+    names::push_path_segment(&mut companion, "on_expiry");
+    names::push_type_argument(&mut companion, element);
+    names::push_type_argument(operation, element);
+    companion
+}
+
 impl ReturnedLoan {
     /// Specialize the opening and companion together. A projection can
     /// change the operation (e.g. from a split to a single half).
     pub(super) fn specialize(&mut self, mut operation: String, element: &str) {
-        let mut companion = operation.clone();
-        names::push_path_segment(&mut companion, "on_expiry");
-        names::push_type_argument(&mut companion, element);
-        names::push_type_argument(&mut operation, element);
+        let companion = specialize_operation(&mut operation, element);
         self.operation = operation;
         match &mut self.expiry {
             LoanExpiry::WithResult(name) | LoanExpiry::WithoutResult(name) => *name = companion,

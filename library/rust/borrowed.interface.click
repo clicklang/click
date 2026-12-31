@@ -301,10 +301,22 @@ fn Vec::split_at<T>(v: &Vec<T>, mid: usize) -> (SliceRef<T>, SliceRef<T>) {
     projects half_hold<T>(result.1) from backing;
     ensures click::rust::vec::read_elements<T>(result.0) == old(*v);
     ensures click::rust::vec::read_elements<T>(result.1) == old(*v);
+    ensures result.0 == click::rust::vec::partition(old(*v), mid, 0u64);
+    ensures result.1 == click::rust::vec::partition(old(*v), mid, 1u64);
     ensures click::rust::vec::offset<T>(result.0) == 0u64;
     ensures click::rust::vec::width<T>(result.0) == mid;
     ensures click::rust::vec::offset<T>(result.1) == mid;
     ensures click::rust::vec::width<T>(result.1) == click::rust::vec::len(old(*v)) - mid;
+}
+
+// A returned child can hide the original range. Recover its logical
+// descriptor from the same entry values, with no permission to use it.
+fn Vec::split_at::snapshot<T>(v: &Vec<T>, mid: usize) -> (SliceRef<T>, SliceRef<T>) {
+    views *v;
+    ensures result.0 == click::rust::vec::partition(old(*v), mid, 0u64);
+    ensures result.1 == click::rust::vec::partition(old(*v), mid, 1u64);
+    ensures click::rust::vec::offset<T>(result.0) == 0u64;
+    ensures click::rust::vec::offset<T>(result.1) == mid;
 }
 
 fn Vec::split_at::on_expiry<T>(v: &Vec<T>, mid: usize, slot: (SliceRef<T>, SliceRef<T>)) {
@@ -337,10 +349,22 @@ fn Vec::split_at_mut<T>(v: &mut Vec<T>, mid: usize) -> (SliceMut<T>, SliceMut<T>
     produces part<T>(v, result.0);
     produces part<T>(v, result.1);
     ensures *v == old(*v);
+    ensures result.0 == click::rust::vec::partition_mut(old(*v), mid, 0u64);
+    ensures result.1 == click::rust::vec::partition_mut(old(*v), mid, 1u64);
     ensures click::rust::vec::offset_mut<T>(result.0) == 0u64;
     ensures click::rust::vec::width_mut<T>(result.0) == mid;
     ensures click::rust::vec::offset_mut<T>(result.1) == mid;
     ensures click::rust::vec::width_mut<T>(result.1) == click::rust::vec::len(old(*v)) - mid;
+}
+
+// A returned child can hide the original range. Recover its logical
+// descriptor from the same entry values, with no permission to use it.
+fn Vec::split_at_mut::snapshot<T>(v: &Vec<T>, mid: usize) -> (SliceMut<T>, SliceMut<T>) {
+    views *v;
+    ensures result.0 == click::rust::vec::partition_mut(old(*v), mid, 0u64);
+    ensures result.1 == click::rust::vec::partition_mut(old(*v), mid, 1u64);
+    ensures click::rust::vec::offset_mut<T>(result.0) == 0u64;
+    ensures click::rust::vec::offset_mut<T>(result.1) == mid;
 }
 
 fn Vec::split_at_mut::on_expiry<T>(v: &mut Vec<T>, mid: usize, slot: (SliceMut<T>, SliceMut<T>), before: Vec<T>) {

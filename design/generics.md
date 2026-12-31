@@ -462,8 +462,9 @@ result and entry snapshot to its expiry companion. The
 [library mapping](../src/languages/rust/standard_library.rs) binds those
 declarations to resolved methods. The [Click interfaces](../library/rust/borrowed.interface.click)
 specify what that companion restores. [ReturnedLoan](../src/languages/rust/loans.rs)
-binds these operations to a receiver, argument expressions and a path
-in the current function's result. [Resolution](../src/languages/rust/lowering/returned_loans.rs)
+binds these operations to a receiver, argument expressions and a
+`LoanProjection`. The projection follows a path through the result or
+recovers all the components of one product. [Resolution](../src/languages/rust/lowering/returned_loans.rs)
 composes those bindings at each definition. Callers need only the
 contract and the resolved description. The MIR blocks that open a loan
 and retire unused siblings stay in the definition.
@@ -493,14 +494,71 @@ opening. Its [proof](charon-trial/structural-loans/slots.click) still
 owes the original resource and backing, including on a miss. A tag
 carrying ordinary data, such as `Err(i)`, needs no reference permission.
 
+A [choice of borrowed variants](charon-trial/loan-groups/slots.rs)
+can put the reference at a different field in each arm. For example,
+`Slot::Plain(p)` and `Slot::Indexed(i, p)` both pass `Some(p)` to the
+same expiry. [The proof](charon-trial/loan-groups/slots.click) checks
+the label `i` separately. Only one constructor is active. Its selected
+payload must be the original reference, and every miss must be empty.
+The projection of a nested enum is a tree of exhaustive matches. A
+shared layout describes the variants. Each arm can finish the projection
+or enter one more match. The importer bounds the expanded tree before
+a small set of declarations can produce an exponential number of arms.
+
+The tag and the origin answer different questions. In `pick_mut`,
+the wrapper returns either `Ok(v.get_mut(i))` or `Err(v.get_mut(j))`.
+The projected value is the inner option. An ordinary conditional term
+over the entry flag supplies the index in the resource clause. The
+caller can return the loan even with both tags unknown.
+
+When the same operation on the same receiver opens both alternatives,
+the [default contract](../src/surface/parser/rust_generic_functions/returned.rs)
+can supply that conditional argument. In `either_mut`, both variants
+of `Result<&mut T, &mut T>` carry a reference. Only the selected index
+must be in bounds. The proof rules out a miss on each path. A choice
+between distinct exclusive owners still needs explicit resources for
+the selected and unselected owners.
+
 `LoanResult` describes which origins are live together. The shape
 determines the contract defaults, shared captures and their last uses.
 
 | Result | Contract | Expiry |
 | --- | --- | --- |
 | Whole loan, including [siblings from one split](charon-trial/split-loans/halves.click) | One method's resource clauses | One call, with the whole result when the method needs it |
-| [Fields from independent vectors](charon-trial/computed-origins/ranges.click) | Each loan has its own result field and private view labels | Each loan expires against its own receiver |
-| [Choice of two loans](charon-trial/conditional-loans/pick.click) | One shared projection or explicit conditional ownership | The saved boolean selects one call |
+| [Independent openings](charon-trial/computed-origins/ranges.click) | Each loan has its own result field. Shared loans of the same receiver can use the same input view. | Each opening expires once against its own receiver |
+| [Fields from one opening](charon-trial/loan-groups/slots.click) | Compose the parent outputs with the permissions requested by its children. | End the children, then restore the original product in its declaration order. |
+| [Choice of two loans](charon-trial/conditional-loans/pick.click) | One compatible contract with conditional arguments, or explicit conditional ownership | The saved boolean selects one call |
+
+**Group by opening before checking the receivers.** Two shared
+indexing calls can read the same vector, even the same index. The
+definition proves two holds on one input view. In `tagged_pair` each
+hold follows its own variant tree. The same substitution
+cannot give two independent calls exclusive access. For example,
+forwarding a result from a two-parameter wrapper checks the receivers
+again after substituting the arguments.
+
+For two mutable elements of one vector, `across_mut` opens one split.
+A [product](../src/languages/rust/lowering/returned_loans/products.rs)
+records where each component went. A field can return a handle itself or
+a loan of an element of that handle. The
+[contract composer](../src/surface/parser/rust_generic_functions/returned.rs)
+pairs each consumed permission with a single matching parent output.
+It keeps every unsatisfied obligation at the wrapper boundary or rejects
+an incompatible composition. Returning the handles in reverse order or
+inserting a scalar between them changes only the result positions.
+In `mix_mut`, one field carries the right element and the other the
+left handle. They use the same product description as two elements.
+
+The [library](../library/rust/borrowed.interface.click) names each
+range by the entry sequence, midpoint and side. Its read-only
+`snapshot` supplies these same logical descriptors when a child loan
+hides its parent handle. The caller still needs
+the two permissions, each tied to its own range. A stated equality
+can nominate an exact resource by its argument even in a context with
+several siblings. The kernel checks the selected occurrence against
+the original request, including the quantity, full arguments and any
+required backing. Expiry returns the slots to their halves using the
+current sequence each time. Only the original split returns the vector.
 
 A field can itself contain an enum. In `(usize, Entry<'_, T>)`, the
 path starts at field 1. Inside `Entry::Present { label, at }`, only

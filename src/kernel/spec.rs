@@ -8738,6 +8738,26 @@ fn evaluate_spec_pure_function_application_paths_in(
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<Vec<SpecExpressionPath>> {
     let name = call.name();
+    // An abstract program value (e.g. a handle in a resource) can
+    // come from a pure application as well as a parameter or match.
+    // Preserve the same typed application and its argument obligations.
+    if let KernelType::Algebraic(ty) = call.function().result() {
+        let paths = evaluate_spec_algebraic_call_in(scope, ty, call, assumptions, budget)?;
+        return Ok(paths
+            .into_iter()
+            .map(|path| {
+                path.map_value(|value| {
+                    if budget.machine_result_production_disabled {
+                        SpecValue::Native(ProgramValue::Parameter(Box::new(
+                            value.into_native_compat(),
+                        )))
+                    } else {
+                        SpecValue::Shared(value.into_kernel())
+                    }
+                })
+            })
+            .collect());
+    }
     let KernelType::Program(result_type) = *call.function().result() else {
         return Err(ExecutionLimit::Paths);
     };

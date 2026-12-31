@@ -3,7 +3,7 @@
 //! returned pointer for the companion, even across reassignment.
 use super::*;
 use crate::languages::rust::{
-    LoanBacking, LoanInput, LoanOperator, LoanPath, LoanResult, LoanStep, ReturnedLoan,
+    LoanBacking, LoanInput, LoanOperator, LoanPath, LoanProjection, LoanResult, ReturnedLoan,
     borrow_frontiers::MirPoint,
     charon::{expression_children, statement_expressions, terminator_expressions},
     standard_library::LoanObserver,
@@ -22,6 +22,9 @@ struct Loan<'a> {
     /// The root receiver's saved step, inherited on a single parent edge.
     inherited: Option<u32>,
     result: LoanResult<BoundLoan<'a>>,
+    /// Each returned handle keeps the backing of its own root, even
+    /// when the user reorders the handles or interleaves other fields.
+    roots: BTreeMap<usize, usize>,
 }
 
 /// The call site binds the description to evaluated operands. The
@@ -31,6 +34,8 @@ struct BoundLoan<'a> {
     inputs: Vec<ProgramExpression>,
     slot: Option<ProgramExpression>,
     before: Option<u32>,
+    descriptor: Option<u32>,
+    children: Vec<ProgramStatement>,
 }
 
 #[derive(Default)]
@@ -85,50 +90,50 @@ fn expiry_result(
     mut result: &Type,
     mut value: ProgramExpression,
 ) -> Result<ProgramExpression, String> {
-    let mut steps = path.steps.as_slice();
-    while let [LoanStep::Field { arity, index }, rest @ ..] = steps {
+    for field in &path.fields {
         crate::instrumentation::record_deterministic_work(1);
         let Type::Tuple { components } = result else {
             return Err("expected a tuple loan result".into());
         };
-        result = components.get(*index).ok_or("missing loan result field")?;
+        result = components
+            .get(field.index)
+            .ok_or("missing loan result field")?;
         value = ProgramExpression::EnumField {
             value: Box::new(value),
-            variant: crate::program_types::tuples::type_name(*arity),
-            index: *index,
+            variant: crate::program_types::tuples::type_name(field.arity),
+            index: field.index,
         };
-        steps = rest;
     }
-    if steps.is_empty() {
+    let Some(variants) = &path.variants else {
         return Ok(value);
-    }
-    let carrier = path.carrier.as_ref().ok_or("missing Rust loan carrier")?;
+    };
+    let carrier = &variants.carrier;
+    let nodes = &variants.nodes;
     let InterfaceType::Parameter(source) = scalar_type(result)? else {
         return Err("expected Rust enum loan result".into());
     };
-    let mut ty = source.algebraic_type();
-    let mut fields = Vec::with_capacity(steps.len());
-    while let [
-        LoanStep::Variant {
-            selected, index, ..
-        },
-        rest @ ..,
-    ] = steps
-    {
-        crate::instrumentation::record_deterministic_work(1);
-        fields.push((ty.clone(), *selected, *index));
-        if !rest.is_empty() {
-            ty = ty
-                .variants()
-                .get(*selected)
-                .and_then(|v| v.fields.get(*index))
-                .and_then(|field| ty.resolve_nested_type(field))
-                .ok_or("missing Rust loan field type")?;
+    let mut types = vec![source.algebraic_type().clone()];
+    let mut fields = Vec::with_capacity(nodes.len());
+    for (id, branch) in nodes.iter().enumerate() {
+        crate::instrumentation::record_deterministic_work(1 + branch.cases.len());
+        let ty = types.get(id).ok_or("missing Rust loan match type")?.clone();
+        if ty.variants().len() != branch.cases.len() {
+            return Err("mismatched Rust loan match declaration".into());
         }
-        steps = rest;
-    }
-    if !steps.is_empty() {
-        return Err("unsupported Rust loan result path".into());
+        for (variant, case) in ty.variants().iter().zip(branch.cases.iter()) {
+            if let ProjectionCase::Nested { field, node } = *case {
+                if node != types.len() {
+                    return Err("invalid Rust loan match order".into());
+                }
+                let inner = variant
+                    .fields
+                    .get(field)
+                    .and_then(|field| ty.resolve_nested_type(field))
+                    .ok_or("missing Rust loan field type")?;
+                types.push(inner.clone());
+            }
+        }
+        fields.push((ty, branch.cases.clone()));
     }
     Ok(ProgramExpression::EnumProject {
         value: Box::new(value),
@@ -139,6 +144,63 @@ fn expiry_result(
             otherwise: carrier.absent.clone(),
         }),
     })
+}
+
+/// Reconstruct a product in the original opening's order. A direct
+/// component comes from the returned tuple. A child has hidden its
+/// receiver, whose value comes from the read-only descriptor instead.
+/// Bind backwards, just as for independent roots. In execution order
+/// each child restores its component before the parent closes.
+fn bind_product(
+    group: &crate::languages::rust::LoanProduct,
+    owner: usize,
+    slot: u32,
+    descriptor: Option<u32>,
+    read: &mut impl FnMut(u32) -> ProgramExpression,
+    capture: &mut impl FnMut(usize, Option<LoanObserver>) -> u32,
+) -> Result<(ProgramExpression, Vec<ProgramStatement>), String> {
+    let Type::Tuple { components } = &group.handles else {
+        return Err("missing Rust loan product".into());
+    };
+    let result = |value, index| ProgramExpression::EnumField {
+        value: Box::new(value),
+        index,
+        variant: crate::program_types::tuples::type_name(group.arity),
+    };
+    let handle = |value, index| tuples::tuple_field(value, components, index);
+    let mut values = Vec::new();
+    for (index, part) in group.components.iter().enumerate().rev() {
+        crate::instrumentation::record_deterministic_work(1);
+        values.push(if part.child.is_some() {
+            handle(
+                read(descriptor.ok_or("missing Rust loan descriptor")?),
+                index,
+            )?
+        } else {
+            result(read(slot), part.field)
+        });
+    }
+    values.reverse();
+    let mut children = Vec::new();
+    for (index, part) in group.components.iter().enumerate().rev() {
+        let Some(child) = &part.child else { continue };
+        let mut args = vec![result(read(slot), part.field)];
+        if child.inherited {
+            args.push(read(capture(owner, None)));
+        }
+        for input in child.arguments.iter().rev() {
+            args.push(expiry_input(input, &mut |i, obs| read(capture(i, obs)))?);
+        }
+        args.push(handle(
+            read(descriptor.ok_or("missing Rust loan descriptor")?),
+            index,
+        )?);
+        args.reverse();
+        children.push(program_call(&child.expiry, args));
+    }
+    children.reverse();
+    let product = tuples::tuple_value(tuples::tuple_type(components)?, components.len(), values);
+    Ok((product, children))
 }
 
 impl<'a> Loan<'a> {
@@ -165,25 +227,46 @@ impl<'a> Loan<'a> {
                     observe_operand(operand(step))
                 }
             };
-            let slot = loan
-                .expiry
-                .uses_result()
-                .then(|| expiry_result(&loan.path, &callee.return_type, read(slot)))
-                .transpose()?;
+            let descriptor = loan
+                .projection
+                .product()
+                .and_then(|group| group.snapshot.as_ref())
+                .map(|_| next());
+            let mut capture = |position: usize, observer| match observer {
+                Some(observer) => *observations
+                    .entry((position, observer))
+                    .or_insert_with(&mut next),
+                None => *captures[position].get_or_insert_with(&mut next),
+            };
             let mut inputs = Vec::new();
             if !loan.detached() {
                 for argument in loan.inputs().rev() {
-                    inputs.push(expiry_input(&argument, &mut |position, observer| {
-                        read(match observer {
-                            Some(observer) => *observations
-                                .entry((position, observer))
-                                .or_insert_with(&mut next),
-                            None => *captures[position].get_or_insert_with(&mut next),
-                        })
+                    inputs.push(expiry_input(&argument, &mut |i, obs| {
+                        read(capture(i, obs))
                     })?);
                 }
                 inputs.reverse();
             }
+            let (slot, children) = match &loan.projection {
+                LoanProjection::Product(group) => {
+                    let (value, children) = bind_product(
+                        group,
+                        loan.receiver,
+                        slot,
+                        descriptor,
+                        &mut read,
+                        &mut capture,
+                    )?;
+                    (Some(value), children)
+                }
+                LoanProjection::Path(path) => (
+                    loan.expiry
+                        .uses_result()
+                        .then(|| expiry_result(path, &callee.return_type, read(slot)))
+                        .transpose()?,
+                    Vec::new(),
+                ),
+            };
             let before = loan.snapshot().map(|receiver| {
                 *saved.entry(receiver).or_insert_with(|| {
                     let step = next();
@@ -196,6 +279,8 @@ impl<'a> Loan<'a> {
                 inputs,
                 slot,
                 before,
+                descriptor,
+                children,
             })
         };
         // Independent fields expire in order. Bind backwards so the last
@@ -221,7 +306,21 @@ impl<'a> Loan<'a> {
                 ],
             },
         };
+        let mut roots = BTreeMap::new();
+        if let LoanResult::Fields(fields) = &result {
+            for (index, bound) in fields.iter().enumerate() {
+                crate::instrumentation::record_deterministic_work(1);
+                if let LoanProjection::Product(product) = &bound.loan.projection {
+                    for part in &product.components {
+                        roots.insert(part.field, index);
+                    }
+                } else if let Some(field) = bound.loan.projection.first_field() {
+                    roots.insert(field, index);
+                }
+            }
+        }
         Ok(Self {
+            roots,
             callee,
             order,
             parents: BTreeSet::new(),
@@ -253,7 +352,12 @@ impl<'a> Loan<'a> {
                 .chain(bound.slot.clone())
                 .chain(bound.before.map(operand))
                 .collect();
-            program_call(bound.loan.expiry.name(), arguments)
+            let close = program_call(bound.loan.expiry.name(), arguments);
+            bound
+                .children
+                .iter()
+                .rev()
+                .fold(close, |rest, child| program_seq(child.clone(), rest))
         };
         match &self.result {
             LoanResult::Whole(loan) => finish(loan),
@@ -279,11 +383,7 @@ impl<'a> Loan<'a> {
         let bound = match &self.result {
             LoanResult::Whole(loan) => loan,
             LoanResult::Fields(fields) => field
-                .and_then(|i| {
-                    fields
-                        .binary_search_by_key(&Some(i), |f| f.loan.path.field())
-                        .ok()
-                })
+                .and_then(|i| self.roots.get(&i).copied())
                 .map(|i| &fields[i])
                 .ok_or("unsupported Rust construct: ambiguous split field")?,
             LoanResult::Choice { .. } => {
@@ -302,8 +402,8 @@ impl<'a> Loan<'a> {
     }
 }
 
-/// A projected product still has a single call lifetime, but each loan
-/// borrows a different vector. Preserve the selector through local copies.
+/// A product has a single call lifetime. Preserve each field's selector
+/// through local copies so its children can find their own backing.
 fn loan_field(value: &E, fields: &BTreeMap<MirLocalId, usize>) -> Option<usize> {
     match value {
         E::TupleField { index, .. } => Some(*index),
@@ -331,7 +431,7 @@ impl<'a> Loans<'a> {
         let mut branches = &[][..];
         let mut rebuilt = None;
         if let Some(resolution) = cx.returned_loans.get(cx.function) {
-            rebuilt = resolution.rebuilt.as_ref();
+            rebuilt = Some(&resolution.rebuilt);
             match &resolution.result {
                 LoanResult::Choice { arms, .. } if arms[0].block != arms[1].block => {
                     branches = arms.as_slice();
@@ -342,6 +442,7 @@ impl<'a> Loans<'a> {
                     // Forwarding either shape through one call keeps just
                     // that call live. Independent fields can leave several.
                     plan.returned.dedup();
+                    plan.returned.extend_from_slice(&resolution.children);
                 }
             }
         }
@@ -371,13 +472,17 @@ impl<'a> Loans<'a> {
                 .as_ref()
                 .ok_or("missing Rust loan destination")?;
             let escaping = escapes(block);
-            if !escaping && aliases.insert(local, block).is_some() {
+            // The two arms may assign the same return place. Inside
+            // each arm, keep ordinary alias identities for projections
+            // and reborrows of its own opening.
+            let alias = !escaping || local != &mir.return_place;
+            if alias && aliases.insert(local, block).is_some() {
                 return Err(
                     "unsupported Rust construct: multiple loans assigned to the same local".into(),
                 );
             }
             let slot = cx.result_step();
-            if !escaping && mir.unnamed_locals.contains(local) {
+            if alias && mir.unnamed_locals.contains(local) {
                 let ty = scalar_type(&callee.return_type)?.to_kernel_type();
                 cx.scalar_operands.insert(local.clone(), (slot, None, ty));
             }
@@ -414,7 +519,7 @@ impl<'a> Loans<'a> {
                     && carries(name)
                 {
                     if (name == &mir.return_place && plan.returned.len() > 1)
-                        || rebuilt == Some(name)
+                        || rebuilt.is_some_and(|places| places.contains(name))
                     {
                         // The resolver has traced every escaping field, including
                         // disjoint writes to the return place in match arms.
@@ -523,6 +628,13 @@ impl<'a> Loans<'a> {
             }
         }
         if !plan.opened.is_empty() {
+            if !branches.is_empty() {
+                // A branch-local opening already escapes through every
+                // normal exit of that arm. It has no local expiry.
+                for block in &mut uses {
+                    block.retain(|&(origin, _)| !escapes(origin));
+                }
+            }
             plan.place_endings(mir, flow, &uses)?;
         }
         Ok(plan)
@@ -771,6 +883,44 @@ impl<'a> Loans<'a> {
             );
             let (capture, _) = cx.capture_operand_at(step, value, ty)?;
             prefix = program_seq(prefix, capture);
+        }
+        // An intermediate handle that is absent from the returned value
+        // can be described at entry, before the opening moves the owner.
+        // Describing it grants no rights to any of the elements.
+        for bound in loan.result.members() {
+            let Some(step) = bound.descriptor else {
+                continue;
+            };
+            let group = bound
+                .loan
+                .projection
+                .product()
+                .ok_or("missing Rust loan product")?;
+            let function = group
+                .snapshot
+                .as_ref()
+                .ok_or("missing Rust loan descriptor")?;
+            let receiver = bound.loan.receiver;
+            let ty = &callee.parameters[receiver].value_type;
+            let shared = reference_view(
+                observe_operand(inputs[receiver].clone()),
+                scalar_type(ty)?.to_kernel_type(),
+                false,
+                true,
+            );
+            let mut args = vec![shared];
+            for argument in &bound.loan.arguments {
+                args.push(expiry_input(argument, &mut |index, observer| {
+                    let step = match observer {
+                        Some(observer) => loan.observations[&(index, observer)],
+                        None => loan.captures[index].expect("captured descriptor input"),
+                    };
+                    observe_operand(operand(step))
+                })?);
+            }
+            let (call, result) = cx.call_value(function.clone(), args);
+            let (capture, _) = cx.capture_operand_at(step, result, &group.handles)?;
+            prefix = program_seq(prefix, program_seq(call, capture));
         }
         // A range expiry never needs the returned handle. Store it as
         // an ordinary call result, including an address-taken cursor.

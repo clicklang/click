@@ -1401,7 +1401,11 @@ fn every_sidecar_library_contract_has_a_cited_use() {
                 | "Vec::split_at_mut::half::on_expiry",
                 _,
             ) => "(_, right) = v.split_at_mut(mid)".to_string(),
+            ("Vec::split_at::snapshot", _) => "let (left, right) = v.split_at(mid)".to_string(),
             ("Vec::split_at::on_expiry", _) => ".split_at(".to_string(),
+            ("Vec::split_at_mut::snapshot", _) => {
+                "let (left, right) = v.split_at_mut(mid)".to_string()
+            }
             ("Vec::split_at_mut::on_expiry", _) => ".split_at_mut(".to_string(),
             ("SliceRef::index::on_expiry", _) => "&left[".to_string(),
             ("SliceMut::index_mut" | "SliceMut::index_mut::on_expiry", _) => {

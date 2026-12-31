@@ -4656,6 +4656,20 @@ impl Elaborator<'_> {
                     ty: interface_type.to_kernel_type(),
                 }
             }
+            // A named match field can forward the whole enum value, just
+            // like a generated field of a structural projection.
+            SyntaxTerm::Binding(name)
+            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                crate::kernel::BindingName::Named(name),
+            )) if typing.declares(name.as_str())
+                && matches!(typing.binding_click_type(name.as_str()), Some(ClickType::Algebraic(ty)) if !ty.rigid) =>
+            {
+                SurfaceTerm::Program {
+                    expression: ProgramExpression::Variable(crate::kernel::BindingName::Named(
+                        name,
+                    )),
+                }
+            }
             // A Click binder read as a C value is read as the C name of its
             // spelling, typed as that name is.
             SyntaxTerm::Binding(name) if !typing.binding_is_algebraic(name.as_str()) => self
@@ -7440,6 +7454,18 @@ impl Elaborator<'_> {
     ) -> Option<SurfaceTerm> {
         if self.enum_program_value_type(expression, typing).is_some() {
             Some(self.native_surface_term(expression.clone(), typing))
+        } else if let SyntaxTerm::Call { name, arguments } = expression
+            && let Some(definition) = self.plain_algebraic_application(name, arguments, typing)
+        {
+            // A program parameter can hold an algebraic value. Keep the
+            // declared result type at the resource boundary, just as for
+            // a variable of that type.
+            let arguments =
+                self.surface_arguments(&definition.source, arguments.values.clone(), typing);
+            Some(SurfaceTerm::NativeApply {
+                definition,
+                arguments,
+            })
         } else {
             self.native_operand(expression, typing)
         }

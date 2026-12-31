@@ -205,6 +205,9 @@ impl crate::kernel::SpecExpression {
             Self::IntegerToMachine { destination, .. } => Some(destination.program_type()),
             Self::PureFunctionApplication { call, .. } => match call.function().result() {
                 KernelType::Program(ty) => Some(*ty),
+                KernelType::Algebraic(ty) => Some(ProgramType::Parameter(
+                    crate::kernel::TypeParameterName::of(ty),
+                )),
                 _ => None,
             },
             _ => None,

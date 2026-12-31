@@ -83,11 +83,7 @@ fn projected_expiries_and_contracts_select_the_same_backings() {
     ];
     let mut left = left;
     for (index, origin) in [(0, &mut left), (2, &mut right)] {
-        origin
-            .loan
-            .path
-            .steps
-            .push(LoanStep::Field { arity: 3, index });
+        origin.loan.projection = LoanProjection::Path(LoanPath::field(3, index));
     }
     let plan = LoanResult::Fields(vec![left, right]);
     let contract = plan.clone().map(|origin| origin.loan);
@@ -100,9 +96,7 @@ fn projected_expiries_and_contracts_select_the_same_backings() {
     let saved = |i: usize| operand(loan.captures[i].unwrap());
     let mut calls = Vec::new();
     for (position, binding) in contract.contract_bindings().enumerate() {
-        let [LoanStep::Field { index, .. }] = binding.path.steps[..] else {
-            panic!("a projected loan")
-        };
+        let index = binding.projection.first_field().expect("a projected loan");
         assert_eq!(index, [0, 2][position]);
         assert_eq!(binding.receiver, index);
         let (_, root) = loan.backing(Some(index)).unwrap();
@@ -160,7 +154,7 @@ fn a_guard_shares_the_snapshot_but_each_path_releases_its_operands() {
         arms: [yes, no],
     };
     let contract = plan.clone().map(|origin| origin.loan);
-    assert_eq!(contract.contract_bindings().count(), 0);
+    assert_eq!(contract.contract_bindings().count(), 1);
     let mut wrapper = get.clone();
     let mut guard = get.parameters[1].clone();
     guard.value_type = Type::Bool;

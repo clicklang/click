@@ -3870,11 +3870,21 @@ pub fn check_contract_argument_clauses_lower(
     }
     let mut exit_state = entry_state.clone();
     if function.return_type() != ProgramType::Void {
-        // A variable no argument uses: arguments are numbered from zero.
-        let result = crate::kernel::symbolic_call_result(
-            function.return_type(),
-            Variable(u64::from(u32::MAX)),
-        );
+        // Check the same product that a modular call would supply.
+        // A single opaque variable would make projecting its address
+        // fields require a pointer-valued match. The arguments are
+        // numbered from zero, below these result identities.
+        let start = u64::from(u32::MAX);
+        let ty = function.return_type();
+        let product = if let ProgramType::Parameter(name) = ty {
+            let mut variables = KernelVariableGenerator::fresh_for(start, BTreeSet::new());
+            super::spec::symbolic_pointer_product(name, || Ok(variables.next()))
+                .map_err(|limit| describe_spec_lowering_limit("a contract result", limit))?
+        } else {
+            None
+        };
+        let result =
+            product.unwrap_or_else(|| crate::kernel::symbolic_call_result(ty, Variable(start)));
         exit_state
             .locals
             .set_typed(CONTRACT_RESULT, result, function.return_type());
