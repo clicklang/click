@@ -31,7 +31,7 @@ Design check
 - Generated programs, compared with a build of #8332's change. 5,527 wrong ones: none accepted. 2,828 correct ones: 137 gained, none lost.
 - Audits: fact-stability has 0 failing of 562,125. Raise-lower has 23 failing of 214,361, the same number as `master` with #8327.
 - 688 `design/` and `examples/` files give the same result as an earlier `master`.
-SECOND
+- A second, separate set of 4,287 programs, compared with #8332's change: no wrong one is newly accepted, no correct one is lost, and 537 correct ones are gained.
 
 **Not run.** The nightly suite.
 
