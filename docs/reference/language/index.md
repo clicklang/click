@@ -2649,7 +2649,24 @@ parameters of the invariant and its body must directly own initialized
 memory ranges with constant, nonempty bounds. Alternatively, the invariant
 can hold one `int32` prefix such as `owns data[0..c.value];`. In both
 forms the atomic field selects the quantity or length. A folded share
-grants no direct read access. Click does not yet split a loan across threads.
+grants no direct read access.
+
+A [worker](c.md#conditional-modeled-pthread-binding) can borrow the
+same invariant as its parent. The
+[two-worker counter](https://github.com/clicklang/click/tree/master/examples/shared-counter)
+lends a folded lock to a helper with a `shares` input. The helper starts
+two workers whose contracts name that same invariant. A worker has no
+explicit call map. Click selects a unique held instance by resource name
+and number of arguments, checks that it is a `shares` input, then checks
+its arguments at the call. A folded owner must lend through that enclosing
+call first.
+
+Each successful create splits the loan. The parent can still open the
+invariant or lend it to another worker. A failed create leaves the
+loan unchanged. [Joining a worker](../../concepts/resources.md#thread-completions)
+returns its part of the loan. The enclosing call must join every child
+before returning. A join supplies no observation of the invariant's
+current contents.
 
 ### Uninitialized memory
 

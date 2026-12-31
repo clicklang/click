@@ -2602,14 +2602,13 @@ fn verify_program_in_context(
         } else {
             BTreeMap::new()
         };
+        let thread_runtime = (selected_thread_runtime
+            == crate::languages::c::thread_runtime::CThreadRuntime::ModeledPthread)
+            .then(parser::transfers::runtime_binding)
+            .transpose()?;
         let mut function_environment = initial_function_environment
             .unwrap_or(built_function_environment)
-            .with_thread_runtime(
-                (selected_thread_runtime
-                    == crate::languages::c::thread_runtime::CThreadRuntime::ModeledPthread)
-                    .then(parser::transfers::runtime_binding)
-                    .transpose()?,
-            )
+            .with_thread_runtime(thread_runtime.clone())
             .with_modeled_mutex_definitions(modeled_mutex_definitions)
             .with_byte_order(selected_target.byte_order());
         // Only a body can supply a scoped hypothesis of the frame rule.
@@ -2676,7 +2675,8 @@ fn verify_program_in_context(
                 &error,
                 format!("could not open C recursion declarations: {error}"),
             )
-        })?;
+        })?
+        .with_thread_runtime(thread_runtime);
         drop(_timing);
         verify_theorem_definitions(
             theorem_dependencies,

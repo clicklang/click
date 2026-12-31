@@ -1,14 +1,14 @@
 //! Internal, checked fork/join ownership transitions.
 //!
 //! The modeled pthread binding connects these transitions to checked C calls.
-//! A successful creation reserves a verified, terminating worker's task once,
+//! A successful creation reserves a verified worker's task once,
 //! havocs only its checked mutable footprint, and withholds its outputs until
 //! join. Its exclusive completion lives in the parent's resource context.
 //! The worker record by itself grants no right to collect it.
 //!
 //! The initial profile supports explicit external-memory ownership and stable views with
 //! no escaping borrows, allocation, exceptions, cancellation, or detachment.
-//! Join assumes success only for this context's live, unique, terminating child.
+//! A blocking worker requires a caller that also allows divergence.
 
 use crate::kernel::BindingName;
 use crate::kernel::{CompareRelation, MachineIntegerType, StoredConditionTerm, StoredMachineTerm};
@@ -32,7 +32,7 @@ use super::{
 pub(super) use super::ThreadHandleId as ThreadHandle;
 
 /// An explicit runtime assumption, scoped by `join` to a live child of this
-/// parent with matching termination evidence. It grants no right by itself.
+/// parent. It guarantees success on return, never progress for a blocking child.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum JoinRuntimeAssumption {
     ValidJoinSucceeds,
@@ -63,6 +63,7 @@ pub(super) struct WorkerCompletion {
 /// private until this invocation's unique right is collected.
 #[derive(Clone, Debug)]
 pub(super) struct WorkerReturn {
+    pub(super) may_block: bool,
     pub(super) facts: crate::kernel::ExecutionFacts,
     pub(super) result: super::RetainedProgramValue,
 }
@@ -1060,7 +1061,7 @@ impl ExecutionState {
             .clone()
             .without_exact_representation(&fact)
             .ok_or_else(|| refusal("no live completion right for this handle"))?;
-        let (mut next, result) = self.collect_transferred(actual, resources, assumptions)?;
+        let (mut next, result) = self.collect_transferred(actual, None, resources, assumptions)?;
         if let Some(name) = selected.or_else(|| self.name_of_authority(&fact)) {
             next.retire_authority_name(name);
         }
@@ -1073,13 +1074,14 @@ impl ExecutionState {
     pub(super) fn collect_transferred(
         &self,
         word: &StoredMachineTerm,
+        collector: Option<&super::FunctionContractInterface>,
         resources: ResourceContext,
         assumptions: &PureFactContext,
     ) -> Result<(Self, Option<WorkerReturn>), RuntimeError> {
         if let Some(handle) = word.operand_view().thread_handle() {
             let context = ThreadContext::new(self.clone())?;
             let (next, result) = context
-                .collect_worker(handle, resources, assumptions)
+                .collect_worker(handle, collector, resources, assumptions)
                 .map_err(|message| RuntimeError::FunctionContract(message.into()))?;
             return Ok((next.parent, Some(result)));
         }
@@ -1355,8 +1357,8 @@ impl Ord for ThreadLedger {
 }
 
 /// A checked task application before the runtime chooses whether creation
-/// succeeded. Both outcomes are available only after the worker contract and
-/// exact termination evidence have been validated against this parent.
+/// succeeded. Both outcomes require the worker contract and the parent's
+/// progress promise to agree.
 pub(super) struct PreparedThreadCreate<'a> {
     parent: &'a ThreadContext,
     completion: WorkerCompletion,
@@ -1550,7 +1552,24 @@ impl ThreadContext {
         {
             return Ok(Err(RuntimeError::UnsupportedConcurrentMutex));
         }
-        if termination.is_none_or(|termination| termination.function != worker.function) {
+        // A blocking join supplies a postcondition only on return. The
+        // enclosing proof must allow that join to wait forever. An absent
+        // proof for a worker promising termination is still an error.
+        if worker.function.contract_interface().diverges()
+            && !environment
+                .proved_function
+                .as_ref()
+                .is_some_and(|f| f.diverges)
+        {
+            return Ok(Err(RuntimeError::FunctionContract(
+                "a worker declared `diverges` requires a spawning function declared `diverges`"
+                    .into(),
+            )));
+        }
+        if termination.map_or(
+            !worker.function.contract_interface().diverges(),
+            |evidence| evidence.function != worker.function,
+        ) {
             return Ok(Err(super::RuntimeError::FunctionContract(
                 "spawn requires termination evidence for the exact worker".into(),
             )));
@@ -1681,6 +1700,7 @@ impl ThreadContext {
     fn collect_worker(
         &self,
         handle: ThreadHandle,
+        collector: Option<&super::FunctionContractInterface>,
         resources: ResourceContext,
         assumptions: &PureFactContext,
     ) -> Result<(Self, WorkerReturn), &'static str> {
@@ -1690,6 +1710,11 @@ impl ThreadContext {
             .as_ref()
             .and_then(|ledger| ledger.worker(handle))
             .ok_or("no live completion right for this handle")?;
+        // A direct join runs under the spawning body's promise. A modular
+        // collector has its own promise, checked against the supplied job.
+        if completion.returned.may_block && collector.is_some_and(|helper| !helper.diverges()) {
+            return Err("a terminating collector cannot join a worker declared `diverges`");
+        }
         let ledger = self.parent.borrow_ledger().expect("parent ledger");
         if self.parent.borrow_participant() != Some(completion.plan.caller_participant()) {
             return Err("completion right belongs to a different parent");

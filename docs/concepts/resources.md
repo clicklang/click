@@ -1505,6 +1505,12 @@ order. Each step releases only the selected child's loans and postconditions.
     step(pthread_join, { child: one });
 ```
 
+For a [shared invariant](../reference/language/index.md#sharing-an-invariant)
+the worker borrows permission to open it at an atomic operation. The parent
+can use the same permission while the worker runs
+(`mdtests/shared_worker_exchange.md`). Joining brings that part of the loan
+back. The parent never gains a second copy of the protected memory.
+
 Passing a pointer transfers only the permissions the worker contract
 declares. A worker that merely returns its argument may take no resources.
 The parent keeps the cell and may write it before joining

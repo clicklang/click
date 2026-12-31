@@ -73,6 +73,7 @@ and superseded proposals in Git.
 | [Mutex composition](concurrency-composition/shared_log.click) | Implemented | Shared log under a mutex |
 | [Spinlock operations](spinlock/README.md) | Implemented | Transferring an abstract permit through atomic exchange |
 | [Protected integer](protected-int/README.md) | Implemented | Moving one ordinary memory cell through a shared spinlock invariant |
+| [Shared counter](../examples/shared-counter/README.md) | Implemented | Two concurrent workers borrowing the same spinlock invariant until join |
 | [Counting semaphore](semaphore/README.md) | Implemented | Acquiring and returning counted permits through a shared atomic counter |
 | [Shared atomic bit](atomic-exchange/README.md) | Implemented | Synchronous invariant loans and C11 atomic exchange |
 | [Publication](concurrency-publication/README.md) | Implemented | One-shot release/acquire transfer |

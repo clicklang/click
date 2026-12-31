@@ -281,8 +281,11 @@ The right can be folded into a resource, preserved and unfolded
 bound name cannot authorize collection (`mdtests/completion_folded_join.md`).
 The suspended worker still counts at loop boundaries and function exit.
 The [runtime restrictions](https://github.com/clicklang/click/blob/master/src/languages/c/modeled_pthread_spec.md)
-include a direct verified terminating worker, null attributes, a null join
-result slot and a unique joining parent. Only creation guards a new
+include a direct verified worker, null attributes, a null join
+result slot and a unique joining parent. A direct launch can use a
+worker declared `diverges` when the spawner and any collector also
+allow divergence. Launch summaries require a terminating worker.
+Only creation guards a new
 completion on its status. A launch summary has no additional resource
 effects. There is no progress or deadlock guarantee.
 

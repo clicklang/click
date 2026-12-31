@@ -119,7 +119,7 @@ mod tests {
             &inputs,
             &plans,
             &BTreeMap::new(),
-            &[],
+            termination_call_graph(&inputs.rules, &[], None),
             &program_termination_height_plan(&inputs.rules, &[]),
             &BTreeSet::new(),
             &BTreeSet::new(),
