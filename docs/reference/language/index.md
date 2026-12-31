@@ -2625,6 +2625,7 @@ A shared invariant can also transfer initialized memory. For example,
 the [nonnegative integer example](https://github.com/clicklang/click/blob/master/mdtests/shared_counted_payload.md)
 uses an ordinary resource with a fact about its contents.
 
+<!-- verified-example: mdtests/shared_counted_payload.md -->
 ```click
 resource payload(data: int32*) {
     owns *data;
