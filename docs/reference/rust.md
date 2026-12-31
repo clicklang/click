@@ -436,9 +436,10 @@ parent.right` on a `&mut Pair` promises the caller the field is not written.
 `owns` through a shared reference is refused. A trait method, an explicit
 `extern` or `contract` declaration and a reference to a struct containing a
 box, pointer or array keep their written clauses. Click trusts an
-`extern fn`, so it must have a clause naming each owning value it takes: a
-`Box`, `Vec`, owning enum or struct, or a type parameter without a `Copy`
-bound. Without one the caller would keep what it moved. Write
+`extern fn`, so it must have a `consumes` clause for each owning value it
+takes: a `Box`, `Vec`, owning enum or struct, or a type parameter without a
+`Copy` bound. Without one the caller would keep what it moved. `views` or
+`owns` of the value, or a clause under an `if`, does not count. Write
 `consumes Box<u64>(b);`, or for a struct with a destructor contract a clause
 at each owning field
 ([`extern-owned-arguments`](https://github.com/clicklang/click/blob/master/tests/fixtures/rust-verification/extern-owned-arguments/handover.click)).
