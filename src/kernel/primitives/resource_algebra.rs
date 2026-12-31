@@ -8463,6 +8463,15 @@ impl ResourceContext {
         };
         next.capture_empty_memory_input(assumptions);
         for fact in body {
+            // An empty owner contributes no bytes. Publishing it beside a
+            // live range at the same start would make the supplier ambiguous
+            // when a later fold asks for a symbolic extent.
+            if fact
+                .memory_own_range()
+                .is_some_and(|range| memory_range_is_proven_empty(range, assumptions))
+            {
+                continue;
+            }
             let entry = next.storage.next_entry_id;
             next.insert_fact(fact.clone());
             if fact.is_own()

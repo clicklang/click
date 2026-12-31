@@ -2956,9 +2956,10 @@ fn evaluate_entry_resource_context(
             }
             resource_error(error)
         })?;
-    let evaluated = crate::kernel::admit_declared_entry_resources(
+    let (evaluated, body_quantities) = crate::kernel::admit_declared_entry_resources(
         evaluated,
         &entry_clauses,
+        &resource_specs,
         &evaluation_state,
         definitions,
         &assumptions,
@@ -2998,7 +2999,8 @@ fn evaluate_entry_resource_context(
     // kernel's certified entry. Retain them in the proof context as well;
     // otherwise the checked boundary loses the very premise used above to
     // admit a symbolic `owns n of ...` clause.
-    let entry_quantity_facts = { quantity_assumptions };
+    let mut entry_quantity_facts = quantity_assumptions;
+    entry_quantity_facts.extend(body_quantities);
     let state = project_initial_composite_resource_cores(
         resource_environment,
         parameter_binding,
