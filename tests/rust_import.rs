@@ -13330,6 +13330,8 @@ mod core_methods;
 mod destructor_effects;
 #[path = "rust_import/early_exits.rs"]
 mod early_exits;
+#[path = "rust_import/enum_bytes.rs"]
+mod enum_bytes;
 #[path = "rust_import/enumerate.rs"]
 mod enumerate;
 #[path = "rust_import/expression_temporaries.rs"]

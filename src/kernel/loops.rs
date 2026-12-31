@@ -6673,6 +6673,18 @@ pub(super) fn prepare_loop_top_state(
     }
     top_state =
         super::functions::without_hidden_written_records(top_state, definitions, assumptions);
+    // A pass may store such a value where its own clause names one, whatever
+    // was written there before the loop.
+    if effects.stores {
+        let values = declared_padding(
+            &head_state,
+            &ordinary_specs,
+            assumptions,
+            budget,
+            |padding| padding.unknown_values(),
+        )?;
+        top_state = top_state.opening_object_padding(values);
+    }
     let held = top_state.resources().clone();
     // The head stands for every pass, so padding a pass may leave unwritten is
     // not known written here, whatever the function wrote before the loop.
@@ -8121,6 +8133,11 @@ pub(super) fn unabstracted_loop_write(
             state.memory(),
             assumptions,
         )
+        || crate::kernel::functions::loop_body_stores_unknown_bytes(
+            &head.body,
+            state.memory(),
+            assumptions,
+        )
     {
         return Some(
             "the loop body leaves memory uninitialized that was initialized at the loop head"
@@ -9550,7 +9567,8 @@ pub(super) fn havoc_loop_modified_locals(
     } else {
         state.memory().clone()
     };
-    state.set_loop_head_memory(memory, &booleans);
+    // A pass may store a value over bytes known at entry.
+    state.set_loop_head_memory(memory.without_known_bytes(), &booleans);
     Ok(state)
 }
 
@@ -9717,6 +9735,8 @@ struct BodyEffects {
     loses_padding: bool,
     /// The same by a copy of a whole struct, or a call whose contract names one.
     handles_a_padded_struct: bool,
+    /// Store through a pointer, itself or by a call.
+    stores: bool,
 }
 
 impl BodyEffects {
@@ -9724,6 +9744,7 @@ impl BodyEffects {
         makes_a_block: true,
         loses_padding: true,
         handles_a_padded_struct: true,
+        stores: true,
     };
 
     fn of(statement: &ProgramStatement, environment: Option<&ExecutionEnvironment>) -> Self {
@@ -9733,7 +9754,7 @@ impl BodyEffects {
     }
 
     fn all(self) -> bool {
-        self.makes_a_block && self.loses_padding && self.handles_a_padded_struct
+        self.makes_a_block && self.loses_padding && self.handles_a_padded_struct && self.stores
     }
 
     /// Adds what `statement` may do. A call through a pointer may do anything.
@@ -9753,6 +9774,7 @@ impl BodyEffects {
                 ..
             } => {
                 crate::instrumentation::record_deterministic_work(1);
+                self.stores = true;
                 self.makes_a_block = self.makes_a_block
                     || !environment.is_some_and(|known| returns_no_block(known, function_name));
                 self.handles_a_padded_struct = self.handles_a_padded_struct
@@ -9767,6 +9789,10 @@ impl BodyEffects {
             ProgramStatement::CopyAggregate { .. } => {
                 self.loses_padding = true;
                 self.handles_a_padded_struct = true;
+                self.stores = true;
+            }
+            ProgramStatement::Store { .. } | ProgramStatement::TypedStore { .. } => {
+                self.stores = true;
             }
             ProgramStatement::HeapAllocate { .. } => self.makes_a_block = true,
             ProgramStatement::Seq(_)
@@ -9798,8 +9824,6 @@ impl BodyEffects {
             | ProgramStatement::Return(_)
             | ProgramStatement::Throw(_)
             | ProgramStatement::ThrowOpaque(_)
-            | ProgramStatement::Store { .. }
-            | ProgramStatement::TypedStore { .. }
             | ProgramStatement::Update { .. }
             | ProgramStatement::LoopTest { .. }
             | ProgramStatement::EndAutomaticLifetimes { .. }
@@ -10456,12 +10480,28 @@ fn with_declared_padding_unwritten(
         let objects = state.memory().padded_clause_objects();
         return Ok(with_padding_unwritten(state, &objects, assumptions));
     }
+    let objects = declared_padding(names, specs, assumptions, budget, |padding| {
+        Some(padding.clone())
+    })?;
+    Ok(with_padding_unwritten(state, &objects, assumptions))
+}
+
+/// The objects the memory clauses `specs` name, evaluated at `names`, each with
+/// what `part` takes of its layout. A clause with none of it is left out.
+fn declared_padding(
+    names: &ExecutionState,
+    specs: &[ResourceSpec],
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+    part: impl Fn(&ObjectPadding) -> Option<ObjectPadding>,
+) -> ExecutionResult<Vec<(Address, Option<u32>, ObjectPadding)>> {
     let mut objects = Vec::new();
     for spec in specs {
         let Some(padding) = spec
             .term()
             .memory_segment()
             .and_then(|segment| segment.padding())
+            .and_then(&part)
         else {
             continue;
         };
@@ -10472,12 +10512,12 @@ fn with_declared_padding_unwritten(
         {
             objects.extend(super::functions::opened_padding(
                 range,
-                padding,
+                &padding,
                 assumptions,
             ));
         }
     }
-    Ok(with_padding_unwritten(state, &objects, assumptions))
+    Ok(objects)
 }
 
 /// Whether a call of `name` can leave no block with its caller: its contract

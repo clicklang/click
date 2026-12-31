@@ -6021,6 +6021,8 @@ impl SymbolicMemory {
         declaration.declared_class = declared_class
             .or_else(|| crate::kernel::effective_type::CAccessClass::of_kernel_type(program_type));
         std::sync::Arc::make_mut(&mut self.blocks).insert(block.clone(), declaration);
+        let object = Address::new(block.clone(), AddressOffset::constant(0));
+        self.open_opaque_value(&object, program_type);
         record_memory_derivation(&mut self, MemoryDerivation::BlockDeclared { base, block });
         self
     }
@@ -8838,6 +8840,10 @@ impl SymbolicMemory {
             others.iter().map(|memory| &memory.heap.sealed_allocations),
         )
         .map_err(|base| format!("interface arms disagree on allocation size at {base:?}"))?;
+        let known_bytes = super::object_padding::join_known_bytes(
+            &first.heap.known_bytes,
+            others.iter().map(|memory| &memory.heap.known_bytes),
+        );
 
         let uninitialized_allocations = union_of_arm_sets(
             &first.heap.uninitialized_allocations,
@@ -9060,6 +9066,7 @@ impl SymbolicMemory {
             uninitialized_objects,
             dropped_objects,
             padded_objects,
+            known_bytes,
             initialized,
             zeroed_allocations,
             zeroed_prefix_allocations,
@@ -9293,6 +9300,11 @@ impl SymbolicMemory {
             }
             initialization => (&[][..], initialization),
         };
+        // A copy may bring such values with it. What its clauses claim written
+        // is recorded after this.
+        if initialization.is_some() && !self.heap.known_bytes.is_empty() {
+            Arc::make_mut(&mut self.heap).known_bytes = Default::default();
+        }
         match initialization {
             Some(CallInitialization::Forget(spans)) => {
                 for (start, bytes) in spans {
@@ -10879,6 +10891,7 @@ impl SymbolicMemory {
         self.retains_written_cells |= value.keeps_written_machine_producer();
         std::sync::Arc::make_mut(&mut self.cells).insert_retained(pointer.clone(), value.clone());
         self.write_padding_under_every_name(&pointer, value.byte_width(), context);
+        self.open_opaque_value(&pointer, value.program_type());
         if !self.heap.initialized.partial_map().is_empty() {
             Arc::make_mut(&mut self.heap)
                 .initialized

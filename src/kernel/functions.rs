@@ -17077,6 +17077,7 @@ fn initialize_produced_memory(
             }
             for spelling in &spellings {
                 memory = memory.without_written_record(spelling, span);
+                memory.forget_known_bytes(spelling, byte_span);
             }
             memory.forget_written_records_by_index(&start, span, is_kept, assumptions);
             // Bytes of the clause that left the object unwritten change nothing
@@ -17159,6 +17160,13 @@ fn initialize_produced_memory(
                     .with_padding_written_under_every_name(&start, byte_span, assumptions)
                     .with_initialized_object(&start, byte_span);
             }
+        }
+        // A clause over plain cells claims each byte, whatever value is there.
+        if segment.padding().is_none()
+            && range.parameter_object().is_none()
+            && segment_claims_whole_cells(output_resource_state, segment, range)
+        {
+            memory = memory.with_known_bytes(&start, byte_span, assumptions);
         }
         if let Some(padding) = segment.padding() {
             memory = memory.with_object_padding(&start, padding.count_in(range), padding);
@@ -28694,8 +28702,8 @@ pub(super) use call_initialization::bind_raw_outputs;
 use call_initialization::clause_can_be_folded_as_written;
 pub(in crate::kernel) use call_initialization::opened_padding;
 pub use call_initialization::{
-    borrowed_range_keeps_initialization, held_range_is_written, range_is_stated_defined,
-    returned_range_is_initialized, with_unwritten_range,
+    borrowed_range_keeps_initialization, held_objects_are_written, held_range_is_written,
+    range_is_stated_defined, returned_range_is_initialized, with_unwritten_range,
 };
 pub(in crate::kernel) use call_initialization::{
     clause_can_be_folded_as_at_head, dropped_memory_is_written_again, every_value_is_written,
@@ -28710,9 +28718,9 @@ pub(in crate::kernel) use call_initialization::{
 pub(in crate::kernel) use unwritten_overlap::{
     base_spellings, bytes_are_unwritten_through_an_alias, bytes_are_written_through_an_alias,
     cell_is_unwritten_through_an_alias, constant_range_holds_access,
-    loop_body_loses_written_padding, padded_object_spellings, read_may_meet_unwritten_object,
-    read_may_meet_unwritten_padding, read_meets_unwritten_storage_through_an_alias,
-    spellings_by_index,
+    loop_body_loses_written_padding, loop_body_stores_unknown_bytes, padded_object_spellings,
+    read_may_meet_unwritten_object, read_may_meet_unwritten_padding,
+    read_meets_unwritten_storage_through_an_alias, spellings_by_index,
 };
 
 #[cfg(test)]

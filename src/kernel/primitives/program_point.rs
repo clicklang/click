@@ -1831,7 +1831,7 @@ impl PathLink {
 
     /// The memory state the path had at this point.
     #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn memory(&self) -> Option<SharedMemory> {
+    pub fn memory(&self) -> Option<SharedMemory> {
         self.node().map(|node| node.memory.clone())
     }
 
